@@ -3,7 +3,10 @@ import { apiClient } from './http';
 export interface SuperAdminKPIs {
   total_businesses: number;
   active_businesses: number;
+  trial_active_businesses?: number;
+  trial_expired_businesses?: number;
   suspended_businesses: number;
+  pending_businesses?: number;
   total_users: number;
   total_orders: number;
   total_revenue: number;
@@ -15,6 +18,16 @@ export interface SuperAdminKPIs {
   ai_conversations?: number;
 }
 
+export interface TrialAlertItem {
+  business_id: string;
+  business_name: string;
+  owner_name: string;
+  owner_email?: string | null;
+  phone?: string | null;
+  trial_ends_at?: string | null;
+  expired_for_seconds?: number;
+}
+
 export interface BusinessItem {
   id: string;
   name: string;
@@ -22,21 +35,67 @@ export interface BusinessItem {
   type: string;
   phone?: string;
   is_active: boolean;
+  status?: string;
+  approval_status?: string;
+  requested_plan?: string;
+  trial_ends_at?: string | null;
+  is_trial_expired?: boolean;
+  is_trial_active?: boolean;
+  plan?: string;
   ai_enabled: boolean;
   owner?: {
     id: string;
     name: string;
     email: string;
   };
+  owner_name?: string;
   whatsapp?: {
     status: string;
     phone?: string;
   };
+  whatsapp_status?: string;
   stats?: {
     orders_count: number;
     revenue: number;
   };
   created_at?: string;
+}
+
+export interface SuperAdminBusinessDetail {
+  id: string;
+  name: string;
+  slug: string;
+  type: string;
+  ownerName: string;
+  email: string;
+  phone: string;
+  is_active: boolean;
+  status: string;
+  approval_status: string;
+  requested_plan: string;
+  trial_ends_at: string | null;
+  is_trial_expired: boolean;
+  is_trial_active: boolean;
+  plan: string;
+  whatsappStatus: string;
+  whatsappNumber: string;
+  aiEnabled: boolean;
+  onboardingStatus: string;
+  joinedAt: string;
+  lastActiveAt: string;
+  address?: string | null;
+  timezone?: string;
+  currency?: string;
+  users?: any[];
+  whatsapp?: any;
+  metrics?: any;
+  ai?: any;
+  activity_logs?: any[];
+  recent_operations?: any[];
+  operationalConfig?: any;
+  feature_access?: any;
+  subscription?: any;
+  [key: string]: any;
 }
 
 export interface SystemHealthService {
@@ -137,6 +196,15 @@ export interface AiUsageStatsResponse {
   grouped_errors: GroupedAiErrorItem[];
 }
 
+export interface SuperAdminOverviewResponse {
+  kpis: SuperAdminKPIs;
+  trial_alerts?: TrialAlertItem[];
+  businesses_by_type?: Record<string, number>;
+  growth_trend?: Array<{ date: string; businesses: number }>;
+  platform_activity?: Array<{ day: string; aiConversations: number; whatsappMessages: number; transactions: number }>;
+  recent_businesses: BusinessItem[];
+}
+
 interface ApiResponse<T> {
   data: T;
   meta?: any;
@@ -144,7 +212,7 @@ interface ApiResponse<T> {
 
 export const superAdminApi = {
   getOverview: async () => {
-    const res = await apiClient<ApiResponse<{ kpis: SuperAdminKPIs; recent_businesses: BusinessItem[] }>>(
+    const res = await apiClient<ApiResponse<SuperAdminOverviewResponse>>(
       '/superadmin/overview'
     );
     return res.data;
@@ -170,15 +238,18 @@ export const superAdminApi = {
     };
   },
 
-  getBusinessDetail: async (id: string) => {
-    const res = await apiClient<ApiResponse<any>>(`/superadmin/businesses/${id}`);
+  getBusinessDetail: async (id: string): Promise<SuperAdminBusinessDetail> => {
+    const res = await apiClient<ApiResponse<SuperAdminBusinessDetail>>(`/superadmin/businesses/${id}`);
     return res.data;
   },
 
-  toggleBusinessStatus: async (id: string) => {
+  toggleBusinessStatus: async (id: string, payload?: { reason?: string; notes?: string }) => {
     const res = await apiClient<ApiResponse<{ id: string; is_active: boolean; message: string }>>(
       `/superadmin/businesses/${id}/toggle-status`,
-      { method: 'POST' }
+      {
+        method: 'POST',
+        body: payload ? JSON.stringify(payload) : undefined,
+      }
     );
     return res.data;
   },
@@ -368,6 +439,17 @@ export const superAdminApi = {
     const res = await apiClient<ApiResponse<{ message: string; status: string; qr_code?: string }>>(
       `/superadmin/businesses/${businessId}/whatsapp/generate-qr`,
       { method: 'POST' }
+    );
+    return res.data;
+  },
+
+  sendPasswordReset: async (email: string) => {
+    const res = await apiClient<ApiResponse<{ message: string; details?: string }>>(
+      '/superadmin/users/send-password-reset',
+      {
+        method: 'POST',
+        body: JSON.stringify({ email }),
+      }
     );
     return res.data;
   },

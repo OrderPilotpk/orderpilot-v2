@@ -21,7 +21,8 @@ const dispatcher = new WebhookDispatcher(webhookUrl, secret);
 const sessionManager = new SessionManager(sessionsDir, dispatcher);
 
 const app = express();
-app.use(cors());
+// Gateway is strictly backend-to-backend internal microservice; open CORS is disabled
+// app.use(cors());
 app.use(express.json());
 
 // Internal Secret Auth Middleware
@@ -109,7 +110,7 @@ app.delete('/internal/sessions/:sessionId', async (req: Request, res: Response) 
 // Send Outbound Message
 app.post('/internal/sessions/:sessionId/messages', async (req: Request, res: Response) => {
   const { sessionId } = req.params;
-  const { toPhone, targetJid, to, content, mediaUrl, mediaType, caption, clientMessageId } = req.body;
+  const { toPhone, targetJid, to, content, mediaUrl, mediaType, mimeType, originalName, caption, clientMessageId } = req.body;
   const target = targetJid || to || toPhone;
 
   if (!target || (!content && !mediaUrl)) {
@@ -117,11 +118,45 @@ app.post('/internal/sessions/:sessionId/messages', async (req: Request, res: Res
   }
 
   try {
-    const result = await sessionManager.sendMessage(sessionId, target, content, clientMessageId, { mediaUrl, mediaType, caption });
+    const result = await sessionManager.sendMessage(sessionId, target, content, clientMessageId, { mediaUrl, mediaType, mimeType, originalName, caption });
     res.json({ data: result });
   } catch (err: any) {
     logger.error({ sessionId, target, err: err?.message }, 'Outbound message sending failed');
     res.status(500).json({ error: err?.message || 'Failed to send WhatsApp message' });
+  }
+});
+
+// Get Profile Picture
+app.get('/internal/sessions/:sessionId/profile-picture', async (req: Request, res: Response) => {
+  const { sessionId } = req.params;
+  const target = (req.query.target || req.query.jid || req.query.phone) as string;
+
+  if (!target) {
+    return res.status(400).json({ error: 'target parameter is required' });
+  }
+
+  try {
+    const result = await sessionManager.getProfilePicture(sessionId, target);
+    res.json({ data: result });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || 'Failed to fetch profile picture' });
+  }
+});
+
+// Get Presence
+app.get('/internal/sessions/:sessionId/presence', async (req: Request, res: Response) => {
+  const { sessionId } = req.params;
+  const target = (req.query.target || req.query.jid || req.query.phone) as string;
+
+  if (!target) {
+    return res.status(400).json({ error: 'target parameter is required' });
+  }
+
+  try {
+    const result = await sessionManager.getPresence(sessionId, target);
+    res.json({ data: result });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || 'Failed to fetch presence' });
   }
 });
 

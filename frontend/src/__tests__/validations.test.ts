@@ -34,7 +34,18 @@ describe('Important Zod Schemas Validation', () => {
   });
 
   describe('signupSchema', () => {
-    it('should validate valid signup with agreed terms', () => {
+    it('should validate valid signup with agreed terms and strong password', () => {
+      const result = signupSchema.safeParse({
+        name: 'Ali Raza',
+        email: 'ali@burgerhousehyd.pk',
+        phone: '03001234567',
+        password: 'Password123!',
+        agreeTerms: true,
+      });
+      expect(result.success).toBe(true);
+    });
+
+    it('should reject password without mixed-case, number, or special character', () => {
       const result = signupSchema.safeParse({
         name: 'Ali Raza',
         email: 'ali@burgerhousehyd.pk',
@@ -42,7 +53,7 @@ describe('Important Zod Schemas Validation', () => {
         password: 'securepassword123',
         agreeTerms: true,
       });
-      expect(result.success).toBe(true);
+      expect(result.success).toBe(false);
     });
 
     it('should reject signup without agreed terms', () => {
@@ -50,7 +61,7 @@ describe('Important Zod Schemas Validation', () => {
         name: 'Ali Raza',
         email: 'ali@burgerhousehyd.pk',
         phone: '03001234567',
-        password: 'securepassword123',
+        password: 'Password123!',
         agreeTerms: false,
       });
       expect(result.success).toBe(false);

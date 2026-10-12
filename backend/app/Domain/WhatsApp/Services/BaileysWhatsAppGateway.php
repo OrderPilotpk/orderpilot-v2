@@ -10,6 +10,7 @@ use Illuminate\Support\Facades\Log;
 class BaileysWhatsAppGateway implements WhatsAppGateway
 {
     private string $baseUrl;
+
     private ?string $secret;
 
     public function __construct()
@@ -38,6 +39,7 @@ class BaileysWhatsAppGateway implements WhatsAppGateway
                 'gateway_http_status' => $response->status(),
                 'error' => $response->json('error') ?? 'Failed to connect to WhatsApp gateway',
             ]);
+
             return [
                 'status' => 'failed',
                 'error' => $response->json('error') ?? 'Failed to connect to WhatsApp gateway',
@@ -48,6 +50,7 @@ class BaileysWhatsAppGateway implements WhatsAppGateway
                 'gateway_base_url' => $this->baseUrl,
                 'error' => $e->getMessage(),
             ]);
+
             return [
                 'status' => 'failed',
                 'error' => 'Gateway unavailable',
@@ -67,6 +70,7 @@ class BaileysWhatsAppGateway implements WhatsAppGateway
             return $response->successful();
         } catch (\Throwable $e) {
             Log::error('Baileys disconnect exception', ['error' => $e->getMessage()]);
+
             return false;
         }
     }
@@ -83,6 +87,7 @@ class BaileysWhatsAppGateway implements WhatsAppGateway
             return $response->json('data') ?? ['status' => 'reconnecting'];
         } catch (\Throwable $e) {
             Log::error('Baileys reconnect exception', ['error' => $e->getMessage()]);
+
             return ['status' => 'failed', 'error' => 'Gateway unavailable'];
         }
     }
@@ -101,6 +106,8 @@ class BaileysWhatsAppGateway implements WhatsAppGateway
                     'content' => $content,
                     'mediaUrl' => $options['media_url'] ?? null,
                     'mediaType' => $options['media_type'] ?? null,
+                    'mimeType' => $options['mime_type'] ?? null,
+                    'originalName' => $options['original_name'] ?? null,
                     'caption' => $options['caption'] ?? null,
                     'clientMessageId' => $options['client_message_id'] ?? null,
                 ]);
@@ -108,6 +115,7 @@ class BaileysWhatsAppGateway implements WhatsAppGateway
             if ($response->successful()) {
                 $data = $response->json('data') ?? [];
                 $msgId = $data['message_id'] ?? $data['messageId'] ?? null;
+
                 return array_merge(['success' => true], $data, [
                     'message_id' => $msgId,
                     'messageId' => $msgId,
@@ -120,6 +128,7 @@ class BaileysWhatsAppGateway implements WhatsAppGateway
             ];
         } catch (\Throwable $e) {
             Log::error('Baileys sendMessage exception', ['error' => $e->getMessage()]);
+
             return [
                 'success' => false,
                 'error' => 'Gateway unavailable',
@@ -139,8 +148,51 @@ class BaileysWhatsAppGateway implements WhatsAppGateway
             if ($response->successful()) {
                 return $response->json('data.status') ?? $connection->status;
             }
-        } catch (\Throwable) {}
+        } catch (\Throwable) {
+        }
 
         return $connection->status ?? 'disconnected';
+    }
+
+    public function getProfilePicture(WhatsAppConnection $connection, string $target): ?string
+    {
+        $sessionId = $connection->session_id ?? $connection->business_id;
+
+        try {
+            $response = Http::timeout(4)
+                ->withHeaders(['X-Gateway-Secret' => $this->secret])
+                ->get("{$this->baseUrl}/internal/sessions/{$sessionId}/profile-picture", [
+                    'target' => $target,
+                ]);
+
+            if ($response->successful()) {
+                return $response->json('data.url');
+            }
+        } catch (\Throwable $e) {
+            Log::debug('Failed to get profile picture from gateway', ['error' => $e->getMessage()]);
+        }
+
+        return null;
+    }
+
+    public function getPresence(WhatsAppConnection $connection, string $target): array
+    {
+        $sessionId = $connection->session_id ?? $connection->business_id;
+
+        try {
+            $response = Http::timeout(4)
+                ->withHeaders(['X-Gateway-Secret' => $this->secret])
+                ->get("{$this->baseUrl}/internal/sessions/{$sessionId}/presence", [
+                    'target' => $target,
+                ]);
+
+            if ($response->successful()) {
+                return $response->json('data') ?? ['presence' => 'unavailable', 'lastSeen' => null];
+            }
+        } catch (\Throwable $e) {
+            Log::debug('Failed to get presence from gateway', ['error' => $e->getMessage()]);
+        }
+
+        return ['presence' => 'unavailable', 'lastSeen' => null];
     }
 }

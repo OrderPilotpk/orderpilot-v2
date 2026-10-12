@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Domain\AI\Profiles\RestaurantAiProfile;
 use App\Domain\AI\Services\NativeChatbotEngine;
 use App\Models\Business;
+use App\Models\BusinessAiBillingSetting;
 use App\Models\Conversation;
 use App\Models\Customer;
 use App\Models\Message;
@@ -19,6 +20,7 @@ class PaymentMethodDetailsAiPromptTest extends TestCase
 
     public function test_payment_methods_normalize_details_and_ai_profile_generates_prompt_without_crash(): void
     {
+        $this->bindDeterministicGeminiRuntimeForNonProviderTest();
         $business = Business::create([
             'name' => 'Spicy Feast Grill',
             'slug' => 'spicy-feast-grill',
@@ -51,9 +53,10 @@ class PaymentMethodDetailsAiPromptTest extends TestCase
                 ],
             ],
         ]);
+        BusinessAiBillingSetting::create(['business_id' => $business->id, 'billing_type' => 'postpaid']);
 
         // 1. Verify BusinessPaymentMethodService returns normalized details for each method
-        $paymentService = new BusinessPaymentMethodService();
+        $paymentService = new BusinessPaymentMethodService;
         $methods = $paymentService->getEnabledMethods($business);
 
         $this->assertCount(4, $methods);
@@ -75,7 +78,7 @@ class PaymentMethodDetailsAiPromptTest extends TestCase
         $this->assertSame('Bank: Meezan Bank, Account Title: Ebad Ur Rehman, Account Number: 010101010101, IBAN: PK00MEZN010101010101', $bank['details']);
 
         // 2. Verify RestaurantAiProfile::getSystemInstructions() executes without crashing on undefined array key
-        $profile = new RestaurantAiProfile();
+        $profile = new RestaurantAiProfile;
         $systemInstructions = $profile->getSystemInstructions($business);
 
         $this->assertStringContainsString('JazzCash: Account Title: EB Khan, Account Number: 03110139271', $systemInstructions);
@@ -118,7 +121,7 @@ class PaymentMethodDetailsAiPromptTest extends TestCase
 
         // 4. Verify NativeChatbotEngine reaches Gemini/client layer without crashing during prompt building
         Http::fake([
-            'generativelanguage.googleapis.com/*' => Http::response([
+            'https://generativelanguage.googleapis.com/*' => Http::response([
                 'candidates' => [
                     [
                         'content' => [

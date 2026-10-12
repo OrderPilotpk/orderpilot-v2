@@ -2,20 +2,32 @@
 
 namespace App\Domain\Restaurant\Services;
 
+use App\Domain\AI\Services\DeliveryAddressGrounder;
 use App\Domain\Restaurant\Exceptions\DealClarificationException;
 use App\Models\Business;
 use App\Models\Cart;
 use App\Models\CartItem;
 use App\Models\Conversation;
 use App\Models\MenuDeal;
-use App\Models\MenuDealItem;
 use App\Models\MenuItem;
-use App\Models\MenuItemAddOn;
-use App\Models\MenuItemVariant;
+use App\Models\Message;
+use App\Models\RestaurantOrder;
+use App\Services\BusinessOperatingHoursService;
+use App\Services\DeliveryZoneService;
 use Illuminate\Support\Facades\DB;
 
 class RestaurantCartService
 {
+    public function assertMutationAllowed(Business $business): void
+    {
+        $status = app(BusinessOperatingHoursService::class)->resolve($business);
+        $acceptWhenClosed = ! empty(($business->metadata ?? [])['accept_orders_when_closed']);
+
+        if ($status['is_open'] === false && ! $acceptWhenClosed) {
+            throw new \InvalidArgumentException('BUSINESS_CLOSED: The restaurant is currently closed and not accepting cart changes.');
+        }
+    }
+
     /**
      * Retrieve or initialize an active cart for the conversation.
      */
@@ -34,6 +46,7 @@ class RestaurantCartService
                 ->first();
 
             if ($cart) {
+                $this->bindPreCartAddressToCart($conversation, $cart);
                 return $this->recalculateTotals($cart);
             }
 
@@ -50,8 +63,83 @@ class RestaurantCartService
                 'version' => 1,
             ]);
 
+            $this->bindPreCartAddressToCart($conversation, $cart);
+
             return $this->recalculateTotals($cart);
         });
+    }
+
+    /**
+     * Preserves legitimate pre-cart delivery address intake by explicitly binding verified pre-cart evidence to the active cart.
+     * Prevents transferring provenance already bound to a different cart and forbids historical message searching.
+     */
+    public function bindPreCartAddressToCart(Conversation $conversation, Cart $cart): void
+    {
+        $metadata = $conversation->metadata ?? [];
+        $state = $metadata['delivery_address_state'] ?? null;
+
+        if (! is_array($state) || empty($state['address']) || empty($state['source'])) {
+            return;
+        }
+
+        $existingCartId = (string) ($state['cart_id'] ?? '');
+
+        // 1. If already bound to this active cart, nothing to do
+        if ($existingCartId === (string) $cart->id) {
+            return;
+        }
+
+        // 2. Do not transfer provenance already bound to a different/previous cart
+        if ($existingCartId !== '') {
+            return;
+        }
+
+        // 3. Require the original verified inbound source_message_id before binding pre-cart evidence.
+        // Do not search historical messages to reconstruct missing provenance.
+        $msgId = $state['source_message_id'] ?? null;
+        if (empty($msgId)) {
+            return;
+        }
+
+        $address = (string) $state['address'];
+        $source = (string) ($state['original_source'] ?? $state['source']);
+
+        $msg = Message::find($msgId);
+        if (! $msg || (string) $msg->business_id !== (string) $conversation->business_id ||
+            (string) $msg->conversation_id !== (string) $conversation->id ||
+            $msg->direction !== 'inbound' ||
+            ! in_array($msg->sender_type, ['customer', 'client'], true)) {
+            return;
+        }
+
+        $grounder = app(DeliveryAddressGrounder::class);
+        $isValidContent = false;
+        if ($source === DeliveryAddressGrounder::SOURCE_CUSTOMER_TEXT) {
+            $isValidContent = $grounder->isAddressPresentInText($address, (string) $msg->content);
+        } elseif ($source === DeliveryAddressGrounder::SOURCE_SAVED_CONFIRMED) {
+            $savedAddress = trim((string) ($conversation->customer?->delivery_address ?? $conversation->customer?->address ?? ''));
+            $isValidContent = ($savedAddress !== '' && DeliveryAddressGrounder::normalize($address) === DeliveryAddressGrounder::normalize($savedAddress))
+                && $grounder->isSavedAddressExplicitlyChosen((string) $msg->content);
+        } elseif ($source === DeliveryAddressGrounder::SOURCE_TRUSTED_PROGRAMMATIC) {
+            $isValidContent = true;
+        }
+
+        if (! $isValidContent) {
+            return;
+        }
+
+        // Explicitly bind verified pre-cart evidence to the new cart
+        $state['business_id'] = (string) $conversation->business_id;
+        $state['conversation_id'] = (string) $conversation->id;
+        $state['cart_id'] = (string) $cart->id;
+        $state['source_message_id'] = (string) $msgId;
+        $state['original_source'] = $source;
+
+        $metadata['delivery_address_state'] = $state;
+        $metadata['delivery_address'] = $address;
+
+        $conversation->update(['metadata' => $metadata]);
+        $conversation->metadata = $metadata;
     }
 
     /**
@@ -68,7 +156,7 @@ class RestaurantCartService
         foreach ($activeCarts as $cart) {
             $cart->items()->delete();
             $cart->update([
-                'status' => 'cancelled',
+                'status' => 'abandoned',
                 'subtotal' => 0.00,
                 'delivery_fee' => 0.00,
                 'discount' => 0.00,
@@ -95,16 +183,19 @@ class RestaurantCartService
             throw new \InvalidArgumentException('Quantity must be at least 1.');
         }
 
-        /** @var MenuItem $menuItem */
-        $menuItem = MenuItem::where('business_id', $cart->business_id)
-            ->with(['variants', 'addOns'])
-            ->find($menuItemId);
-
-        if (!$menuItem) {
-            throw new \InvalidArgumentException("Menu item not found in this restaurant.");
+        /** @var MenuItem|null $menuItem */
+        $menuItem = null;
+        if (\Illuminate\Support\Str::isUuid($menuItemId)) {
+            $menuItem = MenuItem::where('business_id', $cart->business_id)
+                ->with(['variants', 'addOns'])
+                ->find($menuItemId);
         }
 
-        if (!$menuItem->is_available) {
+        if (! $menuItem) {
+            throw new \InvalidArgumentException('Menu item not found in this restaurant.');
+        }
+
+        if (! $menuItem->is_available) {
             throw new \InvalidArgumentException("Menu item '{$menuItem->name}' is currently unavailable.");
         }
 
@@ -113,12 +204,15 @@ class RestaurantCartService
         $variantAdjustment = 0.00;
         $unitPrice = (float) $menuItem->price;
 
-        if (!empty($variantId)) {
+        if (! empty($variantId)) {
             $variant = $menuItem->variants->firstWhere('id', $variantId)
-                ?? $menuItem->variants->first(fn($v) => mb_strtolower($v->name) === mb_strtolower($variantId));
+                ?? $menuItem->variants->first(fn ($v) => mb_strtolower($v->name) === mb_strtolower($variantId));
 
-            if (!$variant) {
+            if (! $variant) {
                 throw new \InvalidArgumentException("Invalid variant specified for '{$menuItem->name}'.");
+            }
+            if ($variant->is_available === false) {
+                throw new \InvalidArgumentException("Variant '{$variant->name}' is currently unavailable.");
             }
             $variantId = (string) $variant->id;
             $variantName = $variant->name;
@@ -130,7 +224,7 @@ class RestaurantCartService
         // Add-ons resolution
         $addOnsSnapshot = [];
         $addOnsSum = 0.00;
-        if (!empty($addOnIds)) {
+        if (! empty($addOnIds)) {
             $resolvedAddOnIds = [];
             foreach ($addOnIds as $rawKey => $rawVal) {
                 $addonIdentifier = '';
@@ -148,7 +242,7 @@ class RestaurantCartService
                         $addonIdentifier = $trimmed;
                         $addonQty = 1;
                     }
-                } elseif (!is_numeric($rawKey) && is_numeric($rawVal)) {
+                } elseif (! is_numeric($rawKey) && is_numeric($rawVal)) {
                     $addonIdentifier = (string) $rawKey;
                     $addonQty = max((int) $rawVal, 1);
                 } else {
@@ -157,14 +251,16 @@ class RestaurantCartService
                 }
 
                 $cleanIdentifier = trim($addonIdentifier);
-                if (empty($cleanIdentifier)) continue;
+                if (empty($cleanIdentifier)) {
+                    continue;
+                }
 
                 $matchedAddOn = $menuItem->addOns->firstWhere('id', $cleanIdentifier)
-                    ?? $menuItem->addOns->first(fn($a) => (string)$a->id === (string)$cleanIdentifier)
-                    ?? $menuItem->addOns->first(fn($a) => mb_strtolower(trim($a->name)) === mb_strtolower(trim($cleanIdentifier)));
+                    ?? $menuItem->addOns->first(fn ($a) => (string) $a->id === (string) $cleanIdentifier)
+                    ?? $menuItem->addOns->first(fn ($a) => mb_strtolower(trim($a->name)) === mb_strtolower(trim($cleanIdentifier)));
 
-                if (!$matchedAddOn) {
-                    $fuzzy = $menuItem->addOns->filter(fn($a) => mb_stripos($a->name, $cleanIdentifier) !== false || mb_stripos($cleanIdentifier, $a->name) !== false);
+                if (! $matchedAddOn) {
+                    $fuzzy = $menuItem->addOns->filter(fn ($a) => mb_stripos($a->name, $cleanIdentifier) !== false || mb_stripos($cleanIdentifier, $a->name) !== false);
                     if ($fuzzy->count() > 1) {
                         throw new \InvalidArgumentException("ADDON_IDENTITY_AMBIGUOUS: Add-on '{$cleanIdentifier}' is ambiguous for '{$menuItem->name}'. Matches: {$fuzzy->pluck('name')->implode(', ')}.");
                     }
@@ -173,18 +269,18 @@ class RestaurantCartService
                     }
                 }
 
-                if (!$matchedAddOn) {
+                if (! $matchedAddOn) {
                     throw new \InvalidArgumentException("One or more invalid add-ons specified for '{$menuItem->name}'.");
                 }
 
-                if (!$matchedAddOn->is_available) {
+                if (! $matchedAddOn->is_available) {
                     throw new \InvalidArgumentException("Add-on '{$matchedAddOn->name}' is currently unavailable.");
                 }
 
                 $addOnPrice = (float) $matchedAddOn->price;
                 // If quantity is explicitly > 1 on add-on, sum is price * addonQty.
                 // If legacy add_on_ids with parent item quantity > 1, scale by parent quantity.
-                $effectiveAddonQty = (!is_array($rawVal) && $quantity > 1 && $addonQty === 1) ? $quantity : $addonQty;
+                $effectiveAddonQty = (! is_array($rawVal) && $quantity > 1 && $addonQty === 1) ? $quantity : $addonQty;
                 $addOnsSum += ($addOnPrice * $effectiveAddonQty);
                 $addOnsSnapshot[] = [
                     'id' => (string) $matchedAddOn->id,
@@ -244,7 +340,7 @@ class RestaurantCartService
             }
 
             foreach ($existingAddOnsMap as $aid => $eInfo) {
-                if (!isset($newAddOnsMap[$aid])) {
+                if (! isset($newAddOnsMap[$aid])) {
                     return false;
                 }
                 if (abs($newAddOnsMap[$aid]['unit_qty'] - $eInfo['unit_qty']) > 0.0001) {
@@ -283,7 +379,7 @@ class RestaurantCartService
 
             $existing->update([
                 'quantity' => $newQuantity,
-                'add_ons_snapshot' => !empty($mergedSnapshot) ? $mergedSnapshot : null,
+                'add_ons_snapshot' => ! empty($mergedSnapshot) ? $mergedSnapshot : null,
                 'line_total' => $mergedLineTotal,
                 'special_instructions' => $instructions ?: $existing->special_instructions,
             ]);
@@ -303,7 +399,7 @@ class RestaurantCartService
             ]);
         }
 
-        return $this->recalculateTotals($cart);
+        return $this->recalculateTotals($cart, null, true);
     }
 
     /**
@@ -321,27 +417,30 @@ class RestaurantCartService
         }
 
         /** @var MenuDeal|null $deal */
-        $deal = MenuDeal::where('business_id', $cart->business_id)
-            ->with(['items.menuItem.variants'])
-            ->find($dealId);
+        $deal = null;
+        if (\Illuminate\Support\Str::isUuid($dealId)) {
+            $deal = MenuDeal::where('business_id', $cart->business_id)
+                ->with(['items.menuItem.variants'])
+                ->find($dealId);
+        }
 
-        if (!$deal) {
+        if (! $deal) {
             // Try matching by name or alias
             $deal = MenuDeal::where('business_id', $cart->business_id)
                 ->with(['items.menuItem.variants'])
                 ->where(function ($q) use ($dealId) {
                     $q->where('name', 'like', "%{$dealId}%")
-                      ->orWhere('description', 'like', "%{$dealId}%")
-                      ->orWhere('ai_aliases', 'like', "%{$dealId}%");
+                        ->orWhere('description', 'like', "%{$dealId}%")
+                        ->orWhere('ai_aliases', 'like', "%{$dealId}%");
                 })
                 ->first();
         }
 
-        if (!$deal) {
+        if (! $deal) {
             throw new \InvalidArgumentException("Deal '{$dealId}' not found in this restaurant.");
         }
 
-        if (!$deal->is_available) {
+        if (! $deal->is_available) {
             throw new \InvalidArgumentException("Deal '{$deal->name}' is currently unavailable.");
         }
 
@@ -349,16 +448,23 @@ class RestaurantCartService
         $resolvedSelections = [];
         foreach ($deal->items as $dealItem) {
             $menuItem = $dealItem->menuItem;
-            if (!$menuItem) continue;
+            if (! $menuItem) {
+                continue;
+            }
 
             $variants = $menuItem->variants ?? collect();
             if ($variants->count() > 1) {
                 // Check if deal item already has a fixed variant specified by the owner
-                if (!empty($dealItem->special_instructions)) {
-                    $fixedVariant = $variants->first(fn($v) =>
-                        mb_strtolower($v->name) === mb_strtolower($dealItem->special_instructions)
-                        || (string)$v->id === (string)$dealItem->special_instructions
-                    );
+                if (! empty($dealItem->variant_id) || ! empty($dealItem->special_instructions)) {
+                    $fixedVariant = null;
+                    if (! empty($dealItem->variant_id)) {
+                        $fixedVariant = $variants->firstWhere('id', (string) $dealItem->variant_id);
+                    }
+                    if (! $fixedVariant && ! empty($dealItem->special_instructions)) {
+                        $fixedVariant = $variants->first(fn ($v) => mb_strtolower($v->name) === mb_strtolower($dealItem->special_instructions)
+                            || (string) $v->id === (string) $dealItem->special_instructions
+                        );
+                    }
                     if ($fixedVariant) {
                         $resolvedSelections[] = [
                             'menu_item_id' => (string) $menuItem->id,
@@ -366,6 +472,7 @@ class RestaurantCartService
                             'selected_variant_id' => (string) $fixedVariant->id,
                             'selected_variant_name' => $fixedVariant->name,
                         ];
+
                         continue;
                     }
                 }
@@ -373,18 +480,18 @@ class RestaurantCartService
                 // Check if customer provided a selection for this item
                 $selectionMatched = null;
                 foreach ($selections as $key => $val) {
-                    $valStr = is_array($val) ? ($val['variant_id'] ?? $val['selected_variant_id'] ?? $val['name'] ?? $val['choice'] ?? '') : (string)$val;
+                    $valStr = is_array($val) ? ($val['variant_id'] ?? $val['selected_variant_id'] ?? $val['name'] ?? $val['choice'] ?? '') : (string) $val;
                     $matched = $variants->firstWhere('id', $valStr)
-                        ?? $variants->first(fn($v) => mb_strtolower($v->name) === mb_strtolower($valStr));
+                        ?? $variants->first(fn ($v) => mb_strtolower($v->name) === mb_strtolower($valStr));
                     if ($matched) {
                         $selectionMatched = $matched;
                         break;
                     }
                 }
 
-                if (!$selectionMatched) {
+                if (! $selectionMatched) {
                     $variantNames = $variants->pluck('name')->implode(', ');
-                    $variantOptions = $variants->map(fn($v) => [
+                    $variantOptions = $variants->map(fn ($v) => [
                         'variant_id' => (string) $v->id,
                         'name' => $v->name,
                     ])->values()->all();
@@ -417,7 +524,7 @@ class RestaurantCartService
         $itemSummaries = [];
         foreach ($deal->items as $di) {
             $name = $di->menuItem?->name ?? 'Item';
-            $selForThis = collect($resolvedSelections)->firstWhere('menu_item_id', (string)$di->menu_item_id);
+            $selForThis = collect($resolvedSelections)->firstWhere('menu_item_id', (string) $di->menu_item_id);
             if ($selForThis) {
                 $name .= " ({$selForThis['selected_variant_name']})";
             }
@@ -436,10 +543,6 @@ class RestaurantCartService
 
         $unitPrice = (float) $deal->price;
         $lineTotal = round($unitPrice * $quantity, 2);
-
-        $includedSummary = !empty($includedItems)
-            ? implode(', ', array_map(fn ($i) => "{$i['quantity']}x {$i['name']}", $includedItems))
-            : null;
 
         // Check if identical deal is already in cart, increment quantity if so
         $existing = CartItem::where('cart_id', $cart->id)
@@ -470,17 +573,15 @@ class RestaurantCartService
             ]);
         }
 
-        return $this->recalculateTotals($cart);
+        return $this->recalculateTotals($cart, null, true);
     }
 
     /**
      * Update add-ons (and their quantities) on an existing cart item with merge/replace/remove and ambiguity protection.
      *
-     * @param Cart $cart
-     * @param string|null $target CartItem ID, MenuItem ID, or Item Name (null targets sole/matching item)
-     * @param array $addOnsInput List of add-ons (strings/IDs or objects with id/name and quantity)
-     * @param string $operation 'merge' | 'replace' | 'remove' (defaults to 'merge')
-     * @return Cart
+     * @param  string|null  $target  CartItem ID, MenuItem ID, or Item Name (null targets sole/matching item)
+     * @param  array  $addOnsInput  List of add-ons (strings/IDs or objects with id/name and quantity)
+     * @param  string  $operation  'merge' | 'replace' | 'remove' (defaults to 'merge')
      */
     public function updateItemAddOns(Cart $cart, ?string $target, array $addOnsInput, string $operation = 'merge', ?string $customerText = null): Cart
     {
@@ -488,7 +589,7 @@ class RestaurantCartService
 
         $cart->load(['items.menuItem.addOns']);
         if ($cart->items->isEmpty()) {
-            throw new \InvalidArgumentException("Cannot update add-ons because the cart is empty.");
+            throw new \InvalidArgumentException('Cannot update add-ons because the cart is empty.');
         }
 
         // Normalize add-on input entries
@@ -511,7 +612,7 @@ class RestaurantCartService
                     $addonIdentifier = $trimmed;
                     $addonQty = 1;
                 }
-            } elseif (!is_numeric($rawKey) && is_numeric($rawVal)) {
+            } elseif (! is_numeric($rawKey) && is_numeric($rawVal)) {
                 $addonIdentifier = (string) $rawKey;
                 $addonQty = max((int) $rawVal, 1);
             } else {
@@ -548,16 +649,16 @@ class RestaurantCartService
             $matchingAddOns = [];
 
             foreach ($cart->items as $ci) {
-                if (!$ci->menuItem || !$ci->menuItem->addOns) {
+                if (! $ci->menuItem || ! $ci->menuItem->addOns) {
                     continue;
                 }
 
                 $matchedAddon = $ci->menuItem->addOns->firstWhere('id', $identifier)
-                    ?? $ci->menuItem->addOns->first(fn($a) => (string)$a->id === (string)$identifier)
-                    ?? $ci->menuItem->addOns->first(fn($a) => mb_strtolower(trim($a->name)) === mb_strtolower(trim($identifier)));
+                    ?? $ci->menuItem->addOns->first(fn ($a) => (string) $a->id === (string) $identifier)
+                    ?? $ci->menuItem->addOns->first(fn ($a) => mb_strtolower(trim($a->name)) === mb_strtolower(trim($identifier)));
 
-                if (!$matchedAddon) {
-                    $fuzzy = $ci->menuItem->addOns->filter(fn($a) => mb_stripos($a->name, $identifier) !== false || mb_stripos($identifier, $a->name) !== false);
+                if (! $matchedAddon) {
+                    $fuzzy = $ci->menuItem->addOns->filter(fn ($a) => mb_stripos($a->name, $identifier) !== false || mb_stripos($identifier, $a->name) !== false);
                     if ($fuzzy->count() > 1) {
                         throw new \InvalidArgumentException("ADDON_IDENTITY_AMBIGUOUS: Add-on '{$identifier}' is ambiguous for '{$ci->item_name_snapshot}'. Matches: {$fuzzy->pluck('name')->implode(', ')}.");
                     }
@@ -568,7 +669,7 @@ class RestaurantCartService
 
                 if ($matchedAddon) {
                     $compatibleCartItems[] = $ci;
-                    $matchingAddOns[(string)$ci->id] = $matchedAddon;
+                    $matchingAddOns[(string) $ci->id] = $matchedAddon;
                 }
             }
 
@@ -579,18 +680,18 @@ class RestaurantCartService
             // 2. Resolve destination cart item(s)
             $targetItems = [];
 
-            if (!empty($hint)) {
+            if (! empty($hint)) {
                 $cleanHint = mb_strtolower(trim($hint));
                 // 1. Exact cart_item_id check (unique primary key)
-                $exactIdMatches = collect($compatibleCartItems)->filter(fn($ci) => (string)$ci->id === $cleanHint);
+                $exactIdMatches = collect($compatibleCartItems)->filter(fn ($ci) => (string) $ci->id === $cleanHint);
                 if ($exactIdMatches->count() === 1) {
                     $targetItems = [$exactIdMatches->first()];
                 } else {
                     // 2. Filter compatible items by variant name or item name or menu_item_id
                     // ONLY treat target as authoritative when it identifies EXACTLY ONE compatible cart row!
                     $matchedItems = collect($compatibleCartItems)->filter(function ($ci) use ($cleanHint) {
-                        return (string)$ci->id === $cleanHint
-                            || (string)$ci->menu_item_id === $cleanHint
+                        return (string) $ci->id === $cleanHint
+                            || (string) $ci->menu_item_id === $cleanHint
                             || mb_stripos($ci->item_name_snapshot, $cleanHint) !== false
                             || ($ci->variant_name_snapshot && mb_stripos($ci->variant_name_snapshot, $cleanHint) !== false);
                     });
@@ -608,29 +709,31 @@ class RestaurantCartService
                     $targetItems = [$compatibleCartItems[0]];
                 } else {
                     // Multiple compatible cart items (e.g. 1 Large Fajita, 1 Jumbo Fajita both take Dip Sauce)
-                    $cText = mb_strtolower((string)$customerText);
+                    $cText = mb_strtolower((string) $customerText);
                     $isDono = preg_match('/\b(dono|both|each|har ek|sab)\b/iu', $cText) === 1;
 
                     if ($isDono && $qty === count($compatibleCartItems)) {
                         foreach ($compatibleCartItems as $ci) {
-                            $assignments[(string)$ci->id][] = [
-                                'addon' => $matchingAddOns[(string)$ci->id],
+                            $assignments[(string) $ci->id][] = [
+                                'addon' => $matchingAddOns[(string) $ci->id],
                                 'quantity' => 1,
                             ];
                         }
+
                         continue;
-                    } elseif ($isDono && $qty % count($compatibleCartItems) === 0 && preg_match('/\b(\d+)\s*-\s*(\d+)\b/u', $cText, $sm) && ((int)$sm[1] * count($compatibleCartItems) === $qty)) {
-                        $perItem = (int)$sm[1];
+                    } elseif ($isDono && $qty % count($compatibleCartItems) === 0 && preg_match('/\b(\d+)\s*-\s*(\d+)\b/u', $cText, $sm) && ((int) $sm[1] * count($compatibleCartItems) === $qty)) {
+                        $perItem = (int) $sm[1];
                         foreach ($compatibleCartItems as $ci) {
-                            $assignments[(string)$ci->id][] = [
-                                'addon' => $matchingAddOns[(string)$ci->id],
+                            $assignments[(string) $ci->id][] = [
+                                'addon' => $matchingAddOns[(string) $ci->id],
                                 'quantity' => $perItem,
                             ];
                         }
+
                         continue;
                     } else {
                         $candidateNames = collect($compatibleCartItems)->map(function ($ci) {
-                            return trim("{$ci->item_name_snapshot} " . ($ci->variant_name_snapshot ?? ''));
+                            return trim("{$ci->item_name_snapshot} ".($ci->variant_name_snapshot ?? ''));
                         })->unique()->implode(' aur ');
 
                         throw new \InvalidArgumentException("AMBIGUOUS_ADDON_TARGET: {$qty} {$identifier} ko {$candidateNames} ke darmiyan kaise divide karna hai? Barah-e-karam batayein.");
@@ -639,22 +742,24 @@ class RestaurantCartService
             }
 
             $chosenItem = $targetItems[0];
-            $assignments[(string)$chosenItem->id][] = [
-                'addon' => $matchingAddOns[(string)$chosenItem->id],
+            $assignments[(string) $chosenItem->id][] = [
+                'addon' => $matchingAddOns[(string) $chosenItem->id],
                 'quantity' => $qty,
             ];
         }
 
         // Apply all assignments in DB transaction
-        \Illuminate\Support\Facades\DB::transaction(function () use ($cart, $assignments, $operation) {
+        DB::transaction(function () use ($cart, $assignments, $operation) {
             foreach ($assignments as $cartItemId => $assignedAddons) {
                 $ci = $cart->items->firstWhere('id', $cartItemId);
-                if (!$ci) continue;
+                if (! $ci) {
+                    continue;
+                }
 
                 $currentAddOns = [];
                 if ($operation === 'merge') {
                     foreach ($ci->add_ons_snapshot ?? [] as $existing) {
-                        $currentAddOns[(string)$existing['id']] = $existing;
+                        $currentAddOns[(string) $existing['id']] = $existing;
                     }
                 }
 
@@ -663,7 +768,7 @@ class RestaurantCartService
                     $addonId = (string) $addon->id;
                     $addonQty = $entry['quantity'];
 
-                    if (!$addon->is_available && $operation !== 'remove') {
+                    if (! $addon->is_available && $operation !== 'remove') {
                         throw new \InvalidArgumentException("Add-on '{$addon->name}' is currently unavailable.");
                     }
 
@@ -682,7 +787,7 @@ class RestaurantCartService
                 $addOnsSnapshot = array_values($currentAddOns);
                 $addOnsSum = 0.00;
                 foreach ($addOnsSnapshot as $addon) {
-                    $addOnsSum += ((float)$addon['price'] * (int)$addon['quantity']);
+                    $addOnsSum += ((float) $addon['price'] * (int) $addon['quantity']);
                 }
 
                 $lineTotal = round(((float) $ci->unit_price * (int) $ci->quantity) + $addOnsSum, 2);
@@ -694,7 +799,7 @@ class RestaurantCartService
             }
         });
 
-        return $this->recalculateTotals($cart);
+        return $this->recalculateTotals($cart, null, true);
     }
 
     /**
@@ -704,8 +809,8 @@ class RestaurantCartService
     {
         $item = CartItem::where('cart_id', $cart->id)->find($cartItemId);
 
-        if (!$item) {
-            throw new \InvalidArgumentException("Cart item not found.");
+        if (! $item) {
+            throw new \InvalidArgumentException('Cart item not found.');
         }
 
         if ($newQuantity <= 0) {
@@ -723,7 +828,7 @@ class RestaurantCartService
             ]);
         }
 
-        return $this->recalculateTotals($cart);
+        return $this->recalculateTotals($cart, null, true);
     }
 
     /**
@@ -737,36 +842,46 @@ class RestaurantCartService
             $item->delete();
         }
 
-        return $this->recalculateTotals($cart);
+        return $this->recalculateTotals($cart, null, true);
     }
 
     /**
      * Recalculate cart totals, checking area-based delivery zones for exact fee calculation.
      */
-    public function recalculateTotals(Cart $cart, ?string $specifiedArea = null): Cart
+    public function recalculateTotals(Cart $cart, ?string $specifiedArea = null, bool $incrementVersion = false): Cart
     {
         $cart->load(['items', 'business', 'customer', 'conversation.customer']);
 
         $subtotal = round((float) $cart->items->sum('line_total'), 2);
-        
-        $areaString = $specifiedArea 
-            ?: ($cart->customer?->delivery_address ?: $cart->customer?->address ?: $cart->customer?->delivery_area ?: $cart->customer?->area) 
+
+        $areaString = $specifiedArea
+            ?: ($cart->customer?->delivery_address ?: $cart->customer?->address ?: $cart->customer?->delivery_area ?: $cart->customer?->area)
             ?: ($cart->conversation?->customer?->delivery_address ?: $cart->conversation?->customer?->address ?: $cart->conversation?->customer?->delivery_area ?: $cart->conversation?->customer?->area)
             ?: ($cart->conversation?->metadata['delivery_address'] ?? null);
 
         $deliveryQuote = $cart->business
-            ? app(\App\Services\DeliveryZoneService::class)->quote($cart->business, $areaString)
+            ? app(DeliveryZoneService::class)->quote($cart->business, $areaString)
             : ['fee' => null, 'status' => 'not_configured'];
 
         $resolvedFee = $deliveryQuote['fee'];
         $feeForTotal = $resolvedFee !== null ? (float) $resolvedFee : 0.00;
         $total = max(0.00, round($subtotal + $feeForTotal - (float) $cart->discount, 2));
 
+        $newSubtotal = $subtotal;
+        $newDeliveryFee = $resolvedFee !== null ? (float) $resolvedFee : 0.00;
+        $newTotal = $total;
+
+        $hasMaterialChange = (round((float) $cart->subtotal, 2) !== round($newSubtotal, 2))
+            || (round((float) $cart->delivery_fee, 2) !== round($newDeliveryFee, 2))
+            || (round((float) $cart->total, 2) !== round($newTotal, 2));
+
+        $newVersion = ($incrementVersion || $hasMaterialChange) ? ((int) $cart->version + 1) : (int) $cart->version;
+
         $cart->update([
-            'subtotal' => $subtotal,
-            'delivery_fee' => $resolvedFee !== null ? $resolvedFee : 0.00,
-            'total' => $total,
-            'version' => $cart->version + 1,
+            'subtotal' => $newSubtotal,
+            'delivery_fee' => $newDeliveryFee,
+            'total' => $newTotal,
+            'version' => $newVersion,
         ]);
 
         return $cart->fresh(['items.menuItem', 'items.variant', 'business']);
@@ -777,21 +892,27 @@ class RestaurantCartService
      */
     public function resolveDeliveryFee(Business $business, ?string $areaString = null): ?float
     {
-        $quote = app(\App\Services\DeliveryZoneService::class)->quote($business, $areaString);
+        $quote = app(DeliveryZoneService::class)->quote($business, $areaString);
+
+        if (isset($quote['is_eligible']) && $quote['is_eligible'] === false) {
+            return null;
+        }
+
         return $quote['fee'];
     }
 
     /**
      * Format cart into clean, authoritative structure for AI & frontend.
      */
-    public function formatForAi(Cart $cart): array
+    public function formatForAi(Cart $cart, ?string $areaOverride = null): array
     {
         $cart->loadMissing(['items.menuItem.addOns', 'items.variant', 'business', 'customer']);
 
         $items = $cart->items->map(function (CartItem $item) use ($cart) {
             $addOnNames = array_map(function ($a) {
-                $qty = isset($a['quantity']) && (int)$a['quantity'] > 1 ? "{$a['quantity']}x " : "";
-                $totalPrice = (float)($a['price'] ?? 0) * (int)($a['quantity'] ?? 1);
+                $qty = isset($a['quantity']) && (int) $a['quantity'] > 1 ? "{$a['quantity']}x " : '';
+                $totalPrice = (float) ($a['price'] ?? 0) * (int) ($a['quantity'] ?? 1);
+
                 return "{$qty}{$a['name']} (+Rs {$totalPrice})";
             }, $item->add_ons_snapshot ?? []);
 
@@ -808,8 +929,8 @@ class RestaurantCartService
             $availableAddOns = [];
             if ($item->menuItem && $item->menuItem->addOns) {
                 $availableAddOns = $item->menuItem->addOns
-                    ->filter(fn($a) => (bool)$a->is_available && (string)$a->business_id === (string)$cart->business_id)
-                    ->map(fn($a) => [
+                    ->filter(fn ($a) => (bool) $a->is_available && (string) $a->business_id === (string) $cart->business_id)
+                    ->map(fn ($a) => [
                         'id' => (string) $a->id,
                         'name' => (string) $a->name,
                         'price' => (float) $a->price,
@@ -819,7 +940,7 @@ class RestaurantCartService
             }
 
             $dealDetails = null;
-            if (!empty($item->deal_snapshot)) {
+            if (! empty($item->deal_snapshot)) {
                 $dealDetails = [
                     'deal_id' => $item->deal_snapshot['deal_id'] ?? $item->menu_deal_id,
                     'deal_name' => $item->deal_snapshot['deal_name'] ?? $item->item_name_snapshot,
@@ -832,7 +953,7 @@ class RestaurantCartService
                 'cart_item_id' => $item->id,
                 'menu_item_id' => $item->menu_item_id,
                 'menu_deal_id' => $item->menu_deal_id,
-                'is_deal' => !empty($item->menu_deal_id),
+                'is_deal' => ! empty($item->menu_deal_id),
                 'name' => $item->item_name_snapshot,
                 'variant' => $item->variant_name_snapshot,
                 'add_ons' => $addOnNames,
@@ -846,15 +967,15 @@ class RestaurantCartService
             ];
         })->values()->all();
 
-        $areaString = ($cart->customer?->delivery_address ?: $cart->customer?->address ?: $cart->customer?->delivery_area ?: $cart->customer?->area) 
+        $areaString = ($areaOverride ?: $cart->customer?->delivery_address ?: $cart->customer?->address ?: $cart->customer?->delivery_area ?: $cart->customer?->area)
             ?: ($cart->conversation?->customer?->delivery_address ?: $cart->conversation?->customer?->address ?: $cart->conversation?->customer?->delivery_area ?: $cart->conversation?->customer?->area)
             ?: ($cart->conversation?->metadata['delivery_address'] ?? null);
 
-        $hasArea = !empty($areaString) && $areaString !== 'NOT_PROVIDED';
+        $hasArea = ! empty($areaString) && $areaString !== 'NOT_PROVIDED';
 
         $recentOrderData = null;
-        if (count($items) === 0 && !empty($cart->conversation_id)) {
-            $recentOrder = \App\Models\RestaurantOrder::where('business_id', $cart->business_id)
+        if (count($items) === 0 && ! empty($cart->conversation_id)) {
+            $recentOrder = RestaurantOrder::where('business_id', $cart->business_id)
                 ->where('conversation_id', $cart->conversation_id)
                 ->where('created_at', '>=', now()->subMinutes(60))
                 ->latest('created_at')
@@ -862,7 +983,7 @@ class RestaurantCartService
                 ->first();
 
             if ($recentOrder) {
-                $orderItems = $recentOrder->items->map(fn($i) => "{$i->quantity}x {$i->item_name_snapshot}")->implode(', ');
+                $orderItems = $recentOrder->items->map(fn ($i) => "{$i->quantity}x {$i->item_name_snapshot}")->implode(', ');
                 $recentOrderData = [
                     'order_number' => $recentOrder->order_number,
                     'status' => $recentOrder->status,
@@ -870,7 +991,7 @@ class RestaurantCartService
                     'delivery_fee' => (float) $recentOrder->delivery_fee,
                     'total' => (float) $recentOrder->total,
                     'items_summary' => $orderItems,
-                    'note' => "Active cart is empty because Order {$recentOrder->order_number} was placed recently for Rs " . number_format($recentOrder->total, 0) . " containing ({$orderItems}). If customer asks about their order or previous bill, reference this order.",
+                    'note' => "Active cart is empty because Order {$recentOrder->order_number} was placed recently for Rs ".number_format($recentOrder->total, 0)." containing ({$orderItems}). If customer asks about their order or previous bill, reference this order.",
                 ];
             }
         }
@@ -878,25 +999,29 @@ class RestaurantCartService
         $isEmpty = count($items) === 0;
 
         $deliveryQuote = $cart->business
-            ? app(\App\Services\DeliveryZoneService::class)->quote($cart->business, $areaString)
+            ? app(DeliveryZoneService::class)->quote($cart->business, $areaString)
             : ['fee' => null, 'status' => 'not_configured'];
 
         $canonicalFee = $deliveryQuote['fee'];
         $isFeeConfigured = $canonicalFee !== null;
 
-        if (!$isFeeConfigured) {
+        if (! $isFeeConfigured) {
             $deliveryInstruction = $hasArea
                 ? "Delivery address/area is '{$areaString}', but delivery pricing is NOT CONFIGURED for this restaurant. Tell the customer that delivery pricing is not configured."
-                : "Customer delivery area/address NOT provided yet. Do NOT state a delivery fee or assumed total. Quote subtotal (Rs " . number_format($cart->subtotal, 0) . ") and ask customer for their delivery area/address.";
+                : 'Customer delivery area/address NOT provided yet. Do NOT state a delivery fee or assumed total. Quote subtotal (Rs '.number_format($cart->subtotal, 0).') and ask customer for their delivery area/address.';
         } elseif ($canonicalFee === 0.0) {
             $deliveryInstruction = $hasArea
                 ? "Delivery address/area is ALREADY KNOWN & SAVED: '{$areaString}' (Delivery is FREE - Rs 0). DO NOT ask the customer for their delivery area/address again."
-                : "Customer delivery area/address NOT provided yet. Delivery is configured as free (Rs 0). Quote subtotal (Rs " . number_format($cart->subtotal, 0) . ") and ask customer for their delivery address.";
+                : 'Customer delivery area/address NOT provided yet. Delivery is configured as free (Rs 0). Quote subtotal (Rs '.number_format($cart->subtotal, 0).') and ask customer for their delivery address.';
         } else {
             $deliveryInstruction = $hasArea
-                ? "Delivery address/area is ALREADY KNOWN & SAVED: '{$areaString}' (Delivery fee: Rs " . number_format($canonicalFee, 0) . "). DO NOT ask the customer for their delivery area/address again."
-                : "Customer delivery area/address NOT provided yet. Do NOT state a delivery fee or assumed total. Quote subtotal (Rs " . number_format($cart->subtotal, 0) . ") and ask customer for their delivery area/address.";
+                ? "Delivery address/area is ALREADY KNOWN & SAVED: '{$areaString}' (Delivery fee: Rs ".number_format($canonicalFee, 0).'). DO NOT ask the customer for their delivery area/address again.'
+                : 'Customer delivery area/address NOT provided yet. Do NOT state a delivery fee or assumed total. Quote subtotal (Rs '.number_format($cart->subtotal, 0).') and ask customer for their delivery area/address.';
         }
+
+        $displayTotal = (! $cart->exists || $areaOverride !== null)
+            ? max(0.00, round((float) $cart->subtotal + ($canonicalFee !== null ? (float) $canonicalFee : 0.00) - (float) $cart->discount, 2))
+            : (float) $cart->total;
 
         return [
             'cart_id' => $cart->id,
@@ -917,7 +1042,7 @@ class RestaurantCartService
             'has_saved_delivery_address' => $hasArea,
             'delivery_instruction' => $deliveryInstruction,
             'discount' => (float) $cart->discount,
-            'total' => (float) $cart->total,
+            'total' => $displayTotal,
             'version' => (int) $cart->version,
             'recent_order' => $recentOrderData,
         ];

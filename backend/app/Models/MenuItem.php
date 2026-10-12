@@ -11,7 +11,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class MenuItem extends Model
 {
-    use HasFactory, HasUuid, BelongsToBusiness;
+    use BelongsToBusiness, HasFactory, HasUuid;
 
     protected $fillable = [
         'business_id',
@@ -55,5 +55,10 @@ class MenuItem extends Model
     public function addOns(): HasMany
     {
         return $this->hasMany(MenuItemAddOn::class, 'item_id');
+    }
+
+    public function attachedAsAddOn(): HasMany
+    {
+        return $this->hasMany(MenuItemAddOn::class, 'addon_item_id');
     }
 }

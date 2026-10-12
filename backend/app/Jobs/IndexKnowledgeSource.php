@@ -3,7 +3,9 @@
 namespace App\Jobs;
 
 use App\Domain\Knowledge\Contracts\KnowledgeIndexer;
+use App\Models\KnowledgeChunk;
 use App\Models\KnowledgeSource;
+use App\Services\SensitiveDataRedactor;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
@@ -15,6 +17,12 @@ class IndexKnowledgeSource implements ShouldQueue
 {
     use Dispatchable, InteractsWithQueue, Queueable, SerializesModels;
 
+    public int $tries = 2;
+
+    public int $timeout = 120;
+
+    public int $maxExceptions = 2;
+
     public function __construct(
         public string $sourceId
     ) {}
@@ -22,27 +30,28 @@ class IndexKnowledgeSource implements ShouldQueue
     public function handle(KnowledgeIndexer $indexer): void
     {
         $source = KnowledgeSource::withoutGlobalScopes()->find($this->sourceId);
-        if (!$source) {
+        if (! $source) {
             Log::warning("IndexKnowledgeSource: Source {$this->sourceId} not found.");
+
             return;
         }
 
         try {
             $indexer->index($source);
         } catch (\Throwable $e) {
-            $sanitized = \App\Services\SensitiveDataRedactor::redact($e->getMessage());
-            Log::error("IndexKnowledgeSource failed for {$this->sourceId}: " . $sanitized);
+            $sanitized = SensitiveDataRedactor::redact($e->getMessage());
+            Log::error("IndexKnowledgeSource failed for {$this->sourceId}: ".$sanitized);
 
             // Clean up any partially created chunks for the failed pending generation
             $pendingGenId = $source->pending_generation_id;
             if ($pendingGenId) {
-                \App\Models\KnowledgeChunk::where('source_id', $source->id)
+                KnowledgeChunk::where('source_id', $source->id)
                     ->where('generation_id', $pendingGenId)
                     ->delete();
             }
 
             // If source has a valid current generation, keep it ready and serving; never destroy existing searchable knowledge
-            $hasActiveGeneration = !empty($source->current_generation_id);
+            $hasActiveGeneration = ! empty($source->current_generation_id);
 
             $source->update([
                 'status' => $hasActiveGeneration ? 'ready' : 'failed',

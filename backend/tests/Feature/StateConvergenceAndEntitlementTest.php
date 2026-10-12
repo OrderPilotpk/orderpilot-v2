@@ -37,6 +37,8 @@ class StateConvergenceAndEntitlementTest extends TestCase
             'password' => 'Password123!',
             'business_name' => 'Pro Restaurant',
             'business_type' => 'restaurant',
+            'address' => 'Plot 10, Auto Bhan Road, Latifabad, Hyderabad',
+            'phone' => '+923120000001',
         ]);
 
         $response->assertStatus(201);
@@ -63,6 +65,8 @@ class StateConvergenceAndEntitlementTest extends TestCase
             'password' => 'Password123!',
             'business_name' => 'Unconfigured Plan Biz',
             'business_type' => 'restaurant',
+            'address' => 'Plot 12, Main Saddar, Hyderabad',
+            'phone' => '+923120000002',
         ]);
 
         $response->assertStatus(201);
@@ -137,6 +141,8 @@ class StateConvergenceAndEntitlementTest extends TestCase
             'password' => 'Password123!',
             'business_name' => 'Empty Hours Bistro',
             'business_type' => 'restaurant',
+            'address' => 'Plot 15, Qasimabad, Hyderabad',
+            'phone' => '+923120000003',
         ]);
 
         $response->assertStatus(201);

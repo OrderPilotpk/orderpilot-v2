@@ -1,0 +1,173 @@
+name: Deploy WebUI Staging
+
+on:
+  push:
+    branches:
+      - develop
+    paths:
+      - 'webui/**'
+      - '.github/workflows/deploy-webui-staging.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: orderpilot-webui-staging
+  cancel-in-progress: false
+
+permissions:
+  id-token: write
+  contents: read
+
+jobs:
+  deploy-staging-webui:
+    name: Build & Deploy WebUI to AWS S3 + CloudFront (Staging)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Validate Required Staging WebUI Configuration & Safety
+        env:
+          AWS_STAGING_WEBUI_ROLE_ARN: ${{ secrets.AWS_STAGING_WEBUI_ROLE_ARN }}
+          STAGING_WEBUI_AWS_REGION: ${{ vars.STAGING_WEBUI_AWS_REGION }}
+          STAGING_WEBUI_S3_BUCKET: ${{ vars.STAGING_WEBUI_S3_BUCKET }}
+          STAGING_WEBUI_CF_DISTRIBUTION_ID: ${{ vars.STAGING_WEBUI_CF_DISTRIBUTION_ID }}
+          STAGING_WEBUI_API_URL: ${{ vars.STAGING_WEBUI_API_URL }}
+        run: |
+          echo "== VALIDATING STAGING WEBUI SECRETS & VARIABLES PRESENCE =="
+          test -n "$AWS_STAGING_WEBUI_ROLE_ARN" || { echo "::error::AWS_STAGING_WEBUI_ROLE_ARN secret is missing"; exit 1; }
+          test -n "$STAGING_WEBUI_AWS_REGION" || { echo "::error::STAGING_WEBUI_AWS_REGION variable is missing"; exit 1; }
+          test -n "$STAGING_WEBUI_S3_BUCKET" || { echo "::error::STAGING_WEBUI_S3_BUCKET variable is missing"; exit 1; }
+          test -n "$STAGING_WEBUI_CF_DISTRIBUTION_ID" || { echo "::error::STAGING_WEBUI_CF_DISTRIBUTION_ID variable is missing"; exit 1; }
+          test -n "$STAGING_WEBUI_API_URL" || { echo "::error::STAGING_WEBUI_API_URL variable is missing"; exit 1; }
+
+          echo "== VALIDATING EXACT STATIC VALUES =="
+          [ "$AWS_STAGING_WEBUI_ROLE_ARN" = "arn:aws:iam::074494041605:role/GitHubActionsStagingWebUIDeployRole" ] || { echo "::error::AWS_STAGING_WEBUI_ROLE_ARN mismatch"; exit 1; }
+          [ "$STAGING_WEBUI_AWS_REGION" = "ap-south-1" ] || { echo "::error::STAGING_WEBUI_AWS_REGION mismatch"; exit 1; }
+          [ "$STAGING_WEBUI_S3_BUCKET" = "orderpilot-webui-staging-074494041605" ] || { echo "::error::STAGING_WEBUI_S3_BUCKET mismatch"; exit 1; }
+          [ "$STAGING_WEBUI_CF_DISTRIBUTION_ID" = "E4VIOQFU5KE7F" ] || { echo "::error::STAGING_WEBUI_CF_DISTRIBUTION_ID mismatch"; exit 1; }
+          [ "$STAGING_WEBUI_API_URL" = "https://staging-api.orderpilot.pk/api/v1/storefront" ] || { echo "::error::STAGING_WEBUI_API_URL mismatch"; exit 1; }
+
+          echo "== RUNNING PRODUCTION ISOLATION ASSERTIONS =="
+          if [[ "$STAGING_WEBUI_S3_BUCKET" =~ -prod- ]]; then
+            echo "::error::CRITICAL SAFETY FAILURE: S3 bucket contains '-prod-'!"; exit 1;
+          fi
+          if [ "$STAGING_WEBUI_API_URL" = "https://api.orderpilot.pk/api/v1/storefront" ]; then
+            echo "::error::CRITICAL SAFETY FAILURE: Staging API URL equals production API URL!"; exit 1;
+          fi
+
+          echo "✅ All staging webui static safety checks passed."
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: '20'
+          cache: npm
+          cache-dependency-path: webui/package-lock.json
+
+      - name: Install dependencies
+        working-directory: webui
+        run: npm ci
+
+      - name: Lint webui
+        working-directory: webui
+        run: npm run lint
+
+      - name: Build webui
+        working-directory: webui
+        env:
+          VITE_API_URL: ${{ vars.STAGING_WEBUI_API_URL }}
+        run: npm run build
+
+      - name: Validate Built WebUI Output
+        run: |
+          echo "== VALIDATING LOCAL BUILD OUTPUT =="
+          test -f webui/dist/index.html || { echo "::error::webui/dist/index.html does not exist"; exit 1; }
+          test -s webui/dist/index.html || { echo "::error::webui/dist/index.html is empty"; exit 1; }
+
+          if ! grep -q "staging-api.orderpilot.pk" webui/dist/assets/*.js 2>/dev/null; then
+            echo "::error::BUILD ASSERTION FAILED: Built JavaScript bundle does not contain staging API host 'staging-api.orderpilot.pk'"
+            exit 1
+          fi
+
+          if grep -q "https://api.orderpilot.pk/api/v1/storefront" webui/dist/assets/*.js 2>/dev/null; then
+            echo "::error::CRITICAL BUILD ASSERTION FAILED: Built bundle contains production API URL 'https://api.orderpilot.pk/api/v1/storefront'"
+            exit 1
+          fi
+
+          echo "✅ Local build validation passed. Output contains staging API endpoint and index.html is non-empty."
+
+      - name: Configure AWS Credentials using GitHub OIDC
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ secrets.AWS_STAGING_WEBUI_ROLE_ARN }}
+          aws-region: ${{ vars.STAGING_WEBUI_AWS_REGION }}
+          audience: sts.amazonaws.com
+
+      - name: Verify AWS Identity
+        run: |
+          echo "Verifying AWS STS Caller Identity..."
+          IDENTITY=$(aws sts get-caller-identity)
+          echo "Caller Identity: $IDENTITY"
+
+          ACCOUNT=$(echo "$IDENTITY" | jq -r '.Account')
+          ARN=$(echo "$IDENTITY" | jq -r '.Arn')
+
+          if [ "$ACCOUNT" != "074494041605" ]; then
+            echo "::error::IDENTITY ASSERTION FAILED: AWS Account must equal '074494041605', got '$ACCOUNT'."
+            exit 1
+          fi
+
+          if [[ ! "$ARN" =~ assumed-role/GitHubActionsStagingWebUIDeployRole/ ]]; then
+            echo "::error::IDENTITY ASSERTION FAILED: Assumed ARN must contain 'assumed-role/GitHubActionsStagingWebUIDeployRole/', got '$ARN'."
+            exit 1
+          fi
+
+          echo "✅ AWS Staging WebUI Identity verified: Account $ACCOUNT, Role $ARN"
+
+      - name: Upload hashed assets to S3
+        env:
+          S3_BUCKET: ${{ vars.STAGING_WEBUI_S3_BUCKET }}
+        run: |
+          aws s3 sync webui/dist/assets "s3://${S3_BUCKET}/assets" \
+            --cache-control "public,max-age=31536000,immutable"
+
+      - name: Upload non-index non-asset static files to S3
+        env:
+          S3_BUCKET: ${{ vars.STAGING_WEBUI_S3_BUCKET }}
+        run: |
+          aws s3 sync webui/dist "s3://${S3_BUCKET}" \
+            --delete \
+            --exclude "assets/*" \
+            --exclude "index.html" \
+            --cache-control "public,max-age=300"
+
+      - name: Upload index.html without cache
+        env:
+          S3_BUCKET: ${{ vars.STAGING_WEBUI_S3_BUCKET }}
+        run: |
+          aws s3 cp webui/dist/index.html "s3://${S3_BUCKET}/index.html" \
+            --content-type "text/html; charset=utf-8" \
+            --cache-control "no-cache,no-store,must-revalidate"
+
+      - name: Invalidate Staging CloudFront Distribution
+        id: invalidate-cf
+        env:
+          CLOUDFRONT_DISTRIBUTION_ID: ${{ vars.STAGING_WEBUI_CF_DISTRIBUTION_ID }}
+        run: |
+          INVALIDATION_ID=$(aws cloudfront create-invalidation \
+            --distribution-id "${CLOUDFRONT_DISTRIBUTION_ID}" \
+            --paths "/*" \
+            --query 'Invalidation.Id' --output text)
+          echo "invalidation_id=${INVALIDATION_ID}" >> $GITHUB_OUTPUT
+          echo "Created Staging CloudFront invalidation ID: ${INVALIDATION_ID}"
+
+      - name: Wait for CloudFront Invalidation
+        env:
+          CLOUDFRONT_DISTRIBUTION_ID: ${{ vars.STAGING_WEBUI_CF_DISTRIBUTION_ID }}
+          INVALIDATION_ID: ${{ steps.invalidate-cf.outputs.invalidation_id }}
+        run: |
+          echo "Waiting for CloudFront Invalidation (${INVALIDATION_ID}) to complete..."
+          aws cloudfront wait invalidation-completed \
+            --distribution-id "${CLOUDFRONT_DISTRIBUTION_ID}" \
+            --id "${INVALIDATION_ID}"

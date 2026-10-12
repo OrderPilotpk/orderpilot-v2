@@ -7,25 +7,28 @@ use RuntimeException;
 
 class SafeExternalUrlValidator
 {
-    private const MAX_REDIRECTS = 3;
-    private const MAX_RESPONSE_BYTES = 5242880; // 5 MB
-    private const TIMEOUT_SECONDS = 10;
+    public const MAX_REDIRECTS = 3;
+
+    public const MAX_RESPONSE_BYTES = 5242880; // 5 MB
+
+    public const TIMEOUT_SECONDS = 10;
 
     /**
      * Validate a URL against SSRF vulnerabilities and return resolved connection details for DNS pinning.
      *
      * @return array{host: string, port: int, pinned_ip: string, url: string}
+     *
      * @throws InvalidArgumentException
      */
     public static function validateAndResolve(string $url): array
     {
         $parsed = parse_url($url);
-        if (!$parsed || empty($parsed['scheme']) || empty($parsed['host'])) {
-            throw new InvalidArgumentException("SSRF_BLOCKED: Invalid URL format.");
+        if (! $parsed || empty($parsed['scheme']) || empty($parsed['host'])) {
+            throw new InvalidArgumentException('SSRF_BLOCKED: Invalid URL format.');
         }
 
         $scheme = strtolower($parsed['scheme']);
-        if (!in_array($scheme, ['http', 'https'], true)) {
+        if (! in_array($scheme, ['http', 'https'], true)) {
             throw new InvalidArgumentException("SSRF_BLOCKED: Scheme '{$scheme}' is not allowed. Only HTTP and HTTPS are permitted.");
         }
 
@@ -46,13 +49,13 @@ class SafeExternalUrlValidator
 
         // 2. Resolve DNS to all candidate IP addresses
         $ips = filter_var($host, FILTER_VALIDATE_IP) ? [$host] : @dns_get_record($host, DNS_A + DNS_AAAA);
-        if (is_array($ips) && !filter_var($host, FILTER_VALIDATE_IP)) {
+        if (is_array($ips) && ! filter_var($host, FILTER_VALIDATE_IP)) {
             $resolvedIps = [];
             foreach ($ips as $record) {
-                if (!empty($record['ip'])) {
+                if (! empty($record['ip'])) {
                     $resolvedIps[] = $record['ip'];
                 }
-                if (!empty($record['ipv6'])) {
+                if (! empty($record['ipv6'])) {
                     $resolvedIps[] = $record['ipv6'];
                 }
             }
@@ -87,6 +90,7 @@ class SafeExternalUrlValidator
     public static function validate(string $url): bool
     {
         self::validateAndResolve($url);
+
         return true;
     }
 
@@ -104,19 +108,20 @@ class SafeExternalUrlValidator
                 $parts = explode(':', $embedded);
                 $p1 = hexdec($parts[0]);
                 $p2 = hexdec($parts[1]);
-                $embedded = sprintf('%d.%d.%d.%d', ($p1 >> 8) & 0xff, $p1 & 0xff, ($p2 >> 8) & 0xff, $p2 & 0xff);
+                $embedded = sprintf('%d.%d.%d.%d', ($p1 >> 8) & 0xFF, $p1 & 0xFF, ($p2 >> 8) & 0xFF, $p2 & 0xFF);
             }
             self::validateIp($embedded);
+
             return;
         }
 
         // Format validation
-        if (!filter_var($ip, FILTER_VALIDATE_IP)) {
+        if (! filter_var($ip, FILTER_VALIDATE_IP)) {
             throw new InvalidArgumentException("SSRF_BLOCKED: Invalid IP address '{$ip}'.");
         }
 
         // Standard filter flags: private & reserved ranges
-        if (!filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE)) {
+        if (! filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE)) {
             throw new InvalidArgumentException("SSRF_BLOCKED: IP address '{$ip}' belongs to a private, loopback, or reserved range.");
         }
 
@@ -222,7 +227,7 @@ class SafeExternalUrlValidator
     public static function safeFetch(string $url, int $redirectDepth = 0): array
     {
         if ($redirectDepth > self::MAX_REDIRECTS) {
-            throw new RuntimeException("SSRF_BLOCKED: Exceeded maximum allowed redirects (" . self::MAX_REDIRECTS . ").");
+            throw new RuntimeException('SSRF_BLOCKED: Exceeded maximum allowed redirects ('.self::MAX_REDIRECTS.').');
         }
 
         // Validate and resolve IP address
@@ -237,6 +242,9 @@ class SafeExternalUrlValidator
             ? "{$host}:{$port}:[{$pinnedIp}]"
             : "{$host}:{$port}:{$pinnedIp}";
 
+        $downloadAborted = false;
+        $maxBytes = self::MAX_RESPONSE_BYTES;
+
         $ch = curl_init();
         curl_setopt_array($ch, [
             CURLOPT_URL => $url,
@@ -249,6 +257,16 @@ class SafeExternalUrlValidator
             CURLOPT_SSL_VERIFYPEER => true,
             CURLOPT_SSL_VERIFYHOST => 2,
             CURLOPT_RESOLVE => [$resolveEntry],
+            CURLOPT_NOPROGRESS => false,
+            CURLOPT_PROGRESSFUNCTION => function ($ch, $downloadTotal, $downloadNow) use (&$downloadAborted, $maxBytes) {
+                if ($downloadNow > $maxBytes) {
+                    $downloadAborted = true;
+
+                    return 1; // Aborts curl transfer immediately
+                }
+
+                return 0;
+            },
         ]);
 
         $response = curl_exec($ch);
@@ -258,8 +276,12 @@ class SafeExternalUrlValidator
         $error = curl_error($ch);
         curl_close($ch);
 
+        if ($downloadAborted) {
+            throw new RuntimeException('RESPONSE_TOO_LARGE: Response size exceeded limit of 5MB.');
+        }
+
         if ($response === false) {
-            throw new RuntimeException("CURL_ERROR: " . $error);
+            throw new RuntimeException('CURL_ERROR: '.$error);
         }
 
         $headers = substr($response, 0, $headerSize);
@@ -267,17 +289,17 @@ class SafeExternalUrlValidator
 
         // Bounded response size check
         if (strlen($body) > self::MAX_RESPONSE_BYTES) {
-            throw new RuntimeException("RESPONSE_TOO_LARGE: Response size exceeded limit of 5MB.");
+            throw new RuntimeException('RESPONSE_TOO_LARGE: Response size exceeded limit of 5MB.');
         }
 
         // Handle redirects with independent re-validation and re-pinning
         if (in_array($httpCode, [301, 302, 303, 307, 308], true)) {
             if (preg_match('/^Location:\s*(.+)$/im', $headers, $matches)) {
                 $location = trim($matches[1]);
-                if (!str_starts_with($location, 'http://') && !str_starts_with($location, 'https://')) {
+                if (! str_starts_with($location, 'http://') && ! str_starts_with($location, 'https://')) {
                     $parsed = parse_url($url);
-                    $base = $parsed['scheme'] . '://' . $parsed['host'] . (isset($parsed['port']) ? ':' . $parsed['port'] : '');
-                    $location = rtrim($base, '/') . '/' . ltrim($location, '/');
+                    $base = $parsed['scheme'].'://'.$parsed['host'].(isset($parsed['port']) ? ':'.$parsed['port'] : '');
+                    $location = rtrim($base, '/').'/'.ltrim($location, '/');
                 }
 
                 // Re-validate and re-pin redirect target before following

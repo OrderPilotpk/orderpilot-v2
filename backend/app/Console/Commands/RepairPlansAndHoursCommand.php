@@ -5,8 +5,10 @@ namespace App\Console\Commands;
 use App\Models\Business;
 use App\Models\BusinessHour;
 use App\Services\BusinessOperatingHoursService;
+use App\Services\BusinessPaymentMethodService;
 use App\Services\PlatformSettingsService;
 use Illuminate\Console\Command;
+use Illuminate\Support\Facades\DB;
 
 class RepairPlansAndHoursCommand extends Command
 {
@@ -32,15 +34,16 @@ class RepairPlansAndHoursCommand extends Command
         $configPlan = $this->option('configure-default-plan');
 
         if ($configPlan) {
-            if (!in_array($configPlan, ['Starter', 'Pro', 'Business'], true)) {
+            if (! in_array($configPlan, ['Starter', 'Pro', 'Business'], true)) {
                 $this->error("Invalid default plan '{$configPlan}'. Allowed: Starter, Pro, Business.");
+
                 return 1;
             }
             $this->line("[Platform] Setting system_settings default plan to '{$configPlan}'...");
-            if (!$dryRun) {
+            if (! $dryRun) {
                 $current = $platformSettings->getSettings();
                 $current['defaults'] = array_merge($current['defaults'] ?? [], ['defaultPlan' => $configPlan]);
-                \Illuminate\Support\Facades\DB::table('system_settings')->updateOrInsert(
+                DB::table('system_settings')->updateOrInsert(
                     ['key' => 'platform_settings'],
                     [
                         'value' => json_encode($current),
@@ -59,16 +62,17 @@ class RepairPlansAndHoursCommand extends Command
 
         $businesses = $query->get();
         if ($businesses->isEmpty()) {
-            $this->error("No businesses found matching criteria.");
+            $this->error('No businesses found matching criteria.');
+
             return 1;
         }
 
         $defaultPlatformPlan = $platformSettings->getDefaultPlan();
 
-        $this->info("=== OrderPilot State Convergence Diagnostic & Repair ===");
-        $this->line("Mode: " . ($dryRun ? "DRY-RUN (Simulated)" : "LIVE"));
-        $this->line("Configured Platform Default Plan: " . ($defaultPlatformPlan ?? "NONE (null)"));
-        $this->line("Total businesses inspected: " . $businesses->count());
+        $this->info('=== OrderPilot State Convergence Diagnostic & Repair ===');
+        $this->line('Mode: '.($dryRun ? 'DRY-RUN (Simulated)' : 'LIVE'));
+        $this->line('Configured Platform Default Plan: '.($defaultPlatformPlan ?? 'NONE (null)'));
+        $this->line('Total businesses inspected: '.$businesses->count());
         $this->newLine();
 
         $rows = [];
@@ -83,12 +87,11 @@ class RepairPlansAndHoursCommand extends Command
 
             $hasLegacyAutoHours = false;
             if ($hours->count() === 7) {
-                $hasLegacyAutoHours = $hours->every(fn($h) => 
-                    str_starts_with($h->open_time, '09:00') && str_starts_with($h->close_time, '22:00')
+                $hasLegacyAutoHours = $hours->every(fn ($h) => str_starts_with($h->open_time, '09:00') && str_starts_with($h->close_time, '22:00')
                 );
             }
 
-            $hoursConflict = ($hasLegacyAutoHours && (!empty($metaOpen) || !empty($metaClose)));
+            $hoursConflict = ($hasLegacyAutoHours && (! empty($metaOpen) || ! empty($metaClose)));
 
             $override = $biz->getFeatureOverride('ai_bot');
 
@@ -107,14 +110,14 @@ class RepairPlansAndHoursCommand extends Command
             ];
 
             // Perform repair if requested and not in pure diagnose mode
-            if (!$diagnose) {
+            if (! $diagnose) {
                 $needsSave = false;
 
                 // 1. Repair Plan
                 $targetPlan = $setPlan ?: $defaultPlatformPlan;
                 if ($targetPlan && empty($biz->plan)) {
                     $this->line("[Plan] Assigning plan '{$targetPlan}' to business '{$biz->name}' ({$biz->id})...");
-                    if (!$dryRun) {
+                    if (! $dryRun) {
                         $biz->plan = $targetPlan;
                         $needsSave = true;
                     }
@@ -123,7 +126,7 @@ class RepairPlansAndHoursCommand extends Command
                 // Clean legacy metadata['plan'] if present
                 if (isset($meta['plan'])) {
                     $this->line("[Plan] Cleaning legacy metadata['plan'] for business '{$biz->name}'...");
-                    if (!$dryRun) {
+                    if (! $dryRun) {
                         unset($meta['plan']);
                         $biz->metadata = $meta;
                         $needsSave = true;
@@ -133,7 +136,7 @@ class RepairPlansAndHoursCommand extends Command
                 // 2. Repair Conflicting Hours
                 if ($reconcileHours && $hoursConflict) {
                     $this->line("[Hours] Reconciling hours conflict for '{$biz->name}': migrating metadata {$metaOpen}-{$metaClose} into business_hours...");
-                    if (!$dryRun) {
+                    if (! $dryRun) {
                         // Normalize meta open/close to HH:mm:00
                         $normOpen = date('H:i:00', strtotime($metaOpen));
                         $normClose = date('H:i:00', strtotime($metaClose));
@@ -160,9 +163,9 @@ class RepairPlansAndHoursCommand extends Command
                 }
 
                 // 3. Ensure ai_enabled column is true if ai_active is true
-                if (!empty($meta['ai_active']) && !$biz->ai_enabled) {
+                if (! empty($meta['ai_active']) && ! $biz->ai_enabled) {
                     $this->line("[AI] Aligning ai_enabled column = true for '{$biz->name}'...");
-                    if (!$dryRun) {
+                    if (! $dryRun) {
                         $biz->ai_enabled = true;
                         $needsSave = true;
                     }
@@ -171,13 +174,13 @@ class RepairPlansAndHoursCommand extends Command
                 // 4. Clear manual overrides if requested
                 if ($clearOverrides && $biz->getFeatureOverride('ai_bot') !== null) {
                     $this->line("[Overrides] Clearing manual feature overrides for '{$biz->name}' to restore canonical entitlement...");
-                    if (!$dryRun) {
+                    if (! $dryRun) {
                         $biz->setFeatureOverride('ai_bot', null);
                         $needsSave = false; // setFeatureOverride already saves
                     }
                 }
 
-                if ($needsSave && !$dryRun) {
+                if ($needsSave && ! $dryRun) {
                     $biz->save();
                     $this->info("[Saved] Successfully repaired business '{$biz->name}' ({$biz->id}).");
                 }
@@ -193,21 +196,21 @@ class RepairPlansAndHoursCommand extends Command
             $b = $businesses->first();
             $meta = $b->metadata ?? [];
             $operating = $hoursService->resolve($b);
-            $paymentRes = (new \App\Services\BusinessPaymentMethodService())->resolve($b);
+            $paymentRes = (new BusinessPaymentMethodService)->resolve($b);
 
             $this->newLine();
             $this->info("--- Sanitized Diagnostic for Business: {$b->id} ---");
             $this->line("business_id: {$b->id}");
-            $this->line("plan: " . ($b->plan ?? 'null'));
-            $this->line("ai_enabled: " . ($b->ai_enabled ? 'true' : 'false'));
-            $this->line("ai_requested_active: " . (($meta['ai_active'] ?? false) ? 'true' : 'false'));
-            $this->line("ai_entitled: " . ($b->hasFeature('ai_bot') ? 'true' : 'false'));
-            $this->line("ai_effective_enabled: " . ($b->isAiEnabled() ? 'true' : 'false'));
+            $this->line('plan: '.($b->plan ?? 'null'));
+            $this->line('ai_enabled: '.($b->ai_enabled ? 'true' : 'false'));
+            $this->line('ai_requested_active: '.(($meta['ai_active'] ?? false) ? 'true' : 'false'));
+            $this->line('ai_entitled: '.($b->hasFeature('ai_bot') ? 'true' : 'false'));
+            $this->line('ai_effective_enabled: '.($b->isAiEnabled() ? 'true' : 'false'));
             $this->line("hours source: {$operating['source']}");
-            $this->line("canonical hours: " . ($operating['today_open_time'] ? "{$operating['today_open_time']} - {$operating['today_close_time']}" : 'NOT_CONFIGURED'));
-            $this->line("metadata legacy hours: " . (!empty($meta['opening_time']) ? "{$meta['opening_time']} - {$meta['closing_time']}" : 'None (cleaned)'));
+            $this->line('canonical hours: '.($operating['today_open_time'] ? "{$operating['today_open_time']} - {$operating['today_close_time']}" : 'NOT_CONFIGURED'));
+            $this->line('metadata legacy hours: '.(! empty($meta['opening_time']) ? "{$meta['opening_time']} - {$meta['closing_time']}" : 'None (cleaned)'));
             $this->line("payment configuration status: {$paymentRes['status']}");
-            $this->line("workspace hydration status: ready");
+            $this->line('workspace hydration status: ready');
             $this->newLine();
         }
 

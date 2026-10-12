@@ -4,6 +4,7 @@ namespace App\Models;
 
 use App\Domain\MultiTenancy\Traits\HasUuid;
 use App\Enums\BusinessType;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
@@ -23,6 +24,7 @@ class Business extends Model
         'currency',
         'timezone',
         'is_active',
+        'commercial_billing_status',
         'approval_status',
         'requested_plan',
         'trial_ends_at',
@@ -37,6 +39,7 @@ class Business extends Model
         return [
             'type' => BusinessType::class,
             'is_active' => 'boolean',
+            'commercial_billing_status' => 'string',
             'ai_enabled' => 'boolean',
             'trial_ends_at' => 'datetime',
             'metadata' => 'array',
@@ -50,7 +53,11 @@ class Business extends Model
 
     public function isTrialExpired(): bool
     {
-        if (!$this->trial_ends_at) {
+        if (! $this->trial_ends_at) {
+            return false;
+        }
+
+        if (in_array($this->approval_status, ['pending', 'rejected'], true)) {
             return false;
         }
 
@@ -63,7 +70,58 @@ class Business extends Model
             return false;
         }
 
-        return now()->greaterThan($this->trial_ends_at);
+        return now()->greaterThanOrEqualTo($this->trial_ends_at);
+    }
+
+    public function isTrialActive(): bool
+    {
+        if (! $this->trial_ends_at) {
+            return false;
+        }
+
+        if (($this->approval_status ?? 'approved') !== 'approved') {
+            return false;
+        }
+
+        if (! $this->is_active) {
+            return false;
+        }
+
+        $activeSub = $this->relationLoaded('activeSubscription')
+            ? $this->activeSubscription
+            : $this->activeSubscription()->with('plan')->first();
+
+        if ($activeSub && $activeSub->status === 'active' && $activeSub->amount > 0) {
+            return false;
+        }
+
+        return now()->lessThan($this->trial_ends_at);
+    }
+
+    public function scopeTrialActive(Builder $query): Builder
+    {
+        return $query->where(function ($q) {
+                $q->where('approval_status', 'approved')->orWhereNull('approval_status');
+            })
+            ->where('is_active', true)
+            ->whereNotNull('trial_ends_at')
+            ->where('trial_ends_at', '>', now())
+            ->whereDoesntHave('subscriptions', function ($subQuery) {
+                $subQuery->where('status', 'active')->where('amount', '>', 0);
+            });
+    }
+
+    public function scopeTrialExpired(Builder $query): Builder
+    {
+        return $query->where(function ($q) {
+                $q->where('approval_status', 'approved')->orWhereNull('approval_status');
+            })
+            ->where('is_active', true)
+            ->whereNotNull('trial_ends_at')
+            ->where('trial_ends_at', '<=', now())
+            ->whereDoesntHave('subscriptions', function ($subQuery) {
+                $subQuery->where('status', 'active')->where('amount', '>', 0);
+            });
     }
 
     public function getFeatureOverride(string $featureKey): ?bool
@@ -72,7 +130,27 @@ class Business extends Model
         if (isset($overrides[$featureKey]) && is_array($overrides[$featureKey])) {
             return $overrides[$featureKey]['enabled'] ?? null;
         }
-        return isset($overrides[$featureKey]) ? (bool) $overrides[$featureKey] : null;
+
+        if (isset($overrides[$featureKey])) {
+            return (bool) $overrides[$featureKey];
+        }
+
+        if (isset($this->attributes['features'])) {
+            $features = is_array($this->attributes['features'])
+                ? $this->attributes['features']
+                : json_decode((string) $this->attributes['features'], true);
+            if (is_array($features) && array_key_exists($featureKey, $features)) {
+                return (bool) $features[$featureKey];
+            }
+        }
+
+        if (isset($this->metadata['features']) && is_array($this->metadata['features'])) {
+            if (array_key_exists($featureKey, $this->metadata['features'])) {
+                return (bool) $this->metadata['features'][$featureKey];
+            }
+        }
+
+        return null;
     }
 
     public function getFeatureOverrideReason(string $featureKey): string
@@ -81,6 +159,7 @@ class Business extends Model
         if (isset($overrides[$featureKey]) && is_array($overrides[$featureKey])) {
             return (string) ($overrides[$featureKey]['reason'] ?? '');
         }
+
         return '';
     }
 
@@ -109,16 +188,46 @@ class Business extends Model
         return $this->hasMany(Subscription::class);
     }
 
+    public function commercialPricingVersions(): HasMany
+    {
+        return $this->hasMany(BusinessBillingPricingVersion::class);
+    }
+
+    public function commercialBillingEntries(): HasMany
+    {
+        return $this->hasMany(OrderBillingEntry::class);
+    }
+
+    public function commercialStatements(): HasMany
+    {
+        return $this->hasMany(BusinessBillingStatement::class);
+    }
+
+    public function commercialPayments(): HasMany
+    {
+        return $this->hasMany(CommercialPayment::class);
+    }
+
+    public function commercialReminderEvents(): HasMany
+    {
+        return $this->hasMany(CommercialBillingReminderEvent::class);
+    }
+
+    public function aiProviderCalls(): HasMany
+    {
+        return $this->hasMany(AiProviderCall::class);
+    }
+
     public function latestSubscription(): HasOne
     {
-        return $this->hasOne(Subscription::class)->latestOfMany();
+        return $this->hasOne(Subscription::class)->latest('created_at');
     }
 
     public function activeSubscription(): HasOne
     {
         return $this->hasOne(Subscription::class)
             ->whereIn('status', ['active', 'trialing', 'grace_period'])
-            ->latestOfMany();
+            ->latest('created_at');
     }
 
     public function hasFeature(string $featureKey): bool
@@ -149,11 +258,12 @@ class Business extends Model
             if (in_array($featureKey, ['ai_bot', 'analytics', 'voice_ordering', 'broadcast', 'menu_flyer_processing'], true)) {
                 return false;
             }
+
             return in_array($featureKey, ['baileys_gateway', 'meta_cloud_api', 'whatsapp_gateway', 'catalog_sync', 'order_placement'], true);
         }
 
         return match ($plan) {
-            'Starter' => in_array($featureKey, ['baileys_gateway', 'ai_bot', 'catalog_sync', 'order_placement', 'whatsapp_gateway'], true),
+            'Starter' => in_array($featureKey, ['baileys_gateway', 'meta_cloud_api', 'ai_bot', 'catalog_sync', 'order_placement', 'whatsapp_gateway'], true),
             'Pro' => in_array($featureKey, ['baileys_gateway', 'meta_cloud_api', 'ai_bot', 'catalog_sync', 'order_placement', 'analytics', 'menu_flyer_processing', 'knowledge_faqs', 'whatsapp_gateway'], true),
             'Business' => true,
             default => false,
@@ -172,7 +282,7 @@ class Business extends Model
         }
 
         // 2. AI bot feature must be entitled and not disabled via admin override
-        if (!$this->hasFeature('ai_bot')) {
+        if (! $this->hasFeature('ai_bot')) {
             return false;
         }
 
@@ -188,10 +298,10 @@ class Business extends Model
         $current = is_array($this->metadata) ? $this->metadata : (is_string($this->attributes['metadata'] ?? null) ? (json_decode($this->attributes['metadata'], true) ?: []) : []);
         $new = is_array($value) ? $value : (is_string($value) ? (json_decode($value, true) ?: []) : []);
 
-        if (isset($current['payment_settings']) && !array_key_exists('payment_settings', $new)) {
+        if (isset($current['payment_settings']) && ! array_key_exists('payment_settings', $new)) {
             $new['payment_settings'] = $current['payment_settings'];
         }
-        if (isset($current['feature_overrides']) && !array_key_exists('feature_overrides', $new)) {
+        if (isset($current['feature_overrides']) && ! array_key_exists('feature_overrides', $new)) {
             $new['feature_overrides'] = $current['feature_overrides'];
         }
 
@@ -246,10 +356,42 @@ class Business extends Model
         return $this->hasOne(WhatsAppConnection::class);
     }
 
+    public function aiSetting(): HasOne
+    {
+        return $this->hasOne(BusinessAiSetting::class);
+    }
+
+    public function aiCredential(): HasOne
+    {
+        return $this->hasOne(BusinessAiCredential::class);
+    }
+
+    public function aiBillingSetting(): HasOne
+    {
+        return $this->hasOne(BusinessAiBillingSetting::class);
+    }
+
+    public function aiBudgetEntries(): HasMany
+    {
+        return $this->hasMany(BusinessAiBudgetEntry::class);
+    }
+
     public function customers(): HasMany
     {
         return $this->hasMany(Customer::class);
     }
+
+    public function tableSessions(): HasMany
+    {
+        return $this->hasMany(RestaurantTableSession::class);
+    }
+
+    public function tableServiceRequests(): HasMany
+    {
+        return $this->hasMany(RestaurantTableServiceRequest::class);
+    }
+
+    public function orderChangeRequests(): HasMany { return $this->hasMany(RestaurantOrderChangeRequest::class); }
 
     public function menuCategories(): HasMany
     {
@@ -269,6 +411,11 @@ class Business extends Model
     public function knowledgeFaqs(): HasMany
     {
         return $this->hasMany(KnowledgeFaq::class);
+    }
+
+    public function commercialBillingAccountControl(): HasOne
+    {
+        return $this->hasOne(CommercialBillingAccountControl::class);
     }
 
     /**

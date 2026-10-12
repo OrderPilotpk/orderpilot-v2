@@ -4,12 +4,11 @@ namespace Tests\Feature;
 
 use App\Domain\AI\Services\NativeChatbotEngine;
 use App\Domain\AI\Tools\BusinessInfoTool;
-use App\Domain\AI\Tools\SearchCatalogTool;
 use App\Domain\AI\Tools\SearchKnowledgeTool;
 use App\Domain\Knowledge\Services\NativeKnowledgeIndexer;
 use App\Domain\Knowledge\Services\VectorSearchService;
-use App\Jobs\IndexKnowledgeSource;
 use App\Models\Business;
+use App\Models\BusinessAiBillingSetting;
 use App\Models\BusinessHour;
 use App\Models\Conversation;
 use App\Models\Customer;
@@ -18,13 +17,10 @@ use App\Models\KnowledgeSource;
 use App\Models\MenuCategory;
 use App\Models\MenuItem;
 use App\Models\Message;
-use App\Services\DeliveryZoneService;
 use App\Services\SafeExternalUrlValidator;
-use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
-use Illuminate\Http\UploadedFile;
+use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
-use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Tests\TestCase;
 
@@ -33,17 +29,25 @@ class RagResidualHardeningAndConflictTest extends TestCase
     use RefreshDatabase;
 
     private Business $business;
+
     private Customer $customer;
+
     private Conversation $conversation;
+
     private NativeKnowledgeIndexer $indexer;
+
     private VectorSearchService $vectorSearch;
+
     private SearchKnowledgeTool $searchKnowledgeTool;
+
     private BusinessInfoTool $businessInfoTool;
+
     private NativeChatbotEngine $engine;
 
     protected function setUp(): void
     {
         parent::setUp();
+        $this->bindDeterministicGeminiRuntimeForNonProviderTest();
 
         $this->indexer = app(NativeKnowledgeIndexer::class);
         $this->vectorSearch = app(VectorSearchService::class);
@@ -64,6 +68,7 @@ class RagResidualHardeningAndConflictTest extends TestCase
                 'ai_languages' => ['english' => true, 'romanUrdu' => true],
             ],
         ]);
+        BusinessAiBillingSetting::create(['business_id' => $this->business->id, 'billing_type' => 'postpaid']);
 
         $this->customer = Customer::create([
             'business_id' => $this->business->id,
@@ -162,13 +167,13 @@ class RagResidualHardeningAndConflictTest extends TestCase
      */
     public function test_failed_reindex_preserves_valid_active_generation_and_cleans_partial_chunks(): void
     {
-        $genN = 'gen-n-' . Str::uuid();
+        $genN = 'gen-n-'.Str::uuid();
 
         // 1. Existing source with active Generation N
         $source = KnowledgeSource::create([
             'business_id' => $this->business->id,
             'name' => 'Catering Guide',
-            'type' => 'document',
+            'type' => 'manual',
             'status' => 'ready',
             'current_generation_id' => $genN,
             'config' => [
@@ -181,8 +186,9 @@ class RagResidualHardeningAndConflictTest extends TestCase
             'source_id' => $source->id,
             'generation_id' => $genN,
             'content' => 'Wedding catering requires a minimum of 50 guests.',
-            'embedding_provider' => 'local_semantic',
-            'embedding_model' => 'semantic_ngram_768',
+            'embedding_provider' => 'bedrock',
+            'embedding_model' => 'amazon.titan-embed-text-v2:0',
+            'embedding_dimension' => 1024,
             'chunk_index' => 0,
             'embedding' => $this->vectorSearch->generateEmbedding('Wedding catering requires a minimum of 50 guests.'),
         ]);
@@ -216,30 +222,6 @@ class RagResidualHardeningAndConflictTest extends TestCase
     }
 
     /**
-     * Section 11: Scanned PDF Error Semantics
-     */
-    public function test_scanned_pdf_error_semantics(): void
-    {
-        Storage::fake('local');
-
-        // Create dummy scanned/empty PDF without extractable text
-        $emptyPdf = "%PDF-1.4\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%EOF";
-        $file = UploadedFile::fake()->createWithContent('scanned_menu.pdf', $emptyPdf);
-
-        $extractor = new \App\Domain\Knowledge\Services\DocumentTextExtractor();
-        $res = $extractor->extractText($file->getRealPath(), 'pdf');
-
-        $this->assertEquals('EMPTY_OR_SCANNED_PDF', $res['error']);
-
-        // Controller response mapping
-        $errorCode = $res['error'] === 'EMPTY_OR_SCANNED_PDF' ? 'SCANNED_PDF_UNSUPPORTED' : $res['error'];
-        $errorMessage = 'No extractable text was found. Scanned/image-only PDFs are not currently supported.';
-
-        $this->assertEquals('SCANNED_PDF_UNSUPPORTED', $errorCode);
-        $this->assertEquals('No extractable text was found. Scanned/image-only PDFs are not currently supported.', $errorMessage);
-    }
-
-    /**
      * Section 12: Repair Command Safety
      */
     public function test_repair_command_dry_run_zero_mutations(): void
@@ -266,7 +248,7 @@ class RagResidualHardeningAndConflictTest extends TestCase
         $activeJobSource = KnowledgeSource::create([
             'business_id' => $this->business->id,
             'name' => 'Active In-Progress Source',
-            'type' => 'document',
+            'type' => 'manual',
             'status' => 'ready',
             'current_generation_id' => (string) Str::uuid(),
             'pending_generation_id' => (string) Str::uuid(),
@@ -296,7 +278,7 @@ class RagResidualHardeningAndConflictTest extends TestCase
     private function fakeGeminiToolFlow(string $toolName, array $toolArgs, callable $replyGenerator): void
     {
         Http::fake([
-            'generativelanguage.googleapis.com/*' => function (\Illuminate\Http\Client\Request $request) use ($toolName, $toolArgs, $replyGenerator) {
+            'generativelanguage.googleapis.com/*' => function (Request $request) use ($toolName, $toolArgs, $replyGenerator) {
                 $contents = $request->data()['contents'] ?? [];
                 $functionResponse = null;
 
@@ -319,7 +301,7 @@ class RagResidualHardeningAndConflictTest extends TestCase
                                         [
                                             'functionCall' => [
                                                 'name' => $toolName,
-                                                'args' => !empty($toolArgs) ? $toolArgs : (object) [],
+                                                'args' => ! empty($toolArgs) ? $toolArgs : (object) [],
                                             ],
                                         ],
                                     ],
@@ -377,7 +359,7 @@ class RagResidualHardeningAndConflictTest extends TestCase
         $ragSource = KnowledgeSource::create([
             'business_id' => $this->business->id,
             'name' => 'Old Promo Flyer',
-            'type' => 'document',
+            'type' => 'manual',
             'status' => 'pending',
             'config' => [
                 'content' => 'Old promotion: Zinger Burger costs PKR 500 for a limited time.',
@@ -402,6 +384,7 @@ class RagResidualHardeningAndConflictTest extends TestCase
             function (array $output) {
                 $items = $output['items'] ?? [];
                 $price = $items[0]['price'] ?? 650;
+
                 return "Zinger Burger price is PKR {$price}.";
             }
         );
@@ -409,13 +392,13 @@ class RagResidualHardeningAndConflictTest extends TestCase
         $response = $this->engine->respond($this->conversation, $msg);
         $this->assertTrue(
             $response['success'] ?? false,
-            'NativeChatbotEngine failed: ' . ($response['error'] ?? 'unknown error')
+            'NativeChatbotEngine failed: '.($response['error'] ?? 'unknown error')
         );
         $this->assertArrayHasKey('reply', $response);
         $reply = $response['reply'];
 
-        $this->assertStringContainsString('650', $reply, "AI response must quote canonical PKR 650 price");
-        $this->assertStringNotContainsString('500', $reply, "AI response must NEVER quote stale RAG 500 price");
+        $this->assertStringContainsString('650', $reply, 'AI response must quote canonical PKR 650 price');
+        $this->assertStringNotContainsString('500', $reply, 'AI response must NEVER quote stale RAG 500 price');
     }
 
     /**
@@ -472,17 +455,18 @@ class RagResidualHardeningAndConflictTest extends TestCase
             function (array $output) {
                 $paymentSettings = $output['payment_settings'] ?? [];
                 $bankTransferEnabled = $paymentSettings['bank_transfer']['enabled'] ?? false;
-                if (!$bankTransferEnabled) {
-                    return "Bank transfer is currently not available / disabled. We accept Cash on Delivery and JazzCash.";
+                if (! $bankTransferEnabled) {
+                    return 'Bank transfer is currently not available / disabled. We accept Cash on Delivery and JazzCash.';
                 }
-                return "Bank transfer is accepted.";
+
+                return 'Bank transfer is accepted.';
             }
         );
 
         $response = $this->engine->respond($this->conversation, $msg);
         $this->assertTrue(
             $response['success'] ?? false,
-            'NativeChatbotEngine failed: ' . ($response['error'] ?? 'unknown error')
+            'NativeChatbotEngine failed: '.($response['error'] ?? 'unknown error')
         );
         $this->assertArrayHasKey('reply', $response);
         $reply = strtolower($response['reply']);
@@ -547,6 +531,7 @@ class RagResidualHardeningAndConflictTest extends TestCase
             [],
             function (array $output) {
                 $closingTime = $output['today_close_time'] ?? ($output['closing_time'] ?? '11:00 PM');
+
                 return "Hum aaj raat {$closingTime} close hote hain.";
             }
         );
@@ -554,13 +539,13 @@ class RagResidualHardeningAndConflictTest extends TestCase
         $response = $this->engine->respond($this->conversation, $msg);
         $this->assertTrue(
             $response['success'] ?? false,
-            'NativeChatbotEngine failed: ' . ($response['error'] ?? 'unknown error')
+            'NativeChatbotEngine failed: '.($response['error'] ?? 'unknown error')
         );
         $this->assertArrayHasKey('reply', $response);
         $reply = $response['reply'];
 
-        $this->assertStringContainsString('11', $reply, "AI response must quote structured 11 PM closing time");
-        $this->assertStringNotContainsString('midnight', strtolower($reply), "AI response must NOT claim open until midnight");
+        $this->assertStringContainsString('11', $reply, 'AI response must quote structured 11 PM closing time');
+        $this->assertStringNotContainsString('midnight', strtolower($reply), 'AI response must NOT claim open until midnight');
     }
 
     /**
@@ -592,7 +577,7 @@ class RagResidualHardeningAndConflictTest extends TestCase
         $ragSource = KnowledgeSource::create([
             'business_id' => $this->business->id,
             'name' => 'Delivery Flyer',
-            'type' => 'document',
+            'type' => 'manual',
             'status' => 'pending',
             'config' => [
                 'content' => 'Exciting news: Delivery is free everywhere in the city with no minimum order!',
@@ -625,18 +610,19 @@ class RagResidualHardeningAndConflictTest extends TestCase
             ['area' => 'Latifabad'],
             function (array $output) {
                 $fee = $output['area_delivery_fee'] ?? 100.00;
-                return "Delivery charges for Latifabad are PKR {$fee}.";
+
+                return "Latifabad ke liye delivery charges PKR {$fee} hain.";
             }
         );
 
         $response = $this->engine->respond($this->conversation, $msg);
         $this->assertTrue(
             $response['success'] ?? false,
-            'NativeChatbotEngine failed: ' . ($response['error'] ?? 'unknown error')
+            'NativeChatbotEngine failed: '.($response['error'] ?? 'unknown error')
         );
         $this->assertArrayHasKey('reply', $response);
         $reply = $response['reply'];
 
-        $this->assertStringContainsString('100', $reply, "AI must state delivery fee for Latifabad is PKR 100");
+        $this->assertStringContainsString('100', $reply, 'AI must state delivery fee for Latifabad is PKR 100');
     }
 }

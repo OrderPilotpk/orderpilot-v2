@@ -10,7 +10,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 class WhatsAppSessionSecret extends Model
 {
-    use HasFactory, HasUuid, BelongsToBusiness;
+    use BelongsToBusiness, HasFactory, HasUuid;
 
     protected $table = 'whatsapp_session_secrets';
 

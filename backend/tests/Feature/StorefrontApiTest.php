@@ -79,4 +79,160 @@ class StorefrontApiTest extends TestCase
         $response = $this->getJson('/api/v1/storefront/non-existent-store/menu');
         $response->assertStatus(404);
     }
+
+    public function test_localhost_storefront_accepts_a_real_mixed_case_slug_without_a_default_tenant(): void
+    {
+        Business::create([
+            'name' => 'Mixed Case Local Restaurant',
+            'slug' => 'local-business-8UCSQ',
+            'is_active' => true,
+        ]);
+
+        $this->getJson('/api/v1/storefront/local-business-8UCSQ/menu')
+            ->assertOk()
+            ->assertJsonPath('data.restaurant.slug', 'local-business-8UCSQ');
+
+        $this->getJson('/api/v1/storefront/missing-business-8UCSQ/menu')
+            ->assertNotFound();
+
+        Business::create([
+            'name' => 'Inactive Local Restaurant',
+            'slug' => 'inactive-business-8UCSQ',
+            'is_active' => false,
+        ]);
+
+        $this->getJson('/api/v1/storefront/inactive-business-8UCSQ/menu')
+            ->assertNotFound();
+    }
+
+    public function test_valid_store_with_no_menu_items_is_not_treated_as_not_found(): void
+    {
+        Business::create([
+            'name' => 'Empty Store',
+            'slug' => 'empty-store',
+            'type' => 'restaurant',
+            'is_active' => true,
+        ]);
+
+        $this->getJson('/api/v1/storefront/empty-store/menu')
+            ->assertOk()
+            ->assertJsonPath('data.restaurant.slug', 'empty-store')
+            ->assertJsonCount(0, 'data.categories')
+            ->assertJsonCount(0, 'data.products')
+            ->assertJsonCount(0, 'data.deals');
+    }
+
+    public function test_cors_preflight_for_wildcard_staging_and_production_origins(): void
+    {
+        Business::create([
+            'name' => 'Arab Cuisine',
+            'slug' => 'arab-cuisine-rjb9f',
+            'type' => 'restaurant',
+            'is_active' => true,
+        ]);
+
+        $stagingPreflight = $this->call('OPTIONS', '/api/v1/storefront/arab-cuisine-rjb9f/menu', [], [], [], [
+            'HTTP_ORIGIN' => 'https://arab-cuisine-rjb9f.staging.orderpilot.pk',
+            'HTTP_ACCESS_CONTROL_REQUEST_METHOD' => 'GET',
+            'HTTP_ACCESS_CONTROL_REQUEST_HEADERS' => 'x-storefront-host',
+        ]);
+
+        $stagingPreflight->assertHeader('Access-Control-Allow-Origin', 'https://arab-cuisine-rjb9f.staging.orderpilot.pk');
+
+        $prodPreflight = $this->call('OPTIONS', '/api/v1/storefront/arab-cuisine-rjb9f/menu', [], [], [], [
+            'HTTP_ORIGIN' => 'https://arab-cuisine-rjb9f.orderpilot.pk',
+            'HTTP_ACCESS_CONTROL_REQUEST_METHOD' => 'GET',
+            'HTTP_ACCESS_CONTROL_REQUEST_HEADERS' => 'x-storefront-host',
+        ]);
+
+        $prodPreflight->assertHeader('Access-Control-Allow-Origin', 'https://arab-cuisine-rjb9f.orderpilot.pk');
+
+        $rootStagingPreflight = $this->call('OPTIONS', '/api/v1/storefront/arab-cuisine-rjb9f/menu', [], [], [], [
+            'HTTP_ORIGIN' => 'https://staging.orderpilot.pk',
+            'HTTP_ACCESS_CONTROL_REQUEST_METHOD' => 'GET',
+        ]);
+
+        $rootStagingPreflight->assertHeader('Access-Control-Allow-Origin', 'https://staging.orderpilot.pk');
+
+        $appPreflight = $this->call('OPTIONS', '/api/v1/storefront/arab-cuisine-rjb9f/menu', [], [], [], [
+            'HTTP_ORIGIN' => 'https://app.orderpilot.pk',
+            'HTTP_ACCESS_CONTROL_REQUEST_METHOD' => 'GET',
+        ]);
+
+        $appPreflight->assertHeader('Access-Control-Allow-Origin', 'https://app.orderpilot.pk');
+
+        $unauthorizedPreflight = $this->call('OPTIONS', '/api/v1/storefront/arab-cuisine-rjb9f/menu', [], [], [], [
+            'HTTP_ORIGIN' => 'https://evil.example.com',
+            'HTTP_ACCESS_CONTROL_REQUEST_METHOD' => 'GET',
+        ]);
+
+        $unauthorizedPreflight->assertHeaderMissing('Access-Control-Allow-Origin');
+    }
+
+    public function test_storefront_tenant_resolution_with_staging_and_production_base_domains(): void
+    {
+        Business::create([
+            'name' => 'Arab Cuisine Staging',
+            'slug' => 'arab-cuisine-rjb9f',
+            'type' => 'restaurant',
+            'is_active' => true,
+        ]);
+
+        config(['storefront.base_domain' => 'staging.orderpilot.pk']);
+
+        $this->getJson('/api/v1/storefront/arab-cuisine-rjb9f/menu', [
+            'X-Storefront-Host' => 'arab-cuisine-rjb9f.staging.orderpilot.pk',
+        ])
+            ->assertOk()
+            ->assertJsonPath('data.restaurant.slug', 'arab-cuisine-rjb9f');
+
+        config(['storefront.base_domain' => 'orderpilot.pk']);
+
+        $this->getJson('/api/v1/storefront/arab-cuisine-rjb9f/menu', [
+            'X-Storefront-Host' => 'arab-cuisine-rjb9f.orderpilot.pk',
+        ])
+            ->assertOk()
+            ->assertJsonPath('data.restaurant.slug', 'arab-cuisine-rjb9f');
+    }
+
+    public function test_mixed_case_db_slug_resolves_with_lowercase_public_hostname(): void
+    {
+        Business::create([
+            'name' => 'Mixed Case Test Restaurant',
+            'slug' => 'test-restaurant-m5EmV',
+            'type' => 'restaurant',
+            'is_active' => true,
+        ]);
+
+        config(['storefront.base_domain' => 'staging.orderpilot.pk']);
+
+        $this->getJson('/api/v1/storefront/test-restaurant-m5emv/menu', [
+            'X-Storefront-Host' => 'test-restaurant-m5emv.staging.orderpilot.pk',
+        ])
+            ->assertOk()
+            ->assertJsonPath('data.restaurant.slug', 'test-restaurant-m5EmV');
+    }
+
+    public function test_ambiguous_slug_collision_fails_closed_with_404(): void
+    {
+        Business::create([
+            'name' => 'Collision Business 1',
+            'slug' => 'collision-AbC12',
+            'type' => 'restaurant',
+            'is_active' => true,
+        ]);
+
+        Business::create([
+            'name' => 'Collision Business 2',
+            'slug' => 'collision-abc12',
+            'type' => 'restaurant',
+            'is_active' => true,
+        ]);
+
+        config(['storefront.base_domain' => 'staging.orderpilot.pk']);
+
+        $this->getJson('/api/v1/storefront/collision-abc12/menu', [
+            'X-Storefront-Host' => 'collision-abc12.staging.orderpilot.pk',
+        ])->assertNotFound();
+    }
 }

@@ -1,4 +1,5 @@
 import { useState, useMemo } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
 import {
   Building2,
@@ -37,6 +38,8 @@ import {
 } from '../mock/mockAdminData';
 
 import { useSuperAdminOverview, useSuperAdminHealth } from '../../../hooks/useSuperAdmin';
+import { commercialBillingAdminApi } from '../api/commercialBillingAdminApi';
+import { TrialAlertItem } from '../../../api/superadmin.api';
 
 export function DashboardPage() {
   const navigate = useNavigate();
@@ -47,6 +50,7 @@ export function DashboardPage() {
   // Real API Queries
   const { data: overviewData, isLoading: isOverviewLoading } = useSuperAdminOverview();
   const { data: healthData } = useSuperAdminHealth();
+  const { data: commercialOverview } = useQuery({ queryKey: ['admin-commercial-overview'], queryFn: () => commercialBillingAdminApi.overview() });
 
   const apiKpis = overviewData?.kpis;
   const apiTypeCounts = (overviewData as any)?.businesses_by_type;
@@ -63,7 +67,7 @@ export function DashboardPage() {
         ownerName: b.owner_name || 'N/A',
         plan: (b.plan || 'Unassigned') as any,
         whatsappStatus: (b.whatsapp_status || 'disconnected') as any,
-        status: b.is_active ? ('active' as const) : ('suspended' as const),
+        status: (b.status || (b.is_active ? 'active' : 'suspended')) as any,
         joinedAt: b.created_at ? new Date(b.created_at).toLocaleDateString() : 'N/A',
       }));
     }
@@ -73,13 +77,13 @@ export function DashboardPage() {
   // Dynamic KPI Aggregations (Strictly real API data)
   const totalBusinessesCount = apiKpis?.total_businesses ?? 0;
   const activeCount = apiKpis?.active_businesses ?? 0;
-  const trialCount = 0;
+  const trialCount = apiKpis?.trial_active_businesses ?? 0;
   const suspendedCount = apiKpis?.suspended_businesses ?? 0;
-  const expiredCount = 0;
+  const expiredCount = apiKpis?.trial_expired_businesses ?? 0;
 
   const totalUsersCount = apiKpis?.total_users ?? 0;
   const totalTransactionsCount = apiKpis?.total_orders ?? 0;
-  const monthlyRevenue = apiKpis?.total_revenue ?? 0;
+  const commercialRevenue = commercialOverview?.net_revenue?.formatted ?? 'Not configured';
   const whatsappConnectedCount = apiKpis?.whatsapp_connected ?? 0;
   const aiConversationsCount = apiKpis?.ai_conversations ?? 0;
 
@@ -133,13 +137,10 @@ export function DashboardPage() {
     ];
   }, [apiPlatformActivity]);
 
-  // Meaningful System Alerts
-  const systemAlerts = [
-    { id: 'alt-1', title: 'New business registered', desc: 'Creative Studio (Agency) signed up for 14-day trial', type: 'info', time: '20 min ago' },
-    { id: 'alt-2', title: 'WhatsApp disconnected', desc: 'TechStore PK session unlinked from handset handset', type: 'warning', time: '3 hours ago' },
-    { id: 'alt-3', title: 'Plan upgraded', desc: 'The Grand Biryani upgraded from Starter to Pro plan', type: 'success', time: '4 hours ago' },
-    { id: 'alt-4', title: 'Subscription expired', desc: 'Skin & Glow Clinic subscription lapsed without renewal', type: 'danger', time: '1 day ago' },
-  ];
+  // Strictly Real Trial Alerts from backend
+  const trialAlerts = useMemo<TrialAlertItem[]>(() => {
+    return (overviewData as any)?.trial_alerts ?? [];
+  }, [overviewData]);
 
   return (
     <div className="space-y-6">
@@ -163,10 +164,46 @@ export function DashboardPage() {
           onClick={() => navigate('/admin/businesses')}
           breakdown={
             <div className="flex items-center justify-between text-xs">
-              <span className="text-emerald-600 font-semibold">{activeCount} Active</span>
-              <span className="text-amber-600 font-semibold">{trialCount} Trial</span>
-              <span className="text-rose-600 font-semibold">{suspendedCount} Suspended</span>
-              <span className="text-slate-500 font-semibold">{expiredCount} Expired</span>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  navigate('/admin/businesses?status=active');
+                }}
+                className="text-emerald-600 font-semibold hover:underline"
+              >
+                {activeCount} Active
+              </button>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  navigate('/admin/businesses?status=trial');
+                }}
+                className="text-amber-600 font-semibold hover:underline"
+              >
+                {trialCount} Trial
+              </button>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  navigate('/admin/businesses?status=suspended');
+                }}
+                className="text-rose-600 font-semibold hover:underline"
+              >
+                {suspendedCount} Suspended
+              </button>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  navigate('/admin/businesses?status=expired');
+                }}
+                className="text-slate-500 font-semibold hover:underline"
+              >
+                {expiredCount} Expired
+              </button>
             </div>
           }
         />
@@ -190,12 +227,12 @@ export function DashboardPage() {
         />
 
         <AdminStatCard
-          title="Monthly Subscription Revenue"
-          value={`Rs. ${monthlyRevenue.toLocaleString()}`}
-          subtitle="Platform subscription revenue from businesses"
+          title="Commercial Revenue"
+          value={commercialRevenue}
+          subtitle="Open OrderPilot commercial revenue ledger"
           icon={CircleDollarSign}
           iconColor="text-emerald-600"
-          onClick={() => navigate('/admin/plans')}
+          onClick={() => navigate('/admin/finance?section=overview')}
         />
 
         <AdminStatCard
@@ -420,44 +457,64 @@ export function DashboardPage() {
           </div>
         </div>
 
-        {/* System Alerts / Recent Activity */}
+        {/* Needs Attention / Real Trial Expiry Alerts */}
         <div className="bg-white rounded-2xl border border-brand-border/80 p-5 shadow-xs space-y-4">
           <div className="border-b border-brand-border/60 pb-3 flex items-center justify-between">
             <div>
-              <h2 className="text-base font-bold text-brand-navy">System Alerts</h2>
-              <p className="text-xs text-brand-muted">Meaningful platform events</p>
+              <div className="flex items-center gap-2">
+                <h2 className="text-base font-bold text-brand-navy">Needs Attention</h2>
+                {trialAlerts.length > 0 && (
+                  <span className="px-2 py-0.5 text-[10px] font-bold bg-rose-100 text-rose-700 rounded-full">
+                    {trialAlerts.length} Expired
+                  </span>
+                )}
+              </div>
+              <p className="text-xs text-brand-muted">Active operations requiring SuperAdmin intervention</p>
             </div>
             <button
-              onClick={() => navigate('/admin/activity')}
-              className="text-xs font-semibold text-brand-primary hover:text-brand-primary-hover"
+              onClick={() => navigate('/admin/businesses?status=expired')}
+              className="text-xs font-semibold text-brand-primary hover:text-brand-primary-hover flex items-center gap-1"
             >
-              Logs
+              View all expired trials
+              <ArrowRight className="w-3.5 h-3.5" />
             </button>
           </div>
 
           <div className="space-y-3">
-            {systemAlerts.map((alt) => (
-              <div key={alt.id} className="p-3 rounded-xl bg-brand-bg/50 border border-brand-border/60 space-y-1 text-xs">
-                <div className="flex items-center justify-between">
-                  <span className="font-bold text-brand-navy flex items-center gap-1.5">
-                    <span
-                      className={`w-2 h-2 rounded-full ${
-                        alt.type === 'success'
-                          ? 'bg-emerald-500'
-                          : alt.type === 'warning'
-                          ? 'bg-amber-500'
-                          : alt.type === 'danger'
-                          ? 'bg-rose-500'
-                          : 'bg-blue-500'
-                      }`}
-                    />
-                    {alt.title}
-                  </span>
-                  <span className="text-[10px] text-brand-muted">{alt.time}</span>
-                </div>
-                <p className="text-brand-muted pl-3.5 leading-relaxed">{alt.desc}</p>
+            {trialAlerts.length === 0 ? (
+              <div className="p-5 rounded-xl bg-slate-50 border border-slate-200/60 text-center text-xs text-brand-muted">
+                <CheckCircle2 className="w-5 h-5 text-emerald-500 mx-auto mb-1.5" />
+                <span className="font-semibold text-brand-navy block text-sm">All Clear</span>
+                No expired trials or urgent operational alerts at this time.
               </div>
-            ))}
+            ) : (
+              trialAlerts.map((alert: TrialAlertItem) => (
+                <div
+                  key={alert.business_id}
+                  className="p-3.5 rounded-xl bg-rose-50/50 border border-rose-200/70 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3 transition-colors hover:bg-rose-50"
+                >
+                  <div className="space-y-1">
+                    <div className="flex items-center gap-2">
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-100 text-rose-800">
+                        <AlertCircle className="w-3 h-3 text-rose-600" />
+                        Trial Expired
+                      </span>
+                      <span className="font-bold text-brand-navy">{alert.business_name}</span>
+                    </div>
+                    <p className="text-brand-muted text-[11px]">
+                      Trial ended {alert.trial_ends_at ? new Date(alert.trial_ends_at).toLocaleDateString() : 'recently'} &bull; Owner: {alert.owner_name}
+                    </p>
+                  </div>
+                  <button
+                    onClick={() => navigate(`/admin/businesses/${alert.business_id}`)}
+                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-semibold text-rose-700 bg-rose-100/80 hover:bg-rose-200 border border-rose-300 transition-colors shrink-0 self-start sm:self-auto"
+                  >
+                    View Business
+                    <ArrowRight className="w-3 h-3" />
+                  </button>
+                </div>
+              ))
+            )}
           </div>
         </div>
       </div>

@@ -15,8 +15,8 @@ class SetTenantContext
      */
     public function handle(Request $request, Closure $next): Response
     {
-        $businessId = $request->header('X-Business-Id') 
-            ?? $request->header('X-Workspace-Id') 
+        $businessId = $request->header('X-Business-Id')
+            ?? $request->header('X-Workspace-Id')
             ?? $request->query('business_id');
 
         $business = null;
@@ -33,12 +33,8 @@ class SetTenantContext
                 ?? $user->businesses()->first();
         }
 
-        // Fallback to primary active business in database if context is empty
-        if (!$business) {
-            $business = Business::where('is_active', true)->first() ?? Business::first();
-        }
-
         CurrentBusinessResolver::set($business);
+        $request->attributes->set('business', $business);
 
         $response = $next($request);
 

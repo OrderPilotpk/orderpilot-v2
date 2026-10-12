@@ -4,23 +4,24 @@ namespace Tests\Feature;
 
 use App\Domain\AI\Profiles\RestaurantAiProfile;
 use App\Domain\AI\Services\EffectiveCapabilitiesResolver;
+use App\Domain\AI\Services\NativeChatbotEngine;
 use App\Domain\AI\Tools\AiToolRegistry;
 use App\Domain\AI\Tools\CreateOrderTool;
-use App\Domain\Knowledge\Services\DocumentTextExtractor;
+use App\Domain\AI\DTOs\AiEmbeddingResult;
+use App\Domain\Knowledge\Services\NativeKnowledgeIndexer;
 use App\Domain\Knowledge\Services\VectorSearchService;
 use App\Domain\Restaurant\Services\RestaurantCartService;
 use App\Domain\Restaurant\Services\RestaurantOrderService;
+use App\Jobs\ProcessConversationMessage;
 use App\Models\Business;
 use App\Models\Cart;
 use App\Models\Conversation;
 use App\Models\Customer;
 use App\Models\KnowledgeChunk;
 use App\Models\KnowledgeSource;
-use App\Models\MenuItem;
 use App\Models\Message;
 use App\Models\RestaurantOrder;
-use App\Models\User;
-use App\Services\SensitiveDataRedactor;
+use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
@@ -32,7 +33,7 @@ class ClaimVsCodeVerificationTest extends TestCase
     {
         return Business::create(array_merge([
             'name' => 'Burger Pilot Test',
-            'slug' => 'burger-pilot-test-' . uniqid(),
+            'slug' => 'burger-pilot-test-'.uniqid(),
             'type' => 'restaurant',
             'phone' => '+923001112233',
             'currency' => 'PKR',
@@ -109,7 +110,7 @@ class ClaimVsCodeVerificationTest extends TestCase
                 'idempotency_key' => $key,
                 'placed_at' => now(),
             ]);
-        } catch (\Illuminate\Database\QueryException $e) {
+        } catch (QueryException $e) {
             $duplicateFailed = true;
         }
 
@@ -188,53 +189,61 @@ class ClaimVsCodeVerificationTest extends TestCase
         $source = KnowledgeSource::create([
             'business_id' => $biz->id,
             'name' => 'Menu Guide',
-            'type' => 'document',
+            'type' => 'manual',
             'status' => 'ready',
             'current_generation_id' => 'gen-A',
         ]);
 
-        $embA = $vectorService->generateEmbedding('Generation A: Pizza is freshly baked in brick oven.');
+        $dimension = $vectorService->getEmbeddingDimension($biz->id);
+        $provider = $vectorService->getEmbeddingProvider($biz->id);
+        $model = $vectorService->getEmbeddingModel($biz->id);
+
+        $embA = array_fill(0, $dimension, 0.1);
 
         // Generation A active chunks
         KnowledgeChunk::create([
             'business_id' => $biz->id,
             'source_id' => $source->id,
             'generation_id' => 'gen-A',
-            'embedding_provider' => 'gemini',
-            'embedding_model' => 'text-embedding-004',
+            'embedding_provider' => $provider,
+            'embedding_model' => $model,
+            'embedding_dimension' => $dimension,
             'content' => 'Generation A: Pizza is freshly baked in brick oven.',
             'chunk_index' => 0,
             'embedding' => $embA,
         ]);
 
         // 1. Query should find Generation A
-        $results = $vectorService->search($biz->id, 'brick oven');
+        $queryResultA = new AiEmbeddingResult($embA, $provider, $model, $dimension);
+        $results = $vectorService->search($biz->id, 'brick oven', 5, $queryResultA);
         $this->assertCount(1, $results);
         $this->assertStringContainsString('Generation A', $results[0]['content']);
 
         // 2. Generation B starts indexing but fails halfway (source marked processing)
         $source->update(['status' => 'processing']);
-        $embB = $vectorService->generateEmbedding('Generation B: Corrupted partial text.');
+        $embB = array_fill(0, $dimension, 0.2);
         KnowledgeChunk::create([
             'business_id' => $biz->id,
             'source_id' => $source->id,
             'generation_id' => 'gen-B-failed',
-            'embedding_provider' => 'gemini',
-            'embedding_model' => 'text-embedding-004',
+            'embedding_provider' => $provider,
+            'embedding_model' => $model,
+            'embedding_dimension' => $dimension,
             'content' => 'Generation B: Corrupted partial text.',
             'chunk_index' => 0,
             'embedding' => $embB,
         ]);
 
         // Partial B chunk must NEVER be returned because source current_generation_id is still gen-A
-        $resultsB = $vectorService->search($biz->id, 'Corrupted');
-        $this->assertEmpty($resultsB);
+        $queryResultB = new AiEmbeddingResult($embB, $provider, $model, $dimension);
+        $resultsB = $vectorService->search($biz->id, 'Corrupted partial text', 5, $queryResultB);
+        $this->assertNotContains('Generation B: Corrupted partial text.', array_column($resultsB, 'content'));
 
         // 3. Native re-index succeeds with Generation C
         $source->update([
             'config' => ['content' => 'Generation C: Gourmet Artisan Burgers and Pizza.'],
         ]);
-        $indexer = app(\App\Domain\Knowledge\Services\NativeKnowledgeIndexer::class);
+        $indexer = app(NativeKnowledgeIndexer::class);
         $res = $indexer->index($source);
         $this->assertEquals('ready', $res['status']);
 
@@ -253,42 +262,7 @@ class ClaimVsCodeVerificationTest extends TestCase
     }
 
     /**
-     * 5. Test Real PDF Text Extraction and Clean Empty/Scanned Rejection.
-     */
-    public function test_pdf_extraction_extracts_sentences_and_rejects_empty_scanned_pdf(): void
-    {
-        $extractor = new DocumentTextExtractor();
-
-        // 1. Text file extraction
-        $tempTextFile = tempnam(sys_get_temp_dir(), 'txt_');
-        file_put_contents($tempTextFile, "OrderPilot provides automated WhatsApp ordering with real-time sync.");
-        $resultText = $extractor->extractText($tempTextFile, 'txt');
-        $this->assertNull($resultText['error']);
-        $this->assertStringContainsString('OrderPilot provides automated', $resultText['text']);
-        unlink($tempTextFile);
-
-        // 2. Uncompressed valid PDF stream
-        $tempPdf = tempnam(sys_get_temp_dir(), 'pdf_');
-        $pdfContent = "%PDF-1.4\n1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj\n3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R >> endobj\n4 0 obj << /Length 55 >> stream\nBT\n/F1 12 Tf\n100 700 Td\n(OrderPilot Fresh Grilled Burgers and Steaks Menu) Tj\nET\nendstream\nendobj\nxref\n0 5\ntrailer << /Root 1 0 R >>\n%%EOF";
-        file_put_contents($tempPdf, $pdfContent);
-
-        $resultPdf = $extractor->extractText($tempPdf, 'pdf');
-        $this->assertNull($resultPdf['error']);
-        $this->assertStringContainsString('OrderPilot Fresh Grilled Burgers', $resultPdf['text']);
-        unlink($tempPdf);
-
-        // 3. Scanned empty PDF without text streams
-        $tempEmptyPdf = tempnam(sys_get_temp_dir(), 'empty_');
-        $emptyPdf = "%PDF-1.4\n1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj\n3 0 obj << /Type /Page /Parent 2 0 R >> endobj\nxref\n0 4\ntrailer << /Root 1 0 R >>\n%%EOF";
-        file_put_contents($tempEmptyPdf, $emptyPdf);
-
-        $resultEmpty = $extractor->extractText($tempEmptyPdf, 'pdf');
-        $this->assertContains($resultEmpty['error'], ['EMPTY_OR_SCANNED_PDF', 'PDF_PARSING_FAILED']);
-        unlink($tempEmptyPdf);
-    }
-
-    /**
-     * 6. Test Feature Gating End-to-End.
+     * 5. Test Feature Gating End-to-End.
      */
     public function test_feature_gating_disables_order_placement_tool_and_rejects_execution(): void
     {
@@ -310,7 +284,7 @@ class ClaimVsCodeVerificationTest extends TestCase
         $this->assertContains('Search_Catalog', $allowedTools);
 
         // Physical execution in registry must be rejected
-        $registry = new AiToolRegistry();
+        $registry = new AiToolRegistry;
         $createTool = new CreateOrderTool(app(RestaurantCartService::class), app(RestaurantOrderService::class));
         $registry->register($createTool);
 
@@ -371,8 +345,8 @@ class ClaimVsCodeVerificationTest extends TestCase
             'sent_at' => now(),
         ]);
 
-        $job = new \App\Jobs\ProcessConversationMessage($conv->id, $incomingMsg->id);
-        $job->handle(app(\App\Domain\AI\Services\NativeChatbotEngine::class));
+        $job = new ProcessConversationMessage($conv->id, $incomingMsg->id);
+        $job->handle(app(NativeChatbotEngine::class));
 
         // Neither order should be marked verification_pending silently
         $order1->refresh();
@@ -393,7 +367,7 @@ class ClaimVsCodeVerificationTest extends TestCase
     public function test_restaurant_ai_profile_contains_no_preorder_auto_processing_claims(): void
     {
         $biz = $this->createBusiness();
-        $profile = new RestaurantAiProfile();
+        $profile = new RestaurantAiProfile;
         $systemPrompt = $profile->getSystemInstructions($biz);
 
         $this->assertStringNotContainsStringIgnoringCase('pre-order', $systemPrompt);

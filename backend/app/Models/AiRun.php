@@ -11,7 +11,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class AiRun extends Model
 {
-    use HasFactory, HasUuid, BelongsToBusiness;
+    use BelongsToBusiness, HasFactory, HasUuid;
 
     protected $fillable = [
         'business_id',
@@ -52,5 +52,10 @@ class AiRun extends Model
     public function toolCalls(): HasMany
     {
         return $this->hasMany(AiToolCall::class, 'ai_run_id');
+    }
+
+    public function providerCalls(): HasMany
+    {
+        return $this->hasMany(AiProviderCall::class, 'ai_run_id');
     }
 }

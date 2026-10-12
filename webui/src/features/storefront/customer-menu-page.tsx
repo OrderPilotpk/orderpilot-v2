@@ -13,6 +13,7 @@ import {
   StarIcon,
   TagIcon,
   Trash2Icon,
+  UtensilsCrossedIcon,
   XIcon,
 } from "lucide-react"
 
@@ -21,7 +22,7 @@ import { Card, CardContent } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
 import { cn } from "@/lib/utils"
 
-type FulfillmentMode = "delivery" | "pickup"
+type FulfillmentMode = "delivery" | "pickup" | "dine_in"
 type MobileMenuTab = "menu" | "deals" | "cart" | "account"
 
 type RestaurantSummary = {
@@ -31,6 +32,8 @@ type RestaurantSummary = {
   phone: string
   rating: number
   isOpen: boolean
+  deliveryEnabled?: boolean
+  takeawayEnabled?: boolean
 }
 
 type MenuCategory = {
@@ -47,6 +50,8 @@ type MenuProduct = {
   price: number
   imageUrl: string
   variations?: string[]
+  variants?: Array<{ id: string; name: string; price: number }>
+  addOns?: Array<{ id: string; name: string; price: number; imageUrl?: string }>
   badge?: string
 }
 
@@ -82,18 +87,22 @@ type CustomerCartItem = {
   imageUrl: string
   price: number
   quantity: number
+  variantId?: string
+  selectedAddOns?: Array<{ id: string; name: string; price: number }>
 }
 
 type CustomerMenuPageProps = {
-  restaurant?: RestaurantSummary
-  categories?: MenuCategory[]
-  products?: MenuProduct[]
-  deals?: MenuDeal[]
-  cartItems?: CustomerCartItem[]
+  restaurant: RestaurantSummary
+  categories: MenuCategory[]
+  products: MenuProduct[]
+  deals: MenuDeal[]
+  cartItems: CustomerCartItem[]
   currencyLabel?: string
   deliveryFee?: number
   tax?: number
   fulfillmentMode?: FulfillmentMode
+  isDineIn?: boolean
+  tableNumber?: string | null
   activeMobileTab?: MobileMenuTab
   onFulfillmentModeChange?: (mode: FulfillmentMode) => void
   onProductSelect?: (product: MenuProduct) => void
@@ -105,336 +114,6 @@ type CustomerMenuPageProps = {
   onMobileTabChange?: (tab: MobileMenuTab) => void
   className?: string
 }
-
-const IMAGE_1 =
-  "https://lh3.googleusercontent.com/aida-public/AB6AXuC0exodvfWABH8f_Cogle-WMjYgfP4gBIfx3x0cV0IgvGW3yhdSqY5mDlmhQDnvYTVluCZdYUj10fc4YiRq_JK_P0-z_6sFTxXuKhF9MgEiK_9SyXume6Ubm8d6WXHhGsHVAYqrJf1cyl48vRv8agC78KHQl1xhrkEqgk5XJ-uKGnEaZcyAAYYCasQdJcLwzCxI1g5AJfqxD0yEXkoI_kJyqlo0aj4fg7D4Vmild5fgxKq4914xE90Zg9GULEG8uLEph-c7nJXgQATP"
-const IMAGE_2 =
-  "https://lh3.googleusercontent.com/aida-public/AB6AXuDCMvg8oNsgAvlEZGe85VsCARpu5gVTz4flK-qT7z6n8j6R74mX1-b__tM7yci6hUdJStoMhLF8bNeuU9CHgl7ZlZJw96-1pY-hFB7-y_zj38zjAqkStK8E6XRlryxW4sLIht0YZnGHTbqbGCjb2AlqWTQQdmhjheVn_WCSWyfO7qPsXnZo9bl8PN9hA81wzOPr3R7jNlCPugA01ZjeboeSoU07Dhu6TVZb6gPJBzk2k_GKYUsqgZ5JEESgUDSsgWDy8Lw6sNZMfhuM"
-const IMAGE_3 =
-  "https://lh3.googleusercontent.com/aida-public/AB6AXuDn6Co2F5381vcatgxNioXzAxujXnsT6EacDjs1h81Ho-eFPfx7hUcYVKIkdH4jq8fui9JvJqQIGTO_VqsDiwX5qVtcC4avwL8wIveIlyhdv2xwFM_ycThdxb29rRtBycEma6PPAooGyPY-fAZ-7oYRU6h3gkez5H5RfwXBEJUCLajuOq9B7ybl61Ke8XKlMrO5Wt7i2FCJ20E_XPCAD8EJFZVBzez92RV0q77XUph_8Ar7fvmYMlNbtWSs8kemp3Ojbh397WTmR6DZ"
-const IMAGE_4 =
-  "https://lh3.googleusercontent.com/aida-public/AB6AXuAeHLWtsWfMTNbbVsR5XD_zWTTKfq2YrN0Sqjl2cvvgyTnjBW6eCmKE6MsTvn79fSX0rNIsrYzRPF2jKhjzB0VKC7qNiH6O9NOwfASU5W7GwkP72FQSevLl-v0nkBsmMiVozVlCx3dXXeoy3cVsY-Bz-I4QNlKu-PtDoC8hNj4lQqLvTnzR73plcCuvCA-8De9zid3rvfxyPoVl7L9vIWsh9Q3zONyit7bIe479GDR9rvi8PPFJqNiaU6ThwYRclwFKr3rifrapl-qR"
-const IMAGE_5 =
-  "https://lh3.googleusercontent.com/aida-public/AB6AXuCuxUVB57NwRpjbvOwtk4IcAhApB-DAhoKRabHTI2hRgPiej9YyDBD0YD5Twh2bqerJzcrTbBmqzvkCFLS-I6WiRwzNwbG5UmbcLHgtfpj5VXrK69aQADE7Gt-SkGioZ9__0HBPRocSrLUb-mNqFUQA2xVb7lTopA-Euyab8q9YXM2T-Tj-r8eRUJcatMLNYMURWAcqqj1Exq48OqGX_-KO4N9-9l6SXlqGERN46CSsM7VSEAXmqqzN8gJ7b30y2RIIY6OVScm5l5qq"
-const IMAGE_6 =
-  "https://lh3.googleusercontent.com/aida-public/AB6AXuAVum3VkArOQoMJ511ORx6IkDk2zE4KYlU0sGCTniZ1zF6gHvgTa5ssluaaqTpWe6PoMA3Shcp8TyCv0H5lfEICeqzeRMdgBqC-j-hsJK_it0WWGnPtf0LrXTXkB3dFp2SggzWsQ20H_TLHZ-Y0uC-GlU7BWmNElBHCbh4KdlaKAW_3H2d8m3g_egDI5qJZs5rCFlnAx4K_p3wqLTKkDdOwh8nLo5u0q9pE42a5XZLfI8sCzLin4abr4xP6idfwkvX1QN17SREzu6ZY"
-
-const DEFAULT_RESTAURANT: RestaurantSummary = {
-  name: "Kababjees Fried Chicken – DHA Phase 5",
-  imageUrl:
-    "https://lh3.googleusercontent.com/aida-public/AB6AXuATY8qxDSskCnGYmbdy-IwZ4x7iilDHoCLtXUC14G-vZKWJ_vkvPqqdDg-GBrHDCdCnTEoU3n2a0H563ryk4X7H9tO6VeMoQhCQXMze6PtLHuop_JLE_hFGWUa6Z0YqtCEGFCNzfLyrwiO5QPZkjfQUDLcVxFNF8e1_AY8pWKb7_bmaomwW8xdKpOOUCI8K0KDgcOLsnSEQu50q6-Li6gdH_kPxhoYV1xqv4DYfF5HdOv3DMWYn88vJraw-F7bGe8hEpKqAZYwchCBb",
-  address: "Main Auto Bhan Road, Hyderabad",
-  phone: "+92 22 1234567",
-  rating: 5,
-  isOpen: true,
-}
-
-const DEFAULT_CATEGORIES: MenuCategory[] = [
-  { id: "popular", name: "Popular", itemCount: 6 },
-  { id: "pizza", name: "Pizza", itemCount: 12 },
-  { id: "burgers", name: "Burgers", itemCount: 8 },
-  { id: "wraps", name: "Wraps", itemCount: 5 },
-  { id: "sides", name: "Sides", itemCount: 4 },
-  { id: "drinks", name: "Drinks", itemCount: 10 },
-  { id: "desserts", name: "Desserts", itemCount: 6 },
-]
-
-const DEFAULT_PRODUCTS: MenuProduct[] = [
-  {
-    id: "chicken-fajita",
-    categoryId: "popular",
-    name: "Chicken Fajita",
-    description:
-      "Spiced fajita chicken, onions, bell peppers, and a signature tomato sauce blend.",
-    price: 1699,
-    imageUrl: IMAGE_1,
-    badge: "Best Seller",
-  },
-  {
-    id: "pepperoni",
-    categoryId: "popular",
-    name: "Pepperoni",
-    description:
-      "Generous layers of beef pepperoni and extra mozzarella cheese on our original crust.",
-    price: 1549,
-    imageUrl: IMAGE_2,
-    variations: ["Large", "Medium", "Small"],
-  },
-  {
-    id: "tikka-delight",
-    categoryId: "pizza",
-    name: "Tikka Delight",
-    description:
-      "Authentic chicken tikka chunks with onions and a spicy yogurt drizzle.",
-    price: 1799,
-    imageUrl: IMAGE_5,
-    variations: ["Large", "Medium", "Small"],
-  },
-  {
-    id: "cheese-lover",
-    categoryId: "pizza",
-    name: "Cheese Lover",
-    description:
-      "A rich blend of mozzarella, cheddar, and parmesan for the ultimate cheese experience.",
-    price: 1499,
-    imageUrl: IMAGE_6,
-    variations: ["Large", "Medium", "Small"],
-  },
-  {
-    id: "zinger-burger",
-    categoryId: "burgers",
-    name: "Zinger Burger",
-    description:
-      "Our signature crispy chicken fillet with fresh lettuce and spicy mayo.",
-    price: 799,
-    imageUrl: IMAGE_5,
-    variations: ["Large", "Medium", "Small"],
-  },
-  {
-    id: "beef-smash",
-    categoryId: "burgers",
-    name: "Beef Smash",
-    description:
-      "Two smashed beef patties, caramelized onions, and house-made special sauce.",
-    price: 949,
-    imageUrl: IMAGE_3,
-    variations: ["Large", "Medium", "Small"],
-  },
-  {
-    id: "chicken-twister",
-    categoryId: "wraps",
-    name: "Chicken Twister",
-    description:
-      "Crispy chicken strips wrapped in a soft tortilla with fresh salad and mayo.",
-    price: 699,
-    imageUrl: IMAGE_4,
-    variations: ["Large", "Medium", "Small"],
-  },
-  {
-    id: "fajita-wrap",
-    categoryId: "wraps",
-    name: "Fajita Wrap",
-    description:
-      "Grilled fajita chicken with peppers and onions in a toasted wrap.",
-    price: 749,
-    imageUrl: IMAGE_6,
-    variations: ["Large", "Medium", "Small"],
-  },
-  {
-    id: "garlic-bread",
-    categoryId: "sides",
-    name: "Garlic Bread",
-    description: "Buttery toasted bread with garlic herbs and melted cheese.",
-    price: 399,
-    imageUrl: IMAGE_1,
-    variations: ["Standard"],
-  },
-  {
-    id: "potato-wedges",
-    categoryId: "sides",
-    name: "Potato Wedges",
-    description: "Crispy seasoned potato wedges served with garlic mayo dip.",
-    price: 449,
-    imageUrl: IMAGE_5,
-    variations: ["Standard"],
-  },
-  {
-    id: "coke-15l",
-    categoryId: "drinks",
-    name: "Coke 1.5L",
-    description: "Chilled 1.5 liter Coca-Cola bottle.",
-    price: 250,
-    imageUrl: IMAGE_2,
-    variations: ["1.5L"],
-  },
-  {
-    id: "mineral-water",
-    categoryId: "drinks",
-    name: "Mineral Water",
-    description: "Refreshing 500ml purified mineral water.",
-    price: 100,
-    imageUrl: IMAGE_3,
-    variations: ["500ml"],
-  },
-  {
-    id: "choco-lava-cake",
-    categoryId: "desserts",
-    name: "Choco Lava Cake",
-    description: "Warm chocolate cake with a gooey molten center.",
-    price: 599,
-    imageUrl: IMAGE_4,
-    variations: ["Standard"],
-  },
-  {
-    id: "ice-cream-cup",
-    categoryId: "desserts",
-    name: "Ice Cream Cup",
-    description: "Creamy vanilla ice cream served with chocolate syrup.",
-    price: 349,
-    imageUrl: IMAGE_1,
-    variations: ["Standard"],
-  },
-]
-
-const DEFAULT_DEALS: MenuDeal[] = [
-  {
-    id: "bogo",
-    title: "Buy 1 Get 1 Free",
-    description: "On all medium pizzas",
-    imageUrl: IMAGE_1,
-    badge: "Limited Time",
-    price: 1899,
-    originalPrice: 3098,
-    products: [
-      {
-        id: "bogo-medium-1",
-        name: "Medium Chicken Fajita Pizza",
-        quantity: 1,
-        description: "Original crust with signature sauce and mozzarella.",
-      },
-      {
-        id: "bogo-medium-2",
-        name: "Medium Pepperoni Pizza",
-        quantity: 1,
-        description: "Beef pepperoni and extra cheese on original crust.",
-      },
-    ],
-    terms: [
-      "Valid on selected medium pizzas only.",
-      "Extra toppings are charged separately.",
-      "Cannot be combined with additional coupon discounts.",
-    ],
-    frequentlyBoughtTogether: [
-      { id: "bogo-pepsi", name: "Pepsi - 345 ml", price: 100, imageUrl: IMAGE_2 },
-      { id: "bogo-dip", name: "Garlic Mayo Dip", price: 100, imageUrl: IMAGE_6 },
-      { id: "bogo-wedges", name: "Potato Wedges", price: 349, imageUrl: IMAGE_5 },
-    ],
-  },
-  {
-    id: "family-feast",
-    title: "Family Feast",
-    description: "2 Large + 1.5L Drink",
-    imageUrl: IMAGE_2,
-    badge: "Best Value",
-    price: 3399,
-    originalPrice: 4148,
-    products: [
-      {
-        id: "family-feast-1",
-        name: "Large Chicken Fajita Pizza",
-        quantity: 1,
-        description: "Loaded with fajita chicken, onions, and peppers.",
-      },
-      {
-        id: "family-feast-2",
-        name: "Large Pepperoni Pizza",
-        quantity: 1,
-        description: "Beef pepperoni layered with extra mozzarella.",
-      },
-      {
-        id: "family-feast-3",
-        name: "Coke 1.5L",
-        quantity: 1,
-        description: "Chilled family-size drink included in the bundle.",
-      },
-    ],
-    terms: [
-      "Crust upgrade pricing applies if selected in-store.",
-      "Flavor combination may vary by availability.",
-      "Available while daily allocation lasts.",
-    ],
-    frequentlyBoughtTogether: [
-      { id: "family-coleslaw", name: "Coleslaw", price: 180, imageUrl: IMAGE_4 },
-      { id: "family-bread", name: "Garlic Bread", price: 299, imageUrl: IMAGE_1 },
-      { id: "family-cake", name: "Choco Lava Cake", price: 499, imageUrl: IMAGE_4 },
-    ],
-  },
-  {
-    id: "weekday-special",
-    title: "Weekday Special",
-    description: "Flat 20% Off on Burgers",
-    imageUrl: IMAGE_3,
-    badge: "Weekday Only",
-    price: 759,
-    originalPrice: 949,
-    products: [
-      {
-        id: "weekday-special-1",
-        name: "Beef Smash Burger",
-        quantity: 1,
-        description: "Two smashed patties with onions and special sauce.",
-      },
-      {
-        id: "weekday-special-2",
-        name: "Fries",
-        quantity: 1,
-        description: "Crispy side served with burger meals.",
-      },
-    ],
-    terms: [
-      "Available Monday to Thursday only.",
-      "Add-ons and drinks are billed separately.",
-      "Not available on public holidays.",
-    ],
-    frequentlyBoughtTogether: [
-      { id: "weekday-fries", name: "Fries", price: 150, imageUrl: IMAGE_4 },
-      { id: "weekday-drink", name: "7up - 345 ml", price: 100, imageUrl: IMAGE_2 },
-    ],
-  },
-  {
-    id: "lunch-deal",
-    title: "Lunch Deal",
-    description: "Personal Pizza + Drink",
-    imageUrl: IMAGE_4,
-    badge: "Lunch Hours",
-    price: 999,
-    originalPrice: 1249,
-    products: [
-      {
-        id: "lunch-deal-1",
-        name: "Personal Pizza",
-        quantity: 1,
-        description: "Choose from selected personal pizza flavors.",
-      },
-      {
-        id: "lunch-deal-2",
-        name: "345 ml Soft Drink",
-        quantity: 1,
-        description: "Pepsi, 7up, Mirinda, or Mountain Dew.",
-      },
-    ],
-    terms: [
-      "Available from 12 PM to 4 PM.",
-      "Drink flavor is subject to stock availability.",
-      "Upgrade to larger pizza is not included in this price.",
-    ],
-    frequentlyBoughtTogether: [
-      { id: "lunch-water", name: "Mineral Water - 500 ml", price: 80, imageUrl: IMAGE_3 },
-      { id: "lunch-cake", name: "Choco Lava Cake", price: 499, imageUrl: IMAGE_4 },
-    ],
-  },
-]
-
-const DEFAULT_CART_ITEMS: CustomerCartItem[] = [
-  {
-    id: "cart-chicken-fajita",
-    productId: "chicken-fajita",
-    name: "Chicken Fajita",
-    details: "Small • Thin Crust",
-    imageUrl: IMAGE_5,
-    price: 1699,
-    quantity: 1,
-  },
-  {
-    id: "cart-zinger",
-    productId: "zinger-burger",
-    name: "Zinger",
-    details: "No Mayo",
-    imageUrl: IMAGE_4,
-    price: 799,
-    quantity: 1,
-  },
-]
 
 function formatMoney(amount: number, currencyLabel: string) {
   return `${currencyLabel} ${Math.round(amount).toLocaleString("en-PK")}`
@@ -513,60 +192,87 @@ function ProductCard({
 }
 
 function CartSummary({
+  restaurant,
   cartItems,
   currencyLabel,
-  deliveryFee,
   tax,
   fulfillmentMode,
   onFulfillmentModeChange,
   onCartItemRemove,
   onCartItemQuantityChange,
   onCheckout,
+  isDineIn,
+  tableNumber,
 }: Pick<
   CustomerMenuPageProps,
+  | "restaurant"
   | "cartItems"
   | "currencyLabel"
-  | "deliveryFee"
   | "tax"
   | "fulfillmentMode"
   | "onFulfillmentModeChange"
   | "onCartItemRemove"
   | "onCartItemQuantityChange"
   | "onCheckout"
+  | "isDineIn"
+  | "tableNumber"
 >) {
   const items = cartItems ?? []
   const currency = currencyLabel ?? "Rs."
   const mode = fulfillmentMode ?? "delivery"
+  const isDineInActive = Boolean(isDineIn || mode === "dine_in")
   const subtotal = items.reduce(
     (total, item) => total + item.price * item.quantity,
     0,
   )
-  const appliedDeliveryFee = mode === "delivery" ? (deliveryFee ?? 0) : 0
-  const total = subtotal + appliedDeliveryFee + (tax ?? 0)
+  const total = subtotal + (tax ?? 0)
+
+  const deliveryEnabled = restaurant.deliveryEnabled ?? true
+  const takeawayEnabled = restaurant.takeawayEnabled ?? true
+  const isBothChannelsDisabled = !isDineInActive && !deliveryEnabled && !takeawayEnabled
 
   return (
     <Card className="gap-0 overflow-hidden rounded-xl border border-[#d9e4d6] bg-white py-0 shadow-md">
       <div className="border-b border-[#d9e4d6] bg-[#e5f1e5] p-5">
-
-
-        <div className=" grid grid-cols-2 gap-1 rounded-lg bg-[#ebf7eb] p-1">
-          {(["delivery", "pickup"] as const).map((modeOption) => (
-            <Button
-              className={cn(
-                "h-9 rounded-md border text-sm shadow-none",
-                mode === modeOption
-                  ? "border-[#196E19] bg-white text-[#196E19] hover:bg-white"
-                  : "border-transparent bg-transparent text-[#59635a] hover:bg-[#e0ebe0]",
-              )}
-              key={modeOption}
-              onClick={() => onFulfillmentModeChange?.(modeOption)}
-              type="button"
-              variant="ghost"
-            >
-              {modeOption === "delivery" ? "Delivery" : "Pick-up"}
-            </Button>
-          ))}
-        </div>
+        {isDineInActive ? (
+          <div className="flex items-center justify-between rounded-lg bg-[#ebf7eb] px-3.5 py-2.5 text-sm font-semibold text-[#196E19]">
+            <span className="flex items-center gap-2">
+              <UtensilsCrossedIcon className="size-4" />
+              <span>Dine-In • Table {tableNumber || ""}</span>
+            </span>
+            <span className="rounded-full bg-white px-2 py-0.5 text-xs font-medium text-[#196E19] shadow-xs">
+              Serving at table
+            </span>
+          </div>
+        ) : isBothChannelsDisabled ? (
+          <div className="rounded-lg bg-amber-50 border border-amber-200 p-3 text-xs font-medium text-amber-800 text-center">
+            Online delivery and pickup ordering is currently unavailable for this restaurant.
+          </div>
+        ) : (
+          <div className=" grid grid-cols-2 gap-1 rounded-lg bg-[#ebf7eb] p-1">
+            {(["delivery", "pickup"] as const).map((modeOption) => {
+              const isDisabled = (modeOption === "delivery" && !deliveryEnabled) || (modeOption === "pickup" && !takeawayEnabled)
+              return (
+                <Button
+                  className={cn(
+                    "h-9 rounded-md border text-sm shadow-none",
+                    mode === modeOption && !isDisabled
+                      ? "border-[#196E19] bg-white text-[#196E19] hover:bg-white"
+                      : "border-transparent bg-transparent text-[#59635a] hover:bg-[#e0ebe0]",
+                    isDisabled && "opacity-50 cursor-not-allowed pointer-events-none text-slate-400"
+                  )}
+                  disabled={isDisabled}
+                  key={modeOption}
+                  onClick={() => !isDisabled && onFulfillmentModeChange?.(modeOption)}
+                  type="button"
+                  variant="ghost"
+                >
+                  {modeOption === "delivery" ? (deliveryEnabled ? "Delivery" : "Delivery Disabled") : (takeawayEnabled ? "Pick-up" : "Pick-up Disabled")}
+                </Button>
+              )
+            })}
+          </div>
+        )}
       </div>
 
       <CardContent className="space-y-4 p-5">
@@ -654,9 +360,9 @@ function CartSummary({
             </p>
           </div>
           <div className="text-center">
-            <p className="text-xs text-[#59635a]">Delivery</p>
+            <p className="text-xs text-[#59635a]">{isDineInActive ? "Dine-In" : mode === "pickup" ? "Pickup" : "Delivery"}</p>
             <p className="mt-0.5 font-semibold text-[#141e17]">
-              {formatMoney(appliedDeliveryFee, currency)}
+              {isDineInActive || mode === "pickup" ? "Included" : "Calculated at checkout"}
             </p>
           </div>
           <div className="text-right">
@@ -668,7 +374,7 @@ function CartSummary({
         </div>
 
         <div className="flex items-center justify-between border-t border-[#bfcab8] pt-4">
-          <span className="text-sm text-[#59635a]">Total</span>
+          <span className="text-sm text-[#59635a]">{mode === "delivery" && !isDineInActive ? "Subtotal before delivery" : "Total"}</span>
           <span className="text-xl font-bold text-[#141e17]">
             {formatMoney(total, currency)}
           </span>
@@ -676,7 +382,7 @@ function CartSummary({
 
         <Button
           className="h-12 w-full rounded-lg text-base font-semibold"
-          disabled={!items.length}
+          disabled={!items.length || isBothChannelsDisabled}
           onClick={onCheckout}
           type="button"
         >
@@ -689,15 +395,16 @@ function CartSummary({
 }
 
 export function CustomerMenuPage({
-  restaurant = DEFAULT_RESTAURANT,
-  categories = DEFAULT_CATEGORIES,
-  products = DEFAULT_PRODUCTS,
-  deals = DEFAULT_DEALS,
-  cartItems = DEFAULT_CART_ITEMS,
+  restaurant,
+  categories,
+  products,
+  deals,
+  cartItems,
   currencyLabel = "Rs.",
-  deliveryFee = 150,
   tax = 0,
   fulfillmentMode = "delivery",
+  isDineIn = false,
+  tableNumber,
   activeMobileTab = "menu",
   onFulfillmentModeChange,
   onProductSelect,
@@ -1043,14 +750,16 @@ export function CustomerMenuPage({
           <aside className="hidden lg:col-span-4 lg:block">
             <div className="sticky top-6">
               <CartSummary
+                restaurant={restaurant}
                 cartItems={cartItems}
                 currencyLabel={currencyLabel}
-                deliveryFee={deliveryFee}
                 fulfillmentMode={fulfillmentMode}
+                isDineIn={isDineIn}
                 onCartItemQuantityChange={onCartItemQuantityChange}
                 onCartItemRemove={onCartItemRemove}
                 onCheckout={onCheckout}
                 onFulfillmentModeChange={onFulfillmentModeChange}
+                tableNumber={tableNumber}
                 tax={tax}
               />
             </div>

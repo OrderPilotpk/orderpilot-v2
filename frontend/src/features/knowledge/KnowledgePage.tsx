@@ -1,8 +1,10 @@
 import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { toast } from 'sonner';
 import { useKnowledge } from '../../hooks/useKnowledge';
 import { Button } from '../../components/ui/button';
 import { Card, CardTitle } from '../../components/ui/card';
+import { ConfirmModal } from '../../components/ui/confirm-modal';
 import { Input } from '../../components/ui/input';
 import {
   Dialog,
@@ -27,8 +29,6 @@ import {
   Phone,
   Mail,
   Info,
-  FileText,
-  Upload,
 } from 'lucide-react';
 
 import { useWorkspaceStore } from '../../store/workspace.store';
@@ -46,22 +46,25 @@ export function KnowledgePage() {
     sources,
     syncWebsite,
     isSyncingWebsite,
-    uploadDocument,
-    isUploadingDocument,
     resyncSource,
     deleteSource,
+    faqsError,
+    sourcesError,
+    isLoadingFaqs,
+    isLoadingSources,
   } = useKnowledge();
-  const { currentWorkspace, setWorkspace } = useWorkspaceStore();
+  const { currentWorkspace, currentUser, setWorkspace } = useWorkspaceStore();
+  const canMutate = currentUser.role === 'owner' || currentUser.role === 'manager';
+  const isRestaurant = currentWorkspace.vertical === 'restaurant';
 
   // Load live workspace from backend
   useEffect(() => {
+    setInstructions('');
     workspaceApi.getWorkspace().then((ws) => {
       setWorkspace(ws);
-      if (ws.aiInstructions) {
-        setInstructions(ws.aiInstructions);
-      }
-    }).catch(() => {});
-  }, [setWorkspace]);
+      setInstructions(ws.aiInstructions ?? '');
+    }).catch(() => setInstructions(''));
+  }, [currentWorkspace.id, setWorkspace]);
 
   // Business Info Edit Modal
   const [bizModalOpen, setBizModalOpen] = useState(false);
@@ -78,6 +81,7 @@ export function KnowledgePage() {
 
   // Delivery Zone Modal
   const [zoneModalOpen, setZoneModalOpen] = useState(false);
+  const [zoneToDelete, setZoneToDelete] = useState<DeliveryZone | null>(null);
   const [zoneError, setZoneError] = useState<string | null>(null);
   const [editingZoneId, setEditingZoneId] = useState<string | null>(null);
   const [zoneName, setZoneName] = useState('');
@@ -94,29 +98,18 @@ export function KnowledgePage() {
   const [newIsActive, setNewIsActive] = useState(true);
 
   const websiteSource = sources.find((s) => s.type === 'website');
-  const documentSources = sources.filter((s) => s.type === 'document');
 
   // Website sync state
-  const defaultUrl = `https://${currentWorkspace.slug || 'business'}.pk`;
-  const [websiteUrl, setWebsiteUrl] = useState(defaultUrl);
+  const [websiteUrl, setWebsiteUrl] = useState('');
 
   useEffect(() => {
-    if (websiteSource?.config?.url) {
-      setWebsiteUrl(websiteSource.config.url);
+    if (websiteSource?.url) {
+      setWebsiteUrl(websiteSource.url);
     }
-  }, [websiteSource?.config?.url]);
-
-  // Document upload modal state
-  const [docModalOpen, setDocModalOpen] = useState(false);
-  const [docTitle, setDocTitle] = useState('');
-  const [docContent, setDocContent] = useState('');
-  const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  }, [websiteSource?.url]);
 
   // Additional instructions state
-  const [instructions, setInstructions] = useState(
-    currentWorkspace.aiInstructions ||
-      'Keep replies short and friendly.\nUse Roman Urdu when the customer writes in Roman Urdu.\nNever promise an unavailable item or variant.\nConfirm delivery address before asking for order confirmation.'
-  );
+  const [instructions, setInstructions] = useState(currentWorkspace.aiInstructions || '');
   const [savedInstructions, setSavedInstructions] = useState(false);
   const [isSavingBiz, setIsSavingBiz] = useState(false);
   const [isSavingZone, setIsSavingZone] = useState(false);
@@ -139,8 +132,32 @@ export function KnowledgePage() {
 
   const handleSaveBizInfo = async (e: React.FormEvent) => {
     e.preventDefault();
-    setIsSavingBiz(true);
     setBizError(null);
+
+    if (editDeliveryFee === '' || editDeliveryFee === null || editDeliveryFee === undefined) {
+      setBizError('Default delivery fee is required.');
+      toast.error('Default delivery fee is required.');
+      return;
+    }
+    const parsedDeliveryFee = Number(editDeliveryFee);
+    if (isNaN(parsedDeliveryFee) || parsedDeliveryFee < 0) {
+      setBizError('Default delivery fee must be a valid non-negative number.');
+      toast.error('Default delivery fee must be a valid non-negative number.');
+      return;
+    }
+
+    let parsedMinOrder: number | null = null;
+    if (editMinOrder !== '' && editMinOrder !== null && editMinOrder !== undefined) {
+      const numMin = Number(editMinOrder);
+      if (isNaN(numMin) || numMin < 0) {
+        setBizError('Default minimum order must be a valid non-negative number.');
+        toast.error('Default minimum order must be a valid non-negative number.');
+        return;
+      }
+      parsedMinOrder = numMin;
+    }
+
+    setIsSavingBiz(true);
     const payload = {
       address: editAddress,
       city: editCity,
@@ -149,15 +166,18 @@ export function KnowledgePage() {
       whatsappPhone: editWhatsappPhone,
       email: editEmail,
       description: editDescription,
-      deliveryFee: editDeliveryFee !== '' && editDeliveryFee !== null && editDeliveryFee !== undefined ? Number(editDeliveryFee) : null,
-      minOrder: editMinOrder !== '' && editMinOrder !== null && editMinOrder !== undefined ? Number(editMinOrder) : null,
+      deliveryFee: parsedDeliveryFee,
+      minOrder: parsedMinOrder,
     };
     try {
       const updated = await workspaceApi.updateWorkspace(payload);
       setWorkspace(updated);
+      toast.success('Business information updated successfully.');
       setBizModalOpen(false);
     } catch (err: any) {
-      setBizError(err?.message || 'Failed to update business information. Please try again.');
+      const errMessage = err?.message || 'Failed to update business information. Please try again.';
+      setBizError(errMessage);
+      toast.error(errMessage);
     } finally {
       setIsSavingBiz(false);
     }
@@ -178,31 +198,60 @@ export function KnowledgePage() {
     setZoneName(z.name);
     setZoneKeywords(z.keywords ? z.keywords.join(', ') : '');
     setZoneFee(z.fee);
-    setZoneMinOrder(z.min_order);
+    setZoneMinOrder(z.min_order ?? '');
     setZoneModalOpen(true);
   };
 
   const handleSaveZone = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!zoneName.trim()) return;
+    setZoneError(null);
+
+    if (!zoneName.trim()) {
+      setZoneError('Zone name is required.');
+      toast.error('Zone name is required.');
+      return;
+    }
+
+    if (zoneFee === '' || zoneFee === null || zoneFee === undefined) {
+      setZoneError('Delivery fee is required.');
+      toast.error('Delivery fee is required.');
+      return;
+    }
+
+    const parsedFee = Number(zoneFee);
+    if (isNaN(parsedFee) || parsedFee < 0) {
+      setZoneError('Delivery fee must be a valid non-negative number.');
+      toast.error('Delivery fee must be a valid non-negative number.');
+      return;
+    }
+
+    let parsedMinOrder: number | null = null;
+    if (zoneMinOrder !== '' && zoneMinOrder !== null && zoneMinOrder !== undefined) {
+      const numMin = Number(zoneMinOrder);
+      if (isNaN(numMin) || numMin < 0) {
+        setZoneError('Minimum order requirement must be a valid non-negative number.');
+        toast.error('Minimum order requirement must be a valid non-negative number.');
+        return;
+      }
+      parsedMinOrder = numMin;
+    }
 
     setIsSavingZone(true);
-    setZoneError(null);
     const keywordsArr = zoneKeywords
       .split(',')
       .map((k) => k.trim().toLowerCase())
       .filter((k) => k.length > 0);
 
     let newZones: DeliveryZone[] = [];
-    if (editingZoneId) {
+    if (editingZoneId !== null && editingZoneId !== '') {
       newZones = deliveryZones.map((z) =>
         z.id === editingZoneId
           ? {
               ...z,
               name: zoneName.trim(),
               keywords: keywordsArr,
-              fee: Number(zoneFee) || 0,
-              min_order: Number(zoneMinOrder) || 0,
+              fee: parsedFee,
+              min_order: parsedMinOrder,
             }
           : z
       );
@@ -211,8 +260,8 @@ export function KnowledgePage() {
         id: crypto.randomUUID ? crypto.randomUUID() : `zone_${Date.now()}`,
         name: zoneName.trim(),
         keywords: keywordsArr,
-        fee: Number(zoneFee) || 0,
-        min_order: Number(zoneMinOrder) || 0,
+        fee: parsedFee,
+        min_order: parsedMinOrder,
       };
       newZones = [...deliveryZones, newZoneObj];
     }
@@ -220,21 +269,34 @@ export function KnowledgePage() {
     try {
       const updated = await workspaceApi.updateWorkspace({ deliveryZones: newZones });
       setWorkspace(updated);
+      toast.success('Delivery zone saved successfully.');
       setZoneModalOpen(false);
     } catch (err: any) {
-      setZoneError(err?.message || 'Failed to save delivery zone. Please try again.');
+      const errMessage = err?.message || 'Failed to save delivery zone. Please try again.';
+      setZoneError(errMessage);
+      toast.error(errMessage);
     } finally {
       setIsSavingZone(false);
     }
   };
 
   const handleDeleteZone = async (zoneId: string) => {
+    if (!canMutate) return;
+    const zone = deliveryZones.find((z) => z.id === zoneId);
+    if (!zone) {
+      toast.error('This delivery zone could not be identified. Refresh the page and try again.');
+      return;
+    }
     const newZones = deliveryZones.filter((z) => z.id !== zoneId);
+    setIsSavingZone(true);
     try {
       const updated = await workspaceApi.updateWorkspace({ deliveryZones: newZones });
       setWorkspace(updated);
+      toast.success('Delivery zone removed successfully.');
     } catch (err: any) {
-      alert(err?.message || 'Failed to delete delivery zone. Please try again.');
+      toast.error(err?.message || 'Failed to delete delivery zone. Please try again.');
+    } finally {
+      setIsSavingZone(false);
     }
   };
 
@@ -292,25 +354,6 @@ export function KnowledgePage() {
     }
   };
 
-  const handleUploadDocument = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!docTitle.trim() && !selectedFile) return;
-
-    try {
-      await uploadDocument({
-        title: docTitle.trim() || (selectedFile ? selectedFile.name : 'Untitled Document'),
-        content: docContent.trim() || undefined,
-        file: selectedFile || undefined,
-      });
-      setDocTitle('');
-      setDocContent('');
-      setSelectedFile(null);
-      setDocModalOpen(false);
-    } catch (err) {
-      console.error('Failed to upload document', err);
-    }
-  };
-
   const renderStatusBadge = (status?: string) => {
     switch (status) {
       case 'processing':
@@ -334,6 +377,12 @@ export function KnowledgePage() {
             Failed
           </span>
         );
+      case 'idle':
+        return (
+          <span className="text-[11px] font-semibold text-slate-600 px-2 py-0.5 rounded-full bg-slate-100 border border-slate-200">
+            Idle
+          </span>
+        );
       case 'pending':
       default:
         return (
@@ -344,7 +393,16 @@ export function KnowledgePage() {
     }
   };
 
+  const requestErrorMessage = (error: unknown, resource: string) => {
+    const status = (error as { status?: number } | null)?.status;
+    if (status === 403) return `You do not have access to ${resource} in this workspace.`;
+    if (status && status >= 500) return `${resource} could not be loaded because the server returned an error. Please retry.`;
+    return `${resource} could not be loaded because of a network or service error. Please retry.`;
+  };
+
   const [instructionsError, setInstructionsError] = useState<string | null>(null);
+  const [faqToDelete, setFaqToDelete] = useState<FAQItem | null>(null);
+  const [sourceToDelete, setSourceToDelete] = useState<(typeof sources)[number] | null>(null);
 
   const handleSaveInstructions = async () => {
     setInstructionsError(null);
@@ -366,23 +424,23 @@ export function KnowledgePage() {
           Knowledge Foundation
         </h1>
         <p className="text-sm text-slate-500 mt-1">
-          Teach OrderPilot what it should know about your business, delivery zones, FAQs, and custom AI behavior.
+          Teach OrderPilot what it should know through FAQs, Web Page Knowledge, and custom AI behavior.
         </p>
       </div>
 
       {/* 1. Business Information */}
-      <Card className="p-6 sm:p-8 space-y-6 rounded-2xl border border-slate-200/80 shadow-[0_1px_3px_rgba(0,0,0,0.02)] bg-white">
-        <div className="flex items-center justify-between pb-3 border-b border-slate-100">
+      {isRestaurant && <Card className="p-6 sm:p-8 space-y-6 rounded-2xl border border-slate-200/80 shadow-[0_1px_3px_rgba(0,0,0,0.02)] bg-white">
+        <div className="flex flex-col gap-3 pb-3 border-b border-slate-100 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex items-center gap-3">
             <div className="w-8 h-8 rounded-lg bg-emerald-50 border border-emerald-200/70 flex items-center justify-center text-[#16A34A] shrink-0">
               <Store className="w-4.5 h-4.5 stroke-[2]" />
             </div>
             <CardTitle className="text-base font-bold text-slate-900">Business Information</CardTitle>
           </div>
-          <Button size="sm" variant="outline" onClick={handleOpenBizModal} className="text-xs font-semibold gap-1.5 border-slate-200 text-slate-700 hover:bg-slate-50 rounded-xl">
-            <Edit2 className="w-3.5 h-3.5 text-[#16A34A]" />
+          {canMutate && <Button type="button" variant="outline" onClick={handleOpenBizModal} className="h-11 w-full min-w-[170px] px-5 text-sm font-semibold gap-2 border-slate-200 text-slate-700 hover:bg-slate-50 rounded-xl sm:w-auto">
+            <Edit2 className="w-4 h-4 text-[#16A34A]" />
             <span>Edit Information</span>
-          </Button>
+          </Button>}
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3.5 text-xs">
@@ -495,21 +553,21 @@ export function KnowledgePage() {
             </p>
           </div>
         </div>
-      </Card>
+      </Card>}
 
       {/* 2. Delivery Zones & Dynamic Area Charges Manager */}
-      <Card className="p-6 sm:p-8 space-y-6 rounded-2xl border border-slate-200/80 shadow-[0_1px_3px_rgba(0,0,0,0.02)] bg-white">
-        <div className="flex items-center justify-between pb-3 border-b border-slate-100">
+      {isRestaurant && <Card className="p-6 sm:p-8 space-y-6 rounded-2xl border border-slate-200/80 shadow-[0_1px_3px_rgba(0,0,0,0.02)] bg-white">
+        <div className="flex flex-col gap-3 pb-3 border-b border-slate-100 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex items-center gap-3">
             <div className="w-8 h-8 rounded-lg bg-emerald-50 border border-emerald-200/70 flex items-center justify-center text-[#16A34A] shrink-0">
               <Navigation className="w-4.5 h-4.5 stroke-[2]" />
             </div>
             <CardTitle className="text-base font-bold text-slate-900">Delivery Zones & Area Rates ({deliveryZones.length})</CardTitle>
           </div>
-          <Button size="sm" onClick={handleOpenAddZone} className="text-xs font-semibold gap-1.5 bg-[#16A34A] hover:bg-[#15803D] text-white rounded-xl shadow-xs">
-            <Plus className="w-3.5 h-3.5" />
+          {canMutate && <Button type="button" onClick={handleOpenAddZone} className="h-11 w-full min-w-[180px] px-5 text-sm font-semibold gap-2 bg-[#16A34A] hover:bg-[#15803D] text-white rounded-xl shadow-sm whitespace-nowrap sm:w-auto">
+            <Plus className="w-4 h-4" />
             <span>Add Delivery Zone</span>
-          </Button>
+          </Button>}
         </div>
 
         <p className="text-sm text-slate-500">
@@ -531,7 +589,14 @@ export function KnowledgePage() {
                 </div>
 
                 <p className="text-[11px] text-slate-500 mt-1">
-                  Min. Order: <strong className="text-slate-900 font-semibold">Rs {zone.min_order}</strong>
+                  Min. Order:{' '}
+                  <strong className="text-slate-900 font-semibold">
+                    {zone.min_order !== null && zone.min_order !== undefined
+                      ? (zone.min_order === 0 ? 'Rs 0 (No minimum)' : `Rs ${zone.min_order}`)
+                      : currentWorkspace.minOrder !== null && currentWorkspace.minOrder !== undefined
+                      ? `Uses default minimum (Rs ${currentWorkspace.minOrder})`
+                      : 'No minimum'}
+                  </strong>
                 </p>
 
                 {zone.keywords && zone.keywords.length > 0 && (
@@ -556,7 +621,8 @@ export function KnowledgePage() {
               <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
                 <button
                   onClick={() => handleOpenEditZone(zone)}
-                  className="text-slate-500 hover:text-[#16A34A] transition-colors text-xs flex items-center gap-1 font-medium"
+                  disabled={!canMutate}
+                  className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-sm font-medium text-slate-600 transition-colors hover:border-emerald-200 hover:bg-emerald-50 hover:text-[#16A34A]"
                   title="Edit Zone"
                 >
                   <Edit2 className="w-3.5 h-3.5" />
@@ -564,8 +630,9 @@ export function KnowledgePage() {
                 </button>
                 <span className="text-slate-300">|</span>
                 <button
-                  onClick={() => handleDeleteZone(zone.id)}
-                  className="text-slate-500 hover:text-red-600 transition-colors text-xs flex items-center gap-1 font-medium"
+                  onClick={() => canMutate && setZoneToDelete(zone)}
+                  disabled={!canMutate}
+                  className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-sm font-medium text-slate-600 transition-colors hover:border-red-200 hover:bg-red-50 hover:text-red-600"
                   title="Delete Zone"
                 >
                   <Trash2 className="w-3.5 h-3.5" />
@@ -575,7 +642,7 @@ export function KnowledgePage() {
             </div>
           ))}
         </div>
-      </Card>
+      </Card>}
 
       {/* 4. Website Sync */}
       <Card className="p-6 sm:p-8 space-y-6 rounded-2xl border border-slate-200/80 shadow-[0_1px_3px_rgba(0,0,0,0.02)] bg-white">
@@ -584,137 +651,100 @@ export function KnowledgePage() {
             <div className="w-8 h-8 rounded-lg bg-emerald-50 border border-emerald-200/70 flex items-center justify-center text-[#16A34A] shrink-0">
               <Globe className="w-4.5 h-4.5 stroke-[2]" />
             </div>
-            <CardTitle className="text-base font-bold text-slate-900">Website Knowledge</CardTitle>
+            <CardTitle className="text-base font-bold text-slate-900">Web Page Knowledge</CardTitle>
           </div>
-          {websiteSource && renderStatusBadge(websiteSource.status)}
+            {websiteSource && renderStatusBadge(websiteSource.indexing_status)}
         </div>
 
+        {sourcesError && (
+          <div className="text-sm text-red-700 bg-red-50 border border-red-200 rounded-xl p-3">
+            {requestErrorMessage(sourcesError, 'Knowledge sources')}
+          </div>
+        )}
+        {isLoadingSources && <p className="text-sm text-slate-500">Loading Knowledge sources…</p>}
+        {!sourcesError && !isLoadingSources && sources.length === 0 && (
+          <p className="text-sm text-slate-500">No Knowledge sources added.</p>
+        )}
+        {sources.map((source) => (
+          <div key={source.id} className="rounded-xl border border-slate-200 bg-slate-50 p-4 space-y-2">
+            <div className="flex items-center justify-between gap-3">
+              <div>
+                <p className="font-semibold text-sm text-slate-900">{source.title || source.name}</p>
+                <p className="text-xs text-slate-500 capitalize">{source.type === 'website' ? 'Web Page Knowledge' : source.type} · {source.url || 'Manual source'}</p>
+              </div>
+              <div className="flex items-center gap-2">{renderStatusBadge(source.indexing_status || source.status)}
+                {canMutate && <button onClick={() => resyncSource(source.id)} className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-400 hover:border-blue-200 hover:bg-blue-50 hover:text-blue-600" title="Resync source"><RefreshCw className="w-4 h-4" /></button>}
+                {canMutate && <button onClick={() => setSourceToDelete(source)} className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-400 hover:border-red-200 hover:bg-red-50 hover:text-red-600" title="Delete Knowledge source"><Trash2 className="w-4 h-4" /></button>}
+              </div>
+            </div>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs text-slate-600">
+              <span>Serving: <strong>{source.serving_status || 'unavailable'}</strong></span>
+              <span>Active chunks: <strong>{source.active_chunk_count ?? 0}</strong></span>
+              <span>Searchable chunks: <strong>{source.compatible_searchable_chunk_count ?? 0}</strong></span>
+              <span>Last success: <strong>{source.last_successful_index_at ? new Date(source.last_successful_index_at).toLocaleString() : 'Never'}</strong></span>
+              <span>Last attempt: <strong>{source.last_attempt_at ? new Date(source.last_attempt_at).toLocaleString() : 'Never'}</strong></span>
+            </div>
+            {source.last_error && <p className="text-xs text-red-700">Last failed attempt: {source.last_error}</p>}
+          </div>
+        ))}
+
+        <p className="text-sm text-slate-500">Add one public webpage for OrderPilot AI to reference.</p>
         <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-center">
           <div className="sm:col-span-8">
             <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block mb-1.5">
-              Website URL
+              Public webpage URL
             </label>
             <Input
               value={websiteUrl}
               onChange={(e) => setWebsiteUrl(e.target.value)}
-              placeholder="https://yourwebsite.pk"
+              placeholder="https://example.com/page"
             />
           </div>
           <div className="sm:col-span-4 flex sm:items-end pt-5 sm:pt-0 gap-2">
             <Button
               onClick={handleSyncWebsite}
-              disabled={isSyncingWebsite || websiteSource?.status === 'processing'}
-              className="font-semibold text-xs gap-1.5 w-full sm:w-auto bg-[#16A34A] hover:bg-[#15803D] text-white rounded-xl shadow-xs"
+              disabled={!canMutate || isSyncingWebsite || websiteSource?.indexing_status === 'processing'}
+              className="h-11 w-full min-w-[175px] px-5 text-sm font-semibold gap-2 bg-[#16A34A] hover:bg-[#15803D] text-white rounded-xl shadow-sm sm:w-auto"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${isSyncingWebsite || websiteSource?.status === 'processing' ? 'animate-spin' : ''}`} />
-              <span>{isSyncingWebsite || websiteSource?.status === 'processing' ? 'Syncing...' : (websiteSource ? 'Resync Website' : 'Sync Website')}</span>
+              <span>{isSyncingWebsite || websiteSource?.indexing_status === 'processing' ? 'Indexing...' : (websiteSource ? 'Resync Web Page' : 'Add Web Page')}</span>
             </Button>
           </div>
         </div>
 
         <div className="flex items-center justify-between p-3.5 rounded-xl bg-slate-50 border border-slate-200/80 text-xs">
           <span className="text-slate-500">
-            Status: <strong className="font-semibold text-slate-900 capitalize">{websiteSource?.status || 'Not connected'}</strong>
-            {websiteSource?.chunks_count !== undefined && (
-              <span className="ml-2 text-slate-400">({websiteSource.chunks_count} chunks indexed)</span>
+            Serving: <strong className="font-semibold text-slate-900 capitalize">{websiteSource?.serving_status || 'unavailable'}</strong>
+            {websiteSource?.active_chunk_count !== undefined && (
+              <span className="ml-2 text-slate-400">({websiteSource.active_chunk_count} active chunks)</span>
             )}
           </span>
           <span className="text-slate-500">
-            Last synced: <strong className="text-slate-900 font-semibold">
-              {websiteSource?.config?.last_synced_at
-                ? new Date(websiteSource.config.last_synced_at).toLocaleString()
-                : (websiteSource?.updated_at ? new Date(websiteSource.updated_at).toLocaleString() : 'Never')}
+            Last successful index: <strong className="text-slate-900 font-semibold">
+              {websiteSource?.last_successful_index_at ? new Date(websiteSource.last_successful_index_at).toLocaleString() : 'Never'}
             </strong>
           </span>
         </div>
-      </Card>
-
-      {/* 5. Document / PDF Knowledge */}
-      <Card className="p-6 sm:p-8 space-y-6 rounded-2xl border border-slate-200/80 shadow-[0_1px_3px_rgba(0,0,0,0.02)] bg-white">
-        <div className="flex items-center justify-between pb-3 border-b border-slate-100">
-          <div className="flex items-center gap-3">
-            <div className="w-8 h-8 rounded-lg bg-emerald-50 border border-emerald-200/70 flex items-center justify-center text-[#16A34A] shrink-0">
-              <FileText className="w-4.5 h-4.5 stroke-[2]" />
-            </div>
-            <CardTitle className="text-base font-bold text-slate-900">Document & PDF Knowledge ({documentSources.length})</CardTitle>
-          </div>
-          <Button size="sm" onClick={() => setDocModalOpen(true)} className="gap-1.5 font-semibold text-xs bg-[#16A34A] hover:bg-[#15803D] text-white rounded-xl shadow-xs">
-            <Upload className="w-3.5 h-3.5" />
-            <span>Upload Document</span>
-          </Button>
-        </div>
-
-        <p className="text-sm text-slate-500">
-          Upload PDF policies, manuals, or custom textual information. Content is chunked and vectorized for Gemini Search_Knowledge retrieval.
-        </p>
-
-        {documentSources.length === 0 ? (
-          <div className="p-6 text-center border border-dashed border-slate-200 rounded-xl text-xs text-slate-400">
-            No documents uploaded yet. Click &quot;Upload Document&quot; to add PDFs or text knowledge.
-          </div>
-        ) : (
-          <div className="border border-slate-200/80 rounded-2xl divide-y divide-slate-100 bg-white shadow-[0_1px_3px_rgba(0,0,0,0.02)] overflow-hidden">
-            {documentSources.map((doc) => (
-              <div key={doc.id} className="p-4 hover:bg-slate-50/60 transition-colors flex items-start justify-between gap-4">
-                <div className="space-y-1 max-w-2xl">
-                  <div className="flex items-center gap-2">
-                    <FileText className="w-4 h-4 text-[#16A34A] shrink-0" />
-                    <h4 className="font-bold text-sm text-slate-900">
-                      {doc.name}
-                    </h4>
-                    {doc.config?.file_name && (
-                      <span className="text-[10px] text-slate-500 bg-slate-100 px-1.5 py-0.5 rounded border border-slate-200">
-                        {doc.config.file_name}
-                      </span>
-                    )}
-                  </div>
-                  <p className="text-xs text-slate-600 line-clamp-2 leading-relaxed">
-                    {doc.config?.content ? doc.config.content.substring(0, 140) + '...' : 'Document content'}
-                  </p>
-                  <div className="flex items-center gap-3 text-[11px] text-slate-400 pt-1">
-                    <span>{doc.chunks_count ?? 0} chunks indexed</span>
-                    <span>•</span>
-                    <span>Uploaded {doc.created_at ? new Date(doc.created_at).toLocaleDateString() : 'Recently'}</span>
-                  </div>
-                </div>
-
-                <div className="flex items-center gap-2 shrink-0">
-                  {renderStatusBadge(doc.status)}
-                  <button
-                    onClick={() => resyncSource(doc.id)}
-                    className="p-1.5 text-slate-400 hover:text-[#16A34A] transition-colors"
-                    title="Resync Document"
-                  >
-                    <RefreshCw className="w-4 h-4" />
-                  </button>
-                  <button
-                    onClick={() => deleteSource(doc.id)}
-                    className="p-1.5 text-slate-400 hover:text-red-600 transition-colors"
-                    title="Delete Document"
-                  >
-                    <Trash2 className="w-4 h-4" />
-                  </button>
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
+        {websiteSource?.last_error && <p className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-lg p-2">{websiteSource.last_error}</p>}
       </Card>
 
       {/* 5. FAQs */}
       <Card className="p-6 sm:p-8 space-y-6 rounded-2xl border border-slate-200/80 shadow-[0_1px_3px_rgba(0,0,0,0.02)] bg-white">
-        <div className="flex items-center justify-between pb-3 border-b border-slate-100">
+        <div className="flex flex-col gap-3 pb-3 border-b border-slate-100 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex items-center gap-3">
             <div className="w-8 h-8 rounded-lg bg-emerald-50 border border-emerald-200/70 flex items-center justify-center text-[#16A34A] shrink-0">
               <HelpCircle className="w-4.5 h-4.5 stroke-[2]" />
             </div>
             <CardTitle className="text-base font-bold text-slate-900">FAQs ({faqs.length})</CardTitle>
           </div>
-          <Button size="sm" onClick={handleOpenAddFAQ} className="gap-1.5 font-semibold text-xs bg-[#16A34A] hover:bg-[#15803D] text-white rounded-xl shadow-xs">
-            <Plus className="w-3.5 h-3.5" />
+          {canMutate && <Button type="button" onClick={handleOpenAddFAQ} className="h-11 w-full min-w-[130px] px-5 text-sm font-semibold gap-2 bg-[#16A34A] hover:bg-[#15803D] text-white rounded-xl shadow-sm sm:w-auto">
+            <Plus className="w-4 h-4" />
             <span>Add FAQ</span>
-          </Button>
+          </Button>}
         </div>
+
+        {faqsError && <div className="text-sm text-red-700 bg-red-50 border border-red-200 rounded-xl p-3">{requestErrorMessage(faqsError, 'FAQs')}</div>}
+        {isLoadingFaqs && <p className="text-sm text-slate-500">Loading FAQs…</p>}
 
         <div className="border border-slate-200/80 rounded-2xl divide-y divide-slate-100 bg-white shadow-[0_1px_3px_rgba(0,0,0,0.02)] overflow-hidden">
           {faqs.map((faq) => (
@@ -744,15 +774,17 @@ export function KnowledgePage() {
                   {faq.isActive ? 'Active' : 'Inactive'}
                 </span>
                 <button
-                  onClick={() => handleOpenEditFAQ(faq)}
-                  className="p-1.5 text-slate-400 hover:text-[#16A34A] transition-colors"
+                  onClick={() => canMutate && handleOpenEditFAQ(faq)}
+                  disabled={!canMutate}
+                  className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-400 hover:border-emerald-200 hover:bg-emerald-50 hover:text-[#16A34A] transition-colors"
                   title="Edit FAQ"
                 >
                   <Edit2 className="w-4 h-4" />
                 </button>
                 <button
-                  onClick={() => deleteFAQ(faq.id)}
-                  className="p-1.5 text-slate-400 hover:text-red-600 transition-colors"
+                  onClick={() => canMutate && setFaqToDelete(faq)}
+                  disabled={!canMutate}
+                  className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-400 hover:border-red-200 hover:bg-red-50 hover:text-red-600 transition-colors"
                   title="Delete FAQ"
                 >
                   <Trash2 className="w-4 h-4" />
@@ -782,6 +814,7 @@ export function KnowledgePage() {
         <textarea
           rows={4}
           value={instructions}
+          disabled={!canMutate}
           onChange={(e) => setInstructions(e.target.value)}
           placeholder={`Keep replies short and friendly.\nUse Roman Urdu when the customer writes in Roman Urdu.\nNever promise an unavailable item.`}
           className="w-full text-sm p-3.5 rounded-xl border border-slate-200 outline-none focus:border-[#16A34A] focus:ring-1 focus:ring-[#16A34A] font-mono text-slate-900 leading-relaxed shadow-xs"
@@ -799,7 +832,7 @@ export function KnowledgePage() {
         )}
 
         <div className="flex justify-end pt-1">
-          <Button onClick={handleSaveInstructions} size="sm" className="font-semibold text-xs bg-[#16A34A] hover:bg-[#15803D] text-white rounded-xl shadow-xs">
+          <Button type="button" onClick={handleSaveInstructions} disabled={!canMutate} className="h-11 min-w-[170px] px-5 text-sm font-semibold bg-[#16A34A] hover:bg-[#15803D] text-white rounded-xl shadow-sm">
             Save Instructions
           </Button>
         </div>
@@ -949,9 +982,8 @@ export function KnowledgePage() {
                 <Input
                   type="number"
                   value={editMinOrder}
-                  onChange={(e) => setEditMinOrder(Number(e.target.value))}
-                  placeholder="500"
-                  required
+                  onChange={(e) => setEditMinOrder(e.target.value === '' ? '' : Number(e.target.value))}
+                  placeholder="500 (Optional)"
                 />
               </div>
             </div>
@@ -1017,7 +1049,7 @@ export function KnowledgePage() {
                 <Input
                   type="number"
                   value={zoneFee}
-                  onChange={(e) => setZoneFee(Number(e.target.value))}
+                  onChange={(e) => setZoneFee(e.target.value === '' ? '' : Number(e.target.value))}
                   placeholder="150"
                   required
                 />
@@ -1030,9 +1062,8 @@ export function KnowledgePage() {
                 <Input
                   type="number"
                   value={zoneMinOrder}
-                  onChange={(e) => setZoneMinOrder(Number(e.target.value))}
-                  placeholder="700"
-                  required
+                  onChange={(e) => setZoneMinOrder(e.target.value === '' ? '' : Number(e.target.value))}
+                  placeholder="700 (Optional)"
                 />
               </div>
             </div>
@@ -1125,67 +1156,43 @@ export function KnowledgePage() {
         </DialogContent>
       </Dialog>
 
-      {/* Upload Document Modal */}
-      <Dialog open={docModalOpen} onOpenChange={setDocModalOpen}>
-        <DialogContent className="max-w-md">
-          <DialogHeader>
-            <DialogTitle>Upload Knowledge Document</DialogTitle>
-          </DialogHeader>
+      <ConfirmModal
+        isOpen={Boolean(zoneToDelete)}
+        onClose={() => setZoneToDelete(null)}
+        onConfirm={async () => {
+          if (zoneToDelete) await handleDeleteZone(zoneToDelete.id);
+          setZoneToDelete(null);
+        }}
+        title="Delete Delivery Zone?"
+        description={zoneToDelete ? `This will remove the delivery zone "${zoneToDelete.name}" and its area rate from this workspace.` : ''}
+        confirmText="Delete Zone"
+        isLoading={isSavingZone}
+      />
 
-          <form onSubmit={handleUploadDocument} className="space-y-4">
-            <div className="space-y-1">
-              <label className="text-xs font-semibold uppercase text-brand-slate">
-                Document Title
-              </label>
-              <Input
-                value={docTitle}
-                onChange={(e) => setDocTitle(e.target.value)}
-                placeholder="e.g. Return Policy / Catering Guidelines"
-                required
-              />
-            </div>
+      <ConfirmModal
+        isOpen={Boolean(faqToDelete)}
+        onClose={() => setFaqToDelete(null)}
+        onConfirm={async () => {
+          if (faqToDelete) await deleteFAQ(faqToDelete.id);
+          setFaqToDelete(null);
+        }}
+        title="Delete FAQ?"
+        description="This removes the FAQ from this workspace's Knowledge base."
+        confirmText="Delete FAQ"
+      />
 
-            <div className="space-y-1">
-              <label className="text-xs font-semibold uppercase text-brand-slate">
-                Select File (PDF, TXT, MD, CSV)
-              </label>
-              <Input
-                type="file"
-                accept=".pdf,.txt,.md,.csv,.doc,.docx"
-                onChange={(e) => {
-                  const file = e.target.files?.[0] || null;
-                  setSelectedFile(file);
-                  if (file && !docTitle) {
-                    setDocTitle(file.name.replace(/\.[^/.]+$/, ''));
-                  }
-                }}
-              />
-            </div>
+      <ConfirmModal
+        isOpen={Boolean(sourceToDelete)}
+        onClose={() => setSourceToDelete(null)}
+        onConfirm={async () => {
+          if (sourceToDelete) await deleteSource(sourceToDelete.id);
+          setSourceToDelete(null);
+        }}
+        title="Delete Knowledge source?"
+        description="This deletes the source and its linked indexed chunks and FAQs from this workspace."
+        confirmText="Delete source"
+      />
 
-            <div className="space-y-1">
-              <label className="text-xs font-semibold uppercase text-brand-slate">
-                Or Paste Content Directly
-              </label>
-              <textarea
-                rows={4}
-                value={docContent}
-                onChange={(e) => setDocContent(e.target.value)}
-                placeholder="Paste business guidelines, catering terms, or policy text here..."
-                className="w-full text-xs p-2.5 rounded-lg border border-brand-border outline-none focus:border-brand-primary"
-              />
-            </div>
-
-            <div className="pt-2 flex justify-end gap-2">
-              <Button type="button" variant="outline" onClick={() => setDocModalOpen(false)}>
-                Cancel
-              </Button>
-              <Button type="submit" disabled={isUploadingDocument} className="font-bold">
-                {isUploadingDocument ? 'Uploading...' : 'Save & Index'}
-              </Button>
-            </div>
-          </form>
-        </DialogContent>
-      </Dialog>
     </div>
   );
 }

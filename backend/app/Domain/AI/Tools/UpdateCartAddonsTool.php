@@ -2,13 +2,17 @@
 
 namespace App\Domain\AI\Tools;
 
+use App\Domain\AI\Services\CustomerChoiceGrounder;
 use App\Domain\Restaurant\Services\RestaurantCartService;
+use App\Models\Business;
+use App\Models\Cart;
+use App\Models\Conversation;
 
 class UpdateCartAddonsTool implements AiToolInterface
 {
     public function __construct(
         private readonly RestaurantCartService $cartService,
-        private readonly \App\Domain\AI\Services\CustomerChoiceGrounder $grounder = new \App\Domain\AI\Services\CustomerChoiceGrounder()
+        private readonly CustomerChoiceGrounder $grounder = new CustomerChoiceGrounder
     ) {}
 
     public function getName(): string
@@ -80,21 +84,29 @@ class UpdateCartAddonsTool implements AiToolInterface
         $businessId = $context['business_id'] ?? null;
         $conversationId = $context['conversation_id'] ?? null;
 
-        if (!$businessId || !$conversationId) {
+        if (! $businessId || ! $conversationId) {
             return ['error' => 'Missing business_id or conversation_id in tool context'];
         }
 
         // 0. Defense-in-depth: Verify capability
-        $business = \App\Models\Business::find($businessId);
-        if ($business && !$business->hasFeature('order_placement')) {
+        $business = Business::find($businessId);
+        if ($business && ! $business->hasFeature('order_placement')) {
             return [
                 'error' => 'ORDER_PLACEMENT_DISABLED',
                 'message' => 'Automated ordering is currently unavailable for this store.',
             ];
         }
 
+        if ($business) {
+            try {
+                $this->cartService->assertMutationAllowed($business);
+            } catch (\InvalidArgumentException $e) {
+                return ['success' => false, 'error' => 'BUSINESS_CLOSED', 'message' => $e->getMessage()];
+            }
+        }
+
         // Defense-in-depth: Reject mutations in diagnostic read-only mode
-        if (!empty($context['diagnostic_read_only'])) {
+        if (! empty($context['diagnostic_read_only'])) {
             return [
                 'error' => 'MUTATION_DISABLED_IN_DIAGNOSTIC_MODE',
                 'message' => 'Mutations are strictly prohibited in diagnostic read-only mode.',
@@ -107,9 +119,9 @@ class UpdateCartAddonsTool implements AiToolInterface
         }
 
         $addOnsInput = [];
-        if (!empty($args['add_ons']) && is_array($args['add_ons'])) {
+        if (! empty($args['add_ons']) && is_array($args['add_ons'])) {
             $addOnsInput = $args['add_ons'];
-        } elseif (!empty($args['add_on_ids']) && is_array($args['add_on_ids'])) {
+        } elseif (! empty($args['add_on_ids']) && is_array($args['add_on_ids'])) {
             $addOnsInput = $args['add_on_ids'];
         }
 
@@ -120,11 +132,11 @@ class UpdateCartAddonsTool implements AiToolInterface
         // Customer choice grounding check for add-ons
         $customerText = $context['incoming_text'] ?? null;
 
-        $conversation = \App\Models\Conversation::find($conversationId);
+        $conversation = Conversation::find($conversationId);
         $pending = $conversation ? $this->grounder->getPendingClarification($conversation) : null;
 
-        if (!empty($customerText)) {
-            $cart = \App\Models\Cart::where('business_id', $businessId)
+        if (! empty($customerText)) {
+            $cart = Cart::where('business_id', $businessId)
                 ->where('conversation_id', $conversationId)
                 ->where('status', 'active')
                 ->with(['items.menuItem.addOns'])
@@ -138,31 +150,31 @@ class UpdateCartAddonsTool implements AiToolInterface
                     $isGrounded = false;
                     foreach ($allCartMenuItems as $menuItem) {
                         $filtered = $this->grounder->filterGroundedAddOns($menuItem, [$rawAddOn], $customerText);
-                        if (!empty($filtered)) {
+                        if (! empty($filtered)) {
                             $isGrounded = true;
                             break;
                         }
                     }
 
                     // Check pending clarification for add-ons if customer text is clarifying targets
-                    if (!$isGrounded && is_array($pending) && in_array($pending['type'] ?? '', ['addon_split_clarification', 'addon_target_allocation'])) {
-                        $rawName = is_array($rawAddOn) ? ($rawAddOn['name'] ?? $rawAddOn['id'] ?? '') : (string)$rawAddOn;
+                    if (! $isGrounded && is_array($pending) && in_array($pending['type'] ?? '', ['addon_split_clarification', 'addon_target_allocation'])) {
+                        $rawName = is_array($rawAddOn) ? ($rawAddOn['name'] ?? $rawAddOn['id'] ?? '') : (string) $rawAddOn;
                         $rawName = trim($rawName);
 
                         $pendingCandidateNames = [];
-                        if (!empty($pending['requested_add_ons']) && is_array($pending['requested_add_ons'])) {
+                        if (! empty($pending['requested_add_ons']) && is_array($pending['requested_add_ons'])) {
                             foreach ($pending['requested_add_ons'] as $pa) {
-                                if (!empty($pa['name'])) {
+                                if (! empty($pa['name'])) {
                                     $pendingCandidateNames[] = $pa['name'];
                                 }
                             }
                         }
-                        if (!empty($pending['add_on'])) {
+                        if (! empty($pending['add_on'])) {
                             $pendingCandidateNames[] = $pending['add_on'];
                         }
-                        if (!empty($pending['add_ons']) && is_array($pending['add_ons'])) {
+                        if (! empty($pending['add_ons']) && is_array($pending['add_ons'])) {
                             foreach ($pending['add_ons'] as $pa) {
-                                if (is_array($pa) && !empty($pa['name'])) {
+                                if (is_array($pa) && ! empty($pa['name'])) {
                                     $pendingCandidateNames[] = $pa['name'];
                                 } elseif (is_string($pa) && trim($pa) !== '') {
                                     $pendingCandidateNames[] = $pa;
@@ -204,11 +216,11 @@ class UpdateCartAddonsTool implements AiToolInterface
         $isPendingAllocation = is_array($pending) && in_array($pending['type'] ?? '', ['addon_target_allocation', 'addon_split_clarification']);
 
         // Outside pending flow: Ground add-on requested quantities against customer text
-        if (!$isPendingAllocation && !empty($customerText)) {
+        if (! $isPendingAllocation && ! empty($customerText)) {
             $sanitizedAddons = [];
             foreach ($addOnsInput as $rawAddOn) {
-                $rawName = is_array($rawAddOn) ? ($rawAddOn['name'] ?? $rawAddOn['id'] ?? '') : (string)$rawAddOn;
-                $propQty = is_array($rawAddOn) && isset($rawAddOn['quantity']) ? (int)$rawAddOn['quantity'] : 1;
+                $rawName = is_array($rawAddOn) ? ($rawAddOn['name'] ?? $rawAddOn['id'] ?? '') : (string) $rawAddOn;
+                $propQty = is_array($rawAddOn) && isset($rawAddOn['quantity']) ? (int) $rawAddOn['quantity'] : 1;
                 $groundedQty = $this->grounder->resolveGroundedAddonQuantity($customerText, $rawName, $propQty, false);
                 if (is_array($rawAddOn)) {
                     $rawAddOn['quantity'] = $groundedQty;
@@ -228,16 +240,16 @@ class UpdateCartAddonsTool implements AiToolInterface
         $isPendingAllocation = is_array($pending) && in_array($pending['type'] ?? '', ['addon_target_allocation', 'addon_split_clarification']);
 
         if ($isPendingAllocation) {
-            if (!empty($pending['requested_add_ons']) && is_array($pending['requested_add_ons'])) {
+            if (! empty($pending['requested_add_ons']) && is_array($pending['requested_add_ons'])) {
                 $pendingRequestedAddOns = $pending['requested_add_ons'];
-            } elseif (!empty($pending['add_on'])) {
+            } elseif (! empty($pending['add_on'])) {
                 $pendingRequestedAddOns = [
                     [
                         'id' => $pending['add_ons'][0] ?? null,
                         'name' => $pending['add_on'],
                         'requested_quantity' => (int) ($pending['quantity'] ?? 1),
                         'allocated_quantity' => 0,
-                    ]
+                    ],
                 ];
             }
 
@@ -251,11 +263,11 @@ class UpdateCartAddonsTool implements AiToolInterface
                     $inputQty = is_array($input) ? (int) ($input['quantity'] ?? 1) : 1;
 
                     $matches = false;
-                    if (!empty($pAddon['id']) && !empty($inputId) && (string)$pAddon['id'] === (string)$inputId) {
+                    if (! empty($pAddon['id']) && ! empty($inputId) && (string) $pAddon['id'] === (string) $inputId) {
                         $matches = true;
-                    } elseif (!empty($pAddon['name']) && mb_strtolower(trim($inputName)) === mb_strtolower(trim($pAddon['name']))) {
+                    } elseif (! empty($pAddon['name']) && mb_strtolower(trim($inputName)) === mb_strtolower(trim($pAddon['name']))) {
                         $matches = true;
-                    } elseif (!empty($pAddon['name']) && (mb_stripos($inputName, $pAddon['name']) !== false || mb_stripos($pAddon['name'], $inputName) !== false)) {
+                    } elseif (! empty($pAddon['name']) && (mb_stripos($inputName, $pAddon['name']) !== false || mb_stripos($pAddon['name'], $inputName) !== false)) {
                         $matches = true;
                     }
 
@@ -280,9 +292,9 @@ class UpdateCartAddonsTool implements AiToolInterface
         try {
             $cart = $this->cartService->getOrCreateCart($businessId, $conversationId);
             $cart = $this->cartService->updateItemAddOns($cart, $target ?: null, $addOnsInput, 'merge', $customerText);
-            
+
             if ($conversation) {
-                if ($isPendingAllocation && !empty($pendingRequestedAddOns)) {
+                if ($isPendingAllocation && ! empty($pendingRequestedAddOns)) {
                     $allResolved = true;
                     $updatedPending = [];
 
@@ -292,9 +304,9 @@ class UpdateCartAddonsTool implements AiToolInterface
                             $inputName = is_array($input) ? ($input['name'] ?? $input['id'] ?? '') : (string) $input;
                             $inputId = is_array($input) ? ($input['id'] ?? null) : null;
                             if (
-                                (!empty($pAddon['id']) && !empty($inputId) && (string)$pAddon['id'] === (string)$inputId)
-                                || (!empty($pAddon['name']) && mb_strtolower(trim($inputName)) === mb_strtolower(trim($pAddon['name'])))
-                                || (!empty($pAddon['name']) && (mb_stripos($inputName, $pAddon['name']) !== false || mb_stripos($pAddon['name'], $inputName) !== false))
+                                (! empty($pAddon['id']) && ! empty($inputId) && (string) $pAddon['id'] === (string) $inputId)
+                                || (! empty($pAddon['name']) && mb_strtolower(trim($inputName)) === mb_strtolower(trim($pAddon['name'])))
+                                || (! empty($pAddon['name']) && (mb_stripos($inputName, $pAddon['name']) !== false || mb_stripos($pAddon['name'], $inputName) !== false))
                             ) {
                                 $wasAllocated = true;
                                 break;
@@ -350,8 +362,8 @@ class UpdateCartAddonsTool implements AiToolInterface
             if (str_contains($errorMsg, 'AMBIGUOUS_ADDON_TARGET') && $conversation) {
                 // Record pending clarification for add-on split
                 $firstAddon = $addOnsInput[0] ?? [];
-                $addonName = is_array($firstAddon) ? ($firstAddon['name'] ?? $firstAddon['id'] ?? '') : (string)$firstAddon;
-                $addonQty = is_array($firstAddon) ? (int)($firstAddon['quantity'] ?? 1) : 1;
+                $addonName = is_array($firstAddon) ? ($firstAddon['name'] ?? $firstAddon['id'] ?? '') : (string) $firstAddon;
+                $addonQty = is_array($firstAddon) ? (int) ($firstAddon['quantity'] ?? 1) : 1;
                 $conversation->update([
                     'metadata' => array_merge($conversation->metadata ?? [], [
                         'pending_clarification' => [
@@ -363,7 +375,7 @@ class UpdateCartAddonsTool implements AiToolInterface
                                     'name' => $addonName,
                                     'requested_quantity' => $addonQty,
                                     'allocated_quantity' => 0,
-                                ]
+                                ],
                             ],
                             'add_on' => $addonName,
                             'quantity' => $addonQty,
@@ -371,6 +383,7 @@ class UpdateCartAddonsTool implements AiToolInterface
                     ]),
                 ]);
             }
+
             return ['error' => $errorMsg];
         }
     }

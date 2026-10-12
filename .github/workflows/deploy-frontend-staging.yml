@@ -1,0 +1,220 @@
+name: Deploy Frontend to AWS S3 + CloudFront (Staging)
+
+# OrderPilot AWS Staging Frontend Deployment Workflow
+#
+# REQUIRED REPOSITORY-LEVEL SECRETS:
+#   - AWS_STAGING_FRONTEND_ROLE_ARN       : IAM Role ARN (arn:aws:iam::074494041605:role/GitHubActionsStagingFrontendDeployRole)
+#
+# REQUIRED REPOSITORY-LEVEL VARIABLES:
+#   - STAGING_FRONTEND_AWS_REGION         : AWS Region (ap-south-1)
+#   - STAGING_FRONTEND_S3_BUCKET          : S3 Bucket Name (orderpilot-frontend-staging-074494041605)
+#   - STAGING_FRONTEND_CF_DISTRIBUTION_ID : CloudFront Distribution ID (E2KQAHEQAACCN8)
+#   - STAGING_FRONTEND_API_URL            : Staging API URL (https://staging-api.orderpilot.pk/api/v1)
+#   - STAGING_FRONTEND_URL                : Staging Frontend URL (https://staging.orderpilot.pk)
+
+on:
+  push:
+    branches:
+      - develop
+      - feat/ai-bedrock-managed-runtime
+    paths:
+      - 'frontend/**'
+      - '.github/workflows/deploy-frontend-staging.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: orderpilot-frontend-staging
+  cancel-in-progress: false
+
+permissions:
+  id-token: write
+  contents: read
+
+jobs:
+  deploy-staging-frontend:
+    name: Build & Deploy Frontend to AWS S3 + CloudFront (Staging)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Validate Required Staging Frontend Configuration & Safety
+        env:
+          AWS_STAGING_FRONTEND_ROLE_ARN: ${{ secrets.AWS_STAGING_FRONTEND_ROLE_ARN }}
+          STAGING_FRONTEND_AWS_REGION: ${{ vars.STAGING_FRONTEND_AWS_REGION }}
+          STAGING_FRONTEND_S3_BUCKET: ${{ vars.STAGING_FRONTEND_S3_BUCKET }}
+          STAGING_FRONTEND_CF_DISTRIBUTION_ID: ${{ vars.STAGING_FRONTEND_CF_DISTRIBUTION_ID }}
+          STAGING_FRONTEND_API_URL: ${{ vars.STAGING_FRONTEND_API_URL }}
+          STAGING_FRONTEND_URL: ${{ vars.STAGING_FRONTEND_URL }}
+        run: |
+          echo "== VALIDATING STAGING FRONTEND SECRETS & VARIABLES PRESENCE =="
+          test -n "$AWS_STAGING_FRONTEND_ROLE_ARN" || { echo "::error::AWS_STAGING_FRONTEND_ROLE_ARN secret is missing"; exit 1; }
+          test -n "$STAGING_FRONTEND_AWS_REGION" || { echo "::error::STAGING_FRONTEND_AWS_REGION variable is missing"; exit 1; }
+          test -n "$STAGING_FRONTEND_S3_BUCKET" || { echo "::error::STAGING_FRONTEND_S3_BUCKET variable is missing"; exit 1; }
+          test -n "$STAGING_FRONTEND_CF_DISTRIBUTION_ID" || { echo "::error::STAGING_FRONTEND_CF_DISTRIBUTION_ID variable is missing"; exit 1; }
+          test -n "$STAGING_FRONTEND_API_URL" || { echo "::error::STAGING_FRONTEND_API_URL variable is missing"; exit 1; }
+          test -n "$STAGING_FRONTEND_URL" || { echo "::error::STAGING_FRONTEND_URL variable is missing"; exit 1; }
+
+          echo "== VALIDATING EXACT STATIC VALUES =="
+          [ "$AWS_STAGING_FRONTEND_ROLE_ARN" = "arn:aws:iam::074494041605:role/GitHubActionsStagingFrontendDeployRole" ] || { echo "::error::AWS_STAGING_FRONTEND_ROLE_ARN mismatch"; exit 1; }
+          [ "$STAGING_FRONTEND_AWS_REGION" = "ap-south-1" ] || { echo "::error::STAGING_FRONTEND_AWS_REGION mismatch"; exit 1; }
+          [ "$STAGING_FRONTEND_S3_BUCKET" = "orderpilot-frontend-staging-074494041605" ] || { echo "::error::STAGING_FRONTEND_S3_BUCKET mismatch"; exit 1; }
+          [ "$STAGING_FRONTEND_CF_DISTRIBUTION_ID" = "E2KQAHEQAACCN8" ] || { echo "::error::STAGING_FRONTEND_CF_DISTRIBUTION_ID mismatch"; exit 1; }
+          [ "$STAGING_FRONTEND_API_URL" = "https://staging-api.orderpilot.pk/api/v1" ] || { echo "::error::STAGING_FRONTEND_API_URL mismatch"; exit 1; }
+          [ "$STAGING_FRONTEND_URL" = "https://staging.orderpilot.pk" ] || { echo "::error::STAGING_FRONTEND_URL mismatch"; exit 1; }
+
+          echo "== RUNNING PRODUCTION ISOLATION ASSERTIONS =="
+          if [[ "$STAGING_FRONTEND_S3_BUCKET" =~ -prod- ]]; then
+            echo "::error::CRITICAL SAFETY FAILURE: S3 bucket contains '-prod-'!"; exit 1;
+          fi
+          if [ "$STAGING_FRONTEND_CF_DISTRIBUTION_ID" = "E1PNRRA64Q2DMU" ]; then
+            echo "::error::CRITICAL SAFETY FAILURE: CloudFront distribution ID equals production ID 'E1PNRRA64Q2DMU'!"; exit 1;
+          fi
+          if [ "$STAGING_FRONTEND_API_URL" = "https://api.orderpilot.pk/api/v1" ]; then
+            echo "::error::CRITICAL SAFETY FAILURE: Staging API URL equals production API URL!"; exit 1;
+          fi
+          if [ "$STAGING_FRONTEND_URL" = "https://app.orderpilot.pk" ]; then
+            echo "::error::CRITICAL SAFETY FAILURE: Staging Frontend URL equals production URL!"; exit 1;
+          fi
+
+          echo "✅ All staging frontend static safety checks passed 100%."
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: '20'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install dependencies
+        working-directory: frontend
+        run: npm ci
+
+      - name: Build frontend
+        working-directory: frontend
+        env:
+          VITE_API_URL: ${{ vars.STAGING_FRONTEND_API_URL }}
+        run: npm run build
+
+      - name: Validate Built Frontend Output
+        run: |
+          echo "== VALIDATING LOCAL BUILD OUTPUT =="
+          test -f frontend/dist/index.html || { echo "::error::frontend/dist/index.html does not exist"; exit 1; }
+          test -s frontend/dist/index.html || { echo "::error::frontend/dist/index.html is empty"; exit 1; }
+
+          if ! grep -q "staging-api.orderpilot.pk" frontend/dist/assets/*.js 2>/dev/null; then
+            echo "::error::BUILD ASSERTION FAILED: Built JavaScript bundle does not contain staging API host 'staging-api.orderpilot.pk'"
+            exit 1
+          fi
+
+          if grep -q "https://api.orderpilot.pk/api/v1" frontend/dist/assets/*.js 2>/dev/null; then
+            echo "::error::CRITICAL BUILD ASSERTION FAILED: Built bundle contains production API URL 'https://api.orderpilot.pk/api/v1'"
+            exit 1
+          fi
+
+          echo "✅ Local build validation passed. Output contains staging API endpoint."
+
+      - name: Configure AWS Credentials using GitHub OIDC
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ secrets.AWS_STAGING_FRONTEND_ROLE_ARN }}
+          aws-region: ${{ vars.STAGING_FRONTEND_AWS_REGION }}
+          audience: sts.amazonaws.com
+
+      - name: Verify AWS Identity
+        run: |
+          echo "Verifying AWS STS Caller Identity..."
+          IDENTITY=$(aws sts get-caller-identity)
+          echo "Caller Identity: $IDENTITY"
+
+          ACCOUNT=$(echo "$IDENTITY" | jq -r '.Account')
+          ARN=$(echo "$IDENTITY" | jq -r '.Arn')
+
+          if [ "$ACCOUNT" != "074494041605" ]; then
+            echo "::error::IDENTITY ASSERTION FAILED: AWS Account must equal '074494041605', got '$ACCOUNT'."
+            exit 1
+          fi
+
+          if [[ ! "$ARN" =~ assumed-role/GitHubActionsStagingFrontendDeployRole/ ]]; then
+            echo "::error::IDENTITY ASSERTION FAILED: Assumed ARN must contain 'assumed-role/GitHubActionsStagingFrontendDeployRole/', got '$ARN'."
+            exit 1
+          fi
+
+          echo "✅ AWS Staging Frontend Identity verified: Account $ACCOUNT, Role $ARN"
+
+      - name: Upload versioned/static files to S3
+        env:
+          S3_BUCKET: ${{ vars.STAGING_FRONTEND_S3_BUCKET }}
+        run: |
+          aws s3 sync frontend/dist "s3://${S3_BUCKET}" \
+            --delete \
+            --exclude "index.html" \
+            --cache-control "public,max-age=31536000,immutable"
+
+      - name: Upload index.html without cache
+        env:
+          S3_BUCKET: ${{ vars.STAGING_FRONTEND_S3_BUCKET }}
+        run: |
+          aws s3 cp frontend/dist/index.html "s3://${S3_BUCKET}/index.html" \
+            --content-type "text/html; charset=utf-8" \
+            --cache-control "no-cache,no-store,must-revalidate"
+
+      - name: Invalidate Staging CloudFront Distribution
+        id: invalidate-cf
+        env:
+          CLOUDFRONT_DISTRIBUTION_ID: ${{ vars.STAGING_FRONTEND_CF_DISTRIBUTION_ID }}
+        run: |
+          INVALIDATION_ID=$(aws cloudfront create-invalidation \
+            --distribution-id "${CLOUDFRONT_DISTRIBUTION_ID}" \
+            --paths "/*" \
+            --query 'Invalidation.Id' --output text)
+          echo "invalidation_id=${INVALIDATION_ID}" >> $GITHUB_OUTPUT
+          echo "Created Staging CloudFront invalidation ID: ${INVALIDATION_ID}"
+
+      - name: Wait for CloudFront Invalidation
+        env:
+          CLOUDFRONT_DISTRIBUTION_ID: ${{ vars.STAGING_FRONTEND_CF_DISTRIBUTION_ID }}
+          INVALIDATION_ID: ${{ steps.invalidate-cf.outputs.invalidation_id }}
+        run: |
+          echo "Waiting for CloudFront Invalidation (${INVALIDATION_ID}) to complete..."
+          aws cloudfront wait invalidation-completed \
+            --distribution-id "${CLOUDFRONT_DISTRIBUTION_ID}" \
+            --id "${INVALIDATION_ID}"
+
+      - name: Staging Frontend Smoke Test
+        run: |
+          echo "Testing Staging Frontend Endpoints..."
+          MAX_RETRIES=12
+          RETRY_INTERVAL=10
+
+          # Test Root URL
+          ROOT_SUCCESS=false
+          for i in $(seq 1 $MAX_RETRIES); do
+            HTTP_STATUS=$(curl -s -o /dev/null -w "%{http_code}" https://staging.orderpilot.pk || true)
+            echo "Root URL Attempt $i/$MAX_RETRIES: HTTP Status $HTTP_STATUS"
+            if [ "$HTTP_STATUS" = "200" ]; then
+              ROOT_SUCCESS=true
+              break
+            fi
+            sleep $RETRY_INTERVAL
+          done
+
+          # Test SPA Route /login
+          LOGIN_SUCCESS=false
+          for i in $(seq 1 $MAX_RETRIES); do
+            HTTP_STATUS_LOGIN=$(curl -s -o /dev/null -w "%{http_code}" https://staging.orderpilot.pk/login || true)
+            echo "SPA Route /login Attempt $i/$MAX_RETRIES: HTTP Status $HTTP_STATUS_LOGIN"
+            if [ "$HTTP_STATUS_LOGIN" = "200" ]; then
+              LOGIN_SUCCESS=true
+              break
+            fi
+            sleep $RETRY_INTERVAL
+          done
+
+          if [ "$ROOT_SUCCESS" = "true" ] && [ "$LOGIN_SUCCESS" = "true" ]; then
+            echo "✅ Staging Frontend smoke tests passed (HTTP 200 for root and /login SPA route)."
+          else
+            echo "::error::Staging Frontend smoke test failed!"
+            exit 1
+          fi

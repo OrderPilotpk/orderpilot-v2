@@ -13,6 +13,7 @@ import { SuperAdminGuard } from '../components/layout/SuperAdminGuard';
 import { LoginPage } from '../features/auth/LoginPage';
 import { SignupPage } from '../features/auth/SignupPage';
 import { ForgotPasswordPage } from '../features/auth/ForgotPasswordPage';
+import { VerifyEmailPage } from '../features/auth/VerifyEmailPage';
 import { OnboardingWizard } from '../features/onboarding/OnboardingWizard';
 
 // Super Admin Modules
@@ -37,8 +38,17 @@ const PlansBillingPage = lazy(() =>
 const WhatsAppMonitoringPage = lazy(() =>
   import('../features/superadmin/pages/WhatsAppMonitoringPage').then((m) => ({ default: m.WhatsAppMonitoringPage }))
 );
+const AiUsageLegacyRedirect = lazy(() =>
+  import('../features/superadmin/pages/AiUsageLegacyRedirect').then((m) => ({ default: m.AiUsageLegacyRedirect }))
+);
 const AiUsageMonitoringPage = lazy(() =>
   import('../features/superadmin/pages/AiUsageMonitoringPage').then((m) => ({ default: m.AiUsageMonitoringPage }))
+);
+const CommercialBillingLegacyRedirect = lazy(() =>
+  import('../features/superadmin/pages/CommercialBillingLegacyRedirect').then((m) => ({ default: m.CommercialBillingLegacyRedirect }))
+);
+const FinancePage = lazy(() =>
+  import('../features/superadmin/pages/FinancePage').then((m) => ({ default: m.FinancePage }))
 );
 const ActivityLogsPage = lazy(() =>
   import('../features/superadmin/pages/ActivityLogsPage').then((m) => ({ default: m.ActivityLogsPage }))
@@ -53,6 +63,12 @@ const RestaurantDashboard = lazy(() =>
 );
 const OrdersPage = lazy(() =>
   import('../features/orders/OrdersPage').then((m) => ({ default: m.OrdersPage }))
+);
+const KitchenPage = lazy(() =>
+  import('../features/kitchen/KitchenPage').then((m) => ({ default: m.KitchenPage }))
+);
+const KdsPage = lazy(() =>
+  import('../features/kds/KdsPage').then((m) => ({ default: m.KdsPage }))
 );
 const MenuPage = lazy(() =>
   import('../features/catalog/MenuPage').then((m) => ({ default: m.MenuPage }))
@@ -190,6 +206,9 @@ const verticalModules: Partial<Record<BusinessVertical, VerticalModuleDefinition
 
 // Dynamic Vertical Resolvers with Suspense fallback
 function DynamicDashboard() {
+  if (!authApi.isAuthenticated()) {
+    return <Navigate to="/login" replace />;
+  }
   const currentUser = useWorkspaceStore((s) => s.currentUser);
   const isImpersonating = typeof window !== 'undefined' && localStorage.getItem('orderpilot_impersonating_from_admin') === 'true';
 
@@ -218,6 +237,9 @@ function DynamicDashboard() {
 }
 
 function DynamicOrders() {
+  if (!authApi.isAuthenticated()) {
+    return <Navigate to="/login" replace />;
+  }
   const { currentWorkspace, workspaceStatus } = useWorkspaceStore();
   if (workspaceStatus !== 'ready' || !currentWorkspace.vertical) {
     return <RouteLoadingFallback />;
@@ -240,6 +262,9 @@ function DynamicOrders() {
 }
 
 function DynamicServices() {
+  if (!authApi.isAuthenticated()) {
+    return <Navigate to="/login" replace />;
+  }
   const { currentWorkspace, workspaceStatus } = useWorkspaceStore();
   if (workspaceStatus !== 'ready' || !currentWorkspace.vertical) {
     return <RouteLoadingFallback />;
@@ -262,6 +287,9 @@ function DynamicServices() {
 }
 
 function DynamicAnalytics() {
+  if (!authApi.isAuthenticated()) {
+    return <Navigate to="/login" replace />;
+  }
   const { currentWorkspace, workspaceStatus } = useWorkspaceStore();
   if (workspaceStatus !== 'ready' || !currentWorkspace.vertical) {
     return <RouteLoadingFallback />;
@@ -293,6 +321,9 @@ export function CapabilityGuard({
   requiredCapability: Capability;
   children: React.ReactElement;
 }) {
+  if (!authApi.isAuthenticated()) {
+    return <Navigate to="/login" replace />;
+  }
   const currentWorkspace = useWorkspaceStore((s) => s.currentWorkspace);
   const vertical = currentWorkspace.vertical;
   const config = getVerticalConfig(vertical);
@@ -306,6 +337,9 @@ export function CapabilityGuard({
 }
 
 function RootIndexRedirect() {
+  if (!authApi.isAuthenticated()) {
+    return <Navigate to="/login" replace />;
+  }
   const currentUser = useWorkspaceStore((s) => s.currentUser);
   const isImpersonating = typeof window !== 'undefined' && localStorage.getItem('orderpilot_impersonating_from_admin') === 'true';
 
@@ -318,19 +352,26 @@ function RootIndexRedirect() {
 export function PublicOnlyGuard({ children }: { children: React.ReactElement }) {
   if (authApi.isAuthenticated()) {
     const currentUser = useWorkspaceStore.getState().currentUser;
-    if (currentUser?.is_superadmin) {
+    const isImpersonating = typeof window !== 'undefined' && localStorage.getItem('orderpilot_impersonating_from_admin') === 'true';
+
+    if (currentUser?.is_superadmin && !isImpersonating) {
       return <Navigate to="/admin" replace />;
     }
-    const currentWorkspace = useWorkspaceStore.getState().currentWorkspace;
-    if (currentWorkspace?.whatsappConnected) {
-      return <Navigate to="/dashboard" replace />;
-    }
+    return <Navigate to="/dashboard" replace />;
   }
   return children;
 }
 
 
 export const router = createBrowserRouter([
+  {
+    path: '/kds',
+    element: (
+      <Suspense fallback={<RouteLoadingFallback />}>
+        <KdsPage />
+      </Suspense>
+    ),
+  },
   // Auth routes
   {
     path: '/login',
@@ -355,6 +396,12 @@ export const router = createBrowserRouter([
         <ForgotPasswordPage />
       </PublicOnlyGuard>
     ),
+  },
+  {
+    // Public: user arrives here from the verification email link.
+    // No AuthGuard — the user is not logged in yet.
+    path: '/verify-email',
+    element: <VerifyEmailPage />,
   },
   {
     path: '/onboarding',
@@ -385,6 +432,15 @@ export const router = createBrowserRouter([
         element: (
           <CapabilityGuard requiredCapability="orders">
             <DynamicOrders />
+          </CapabilityGuard>
+        ),
+      },
+      // Operations (Kitchen Screen: Restaurant orders capability)
+      {
+        path: 'kitchen',
+        element: (
+          <CapabilityGuard requiredCapability="orders">
+            <KitchenPage />
           </CapabilityGuard>
         ),
       },
@@ -489,6 +545,14 @@ export const router = createBrowserRouter([
             element: (
               <CapabilityGuard requiredCapability="orders">
                 <DynamicOrders />
+              </CapabilityGuard>
+            ),
+          },
+          {
+            path: 'kitchen',
+            element: (
+              <CapabilityGuard requiredCapability="orders">
+                <KitchenPage />
               </CapabilityGuard>
             ),
           },
@@ -645,7 +709,31 @@ export const router = createBrowserRouter([
         path: 'ai-usage',
         element: (
           <Suspense fallback={<RouteLoadingFallback />}>
+            <AiUsageLegacyRedirect />
+          </Suspense>
+        ),
+      },
+      {
+        path: 'ai-monitoring',
+        element: (
+          <Suspense fallback={<RouteLoadingFallback />}>
             <AiUsageMonitoringPage />
+          </Suspense>
+        ),
+      },
+      {
+        path: 'commercial-billing',
+        element: (
+          <Suspense fallback={<RouteLoadingFallback />}>
+            <CommercialBillingLegacyRedirect />
+          </Suspense>
+        ),
+      },
+      {
+        path: 'finance',
+        element: (
+          <Suspense fallback={<RouteLoadingFallback />}>
+            <FinancePage />
           </Suspense>
         ),
       },

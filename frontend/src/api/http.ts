@@ -5,11 +5,24 @@
 
 const API_BASE = (import.meta as any).env?.VITE_API_URL || '/api/v1';
 
+export class ApiError extends Error {
+  status: number;
+  code?: string;
+  details?: unknown;
+
+  constructor(message: string, status: number, code?: string, details?: unknown) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+    this.code = code;
+    this.details = details;
+  }
+}
+
 export async function apiClient<T>(
   endpoint: string,
   options: RequestInit = {}
 ): Promise<T> {
-  const token = localStorage.getItem('orderpilot_token');
   const businessId = localStorage.getItem('orderpilot_business_id');
 
   const isFormData = options.body instanceof FormData;
@@ -20,10 +33,6 @@ export async function apiClient<T>(
     ...(options.headers as Record<string, string> || {}),
   };
 
-  if (token) {
-    headers['Authorization'] = `Bearer ${token}`;
-  }
-
   if (businessId) {
     headers['X-Business-Id'] = businessId;
   }
@@ -33,6 +42,7 @@ export async function apiClient<T>(
     : `${API_BASE}${endpoint.startsWith('/') ? endpoint : `/${endpoint}`}`;
 
   const response = await fetch(url, {
+    credentials: 'include',
     ...options,
     headers,
   });
@@ -63,18 +73,61 @@ export async function apiClient<T>(
 
     const isImpersonating = typeof window !== 'undefined' && localStorage.getItem('orderpilot_impersonating_from_admin') === 'true';
     const isAuthEndpoint = endpoint.includes('/auth/login') || endpoint.includes('/auth/signup');
-    if (!isImpersonating && !isAuthEndpoint && (response.status === 401 || (response.status === 403 && errObj?.code === 'BUSINESS_SUSPENDED'))) {
+    const TERMINAL_AUTH_CODES = [
+      'BUSINESS_SUSPENDED',
+      'TRIAL_EXPIRED',
+      'REGISTRATION_PENDING',
+      'REGISTRATION_REJECTED',
+      'FORBIDDEN_WORKSPACE',
+      'EMAIL_VERIFICATION_REQUIRED',
+    ];
+
+    const errCode = errObj?.code || errorData?.code || errorData?.error?.code;
+    const isTerminalAuthError =
+      response.status === 401 ||
+      (response.status === 403 && TERMINAL_AUTH_CODES.includes(errCode));
+
+    if (!isImpersonating && !isAuthEndpoint && isTerminalAuthError) {
+      localStorage.removeItem('orderpilot_session_active');
       localStorage.removeItem('orderpilot_token');
       localStorage.removeItem('orderpilot_business_id');
       localStorage.removeItem('orderpilot_impersonating_from_admin');
       localStorage.removeItem('orderpilot_impersonated_business_name');
       if (typeof window !== 'undefined' && !window.location.pathname.startsWith('/login') && !window.location.pathname.startsWith('/admin')) {
-        window.location.href = `/login?error=${encodeURIComponent(message || 'Your account is suspended.')}`;
+        window.location.href = `/login?error=${encodeURIComponent(message || 'Your session or business access is invalid.')}`;
       }
     }
 
-    throw new Error(message);
+    throw new ApiError(message, response.status, errObj?.code, details);
   }
 
   return response.json();
+}
+
+/** Authenticated binary fetch for private, streamed API resources. */
+export async function apiBlob(endpoint: string, options: RequestInit = {}): Promise<Blob> {
+  const businessId = localStorage.getItem('orderpilot_business_id');
+  const url = endpoint.startsWith('http') ? endpoint : `${API_BASE}${endpoint.startsWith('/') ? endpoint : `/${endpoint}`}`;
+  const response = await fetch(url, { credentials: 'include', ...options, headers: { Accept: '*/*', ...(businessId ? { 'X-Business-Id': businessId } : {}), ...(options.headers as Record<string, string> || {}) } });
+  if (!response.ok) {
+    const errorData = await response.json().catch(() => ({ message: response.statusText }));
+    const errObj = errorData?.error || errorData;
+    const message = errObj?.message || errorData?.message || `Request failed (${response.status}). Please try again.`;
+    const errCode = errObj?.code || errorData?.code || errorData?.error?.code;
+    const terminalCodes = ['BUSINESS_SUSPENDED', 'TRIAL_EXPIRED', 'REGISTRATION_PENDING', 'REGISTRATION_REJECTED', 'FORBIDDEN_WORKSPACE'];
+    const isImpersonating = typeof window !== 'undefined' && localStorage.getItem('orderpilot_impersonating_from_admin') === 'true';
+    const isAuthEndpoint = endpoint.includes('/auth/login') || endpoint.includes('/auth/signup');
+    if (!isImpersonating && !isAuthEndpoint && (response.status === 401 || (response.status === 403 && terminalCodes.includes(errCode)))) {
+      localStorage.removeItem('orderpilot_session_active');
+      localStorage.removeItem('orderpilot_token');
+      localStorage.removeItem('orderpilot_business_id');
+      localStorage.removeItem('orderpilot_impersonating_from_admin');
+      localStorage.removeItem('orderpilot_impersonated_business_name');
+      if (typeof window !== 'undefined' && !window.location.pathname.startsWith('/login') && !window.location.pathname.startsWith('/admin')) {
+        window.location.href = `/login?error=${encodeURIComponent(message)}`;
+      }
+    }
+    throw new ApiError(message, response.status, errCode, errObj?.details || errorData?.errors);
+  }
+  return response.blob();
 }

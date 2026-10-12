@@ -89,7 +89,7 @@ class SubscriptionPlanTest extends TestCase
             ->assertJsonPath('data.usage.staff_users.max', 1);
     }
 
-    public function test_superadmin_can_update_plan_price_and_assign_to_business(): void
+    public function test_superadmin_plan_mutations_are_disabled_but_historical_plans_remain_readable(): void
     {
         $admin = User::factory()->create(['is_superadmin' => true]);
 
@@ -100,33 +100,27 @@ class SubscriptionPlanTest extends TestCase
             'is_active' => true,
         ]);
 
-        // 1. Update plan price
+        $this->assertDatabaseHas('plans', ['id' => 'plan-pro', 'price_monthly' => 12999]);
+
         $updateRes = $this->actingAs($admin)
             ->patchJson('/api/v1/superadmin/plans/plan-pro', [
                 'price_monthly' => 13999,
                 'max_staff_users' => 6,
             ]);
 
-        $updateRes->assertStatus(200)
-            ->assertJsonPath('data.plan.price_monthly', 13999)
-            ->assertJsonPath('data.plan.max_staff_users', 6);
+        $updateRes->assertStatus(410)
+            ->assertJsonPath('error.code', 'FEATURE_DISABLED');
 
-        // 2. Assign updated Pro plan to business
         $assignRes = $this->actingAs($admin)
             ->postJson("/api/v1/superadmin/businesses/{$business->id}/assign-plan", [
                 'plan_id' => 'plan-pro',
                 'billing_cycle' => 'monthly',
             ]);
 
-        $assignRes->assertStatus(200)
-            ->assertJsonPath('data.subscription.plan_id', 'plan-pro')
-            ->assertJsonPath('data.subscription.amount', 13999);
+        $assignRes->assertStatus(410)
+            ->assertJsonPath('error.code', 'FEATURE_DISABLED');
 
-        $this->assertDatabaseHas('subscriptions', [
-            'business_id' => $business->id,
-            'plan_id' => 'plan-pro',
-            'amount' => 13999,
-        ]);
+        $this->assertDatabaseMissing('subscriptions', ['business_id' => $business->id]);
     }
 
     public function test_subscription_expiration_command_transitions_grace_period_and_disables_ai(): void

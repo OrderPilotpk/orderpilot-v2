@@ -4,6 +4,7 @@ namespace App\Http\Middleware;
 
 use App\Domain\MultiTenancy\CurrentBusinessResolver;
 use App\Models\BusinessMember;
+use App\Services\PlatformSettingsService;
 use App\Support\ApiResponse;
 use Closure;
 use Illuminate\Http\Request;
@@ -18,7 +19,7 @@ class EnsureBusinessMember
     {
         $business = CurrentBusinessResolver::get();
 
-        if (!$business) {
+        if (! $business) {
             return ApiResponse::error(
                 'TENANT_NOT_FOUND',
                 'No valid workspace context found for this request. Please specify X-Business-Id.',
@@ -28,7 +29,7 @@ class EnsureBusinessMember
 
         $user = $request->user();
 
-        if (!$user) {
+        if (! $user) {
             return ApiResponse::error('UNAUTHENTICATED', 'Authentication required.', 401);
         }
 
@@ -37,7 +38,7 @@ class EnsureBusinessMember
             ->where('is_active', true)
             ->first();
 
-        if (!$member && !$user->isSuperAdmin()) {
+        if (! $member && ! $user->isSuperAdmin()) {
             return ApiResponse::error(
                 'FORBIDDEN_WORKSPACE',
                 'You do not have access to this workspace.',
@@ -45,7 +46,7 @@ class EnsureBusinessMember
             );
         }
 
-        if (!$business->is_active && !$user->isSuperAdmin()) {
+        if (! $business->is_active && ! $user->isSuperAdmin()) {
             if ($business->isPendingApproval()) {
                 return ApiResponse::error(
                     'REGISTRATION_PENDING',
@@ -54,22 +55,42 @@ class EnsureBusinessMember
                 );
             }
 
+            $metadata = $business->metadata ?? [];
+            if (is_string($metadata)) {
+                $metadata = json_decode($metadata, true) ?? [];
+            }
+            $reason = $metadata['suspension_reason'] ?? null;
+            $notes = $metadata['suspension_notes'] ?? null;
+
+            $supportEmail = app(PlatformSettingsService::class)->getSupportEmail();
+
+            $msg = "Your business '{$business->name}' has been suspended by administration.";
+            if (! empty($reason)) {
+                $msg .= " Reason: {$reason}.";
+            }
+            if (! empty($notes)) {
+                $msg .= " Note: {$notes}.";
+            }
+            $msg .= " Please contact support at {$supportEmail} for assistance.";
+
             return ApiResponse::error(
                 'BUSINESS_SUSPENDED',
-                'This business account has been suspended by administration. Access is disabled.',
+                $msg,
                 403
             );
         }
 
-        if ($business->isTrialExpired() && !$user->isSuperAdmin()) {
+        if ($business->isTrialExpired() && ! $user->isSuperAdmin()) {
+            $supportEmail = app(PlatformSettingsService::class)->getSupportEmail();
+
             return ApiResponse::error(
                 'TRIAL_EXPIRED',
-                "Your 3-day trial period for '{$business->name}' has expired. Please contact SuperAdmin at admin@orderpilot.pk to purchase a plan.",
+                "Your 3-day trial period for '{$business->name}' has expired. Please contact support at {$supportEmail} to purchase a plan.",
                 403
             );
         }
 
-        if (!$member && $user->isSuperAdmin()) {
+        if (! $member && $user->isSuperAdmin()) {
             $member = BusinessMember::where('business_id', $business->id)
                 ->where('role', 'owner')
                 ->first();

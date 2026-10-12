@@ -60,6 +60,18 @@ class AiVerticalProfileArchitectureTest extends TestCase
         $this->assertStringContainsString('Get_Current_Order', $instructions);
     }
 
+    public function test_parameterless_get_cart_schema_serializes_properties_as_an_object(): void
+    {
+        /** @var AiToolRegistry $registry */
+        $registry = app(AiToolRegistry::class);
+        $declarations = $registry->getGeminiDeclarations(['Get_Cart']);
+        $getCart = $declarations[0]['functionDeclarations'][0] ?? [];
+
+        $this->assertSame('Get_Cart', $getCart['name'] ?? null);
+        $this->assertInstanceOf(\stdClass::class, $getCart['parameters']['properties'] ?? null);
+        $this->assertStringContainsString('"properties":{}', json_encode($getCart, JSON_THROW_ON_ERROR));
+    }
+
     public function test_non_restaurant_business_does_not_receive_restaurant_tools_or_prompt_rules(): void
     {
         $salon = Business::create([

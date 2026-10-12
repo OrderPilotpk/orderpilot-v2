@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<phpunit xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:noNamespaceSchemaLocation="vendor/phpunit/phpunit/phpunit.xsd"
+         bootstrap="vendor/autoload.php"
+         colors="true">
+    <testsuites>
+        <testsuite name="PostgresVectorRetrieval">
+            <directory>tests/PostgresVectorRetrieval</directory>
+        </testsuite>
+    </testsuites>
+    <php>
+        <env name="APP_ENV" value="pgsql.testing" force="true"/>
+        <env name="APP_KEY" value="base64:7iKmomQh9bjBsmWgN81aqH4Th4OZHLcoNrbWAogZ0tc=" force="true"/>
+        <env name="APP_MAINTENANCE_DRIVER" value="file" force="true"/>
+        <env name="CACHE_STORE" value="array" force="true"/>
+        <env name="DB_CONNECTION" value="pgsql" force="true"/>
+        <env name="DB_HOST" value="127.0.0.1" force="true"/>
+        <env name="DB_PORT" value="5432" force="true"/>
+        <env name="DB_DATABASE" value="orderpilot_phase2b_test" force="true"/>
+        <env name="DB_USERNAME" value="postgres" force="true"/>
+        <env name="DB_PASSWORD" value="postgres" force="true"/>
+        <env name="GEMINI_API_KEY" value="testing_dummy_gemini_api_key" force="true"/>
+        <env name="AI_TEST_SEMANTIC_FALLBACK" value="false" force="true"/>
+        <env name="MAIL_MAILER" value="array" force="true"/>
+        <env name="PULSE_ENABLED" value="false" force="true"/>
+        <env name="QUEUE_CONNECTION" value="sync" force="true"/>
+        <env name="SESSION_DRIVER" value="array" force="true"/>
+        <env name="TELESCOPE_ENABLED" value="false" force="true"/>
+    </php>
+</phpunit>

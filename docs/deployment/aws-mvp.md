@@ -91,13 +91,13 @@ Use the same image with different commands:
 php artisan queue:work redis --sleep=1 --tries=3 --timeout=90 --memory=256
 ```
 
-- Scheduler service, if/when scheduled jobs are added:
+- Scheduler service (required for AI billing reconciliation, stale-reservation cleanup, and draft statements):
 
 ```bash
 php artisan schedule:work
 ```
 
-For MVP, only run scheduler if the app has real scheduled jobs.
+The scheduler is required: deploy exactly one dedicated scheduler ECS service per environment. Keep its desired, minimum, and maximum count at one and use the same shared Redis lock store as the API and worker services. Do not run `schedule:work` in the API or worker containers.
 
 ## Migration policy
 

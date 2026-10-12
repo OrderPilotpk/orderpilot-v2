@@ -9,12 +9,13 @@ use Illuminate\Database\Eloquent\Model;
 
 class MenuFlyer extends Model
 {
-    use HasFactory, HasUuid, BelongsToBusiness;
+    use BelongsToBusiness, HasFactory, HasUuid;
 
     protected $table = 'menu_flyers';
 
     protected $fillable = [
         'business_id',
+        'storage_disk',
         'original_name',
         'file_path',
         'file_url',

@@ -2,6 +2,15 @@
 
 namespace App\Domain\AI\Services;
 
+use App\Domain\AI\Tools\AddDealToCartTool;
+use App\Domain\AI\Tools\AddToCartTool;
+use App\Domain\AI\Tools\BrowseCatalogTool;
+use App\Domain\AI\Tools\CreateOrderTool;
+use App\Domain\AI\Tools\RemoveFromCartTool;
+use App\Domain\AI\Tools\SearchCatalogTool;
+use App\Domain\AI\Tools\SetDeliveryAddressTool;
+use App\Domain\AI\Tools\UpdateCartAddonsTool;
+use App\Domain\AI\Tools\UpdateQuantityTool;
 use App\Models\Business;
 
 class EffectiveCapabilitiesResolver
@@ -34,16 +43,17 @@ class EffectiveCapabilitiesResolver
      */
     public const CAPABILITY_TOOL_MAPPING = [
         'order_placement' => [
-            'Create_Order' => \App\Domain\AI\Tools\CreateOrderTool::class,
-            'Add_To_Cart' => \App\Domain\AI\Tools\AddToCartTool::class,
-            'Add_Deal_To_Cart' => \App\Domain\AI\Tools\AddDealToCartTool::class,
-            'Update_Quantity' => \App\Domain\AI\Tools\UpdateQuantityTool::class,
-            'Update_Cart_Addons' => \App\Domain\AI\Tools\UpdateCartAddonsTool::class,
-            'Remove_From_Cart' => \App\Domain\AI\Tools\RemoveFromCartTool::class,
+            'Create_Order' => CreateOrderTool::class,
+            'Add_To_Cart' => AddToCartTool::class,
+            'Add_Deal_To_Cart' => AddDealToCartTool::class,
+            'Update_Quantity' => UpdateQuantityTool::class,
+            'Update_Cart_Addons' => UpdateCartAddonsTool::class,
+            'Set_Delivery_Address' => SetDeliveryAddressTool::class,
+            'Remove_From_Cart' => RemoveFromCartTool::class,
         ],
         'catalog_sync' => [
-            'Search_Catalog' => \App\Domain\AI\Tools\SearchCatalogTool::class,
-            'Browse_Catalog' => \App\Domain\AI\Tools\BrowseCatalogTool::class,
+            'Search_Catalog' => SearchCatalogTool::class,
+            'Browse_Catalog' => BrowseCatalogTool::class,
         ],
     ];
 
@@ -56,7 +66,7 @@ class EffectiveCapabilitiesResolver
 
         $disabledTools = [];
         foreach (self::CAPABILITY_TOOL_MAPPING as $feature => $toolMap) {
-            if (!$business->hasFeature($feature)) {
+            if (! $business->hasFeature($feature)) {
                 foreach (array_keys($toolMap) as $tName) {
                     $disabledTools[] = $tName;
                 }
@@ -91,6 +101,7 @@ class EffectiveCapabilitiesResolver
                 return $cap;
             }
         }
+
         return null;
     }
 }

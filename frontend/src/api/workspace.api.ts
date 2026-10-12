@@ -7,6 +7,25 @@ interface ApiResponse<T> {
   message?: string;
 }
 
+export function normalizeDeliveryZones(zones: any[]): any[] {
+  const occurrences = new Map<string, number>();
+
+  return zones.map((zone, index) => {
+    const existingId = typeof zone?.id === 'string' ? zone.id.trim() : '';
+    if (existingId) return { ...zone, id: existingId };
+
+    const base = String(zone?.name || `zone-${index}`)
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-|-$/g, '') || `zone-${index}`;
+    const occurrence = occurrences.get(base) || 0;
+    occurrences.set(base, occurrence + 1);
+
+    return { ...zone, id: `legacy-${base}-${occurrence + 1}` };
+  });
+}
+
 function mapWorkspace(d: any): Workspace {
   return {
     id: d.id,
@@ -26,6 +45,10 @@ function mapWorkspace(d: any): Workspace {
     whatsappConnected: d.whatsapp_status === 'connected',
     currency: d.currency || '',
     timezone: d.timezone || '',
+    prepTimeMinutes: d.prep_time_minutes !== undefined ? Number(d.prep_time_minutes) : 20,
+    deliveryEnabled: d.delivery_enabled !== undefined ? Boolean(d.delivery_enabled) : true,
+    takeawayEnabled: d.takeaway_enabled !== undefined ? Boolean(d.takeaway_enabled) : true,
+    dineInEnabled: d.dine_in_enabled !== undefined ? Boolean(d.dine_in_enabled) : true,
     deliveryFee: d.delivery_fee !== undefined ? d.delivery_fee : null,
     minOrder: d.min_order !== undefined ? d.min_order : null,
     logoUrl: d.logo_url || null,
@@ -39,10 +62,15 @@ function mapWorkspace(d: any): Workspace {
       instructions: '',
     },
     aiInstructions: d.ai_instructions || '',
-    deliveryZones: d.delivery_zones || [],
+    deliveryZones: normalizeDeliveryZones(Array.isArray(d.delivery_zones) ? d.delivery_zones : []),
     aiReplyStyle: d.ai_reply_style ?? null,
     aiResponseLength: d.ai_response_length ?? null,
-    aiLanguages: d.ai_languages ?? null,
+    aiLanguages: d.ai_languages ? {
+      english: Boolean(d.ai_languages.english),
+      urdu: Boolean(d.ai_languages.urdu),
+      romanUrdu: Boolean(d.ai_languages.romanUrdu ?? d.ai_languages.roman_urdu),
+      sindhi: d.ai_languages.sindhi !== undefined ? Boolean(d.ai_languages.sindhi) : true,
+    } : null,
     plan: d.plan ?? null,
     aiActive: d.ai_requested_active ?? d.ai_active ?? false,
     aiRequestedActive: d.ai_requested_active ?? d.ai_active ?? false,
@@ -77,6 +105,12 @@ export const workspaceApi = {
     if (updates.area !== undefined) payload.area = updates.area;
     if (updates.deliveryFee !== undefined) payload.delivery_fee = updates.deliveryFee;
     if (updates.minOrder !== undefined) payload.min_order = updates.minOrder;
+    if (updates.prepTimeMinutes !== undefined) payload.prep_time_minutes = updates.prepTimeMinutes;
+    if (updates.deliveryEnabled !== undefined) payload.delivery_enabled = updates.deliveryEnabled;
+    if (updates.takeawayEnabled !== undefined) payload.takeaway_enabled = updates.takeawayEnabled;
+    if (updates.dineInEnabled !== undefined) payload.dine_in_enabled = updates.dineInEnabled;
+    if (updates.currency !== undefined) payload.currency = updates.currency;
+    if (updates.timezone !== undefined) payload.timezone = updates.timezone;
     if (updates.logoUrl !== undefined) payload.logo_url = updates.logoUrl;
     if (updates.paymentMethods !== undefined) payload.payment_methods = updates.paymentMethods;
     if (updates.paymentSettings !== undefined) payload.payment_settings = updates.paymentSettings;
@@ -140,6 +174,32 @@ export const workspaceApi = {
       method: 'PUT',
       body: JSON.stringify(payload),
     });
+    return res.data;
+  },
+
+  rotateTableQr: async (tableNumber: string): Promise<{ number: string; tableToken: string; url: string }> => {
+    const res = await apiClient<ApiResponse<{ number: string; tableToken: string; url: string }>>(
+      `/table-ordering/tables/${encodeURIComponent(tableNumber)}/rotate-token`,
+      { method: 'POST' },
+    );
+    return res.data;
+  },
+
+  getStorefrontDomain: async (): Promise<any> => {
+    const res = await apiClient<ApiResponse<any>>('/table-ordering/domain');
+    return res.data;
+  },
+
+  updateStorefrontDomain: async (hostname: string | null): Promise<any> => {
+    const res = await apiClient<ApiResponse<any>>('/table-ordering/domain', {
+      method: 'PUT',
+      body: JSON.stringify({ hostname }),
+    });
+    return res.data;
+  },
+
+  verifyStorefrontDomain: async (): Promise<any> => {
+    const res = await apiClient<ApiResponse<any>>('/table-ordering/domain/verify', { method: 'POST' });
     return res.data;
   },
 };

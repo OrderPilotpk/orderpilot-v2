@@ -11,17 +11,25 @@ export const soundAlertService = {
    * Defaults to true if key is not present.
    */
   isEnabled(): boolean {
-    if (typeof window === 'undefined') return false;
-    const stored = localStorage.getItem(SOUND_ALERTS_KEY);
-    return stored === null ? true : stored === 'true';
+    if (typeof window === 'undefined' || typeof localStorage === 'undefined' || typeof localStorage.getItem !== 'function') return false;
+    try {
+      const stored = localStorage.getItem(SOUND_ALERTS_KEY);
+      return stored === null ? true : stored === 'true';
+    } catch {
+      return false;
+    }
   },
 
   /**
    * Enable or disable sound alerts.
    */
   setEnabled(enabled: boolean): void {
-    if (typeof window === 'undefined') return;
-    localStorage.setItem(SOUND_ALERTS_KEY, String(enabled));
+    if (typeof window === 'undefined' || typeof localStorage === 'undefined' || typeof localStorage.setItem !== 'function') return;
+    try {
+      localStorage.setItem(SOUND_ALERTS_KEY, String(enabled));
+    } catch {
+      // ignore
+    }
   },
 
   /**

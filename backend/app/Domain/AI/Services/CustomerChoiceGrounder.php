@@ -2,12 +2,18 @@
 
 namespace App\Domain\AI\Services;
 
+use App\Models\Business;
+use App\Models\Cart;
 use App\Models\Conversation;
 use App\Models\MenuDeal;
 use App\Models\MenuItem;
+use App\Models\MenuItemAddOn;
 use App\Models\MenuItemVariant;
+use App\Models\Message;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Str;
 
 class CustomerChoiceGrounder
 {
@@ -16,10 +22,6 @@ class CustomerChoiceGrounder
     /**
      * Resolve whether a valid variant is grounded in customer input or pending conversation state.
      *
-     * @param MenuItem $menuItem
-     * @param string|null $customerText
-     * @param Conversation|null $conversation
-     * @param string|null $attemptedVariantIdentifier
      * @return array{variant: MenuItemVariant, preserved_quantity: ?int, source: string}|null
      */
     public function resolveGroundedVariant(
@@ -28,7 +30,7 @@ class CustomerChoiceGrounder
         ?Conversation $conversation,
         ?string $attemptedVariantIdentifier = null
     ): ?array {
-        $variants = $menuItem->variants ?? collect();
+        $variants = ($menuItem->variants ?? collect())->filter(fn ($variant) => $variant->is_available !== false)->values();
         if ($variants->isEmpty()) {
             return null;
         }
@@ -37,9 +39,9 @@ class CustomerChoiceGrounder
 
         // 0. Programmatic / direct tool invocation without customer text context
         if ($customerText === null) {
-            if (!empty($attemptedVariantIdentifier)) {
+            if (! empty($attemptedVariantIdentifier)) {
                 $targetVariant = $variants->firstWhere('id', $attemptedVariantIdentifier)
-                    ?? $variants->first(fn($v) => mb_strtolower($v->name) === mb_strtolower($attemptedVariantIdentifier));
+                    ?? $variants->first(fn ($v) => mb_strtolower($v->name) === mb_strtolower($attemptedVariantIdentifier));
                 if ($targetVariant) {
                     return [
                         'variant' => $targetVariant,
@@ -48,6 +50,7 @@ class CustomerChoiceGrounder
                     ];
                 }
             }
+
             return null;
         }
 
@@ -96,9 +99,9 @@ class CustomerChoiceGrounder
             }
 
             // Or if the AI called with attemptedVariantIdentifier, verify whether cleanText matches that variant
-            if (!empty($attemptedVariantIdentifier)) {
+            if (! empty($attemptedVariantIdentifier)) {
                 $targetVariant = $variants->firstWhere('id', $attemptedVariantIdentifier)
-                    ?? $variants->first(fn($v) => mb_strtolower($v->name) === mb_strtolower($attemptedVariantIdentifier));
+                    ?? $variants->first(fn ($v) => mb_strtolower($v->name) === mb_strtolower($attemptedVariantIdentifier));
 
                 if ($targetVariant && $this->textMatchesVariant($cleanText, $targetVariant)) {
                     return [
@@ -123,7 +126,7 @@ class CustomerChoiceGrounder
         $metadata = $conversation->metadata ?? [];
         $pending = $metadata['pending_clarification'] ?? null;
 
-        if (!is_array($pending)) {
+        if (! is_array($pending)) {
             return null;
         }
 
@@ -136,10 +139,10 @@ class CustomerChoiceGrounder
         } else {
             // 2. Check expiration (default 15 minutes TTL)
             $createdAt = isset($pending['created_at'])
-                ? \Illuminate\Support\Carbon::parse($pending['created_at'])
+                ? Carbon::parse($pending['created_at'])
                 : null;
 
-            if (!$createdAt || $createdAt->diffInMinutes(now()) >= self::PENDING_CLARIFICATION_TTL_MINUTES) {
+            if (! $createdAt || $createdAt->diffInMinutes(now()) >= self::PENDING_CLARIFICATION_TTL_MINUTES) {
                 $validity = 'expired';
             } else {
                 $type = $pending['type'] ?? '';
@@ -147,18 +150,18 @@ class CustomerChoiceGrounder
                 switch ($type) {
                     case 'variant_selection':
                         $menuItemId = $pending['menu_item_id'] ?? null;
-                        if (!$menuItemId) {
+                        if (! $menuItemId || ! Str::isUuid($menuItemId)) {
                             $validity = 'unavailable_reference';
                         } else {
                             $menuItem = MenuItem::where('business_id', $businessId)->where('id', $menuItemId)->first();
-                            if (!$menuItem || !$menuItem->is_available || $menuItem->variants->isEmpty()) {
+                            if (! $menuItem || ! $menuItem->is_available || $menuItem->variants->filter(fn ($variant) => $variant->is_available !== false)->isEmpty()) {
                                 $validity = 'unavailable_reference';
                             }
                         }
                         break;
 
                     case 'item_selection':
-                        $candidateIds = $pending['candidate_item_ids'] ?? [];
+                        $candidateIds = array_values(array_filter((array) ($pending['candidate_item_ids'] ?? []), fn ($id) => Str::isUuid($id)));
                         if (empty($candidateIds)) {
                             $validity = 'unavailable_reference';
                         } else {
@@ -173,7 +176,7 @@ class CustomerChoiceGrounder
                         break;
 
                     case 'deal_selection':
-                        $candidateIds = $pending['candidate_deal_ids'] ?? [];
+                        $candidateIds = array_values(array_filter((array) ($pending['candidate_deal_ids'] ?? []), fn ($id) => Str::isUuid($id)));
                         if (empty($candidateIds)) {
                             $validity = 'unavailable_reference';
                         } else {
@@ -189,7 +192,7 @@ class CustomerChoiceGrounder
 
                     case 'deal_option_selection':
                         $dealId = $pending['deal_id'] ?? null;
-                        if (!$dealId) {
+                        if (! $dealId || ! Str::isUuid($dealId)) {
                             $validity = 'unavailable_reference';
                         } else {
                             $deal = MenuDeal::where('business_id', $businessId)
@@ -198,26 +201,30 @@ class CustomerChoiceGrounder
                                 ->with(['items.menuItem.variants'])
                                 ->first();
 
-                            if (!$deal) {
+                            if (! $deal) {
                                 $validity = 'unavailable_reference';
                             } else {
                                 $targetItemId = $pending['pending_menu_item_id'] ?? $pending['menu_item_id'] ?? null;
                                 if ($targetItemId) {
-                                    $targetItem = MenuItem::where('business_id', $businessId)
-                                        ->where('id', $targetItemId)
-                                        ->where('is_available', true)
-                                        ->first();
-                                    if (!$targetItem || $targetItem->variants->isEmpty()) {
+                                    $targetItem = Str::isUuid($targetItemId)
+                                        ? MenuItem::where('business_id', $businessId)
+                                            ->where('id', $targetItemId)
+                                            ->where('is_available', true)
+                                            ->first()
+                                        : null;
+                                    if (! $targetItem || $targetItem->variants->isEmpty()) {
                                         $validity = 'unavailable_reference';
                                     }
                                 }
                                 $resolved = $pending['resolved_selections'] ?? [];
-                                if ($validity === 'active' && !empty($resolved)) {
+                                if ($validity === 'active' && ! empty($resolved)) {
                                     foreach ($resolved as $itemId => $variantId) {
-                                        $v = MenuItemVariant::whereHas('item', fn($q) => $q->where('business_id', $businessId))
-                                            ->where('id', $variantId)
-                                            ->first();
-                                        if (!$v) {
+                                        $v = Str::isUuid($variantId)
+                                            ? MenuItemVariant::whereHas('item', fn ($q) => $q->where('business_id', $businessId))
+                                                ->where('id', $variantId)
+                                                ->first()
+                                            : null;
+                                        if (! $v) {
                                             $validity = 'unavailable_reference';
                                             break;
                                         }
@@ -228,10 +235,10 @@ class CustomerChoiceGrounder
                         break;
 
                     case 'addon_target_allocation':
-                        $cart = \App\Models\Cart::where('conversation_id', $conversation->id)
+                        $cart = Cart::where('conversation_id', $conversation->id)
                             ->where('business_id', $businessId)
                             ->first();
-                        if (!$cart || $cart->items->isEmpty()) {
+                        if (! $cart || $cart->items->isEmpty()) {
                             $validity = 'unavailable_reference';
                         }
                         break;
@@ -255,16 +262,18 @@ class CustomerChoiceGrounder
     public function getPendingClarification(Conversation $conversation): ?array
     {
         $peek = $this->peekPendingClarification($conversation);
-        if (!$peek) {
+        if (! $peek) {
             return null;
         }
 
         if (($peek['_validity'] ?? '') !== 'active') {
             $this->clearPendingClarification($conversation);
+
             return null;
         }
 
         unset($peek['_validity'], $peek['is_valid']);
+
         return $peek;
     }
 
@@ -281,7 +290,7 @@ class CustomerChoiceGrounder
         // Exact case-insensitive boundary search
         // Matches e.g. "medium", "3 medium tikka", "medium wala", "medium krdo", "large chahiye", "small"
         $escaped = preg_quote($vName, '/');
-        $pattern = '/(?:\b|_|^|[^a-zA-Z0-9])' . $escaped . '(?:\b|_|$|[^a-zA-Z0-9])/iu';
+        $pattern = '/(?:\b|_|^|[^a-zA-Z0-9])'.$escaped.'(?:\b|_|$|[^a-zA-Z0-9])/iu';
 
         if (preg_match($pattern, $text)) {
             return true;
@@ -295,7 +304,7 @@ class CustomerChoiceGrounder
                 $w = trim($w);
                 if (strlen($w) > 2) {
                     $wEscaped = preg_quote($w, '/');
-                    if (!preg_match('/(?:\b|_|^|[^a-zA-Z0-9])' . $wEscaped . '(?:\b|_|$|[^a-zA-Z0-9])/iu', $text)) {
+                    if (! preg_match('/(?:\b|_|^|[^a-zA-Z0-9])'.$wEscaped.'(?:\b|_|$|[^a-zA-Z0-9])/iu', $text)) {
                         $allWordsMatch = false;
                         break;
                     }
@@ -311,10 +320,10 @@ class CustomerChoiceGrounder
         if (preg_match('/^[a-z]$/', $firstChar)) {
             $siblings = $variant->item?->variants ?? collect();
             if ($siblings->isNotEmpty()) {
-                $sameFirst = $siblings->filter(fn($sv) => mb_strtolower(mb_substr($sv->name, 0, 1)) === $firstChar);
+                $sameFirst = $siblings->filter(fn ($sv) => mb_strtolower(mb_substr($sv->name, 0, 1)) === $firstChar);
                 if ($sameFirst->count() === 1) {
                     // Safe alias
-                    if (preg_match('/(?:\b|_|^|[^a-zA-Z0-9])' . $firstChar . '(?:\b|_|$|[^a-zA-Z0-9])/iu', $text)) {
+                    if (preg_match('/(?:\b|_|^|[^a-zA-Z0-9])'.$firstChar.'(?:\b|_|$|[^a-zA-Z0-9])/iu', $text)) {
                         return true;
                     }
                 }
@@ -329,7 +338,7 @@ class CustomerChoiceGrounder
      * Includes full lower-cased variant names, and unique 1-letter prefixes
      * only when strictly unambiguous across all configured variants.
      *
-     * @param \Illuminate\Support\Collection|array $variants
+     * @param  Collection|array  $variants
      * @return array<string, MenuItemVariant>
      */
     public function deriveSafeAliases($variants): array
@@ -361,9 +370,7 @@ class CustomerChoiceGrounder
     /**
      * Check if customer text mentions a specific add-on (by name or normalized words).
      *
-     * @param string $text
-     * @param \App\Models\MenuItemAddOn|object $addOn
-     * @return bool
+     * @param  MenuItemAddOn|object  $addOn
      */
     public function textMentionsAddOn(string $text, $addOn): bool
     {
@@ -389,7 +396,7 @@ class CustomerChoiceGrounder
         $words = preg_split('/\s+/', $addOnName);
         foreach ($words as $w) {
             $w = trim($w);
-            if (mb_strlen($w) >= 3 && preg_match('/\b' . preg_quote($w, '/') . '\b/u', $cleanText)) {
+            if (mb_strlen($w) >= 3 && preg_match('/\b'.preg_quote($w, '/').'\b/u', $cleanText)) {
                 return true;
             }
         }
@@ -400,12 +407,6 @@ class CustomerChoiceGrounder
     /**
      * Resolve compound variant distribution (e.g. "1 l or 1 j", "1 large aur 1 jumbo", "medium")
      * against expected requested quantity.
-     *
-     * @param MenuItem $menuItem
-     * @param string|null $customerText
-     * @param int $requestedQuantity
-     * @param array|null $pendingClarification
-     * @return array|null
      */
     public function resolveVariantDistribution(
         MenuItem $menuItem,
@@ -441,7 +442,7 @@ class CustomerChoiceGrounder
 
         // 2. Check if we already have partial allocations from pending clarification
         $existingAllocations = [];
-        if (is_array($pendingClarification) && !empty($pendingClarification['partial_allocations'])) {
+        if (is_array($pendingClarification) && ! empty($pendingClarification['partial_allocations'])) {
             foreach ($pendingClarification['partial_allocations'] as $pAlloc) {
                 $v = $variants->firstWhere('id', $pAlloc['variant_id']);
                 if ($v) {
@@ -463,20 +464,20 @@ class CustomerChoiceGrounder
         $parsed = [];
         $hasExplicitVariantQuantity = false;
         $numKeys = implode('|', array_keys($numMap));
-        $pattern = '/(?:^|[,\s\+\/])(?:(' . $numKeys . ')\s*)?([a-zA-Z]+)(?:\s*(' . $numKeys . '))?(?=[,\s\+\/]|$)/u';
+        $pattern = '/(?:^|[,\s\+\/])(?:('.$numKeys.')\s*)?([a-zA-Z]+)(?:\s*('.$numKeys.'))?(?=[,\s\+\/]|$)/u';
 
         preg_match_all($pattern, $cleanText, $matches, PREG_SET_ORDER);
 
         foreach ($matches as $m) {
             $rawQty = trim($m[1] ?? '');
-            if ($rawQty === '' && !empty($m[3])) {
+            if ($rawQty === '' && ! empty($m[3])) {
                 $rawQty = trim($m[3]);
             }
             $token = mb_strtolower(trim($m[2] ?? ''));
 
             if (isset($aliases[$token])) {
                 $qty = 1;
-                if (!empty($rawQty)) {
+                if (! empty($rawQty)) {
                     $hasExplicitVariantQuantity = true;
                     if (isset($numMap[$rawQty])) {
                         $qty = $numMap[$rawQty];
@@ -513,14 +514,14 @@ class CustomerChoiceGrounder
         // The customer chose that single variant for the ENTIRE requested quantity!
         if (count($newAllocations) === 1 && empty($existingAllocations)) {
             $single = $newAllocations[0];
-            if (!$hasExplicitVariantQuantity) {
+            if (! $hasExplicitVariantQuantity) {
                 $single['quantity'] = $requestedQuantity;
                 $newAllocations = [$single];
             }
-        } elseif (count($newAllocations) === 1 && !empty($existingAllocations)) {
+        } elseif (count($newAllocations) === 1 && ! empty($existingAllocations)) {
             // Customer is providing the remaining variant selection (e.g. "jumbo")
             $single = $newAllocations[0];
-            if (!$hasExplicitVariantQuantity) {
+            if (! $hasExplicitVariantQuantity) {
                 $single['quantity'] = $remainingExpected;
                 $newAllocations = [$single];
             }
@@ -553,8 +554,9 @@ class CustomerChoiceGrounder
 
         if ($totalAllocated < $requestedQuantity) {
             $remaining = $requestedQuantity - $totalAllocated;
-            $notedSummaries = array_map(fn($a) => "{$a['quantity']} {$a['variant_name']}", $combinedAllocations);
+            $notedSummaries = array_map(fn ($a) => "{$a['quantity']} {$a['variant_name']}", $combinedAllocations);
             $notedStr = implode(', ', $notedSummaries);
+
             return [
                 'status' => 'partial',
                 'allocated' => $combinedAllocations,
@@ -580,10 +582,11 @@ class CustomerChoiceGrounder
         Conversation $conversation,
         MenuItem $menuItem,
         int $quantity,
-        ?string $instructions = null
+        ?string $instructions = null,
+        ?string $customerText = null
     ): void {
         $variants = $menuItem->variants ?? collect();
-        $options = $variants->map(fn($v) => [
+        $options = $variants->map(fn ($v) => [
             'id' => (string) $v->id,
             'name' => $v->name,
             'price' => $v->price_override !== null ? (float) $v->price_override : (float) $menuItem->price,
@@ -600,10 +603,45 @@ class CustomerChoiceGrounder
             'created_at' => now()->toIso8601String(),
         ];
 
+        if ($customerText !== null) {
+            $plan = [];
+            $items = MenuItem::where('business_id', $conversation->business_id)
+                ->where('is_available', true)
+                ->with('variants')
+                ->get();
+
+            foreach ($items as $candidate) {
+                $name = mb_strtolower((string) $candidate->name);
+                $aliases = collect($candidate->aliases ?? [])->map(fn ($alias) => mb_strtolower((string) $alias))->all();
+                $mentioned = str_contains(mb_strtolower($customerText), $name)
+                    || collect($aliases)->contains(fn ($alias) => $alias !== '' && str_contains(mb_strtolower($customerText), $alias));
+
+                if (! $mentioned) {
+                    continue;
+                }
+
+                $candidateQuantity = $this->extractGroundedQuantityFromText($customerText, $candidate->name) ?? 1;
+                $plan[] = [
+                    'menu_item_id' => (string) $candidate->id,
+                    'item_name' => (string) $candidate->name,
+                    'quantity' => max(1, (int) $candidateQuantity),
+                    'state' => (string) $candidate->id === (string) $menuItem->id ? 'awaiting_variant' : 'pending',
+                    'requires_variant' => $candidate->variants->filter(fn ($variant) => $variant->is_available !== false)->count() > 1,
+                ];
+            }
+
+            if (count($plan) > 1) {
+                $metadata['pending_order_plan'] = [
+                    'created_at' => now()->toIso8601String(),
+                    'intents' => $plan,
+                ];
+            }
+        }
+
         $conversation->metadata = $metadata;
         $conversation->save();
 
-        Log::info("Stored pending variant clarification", [
+        Log::info('Stored pending variant clarification', [
             'conversation_id' => $conversation->id,
             'menu_item_id' => $menuItem->id,
             'quantity' => $quantity,
@@ -623,7 +661,7 @@ class CustomerChoiceGrounder
         $metadata = $conversation->metadata ?? [];
         $pending = $metadata['pending_clarification'] ?? [];
 
-        $cleanAllocations = array_map(fn($a) => [
+        $cleanAllocations = array_map(fn ($a) => [
             'variant_id' => (string) $a['variant_id'],
             'variant_name' => (string) $a['variant_name'],
             'quantity' => (int) $a['quantity'],
@@ -645,18 +683,28 @@ class CustomerChoiceGrounder
 
     /**
      * Clear pending clarification from conversation metadata.
+     * Uses fresh DB state to prevent overwriting concurrently or recently committed metadata (e.g. committed_cart_batches).
      */
     public function clearPendingClarification(Conversation $conversation): void
     {
-        $metadata = $conversation->metadata ?? [];
+        $fresh = Conversation::where('id', $conversation->id)->first();
+        if (! $fresh) {
+            return;
+        }
+
+        $metadata = $fresh->metadata ?? [];
         if (isset($metadata['pending_clarification'])) {
             unset($metadata['pending_clarification']);
-            $conversation->metadata = $metadata;
-            $conversation->save();
+            $fresh->metadata = $metadata;
+            $fresh->save();
 
-            Log::info("Cleared pending clarification", [
+            $conversation->metadata = $metadata;
+
+            Log::info('Cleared pending clarification', [
                 'conversation_id' => $conversation->id,
             ]);
+        } else {
+            $conversation->metadata = $metadata;
         }
     }
 
@@ -668,7 +716,7 @@ class CustomerChoiceGrounder
         $candidateItems,
         int $quantity
     ): void {
-        $candidateList = collect($candidateItems)->map(fn($item) => [
+        $candidateList = collect($candidateItems)->map(fn ($item) => [
             'id' => (string) $item->id,
             'name' => (string) $item->name,
         ])->values()->all();
@@ -686,7 +734,7 @@ class CustomerChoiceGrounder
         $conversation->metadata = $metadata;
         $conversation->save();
 
-        Log::info("Stored pending item clarification", [
+        Log::info('Stored pending item clarification', [
             'conversation_id' => $conversation->id,
             'candidate_count' => count($candidateList),
             'quantity' => $quantity,
@@ -707,7 +755,7 @@ class CustomerChoiceGrounder
         int $proposedQuantity = 1,
         bool $isTrustedProgrammatic = false
     ): array {
-        if (is_string($candidateItem) && !empty($candidateItem)) {
+        if (is_string($candidateItem) && ! empty($candidateItem)) {
             $candidateItem = MenuItem::where('business_id', $businessId)->find($candidateItem);
         }
         // 1. Programmatic invocation without customer text context
@@ -720,6 +768,7 @@ class CustomerChoiceGrounder
                     'source' => 'programmatic',
                 ];
             }
+
             return [
                 'status' => 'unmatched',
                 'error' => 'CUSTOMER_GROUNDING_CONTEXT_REQUIRED',
@@ -740,7 +789,7 @@ class CustomerChoiceGrounder
         $pending = $conversation ? $this->peekPendingClarification($conversation) : null;
         if ($pending && ($pending['type'] ?? '') === 'variant_selection' && ($pending['_validity'] ?? '') === 'active') {
             $itemId = $pending['menu_item_id'] ?? null;
-            if ($itemId) {
+            if ($itemId && Str::isUuid($itemId)) {
                 $pendingItem = MenuItem::where('business_id', $businessId)->where('id', $itemId)->where('is_available', true)->with(['variants', 'addOns'])->first();
                 if ($pendingItem) {
                     // Check if customer text explicitly requests a DIFFERENT available menu item
@@ -755,28 +804,28 @@ class CustomerChoiceGrounder
                             $requestedDifferentItem = true;
                             break;
                         }
-                        if (!empty($otherItem->aliases) && is_array($otherItem->aliases)) {
+                        if (! empty($otherItem->aliases) && is_array($otherItem->aliases)) {
                             foreach ($otherItem->aliases as $alias) {
                                 $aliasClean = mb_strtolower(trim($alias));
-                                if ($aliasClean !== '' && preg_match('/(?:\b|_|^|[^a-zA-Z0-9])' . preg_quote($aliasClean, '/') . '(?:\b|_|$|[^a-zA-Z0-9])/iu', $cleanText)) {
+                                if ($aliasClean !== '' && preg_match('/(?:\b|_|^|[^a-zA-Z0-9])'.preg_quote($aliasClean, '/').'(?:\b|_|$|[^a-zA-Z0-9])/iu', $cleanText)) {
                                     $requestedDifferentItem = true;
                                     break 2;
                                 }
                             }
                         }
-                        $otherWords = array_filter(preg_split('/\s+/', $otherLower), fn($w) => mb_strlen(trim($w)) >= 3);
-                        $pendingWords = array_filter(preg_split('/\s+/', mb_strtolower(trim($pendingItem->name))), fn($w) => mb_strlen(trim($w)) >= 3);
+                        $otherWords = array_filter(preg_split('/\s+/', $otherLower), fn ($w) => mb_strlen(trim($w)) >= 3);
+                        $pendingWords = array_filter(preg_split('/\s+/', mb_strtolower(trim($pendingItem->name))), fn ($w) => mb_strlen(trim($w)) >= 3);
                         $uniqueOtherWords = array_diff($otherWords, $pendingWords);
                         foreach ($uniqueOtherWords as $w) {
-                            if (preg_match('/(?:\b|_|^|[^a-zA-Z0-9])' . preg_quote($w, '/') . 's?(?:\b|_|$|[^a-zA-Z0-9])/iu', $cleanText)) {
+                            if (preg_match('/(?:\b|_|^|[^a-zA-Z0-9])'.preg_quote($w, '/').'s?(?:\b|_|$|[^a-zA-Z0-9])/iu', $cleanText)) {
                                 $requestedDifferentItem = true;
                                 break 2;
                             }
                         }
                     }
 
-                    if (!$requestedDifferentItem) {
-                        $preservedQty = (int)($pending['quantity'] ?? 1);
+                    if (! $requestedDifferentItem) {
+                        $preservedQty = (int) ($pending['quantity'] ?? 1);
                         $anchors = array_filter(array_merge([$pendingItem->name], $pendingItem->aliases ?? [], preg_split('/\s+/', mb_strtolower($pendingItem->name))));
                         $finalQty = $this->extractGenericRequestQuantityFromText($customerText, $anchors, $preservedQty);
 
@@ -792,21 +841,22 @@ class CustomerChoiceGrounder
         }
 
         if ($pending && ($pending['type'] ?? '') === 'item_selection' && ($pending['_validity'] ?? '') === 'active') {
-            $candidateIds = $pending['candidate_item_ids'] ?? [];
-            $preservedQty = (int)($pending['quantity'] ?? 1);
-            $candidateItems = MenuItem::where('business_id', $businessId)->whereIn('id', $candidateIds)->where('is_available', true)->with(['variants', 'addOns'])->get();
+            $candidateIds = array_values(array_filter((array) ($pending['candidate_item_ids'] ?? []), fn ($id) => Str::isUuid($id)));
+            $preservedQty = (int) ($pending['quantity'] ?? 1);
+            $candidateItems = ! empty($candidateIds) ? MenuItem::where('business_id', $businessId)->whereIn('id', $candidateIds)->where('is_available', true)->with(['variants', 'addOns'])->get() : collect();
 
             $matchingCandidates = [];
             foreach ($candidateItems as $item) {
                 $itemNameLower = mb_strtolower(trim($item->name));
                 if (str_contains($cleanText, $itemNameLower)) {
                     $matchingCandidates[] = $item;
+
                     continue;
                 }
-                if (!empty($item->aliases) && is_array($item->aliases)) {
+                if (! empty($item->aliases) && is_array($item->aliases)) {
                     foreach ($item->aliases as $alias) {
                         $aliasClean = mb_strtolower(trim($alias));
-                        if ($aliasClean !== '' && preg_match('/(?:\b|_|^|[^a-zA-Z0-9])' . preg_quote($aliasClean, '/') . '(?:\b|_|$|[^a-zA-Z0-9])/iu', $cleanText)) {
+                        if ($aliasClean !== '' && preg_match('/(?:\b|_|^|[^a-zA-Z0-9])'.preg_quote($aliasClean, '/').'(?:\b|_|$|[^a-zA-Z0-9])/iu', $cleanText)) {
                             $matchingCandidates[] = $item;
                             break;
                         }
@@ -818,7 +868,7 @@ class CustomerChoiceGrounder
                 $otherNames = $candidateItems->where('id', '!=', $item->id)->pluck('name')->all();
                 $uniqueTokens = $this->getUniqueTokensForEntity($item->name, $otherNames);
                 foreach ($uniqueTokens as $tok) {
-                    if (preg_match('/(?:\b|_|^|[^a-zA-Z0-9])' . preg_quote($tok, '/') . '(?:\b|_|$|[^a-zA-Z0-9])/iu', $cleanText)) {
+                    if (preg_match('/(?:\b|_|^|[^a-zA-Z0-9])'.preg_quote($tok, '/').'(?:\b|_|$|[^a-zA-Z0-9])/iu', $cleanText)) {
                         $matchingCandidates[] = $item;
                         break;
                     }
@@ -848,7 +898,7 @@ class CustomerChoiceGrounder
                     'error' => 'ITEM_SELECTION_REQUIRED',
                     'candidate_items' => $matchingCandidates,
                     'quantity' => $preservedQty,
-                    'message' => "Multiple items match your choice (" . collect($matchingCandidates)->pluck('name')->implode(', ') . "). Please specify which one.",
+                    'message' => 'Multiple items match your choice ('.collect($matchingCandidates)->pluck('name')->implode(', ').'). Please specify which one.',
                 ];
             }
         }
@@ -863,6 +913,22 @@ class CustomerChoiceGrounder
             ];
         }
 
+        // Try high-accuracy typo-tolerant & token-scored match first
+        $scoredMatch = $this->matchPhraseToMenuItems($availableItems, $cleanText);
+        if ($scoredMatch['status'] === 'resolved') {
+            /** @var MenuItem $matchedItem */
+            $matchedItem = $scoredMatch['item'];
+            $anchors = array_filter(array_merge([$matchedItem->name], $matchedItem->aliases ?? []));
+            $qty = $this->extractGenericRequestQuantityFromText($customerText, $anchors, null);
+
+            return [
+                'status' => 'resolved',
+                'item' => $matchedItem,
+                'quantity' => $qty,
+                'source' => $scoredMatch['source'] ?? 'typo_token_match',
+            ];
+        }
+
         // Match items against customer text
         $matchingItems = [];
         $exactNameMatches = [];
@@ -874,15 +940,16 @@ class CustomerChoiceGrounder
             if (str_contains($cleanText, $nameLower)) {
                 $exactNameMatches[] = $item;
                 $matchingItems[] = $item;
+
                 continue;
             }
 
             // Check configured MenuItem::$aliases
             $hasAliasMatch = false;
-            if (!empty($item->aliases) && is_array($item->aliases)) {
+            if (! empty($item->aliases) && is_array($item->aliases)) {
                 foreach ($item->aliases as $alias) {
                     $aliasClean = mb_strtolower(trim($alias));
-                    if ($aliasClean !== '' && preg_match('/(?:\b|_|^|[^a-zA-Z0-9])' . preg_quote($aliasClean, '/') . '(?:\b|_|$|[^a-zA-Z0-9])/iu', $cleanText)) {
+                    if ($aliasClean !== '' && preg_match('/(?:\b|_|^|[^a-zA-Z0-9])'.preg_quote($aliasClean, '/').'(?:\b|_|$|[^a-zA-Z0-9])/iu', $cleanText)) {
                         $aliasMatches[] = $item;
                         $matchingItems[] = $item;
                         $hasAliasMatch = true;
@@ -895,9 +962,9 @@ class CustomerChoiceGrounder
             }
 
             // Word-level matching (minimum length 3)
-            $words = array_filter(preg_split('/\s+/', $nameLower), fn($w) => mb_strlen(trim($w)) >= 3);
+            $words = array_filter(preg_split('/\s+/', $nameLower), fn ($w) => mb_strlen(trim($w)) >= 3);
             foreach ($words as $w) {
-                if (preg_match('/(?:\b|_|^|[^a-zA-Z0-9])' . preg_quote($w, '/') . 's?(?:\b|_|$|[^a-zA-Z0-9])/iu', $cleanText)) {
+                if (preg_match('/(?:\b|_|^|[^a-zA-Z0-9])'.preg_quote($w, '/').'s?(?:\b|_|$|[^a-zA-Z0-9])/iu', $cleanText)) {
                     $matchingItems[] = $item;
                     $matchedWordsMap[$w] = true;
                     break;
@@ -909,14 +976,14 @@ class CustomerChoiceGrounder
 
         // If no direct item name/alias/word match was found, and a candidateItem was provided,
         // verify whether customer text references variants or add-ons of that candidate item:
-        if (empty($matchingItems) && !empty($candidateItem)) {
+        if (empty($matchingItems) && ! empty($candidateItem)) {
             $candidate = $availableItems->firstWhere('id', $candidateItem->id);
             if ($candidate) {
                 $hasCandidateVariant = false;
                 if ($candidate->variants) {
                     foreach ($candidate->variants as $variant) {
                         $vName = mb_strtolower(trim($variant->name));
-                        if (mb_strlen($vName) >= 3 && preg_match('/(?:\b|_|^|[^a-zA-Z0-9])' . preg_quote($vName, '/') . '(?:\b|_|$|[^a-zA-Z0-9])/iu', $cleanText)) {
+                        if (mb_strlen($vName) >= 3 && preg_match('/(?:\b|_|^|[^a-zA-Z0-9])'.preg_quote($vName, '/').'(?:\b|_|$|[^a-zA-Z0-9])/iu', $cleanText)) {
                             $hasCandidateVariant = true;
                             $matchedWordsMap[$vName] = true;
                             break;
@@ -927,7 +994,7 @@ class CustomerChoiceGrounder
                 if ($candidate->addOns) {
                     foreach ($candidate->addOns as $addon) {
                         $aName = mb_strtolower(trim($addon->name));
-                        if (mb_strlen($aName) >= 3 && preg_match('/(?:\b|_|^|[^a-zA-Z0-9])' . preg_quote($aName, '/') . '(?:\b|_|$|[^a-zA-Z0-9])/iu', $cleanText)) {
+                        if (mb_strlen($aName) >= 3 && preg_match('/(?:\b|_|^|[^a-zA-Z0-9])'.preg_quote($aName, '/').'(?:\b|_|$|[^a-zA-Z0-9])/iu', $cleanText)) {
                             $hasCandidateAddon = true;
                             $matchedWordsMap[$aName] = true;
                             break;
@@ -954,11 +1021,12 @@ class CustomerChoiceGrounder
             $matchedItem = $matchingItems[0];
             $anchors = array_filter(array_merge([$matchedItem->name], $matchedItem->aliases ?? [], array_keys($matchedWordsMap)));
             $qty = $this->extractGenericRequestQuantityFromText($customerText, $anchors, null);
+
             return [
                 'status' => 'resolved',
                 'item' => $matchedItem,
                 'quantity' => $qty,
-                'source' => !empty($exactNameMatches) ? 'exact_name' : (!empty($aliasMatches) ? 'alias' : 'unique_token'),
+                'source' => ! empty($exactNameMatches) ? 'exact_name' : (! empty($aliasMatches) ? 'alias' : 'unique_token'),
             ];
         }
 
@@ -968,6 +1036,7 @@ class CustomerChoiceGrounder
             $matchedItem = $exactNameMatches[0];
             $anchors = array_filter(array_merge([$matchedItem->name], $matchedItem->aliases ?? []));
             $qty = $this->extractGenericRequestQuantityFromText($customerText, $anchors, null);
+
             return [
                 'status' => 'resolved',
                 'item' => $matchedItem,
@@ -981,6 +1050,7 @@ class CustomerChoiceGrounder
             $matchedItem = $aliasMatches[0];
             $anchors = array_filter(array_merge([$matchedItem->name], $matchedItem->aliases ?? []));
             $qty = $this->extractGenericRequestQuantityFromText($customerText, $anchors, null);
+
             return [
                 'status' => 'resolved',
                 'item' => $matchedItem,
@@ -995,7 +1065,7 @@ class CustomerChoiceGrounder
             $otherNames = collect($matchingItems)->where('id', '!=', $item->id)->pluck('name')->all();
             $uniqueTokens = $this->getUniqueTokensForEntity($item->name, $otherNames);
             foreach ($uniqueTokens as $tok) {
-                if (preg_match('/(?:\b|_|^|[^a-zA-Z0-9])' . preg_quote($tok, '/') . '(?:\b|_|$|[^a-zA-Z0-9])/iu', $cleanText)) {
+                if (preg_match('/(?:\b|_|^|[^a-zA-Z0-9])'.preg_quote($tok, '/').'(?:\b|_|$|[^a-zA-Z0-9])/iu', $cleanText)) {
                     $distinguishedMatches[] = $item;
                     break;
                 }
@@ -1006,6 +1076,7 @@ class CustomerChoiceGrounder
             $matchedItem = $distinguishedMatches[0];
             $anchors = array_filter(array_merge([$matchedItem->name], $matchedItem->aliases ?? [], array_keys($matchedWordsMap)));
             $qty = $this->extractGenericRequestQuantityFromText($customerText, $anchors, null);
+
             return [
                 'status' => 'resolved',
                 'item' => $matchedItem,
@@ -1027,7 +1098,7 @@ class CustomerChoiceGrounder
             'error' => 'ITEM_SELECTION_REQUIRED',
             'candidate_items' => $matchingItems,
             'quantity' => $extractedQty,
-            'message' => "Hamaray paas multiple items dastiyab hain (" . collect($matchingItems)->pluck('name')->implode(', ') . "). Barah-e-karam batayein konsa item chahiye?",
+            'message' => 'Hamaray paas multiple items dastiyab hain ('.collect($matchingItems)->pluck('name')->implode(', ').'). Barah-e-karam batayein konsa item chahiye?',
         ];
     }
 
@@ -1039,7 +1110,7 @@ class CustomerChoiceGrounder
         $candidateDeals,
         int $quantity
     ): void {
-        $candidateList = collect($candidateDeals)->map(fn($deal) => [
+        $candidateList = collect($candidateDeals)->map(fn ($deal) => [
             'id' => (string) $deal->id,
             'name' => (string) $deal->name,
         ])->values()->all();
@@ -1058,7 +1129,7 @@ class CustomerChoiceGrounder
         $conversation->metadata = $metadata;
         $conversation->save();
 
-        Log::info("Stored pending deal clarification", [
+        Log::info('Stored pending deal clarification', [
             'conversation_id' => $conversation->id,
             'candidate_count' => count($candidateList),
             'quantity' => $quantity,
@@ -1077,7 +1148,7 @@ class CustomerChoiceGrounder
         array $remainingMenuItemIds = []
     ): void {
         $variants = $menuItem->variants ?? collect();
-        $options = $variants->map(fn($v) => [
+        $options = $variants->map(fn ($v) => [
             'variant_id' => (string) $v->id,
             'name' => $v->name,
         ])->values()->all();
@@ -1101,7 +1172,7 @@ class CustomerChoiceGrounder
         $conversation->metadata = $metadata;
         $conversation->save();
 
-        Log::info("Stored pending deal option clarification", [
+        Log::info('Stored pending deal option clarification', [
             'conversation_id' => $conversation->id,
             'deal_id' => $deal->id,
             'item_id' => $menuItem->id,
@@ -1134,6 +1205,7 @@ class CustomerChoiceGrounder
                     'source' => 'programmatic',
                 ];
             }
+
             return [
                 'status' => 'unmatched',
                 'error' => 'CUSTOMER_GROUNDING_CONTEXT_REQUIRED',
@@ -1154,10 +1226,10 @@ class CustomerChoiceGrounder
         $pending = $conversation ? $this->peekPendingClarification($conversation) : null;
         if ($pending && ($pending['type'] ?? '') === 'deal_option_selection' && ($pending['_validity'] ?? '') === 'active') {
             $dealId = $pending['deal_id'] ?? null;
-            if ($dealId) {
+            if ($dealId && Str::isUuid($dealId)) {
                 $pendingDeal = MenuDeal::where('business_id', $businessId)->where('id', $dealId)->where('is_available', true)->with(['items.menuItem.variants'])->first();
                 if ($pendingDeal) {
-                    $preservedQty = (int)($pending['quantity'] ?? $pending['deal_quantity'] ?? 1);
+                    $preservedQty = (int) ($pending['quantity'] ?? $pending['deal_quantity'] ?? 1);
                     $anchors = array_filter(array_merge([$pendingDeal->name], $pendingDeal->ai_aliases ?? [], preg_split('/\s+/', mb_strtolower($pendingDeal->name)), ['deal', 'deals']));
                     $finalQty = $this->extractGenericRequestQuantityFromText($customerText, $anchors, $preservedQty);
 
@@ -1172,21 +1244,22 @@ class CustomerChoiceGrounder
         }
 
         if ($pending && ($pending['type'] ?? '') === 'deal_selection' && ($pending['_validity'] ?? '') === 'active') {
-            $candidateIds = $pending['candidate_deal_ids'] ?? [];
-            $preservedQty = (int)($pending['quantity'] ?? 1);
-            $candidateDeals = MenuDeal::where('business_id', $businessId)->whereIn('id', $candidateIds)->where('is_available', true)->with(['items.menuItem.variants'])->get();
+            $candidateIds = array_values(array_filter((array) ($pending['candidate_deal_ids'] ?? []), fn ($id) => Str::isUuid($id)));
+            $preservedQty = (int) ($pending['quantity'] ?? 1);
+            $candidateDeals = ! empty($candidateIds) ? MenuDeal::where('business_id', $businessId)->whereIn('id', $candidateIds)->where('is_available', true)->with(['items.menuItem.variants'])->get() : collect();
 
             $matchingDeals = [];
             foreach ($candidateDeals as $deal) {
                 $nameLower = mb_strtolower(trim($deal->name));
                 if (str_contains($cleanText, $nameLower)) {
                     $matchingDeals[] = $deal;
+
                     continue;
                 }
-                if (!empty($deal->ai_aliases) && is_array($deal->ai_aliases)) {
+                if (! empty($deal->ai_aliases) && is_array($deal->ai_aliases)) {
                     foreach ($deal->ai_aliases as $alias) {
                         $aliasClean = mb_strtolower(trim($alias));
-                        if ($aliasClean !== '' && preg_match('/(?:\b|_|^|[^a-zA-Z0-9])' . preg_quote($aliasClean, '/') . '(?:\b|_|$|[^a-zA-Z0-9])/iu', $cleanText)) {
+                        if ($aliasClean !== '' && preg_match('/(?:\b|_|^|[^a-zA-Z0-9])'.preg_quote($aliasClean, '/').'(?:\b|_|$|[^a-zA-Z0-9])/iu', $cleanText)) {
                             $matchingDeals[] = $deal;
                             break;
                         }
@@ -1198,7 +1271,7 @@ class CustomerChoiceGrounder
                 $otherNames = $candidateDeals->where('id', '!=', $deal->id)->pluck('name')->all();
                 $uniqueTokens = $this->getUniqueTokensForEntity($deal->name, $otherNames);
                 foreach ($uniqueTokens as $tok) {
-                    if (preg_match('/(?:\b|_|^|[^a-zA-Z0-9])' . preg_quote($tok, '/') . '(?:\b|_|$|[^a-zA-Z0-9])/iu', $cleanText)) {
+                    if (preg_match('/(?:\b|_|^|[^a-zA-Z0-9])'.preg_quote($tok, '/').'(?:\b|_|$|[^a-zA-Z0-9])/iu', $cleanText)) {
                         $matchingDeals[] = $deal;
                         break;
                     }
@@ -1228,7 +1301,7 @@ class CustomerChoiceGrounder
                     'error' => 'DEAL_SELECTION_REQUIRED',
                     'candidate_deals' => $matchingDeals,
                     'quantity' => $preservedQty,
-                    'message' => "Multiple deals match your choice (" . collect($matchingDeals)->pluck('name')->implode(', ') . "). Please specify which deal you prefer.",
+                    'message' => 'Multiple deals match your choice ('.collect($matchingDeals)->pluck('name')->implode(', ').'). Please specify which deal you prefer.',
                 ];
             }
         }
@@ -1249,13 +1322,14 @@ class CustomerChoiceGrounder
             $nameLower = mb_strtolower(trim($deal->name));
             if (str_contains($cleanText, $nameLower)) {
                 $specificMatches[] = $deal;
+
                 continue;
             }
 
-            if (!empty($deal->ai_aliases) && is_array($deal->ai_aliases)) {
+            if (! empty($deal->ai_aliases) && is_array($deal->ai_aliases)) {
                 foreach ($deal->ai_aliases as $alias) {
                     $aliasClean = mb_strtolower(trim($alias));
-                    if ($aliasClean !== '' && preg_match('/(?:\b|_|^|[^a-zA-Z0-9])' . preg_quote($aliasClean, '/') . '(?:\b|_|$|[^a-zA-Z0-9])/iu', $cleanText)) {
+                    if ($aliasClean !== '' && preg_match('/(?:\b|_|^|[^a-zA-Z0-9])'.preg_quote($aliasClean, '/').'(?:\b|_|$|[^a-zA-Z0-9])/iu', $cleanText)) {
                         $specificMatches[] = $deal;
                         $aliasMatches[] = $deal;
                         break;
@@ -1270,11 +1344,12 @@ class CustomerChoiceGrounder
             $matchedDeal = $specificMatches[0];
             $anchors = array_filter(array_merge([$matchedDeal->name], $matchedDeal->ai_aliases ?? [], ['deal', 'deals']));
             $qty = $this->extractGenericRequestQuantityFromText($customerText, $anchors, null);
+
             return [
                 'status' => 'resolved',
                 'deal' => $matchedDeal,
                 'quantity' => $qty,
-                'source' => !empty($aliasMatches) ? 'alias' : 'exact_deal_name',
+                'source' => ! empty($aliasMatches) ? 'alias' : 'exact_deal_name',
             ];
         }
 
@@ -1291,7 +1366,7 @@ class CustomerChoiceGrounder
                 'error' => 'DEAL_SELECTION_REQUIRED',
                 'candidate_deals' => $specificMatches,
                 'quantity' => $extractedQty,
-                'message' => "Hamaray paas multiple deals dastiyab hain (" . collect($specificMatches)->pluck('name')->implode(', ') . "). Barah-e-karam batayein konsi deal chahiye?",
+                'message' => 'Hamaray paas multiple deals dastiyab hain ('.collect($specificMatches)->pluck('name')->implode(', ').'). Barah-e-karam batayein konsi deal chahiye?',
             ];
         }
 
@@ -1303,6 +1378,7 @@ class CustomerChoiceGrounder
                 $matchedDeal = $activeDeals[0];
                 $anchors = array_filter(array_merge([$matchedDeal->name], $matchedDeal->ai_aliases ?? [], ['deal', 'deals']));
                 $qty = $this->extractGenericRequestQuantityFromText($customerText, $anchors, null);
+
                 return [
                     'status' => 'resolved',
                     'deal' => $matchedDeal,
@@ -1324,7 +1400,7 @@ class CustomerChoiceGrounder
                 'error' => 'DEAL_SELECTION_REQUIRED',
                 'candidate_deals' => $activeDeals,
                 'quantity' => $extractedQty,
-                'message' => "Hamaray paas multiple deals dastiyab hain (" . collect($activeDeals)->pluck('name')->implode(', ') . "). Barah-e-karam batayein konsi deal chahiye?",
+                'message' => 'Hamaray paas multiple deals dastiyab hain ('.collect($activeDeals)->pluck('name')->implode(', ').'). Barah-e-karam batayein konsi deal chahiye?',
             ];
         }
 
@@ -1340,11 +1416,6 @@ class CustomerChoiceGrounder
      * Filter add-ons to only include those grounded in customer text.
      * Prevents AI from hallucinating unrequested upsells.
      * Enforces unique-choice identity: shared generic tokens cannot authorize a choice between siblings.
-     *
-     * @param MenuItem $menuItem
-     * @param array $addOnsInput
-     * @param string|null $customerText
-     * @return array
      */
     public function filterGroundedAddOns(MenuItem $menuItem, array $addOnsInput, ?string $customerText): array
     {
@@ -1374,25 +1445,26 @@ class CustomerChoiceGrounder
 
             // Match against menuItem addOns
             $matchedAddOn = $allAddOns->firstWhere('name', $name)
-                ?? $allAddOns->first(fn($a) => mb_strtolower($a->name) === mb_strtolower($name))
-                ?? $allAddOns->first(fn($a) => (string)$a->id === (string)$name);
+                ?? $allAddOns->first(fn ($a) => mb_strtolower($a->name) === mb_strtolower($name))
+                ?? $allAddOns->first(fn ($a) => (string) $a->id === (string) $name);
 
             $checkName = $matchedAddOn ? $matchedAddOn->name : $name;
             $escaped = preg_quote(mb_strtolower($checkName), '/');
 
             // 1. Exact canonical name match
-            if (preg_match('/(?:\b|_|^|[^a-zA-Z0-9])' . $escaped . '(?:\b|_|$|[^a-zA-Z0-9])/iu', $cleanText)) {
+            if (preg_match('/(?:\b|_|^|[^a-zA-Z0-9])'.$escaped.'(?:\b|_|$|[^a-zA-Z0-9])/iu', $cleanText)) {
                 $grounded[] = $addOn;
+
                 continue;
             }
 
             // 2. Unique distinguishing token among sibling add-ons
-            $siblingNames = $allAddOns->filter(fn($a) => (string)$a->id !== (string)($matchedAddOn?->id ?? ''))->pluck('name')->all();
+            $siblingNames = $allAddOns->filter(fn ($a) => (string) $a->id !== (string) ($matchedAddOn?->id ?? ''))->pluck('name')->all();
             $uniqueTokens = $this->getUniqueTokensForEntity($checkName, $siblingNames);
 
             $matchedUnique = false;
             foreach ($uniqueTokens as $tok) {
-                if (preg_match('/(?:\b|_|^|[^a-zA-Z0-9])' . preg_quote($tok, '/') . '(?:\b|_|$|[^a-zA-Z0-9])/iu', $cleanText)) {
+                if (preg_match('/(?:\b|_|^|[^a-zA-Z0-9])'.preg_quote($tok, '/').'(?:\b|_|$|[^a-zA-Z0-9])/iu', $cleanText)) {
                     $matchedUnique = true;
                     break;
                 }
@@ -1427,9 +1499,25 @@ class CustomerChoiceGrounder
             'cod' => preg_match('/\b(cod|cash|cash on delivery|delivery pe|paise de dunga|cash dunga)\b/iu', $text) === 1,
             'jazzcash' => preg_match('/\b(jazzcash|jazz cash|jazz)\b/iu', $text) === 1,
             'easypaisa' => preg_match('/\b(easypaisa|easy paisa)\b/iu', $text) === 1,
-            'bank_transfer' => preg_match('/\b(bank|transfer|online|account|iban|meezan|hbl|ubl|mcb|alfalah|standard chartered)\b/iu', $text) === 1,
+            'bank_transfer' => preg_match('/\b(bank|transfer|bank_transfer|online|account|iban|meezan|hbl|ubl|mcb|alfalah|standard chartered)\b/iu', $text) === 1,
             default => str_contains($text, $canonical),
         };
+    }
+
+    public function storePendingPaymentSelection(Conversation $conversation, array $availableMethods): void
+    {
+        $metadata = $conversation->metadata ?? [];
+        $metadata['pending_clarification'] = [
+            'type' => 'payment_selection',
+            'available_payment_methods' => array_values(array_map(
+                fn (array $method) => $method['code'] ?? null,
+                $availableMethods
+            )),
+            'created_at' => now()->toIso8601String(),
+        ];
+
+        $conversation->metadata = $metadata;
+        $conversation->save();
     }
 
     /**
@@ -1437,13 +1525,13 @@ class CustomerChoiceGrounder
      *
      * @return array<int, string>
      */
-    public function getEnabledFulfillmentTypes(\App\Models\Business $business): array
+    public function getEnabledFulfillmentTypes(Business $business): array
     {
         $metadata = $business->metadata ?? [];
 
         if (isset($metadata['fulfillment_types']) && is_array($metadata['fulfillment_types'])) {
-            $filtered = array_values(array_filter($metadata['fulfillment_types'], fn($t) => in_array($t, ['delivery', 'pickup'], true)));
-            if (!empty($filtered)) {
+            $filtered = array_values(array_filter($metadata['fulfillment_types'], fn ($t) => in_array($t, ['delivery', 'pickup'], true)));
+            if (! empty($filtered)) {
                 return $filtered;
             }
         }
@@ -1453,7 +1541,7 @@ class CustomerChoiceGrounder
         // Check delivery availability: enabled unless explicitly false and has delivery pricing/zones
         $deliveryExplicit = $metadata['delivery_enabled'] ?? null;
         $deliveryFeeConfigured = isset($metadata['delivery_fee']) && $metadata['delivery_fee'] !== null && $metadata['delivery_fee'] !== '';
-        $deliveryZonesConfigured = !empty($metadata['delivery_zones']);
+        $deliveryZonesConfigured = ! empty($metadata['delivery_zones']);
 
         $deliveryAllowed = $deliveryExplicit !== false && ($deliveryExplicit === true || $deliveryFeeConfigured || $deliveryZonesConfigured);
         if ($deliveryAllowed) {
@@ -1467,7 +1555,7 @@ class CustomerChoiceGrounder
             $types[] = 'pickup';
         }
 
-        return !empty($types) ? $types : ['delivery'];
+        return ! empty($types) ? $types : ['delivery'];
     }
 
     /**
@@ -1478,7 +1566,7 @@ class CustomerChoiceGrounder
     public function resolveGroundedFulfillment(
         ?string $customerText,
         ?Conversation $conversation,
-        \App\Models\Business $business,
+        Business $business,
         ?string $attemptedFulfillment = null
     ): ?array {
         $enabledTypes = $this->getEnabledFulfillmentTypes($business);
@@ -1493,12 +1581,13 @@ class CustomerChoiceGrounder
 
         // 2. Programmatic / direct tool invocation without customer text context
         if ($customerText === null) {
-            if (!empty($attemptedFulfillment) && in_array($attemptedFulfillment, $enabledTypes, true)) {
+            if (! empty($attemptedFulfillment) && in_array($attemptedFulfillment, $enabledTypes, true)) {
                 return [
                     'fulfillment_type' => $attemptedFulfillment,
                     'source' => 'programmatic',
                 ];
             }
+
             return null;
         }
 
@@ -1511,6 +1600,7 @@ class CustomerChoiceGrounder
                 if ($conversation) {
                     $this->storeFulfillmentChoice($conversation, $groundedFromText);
                 }
+
                 return [
                     'fulfillment_type' => $groundedFromText,
                     'source' => 'customer_text',
@@ -1521,12 +1611,24 @@ class CustomerChoiceGrounder
         // 4. Check conversation metadata for previously grounded fulfillment selection
         if ($conversation) {
             $savedFulfillment = $conversation->metadata['fulfillment_type'] ?? null;
-            if (!empty($savedFulfillment) && in_array($savedFulfillment, $enabledTypes, true)) {
+            if (! empty($savedFulfillment) && in_array($savedFulfillment, $enabledTypes, true)) {
                 return [
                     'fulfillment_type' => $savedFulfillment,
                     'source' => 'conversation_state',
                 ];
             }
+        }
+
+        // 5. Fall back to attempted fulfillment if valid and provided
+        if (! empty($attemptedFulfillment) && in_array($attemptedFulfillment, $enabledTypes, true)) {
+            if ($conversation) {
+                $this->storeFulfillmentChoice($conversation, $attemptedFulfillment);
+            }
+
+            return [
+                'fulfillment_type' => $attemptedFulfillment,
+                'source' => 'attempted_fulfillment',
+            ];
         }
 
         return null;
@@ -1583,30 +1685,42 @@ class CustomerChoiceGrounder
     {
         $metadata = $conversation->metadata ?? [];
         $greetedAt = $metadata['greeted_at'] ?? null;
+        $sessionStartedAt = $metadata['ai_session_started_at'] ?? null;
+        $idleHours = (int) config('ai.conversation_idle_hours', 24);
 
-        if (!empty($greetedAt)) {
+        if (! empty($greetedAt)) {
             try {
-                $time = \Illuminate\Support\Carbon::parse($greetedAt);
-                if ($time->isAfter(now()->subHours(24))) {
-                    return true;
+                $time = Carbon::parse($greetedAt);
+                if (! empty($sessionStartedAt)) {
+                    $sessionStart = Carbon::parse($sessionStartedAt);
+                    if ($time->gte($sessionStart)) {
+                        return true;
+                    }
+                } else {
+                    if ($time->isAfter(now()->subHours($idleHours))) {
+                        return true;
+                    }
                 }
             } catch (\Throwable) {
                 // Invalid timestamp fallback to false
             }
         }
 
-        // Fallback: Check if an outbound assistant message with genuine greeting content exists in last 24h
-        // (Ordinary order/status/notification assistant messages do NOT count, nor do human/operator messages)
-        return \App\Models\Message::where('conversation_id', $conversation->id)
+        // Fallback: Check if an outbound assistant message with genuine greeting content exists in active session
+        $since = ! empty($sessionStartedAt)
+            ? Carbon::parse($sessionStartedAt)
+            : now()->subHours($idleHours);
+
+        return Message::where('conversation_id', $conversation->id)
             ->where('direction', 'outbound')
             ->where('sender_type', 'assistant')
-            ->where('created_at', '>=', now()->subHours(24))
+            ->where('created_at', '>=', $since)
             ->where(function ($q) {
                 $q->where('content', 'like', '%assalam%')
-                  ->orWhere('content', 'like', '%welcome%')
-                  ->orWhere('content', 'like', '%hello%')
-                  ->orWhere('content', 'like', '%marhaba%')
-                  ->orWhere('content', 'like', '%greetings%');
+                    ->orWhere('content', 'like', '%welcome%')
+                    ->orWhere('content', 'like', '%hello%')
+                    ->orWhere('content', 'like', '%marhaba%')
+                    ->orWhere('content', 'like', '%greetings%');
             })
             ->exists();
     }
@@ -1645,6 +1759,7 @@ class CustomerChoiceGrounder
         }
 
         $clean = mb_strtolower(trim($customerText));
+
         return preg_match('/\b(remove|delete|hata\s*(do|dein|dijiye|o)?|nikal\s*(do|dein|dijiye|o)?|khatam|cancel|mat\s*bhejo|nahi\s*chahiye|drop)\b/iu', $clean) === 1;
     }
 
@@ -1652,15 +1767,13 @@ class CustomerChoiceGrounder
      * Derive unique distinguishing tokens for an entity among a list of sibling candidate names.
      * Excludes tokens shared with any sibling, as well as generic category words.
      *
-     * @param string $targetName
-     * @param array $siblingNames
      * @return array<int, string>
      */
     public function getUniqueTokensForEntity(string $targetName, array $siblingNames = []): array
     {
         $targetWords = array_filter(
             preg_split('/\s+/', mb_strtolower(trim($targetName))),
-            fn($w) => mb_strlen(trim($w)) >= 3
+            fn ($w) => mb_strlen(trim($w)) >= 3
         );
 
         $siblingWords = [];
@@ -1688,7 +1801,7 @@ class CustomerChoiceGrounder
                 continue;
             }
             // If siblings exist, also exclude pure generic category tokens
-            if (!empty($siblingNames) && isset($genericMap[$w])) {
+            if (! empty($siblingNames) && isset($genericMap[$w])) {
                 continue;
             }
             $uniqueTokens[] = $w;
@@ -1701,11 +1814,6 @@ class CustomerChoiceGrounder
      * Extract grounded numeric quantity from customer text for a specific target item/add-on/deal.
      * Enforces entity-bound quantity: exact phrase first, then unique tokens among siblings.
      * Shared tokens between siblings cannot act as quantity anchors.
-     *
-     * @param string|null $text
-     * @param string|null $targetName
-     * @param array $siblingNames
-     * @return int|null
      */
     public function extractGroundedQuantityFromText(?string $text, ?string $targetName = null, array $siblingNames = []): ?int
     {
@@ -1716,37 +1824,41 @@ class CustomerChoiceGrounder
         $clean = mb_strtolower(trim($text));
         $numKeys = implode('|', array_keys(self::WORD_NUMBER_MAP));
 
-        if (!empty($targetName)) {
+        if (! empty($targetName)) {
             $target = mb_strtolower(trim($targetName));
             $escaped = preg_quote($target, '/');
 
             // Tier 1: Exact canonical / full phrase match (highest precision)
             // Pattern 1a: Quantity BEFORE exact target phrase, e.g. "2 spicy mayo dip", "2x spicy mayo dip", "do garlic mayo dip"
-            if (preg_match('/(?:^|[^\w])(\d+|' . $numKeys . ')\s*(?:x\s*)?' . $escaped . '(?:$|[^\w])/iu', $clean, $m)) {
+            if (preg_match('/(?:^|[^\w])(\d+|'.$numKeys.')\s*(?:x\s*)?'.$escaped.'(?:$|[^\w])/iu', $clean, $m)) {
                 $raw = trim($m[1]);
+
                 return isset(self::WORD_NUMBER_MAP[$raw]) ? self::WORD_NUMBER_MAP[$raw] : (int) $raw;
             }
 
             // Pattern 1b: Quantity AFTER exact target phrase, e.g. "spicy mayo dip 2", "garlic mayo dip 1"
-            if (preg_match('/(?:^|[^\w])' . $escaped . '\s*(?:x\s*)?(\d+|' . $numKeys . ')(?:$|[^\w])/iu', $clean, $m)) {
+            if (preg_match('/(?:^|[^\w])'.$escaped.'\s*(?:x\s*)?(\d+|'.$numKeys.')(?:$|[^\w])/iu', $clean, $m)) {
                 $raw = trim($m[1]);
+
                 return isset(self::WORD_NUMBER_MAP[$raw]) ? self::WORD_NUMBER_MAP[$raw] : (int) $raw;
             }
 
             // Tier 2: Unique distinguishing token (only tokens that do NOT appear in any sibling entity)
             $uniqueTokens = $this->getUniqueTokensForEntity($targetName, $siblingNames);
-            if (!empty($uniqueTokens)) {
-                $targetPatterns = '(?:' . implode('|', array_map(fn($w) => preg_quote($w, '/'), $uniqueTokens)) . ')';
+            if (! empty($uniqueTokens)) {
+                $targetPatterns = '(?:'.implode('|', array_map(fn ($w) => preg_quote($w, '/'), $uniqueTokens)).')';
 
                 // Pattern 2a: Quantity BEFORE unique token, e.g. "2 spicy", "1 garlic"
-                if (preg_match('/(?:^|[^\w])(\d+|' . $numKeys . ')\s*(?:x\s*)?' . $targetPatterns . '(?:$|[^\w])/iu', $clean, $m)) {
+                if (preg_match('/(?:^|[^\w])(\d+|'.$numKeys.')\s*(?:x\s*)?'.$targetPatterns.'(?:$|[^\w])/iu', $clean, $m)) {
                     $raw = trim($m[1]);
+
                     return isset(self::WORD_NUMBER_MAP[$raw]) ? self::WORD_NUMBER_MAP[$raw] : (int) $raw;
                 }
 
                 // Pattern 2b: Quantity AFTER unique token, e.g. "spicy 2", "garlic 1"
-                if (preg_match('/(?:^|[^\w])' . $targetPatterns . '\s*(?:x\s*)?(\d+|' . $numKeys . ')(?:$|[^\w])/iu', $clean, $m)) {
+                if (preg_match('/(?:^|[^\w])'.$targetPatterns.'\s*(?:x\s*)?(\d+|'.$numKeys.')(?:$|[^\w])/iu', $clean, $m)) {
                     $raw = trim($m[1]);
+
                     return isset(self::WORD_NUMBER_MAP[$raw]) ? self::WORD_NUMBER_MAP[$raw] : (int) $raw;
                 }
             }
@@ -1787,7 +1899,7 @@ class CustomerChoiceGrounder
         $cleanText = mb_strtolower(trim($customerText));
         $numMap = self::WORD_NUMBER_MAP;
         $numKeys = implode('|', array_keys($numMap));
-        $pattern = '/(?:^|[,\s\+\/])(?:(' . $numKeys . ')\s*)?([a-zA-Z]+)(?:\s*(' . $numKeys . '))?(?=[,\s\+\/]|$)/u';
+        $pattern = '/(?:^|[,\s\+\/])(?:('.$numKeys.')\s*)?([a-zA-Z]+)(?:\s*('.$numKeys.'))?(?=[,\s\+\/]|$)/u';
 
         preg_match_all($pattern, $cleanText, $matches, PREG_SET_ORDER);
 
@@ -1796,14 +1908,14 @@ class CustomerChoiceGrounder
 
         foreach ($matches as $m) {
             $rawQty = trim($m[1] ?? '');
-            if ($rawQty === '' && !empty($m[3])) {
+            if ($rawQty === '' && ! empty($m[3])) {
                 $rawQty = trim($m[3]);
             }
             $token = mb_strtolower(trim($m[2] ?? ''));
 
             if (isset($aliases[$token])) {
                 $qty = 1;
-                if (!empty($rawQty)) {
+                if (! empty($rawQty)) {
                     $explicitQuantitiesFound = true;
                     if (isset($numMap[$rawQty])) {
                         $qty = $numMap[$rawQty];
@@ -1818,8 +1930,9 @@ class CustomerChoiceGrounder
         }
 
         // If at least one variant had explicit numeric quantity OR multiple variants were specified (e.g. "large aur jumbo")
-        if (!empty($parsed) && ($explicitQuantitiesFound || count($parsed) > 1)) {
+        if (! empty($parsed) && ($explicitQuantitiesFound || count($parsed) > 1)) {
             $sum = array_sum($parsed);
+
             return $sum > 0 ? $sum : null;
         }
 
@@ -1840,14 +1953,16 @@ class CustomerChoiceGrounder
         $numKeys = implode('|', array_keys(self::WORD_NUMBER_MAP));
 
         // Pattern 1: Pure number string, e.g. "3", "teen"
-        if (preg_match('/^(\d+|' . $numKeys . ')$/iu', $clean, $m)) {
+        if (preg_match('/^(\d+|'.$numKeys.')$/iu', $clean, $m)) {
             $raw = trim($m[1]);
+
             return isset(self::WORD_NUMBER_MAP[$raw]) ? self::WORD_NUMBER_MAP[$raw] : (int) $raw;
         }
 
         // Pattern 2: Explicit quantity update/demand verb, e.g. "isko 3 krdo", "3 krdo", "3 kar do", "3 chahiye"
-        if (preg_match('/(?:^|[^\w])(\d+|' . $numKeys . ')\s*(?:krdo|kar\s*do|karo|chahiye|mangwana|piece|adad|dafa|bhejo|pack)(?:$|[^\w])/iu', $clean, $m)) {
+        if (preg_match('/(?:^|[^\w])(\d+|'.$numKeys.')\s*(?:krdo|kar\s*do|karo|chahiye|mangwana|piece|adad|dafa|bhejo|pack)(?:$|[^\w])/iu', $clean, $m)) {
             $raw = trim($m[1]);
+
             return isset(self::WORD_NUMBER_MAP[$raw]) ? self::WORD_NUMBER_MAP[$raw] : (int) $raw;
         }
 
@@ -1859,10 +1974,8 @@ class CustomerChoiceGrounder
      * Works for ANY catalog vocabulary (wraps, platters, bowls, drinks, sandwiches, biryani, deals, etc.).
      * Never uses LLM proposedQuantity as evidence during customer turns.
      *
-     * @param string|null $text
-     * @param array $anchorPhrases Phrases/words that can act as quantity anchors (e.g. entity name, aliases, matched words)
-     * @param int|null $preservedQuantity Active grounded pending quantity to retain if no explicit quantity in text
-     * @return int
+     * @param  array  $anchorPhrases  Phrases/words that can act as quantity anchors (e.g. entity name, aliases, matched words)
+     * @param  int|null  $preservedQuantity  Active grounded pending quantity to retain if no explicit quantity in text
      */
     public function extractGenericRequestQuantityFromText(?string $text, array $anchorPhrases = [], ?int $preservedQuantity = null): int
     {
@@ -1874,23 +1987,25 @@ class CustomerChoiceGrounder
         $numKeys = implode('|', array_keys(self::WORD_NUMBER_MAP));
 
         // 1. Check anchor phrases in text
-        if (!empty($anchorPhrases)) {
-            $filtered = array_filter(array_unique(array_map('trim', $anchorPhrases)), fn($p) => mb_strlen($p) >= 2);
-            usort($filtered, fn($a, $b) => mb_strlen($b) <=> mb_strlen($a));
+        if (! empty($anchorPhrases)) {
+            $filtered = array_filter(array_unique(array_map('trim', $anchorPhrases)), fn ($p) => mb_strlen($p) >= 2);
+            usort($filtered, fn ($a, $b) => mb_strlen($b) <=> mb_strlen($a));
 
             foreach ($filtered as $phrase) {
                 $phraseClean = mb_strtolower($phrase);
                 $escaped = preg_quote($phraseClean, '/');
 
                 // Pattern A: Leading quantity before anchor (e.g. "2 wraps", "2x wrap", "do deal", "2 pizza", "2 tikka")
-                if (preg_match('/(?:^|[^\w])(\d+|' . $numKeys . ')\s*(?:x\s*)?' . $escaped . 's?(?:$|[^\w])/iu', $clean, $m)) {
+                if (preg_match('/(?:^|[^\w])(\d+|'.$numKeys.')\s*(?:x\s*)?'.$escaped.'s?(?:$|[^\w])/iu', $clean, $m)) {
                     $raw = trim($m[1]);
+
                     return isset(self::WORD_NUMBER_MAP[$raw]) ? self::WORD_NUMBER_MAP[$raw] : (int) $raw;
                 }
 
                 // Pattern B: Trailing quantity after anchor (e.g. "wraps 2", "deal 2", "pizza 2")
-                if (preg_match('/(?:^|[^\w])' . $escaped . 's?\s*(?:x\s*)?(\d+|' . $numKeys . ')(?:$|[^\w])/iu', $clean, $m)) {
+                if (preg_match('/(?:^|[^\w])'.$escaped.'s?\s*(?:x\s*)?(\d+|'.$numKeys.')(?:$|[^\w])/iu', $clean, $m)) {
                     $raw = trim($m[1]);
+
                     return isset(self::WORD_NUMBER_MAP[$raw]) ? self::WORD_NUMBER_MAP[$raw] : (int) $raw;
                 }
             }
@@ -1926,9 +2041,9 @@ class CustomerChoiceGrounder
 
         // 2. Unique tokens among siblings (excluding shared words like "mayo", "dip", "sauce")
         $uniqueTokens = $this->getUniqueTokensForEntity($addonName, $siblingNames);
-        if (!empty($uniqueTokens)) {
+        if (! empty($uniqueTokens)) {
             foreach ($uniqueTokens as $tok) {
-                if (preg_match('/(?:\b|_|^|[^a-zA-Z0-9])' . preg_quote($tok, '/') . '(?:\b|_|$|[^a-zA-Z0-9])/iu', $clean)) {
+                if (preg_match('/(?:\b|_|^|[^a-zA-Z0-9])'.preg_quote($tok, '/').'(?:\b|_|$|[^a-zA-Z0-9])/iu', $clean)) {
                     return true;
                 }
             }
@@ -1936,7 +2051,6 @@ class CustomerChoiceGrounder
 
         return false;
     }
-
 
     /**
      * Resolve grounded quantity for an item being added to cart.
@@ -2034,7 +2148,7 @@ class CustomerChoiceGrounder
 
         // If Gemini proposed 0 without customer removal intent, reject
         if ($proposedQuantity === 0) {
-            throw new \InvalidArgumentException("CUSTOMER_REMOVAL_INTENT_REQUIRED: Cannot remove item or set quantity to 0 without explicit customer removal request.");
+            throw new \InvalidArgumentException('CUSTOMER_REMOVAL_INTENT_REQUIRED: Cannot remove item or set quantity to 0 without explicit customer removal request.');
         }
 
         // Extract grounded quantity from customer text
@@ -2080,6 +2194,864 @@ class CustomerChoiceGrounder
         }
 
         return 1;
+    }
+
+    /**
+     * Expand common Roman Urdu and English transliterations/typos.
+     *
+     * @return array<int, string>
+     */
+    public function expandTypoVariations(string $word): array
+    {
+        $map = [
+            'biryni' => ['biryani', 'baryani'],
+            'biryanii' => ['biryani'],
+            'baryani' => ['biryani'],
+            'filet' => ['fillet'],
+            'biryni' => ['biryani', 'baryani'],
+            'biryanii' => ['biryani'],
+            'baryani' => ['biryani'],
+            'filet' => ['fillet'],
+            'fllet' => ['fillet'],
+            'chiken' => ['chicken'],
+            'chikn' => ['chicken'],
+            'tika' => ['tikka'],
+            'tikkah' => ['tikka'],
+            'piza' => ['pizza'],
+            'pizzza' => ['pizza'],
+            'burgr' => ['burger'],
+            'bargr' => ['burger'],
+            'karahi' => ['karai', 'krahi', 'kadai'],
+            'krahi' => ['karahi'],
+            'karai' => ['karahi'],
+            'kabab' => ['kebab', 'kabbab'],
+            'kebab' => ['kabab'],
+            'shawarma' => ['shwarma', 'shorma'],
+            'shwarma' => ['shawarma'],
+            'pratha' => ['paratha'],
+            'paratha' => ['pratha'],
+            'sandwich' => ['sandwitch'],
+            'zinger' => ['zingr'],
+            'zingr' => ['zinger'],
+            'crispy' => ['krispy', 'crisp'],
+            'krispy' => ['crispy'],
+            'margarita' => ['margaritta'],
+            'shake' => ['shek', 'sheik'],
+            'roll' => ['rol'],
+            'boti' => ['botti'],
+        ];
+
+        $lower = mb_strtolower(trim($word));
+
+        return $map[$lower] ?? [];
+    }
+
+    /**
+     * Calculate fuzzy similarity score between two tokens.
+     */
+    public function calculateTokenMatchScore(string $queryToken, string $targetToken): float
+    {
+        $q = mb_strtolower(trim($queryToken));
+        $t = mb_strtolower(trim($targetToken));
+
+        if ($q === '' || $t === '') {
+            return 0.0;
+        }
+
+        if ($q === $t) {
+            return 1.0;
+        }
+
+        // Check common transliterations
+        $qExpanded = $this->expandTypoVariations($q);
+        if (in_array($t, $qExpanded, true)) {
+            return 0.95;
+        }
+
+        $tExpanded = $this->expandTypoVariations($t);
+        if (in_array($q, $tExpanded, true)) {
+            return 0.95;
+        }
+
+        // Edit distance checks
+        $qLen = mb_strlen($q);
+        $tLen = mb_strlen($t);
+        $maxLen = max($qLen, $tLen);
+
+        if ($maxLen >= 4 && levenshtein($q, $t) <= 1) {
+            return 0.90;
+        }
+
+        if ($maxLen >= 6 && levenshtein($q, $t) <= 2) {
+            similar_text($q, $t, $pct);
+            if ($pct >= 70.0) {
+                return 0.80;
+            }
+        }
+
+        return 0.0;
+    }
+
+    /**
+     * Match a search phrase to a collection of menu items or deals with typo tolerance and token scoring.
+     *
+     * @return array{status: string, item?: mixed, candidate_items?: array, score?: float, source?: string}
+     */
+    public function matchPhraseToMenuItems(iterable $items, string $phrase, bool $isExhaustive = false): array
+    {
+        $cleanPhrase = mb_strtolower(trim($phrase));
+        if ($cleanPhrase === '') {
+            return ['status' => 'unmatched'];
+        }
+
+        // Strip action words and noise
+        $stopWords = [
+            'krdo', 'kardo', 'kr do', 'kar do', 'kijiye', 'karein', 'chahiye', 'mangwa do', 'bhej do', 'pack krdo',
+            'add krdo', 'dedo', 'de do', 'bhi', 'aur', 'or', 'and', 'plz', 'please', 'bhai', 'yar', 'yaar',
+            'sath', 'mein', 'me', 'ke', 'wala', 'wali', 'wale', 'ek', 'do', 'teen', 'char', 'paanch', 'one',
+            'two', 'three', 'four', 'five', 'with', 'extra', 'pieces', 'piece', 'pcs',
+        ];
+
+        $filteredPhrase = $cleanPhrase;
+        foreach ($stopWords as $sw) {
+            $filteredPhrase = (string) preg_replace('/(?:\b|_|^|[^a-zA-Z0-9])'.preg_quote($sw, '/').'(?:\b|_|$|[^a-zA-Z0-9])/iu', ' ', $filteredPhrase);
+        }
+        $filteredPhrase = trim((string) preg_replace('/\s+/', ' ', $filteredPhrase));
+
+        $queryTokens = array_filter(preg_split('/\s+/', $filteredPhrase), fn ($w) => mb_strlen(trim($w)) >= 2);
+        if (empty($queryTokens)) {
+            $queryTokens = array_filter(preg_split('/\s+/', $cleanPhrase), fn ($w) => mb_strlen(trim($w)) >= 2);
+        }
+
+        if (empty($queryTokens)) {
+            return ['status' => 'unmatched'];
+        }
+
+        $scoredCandidates = [];
+
+        foreach ($items as $item) {
+            $itemName = mb_strtolower(trim($item->name));
+            $itemTokens = array_filter(preg_split('/\s+/', $itemName), fn ($w) => mb_strlen(trim($w)) >= 2);
+            $itemAliases = array_map(fn ($a) => mb_strtolower(trim($a)), $item->aliases ?? ($item->ai_aliases ?? []));
+
+            // 1. Exact full name match or phrase contained in item name
+            $isNameMatch = $cleanPhrase === $itemName
+                || $filteredPhrase === $itemName
+                || str_contains($cleanPhrase, $itemName)
+                || str_contains($filteredPhrase, $itemName)
+                || (count($queryTokens) >= 2 && (str_contains($itemName, $cleanPhrase) || str_contains($itemName, $filteredPhrase)));
+
+            if ($isNameMatch) {
+                $scoredCandidates[] = [
+                    'item' => $item,
+                    'score' => 100.0,
+                    'queryCoverage' => 1.0,
+                    'matchedTokens' => count($itemTokens),
+                    'matchType' => 'exact_name',
+                ];
+
+                continue;
+            }
+
+            // 2. Exact or high-confidence alias match
+            $matchedAlias = false;
+            foreach ($itemAliases as $alias) {
+                if ($alias === '') {
+                    continue;
+                }
+                $isAliasMatch = str_contains($cleanPhrase, $alias)
+                    || str_contains($filteredPhrase, $alias)
+                    || str_contains($alias, $cleanPhrase)
+                    || str_contains($alias, $filteredPhrase)
+                    || (mb_strlen($cleanPhrase) >= 4 && levenshtein($cleanPhrase, $alias) <= 2)
+                    || (mb_strlen($filteredPhrase) >= 4 && levenshtein($filteredPhrase, $alias) <= 2);
+
+                if ($isAliasMatch) {
+                    $scoredCandidates[] = [
+                        'item' => $item,
+                        'score' => 95.0,
+                        'queryCoverage' => 1.0,
+                        'matchedTokens' => count($itemTokens),
+                        'matchType' => 'alias',
+                    ];
+                    $matchedAlias = true;
+                    break;
+                }
+            }
+            if ($matchedAlias) {
+                continue;
+            }
+
+            // 3. Token-level matching
+            $matchedQueryTokens = 0;
+            $totalTokenScore = 0.0;
+
+            foreach ($queryTokens as $qTok) {
+                $bestTokScore = 0.0;
+                foreach ($itemTokens as $iTok) {
+                    $score = $this->calculateTokenMatchScore($qTok, $iTok);
+                    if ($score > $bestTokScore) {
+                        $bestTokScore = $score;
+                    }
+                }
+                foreach ($itemAliases as $alias) {
+                    $aliasWords = array_filter(preg_split('/\s+/', $alias), fn ($w) => mb_strlen(trim($w)) >= 2);
+                    foreach ($aliasWords as $aTok) {
+                        $score = $this->calculateTokenMatchScore($qTok, $aTok);
+                        if ($score > $bestTokScore) {
+                            $bestTokScore = $score;
+                        }
+                    }
+                }
+
+                if ($bestTokScore >= 0.75) {
+                    $matchedQueryTokens++;
+                    $totalTokenScore += $bestTokScore;
+                }
+            }
+
+            if ($matchedQueryTokens === 0) {
+                continue;
+            }
+
+            $queryCoverage = $matchedQueryTokens / count($queryTokens);
+            $itemCoverage = min(1.0, $matchedQueryTokens / max(1, count($itemTokens)));
+
+            $compositeScore = ($queryCoverage * 60.0) + ($itemCoverage * 25.0) + ($totalTokenScore * 10.0);
+
+            if ($compositeScore >= 45.0 && ($queryCoverage >= 0.60 || count($queryTokens) === 1)) {
+                $scoredCandidates[] = [
+                    'item' => $item,
+                    'score' => $compositeScore,
+                    'queryCoverage' => $queryCoverage,
+                    'matchedTokens' => $matchedQueryTokens,
+                    'matchType' => 'token_match',
+                ];
+            }
+        }
+
+        if (empty($scoredCandidates)) {
+            return ['status' => 'unmatched'];
+        }
+
+        usort($scoredCandidates, fn ($a, $b) => $b['score'] <=> $a['score']);
+
+        $top = $scoredCandidates[0];
+        $second = $scoredCandidates[1] ?? null;
+
+        // Check if top candidate is unambiguous
+        if ($top['score'] >= 75.0) {
+            if ($second === null || ($top['score'] - $second['score']) >= 15.0 || ($top['queryCoverage'] >= 0.99 && $second['queryCoverage'] < 0.6)) {
+                return [
+                    'status' => 'resolved',
+                    'item' => $top['item'],
+                    'score' => $top['score'],
+                    'source' => $top['matchType'],
+                ];
+            }
+        }
+
+        if ($top['score'] >= 55.0 && $second === null) {
+            return [
+                'status' => 'resolved',
+                'item' => $top['item'],
+                'score' => $top['score'],
+                'source' => $top['matchType'],
+            ];
+        }
+
+        // Multiple matching candidates within score range -> ambiguous
+        $ambiguousItems = array_map(fn ($c) => $c['item'], array_filter($scoredCandidates, fn ($c) => $c['score'] >= 45.0));
+
+        return [
+            'status' => 'ambiguous',
+            'candidate_items' => array_values($ambiguousItems),
+            'top_item' => $top['item'],
+            'score' => $top['score'],
+        ];
+    }
+
+    /**
+     * Split a multi-item customer message into discrete segment spans.
+     *
+     * @return array<int, string>
+     */
+    public function splitCustomerTextIntoSegments(string $customerText): array
+    {
+        $clean = trim($customerText);
+        if ($clean === '') {
+            return [];
+        }
+
+        // 1. Initial split by explicit punctuation and conjunctions
+        $pattern = '/(?:\r?\n|;|,|\+|\&|\||\b(?:aur\s+phir|or\s+phir|sath\s+mein|sath\s+me|ke\s+sath|aur|and|plus|bhi|phir|or)\b)/iu';
+        $rawSegments = preg_split($pattern, $clean);
+
+        $refinedSegments = [];
+
+        $actions = 'kr\s*do|kar\s*do|kardo|krdo|chahiye|mangwa\s*do|pack\s*kr\s*do|bhej\s*do|dedo|de\s*do';
+        $quantities = '\d+|ek|do|teen|char|paanch|one|two|three|four|five';
+        $addressMarkers = 'street|st\.?|gali|lane|road|rd\.?|house|hno|h#|makan|flat|apt\.?|apartment|floor|sector|sec\.?|phase|block|plot|unit|colony|deliver\s+to|delivery\s+at|delivery\s+address';
+        $paymentMarkers = 'cod|cash\s+on\s+delivery|pay\s+on\s+delivery|online\s+pay(?:ment)?|card|jazzcash|easypaisa|nayapay|sadapay|bank\s+transfer|advance\s+payment';
+
+        foreach ($rawSegments as $raw) {
+            $trimmed = trim($raw);
+            if ($trimmed === '') {
+                continue;
+            }
+
+            // Split on address or payment boundary when preceded by item/locality text e.g. "1 Zinger Burger Street 5" -> "1 Zinger Burger", "Street 5" or "dragon roll cod pe" -> "dragon roll", "cod pe"
+            $boundarySplit = (string) preg_replace(
+                '/(?<=[a-zA-Z\x{0600}-\x{06FF}0-9])\s+(?=\b(?:(?:'.$addressMarkers.')\s*#?\s*[a-z0-9\-]+|deliver\s+to|delivery\s+at|delivery\s+address|(?:'.$paymentMarkers.')(?:\s+(?:pe|par|per|se|me|mein|k\s+sath|ke\s+sath))?)\b)/iu',
+                '#SPLIT#',
+                $trimmed
+            );
+            $boundarySubSegments = explode('#SPLIT#', $boundarySplit);
+
+            foreach ($boundarySubSegments as $addrSub) {
+                $addrTrimmed = trim($addrSub);
+                if ($addrTrimmed === '') {
+                    continue;
+                }
+
+                // Check if within this segment there are multiple item commands separated by action verbs
+                $actionReplaced = (string) preg_replace('/(\b(?:'.$actions.')\b)\s+(\b(?:'.$quantities.')\b)/iu', '$1#SPLIT#$2', $addrTrimmed);
+                $actionSubSegments = explode('#SPLIT#', $actionReplaced);
+
+                foreach ($actionSubSegments as $sub) {
+                    $subTrimmed = trim($sub);
+                    if ($subTrimmed === '') {
+                        continue;
+                    }
+
+                    // Check for embedded quantity boundary e.g. "biryani 2 pizza" (do not split trailing action commands like "medium 2 krdo")
+                    $actionWords = 'kr\s*do|kar\s*do|kardo|krdo|chahiye|mangwa\s*do|pack\s*kr\s*do|bhej\s*do|dedo|de\s*do';
+                    if (! preg_match('/(?:\d+|ek|do|teen|char|paanch|one|two|three|four|five)\s*(?:'.$actionWords.')\b/iu', $subTrimmed)) {
+                        $numReplaced = (string) preg_replace('/([a-zA-Z\x{0600}-\x{06FF}]{3})\s+((\d+|ek|do|teen|char|paanch|one|two|three|four|five)\s+[a-zA-Z\x{0600}-\x{06FF}]+)/iu', '$1#SPLIT#$2', $subTrimmed);
+                    } else {
+                        $numReplaced = $subTrimmed;
+                    }
+                    $numSubSegments = explode('#SPLIT#', $numReplaced);
+
+                    foreach ($numSubSegments as $nSub) {
+                        $nTrimmed = trim($nSub);
+                        if ($nTrimmed !== '') {
+                            $refinedSegments[] = $nTrimmed;
+                        }
+                    }
+                }
+            }
+        }
+
+        return $refinedSegments;
+    }
+
+    /**
+     * Extract quantity from an individual item segment span.
+     */
+    public function extractSegmentQuantity(string $segmentText): int
+    {
+        $clean = mb_strtolower(trim($segmentText));
+
+        // Strip address patterns with numbers so address numbers (Street 5, Phase 2, Unit 7) are never classified as item quantities
+        $cleanWithoutAddress = (string) preg_replace(
+            '/\b(?:street|st\.?|phase|sector|sec\.?|block|plot|unit|house|hno|h#|makan|flat|apt\.?|apartment|floor|shop|plaza|gali|gate|lane|road|rd\.?)\s*#?\s*[a-z0-9\-]+/iu',
+            ' ',
+            $clean
+        );
+
+        // Strip order action verbs so words like "kar do" / "kr do" are not parsed as numeral "do" (2)
+        $cleanWithoutAddress = (string) preg_replace(
+            '/\b(?:kar|kr|karo|kardo|krdo|bhej|mangwa|de|pack)\s+do\b/iu',
+            ' ',
+            $cleanWithoutAddress
+        );
+
+        // 1. Explicit digits at start or end
+        if (preg_match('/(?:^|[^\d\w])(\d+)\s*(?:x|pcs|pieces)?(?:\s+|$)/iu', $cleanWithoutAddress, $m)) {
+            $val = (int) $m[1];
+            if ($val > 0 && $val <= 100) {
+                return $val;
+            }
+        }
+
+        // 2. Word numerals in Urdu / English
+        $wordsMap = [
+            'ek' => 1, 'ik' => 1, 'one' => 1,
+            'do' => 2, 'two' => 2,
+            'teen' => 3, 'tin' => 3, 'three' => 3,
+            'char' => 4, 'chaar' => 4, 'four' => 4,
+            'paanch' => 5, 'panch' => 5, 'five' => 5,
+            'chhe' => 6, 'che' => 6, 'six' => 6,
+            'saat' => 7, 'seven' => 7,
+            'aath' => 8, 'eight' => 8,
+            'nau' => 9, 'nine' => 9,
+            'das' => 10, 'ten' => 10,
+        ];
+
+        foreach ($wordsMap as $word => $val) {
+            if (preg_match('/(?:^|[^\w])'.preg_quote($word, '/').'(?:\s+|$|[^\w])/iu', $cleanWithoutAddress)) {
+                return $val;
+            }
+        }
+
+        return 1;
+    }
+
+    /**
+     * Check if a segment contains item negation / cancellation.
+     */
+    public function isSegmentNegated(string $segmentText): bool
+    {
+        $clean = mb_strtolower(trim($segmentText));
+
+        return (bool) preg_match('/(?:\b|_|^|[^a-zA-Z0-9])(?:nahi|nahin|mat|cancel|remove|na|don\'t|dont|not|hata\s*do|bina)(?:\b|_|$|[^a-zA-Z0-9])/iu', $clean);
+    }
+
+    /**
+     * Check if a segment text has explicit food order intent (e.g. quantity + non-address nouns, or action verb).
+     */
+    public function containsExplicitItemOrderIntent(string $segmentText): bool
+    {
+        $clean = mb_strtolower(trim($segmentText));
+        if ($clean === '') {
+            return false;
+        }
+
+        // Action verbs demanding food
+        $orderActionPattern = '/\b(?:kr\s*do|kar\s*do|kardo|krdo|chahiye|mangwa\s*do|pack\s*kr\s*do|bhej\s*do|dedo|de\s*do|order\s*karna|order\s*krna)\b/iu';
+        if (preg_match($orderActionPattern, $clean)) {
+            return true;
+        }
+
+        // Strip address patterns with numbers
+        $withoutAddress = (string) preg_replace(
+            '/\b(?:street|st\.?|phase|sector|sec\.?|block|plot|unit|house|hno|h#|makan|flat|apt\.?|apartment|floor|shop|plaza|gali|gate|lane|road|rd\.?)\s*#?\s*[a-z0-9\-]+/iu',
+            ' ',
+            $clean
+        );
+
+        // Strip payment patterns
+        $withoutPayment = (string) preg_replace(
+            '/\b(?:cod|cash\s+on\s+delivery|pay\s+on\s+delivery|online\s+pay(?:ment)?|card|jazzcash|easypaisa|nayapay|sadapay|bank\s+transfer|cash)\b(?:\s+(?:pe|par|per|se|me|mein))?/iu',
+            ' ',
+            $withoutAddress
+        );
+
+        // Strip common delivery keywords
+        $withoutDelivery = (string) preg_replace(
+            '/\b(?:deliver\s+to|delivery\s+at|delivery\s+address|delivery|deliver|pickup|pick\s+up|takeaway|take\s+away|call\s+before\s+arriving)\b/iu',
+            ' ',
+            $withoutPayment
+        );
+
+        $trimmed = trim($withoutDelivery);
+        if ($trimmed === '') {
+            return false;
+        }
+
+        // If there is an explicit digit or word numeral remaining along with text
+        $hasDigit = preg_match('/(?:^|[^\d\w])(\d+|ek|do|teen|char|paanch|one|two|three|four|five)\s*([a-zA-Z\x{0600}-\x{06FF}]+)/iu', $trimmed, $m);
+        if ($hasDigit) {
+            $word = mb_strtolower($m[2] ?? '');
+            $fillerWords = ['pe', 'par', 'per', 'se', 'me', 'mein', 'bhai', 'yar', 'plz', 'please', 'pcs', 'piece', 'pieces', 'x'];
+            if (! in_array($word, $fillerWords, true)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Check if a segment has explicit structured address patterns or fulfillment landmark keywords.
+     */
+    public function isStructuredAddressOrLandmark(string $segmentText): bool
+    {
+        $clean = mb_strtolower(trim($segmentText));
+        if ($clean === '') {
+            return false;
+        }
+
+        // Must not contain explicit order intent (e.g. "1 burger", "2 biryani")
+        if ($this->containsExplicitItemOrderIntent($clean)) {
+            return false;
+        }
+
+        // Structured address with numbers / letters (e.g. "Street 5", "Phase 2", "House 12", "Block B", "Sector F-7")
+        $addressStructuredPattern = '/\b(?:street|st\.?|gali|lane|road|rd\.?|house|hno|h#|makan|flat|apt\.?|apartment|floor|unit|bldg|building|shop|plaza|sector|sec\.?|phase|block|plot|colony|society|town|scheme|mohallah|area|gate|chowk)\s*#?\s*[a-z0-9\-]+/iu';
+        if (preg_match($addressStructuredPattern, $clean)) {
+            return true;
+        }
+
+        // Address landmarks & fulfillment directives (e.g. "near hospital", "opposite mosque", "deliver to...", "call before arriving")
+        $addressKeywordPattern = '/\b(?:deliver\s+to|delivery\s+at|delivery\s+address|delivery|deliver|pickup|pick\s+up|takeaway|take\s+away|near|opposite|opp\.?|behind|beside|ke\s+paas|ke\s+pas|k\s+pas|k\s+paas|samne|ke\s+samne|call\s+before\s+arriving|call\s+krna|call\s+karna|jaldi\s+lana|jaldi\s+bhejo|address|pata|dropoff|drop\s+off)\b/iu';
+        if (preg_match($addressKeywordPattern, $clean)) {
+            return true;
+        }
+
+        return false;
+    }
+
+    /**
+     * Determine if a text segment represents direct delivery address, fulfillment, payment,
+     * or conversational routing context.
+     */
+    public function isDirectContextSegment(string $segmentText): bool
+    {
+        $clean = mb_strtolower(trim($segmentText));
+        if ($clean === '') {
+            return true;
+        }
+
+        // If the segment explicitly expresses order intent (e.g. "2 biryani", "1 dragon sushi"), it's an item, not context
+        if ($this->containsExplicitItemOrderIntent($clean)) {
+            return false;
+        }
+
+        // 1. Dedicated payment methods & payment particles (anchored so partial matches with items don't falsely match)
+        $paymentPattern = '/^(?:cod|cash\s+on\s+delivery|pay\s+on\s+delivery|online\s+pay(?:ment)?|card|jazzcash|easypaisa|nayapay|sadapay|bank\s+transfer|advance\s+payment|cash)(?:\s+(?:pe|par|per|se|me|mein|k\s+sath|ke\s+sath))?$/iu';
+        if (preg_match($paymentPattern, $clean)) {
+            return true;
+        }
+
+        // 2. Structured address or landmark
+        if ($this->isStructuredAddressOrLandmark($clean)) {
+            return true;
+        }
+
+        // 3. Standalone conversational pleasantries / filler
+        $fillerPattern = '/^(?:please|plz|shukriya|thanks|thank\s+you|ok|theek\s+hai|thik\s+hai|ji|haan|yes|no|bhai|yar|yaar)$/iu';
+        if (preg_match($fillerPattern, $clean)) {
+            return true;
+        }
+
+        return false;
+    }
+
+    /**
+     * Determine if an unmatched segment is a credible continuation of an already active address clause.
+     */
+    public function isAddressContinuationSegment(string $segmentText, bool $addressClauseActive): bool
+    {
+        if (! $addressClauseActive) {
+            return false;
+        }
+
+        $clean = mb_strtolower(trim($segmentText));
+        if ($clean === '') {
+            return true;
+        }
+
+        // Must not contain explicit order intent or quantity
+        if ($this->containsExplicitItemOrderIntent($clean)) {
+            return false;
+        }
+
+        // Must not start with numeral/quantity (e.g. "1 ...", "2 ...", "ek ...")
+        if (preg_match('/^(?:\d+|ek|do|teen|char|paanch|one|two|three|four|five)\b/iu', $clean)) {
+            return false;
+        }
+
+        // Must not contain common culinary/food tokens (e.g. roll, burger, pizza, biryani, sushi, etc.)
+        $culinaryPattern = '/\b(?:burger|roll|pizza|biryani|pulao|karahi|tikka|handi|kebab|kabab|boti|fries|chips|pasta|sandwich|broast|zinger|chowmein|noodles|wings|nuggets|soup|salad|sushi|platter|wrap|paratha|naan|roti|chai|tea|coffee|shake|drink|soda|dessert|cake|ice\s*cream|sweet|mithai|sauce|dip|deal|combo)\b/iu';
+        if (preg_match($culinaryPattern, $clean)) {
+            return false;
+        }
+
+        // Credible evidence of being a geographical locality / area continuation:
+        // A) Suffixes typical of geographical locality names
+        if (preg_match('/\b[a-z\x{0600}-\x{06FF}]+(?:abad|town|colony|society|scheme|city|cantt|gate|chowk|road|street|nagar|bazaar|market|plaza|heights|villas)\b/iu', $clean)) {
+            return true;
+        }
+
+        // B) Short proper noun locality (1 to 3 words, letters only, no food verbs, following street/phase)
+        if (preg_match('/^[a-z\x{0600}-\x{06FF}\s\.\,\-]+$/iu', $clean) && str_word_count($clean) <= 3) {
+            return true;
+        }
+
+        return false;
+    }
+
+    /**
+     * Determine if a text segment represents delivery address, fulfillment, payment,
+     * or conversational routing context rather than an intended menu item.
+     */
+    public function isDeliveryOrPaymentContextSegment(string $segmentText, bool $hasContextInMessage = false): bool
+    {
+        return $this->isDirectContextSegment($segmentText);
+    }
+
+    /**
+     * Authoritatively parse a multi-item customer order message into a structured batch plan.
+     *
+     * @return array{status: string, items?: array, segments?: array, unavailable_item?: mixed, candidate_items?: array, item?: mixed, quantity?: int}
+     */
+    public function parseMultiItemOrder(string $businessId, string $customerText, ?Conversation $conversation = null): array
+    {
+        $segments = $this->splitCustomerTextIntoSegments($customerText);
+        if (empty($segments)) {
+            return [
+                'status' => 'unmatched',
+                'segments' => [],
+                'items' => [],
+            ];
+        }
+
+        $availableItems = MenuItem::where('business_id', $businessId)
+            ->with(['variants', 'addOns', 'category'])
+            ->get();
+
+        $activeDeals = MenuDeal::where('business_id', $businessId)
+            ->with(['items.menuItem.variants'])
+            ->get();
+
+        $parsedSegments = [];
+        $hasUnavailable = false;
+        $unavailableItem = null;
+        $hasAmbiguous = false;
+        $ambiguousCandidates = [];
+        $hasVariantRequired = false;
+        $variantRequiredItem = null;
+        $variantRequiredQty = 1;
+        $hasUnmatched = false;
+        $unmatchedSegments = [];
+        $resolvedItems = [];
+        $addressClauseActive = false;
+
+        foreach ($segments as $segment) {
+            $isNegated = $this->isSegmentNegated($segment);
+            if ($isNegated) {
+                $parsedSegments[] = [
+                    'span' => $segment,
+                    'status' => 'negated',
+                    'quantity' => 0,
+                ];
+
+                continue;
+            }
+
+            $qty = $this->extractSegmentQuantity($segment);
+
+            // Match against menu items
+            $itemMatch = $this->matchPhraseToMenuItems($availableItems, $segment);
+
+            if ($itemMatch['status'] === 'resolved') {
+                $addressClauseActive = false;
+                /** @var MenuItem $item */
+                $item = $itemMatch['item'];
+
+                if (! $item->is_available) {
+                    $hasUnavailable = true;
+                    $unavailableItem = $item;
+                    $parsedSegments[] = [
+                        'span' => $segment,
+                        'status' => 'unavailable',
+                        'item' => $item,
+                        'quantity' => $qty,
+                    ];
+
+                    continue;
+                }
+
+                // Check variants
+                $availableVariants = ($item->variants ?? collect())->filter(fn ($v) => $v->is_available !== false)->values();
+                $resolvedVariantId = null;
+                $resolvedVariantName = null;
+
+                if ($availableVariants->count() > 1) {
+                    $groundedVariant = $this->resolveGroundedVariant($item, $segment, $conversation);
+                    if ($groundedVariant) {
+                        $resolvedVariantId = (string) $groundedVariant['variant']->id;
+                        $resolvedVariantName = $groundedVariant['variant']->name;
+                    } else {
+                        $hasVariantRequired = true;
+                        $variantRequiredItem = $item;
+                        $variantRequiredQty = $qty;
+                        $parsedSegments[] = [
+                            'span' => $segment,
+                            'status' => 'variant_required',
+                            'item' => $item,
+                            'quantity' => $qty,
+                            'available_variants' => $availableVariants,
+                        ];
+
+                        continue;
+                    }
+                }
+
+                // Check add-ons for this segment
+                $resolvedAddOnIds = [];
+                if ($item->addOns && $item->addOns->isNotEmpty()) {
+                    foreach ($item->addOns as $addOn) {
+                        $otherAddonNames = $item->addOns->where('id', '!=', $addOn->id)->pluck('name')->all();
+                        if ($this->textMatchesAddon($segment, $addOn->name, $otherAddonNames) && $addOn->is_available) {
+                            $resolvedAddOnIds[] = (string) $addOn->id;
+                        }
+                    }
+                }
+
+                $resolvedItems[] = [
+                    'span' => $segment,
+                    'item' => $item,
+                    'item_id' => (string) $item->id,
+                    'name' => (string) $item->name,
+                    'quantity' => $qty,
+                    'variant_id' => $resolvedVariantId,
+                    'variant_name' => $resolvedVariantName,
+                    'add_on_ids' => $resolvedAddOnIds,
+                    'unit_price' => (float) $item->price,
+                    'is_deal' => false,
+                ];
+
+                $parsedSegments[] = [
+                    'span' => $segment,
+                    'status' => 'resolved',
+                    'item' => $item,
+                    'quantity' => $qty,
+                ];
+
+                continue;
+            }
+
+            // If not matched as MenuItem, check MenuDeals
+            $dealMatch = $this->matchPhraseToMenuItems($activeDeals, $segment);
+            if ($dealMatch['status'] === 'resolved') {
+                $addressClauseActive = false;
+                /** @var MenuDeal $deal */
+                $deal = $dealMatch['item'];
+                if (! $deal->is_available) {
+                    $hasUnavailable = true;
+                    $unavailableItem = $deal;
+                    $parsedSegments[] = [
+                        'span' => $segment,
+                        'status' => 'unavailable',
+                        'deal' => $deal,
+                        'quantity' => $qty,
+                    ];
+
+                    continue;
+                }
+
+                $resolvedItems[] = [
+                    'span' => $segment,
+                    'deal' => $deal,
+                    'deal_id' => (string) $deal->id,
+                    'name' => (string) $deal->name,
+                    'quantity' => $qty,
+                    'unit_price' => (float) $deal->price,
+                    'is_deal' => true,
+                ];
+
+                $parsedSegments[] = [
+                    'span' => $segment,
+                    'status' => 'resolved',
+                    'deal' => $deal,
+                    'quantity' => $qty,
+                ];
+
+                continue;
+            }
+
+            if ($itemMatch['status'] === 'ambiguous') {
+                $addressClauseActive = false;
+                $hasAmbiguous = true;
+                $ambiguousCandidates = $itemMatch['candidate_items'];
+                $parsedSegments[] = [
+                    'span' => $segment,
+                    'status' => 'ambiguous',
+                    'candidate_items' => $itemMatch['candidate_items'],
+                    'quantity' => $qty,
+                ];
+
+                continue;
+            }
+
+            // If not matched as MenuItem or Deal, check if it's direct delivery address or payment context
+            if ($this->isDirectContextSegment($segment)) {
+                if ($this->isStructuredAddressOrLandmark($segment)) {
+                    $addressClauseActive = true;
+                }
+                $parsedSegments[] = [
+                    'span' => $segment,
+                    'status' => 'context',
+                    'context_type' => 'delivery_or_payment',
+                ];
+
+                continue;
+            }
+
+            // Check if it's a credible continuation of an already active address clause
+            if ($this->isAddressContinuationSegment($segment, $addressClauseActive)) {
+                $parsedSegments[] = [
+                    'span' => $segment,
+                    'status' => 'context',
+                    'context_type' => 'address_continuation',
+                ];
+
+                continue;
+            }
+
+            $hasUnmatched = true;
+            $unmatchedSegments[] = $segment;
+            $addressClauseActive = false;
+            $parsedSegments[] = [
+                'span' => $segment,
+                'status' => 'unmatched',
+                'quantity' => $qty,
+            ];
+        }
+
+        if ($hasUnavailable) {
+            return [
+                'status' => 'has_unavailable',
+                'unavailable_item' => $unavailableItem,
+                'segments' => $parsedSegments,
+                'items' => [],
+            ];
+        }
+
+        if ($hasAmbiguous) {
+            return [
+                'status' => 'has_ambiguous',
+                'candidate_items' => $ambiguousCandidates,
+                'segments' => $parsedSegments,
+                'items' => [],
+            ];
+        }
+
+        if ($hasVariantRequired) {
+            return [
+                'status' => 'has_variant_required',
+                'item' => $variantRequiredItem,
+                'quantity' => $variantRequiredQty,
+                'segments' => $parsedSegments,
+                'items' => [],
+            ];
+        }
+
+        if ($hasUnmatched) {
+            return [
+                'status' => 'has_unmatched',
+                'unmatched_segments' => $unmatchedSegments,
+                'segments' => $parsedSegments,
+                'items' => [],
+            ];
+        }
+
+        if (! empty($resolvedItems)) {
+            return [
+                'status' => 'all_resolved',
+                'items' => $resolvedItems,
+                'segments' => $parsedSegments,
+            ];
+        }
+
+        return [
+            'status' => 'unmatched',
+            'segments' => $parsedSegments,
+            'items' => [],
+        ];
     }
 
     /**

@@ -13,7 +13,7 @@ This guide provides an exact, step-by-step checklist for configuring AWS infrast
 ---
 
 ## 2. IAM Role for GitHub Actions Deployment
-- [ ] Create IAM Role `GitHubActionsECRDeployRole` with Custom Trust Policy:
+- [ ] Create IAM Role `GitHubActionsStagingDeployRole` (or `GitHubActionsECRDeployRole`) with Custom Trust Policy:
   ```json
   {
     "Version": "2012-10-17",
@@ -36,10 +36,76 @@ This guide provides an exact, step-by-step checklist for configuring AWS infrast
     ]
   }
   ```
-- [ ] Attach permissions:
-  - `AmazonEC2ContainerRegistryPowerUser`
-  - `AmazonECS_FullAccess`
-  - `iam:PassRole` (restricted to ECS Execution Role)
+- [ ] Attach Permissions Policy (`GitHubActionsStagingDeployPolicy`):
+  ```json
+  {
+    "Version": "2012-10-17",
+    "Statement": [
+      {
+        "Effect": "Allow",
+        "Action": [
+          "ecr:GetAuthorizationToken"
+        ],
+        "Resource": "*"
+      },
+      {
+        "Effect": "Allow",
+        "Action": [
+          "ecr:DescribeRepositories",
+          "ecr:GetDownloadUrlForLayer",
+          "ecr:BatchGetImage",
+          "ecr:BatchCheckLayerAvailability",
+          "ecr:PutImage",
+          "ecr:InitiateLayerUpload",
+          "ecr:UploadLayerPart",
+          "ecr:CompleteLayerUpload"
+        ],
+        "Resource": "arn:aws:ecr:ap-south-1:074494041605:repository/orderpilot-backend"
+      },
+      {
+        "Effect": "Allow",
+        "Action": [
+          "logs:GetLogEvents",
+          "logs:DescribeLogStreams",
+          "logs:CreateLogGroup",
+          "logs:CreateLogStream",
+          "logs:PutLogEvents"
+        ],
+        "Resource": "arn:aws:logs:ap-south-1:074494041605:log-group:/ecs/orderpilot-backend-staging:*"
+      },
+      {
+        "Effect": "Allow",
+        "Action": [
+          "iam:ListAttachedRolePolicies",
+          "iam:ListRolePolicies"
+        ],
+        "Resource": "arn:aws:iam::074494041605:role/GitHubActionsStagingDeployRole"
+      },
+      {
+        "Effect": "Allow",
+        "Action": [
+          "ecs:RegisterTaskDefinition",
+          "ecs:DeregisterTaskDefinition",
+          "ecs:DescribeTaskDefinition",
+          "ecs:RunTask",
+          "ecs:DescribeTasks",
+          "ecs:StopTask",
+          "ecs:UpdateService",
+          "ecs:DescribeServices"
+        ],
+        "Resource": "*"
+      },
+      {
+        "Effect": "Allow",
+        "Action": "iam:PassRole",
+        "Resource": [
+          "arn:aws:iam::074494041605:role/OrderPilotStagingExecutionRole",
+          "arn:aws:iam::074494041605:role/OrderPilotStagingTaskRole"
+        ]
+      }
+    ]
+  }
+  ```
 
 ---
 
@@ -130,8 +196,8 @@ This guide provides an exact, step-by-step checklist for configuring AWS infrast
 
 ---
 
-## 11. ECS API & Worker Services
-- [ ] Register Task Definitions from `infra/aws/ecs/backend-api-task-definition.json` and `infra/aws/ecs/backend-worker-task-definition.json`.
+## 11. ECS API, Worker, and Scheduler Services
+- [ ] Register Task Definitions from `infra/aws/ecs/backend-api-task-definition.json`, `infra/aws/ecs/backend-worker-task-definition.json`, and `infra/aws/ecs/backend-scheduler-task-definition.json`.
 - [ ] Create Service `orderpilot-api-service`:
   - Launch Type: FARGATE
   - Desired Tasks: 2+
@@ -142,6 +208,13 @@ This guide provides an exact, step-by-step checklist for configuring AWS infrast
   - Desired Tasks: 1+
   - Security Group: `ecs-tasks-sg`
   - No Load Balancer
+- [ ] Create Service `orderpilot-scheduler-service`:
+  - Launch Type: FARGATE
+  - Command: `php artisan schedule:work` (defined by the scheduler task definition)
+  - Desired / Minimum / Maximum Tasks: **exactly 1**
+  - Security Group: `ecs-tasks-sg`
+  - No Load Balancer
+  - Use the same Redis/cache configuration as API and worker tasks. Do not run a scheduler command in either API or worker service.
 
 ---
 

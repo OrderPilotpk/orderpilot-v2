@@ -2,29 +2,86 @@
 
 namespace App\Domain\Knowledge\Services;
 
+use App\Domain\AI\Contracts\AiEmbeddingClient;
 use App\Domain\Knowledge\Contracts\KnowledgeIndexer;
 use App\Models\KnowledgeChunk;
 use App\Models\KnowledgeSource;
 use App\Services\SafeExternalUrlValidator;
 use App\Services\SensitiveDataRedactor;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 
 class NativeKnowledgeIndexer implements KnowledgeIndexer
 {
+    public const MAX_SOURCE_CHARS = 100_000;
+
+    public const MAX_CHUNKS = 250;
+
     public function __construct(
-        private readonly VectorSearchService $vectorService
-    ) {}
+        private readonly VectorSearchService $vectorService,
+        private ?AiEmbeddingClient $embeddingClient = null
+    ) {
+        $this->embeddingClient = $embeddingClient ?? app(AiEmbeddingClient::class);
+    }
 
     public function index(KnowledgeSource $source): array
     {
+        // Fail-closed protection: Document/PDF knowledge is permanently unsupported
+        if ($source->type === 'document') {
+            $source->update([
+                'status' => 'failed',
+                'pending_generation_id' => null,
+                'config' => array_merge($source->config ?? [], [
+                    'last_error' => 'UNSUPPORTED_SOURCE_TYPE: Document/PDF knowledge is unsupported.',
+                    'last_sync_failed_at' => now()->toIso8601String(),
+                ]),
+            ]);
+
+            return [
+                'status' => 'failed',
+                'error_code' => 'UNSUPPORTED_SOURCE_TYPE',
+                'error_message' => 'Document/PDF knowledge is unsupported.',
+                'source_id' => $source->id,
+            ];
+        }
+
+        // Source-level concurrency lock: prevent overlapping indexing executions for the same source (TTL 300s > worker timeout 120s)
+        $lockKey = "knowledge_source_lock_{$source->id}";
+        $lock = Cache::lock($lockKey, 300);
+
+        if (! $lock->get()) {
+            return [
+                'status' => 'busy',
+                'error_code' => 'SOURCE_INDEXING_IN_PROGRESS',
+                'error_message' => 'An indexing process is already running for this source.',
+                'source_id' => $source->id,
+            ];
+        }
+
+        try {
+            return $this->executeIndexing($source);
+        } finally {
+            $lock->release();
+        }
+    }
+
+    private function executeIndexing(KnowledgeSource $source): array
+    {
+        $source->update([
+            'config' => array_merge($source->config ?? [], [
+                'last_attempt_at' => now()->toIso8601String(),
+            ]),
+        ]);
         $content = $source->config['content'] ?? $source->config['text'] ?? '';
 
         // If website and URL is configured, fetch text using SafeExternalUrlValidator
-        if ($source->type === 'website' && !empty($source->config['url'])) {
+        if ($source->type === 'website' && ! empty($source->config['url'])) {
             $url = $source->config['url'];
             try {
-                $resp = !empty($source->config['html_override'])
+                $resp = ! empty($source->config['html_override'])
                     ? ['status' => 200, 'body' => $source->config['html_override'], 'content_type' => 'text/html']
                     : SafeExternalUrlValidator::safeFetch($url);
                 if ($resp['status'] < 200 || $resp['status'] >= 300) {
@@ -32,10 +89,11 @@ class NativeKnowledgeIndexer implements KnowledgeIndexer
                         'status' => $source->current_generation_id ? 'ready' : 'failed',
                         'pending_generation_id' => null,
                         'config' => array_merge($source->config ?? [], [
-                            'last_error' => 'HTTP_ERROR_' . $resp['status'],
+                            'last_error' => 'HTTP_ERROR_'.$resp['status'],
                             'last_sync_failed_at' => now()->toIso8601String(),
                         ]),
                     ]);
+
                     return [
                         'status' => 'failed',
                         'error_code' => 'HTTP_ERROR',
@@ -44,15 +102,16 @@ class NativeKnowledgeIndexer implements KnowledgeIndexer
                 }
 
                 $contentType = strtolower((string) ($resp['content_type'] ?? ''));
-                if (!empty($contentType) && !str_contains($contentType, 'text') && !str_contains($contentType, 'html') && !str_contains($contentType, 'json') && !str_contains($contentType, 'xml')) {
+                if (! empty($contentType) && ! str_contains($contentType, 'text') && ! str_contains($contentType, 'html') && ! str_contains($contentType, 'json') && ! str_contains($contentType, 'xml')) {
                     $source->update([
                         'status' => $source->current_generation_id ? 'ready' : 'failed',
                         'pending_generation_id' => null,
                         'config' => array_merge($source->config ?? [], [
-                            'last_error' => 'UNSUPPORTED_CONTENT_TYPE: ' . $contentType,
+                            'last_error' => 'UNSUPPORTED_CONTENT_TYPE: '.$contentType,
                             'last_sync_failed_at' => now()->toIso8601String(),
                         ]),
                     ]);
+
                     return [
                         'status' => 'failed',
                         'error_code' => 'UNSUPPORTED_CONTENT_TYPE',
@@ -62,11 +121,11 @@ class NativeKnowledgeIndexer implements KnowledgeIndexer
 
                 $html = $resp['body'];
                 $cleanHtml = preg_replace('/<(script|style|nav|footer|header|noscript|svg)\b[^>]*>(.*?)<\/\1>/is', '', $html);
-                $extractedText = trim(preg_replace('/\s+/', ' ', strip_tags($cleanHtml)));
+                $extractedText = trim(preg_replace('/\s+/u', ' ', strip_tags($cleanHtml)));
 
                 // Quality check: exclude meaningless boilerplate (404, login, etc.) or empty content
                 $isBoilerplate = (bool) preg_match('/^(?:404\s*not\s*found|page\s*not\s*found|access\s*denied|forbidden|login|sign\s*in)$/iu', $extractedText);
-                if (strlen($extractedText) >= 30 && !$isBoilerplate) {
+                if (mb_strlen($extractedText, 'UTF-8') >= 30 && ! $isBoilerplate) {
                     $content = $extractedText;
                 } else {
                     $errorCode = $isBoilerplate ? 'BOILERPLATE_CONTENT' : 'EMPTY_CONTENT';
@@ -78,6 +137,7 @@ class NativeKnowledgeIndexer implements KnowledgeIndexer
                             'last_sync_failed_at' => now()->toIso8601String(),
                         ]),
                     ]);
+
                     return [
                         'status' => 'failed',
                         'error_code' => $errorCode,
@@ -86,15 +146,16 @@ class NativeKnowledgeIndexer implements KnowledgeIndexer
                 }
             } catch (\Throwable $e) {
                 $sanitized = SensitiveDataRedactor::redact($e->getMessage());
-                Log::warning("Website fetch failed for {$url}: " . $sanitized);
+                Log::warning("Website fetch failed for {$url}: ".$sanitized);
                 $source->update([
                     'status' => $source->current_generation_id ? 'ready' : 'failed',
                     'pending_generation_id' => null,
                     'config' => array_merge($source->config ?? [], [
-                        'last_error' => 'FETCH_FAILED: ' . $sanitized,
+                        'last_error' => 'FETCH_FAILED: '.$sanitized,
                         'last_sync_failed_at' => now()->toIso8601String(),
                     ]),
                 ]);
+
                 return [
                     'status' => 'failed',
                     'error_code' => 'FETCH_FAILED',
@@ -104,7 +165,7 @@ class NativeKnowledgeIndexer implements KnowledgeIndexer
             }
         }
 
-        if (empty(trim((string)$content))) {
+        if (empty(trim((string) $content))) {
             $source->update([
                 'status' => $source->current_generation_id ? 'ready' : 'failed',
                 'pending_generation_id' => null,
@@ -113,9 +174,53 @@ class NativeKnowledgeIndexer implements KnowledgeIndexer
                     'last_sync_failed_at' => now()->toIso8601String(),
                 ]),
             ]);
+
             return [
                 'status' => 'failed',
                 'error_code' => 'EMPTY_CONTENT',
+                'source_id' => $source->id,
+            ];
+        }
+
+        // Bounded Indexing Pre-Flight Calculation: reject BEFORE provider spend
+        $charCount = mb_strlen($content, 'UTF-8');
+        if ($charCount > self::MAX_SOURCE_CHARS) {
+            $errorMsg = "Content character count ({$charCount}) exceeds maximum allowed of ".self::MAX_SOURCE_CHARS;
+            $source->update([
+                'status' => $source->current_generation_id ? 'ready' : 'failed',
+                'pending_generation_id' => null,
+                'config' => array_merge($source->config ?? [], [
+                    'last_error' => 'KNOWLEDGE_INDEX_LIMIT_EXCEEDED: '.$errorMsg,
+                    'last_sync_failed_at' => now()->toIso8601String(),
+                ]),
+            ]);
+
+            return [
+                'status' => 'failed',
+                'error_code' => 'KNOWLEDGE_INDEX_LIMIT_EXCEEDED',
+                'error_message' => $errorMsg,
+                'source_id' => $source->id,
+            ];
+        }
+
+        $chunks = $this->chunkContent($content, 400, 60);
+        $chunkCount = count($chunks);
+
+        if ($chunkCount > self::MAX_CHUNKS) {
+            $errorMsg = "Generated chunk count ({$chunkCount}) exceeds maximum allowed of ".self::MAX_CHUNKS;
+            $source->update([
+                'status' => $source->current_generation_id ? 'ready' : 'failed',
+                'pending_generation_id' => null,
+                'config' => array_merge($source->config ?? [], [
+                    'last_error' => 'KNOWLEDGE_INDEX_LIMIT_EXCEEDED: '.$errorMsg,
+                    'last_sync_failed_at' => now()->toIso8601String(),
+                ]),
+            ]);
+
+            return [
+                'status' => 'failed',
+                'error_code' => 'KNOWLEDGE_INDEX_LIMIT_EXCEEDED',
+                'error_message' => $errorMsg,
                 'source_id' => $source->id,
             ];
         }
@@ -128,51 +233,105 @@ class NativeKnowledgeIndexer implements KnowledgeIndexer
         ]);
 
         try {
-            $chunks = $this->chunkContent($content, 400, 60);
-
             if (empty($chunks)) {
                 throw new \RuntimeException('NO_VALID_CHUNKS');
             }
 
+            // Execute bounded batch embeddings
+            $embedResults = $this->embeddingClient->batchEmbedResults($chunks, (string) $source->business_id);
+
+            if (count($embedResults) !== count($chunks)) {
+                throw new \RuntimeException('BATCH_COUNT_MISMATCH: Expected '.count($chunks).' vectors, got '.count($embedResults));
+            }
+
             $count = 0;
             foreach ($chunks as $index => $chunkText) {
-                $embedResult = $this->vectorService->generateEmbeddingResult($chunkText);
+                $embedResult = $embedResults[$index];
 
-                KnowledgeChunk::create([
+                $provider = (string) ($embedResult['provider'] ?? '');
+                $model = (string) ($embedResult['model'] ?? '');
+                $dimension = (int) ($embedResult['dimension'] ?? 0);
+                $vector = $embedResult['vector'] ?? [];
+
+                if ($dimension !== 768 && $dimension !== 1024) {
+                    throw new \RuntimeException("INCOMPATIBLE_VECTOR_CONTRACT: Unsupported embedding dimension {$dimension}.");
+                }
+
+                $chunkAttributes = [
                     'business_id' => $source->business_id,
                     'source_id' => $source->id,
                     'generation_id' => $newGenerationId,
-                    'embedding_provider' => $embedResult['provider'],
-                    'embedding_model' => $embedResult['model'],
+                    'embedding_provider' => $provider,
+                    'embedding_model' => $model,
+                    'embedding_dimension' => $dimension,
                     'content' => $chunkText,
                     'chunk_index' => $index,
                     'metadata' => [
                         'title' => $source->name,
                         'source_type' => $source->type,
                     ],
-                    'embedding' => $embedResult['vector'],
-                ]);
+                    'embedding' => $vector,
+                ];
+
+                if (DB::connection()->getDriverName() === 'pgsql') {
+                    if ($dimension === 768 && Schema::hasColumn('knowledge_chunks', 'embedding_vector')) {
+                        $chunkAttributes['embedding_vector'] = VectorSearchService::toPgVectorLiteral($vector, 768);
+                    } elseif ($dimension === 1024 && Schema::hasColumn('knowledge_chunks', 'embedding_vector_1024')) {
+                        $chunkAttributes['embedding_vector_1024'] = VectorSearchService::toPgVectorLiteral($vector, 1024);
+                    } else {
+                        throw new \RuntimeException("INCOMPATIBLE_VECTOR_CONTRACT: PostgreSQL indexing received unsupported dimension {$dimension}.");
+                    }
+                }
+
+                KnowledgeChunk::create($chunkAttributes);
                 $count++;
             }
 
-            // Atomic switch inside database transaction
-            \Illuminate\Support\Facades\DB::transaction(function () use ($source, $newGenerationId, $count) {
-                $source->update([
+            // Atomic CAS switch inside database transaction
+            $activated = DB::transaction(function () use ($source, $newGenerationId, $count) {
+                $freshSource = KnowledgeSource::where('id', $source->id)->lockForUpdate()->first();
+
+                // Stale job protection: ensure pending_generation_id matches our newGenerationId
+                if (! $freshSource || (string) $freshSource->pending_generation_id !== (string) $newGenerationId) {
+                    Log::warning("Stale indexing job prevented from activating superseded generation {$newGenerationId} for source {$source->id}.");
+                    KnowledgeChunk::where('source_id', $source->id)
+                        ->where('generation_id', $newGenerationId)
+                        ->delete();
+
+                    return false;
+                }
+
+                $freshSource->update([
                     'status' => 'ready',
                     'current_generation_id' => $newGenerationId,
                     'pending_generation_id' => null,
-                    'config' => array_merge($source->config ?? [], [
+                    'config' => array_merge($freshSource->config ?? [], [
                         'last_indexed_at' => now()->toIso8601String(),
                         'chunks_count' => $count,
                         'last_error' => null,
                     ]),
                 ]);
 
-                // Atomically delete all chunks for this source that are not part of the active new generation
-                KnowledgeChunk::where('source_id', $source->id)
-                    ->where('generation_id', '!=', $newGenerationId)
+                // Atomically delete all stale chunks for this source (NULL generation or older inactive generations)
+                KnowledgeChunk::where('source_id', $freshSource->id)
+                    ->where('business_id', $freshSource->business_id)
+                    ->where(function ($q) use ($newGenerationId) {
+                        $q->whereNull('generation_id')
+                            ->orWhere('generation_id', '!=', $newGenerationId);
+                    })
                     ->delete();
+
+                return true;
             });
+
+            if (! $activated) {
+                return [
+                    'status' => 'stale',
+                    'error_code' => 'SUPERSEDED_GENERATION',
+                    'error_message' => 'Generation was superseded before activation.',
+                    'source_id' => $source->id,
+                ];
+            }
 
             return [
                 'status' => 'ready',
@@ -183,14 +342,14 @@ class NativeKnowledgeIndexer implements KnowledgeIndexer
             ];
         } catch (\Throwable $e) {
             // Clean up any partially created chunks for the failed new generation
-            if (!empty($newGenerationId)) {
+            if (! empty($newGenerationId)) {
                 KnowledgeChunk::where('source_id', $source->id)
                     ->where('generation_id', $newGenerationId)
                     ->delete();
             }
 
             $sanitized = SensitiveDataRedactor::redact($e->getMessage());
-            Log::error("Native knowledge indexing failed for source {$source->id}: " . $sanitized);
+            Log::error("Native knowledge indexing failed for source {$source->id}: ".$sanitized);
 
             $source->update([
                 'status' => $source->current_generation_id ? 'ready' : 'failed',
@@ -213,20 +372,21 @@ class NativeKnowledgeIndexer implements KnowledgeIndexer
     public function delete(KnowledgeSource $source): bool
     {
         $source->chunks()->delete();
+
         return true;
     }
 
-    private function chunkContent(string $content, int $chunkSize = 400, int $overlap = 60): array
+    public function chunkContent(string $content, int $chunkSize = 400, int $overlap = 60): array
     {
         $chunks = [];
-        $length = strlen($content);
+        $length = mb_strlen($content, 'UTF-8');
         $start = 0;
 
         while ($start < $length) {
             $end = min($start + $chunkSize, $length);
-            $chunk = trim(substr($content, $start, $end - $start));
+            $chunk = trim(mb_substr($content, $start, $end - $start, 'UTF-8'));
 
-            if (strlen($chunk) > 10) {
+            if (mb_strlen($chunk, 'UTF-8') > 10) {
                 $chunks[] = $chunk;
             }
 
@@ -236,6 +396,6 @@ class NativeKnowledgeIndexer implements KnowledgeIndexer
             $start += ($chunkSize - $overlap);
         }
 
-        return !empty($chunks) ? $chunks : [$content];
+        return ! empty($chunks) ? $chunks : [$content];
     }
 }

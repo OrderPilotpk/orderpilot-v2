@@ -135,6 +135,38 @@
         {
           "name": "META_WEBHOOK_VERIFY_TOKEN",
           "valueFrom": "SECRET_ARNS:META_VERIFY_TOKEN::"
+        },
+        {
+          "name": "MAIL_MAILER",
+          "valueFrom": "SECRET_ARNS:MAIL_MAILER::"
+        },
+        {
+          "name": "MAIL_HOST",
+          "valueFrom": "SECRET_ARNS:MAIL_HOST::"
+        },
+        {
+          "name": "MAIL_PORT",
+          "valueFrom": "SECRET_ARNS:MAIL_PORT::"
+        },
+        {
+          "name": "MAIL_USERNAME",
+          "valueFrom": "SECRET_ARNS:MAIL_USERNAME::"
+        },
+        {
+          "name": "MAIL_PASSWORD",
+          "valueFrom": "SECRET_ARNS:MAIL_PASSWORD::"
+        },
+        {
+          "name": "MAIL_ENCRYPTION",
+          "valueFrom": "SECRET_ARNS:MAIL_ENCRYPTION::"
+        },
+        {
+          "name": "MAIL_FROM_ADDRESS",
+          "valueFrom": "SECRET_ARNS:MAIL_FROM_ADDRESS::"
+        },
+        {
+          "name": "MAIL_FROM_NAME",
+          "valueFrom": "SECRET_ARNS:MAIL_FROM_NAME::"
         }
       ],
       "environment": [
@@ -153,6 +185,10 @@
         {
           "name": "APP_URL",
           "value": "https://api.orderpilot.pk"
+        },
+        {
+          "name": "FRONTEND_URL",
+          "value": "https://app.orderpilot.pk"
         }
       ]
     }

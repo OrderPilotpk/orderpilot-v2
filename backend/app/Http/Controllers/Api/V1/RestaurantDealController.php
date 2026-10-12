@@ -2,9 +2,9 @@
 
 namespace App\Http\Controllers\Api\V1;
 
+use App\Domain\MultiTenancy\CurrentBusinessResolver;
 use App\Domain\Restaurant\Services\MenuDealService;
 use App\Http\Controllers\Controller;
-use App\Domain\MultiTenancy\CurrentBusinessResolver;
 use App\Support\ApiResponse;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -18,16 +18,15 @@ class RestaurantDealController extends Controller
     private function getBusinessId(): string
     {
         return CurrentBusinessResolver::id()
-            ?? auth()->user()?->businesses()->first()?->id
             ?? auth()->user()?->business_id
-            ?? \App\Models\Business::first()?->id
-            ?? throw new \RuntimeException("Business ID could not be resolved.");
+            ?? throw new \RuntimeException('Business ID could not be resolved.');
     }
 
     public function index(): JsonResponse
     {
         $businessId = $this->getBusinessId();
         $deals = $this->dealService->getDeals($businessId);
+
         return ApiResponse::success($deals);
     }
 
@@ -134,5 +133,25 @@ class RestaurantDealController extends Controller
         );
 
         return ApiResponse::success(['message' => "Processed group deletion across {$count} deals", 'count' => $count]);
+    }
+
+    public function indexGroups(): JsonResponse
+    {
+        $businessId = $this->getBusinessId();
+        $groups = $this->dealService->getDealGroups($businessId);
+
+        return ApiResponse::success($groups);
+    }
+
+    public function storeGroup(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'name' => ['required', 'string', 'max:100'],
+        ]);
+
+        $businessId = $this->getBusinessId();
+        $groupName = $this->dealService->createDealGroup($businessId, $validated['name']);
+
+        return ApiResponse::success(['name' => $groupName], [], 201);
     }
 }

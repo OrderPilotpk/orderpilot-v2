@@ -17,7 +17,9 @@ class RagGenerationMigrationAndCleanupTest extends TestCase
     use RefreshDatabase;
 
     private Business $business;
+
     private KnowledgeSource $source;
+
     private NativeKnowledgeIndexer $indexer;
 
     protected function setUp(): void
@@ -80,7 +82,7 @@ class RagGenerationMigrationAndCleanupTest extends TestCase
         $source = KnowledgeSource::create([
             'business_id' => $this->business->id,
             'name' => 'Hours Source',
-            'type' => 'document',
+            'type' => 'manual',
             'status' => 'pending',
             'config' => [
                 'content' => 'We are open from 11am to 11pm every day for dine-in and takeaway.',
@@ -108,7 +110,7 @@ class RagGenerationMigrationAndCleanupTest extends TestCase
         $source = KnowledgeSource::create([
             'business_id' => $this->business->id,
             'name' => 'Failing Source',
-            'type' => 'document',
+            'type' => 'manual',
             'status' => 'ready',
             'current_generation_id' => $previousGenId,
             'config' => [
@@ -129,12 +131,12 @@ class RagGenerationMigrationAndCleanupTest extends TestCase
 
     public function test_native_indexing_retires_old_generation_chunks_only_after_new_generation_succeeds(): void
     {
-        $genA = 'gen-A-' . Str::uuid();
+        $genA = 'gen-A-'.Str::uuid();
 
         $source = KnowledgeSource::create([
             'business_id' => $this->business->id,
             'name' => 'Branch Info',
-            'type' => 'document',
+            'type' => 'manual',
             'status' => 'ready',
             'current_generation_id' => $genA,
             'config' => [
@@ -180,12 +182,12 @@ class RagGenerationMigrationAndCleanupTest extends TestCase
 
     public function test_native_indexing_failed_new_generation_preserves_old_generation_chunks(): void
     {
-        $genA = 'gen-A-' . Str::uuid();
+        $genA = 'gen-A-'.Str::uuid();
 
         $source = KnowledgeSource::create([
             'business_id' => $this->business->id,
             'name' => 'Menu Guide',
-            'type' => 'document',
+            'type' => 'manual',
             'status' => 'ready',
             'current_generation_id' => $genA,
             'config' => [

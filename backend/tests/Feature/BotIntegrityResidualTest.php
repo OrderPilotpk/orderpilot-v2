@@ -176,17 +176,67 @@ class BotIntegrityResidualTest extends TestCase
 
         $tool = app(CreateOrderTool::class);
 
-        // Customer explicitly says "ghar mangwana hai delivery kar do"
+        $msg1 = \App\Models\Message::create([
+            'business_id' => $this->business->id,
+            'conversation_id' => $this->conversation->id,
+            'direction' => 'inbound',
+            'sender_type' => 'customer',
+            'content' => 'ghar mangwana hai delivery kar do cod pe House 42, St 5, PECHS',
+            'status' => 'received',
+        ]);
+
+        // Customer explicitly says "ghar mangwana hai delivery kar do" with grounded address
         $result = $tool->execute([
             'payment_method' => 'cod',
             'delivery_address' => 'House 42, St 5, PECHS',
         ], [
             'business_id' => (string) $this->business->id,
             'conversation_id' => (string) $this->conversation->id,
-            'incoming_text' => 'ghar mangwana hai delivery kar do cod pe',
+            'incoming_text' => $msg1->content,
+            'incoming_message_id' => (string) $msg1->id,
         ]);
 
-        $this->assertTrue($result['success'] ?? false, 'Order creation should succeed when delivery is grounded');
+        $this->assertTrue($result['confirmation_required'] ?? false, 'Order creation should request final confirmation when delivery is grounded');
+        $snapshotId = $result['snapshot_id'];
+
+        $promptMsg = \App\Models\Message::create([
+            'business_id' => $this->business->id,
+            'conversation_id' => $this->conversation->id,
+            'direction' => 'outbound',
+            'sender_type' => 'system',
+            'content' => 'Order summary confirmation prompt',
+            'status' => 'sent',
+            'metadata' => ['checkout_summary_snapshot_id' => $snapshotId],
+        ]);
+
+        app(\App\Domain\AI\Services\OrderConfirmationGuard::class)->markPromptIssued(
+            $this->conversation,
+            (string) $promptMsg->id,
+            $snapshotId
+        );
+
+        $msg2 = \App\Models\Message::create([
+            'business_id' => $this->business->id,
+            'conversation_id' => $this->conversation->id,
+            'direction' => 'inbound',
+            'sender_type' => 'customer',
+            'content' => 'ji order confirm kar do',
+            'status' => 'received',
+            'created_at' => now()->addSeconds(2),
+        ]);
+
+        // Confirm order
+        $result = $tool->execute([
+            'payment_method' => 'cod',
+            'delivery_address' => 'House 42, St 5, PECHS',
+        ], [
+            'business_id' => (string) $this->business->id,
+            'conversation_id' => (string) $this->conversation->id,
+            'incoming_text' => $msg2->content,
+            'incoming_message_id' => (string) $msg2->id,
+        ]);
+
+        $this->assertTrue($result['success'] ?? false, 'Order creation should succeed after confirmation');
         $this->assertEquals('delivery', $result['fulfillment_type']);
 
         // Check order in DB
@@ -207,13 +257,61 @@ class BotIntegrityResidualTest extends TestCase
 
         $tool = app(CreateOrderTool::class);
 
+        $msg1 = \App\Models\Message::create([
+            'business_id' => $this->business->id,
+            'conversation_id' => $this->conversation->id,
+            'direction' => 'inbound',
+            'sender_type' => 'customer',
+            'content' => 'khud a kar pickup karunga takeaway hai cod pe',
+            'status' => 'received',
+        ]);
+
         // Customer explicitly says "pickup karunga takeaway krdo" without giving delivery address
         $result = $tool->execute([
             'payment_method' => 'cod',
         ], [
             'business_id' => (string) $this->business->id,
             'conversation_id' => (string) $this->conversation->id,
-            'incoming_text' => 'khud a kar pickup karunga takeaway hai cod pe',
+            'incoming_text' => $msg1->content,
+            'incoming_message_id' => (string) $msg1->id,
+        ]);
+
+        $this->assertTrue($result['confirmation_required'] ?? false);
+        $snapshotId = $result['snapshot_id'];
+
+        $promptMsg = \App\Models\Message::create([
+            'business_id' => $this->business->id,
+            'conversation_id' => $this->conversation->id,
+            'direction' => 'outbound',
+            'sender_type' => 'system',
+            'content' => 'Order summary confirmation prompt',
+            'status' => 'sent',
+            'metadata' => ['checkout_summary_snapshot_id' => $snapshotId],
+        ]);
+
+        app(\App\Domain\AI\Services\OrderConfirmationGuard::class)->markPromptIssued(
+            $this->conversation,
+            (string) $promptMsg->id,
+            $snapshotId
+        );
+
+        $msg2 = \App\Models\Message::create([
+            'business_id' => $this->business->id,
+            'conversation_id' => $this->conversation->id,
+            'direction' => 'inbound',
+            'sender_type' => 'customer',
+            'content' => 'ji order confirm kar do',
+            'status' => 'received',
+            'created_at' => now()->addSeconds(2),
+        ]);
+
+        $result = $tool->execute([
+            'payment_method' => 'cod',
+        ], [
+            'business_id' => (string) $this->business->id,
+            'conversation_id' => (string) $this->conversation->id,
+            'incoming_text' => $msg2->content,
+            'incoming_message_id' => (string) $msg2->id,
         ]);
 
         $this->assertTrue($result['success'] ?? false, 'Order creation should succeed for grounded pickup without address');
@@ -243,6 +341,15 @@ class BotIntegrityResidualTest extends TestCase
 
         $tool = app(CreateOrderTool::class);
 
+        $msg1 = \App\Models\Message::create([
+            'business_id' => $this->business->id,
+            'conversation_id' => $this->conversation->id,
+            'direction' => 'inbound',
+            'sender_type' => 'customer',
+            'content' => 'order confirm krdo cod pe House 42, St 5, PECHS',
+            'status' => 'received',
+        ]);
+
         // Even with generic text, single mode proceeds with delivery
         $result = $tool->execute([
             'payment_method' => 'cod',
@@ -250,7 +357,47 @@ class BotIntegrityResidualTest extends TestCase
         ], [
             'business_id' => (string) $this->business->id,
             'conversation_id' => (string) $this->conversation->id,
-            'incoming_text' => 'order confirm krdo cod pe',
+            'incoming_text' => $msg1->content,
+            'incoming_message_id' => (string) $msg1->id,
+        ]);
+
+        $this->assertTrue($result['confirmation_required'] ?? false);
+        $snapshotId = $result['snapshot_id'];
+
+        $promptMsg = \App\Models\Message::create([
+            'business_id' => $this->business->id,
+            'conversation_id' => $this->conversation->id,
+            'direction' => 'outbound',
+            'sender_type' => 'system',
+            'content' => 'Order summary confirmation prompt',
+            'status' => 'sent',
+            'metadata' => ['checkout_summary_snapshot_id' => $snapshotId],
+        ]);
+
+        app(\App\Domain\AI\Services\OrderConfirmationGuard::class)->markPromptIssued(
+            $this->conversation,
+            (string) $promptMsg->id,
+            $snapshotId
+        );
+
+        $msg2 = \App\Models\Message::create([
+            'business_id' => $this->business->id,
+            'conversation_id' => $this->conversation->id,
+            'direction' => 'inbound',
+            'sender_type' => 'customer',
+            'content' => 'ji order confirm kar do',
+            'status' => 'received',
+            'created_at' => now()->addSeconds(2),
+        ]);
+
+        $result = $tool->execute([
+            'payment_method' => 'cod',
+            'delivery_address' => 'House 42, St 5, PECHS',
+        ], [
+            'business_id' => (string) $this->business->id,
+            'conversation_id' => (string) $this->conversation->id,
+            'incoming_text' => $msg2->content,
+            'incoming_message_id' => (string) $msg2->id,
         ]);
 
         $this->assertTrue($result['success'] ?? false);

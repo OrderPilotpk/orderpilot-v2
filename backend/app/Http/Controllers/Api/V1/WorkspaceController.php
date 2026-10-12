@@ -3,11 +3,14 @@
 namespace App\Http\Controllers\Api\V1;
 
 use App\Domain\MultiTenancy\CurrentBusinessResolver;
+use App\Domain\Restaurant\Services\RestaurantRbacService;
+use App\Enums\BusinessMemberRole;
 use App\Http\Controllers\Controller;
 use App\Services\WorkspaceService;
 use App\Support\ApiResponse;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Str;
 
 class WorkspaceController extends Controller
 {
@@ -32,13 +35,37 @@ class WorkspaceController extends Controller
             'description' => 'nullable|string',
             'opening_time' => 'nullable|string|max:10',
             'closing_time' => 'nullable|string|max:10',
-            'currency' => 'sometimes|string|size:3',
-            'timezone' => 'sometimes|string|max:50',
+            'currency' => [
+                'sometimes',
+                'string',
+                'size:3',
+                function ($attribute, $value, $fail) {
+                    $allowed = ['PKR', 'AED', 'USD', 'EUR', 'GBP', 'SAR', 'CAD', 'AUD', 'INR'];
+                    if (! in_array(strtoupper((string) $value), $allowed, true)) {
+                        $fail('The selected currency is invalid.');
+                    }
+                },
+            ],
+            'timezone' => [
+                'sometimes',
+                'string',
+                'max:100',
+                function ($attribute, $value, $fail) {
+                    if (! in_array($value, \DateTimeZone::listIdentifiers(), true)) {
+                        $fail('The selected timezone is invalid.');
+                    }
+                },
+            ],
+            'prep_time_minutes' => 'sometimes|integer|min:1|max:480',
+            'prep_time' => 'sometimes|integer|min:1|max:480',
+            'delivery_enabled' => 'sometimes|boolean',
+            'takeaway_enabled' => 'sometimes|boolean',
+            'dine_in_enabled' => 'sometimes|boolean',
             'address' => 'sometimes|nullable|string',
             'city' => 'sometimes|nullable|string',
             'area' => 'sometimes|nullable|string',
-            'delivery_fee' => 'sometimes|numeric|min:0',
-            'min_order' => 'sometimes|numeric|min:0',
+            'delivery_fee' => 'sometimes|nullable|numeric|min:0',
+            'min_order' => 'sometimes|nullable|numeric|min:0',
             'payment_methods' => 'sometimes|array',
             'payment_settings' => 'sometimes|array',
             'payment_settings.cod_enabled' => 'sometimes|boolean',
@@ -58,11 +85,23 @@ class WorkspaceController extends Controller
             'payment_settings.bank_transfer.iban' => 'nullable|string|max:50',
             'payment_settings.receipt_required' => 'sometimes|boolean',
             'payment_settings.instructions' => 'nullable|string',
-            'ai_instructions' => 'sometimes|nullable|string',
-            'delivery_zones' => 'sometimes|array',
+            'payment_settings.default_payment_method' => 'nullable|string|in:cod,jazzcash,easypaisa,bank_transfer',
+            'ai_instructions' => 'sometimes|nullable|string|max:2000',
+            'delivery_zones' => 'sometimes|array|max:50',
+            'delivery_zones.*.id' => 'sometimes|nullable|string|max:100',
+            'delivery_zones.*.name' => 'required_with:delivery_zones|string|max:100',
+            'delivery_zones.*.fee' => 'required_with:delivery_zones|numeric|min:0',
+            'delivery_zones.*.min_order' => 'sometimes|nullable|numeric|min:0',
+            'delivery_zones.*.keywords' => 'sometimes|array|max:50',
+            'delivery_zones.*.keywords.*' => 'string|max:50',
             'ai_reply_style' => 'sometimes|string|in:professional,friendly,casual,enthusiastic',
             'ai_response_length' => 'sometimes|string|in:short,balanced',
             'ai_languages' => 'sometimes|array',
+            'ai_languages.english' => 'sometimes|boolean',
+            'ai_languages.urdu' => 'sometimes|boolean',
+            'ai_languages.romanUrdu' => 'sometimes|boolean',
+            'ai_languages.roman_urdu' => 'sometimes|boolean',
+            'ai_languages.sindhi' => 'sometimes|boolean',
             'ai_active' => 'sometimes|boolean',
             'allow_human_takeover' => 'sometimes|boolean',
             'fallback_message' => 'sometimes|nullable|string',
@@ -74,7 +113,65 @@ class WorkspaceController extends Controller
             'hours.*.is_closed' => 'required_with:hours|boolean',
         ]);
 
+        if ($request->has('ai_languages')) {
+            $langs = $request->input('ai_languages');
+            if (! is_array($langs)) {
+                return ApiResponse::error('VALIDATION_ERROR', 'ai_languages must be an array.', 422);
+            }
+
+            // Detect conflicting values for romanUrdu and roman_urdu
+            if (array_key_exists('romanUrdu', $langs) && array_key_exists('roman_urdu', $langs)) {
+                $val1 = filter_var($langs['romanUrdu'], FILTER_VALIDATE_BOOLEAN);
+                $val2 = filter_var($langs['roman_urdu'], FILTER_VALIDATE_BOOLEAN);
+                if ($val1 !== $val2) {
+                    return ApiResponse::error('VALIDATION_ERROR', 'Conflicting values for romanUrdu and roman_urdu.', 422);
+                }
+            }
+
+            // Check raw input for unsupported keys before canonicalization
+            $rawAllowedKeys = ['english', 'urdu', 'romanUrdu', 'roman_urdu', 'sindhi'];
+            foreach (array_keys($langs) as $key) {
+                if (! in_array($key, $rawAllowedKeys, true)) {
+                    return ApiResponse::error('VALIDATION_ERROR', "Unsupported language key '{$key}'.", 422);
+                }
+            }
+
+            // Canonicalize keys to standard 'romanUrdu'
+            $canonicalLangs = [];
+            foreach ($langs as $k => $v) {
+                $keyStr = (string) $k;
+                $normKey = strtolower($keyStr) === 'roman_urdu' ? 'romanUrdu' : $keyStr;
+                $canonicalLangs[$normKey] = filter_var($v, FILTER_VALIDATE_BOOLEAN);
+            }
+
+            $hasOneEnabled = false;
+            foreach ($canonicalLangs as $enabled) {
+                if ($enabled === true) {
+                    $hasOneEnabled = true;
+                    break;
+                }
+            }
+
+            if (! $hasOneEnabled) {
+                return ApiResponse::error('VALIDATION_ERROR', 'At least one communication language must be enabled.', 422);
+            }
+
+            $validated['ai_languages'] = $canonicalLangs;
+        }
+
         $business = CurrentBusinessResolver::get();
+
+        $user = $request->user();
+        $member = $request->attributes->get('business_member');
+        $userRole = ($user && $user->isSuperAdmin())
+            ? 'owner'
+            : ($member?->role instanceof BusinessMemberRole ? $member->role->value : (string) ($member?->role ?? 'operator'));
+
+        $fieldError = RestaurantRbacService::validateWorkspaceUpdateFields($userRole, array_keys($validated));
+        if ($fieldError !== null) {
+            return ApiResponse::error('FORBIDDEN_ACTION', $fieldError, 403);
+        }
+
         $this->workspaceService->updateWorkspace($business, $validated);
         $updatedWorkspace = $this->workspaceService->getCurrentWorkspace($request->user());
 
@@ -100,9 +197,9 @@ class WorkspaceController extends Controller
 
         $file = $request->file('logo');
         $extension = strtolower($file->getClientOriginalExtension());
-        $filename = 'logo_' . \Illuminate\Support\Str::uuid() . '.' . $extension;
+        $filename = 'logo_'.Str::uuid().'.'.$extension;
         $filePath = $file->storeAs('business-logos', $filename, 'public');
-        $logoUrl = asset('storage/' . $filePath);
+        $logoUrl = asset('storage/'.$filePath);
 
         $business = CurrentBusinessResolver::get();
         $this->workspaceService->updateWorkspace($business, ['logo_url' => $logoUrl]);

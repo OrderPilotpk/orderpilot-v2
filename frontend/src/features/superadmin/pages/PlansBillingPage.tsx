@@ -1,23 +1,17 @@
 import { useState, useMemo } from 'react';
-import { CreditCard, CheckCircle2, XCircle, Settings2, Edit2, Sparkles, Building2, RefreshCw, AlertCircle } from 'lucide-react';
+import { CreditCard, CheckCircle2, XCircle, Settings2, Sparkles, Building2, RefreshCw, AlertCircle } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { AdminHeader } from '../components/AdminHeader';
 import { AdminDataTable } from '../components/AdminDataTable';
 import { StatusBadge } from '../components/StatusBadge';
 import { BusinessTypeBadge } from '../components/BusinessTypeBadge';
 import { useSuperAdminPlans } from '../../../hooks/useSuperAdmin';
-import { EditPlanModal } from '../modals/EditPlanModal';
-import { ChangePlanModal } from '../modals/ChangePlanModal';
 import { MOCK_PLAN_FEATURES } from '../mock/mockAdminData';
 
 export function PlansBillingPage() {
   const navigate = useNavigate();
   const [selectedSubStatus, setSelectedSubStatus] = useState<'all' | 'active' | 'trial' | 'expired' | 'cancelled'>('all');
   const [currentPage, setCurrentPage] = useState(1);
-
-  // Modal States
-  const [editingPlan, setEditingPlan] = useState<any | null>(null);
-  const [changingPlanBusiness, setChangingPlanBusiness] = useState<any | null>(null);
 
   // Real API Query
   const { data: apiResponse, isLoading } = useSuperAdminPlans();
@@ -113,13 +107,9 @@ export function PlansBillingPage() {
                   Up to {plan.maxStaffUsers || 1} staff seats
                 </p>
               </div>
-              <button
-                onClick={() => setEditingPlan(plan)}
-                className="p-2 rounded-xl text-slate-500 hover:text-[#16A34A] hover:bg-emerald-50 border border-slate-200 transition-colors"
-                title="Edit Plan Price & Limits"
-              >
-                <Edit2 className="w-4 h-4" />
-              </button>
+              <span className="inline-flex items-center rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-semibold text-slate-500">
+                Read-only
+              </span>
             </div>
           </div>
         ))}
@@ -226,31 +216,15 @@ export function PlansBillingPage() {
               <td className="px-4 py-3 text-slate-500">{sub.startedAt}</td>
               <td className="px-4 py-3 text-slate-900 font-semibold">{sub.nextBillingAt}</td>
               <td className="px-4 py-3">
-                <button
-                  onClick={() => setChangingPlanBusiness({ id: sub.businessId, name: sub.businessName, planName: sub.plan })}
-                  className="px-2.5 py-1 text-xs font-semibold text-[#16A34A] bg-emerald-50 hover:bg-emerald-100 rounded-lg border border-emerald-200 transition-colors"
-                >
-                  Change Plan
-                </button>
+                <span className="inline-flex items-center rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-semibold text-slate-500">
+                  Disabled
+                </span>
               </td>
             </tr>
           ))}
         </AdminDataTable>
       </div>
 
-      {/* Edit Plan Modal */}
-      <EditPlanModal
-        plan={editingPlan}
-        isOpen={Boolean(editingPlan)}
-        onClose={() => setEditingPlan(null)}
-      />
-
-      {/* Change Plan Modal */}
-      <ChangePlanModal
-        business={changingPlanBusiness}
-        isOpen={Boolean(changingPlanBusiness)}
-        onClose={() => setChangingPlanBusiness(null)}
-      />
     </div>
   );
 }

@@ -1,0 +1,407 @@
+<?php
+
+namespace App\Domain\CommercialBilling;
+
+use App\Models\BillingAdjustment;
+use App\Models\Business;
+use App\Models\BusinessBillingPricingVersion;
+use App\Models\BusinessBillingStatement;
+use App\Models\CommercialAuditRecord;
+use App\Models\CommercialBillingCollection;
+use App\Models\OrderBillingEntry;
+use App\Models\User;
+use Carbon\Carbon;
+use Illuminate\Contracts\Pagination\LengthAwarePaginator;
+use Illuminate\Support\Collection;
+
+final class CommercialAdminReadService
+{
+    public function __construct(
+        private readonly CommercialReadService $read,
+        private readonly CommercialAccountExposureService $exposureService,
+    ) {}
+
+    public function overview(array $filters = []): array
+    {
+        $timezone = config('app.timezone', 'UTC');
+        $start = ! empty($filters['period_start']) ? Carbon::parse($filters['period_start'])->utc() : Carbon::now($timezone)->startOfMonth()->utc();
+        $end = ! empty($filters['period_end']) ? Carbon::parse($filters['period_end'])->utc() : $start->copy()->addMonth();
+        $entries = OrderBillingEntry::withoutGlobalScopes()->whereHas('order', fn ($query) => $query->where('completed_at', '>=', $start)->where('completed_at', '<', $end));
+        $statements = BusinessBillingStatement::withoutGlobalScopes()->where('period_start', '>=', $start)->where('period_end', '<=', $end);
+
+        $chargedEntries = (clone $entries)->where('billing_status', OrderBillingEntry::STATUS_CHARGED);
+
+        $finalizedWithOutstanding = BusinessBillingStatement::withoutGlobalScopes()
+            ->where('statement_status', BusinessBillingStatement::STATUS_FINALIZED)
+            ->where('outstanding_minor', '>', 0);
+
+        $amountDueMinor = (int) (clone $finalizedWithOutstanding)->sum('outstanding_minor');
+        $outstandingCount = (int) (clone $finalizedWithOutstanding)->count();
+
+        $now = Carbon::now();
+        $overdueQuery = (clone $finalizedWithOutstanding)
+            ->whereNotNull('due_at')
+            ->where('due_at', '<', $now);
+
+        $overdueMinor = (int) (clone $overdueQuery)->sum('outstanding_minor');
+        $overdueCount = (int) (clone $overdueQuery)->count();
+
+        return [
+            'period' => ['start' => $start->toIso8601String(), 'end' => $end->toIso8601String(), 'semantics' => '[start,end)'],
+            'active_billed_businesses' => Business::query()->where('commercial_billing_status', 'active')->whereHas('commercialPricingVersions')->count(),
+
+            // ORDER-LEDGER ACCRUAL
+            'billable_orders' => (int) (clone $chargedEntries)->count(),
+            'eligible_order_value' => $this->money((int) (clone $chargedEntries)->sum('eligible_value_minor')),
+            'accrued_gross_fee' => $this->money((int) (clone $chargedEntries)->sum('fee_amount_minor')),
+
+            // STATEMENT/COLLECTION ACCOUNTING
+            'statemented_payable' => $this->money((int) (clone $statements)->sum('final_payable_minor')),
+            'finalized_payable' => $this->money((int) (clone $statements)->where('statement_status', BusinessBillingStatement::STATUS_FINALIZED)->sum('final_payable_minor')),
+            'adjustments' => $this->money((int) (clone $statements)->sum('adjustments_minor')),
+            'gross_revenue' => $this->money((int) (clone $statements)->sum('gross_fee_minor')),
+            'net_revenue' => $this->money((int) (clone $statements)->sum('final_payable_minor')),
+            'collected' => $this->money((int) (clone $statements)->sum('settled_minor')),
+            'outstanding' => $this->money((int) (clone $statements)->sum('outstanding_minor')),
+            'receivables' => [
+                'amount_due' => $this->money($amountDueMinor),
+                'overdue' => $this->money($overdueMinor),
+                'outstanding_statement_count' => $outstandingCount,
+                'overdue_statement_count' => $overdueCount,
+            ],
+            'currency' => 'PKR',
+        ];
+    }
+
+    /** @param array<string, mixed> $filters */
+    public function businesses(array $filters = []): LengthAwarePaginator
+    {
+        $timezone = config('app.timezone', 'UTC');
+        $startUtc = ! empty($filters['period_start']) ? Carbon::parse($filters['period_start'], $timezone)->utc() : null;
+        $endUtc = ! empty($filters['period_end']) ? Carbon::parse($filters['period_end'], $timezone)->utc() : null;
+
+        $entryPeriod = function ($query) use ($startUtc, $endUtc): void {
+            if ($startUtc !== null) {
+                $query->whereHas('order', fn ($order) => $order->where('completed_at', '>=', $startUtc));
+            }
+            if ($endUtc !== null) {
+                $query->whereHas('order', fn ($order) => $order->where('completed_at', '<', $endUtc));
+            }
+        };
+        $statementPeriod = function ($query) use ($startUtc, $endUtc): void {
+            if ($startUtc !== null) {
+                $query->where('period_start', '>=', $startUtc);
+            }
+            if ($endUtc !== null) {
+                $query->where('period_end', '<=', $endUtc);
+            }
+        };
+        $query = Business::query()
+            ->with(['commercialPricingVersions' => fn ($q) => $q->where('effective_from', '<=', now())->where(fn ($p) => $p->whereNull('effective_until')->orWhere('effective_until', '>', now()))])
+            ->withCount(['commercialBillingEntries as billable_orders_count' => fn ($q) => $entryPeriod($q->where('billing_status', OrderBillingEntry::STATUS_CHARGED))])
+            ->withSum(['commercialBillingEntries as eligible_value_sum' => fn ($q) => $entryPeriod($q->where('billing_status', OrderBillingEntry::STATUS_CHARGED))], 'eligible_value_minor')
+            ->withSum(['commercialBillingEntries as accrued_fee_sum' => fn ($q) => $entryPeriod($q->where('billing_status', OrderBillingEntry::STATUS_CHARGED))], 'fee_amount_minor')
+            ->withSum(['commercialStatements as outstanding_sum' => $statementPeriod], 'outstanding_minor')
+            ->withSum(['commercialStatements as collected_sum' => $statementPeriod], 'settled_minor')
+            ->withSum(['commercialStatements as finalized_payable_sum' => fn ($q) => $statementPeriod($q->where('statement_status', BusinessBillingStatement::STATUS_FINALIZED))], 'final_payable_minor')
+            ->withSum(['commercialStatements as open_charges_sum' => fn ($q) => $statementPeriod($q->where('statement_status', BusinessBillingStatement::STATUS_OPEN))], 'final_payable_minor')
+            ->withSum(['commercialStatements as receivables_amount_due_sum' => function ($q): void {
+                $q->where('statement_status', BusinessBillingStatement::STATUS_FINALIZED)
+                    ->where('outstanding_minor', '>', 0);
+            }], 'outstanding_minor')
+            ->withCount(['commercialStatements as receivables_outstanding_count' => function ($q): void {
+                $q->where('statement_status', BusinessBillingStatement::STATUS_FINALIZED)
+                    ->where('outstanding_minor', '>', 0);
+            }])
+            ->withSum(['commercialStatements as receivables_overdue_sum' => function ($q): void {
+                $q->where('statement_status', BusinessBillingStatement::STATUS_FINALIZED)
+                    ->where('outstanding_minor', '>', 0)
+                    ->whereNotNull('due_at')
+                    ->where('due_at', '<', now());
+            }], 'outstanding_minor')
+            ->withCount(['commercialStatements as receivables_overdue_count' => function ($q): void {
+                $q->where('statement_status', BusinessBillingStatement::STATUS_FINALIZED)
+                    ->where('outstanding_minor', '>', 0)
+                    ->whereNotNull('due_at')
+                    ->where('due_at', '<', now());
+            }]);
+        if (! empty($filters['search'])) {
+            $term = '%'.strtolower($filters['search']).'%';
+            $query->where(fn ($q) => $q->whereRaw('LOWER(name) LIKE ?', [$term])->orWhereRaw('LOWER(slug) LIKE ?', [$term])->orWhereRaw('LOWER(phone) LIKE ?', [$term]));
+        }
+        if (! empty($filters['billing_status'])) {
+            $query->where('commercial_billing_status', $filters['billing_status']);
+        }
+        if (($filters['pricing'] ?? null) === 'configured') {
+            $query->whereHas('commercialPricingVersions');
+        }
+        if (($filters['pricing'] ?? null) === 'missing') {
+            $query->whereDoesntHave('commercialPricingVersions');
+        }
+        if (! empty($filters['outstanding_only'])) {
+            $query->whereHas('commercialStatements', function ($q) use ($statementPeriod) {
+                $statementPeriod($q);
+                $q->where('outstanding_minor', '>', 0);
+            });
+        }
+        if (! empty($filters['amount_due_only'])) {
+            $query->whereHas('commercialStatements', function ($q): void {
+                $q->where('statement_status', BusinessBillingStatement::STATUS_FINALIZED)
+                    ->where('outstanding_minor', '>', 0);
+            });
+        }
+        if (! empty($filters['overdue_only'])) {
+            $query->whereHas('commercialStatements', function ($q): void {
+                $q->where('statement_status', BusinessBillingStatement::STATUS_FINALIZED)
+                    ->where('outstanding_minor', '>', 0)
+                    ->whereNotNull('due_at')
+                    ->where('due_at', '<', now());
+            });
+        }
+        if (isset($filters['rate_min']) || isset($filters['rate_max'])) {
+            $query->whereHas('commercialPricingVersions', function ($q) use ($filters) {
+                $q->where('effective_from', '<=', now())->where(fn ($p) => $p->whereNull('effective_until')->orWhere('effective_until', '>', now()));
+                if (isset($filters['rate_min'])) {
+                    $q->where('rate_basis_points', '>=', $filters['rate_min']);
+                }
+                if (isset($filters['rate_max'])) {
+                    $q->where('rate_basis_points', '<=', $filters['rate_max']);
+                }
+            });
+        }
+        $sortMap = [
+            'name' => 'name',
+            'accrued_fee' => 'accrued_fee_sum',
+            'outstanding' => 'outstanding_sum',
+            'amount_due' => 'receivables_amount_due_sum',
+            'overdue' => 'receivables_overdue_sum',
+            'billable_orders' => 'billable_orders_count',
+            'eligible_value' => 'eligible_value_sum',
+        ];
+        $sort = $sortMap[$filters['sort'] ?? 'name'] ?? 'name';
+        $query->orderBy($sort, $filters['direction'] ?? 'asc');
+        $paginator = $query->paginate(min(100, max(1, (int) ($filters['per_page'] ?? 20))));
+        $paginator->setCollection($paginator->getCollection()->map(fn (Business $business): array => $this->businessSummary($business)));
+
+        return $paginator;
+    }
+
+    public function business(Business $business): array
+    {
+        $now = Carbon::now($business->timezone ?: config('app.timezone', 'UTC'));
+        $currentPricing = app(CommercialPricingVersionService::class)->resolve($business->id, $now);
+
+        $accountLimit = $this->exposureService->getAccountLimitPayload($business);
+
+        return [
+            'business' => ['id' => $business->id, 'name' => $business->name, 'slug' => $business->slug, 'currency' => $business->currency],
+            'billing_status' => $business->commercial_billing_status ?? 'active',
+            'account_limit' => $accountLimit,
+            'restriction' => $accountLimit['restriction'],
+            'overview' => $this->read->overview($business),
+            'current_pricing_version' => $this->formatPricingVersion($currentPricing),
+            'pricing_versions' => $this->pricingVersions($business),
+        ];
+    }
+
+    public function formatPricingVersion(?BusinessBillingPricingVersion $version): ?array
+    {
+        if ($version === null) {
+            return null;
+        }
+
+        return [
+            'id' => $version->id,
+            'version' => (int) $version->version,
+            'billing_model' => $version->billing_model,
+            'rate_basis_points' => (int) $version->rate_basis_points,
+            'percent' => $this->percent((int) $version->rate_basis_points),
+            'minimum_fee_minor' => $version->minimum_fee_minor,
+            'maximum_fee_minor' => $version->maximum_fee_minor,
+            'billable_sources' => $version->billable_sources,
+            'eligible_value_components' => $version->eligible_value_components,
+            'discount_treatment' => $version->discount_treatment,
+            'charge_trigger' => $version->charge_trigger,
+            'billing_cycle' => $version->billing_cycle,
+            'currency' => $version->currency,
+            'effective_from' => $version->effective_from?->toIso8601String(),
+            'effective_until' => $version->effective_until?->toIso8601String(),
+            'created_by' => $version->created_by,
+            'created_at' => $version->created_at?->toIso8601String(),
+            'used' => $version->billingEntries()->exists(),
+        ];
+    }
+
+    public function pricingVersions(Business $business): Collection
+    {
+        return BusinessBillingPricingVersion::withoutGlobalScopes()
+            ->where('business_id', $business->id)
+            ->orderByDesc('version')
+            ->get()
+            ->map(fn (BusinessBillingPricingVersion $version): array => $this->formatPricingVersion($version));
+    }
+
+    public function orders(Business $business, array $filters = []): LengthAwarePaginator
+    {
+        return $this->read->orders($business, $filters);
+    }
+
+    /** @return array<string, mixed> */
+    public function order(Business $business, string $entryId): array
+    {
+        return $this->read->order($business, $entryId);
+    }
+
+    public function statements(Business $business, array $filters = []): LengthAwarePaginator
+    {
+        return $this->read->statements($business, $filters);
+    }
+
+    /** @param array<string, mixed> $filters */
+    public function allStatements(array $filters = []): LengthAwarePaginator
+    {
+        $query = BusinessBillingStatement::withoutGlobalScopes()->with('business');
+        if (! empty($filters['business_id'])) {
+            $query->where('business_id', $filters['business_id']);
+        }
+        $this->applyStatementFilters($query, $filters);
+        $page = $query->orderByDesc('period_start')->paginate(min(100, max(1, (int) ($filters['per_page'] ?? 20))));
+        $page->setCollection($page->getCollection()->map(fn (BusinessBillingStatement $statement): array => [
+            'id' => $statement->id, 'statement_number' => $statement->statement_number,
+            'business' => ['id' => $statement->business?->id, 'name' => $statement->business?->name],
+            'period' => ['start' => $statement->period_start?->toIso8601String(), 'end' => $statement->period_end?->toIso8601String()],
+            'statement_status' => $statement->statement_status, 'collection_status' => $statement->collection_status,
+            'billable_orders' => (int) $statement->billable_orders, 'included_order_count' => (int) $statement->billable_orders,
+            'due_at' => $statement->due_at?->toIso8601String(),
+            'final_payable' => $this->money((int) $statement->final_payable_minor, $statement->currency),
+            'outstanding' => $this->money((int) $statement->outstanding_minor, $statement->currency),
+        ]));
+
+        return $page;
+    }
+
+    public function statement(Business $business, string $statementId): array
+    {
+        $statement = BusinessBillingStatement::withoutGlobalScopes()->where('business_id', $business->id)->whereKey($statementId)->firstOrFail();
+        $row = $this->read->statement($business, $statementId);
+        $row['collections'] = CommercialBillingCollection::withoutGlobalScopes()->where('business_billing_statement_id', $statement->id)->orderBy('created_at')->get()->map(fn (CommercialBillingCollection $collection): array => [
+            'id' => $collection->id,
+            'amount' => $this->money((int) $collection->amount_minor, $collection->currency),
+            'status' => $collection->status,
+            'reference' => $collection->reference,
+            'notes' => $collection->notes,
+            'collected_at' => $collection->collected_at?->toIso8601String(),
+            'recorded_by_id' => $collection->recorded_by_id,
+            'reversal_of_id' => $collection->reversal_of_id,
+        ])->values();
+        $row['adjustment_history'] = BillingAdjustment::withoutGlobalScopes()->where('business_billing_statement_id', $statement->id)->orderBy('created_at')->get()->map(fn (BillingAdjustment $adjustment): array => [
+            'id' => $adjustment->id,
+            'type' => $adjustment->adjustment_type,
+            'amount' => $this->money((int) $adjustment->amount_minor, $adjustment->currency),
+            'reason' => $adjustment->reason,
+            'reference' => $adjustment->reference,
+            'created_at' => $adjustment->created_at?->toIso8601String(),
+            'reversal_of_id' => $adjustment->reversal_of_id,
+        ])->values();
+
+        return $row;
+    }
+
+    public function adjustments(Business $business, int $perPage = 20): LengthAwarePaginator
+    {
+        $paginator = BillingAdjustment::withoutGlobalScopes()->where('business_id', $business->id)->latest()->paginate(min(100, max(1, $perPage)));
+        $paginator->setCollection($paginator->getCollection()->map(fn (BillingAdjustment $adjustment): array => [
+            'id' => $adjustment->id,
+            'statement_id' => $adjustment->business_billing_statement_id,
+            'order_billing_entry_id' => $adjustment->order_billing_entry_id,
+            'type' => $adjustment->adjustment_type,
+            'amount' => $this->money((int) $adjustment->amount_minor, $adjustment->currency),
+            'reason' => $adjustment->reason,
+            'reference' => $adjustment->reference,
+            'recorded_by_id' => $adjustment->recorded_by_id,
+            'created_at' => $adjustment->created_at?->toIso8601String(),
+            'reversal_of_id' => $adjustment->reversal_of_id,
+        ]));
+
+        return $paginator;
+    }
+
+    public function audit(Business $business, int $perPage = 30): LengthAwarePaginator
+    {
+        $paginator = CommercialAuditRecord::withoutGlobalScopes()->where('business_id', $business->id)->latest()->paginate(min(100, max(1, $perPage)));
+        $actorIds = $paginator->getCollection()->where('actor_type', 'user')->pluck('actor_id')->filter()->unique();
+        $actors = User::query()->whereIn('id', $actorIds)->get(['id', 'name', 'email'])->keyBy(fn (User $user) => (string) $user->id);
+        $paginator->setCollection($paginator->getCollection()->map(fn (CommercialAuditRecord $record): array => [
+            'id' => $record->id, 'action' => $record->action, 'actor_id' => $record->actor_id,
+            'actor' => $actors->has((string) $record->actor_id) ? ['name' => $actors[(string) $record->actor_id]->name, 'email' => $actors[(string) $record->actor_id]->email] : null,
+            'reason' => $record->reason, 'reference' => $record->reference, 'auditable_id' => $record->auditable_id,
+            'before' => $record->old_values, 'after' => $record->new_values,
+            'created_at' => $record->created_at?->toIso8601String(),
+        ]));
+
+        return $paginator;
+    }
+
+    private function businessSummary(Business $business): array
+    {
+        return [
+            'id' => $business->id, 'name' => $business->name, 'slug' => $business->slug,
+            'billing_status' => $business->commercial_billing_status ?? 'active',
+            'current_rate' => $this->currentRate($business),
+            'billable_orders' => (int) ($business->billable_orders_count ?? 0),
+            'eligible_order_value' => $this->money((int) ($business->eligible_value_sum ?? 0), $business->currency),
+            'accrued_gross_fee' => $this->money((int) ($business->accrued_fee_sum ?? 0), $business->currency),
+            'estimated_open_charges' => $this->money((int) ($business->open_charges_sum ?? 0), $business->currency),
+            'finalized_payable' => $this->money((int) ($business->finalized_payable_sum ?? 0), $business->currency),
+            'collected' => $this->money((int) ($business->collected_sum ?? 0), $business->currency),
+            'outstanding' => $this->money((int) ($business->outstanding_sum ?? 0), $business->currency),
+            'receivables' => [
+                'amount_due' => $this->money((int) ($business->receivables_amount_due_sum ?? 0), $business->currency),
+                'overdue' => $this->money((int) ($business->receivables_overdue_sum ?? 0), $business->currency),
+                'outstanding_statement_count' => (int) ($business->receivables_outstanding_count ?? 0),
+                'overdue_statement_count' => (int) ($business->receivables_overdue_count ?? 0),
+            ],
+        ];
+    }
+
+    private function currentRate(Business $business): ?array
+    {
+        $version = $business->relationLoaded('commercialPricingVersions') ? $business->commercialPricingVersions->sortByDesc('version')->first() : app(CommercialPricingVersionService::class)->resolve($business->id, Carbon::now($business->timezone ?: config('app.timezone', 'UTC')));
+
+        return $version ? ['version' => $version->version, 'basis_points' => $version->rate_basis_points, 'percent' => $this->percent((int) $version->rate_basis_points)] : null;
+    }
+
+    private function money(int $minor, ?string $currency = 'PKR'): array
+    {
+        $currency = strtoupper($currency ?: 'PKR');
+
+        return ['minor' => $minor, 'formatted' => ($minor < 0 ? '-' : '').($currency === 'PKR' ? 'Rs. ' : $currency.' ').CommercialMoney::decimal(abs($minor)), 'currency' => $currency];
+    }
+
+    private function percent(int $basisPoints): string
+    {
+        return intdiv($basisPoints, 100).'.'.str_pad((string) ($basisPoints % 100), 2, '0', STR_PAD_LEFT).'%';
+    }
+
+    private function applyStatementFilters($query, array $filters): void
+    {
+        if (! empty($filters['search'])) {
+            $query->whereRaw('LOWER(statement_number) LIKE ?', ['%'.strtolower($filters['search']).'%']);
+        }
+        if (! empty($filters['status'])) {
+            $query->where('statement_status', $filters['status']);
+        }
+        if (! empty($filters['collection_status'])) {
+            $query->where('collection_status', $filters['collection_status']);
+        }
+        if (! empty($filters['period_start'])) {
+            $query->where('period_start', '>=', Carbon::parse($filters['period_start'])->utc());
+        }
+        if (! empty($filters['period_end'])) {
+            $query->where('period_end', '<=', Carbon::parse($filters['period_end'])->utc());
+        }
+        if (! empty($filters['outstanding_only'])) {
+            $query->where('outstanding_minor', '>', 0);
+        }
+    }
+}

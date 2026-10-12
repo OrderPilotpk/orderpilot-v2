@@ -3,8 +3,17 @@
 namespace Tests\Feature;
 
 use App\Models\Business;
+use App\Models\BusinessMember;
+use App\Models\Conversation;
+use App\Models\Customer;
+use App\Models\Message;
+use App\Models\Plan;
+use App\Models\RestaurantOrder;
 use App\Models\User;
+use App\Models\WhatsAppConnection;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 use Tests\TestCase;
 
 class SuperAdminTest extends TestCase
@@ -74,7 +83,6 @@ class SuperAdminTest extends TestCase
             'id' => $business->id,
             'is_active' => false,
         ]);
-
 
         // Toggle AI to false
         $toggleAiRes = $this->actingAs($admin)
@@ -148,7 +156,6 @@ class SuperAdminTest extends TestCase
                     'defaultCurrency' => 'PKR',
                     'defaultTimezone' => 'Asia/Karachi',
                     'allowPublicSignups' => true,
-                    'maintenanceMode' => false,
                 ],
             ]);
 
@@ -158,6 +165,29 @@ class SuperAdminTest extends TestCase
         $this->assertDatabaseHas('system_settings', [
             'key' => 'platform_settings',
         ]);
+
+        $this->actingAs($admin)->postJson('/api/v1/superadmin/settings', [
+            'gateway' => ['sessionSecret' => 'must-never-persist'],
+            'aiEngine' => ['apiKey' => 'must-never-persist'],
+        ])->assertStatus(422);
+        $stored = (string) DB::table('system_settings')->where('key', 'platform_settings')->value('value');
+        $this->assertStringNotContainsString('must-never-persist', $stored);
+
+        // Toggle allowPublicSignups to false and verify persistence and reload
+        $disableRes = $this->actingAs($admin)
+            ->postJson('/api/v1/superadmin/settings', [
+                'general' => [
+                    'platformName' => 'OrderPilot Pro Enterprise',
+                    'allowPublicSignups' => false,
+                ],
+            ]);
+        $disableRes->assertStatus(200)
+            ->assertJsonPath('data.settings.general.allowPublicSignups', false);
+
+        $getDisabledRes = $this->actingAs($admin)
+            ->getJson('/api/v1/superadmin/settings');
+        $getDisabledRes->assertStatus(200)
+            ->assertJsonPath('data.general.allowPublicSignups', false);
     }
 
     public function test_superadmin_can_toggle_broadcast_feature_override(): void
@@ -184,7 +214,7 @@ class SuperAdminTest extends TestCase
 
         $this->assertNotNull($broadcastFeature);
         $this->assertFalse($broadcastFeature['finalAccess']);
-        $this->assertFalse($broadcastFeature['planAccess']);
+        $this->assertNull($broadcastFeature['planAccess']);
 
         // 3. SuperAdmin enables broadcast via override
         $enableRes = $this->actingAs($admin)
@@ -238,7 +268,7 @@ class SuperAdminTest extends TestCase
             'is_active' => true,
         ]);
 
-        $connection = \App\Models\WhatsAppConnection::create([
+        $connection = WhatsAppConnection::create([
             'business_id' => $business->id,
             'status' => 'connected',
             'phone_number_id' => '+923361815141',
@@ -320,6 +350,212 @@ class SuperAdminTest extends TestCase
 
         $this->assertDatabaseMissing('businesses', ['id' => $business->id]);
     }
+
+    public function test_superadmin_can_view_business_detail_by_uuid_or_slug(): void
+    {
+        $admin = User::factory()->create(['is_superadmin' => true]);
+        $business = Business::create([
+            'name' => 'Chill & Chase',
+            'slug' => 'chill-and-chase',
+            'type' => 'restaurant',
+            'phone' => '+923001122334',
+            'is_active' => true,
+            'approval_status' => 'approved',
+        ]);
+
+        $customer = Customer::create([
+            'business_id' => $business->id,
+            'name' => 'Ebad Customer',
+            'phone' => '+923005551122',
+        ]);
+
+        Conversation::create([
+            'business_id' => $business->id,
+            'customer_id' => $customer->id,
+            'customer_phone' => '+923005551122',
+            'handling_mode' => 'human',
+            'status' => 'open',
+        ]);
+
+        // 1. Lookup by UUID
+        $uuidRes = $this->actingAs($admin)
+            ->getJson("/api/v1/superadmin/businesses/{$business->id}");
+
+        $uuidRes->assertStatus(200)
+            ->assertJsonPath('data.id', $business->id)
+            ->assertJsonPath('data.name', 'Chill & Chase')
+            ->assertJsonPath('data.ai.humanTakeoversCount', 1);
+
+        // 2. Lookup by slug
+        $slugRes = $this->actingAs($admin)
+            ->getJson("/api/v1/superadmin/businesses/{$business->slug}");
+
+        $slugRes->assertStatus(200)
+            ->assertJsonPath('data.id', $business->id)
+            ->assertJsonPath('data.name', 'Chill & Chase');
+
+        // 3. Lookup non-existent returns 404
+        $notFoundRes = $this->actingAs($admin)
+            ->getJson('/api/v1/superadmin/businesses/non-existent-uuid-or-slug');
+
+        $notFoundRes->assertStatus(404)
+            ->assertJsonPath('error.code', 'BUSINESS_NOT_FOUND');
+    }
+
+    public function test_superadmin_purging_business_permanently_removes_all_data_records_and_users(): void
+    {
+        $admin = User::factory()->create(['is_superadmin' => true]);
+        $owner = User::factory()->create([
+            'email' => 'unique_owner_to_purge@orderpilot.pk',
+            'is_superadmin' => false,
+        ]);
+
+        $business = Business::create([
+            'name' => 'Purge Test Diner',
+            'slug' => 'purge-test-diner',
+            'type' => 'restaurant',
+            'is_active' => true,
+        ]);
+
+        BusinessMember::create([
+            'business_id' => $business->id,
+            'user_id' => $owner->id,
+            'role' => 'owner',
+            'is_active' => true,
+        ]);
+
+        $customer = Customer::create([
+            'business_id' => $business->id,
+            'name' => 'John Customer',
+            'phone' => '+923001112233',
+        ]);
+
+        $conv = Conversation::create([
+            'business_id' => $business->id,
+            'customer_id' => $customer->id,
+            'customer_phone' => '+923001112233',
+            'handling_mode' => 'ai',
+            'status' => 'open',
+        ]);
+
+        Message::create([
+            'business_id' => $business->id,
+            'conversation_id' => $conv->id,
+            'direction' => 'inbound',
+            'sender_type' => 'customer',
+            'content' => 'Hello order please',
+            'message_type' => 'text',
+        ]);
+
+        // Purge business
+        $response = $this->actingAs($admin)
+            ->deleteJson("/api/v1/superadmin/businesses/{$business->id}/purge");
+
+        $response->assertStatus(200);
+
+        // Verify business row permanently gone
+        $this->assertDatabaseMissing('businesses', ['id' => $business->id]);
+        $this->assertDatabaseMissing('customers', ['business_id' => $business->id]);
+        $this->assertDatabaseMissing('conversations', ['business_id' => $business->id]);
+        $this->assertDatabaseMissing('messages', ['business_id' => $business->id]);
+        $this->assertDatabaseMissing('business_members', ['business_id' => $business->id]);
+
+        // Verify exclusive owner user account was purged completely
+        $this->assertDatabaseMissing('users', ['id' => $owner->id]);
+    }
+
+    public function test_superadmin_can_purge_business_with_complex_child_tables(): void
+    {
+        $admin = User::factory()->create(['is_superadmin' => true]);
+        $business = Business::create([
+            'name' => 'Complex Purge Store',
+            'slug' => 'complex-purge-store',
+            'type' => 'restaurant',
+            'is_active' => true,
+        ]);
+
+        $customer = Customer::create([
+            'business_id' => $business->id,
+            'name' => 'Complex Customer',
+            'phone' => '+923009990011',
+        ]);
+
+        $order = RestaurantOrder::create([
+            'business_id' => $business->id,
+            'order_number' => 'OP-9999',
+            'customer_id' => $customer->id,
+            'status' => 'completed',
+            'subtotal' => 500,
+            'delivery_fee' => 50,
+            'discount' => 0,
+            'total' => 550,
+            'payment_method' => 'cod',
+            'payment_status' => 'paid',
+            'source' => 'whatsapp_ai',
+            'placed_at' => now(),
+        ]);
+
+        DB::table('restaurant_order_items')->insert([
+            'id' => (string) Str::uuid(),
+            'restaurant_order_id' => $order->id,
+            'item_name_snapshot' => 'Zinger Burger',
+            'unit_price' => 500,
+            'quantity' => 1,
+            'line_total' => 500,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        $response = $this->actingAs($admin)
+            ->deleteJson("/api/v1/superadmin/businesses/{$business->id}/purge");
+
+        $response->assertStatus(200);
+
+        $this->assertDatabaseMissing('businesses', ['id' => $business->id]);
+        $this->assertDatabaseMissing('restaurant_orders', ['id' => $order->id]);
+        $this->assertDatabaseMissing('restaurant_order_items', ['restaurant_order_id' => $order->id]);
+    }
+
+    public function test_superadmin_created_business_receives_lowercase_slug(): void
+    {
+        Plan::create([
+            'id' => 'plan-business',
+            'name' => 'Business',
+            'slug' => 'business',
+            'price_monthly' => 99.00,
+            'price_yearly' => 990.00,
+            'currency' => 'PKR',
+            'max_staff_users' => 10,
+            'max_monthly_conversations' => 10000,
+            'features' => [],
+            'is_active' => true,
+            'is_public' => true,
+        ]);
+
+        $admin = User::factory()->create(['is_superadmin' => true]);
+
+        $response = $this->actingAs($admin)
+            ->postJson('/api/v1/superadmin/businesses', [
+                'name' => 'John Owner',
+                'email' => 'john.owner@example.com',
+                'password' => 'Password123!',
+                'business_name' => 'John Cenas Business 8UCSQ',
+                'business_type' => 'restaurant',
+                'phone' => '+923001234567',
+                'currency' => 'PKR',
+                'activate_immediately' => true,
+                'plan_id' => 'business',
+            ]);
+
+        $response->assertStatus(201);
+        $businessId = $response->json('data.id');
+        $this->assertNotEmpty($businessId);
+
+        $business = Business::findOrFail($businessId);
+        $slug = $business->slug;
+
+        $this->assertNotEmpty($slug);
+        $this->assertEquals(strtolower($slug), $slug);
+        $this->assertStringStartsWith('john-cenas-business-8ucsq-', $slug);
+    }
 }
-
-

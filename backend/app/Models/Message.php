@@ -7,10 +7,11 @@ use App\Domain\MultiTenancy\Traits\HasUuid;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\SoftDeletes;
 
 class Message extends Model
 {
-    use HasFactory, HasUuid, BelongsToBusiness;
+    use BelongsToBusiness, HasFactory, HasUuid, SoftDeletes;
 
     protected $fillable = [
         'business_id',
@@ -24,6 +25,8 @@ class Message extends Model
         'message_type',
         'status',
         'metadata',
+        'deleted_by',
+        'created_at',
     ];
 
     protected function casts(): array
@@ -36,5 +39,10 @@ class Message extends Model
     public function conversation(): BelongsTo
     {
         return $this->belongsTo(Conversation::class);
+    }
+
+    public function getMediaPathAttribute(): ?string
+    {
+        return $this->metadata['media_path'] ?? null;
     }
 }

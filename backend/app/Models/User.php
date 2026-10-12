@@ -12,7 +12,7 @@ use Laravel\Sanctum\HasApiTokens;
 
 class User extends Authenticatable
 {
-    use HasApiTokens, HasFactory, Notifiable, HasUuid;
+    use HasApiTokens, HasFactory, HasUuid, Notifiable;
 
     protected $fillable = [
         'name',
@@ -21,6 +21,7 @@ class User extends Authenticatable
         'avatar_url',
         'password',
         'is_superadmin',
+        'email_verification_required',
     ];
 
     protected $hidden = [
@@ -34,6 +35,7 @@ class User extends Authenticatable
             'email_verified_at' => 'datetime',
             'password' => 'hashed',
             'is_superadmin' => 'boolean',
+            'email_verification_required' => 'boolean',
         ];
     }
 

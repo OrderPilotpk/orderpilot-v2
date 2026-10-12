@@ -20,20 +20,32 @@ interface StoredNotificationData {
   clearedOrderMap: Record<string, string>;
 }
 
-const STORAGE_KEY = 'orderpilot_notifications_store';
+const getStorageKey = (): string => {
+  try {
+    if (typeof localStorage !== 'undefined') {
+      const bid = localStorage.getItem('orderpilot_business_id');
+      if (bid) {
+        return `orderpilot_notifications_store_${bid}`;
+      }
+    }
+  } catch {
+    // ignore
+  }
+  return 'orderpilot_notifications_store';
+};
 
 const loadFromStorage = (): StoredNotificationData => {
   try {
-    if (typeof window === 'undefined' || !window.localStorage) {
+    if (typeof localStorage === 'undefined') {
       return { notifications: [], readNotificationIds: [], clearedOrderMap: {} };
     }
-    const raw = window.localStorage.getItem(STORAGE_KEY);
+    const raw = localStorage.getItem(getStorageKey());
     if (!raw) {
       return { notifications: [], readNotificationIds: [], clearedOrderMap: {} };
     }
     const parsed = JSON.parse(raw);
     return {
-      notifications: Array.isArray(parsed.notifications) ? parsed.notifications : [],
+      notifications: Array.isArray(parsed.notifications) ? parsed.notifications.slice(0, 50) : [],
       readNotificationIds: Array.isArray(parsed.readNotificationIds) ? parsed.readNotificationIds : [],
       clearedOrderMap: parsed.clearedOrderMap && typeof parsed.clearedOrderMap === 'object' ? parsed.clearedOrderMap : {},
     };
@@ -44,8 +56,13 @@ const loadFromStorage = (): StoredNotificationData => {
 
 const saveToStorage = (data: StoredNotificationData) => {
   try {
-    if (typeof window !== 'undefined' && window.localStorage) {
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+    if (typeof localStorage !== 'undefined') {
+      const boundedData: StoredNotificationData = {
+        notifications: data.notifications.slice(0, 50),
+        readNotificationIds: data.readNotificationIds.slice(0, 100),
+        clearedOrderMap: data.clearedOrderMap,
+      };
+      localStorage.setItem(getStorageKey(), JSON.stringify(boundedData));
     }
   } catch {
     // ignore quota/security exceptions in restricted browser environments
@@ -83,7 +100,7 @@ export const useNotificationStore = create<NotificationState>((set, get) => ({
       read: false,
     };
     set((state) => {
-      const updated = [item, ...state.notifications];
+      const updated = [item, ...state.notifications].slice(0, 50);
       saveToStorage({
         notifications: updated,
         readNotificationIds: state.readNotificationIds,
@@ -97,6 +114,19 @@ export const useNotificationStore = create<NotificationState>((set, get) => ({
     if (!Array.isArray(orders)) return;
 
     set((state) => {
+      // Build O(1) lookup indices for existing state
+      const existingByOrderId = new Map<string, AppNotification>();
+      const existingByOrderNumber = new Map<string, AppNotification>();
+      const existingById = new Map<string, AppNotification>();
+
+      state.notifications.forEach((n) => {
+        if (n.orderId) existingByOrderId.set(n.orderId, n);
+        if (n.orderNumber) existingByOrderNumber.set(n.orderNumber, n);
+        existingById.set(n.id, n);
+      });
+
+      const readSet = new Set(state.readNotificationIds);
+
       // Map live orders into notifications (suppressing notifications for silent awaiting_receipt status)
       const dynamicNotifs: AppNotification[] = orders
         .filter((o) => {
@@ -128,9 +158,9 @@ export const useNotificationStore = create<NotificationState>((set, get) => ({
           const cleanNumber = o.orderNumber.replace('#', '');
           const notifId = `notif-ord-${o.id}`;
 
-          const existing = state.notifications.find(
-            (n) => n.orderId === o.id || n.orderNumber === cleanNumber || n.id === notifId
-          );
+          const existing = existingByOrderId.get(o.id)
+            || existingByOrderNumber.get(cleanNumber)
+            || existingById.get(notifId);
 
           const isVerificationPending = o.paymentStatus === 'verification_pending';
 
@@ -153,9 +183,7 @@ export const useNotificationStore = create<NotificationState>((set, get) => ({
           // Determine read state from existing in-memory notification or persisted read IDs
           const isRead = existing
             ? existing.read
-            : (state.readNotificationIds.includes(notifId) ||
-               state.readNotificationIds.includes(o.id) ||
-               state.readNotificationIds.includes(cleanNumber));
+            : (readSet.has(notifId) || readSet.has(o.id) || readSet.has(cleanNumber));
 
           return {
             id: existing ? existing.id : notifId,
@@ -174,10 +202,25 @@ export const useNotificationStore = create<NotificationState>((set, get) => ({
       // Preserve non-order system notifications
       const systemNotifs = state.notifications.filter((n) => !n.orderId);
 
-      // Merge and sort by timestamp descending
-      const combined = [...dynamicNotifs, ...systemNotifs].sort(
-        (a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime()
-      );
+      // Merge and sort by timestamp descending, bounded to max 50 items
+      const combined = [...dynamicNotifs, ...systemNotifs]
+        .sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime())
+        .slice(0, 50);
+
+      // Prevent infinite re-render loops if notifications array contents haven't changed
+      if (
+        combined.length === state.notifications.length &&
+        combined.every(
+          (n, i) =>
+            n.id === state.notifications[i]?.id &&
+            n.read === state.notifications[i]?.read &&
+            n.title === state.notifications[i]?.title &&
+            n.message === state.notifications[i]?.message &&
+            n.timestamp === state.notifications[i]?.timestamp
+        )
+      ) {
+        return state;
+      }
 
       saveToStorage({
         notifications: combined,
@@ -285,11 +328,25 @@ export const useNotificationStore = create<NotificationState>((set, get) => ({
   },
 
   resetStore: () => {
-    saveToStorage({
-      notifications: [],
-      readNotificationIds: [],
-      clearedOrderMap: {},
-    });
+    try {
+      if (typeof localStorage !== 'undefined') {
+        const key = getStorageKey();
+        localStorage.removeItem(key);
+        localStorage.removeItem('orderpilot_notifications_store');
+        if (typeof localStorage.key === 'function' && typeof localStorage.length === 'number') {
+          const keysToRemove: string[] = [];
+          for (let i = 0; i < localStorage.length; i++) {
+            const k = localStorage.key(i);
+            if (k && k.startsWith('orderpilot_notifications_store')) {
+              keysToRemove.push(k);
+            }
+          }
+          keysToRemove.forEach((k) => localStorage.removeItem(k));
+        }
+      }
+    } catch {
+      // ignore
+    }
     set({
       notifications: [],
       readNotificationIds: [],

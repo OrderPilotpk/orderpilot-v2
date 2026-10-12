@@ -2,8 +2,9 @@
 
 namespace App\Domain\Restaurant\Services;
 
-use App\Models\MenuFlyer;
+use App\Models\MenuDeal;
 use App\Models\MenuItem;
+use App\Models\MenuItemAddOn;
 
 class CatalogSearchService
 {
@@ -19,33 +20,75 @@ class CatalogSearchService
         $itemsQuery = MenuItem::where('business_id', $businessId)
             ->with(['category', 'variants', 'addOns']);
 
-        $query = trim(preg_replace('/[^\p{L}\p{N}\s]+/u', ' ', $query));
-        if (!empty($query)) {
-            $words = array_filter(explode(' ', $query), fn ($w) => mb_strlen(trim($w)) >= 2);
-            $itemsQuery->where(function ($q) use ($query, $words) {
-                $q->where('name', 'like', "%{$query}%")
-                  ->orWhere('description', 'like', "%{$query}%")
-                  ->orWhere('aliases', 'like', "%{$query}%")
-                  ->orWhereHas('addOns', function ($aq) use ($query, $words) {
-                      $aq->where('name', 'like', "%{$query}%");
-                      foreach ($words as $w) {
-                          $aq->orWhere('name', 'like', "%{$w}%");
-                      }
-                  });
-                foreach ($words as $w) {
+        $cleanQuery = trim(preg_replace('/[^\p{L}\p{N}\s]+/u', ' ', $query));
+        $normalizedTokens = [];
+        if (! empty($cleanQuery)) {
+            $rawWords = array_filter(explode(' ', mb_strtolower($cleanQuery)), fn ($w) => mb_strlen(trim($w)) >= 2);
+            foreach ($rawWords as $rw) {
+                $normalizedTokens[] = $rw;
+                $expanded = $this->expandTypoVariations($rw);
+                foreach ($expanded as $ex) {
+                    $normalizedTokens[] = $ex;
+                }
+            }
+            $normalizedTokens = array_values(array_unique($normalizedTokens));
+
+            $itemsQuery->where(function ($q) use ($cleanQuery, $normalizedTokens) {
+                $q->where('name', 'like', "%{$cleanQuery}%")
+                    ->orWhere('description', 'like', "%{$cleanQuery}%")
+                    ->orWhere('aliases', 'like', "%{$cleanQuery}%")
+                    ->orWhereHas('addOns', function ($aq) use ($cleanQuery, $normalizedTokens) {
+                        $aq->where('name', 'like', "%{$cleanQuery}%");
+                        foreach ($normalizedTokens as $w) {
+                            $aq->orWhere('name', 'like', "%{$w}%");
+                        }
+                    });
+                foreach ($normalizedTokens as $w) {
                     $q->orWhere('name', 'like', "%{$w}%")
-                      ->orWhere('aliases', 'like', "%{$w}%");
+                        ->orWhere('aliases', 'like', "%{$w}%");
                 }
             });
         }
 
-        if (!empty($category)) {
+        if (! empty($category)) {
             $itemsQuery->whereHas('category', function ($q) use ($category) {
                 $q->where('name', 'like', "%{$category}%");
             });
         }
 
-        return $itemsQuery->limit($limit)->get()->map(function (MenuItem $item) {
+        $results = $itemsQuery->limit($limit)->get();
+
+        // If SQL search yielded 0 or very few results on a non-empty query, perform fuzzy candidate matching on business items
+        if ($results->count() < $limit && ! empty($cleanQuery)) {
+            $allItems = MenuItem::where('business_id', $businessId)
+                ->with(['category', 'variants', 'addOns'])
+                ->get();
+
+            $existingIds = $results->pluck('id')->all();
+            $fuzzyCandidates = [];
+
+            foreach ($allItems as $item) {
+                if (in_array($item->id, $existingIds, true)) {
+                    continue;
+                }
+
+                $score = $this->calculateItemMatchScore($item, $cleanQuery, $normalizedTokens);
+                if ($score >= 40) {
+                    $fuzzyCandidates[] = ['item' => $item, 'score' => $score];
+                }
+            }
+
+            usort($fuzzyCandidates, fn ($a, $b) => $b['score'] <=> $a['score']);
+
+            foreach ($fuzzyCandidates as $fc) {
+                if ($results->count() >= $limit) {
+                    break;
+                }
+                $results->push($fc['item']);
+            }
+        }
+
+        return $results->map(function (MenuItem $item) {
             return [
                 'id' => (string) $item->id,
                 'name' => (string) $item->name,
@@ -59,7 +102,7 @@ class CatalogSearchService
                 'dietary_type' => $item->dietary_type ?? null,
                 'serving_size' => $item->serving_size ?? null,
                 'prep_time_minutes' => $item->prep_time_minutes !== null ? (int) $item->prep_time_minutes : null,
-                'variants' => $item->variants->map(fn ($v) => [
+                'variants' => $item->variants->filter(fn ($v) => $v->is_available !== false)->map(fn ($v) => [
                     'id' => (string) $v->id,
                     'name' => (string) $v->name,
                     'price' => (float) ($v->price_override ?? $item->price),
@@ -72,6 +115,87 @@ class CatalogSearchService
                 ])->values()->all(),
             ];
         })->values()->all();
+    }
+
+    /**
+     * Expand common Roman Urdu and English transliterations/typos for catalog search.
+     *
+     * @return array<int, string>
+     */
+    public function expandTypoVariations(string $word): array
+    {
+        $map = [
+            'biryni' => ['biryani', 'baryani'],
+            'biryanii' => ['biryani'],
+            'baryani' => ['biryani'],
+            'filet' => ['fillet'],
+            'fllet' => ['fillet'],
+            'chiken' => ['chicken'],
+            'chikn' => ['chicken'],
+            'tika' => ['tikka'],
+            'tikkah' => ['tikka'],
+            'piza' => ['pizza'],
+            'pizzza' => ['pizza'],
+            'burgr' => ['burger'],
+            'bargr' => ['burger'],
+            'karahi' => ['karai', 'krahi', 'kadai'],
+            'krahi' => ['karahi'],
+            'karai' => ['karahi'],
+            'kabab' => ['kebab', 'kabbab'],
+            'kebab' => ['kabab'],
+            'shawarma' => ['shwarma', 'shorma'],
+            'shwarma' => ['shawarma'],
+            'pratha' => ['paratha'],
+            'paratha' => ['pratha'],
+            'sandwich' => ['sandwitch'],
+            'zinger' => ['zingr'],
+            'zingr' => ['zinger'],
+            'crispy' => ['krispy', 'crisp'],
+            'krispy' => ['crispy'],
+            'margarita' => ['margaritta'],
+            'shake' => ['shek', 'sheik'],
+            'roll' => ['rol'],
+            'boti' => ['botti'],
+        ];
+
+        $lower = mb_strtolower(trim($word));
+        return $map[$lower] ?? [];
+    }
+
+    /**
+     * Compute a fuzzy matching score between a menu item and search query.
+     */
+    private function calculateItemMatchScore(MenuItem $item, string $query, array $tokens): float
+    {
+        $nameLower = mb_strtolower(trim($item->name));
+        $itemTokens = array_filter(preg_split('/\s+/', $nameLower), fn ($w) => mb_strlen($w) >= 2);
+        $aliases = array_map(fn ($a) => mb_strtolower(trim($a)), $item->aliases ?? []);
+
+        $score = 0.0;
+        foreach ($tokens as $token) {
+            if (str_contains($nameLower, $token)) {
+                $score += 30.0;
+                continue;
+            }
+            foreach ($aliases as $alias) {
+                if (str_contains($alias, $token)) {
+                    $score += 25.0;
+                    break;
+                }
+            }
+            foreach ($itemTokens as $it) {
+                $len = max(mb_strlen($token), mb_strlen($it));
+                if ($len >= 4 && levenshtein($token, $it) <= 1) {
+                    $score += 20.0;
+                    break;
+                } elseif ($len >= 6 && levenshtein($token, $it) <= 2) {
+                    $score += 15.0;
+                    break;
+                }
+            }
+        }
+
+        return $score;
     }
 
     /**
@@ -89,7 +213,7 @@ class CatalogSearchService
         $words = array_filter(explode(' ', $query), fn ($w) => mb_strlen(trim($w)) >= 2);
 
         // Respect parent item availability (P0-63)
-        $addOnsQuery = \App\Models\MenuItemAddOn::where('business_id', $businessId)
+        $addOnsQuery = MenuItemAddOn::where('business_id', $businessId)
             ->where('is_available', true)
             ->whereHas('item', function ($iq) {
                 $iq->where('is_available', true);
@@ -103,7 +227,7 @@ class CatalogSearchService
             }
         });
 
-        return $addOnsQuery->limit($limit)->get()->map(function (\App\Models\MenuItemAddOn $addon) {
+        return $addOnsQuery->limit($limit)->get()->map(function (MenuItemAddOn $addon) {
             return [
                 'id' => (string) $addon->id,
                 'name' => (string) $addon->name,
@@ -128,7 +252,7 @@ class CatalogSearchService
             ->where('is_available', true)
             ->with(['category', 'variants', 'addOns']);
 
-        if (!empty($category)) {
+        if (! empty($category)) {
             $query->whereHas('category', function ($q) use ($category) {
                 $q->where('name', 'like', "%{$category}%");
             });
@@ -150,7 +274,7 @@ class CatalogSearchService
                     'dietary_type' => $item->dietary_type ?? null,
                     'serving_size' => $item->serving_size ?? null,
                     'prep_time_minutes' => $item->prep_time_minutes !== null ? (int) $item->prep_time_minutes : null,
-                    'variants' => $item->variants->map(fn ($v) => [
+                    'variants' => $item->variants->filter(fn ($v) => $v->is_available !== false)->map(fn ($v) => [
                         'id' => (string) $v->id,
                         'name' => (string) $v->name,
                         'price' => (float) ($v->price_override ?? $item->price),
@@ -165,11 +289,9 @@ class CatalogSearchService
             ];
         }
 
-        // Fetch uploaded menu flyers for business
-        $flyers = MenuFlyer::where('business_id', $businessId)
-            ->where('status', 'ready')
-            ->latest()
-            ->get();
+        // Fetch uploaded menu flyers for business (verified persistent storage)
+        $flyerService = app(MenuFlyerService::class);
+        $flyers = $flyerService->getUsableFlyers($businessId);
 
         $hasFlyers = $flyers->count() > 0;
 
@@ -177,13 +299,16 @@ class CatalogSearchService
             'id' => (string) $f->id,
             'name' => (string) $f->original_name,
             'url' => (string) $f->file_url,
+            'storage_disk' => (string) ($f->storage_disk ?: 's3'),
+            'file_path' => (string) $f->file_path,
             'mime_type' => (string) $f->mime_type,
             'extension' => (string) $f->extension,
+            'media_type' => $flyerService->normalizeMediaType($f->extension, $f->mime_type),
             'file_size' => (int) $f->file_size,
         ])->values()->all();
 
         // Fetch active deals & combos grouped by group_name with serving fields (P0-64)
-        $deals = \App\Models\MenuDeal::where('business_id', $businessId)
+        $deals = MenuDeal::where('business_id', $businessId)
             ->where('is_available', true)
             ->with(['items.menuItem'])
             ->get();
@@ -192,9 +317,10 @@ class CatalogSearchService
         foreach ($deals->groupBy(fn ($d) => $d->group_name ?: 'Special Deals') as $groupName => $groupDeals) {
             $groupedDeals[] = [
                 'group_name' => (string) $groupName,
-                'deals' => $groupDeals->map(function (\App\Models\MenuDeal $deal) {
-                    $itemSummary = $deal->items->map(fn ($i) => "{$i->quantity}x " . ($i->menuItem?->name ?? 'Item'))->implode(', ');
+                'deals' => $groupDeals->map(function (MenuDeal $deal) {
+                    $itemSummary = $deal->items->map(fn ($i) => "{$i->quantity}x ".($i->menuItem?->name ?? 'Item'))->implode(', ');
                     $savings = ($deal->original_price && $deal->original_price > $deal->price) ? round($deal->original_price - $deal->price, 2) : 0;
+
                     return [
                         'id' => (string) $deal->id,
                         'name' => (string) $deal->name,
@@ -212,48 +338,61 @@ class CatalogSearchService
             ];
         }
 
-        // Generate clean formatted text menu as fallback or reference
-        $textMenuLines = ["📜 *Menu Catalog*\n"];
+        $totalItems = $items->count();
+        $totalDeals = $deals->count();
+        $isEmpty = ! $hasFlyers && $totalItems === 0 && $totalDeals === 0;
+        $catalogStatus = $isEmpty ? 'empty' : 'available';
 
-        if (!empty($groupedDeals)) {
-            $textMenuLines[] = "🔥 *SPECIAL DEALS & COMBO OFFERS*";
-            foreach ($groupedDeals as $g) {
-                $textMenuLines[] = "--- *" . $g['group_name'] . "* ---";
-                foreach ($g['deals'] as $d) {
-                    $savingsText = $d['savings'] > 0 ? " (Save PKR " . number_format($d['savings'], 0) . "!)" : "";
-                    $textMenuLines[] = "• *" . $d['name'] . "* - PKR " . number_format($d['price'], 0) . $savingsText;
-                    $textMenuLines[] = "  Includes: _" . $d['items_included'] . "_";
-                }
-                $textMenuLines[] = "";
-            }
-        }
+        if ($isEmpty) {
+            $formattedTextMenu = null;
+            $instruction = "The restaurant catalog is currently empty (0 available items, 0 available deals, 0 menu flyers). Inform the customer clearly and politely that the menu is currently unavailable. Do NOT recommend any items, state 'yeh raha menu', or suggest menu media was sent.";
+        } else {
+            // Generate clean formatted text menu as fallback or reference
+            $textMenuLines = ["📜 *Menu Catalog*\n"];
 
-        foreach ($grouped as $cat) {
-            $textMenuLines[] = "*" . $cat['name'] . "*";
-            foreach ($cat['items'] as $it) {
-                $priceStr = "PKR " . number_format($it['price'], 0);
-                $line = "• " . $it['name'] . " - " . $priceStr;
-                if (!empty($it['description'])) {
-                    $line .= "\n  _" . $it['description'] . "_";
+            if (! empty($groupedDeals)) {
+                $textMenuLines[] = '🔥 *SPECIAL DEALS & COMBO OFFERS*';
+                foreach ($groupedDeals as $g) {
+                    $textMenuLines[] = '--- *'.$g['group_name'].'* ---';
+                    foreach ($g['deals'] as $d) {
+                        $savingsText = $d['savings'] > 0 ? ' (Save PKR '.number_format($d['savings'], 0).'!)' : '';
+                        $textMenuLines[] = '• *'.$d['name'].'* - PKR '.number_format($d['price'], 0).$savingsText;
+                        $textMenuLines[] = '  Includes: _'.$d['items_included'].'_';
+                    }
+                    $textMenuLines[] = '';
                 }
-                $textMenuLines[] = $line;
             }
-            $textMenuLines[] = "";
+
+            foreach ($grouped as $cat) {
+                $textMenuLines[] = '*'.$cat['name'].'*';
+                foreach ($cat['items'] as $it) {
+                    $priceStr = 'PKR '.number_format($it['price'], 0);
+                    $line = '• '.$it['name'].' - '.$priceStr;
+                    if (! empty($it['description'])) {
+                        $line .= "\n  _".$it['description'].'_';
+                    }
+                    $textMenuLines[] = $line;
+                }
+                $textMenuLines[] = '';
+            }
+            $formattedTextMenu = trim(implode("\n", $textMenuLines));
+
+            $instruction = $hasFlyers
+                ? 'Uploaded flyer image(s) are available. Share the flyer image URLs with the customer so they can view the visual menu.'
+                : 'No menu flyers uploaded. Share the text_menu directly with the customer.';
         }
-        $formattedTextMenu = trim(implode("\n", $textMenuLines));
 
         return [
+            'catalog_status' => $catalogStatus,
             'has_flyer_images' => $hasFlyers,
             'flyer_count' => $flyers->count(),
             'flyer_images' => $flyerImages,
             'text_menu' => $formattedTextMenu,
-            'total_items' => $items->count(),
-            'total_deals' => $deals->count(),
+            'total_items' => $totalItems,
+            'total_deals' => $totalDeals,
             'categories' => $grouped,
             'deal_groups' => $groupedDeals,
-            'instruction' => $hasFlyers
-                ? "Uploaded flyer image(s) are available. Share the flyer image URLs with the customer so they can view the visual menu."
-                : "No menu flyers uploaded. Share the text_menu directly with the customer.",
+            'instruction' => $instruction,
         ];
     }
 }

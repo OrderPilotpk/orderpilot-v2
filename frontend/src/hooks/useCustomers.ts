@@ -1,26 +1,111 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { customersApi } from '../api/customers.api';
+import { customersApi, CustomersQueryOptions } from '../api/customers.api';
+import { useWorkspaceStore } from '../store/workspace.store';
+import { Customer } from '../types';
 
-export function useCustomers() {
+export function useCustomers(options: CustomersQueryOptions & { enabled?: boolean } = {}) {
   const queryClient = useQueryClient();
+  const { currentWorkspace } = useWorkspaceStore();
+  const businessId = currentWorkspace?.id || 'default';
+
+  const queryKey = [
+    'customers',
+    businessId,
+    {
+      page: options.page ?? 1,
+      perPage: options.perPage ?? 20,
+      search: options.search ?? '',
+      filter: options.filter ?? 'all',
+    },
+  ];
 
   const customersQuery = useQuery({
-    queryKey: ['customers'],
-    queryFn: customersApi.getCustomers,
-    refetchInterval: 3000,
+    queryKey,
+    queryFn: () =>
+      customersApi.getCustomers({
+        page: options.page,
+        perPage: options.perPage,
+        search: options.search,
+        filter: options.filter,
+      }),
+    enabled: options.enabled ?? true,
+    staleTime: 30000,
+  });
+
+  const updateCustomerMutation = useMutation({
+    mutationFn: ({ id, data }: { id: string; data: Partial<Customer> }) =>
+      customersApi.updateCustomer(id, data),
+    onSuccess: (updatedCustomer) => {
+      queryClient.invalidateQueries({ queryKey: ['customers', businessId] });
+      queryClient.setQueryData(['customer', businessId, updatedCustomer.id], updatedCustomer);
+    },
   });
 
   const updateNotesMutation = useMutation({
     mutationFn: ({ id, notes }: { id: string; notes: string }) =>
       customersApi.updateCustomerNotes(id, notes),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['customers'] });
+    onSuccess: (updatedCustomer) => {
+      queryClient.invalidateQueries({ queryKey: ['customers', businessId] });
+      queryClient.setQueryData(['customer', businessId, updatedCustomer.id], updatedCustomer);
     },
   });
 
   return {
-    customers: customersQuery.data ?? [],
+    customers: customersQuery.data?.data ?? [],
+    total: customersQuery.data?.meta?.total ?? 0,
+    currentPage: customersQuery.data?.meta?.current_page ?? 1,
+    lastPage: customersQuery.data?.meta?.last_page ?? 1,
+    perPage: customersQuery.data?.meta?.per_page ?? (options.perPage ?? 20),
     isLoading: customersQuery.isLoading,
+    isFetching: customersQuery.isFetching,
+    isError: customersQuery.isError,
+    error: customersQuery.error,
+    refetch: customersQuery.refetch,
+    updateCustomer: updateCustomerMutation.mutateAsync,
+    isUpdating: updateCustomerMutation.isPending || updateNotesMutation.isPending,
+    updateNotes: updateNotesMutation.mutateAsync,
+  };
+}
+
+export function useCustomerDetail(customerId: string | null, options: { enabled?: boolean } = {}) {
+  const queryClient = useQueryClient();
+  const { currentWorkspace } = useWorkspaceStore();
+  const businessId = currentWorkspace?.id || 'default';
+
+  const customerQuery = useQuery({
+    queryKey: ['customer', businessId, customerId],
+    queryFn: () => customersApi.getCustomerById(customerId!),
+    enabled: Boolean(customerId && (options.enabled ?? true)),
+    staleTime: 10000,
+  });
+
+  const updateCustomerMutation = useMutation({
+    mutationFn: (data: Partial<Customer>) =>
+      customersApi.updateCustomer(customerId!, data),
+    onSuccess: (updatedCustomer) => {
+      queryClient.setQueryData(['customer', businessId, customerId], updatedCustomer);
+      queryClient.invalidateQueries({ queryKey: ['customers', businessId] });
+    },
+  });
+
+  const updateNotesMutation = useMutation({
+    mutationFn: (notes: string) =>
+      customersApi.updateCustomerNotes(customerId!, notes),
+    onSuccess: (updatedCustomer) => {
+      queryClient.setQueryData(['customer', businessId, customerId], updatedCustomer);
+      queryClient.invalidateQueries({ queryKey: ['customers', businessId] });
+    },
+  });
+
+  return {
+    customer: customerQuery.data,
+    isLoading: customerQuery.isLoading,
+    isFetching: customerQuery.isFetching,
+    isError: customerQuery.isError,
+    error: customerQuery.error,
+    refetch: customerQuery.refetch,
+    updateCustomer: updateCustomerMutation.mutateAsync,
+    isUpdating: updateCustomerMutation.isPending || updateNotesMutation.isPending,
     updateNotes: updateNotesMutation.mutateAsync,
   };
 }

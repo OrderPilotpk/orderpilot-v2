@@ -5,6 +5,7 @@ import {
   Building2,
   Users,
   CreditCard,
+  WalletCards,
   MessageSquare,
   Cpu,
   HelpCircle,
@@ -58,9 +59,9 @@ export function AdminSidebar({ onNavClick, className }: AdminSidebarProps) {
     {
       title: 'PLATFORM',
       items: [
-        { to: '/admin/plans', label: 'Plans & Billing', icon: CreditCard },
+        { to: '/admin/finance', label: 'Finance', icon: WalletCards },
         { to: '/admin/whatsapp', label: 'WhatsApp', icon: MessageSquare },
-        { to: '/admin/ai-usage', label: 'AI & Usage', icon: Cpu },
+        { to: '/admin/ai-monitoring', label: 'AI Monitoring', icon: Cpu },
       ],
     },
     {

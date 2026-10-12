@@ -3,6 +3,8 @@
 namespace App\Domain\AI\Tools;
 
 use App\Domain\Restaurant\Services\RestaurantCartService;
+use App\Models\Business;
+use App\Models\Cart;
 
 class GetCartTool implements AiToolInterface
 {
@@ -24,12 +26,10 @@ class GetCartTool implements AiToolInterface
     {
         return [
             'type' => 'OBJECT',
-            'properties' => [
-                'delivery_address' => [
-                    'type' => 'STRING',
-                    'description' => 'Optional customer delivery address or area (e.g. "Latifabad", "house 35 block A latifabad") to calculate exact delivery fee.',
-                ],
-            ],
+            // Gemini's Schema.properties field is a JSON map. An empty PHP
+            // array serializes as [], which the API rejects; force an empty
+            // JSON object for this parameterless tool instead.
+            'properties' => (object) [],
         ];
     }
 
@@ -38,26 +38,29 @@ class GetCartTool implements AiToolInterface
         $businessId = $context['business_id'] ?? null;
         $conversationId = $context['conversation_id'] ?? null;
 
-        if (!$businessId || !$conversationId) {
+        if (! $businessId || ! $conversationId) {
             return ['error' => 'Missing business_id or conversation_id in tool context'];
         }
 
-        $deliveryAddress = isset($args['delivery_address']) && trim((string) $args['delivery_address']) !== ''
-            ? trim((string) $args['delivery_address'])
-            : null;
+        $cart = Cart::where('business_id', $businessId)
+            ->where('conversation_id', $conversationId)
+            ->where('status', 'active')
+            ->with(['items.menuItem', 'items.variant', 'business', 'customer'])
+            ->first();
 
-        $cart = $this->cartService->getOrCreateCart($businessId, $conversationId);
-
-        if ($deliveryAddress) {
-            if ($cart->customer) {
-                $cart->customer->update(['delivery_address' => $deliveryAddress]);
-            }
-            if ($cart->conversation) {
-                $meta = $cart->conversation->metadata ?? [];
-                $meta['delivery_address'] = $deliveryAddress;
-                $cart->conversation->update(['metadata' => $meta]);
-            }
-            $cart = $this->cartService->recalculateTotals($cart, $deliveryAddress);
+        if (! $cart) {
+            $cart = new Cart([
+                'business_id' => $businessId,
+                'conversation_id' => $conversationId,
+                'status' => 'active',
+                'subtotal' => 0,
+                'delivery_fee' => 0,
+                'discount' => 0,
+                'total' => 0,
+                'version' => 0,
+            ]);
+            $cart->setRelation('business', Business::find($businessId));
+            $cart->setRelation('items', collect());
         }
 
         return $this->cartService->formatForAi($cart);

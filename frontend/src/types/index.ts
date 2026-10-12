@@ -21,7 +21,7 @@ export interface DeliveryZone {
   name: string;
   keywords: string[];
   fee: number;
-  min_order: number;
+  min_order: number | null;
 }
 
 export interface JazzCashSettings {
@@ -51,6 +51,7 @@ export interface PaymentSettings {
   bank_transfer: BankTransferSettings;
   receipt_required: boolean;
   instructions?: string | null;
+  default_payment_method?: 'cod' | 'jazzcash' | 'easypaisa' | 'bank_transfer' | null;
 }
 
 export interface BusinessHour {
@@ -75,6 +76,9 @@ export interface Workspace {
   timezone: string;
   logoUrl?: string | null;
   prepTimeMinutes?: number;
+  deliveryEnabled?: boolean;
+  takeawayEnabled?: boolean;
+  dineInEnabled?: boolean;
   deliveryFee?: number | null;
   minOrder?: number | null;
   email?: string | null;
@@ -88,7 +92,7 @@ export interface Workspace {
   deliveryZones?: DeliveryZone[];
   aiReplyStyle?: 'professional' | 'friendly' | 'casual' | 'enthusiastic' | null;
   aiResponseLength?: 'short' | 'balanced' | null;
-  aiLanguages?: { english: boolean; urdu: boolean; romanUrdu: boolean } | null;
+  aiLanguages?: { english: boolean; urdu: boolean; romanUrdu: boolean; sindhi?: boolean } | null;
   aiActive?: boolean;
   plan?: string | null;
   aiRequestedActive?: boolean;
@@ -123,6 +127,7 @@ export interface OrderItem {
   quantity: number;
   variant?: string;
   addOns?: OrderItemModifier[];
+  dealComponents?: Array<{ item_name?: string; quantity: number; variant_name?: string | null }>;
   specialInstructions?: string;
 }
 
@@ -161,9 +166,25 @@ export interface Order {
   createdAt: string;
   updatedAt: string;
   notes?: string;
-  source: 'whatsapp' | 'manual' | 'qr_menu';
+  source: 'whatsapp' | 'manual' | 'qr_menu' | 'web';
   tableNumber?: string | null;
   fulfillmentType?: 'delivery' | 'pickup' | 'dine_in';
+  cancelledAt?: string | null;
+  cancelledBy?: string | null;
+  cancellationReason?: string | null;
+  conversationId?: string | null;
+  hasConversation?: boolean;
+  statusEvents?: Array<{
+    id: string;
+    fromStatus?: string | null;
+    toStatus: string;
+    action: string;
+    actorId?: string | null;
+    actorType?: string | null;
+    reason?: string | null;
+    metadata?: Record<string, unknown> | null;
+    createdAt?: string;
+  }>;
 }
 
 export interface AddOnVariation {
@@ -182,10 +203,10 @@ export interface MenuItemAddOn {
 export interface MenuItemAIDetails {
   aliases: string[];
   ingredients: string[];
-  spiceLevel: 'none' | 'mild' | 'medium' | 'hot';
-  dietaryType: 'halal' | 'vegetarian' | 'non_vegetarian' | 'vegan' | 'other';
-  servingSize: string;
-  prepTimeMinutes: number;
+  spiceLevel?: string | null;
+  dietaryType?: string | null;
+  servingSize?: string | null;
+  prepTimeMinutes?: number | null;
   variants: { id?: string; name: string; price: number; price_override?: number }[];
   addOns: MenuItemAddOn[];
 }
@@ -199,6 +220,7 @@ export interface MenuItem {
   description: string;
   imageUrl?: string | null;
   isAvailable: boolean;
+  updated_at?: string;
   aiDetails?: MenuItemAIDetails;
   aliases?: string[];
   ingredients?: string[];
@@ -228,19 +250,38 @@ export interface MenuFlyer {
   createdAt: string;
 }
 
+export interface CustomerRecentOrder {
+  id: string;
+  orderNumber: string;
+  status: string;
+  total: number;
+  placedAt?: string;
+  items: Array<{
+    id: string;
+    name: string;
+    quantity: number;
+    lineTotal: number;
+  }>;
+}
+
 export interface Customer {
   id: string;
   name: string;
-  phone: string;
-  email?: string;
-  area: string;
-  address: string;
+  phone?: string | null;
+  email?: string | null;
+  area?: string | null;
+  address?: string | null;
+  delivery_area?: string | null;
+  delivery_address?: string | null;
   totalOrders: number;
   totalSpent: number;
   lastOrderDate: string;
   isVip: boolean;
-  notes?: string;
+  notes?: string | null;
   tags: string[];
+  hasConversation?: boolean;
+  conversationId?: string | null;
+  recentOrders?: CustomerRecentOrder[];
 }
 
 export type MessageStatus = 'received' | 'queued' | 'sent' | 'delivered' | 'read' | 'failed';
@@ -267,15 +308,66 @@ export interface ChatMessage {
 
 export type ConversationHandlingMode = 'ai' | 'ai_paused' | 'human';
 
+export type ConversationFilter = 'all' | 'unread' | 'pinned' | 'archived' | 'blocked';
+
+export interface ActiveOrderItem {
+  id: string;
+  name: string;
+  quantity: number;
+  unitPrice: number;
+  variantName?: string | null;
+  addOns?: Array<{ name: string; price?: number }>;
+  lineTotal: number;
+  specialInstructions?: string | null;
+}
+
+export interface ActiveOrderReceipt {
+  id: string;
+  orderNumber: string;
+  status: string;
+  fulfillmentType: string;
+  deliveryAddress?: string | null;
+  area?: string | null;
+  subtotal: number;
+  deliveryFee: number;
+  discount: number;
+  total: number;
+  paymentMethod: string;
+  paymentStatus: string;
+  placedAt: string;
+  items: ActiveOrderItem[];
+  activeOrdersCount: number;
+}
+
+export interface ActiveOrderResponse {
+  has_active_order: boolean;
+  order: ActiveOrderReceipt | null;
+}
+
+export interface PresenceInfo {
+  presence: 'available' | 'unavailable' | 'composing' | 'recording' | 'unsupported';
+  last_known_presence?: string | null;
+  last_seen_at?: string | null;
+  is_online?: boolean | null;
+  source: 'baileys' | 'meta' | 'unknown';
+}
+
+export interface ProfilePictureInfo {
+  profile_picture_url?: string | null;
+  source: 'baileys' | 'meta' | 'none';
+}
+
 export interface Conversation {
   id: string;
-  customerId: string;
+  customerId?: string | null;
   customerName: string;
-  customerPhone: string;
-  area: string;
+  customerPhone?: string | null;
+  area?: string | null;
   unreadCount: number;
+  unread_count?: number;
   lastMessage: string;
   lastMessageTime: string;
+  lastMessageAt?: string;
   handlingMode?: ConversationHandlingMode;
   isAiHandled: boolean;
   isAiPaused?: boolean;
@@ -285,6 +377,26 @@ export interface Conversation {
   recentOrderNumber?: string;
   messages: ChatMessage[];
   isTest?: boolean;
+  isPinned?: boolean;
+  is_pinned?: boolean;
+  pinnedAt?: string | null;
+  pinned_at?: string | null;
+  isArchived?: boolean;
+  is_archived?: boolean;
+  archivedAt?: string | null;
+  archived_at?: string | null;
+  isBlocked?: boolean;
+  is_blocked?: boolean;
+  blockedAt?: string | null;
+  blocked_at?: string | null;
+  blockedBy?: string | null;
+  blocked_by?: string | null;
+  isManuallyUnread?: boolean;
+  is_manually_unread?: boolean;
+  manuallyUnreadAt?: string | null;
+  manually_unread_at?: string | null;
+  clearedAt?: string | null;
+  cleared_at?: string | null;
 }
 
 export interface BroadcastCampaign {
@@ -309,31 +421,20 @@ export interface FAQItem {
   aiUsageCount: number;
 }
 
-export interface KnowledgeFile {
-  id: string;
-  filename: string;
-  fileSize: number;
-  fileType: string;
-  uploadedAt: string;
-  status: 'ready' | 'processing' | 'failed';
-  tokenCount: number;
-}
-
 export interface KnowledgeSourceItem {
   id: string;
   name: string;
-  type: 'website' | 'document';
-  status: 'pending' | 'processing' | 'completed' | 'failed' | 'ready';
-  config?: {
-    url?: string;
-    content?: string;
-    file_name?: string;
-    file_size?: number;
-    last_synced_at?: string;
-    uploaded_at?: string;
-    error?: string;
-  };
-  chunks_count?: number;
+  title?: string;
+  type: 'website' | 'manual' | 'unsupported';
+  status?: 'pending' | 'processing' | 'completed' | 'failed' | 'ready';
+  url?: string | null;
+  serving_status?: 'ready' | 'unavailable';
+  indexing_status?: 'idle' | 'pending' | 'processing' | 'failed';
+  active_chunk_count?: number;
+  compatible_searchable_chunk_count?: number;
+  last_successful_index_at?: string | null;
+  last_attempt_at?: string | null;
+  last_error?: string | null;
   created_at?: string;
   updated_at?: string;
 }
@@ -354,7 +455,7 @@ export interface BusinessSettings {
   minOrderAmount: number;
   aiReplyStyle: 'professional' | 'friendly' | 'casual' | 'enthusiastic';
   aiResponseLength: 'short' | 'balanced';
-  aiLanguages: { english: boolean; urdu: boolean; romanUrdu: boolean };
+  aiLanguages: { english: boolean; urdu: boolean; romanUrdu: boolean; sindhi: boolean };
   aiActive: boolean;
   fallbackMessage: string;
 }

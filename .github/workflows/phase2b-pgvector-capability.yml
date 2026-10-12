@@ -1,0 +1,70 @@
+name: Phase 2B pgvector capability
+
+on:
+  push:
+    branches:
+      - fix/knowledge-phase2b-retrieval
+      - feat/ai-bedrock-titan-embeddings
+
+jobs:
+  pgvector-capability:
+    name: PostgreSQL 16 + pgvector capability proof
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_DB: orderpilot_phase2b_test
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d orderpilot_phase2b_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+
+    steps:
+      - name: Check out capability proof
+        uses: actions/checkout@v4
+
+      - name: Set up PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.2'
+          extensions: mbstring, pdo_pgsql
+          coverage: none
+
+      - name: Install backend dependencies
+        working-directory: backend
+        run: composer install --no-interaction --prefer-dist --no-progress
+
+      - name: Migrate isolated Laravel PostgreSQL database
+        working-directory: backend
+        env:
+          APP_ENV: pgsql.testing
+          APP_KEY: base64:7iKmomQh9bjBsmWgN81aqH4Th4OZHLcoNrbWAogZ0tc=
+          DB_CONNECTION: pgsql
+          DB_HOST: 127.0.0.1
+          DB_PORT: 5432
+          DB_DATABASE: orderpilot_phase2b_test
+          DB_USERNAME: postgres
+          DB_PASSWORD: postgres
+        run: php artisan migrate --force
+
+      - name: Run isolated pgvector capability proof
+        env:
+          PGPASSWORD: postgres
+        run: |
+          psql \
+            --host 127.0.0.1 \
+            --port 5432 \
+            --username postgres \
+            --dbname orderpilot_phase2b_test \
+            --set ON_ERROR_STOP=1 \
+            --file backend/tests/PostgresVectorCapability/pgvector_capability.sql
+
+      - name: Run Laravel PostgreSQL vector retrieval integration proof
+        working-directory: backend
+        run: php vendor/bin/phpunit -c phpunit.pgvector.xml

@@ -12,12 +12,18 @@ return Application::configure(basePath: dirname(__DIR__))
         health: '/up',
     )
     ->withMiddleware(function (Middleware $middleware) {
+        $middleware->trustProxies(at: '*');
         $middleware->redirectGuestsTo(fn (\Illuminate\Http\Request $request) => null);
+        $middleware->prepend(\App\Http\Middleware\StorefrontCustomDomainCors::class);
+        $middleware->prepend(\App\Http\Middleware\SetTokenFromCookie::class);
+        $middleware->prependToGroup('api', \App\Http\Middleware\SetTokenFromCookie::class);
 
         $middleware->alias([
             'tenant' => \App\Http\Middleware\SetTenantContext::class,
             'business.member' => \App\Http\Middleware\EnsureBusinessMember::class,
+            'business.role' => \App\Http\Middleware\EnsureBusinessRole::class,
             'capability' => \App\Http\Middleware\RequireCapability::class,
+            'kds.station' => \App\Http\Middleware\AuthenticateKitchenStation::class,
         ]);
     })
     ->withExceptions(function (Exceptions $exceptions) {
@@ -36,7 +42,7 @@ return Application::configure(basePath: dirname(__DIR__))
             if ($request->is('api/*') || $request->expectsJson()) {
                 return \App\Support\ApiResponse::error(
                     'UNAUTHENTICATED',
-                    'Unauthenticated or invalid token provided.',
+                    'Your session has expired. Please log in to continue.',
                     401
                 );
             }
@@ -46,6 +52,16 @@ return Application::configure(basePath: dirname(__DIR__))
             if ($request->is('api/*') || $request->expectsJson()) {
                 return \App\Support\ApiResponse::error(
                     'BUSINESS_SUSPENDED',
+                    $e->getMessage(),
+                    403
+                );
+            }
+        });
+
+        $exceptions->render(function (\App\Exceptions\EmailVerificationRequiredException $e, $request) {
+            if ($request->is('api/*') || $request->expectsJson()) {
+                return \App\Support\ApiResponse::error(
+                    'EMAIL_VERIFICATION_REQUIRED',
                     $e->getMessage(),
                     403
                 );
@@ -78,6 +94,16 @@ return Application::configure(basePath: dirname(__DIR__))
                     'TRIAL_EXPIRED',
                     $e->getMessage(),
                     403
+                );
+            }
+        });
+
+        $exceptions->render(function (\Symfony\Component\HttpKernel\Exception\TooManyRequestsHttpException $e, $request) {
+            if ($request->is('api/*') || $request->expectsJson()) {
+                return \App\Support\ApiResponse::error(
+                    'TOO_MANY_REQUESTS',
+                    $e->getMessage(),
+                    429
                 );
             }
         });

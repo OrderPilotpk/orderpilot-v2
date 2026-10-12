@@ -2,25 +2,44 @@
 
 namespace App\Http\Controllers\Api\V1;
 
+use App\Domain\AI\Clients\GeminiLlmClient;
+use App\Domain\AI\Runtime\BusinessAiRuntimePolicyResolver;
+use App\Domain\AI\Runtime\GlobalAiModelService;
+use App\Domain\AI\Runtime\ManagedGeminiCredentialService;
+use App\Enums\BusinessMemberRole;
 use App\Http\Controllers\Controller;
+use App\Models\AiProviderCall;
+use App\Models\AiRun;
+use App\Models\AiToolCall;
 use App\Models\Business;
+use App\Models\BusinessHour;
+use App\Models\BusinessMember;
 use App\Models\Conversation;
+use App\Models\KnowledgeChunk;
+use App\Models\KnowledgeSource;
+use App\Models\MenuFlyer;
+use App\Models\MenuItem;
 use App\Models\Message;
-use App\Models\RestaurantOrder;
 use App\Models\Plan;
+use App\Models\RestaurantOrder;
 use App\Models\Subscription;
 use App\Models\User;
 use App\Models\WhatsAppConnection;
+use App\Services\AuthService;
+use App\Services\PlatformSettingsService;
+use App\Services\SensitiveDataRedactor;
 use App\Services\WhatsAppService;
 use App\Support\ApiResponse;
+use Database\Seeders\PlanSeeder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use App\Models\BusinessMember;
-use App\Models\BusinessHour;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Http;
-use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 
 class SuperAdminController extends Controller
@@ -31,8 +50,19 @@ class SuperAdminController extends Controller
     public function overview(): JsonResponse
     {
         $totalBusinesses = Business::count();
-        $activeBusinesses = Business::where('is_active', true)->count();
-        $suspendedBusinesses = Business::where('is_active', false)->count();
+        $trialActiveBusinesses = Business::trialActive()->count();
+        $trialExpiredBusinesses = Business::trialExpired()->count();
+        $suspendedBusinesses = Business::where('is_active', false)
+            ->where(fn ($q) => $q->where('approval_status', 'approved')->orWhereNull('approval_status'))
+            ->count();
+        $pendingBusinesses = Business::where('approval_status', 'pending')->count();
+
+        // Active businesses: approved & is_active, excluding trial active and trial expired
+        $activeBusinesses = Business::where('is_active', true)
+            ->where(fn ($q) => $q->where('approval_status', 'approved')->orWhereNull('approval_status'))
+            ->whereNotIn('id', Business::trialActive()->select('id'))
+            ->whereNotIn('id', Business::trialExpired()->select('id'))
+            ->count();
 
         $totalUsers = User::count();
         $totalOrders = RestaurantOrder::count();
@@ -59,6 +89,7 @@ class SuperAdminController extends Controller
         $growthTrend = collect(range(29, 0))->map(function ($daysAgo) {
             $targetDate = now()->subDays($daysAgo)->endOfDay();
             $count = Business::where('created_at', '<=', $targetDate)->count();
+
             return [
                 'date' => $targetDate->format('M d'),
                 'businesses' => $count,
@@ -87,11 +118,34 @@ class SuperAdminController extends Controller
             ];
         })->values();
 
+        $trialAlerts = Business::trialExpired()
+            ->with(['users'])
+            ->latest('trial_ends_at')
+            ->take(10)
+            ->get()
+            ->map(function ($b) {
+                $owner = $b->users->first();
+                $diffSecs = $b->trial_ends_at ? max(0, (int) (now()->timestamp - $b->trial_ends_at->timestamp)) : 0;
+                return [
+                    'business_id' => (string) $b->id,
+                    'business_name' => $b->name,
+                    'owner_name' => $owner?->name ?? 'N/A',
+                    'owner_email' => $owner?->email ?? null,
+                    'phone' => $b->phone,
+                    'trial_ends_at' => $b->trial_ends_at?->toIso8601String(),
+                    'expired_for_seconds' => $diffSecs,
+                ];
+            })
+            ->values();
+
         return ApiResponse::success([
             'kpis' => [
                 'total_businesses' => $totalBusinesses,
                 'active_businesses' => $activeBusinesses,
+                'trial_active_businesses' => $trialActiveBusinesses,
+                'trial_expired_businesses' => $trialExpiredBusinesses,
                 'suspended_businesses' => $suspendedBusinesses,
+                'pending_businesses' => $pendingBusinesses,
                 'total_users' => $totalUsers,
                 'total_orders' => $totalOrders,
                 'total_revenue' => $totalRevenue,
@@ -102,6 +156,7 @@ class SuperAdminController extends Controller
                 'whatsapp_connected' => $whatsappConnectedCount,
                 'ai_conversations' => $aiConversationsCount,
             ],
+            'trial_alerts' => $trialAlerts,
             'businesses_by_type' => [
                 'restaurant' => (int) ($typeCounts['restaurant'] ?? 0),
                 'salon' => (int) ($typeCounts['salon'] ?? 0),
@@ -112,19 +167,45 @@ class SuperAdminController extends Controller
             ],
             'growth_trend' => $growthTrend,
             'platform_activity' => $platformActivity,
-            'recent_businesses' => Business::latest()
+            'recent_businesses' => Business::with(['users', 'whatsappConnection', 'activeSubscription.plan'])
+                ->latest()
                 ->take(6)
                 ->get()
-                ->map(fn ($b) => [
-                    'id' => $b->id,
-                    'name' => $b->name,
-                    'type' => $b->type?->value ?? (is_string($b->type) ? $b->type : 'restaurant'),
-                    'owner_name' => $b->users->first()?->name ?? 'N/A',
-                    'is_active' => (bool) $b->is_active,
-                    'ai_enabled' => $b->isAiEnabled(),
-                    'whatsapp_status' => $b->whatsappConnection?->status ?? 'disconnected',
-                    'created_at' => $b->created_at?->toIso8601String(),
-                ]),
+                ->map(function ($b) {
+                    $isTrialExpired = $b->isTrialExpired();
+                    $isTrialActive = $b->isTrialActive();
+
+                    $status = match ($b->approval_status) {
+                        'pending' => 'pending',
+                        'rejected' => 'rejected',
+                        default => !$b->is_active
+                            ? 'suspended'
+                            : ($isTrialExpired
+                                ? 'trial_expired'
+                                : ($isTrialActive
+                                    ? 'trial_active'
+                                    : 'active')),
+                    };
+
+                    $activeSub = $b->relationLoaded('activeSubscription')
+                        ? $b->activeSubscription
+                        : $b->activeSubscription()->with('plan')->first();
+
+                    return [
+                        'id' => $b->id,
+                        'name' => $b->name,
+                        'type' => $b->type?->value ?? (is_string($b->type) ? $b->type : 'restaurant'),
+                        'owner_name' => $b->users->first()?->name ?? 'N/A',
+                        'is_active' => (bool) $b->is_active,
+                        'is_trial_active' => $isTrialActive,
+                        'is_trial_expired' => $isTrialExpired,
+                        'status' => $status,
+                        'plan' => $activeSub?->plan?->name ?? (ucfirst($b->requested_plan ?? 'Business') . ' Plan'),
+                        'ai_enabled' => $b->isAiEnabled(),
+                        'whatsapp_status' => $b->whatsappConnection?->status ?? 'disconnected',
+                        'created_at' => $b->created_at?->toIso8601String(),
+                    ];
+                }),
         ]);
     }
 
@@ -133,12 +214,14 @@ class SuperAdminController extends Controller
      */
     public function businesses(Request $request): JsonResponse
     {
-        $query = Business::query()->with(['users', 'whatsappConnection']);
+        $query = Business::query()->with(['users', 'whatsappConnection', 'activeSubscription.plan']);
 
         if ($request->filled('search')) {
             $search = strtolower($request->query('search'));
-            $query->whereRaw('LOWER(name) LIKE ?', ["%{$search}%"])
-                ->orWhereRaw('LOWER(phone) LIKE ?', ["%{$search}%"]);
+            $query->where(function ($q) use ($search) {
+                $q->whereRaw('LOWER(name) LIKE ?', ["%{$search}%"])
+                    ->orWhereRaw('LOWER(phone) LIKE ?', ["%{$search}%"]);
+            });
         }
 
         if ($request->filled('vertical')) {
@@ -148,15 +231,23 @@ class SuperAdminController extends Controller
         if ($request->filled('status')) {
             $status = $request->query('status');
             if ($status === 'active') {
-                $query->where('is_active', true)->where('approval_status', 'approved');
+                $query->where('is_active', true)
+                    ->where(fn ($q) => $q->where('approval_status', 'approved')->orWhereNull('approval_status'))
+                    ->whereNotIn('id', Business::trialActive()->select('id'))
+                    ->whereNotIn('id', Business::trialExpired()->select('id'));
+            } elseif ($status === 'trial' || $status === 'trial_active') {
+                $query->trialActive();
+            } elseif ($status === 'expired' || $status === 'trial_expired') {
+                $query->trialExpired();
             } elseif ($status === 'pending') {
                 $query->where('approval_status', 'pending');
             } elseif ($status === 'suspended') {
-                $query->where('is_active', false)->where('approval_status', 'approved');
+                $query->where('is_active', false)
+                    ->where(fn ($q) => $q->where('approval_status', 'approved')->orWhereNull('approval_status'));
             } elseif ($status === 'rejected') {
                 $query->where('approval_status', 'rejected');
             } elseif ($status === 'archived') {
-                $query = Business::onlyTrashed()->with(['users', 'whatsappConnection']);
+                $query->onlyTrashed();
             }
         }
 
@@ -167,7 +258,9 @@ class SuperAdminController extends Controller
             $orderCount = RestaurantOrder::where('business_id', $b->id)->count();
             $totalRevenue = (float) RestaurantOrder::where('business_id', $b->id)->where('status', '!=', 'cancelled')->sum('total');
             $waConn = $b->whatsappConnection;
-            $activeSub = $b->activeSubscription()->with('plan')->first();
+            $activeSub = $b->relationLoaded('activeSubscription')
+                ? $b->activeSubscription
+                : $b->activeSubscription()->with('plan')->first();
 
             return [
                 'id' => $b->id,
@@ -180,6 +273,7 @@ class SuperAdminController extends Controller
                 'requested_plan' => $b->requested_plan ?? 'trial',
                 'trial_ends_at' => $b->trial_ends_at?->toIso8601String(),
                 'is_trial_expired' => $b->isTrialExpired(),
+                'is_trial_active' => $b->isTrialActive(),
                 'plan' => $activeSub?->plan?->name ?? (ucfirst($b->requested_plan ?? 'Business') . ' Plan'),
                 'ai_enabled' => $b->isAiEnabled(),
                 'owner' => $owner ? [
@@ -218,10 +312,20 @@ class SuperAdminController extends Controller
      */
     public function showBusiness(string $id): JsonResponse
     {
-        $business = Business::withTrashed()->with(['users', 'whatsappConnection'])->find($id);
+        $isUuid = Str::isUuid($id);
+        $business = Business::withTrashed()
+            ->with(['users', 'whatsappConnection'])
+            ->where(function ($query) use ($id, $isUuid) {
+                if ($isUuid) {
+                    $query->where('id', $id);
+                } else {
+                    $query->where('slug', $id);
+                }
+            })
+            ->first();
 
-        if (!$business) {
-            return ApiResponse::error('Business not found', 404);
+        if (! $business) {
+            return ApiResponse::error('BUSINESS_NOT_FOUND', 'Business not found', 404);
         }
 
         $orderCount = RestaurantOrder::where('business_id', $business->id)->count();
@@ -232,17 +336,23 @@ class SuperAdminController extends Controller
         $customersCount = DB::table('customers')->where('business_id', $business->id)->count();
 
         // 1. Users List
-        $users = $business->users->map(fn ($u) => [
-            'id' => (string) $u->id,
-            'businessId' => (string) $business->id,
-            'name' => $u->name,
-            'email' => $u->email,
-            'phone' => $business->phone ?? 'N/A',
-            'role' => 'Owner',
-            'status' => 'active',
-            'joinedAt' => $u->created_at?->diffForHumans() ?? 'Recent',
-            'lastLoginAt' => $u->updated_at?->diffForHumans() ?? 'Recent',
-        ]);
+        $users = $business->users->map(function ($u) use ($business) {
+            $roleValue = $u->pivot?->role instanceof BusinessMemberRole
+                ? $u->pivot->role->value
+                : (string) ($u->pivot?->role ?? 'operator');
+
+            return [
+                'id' => (string) $u->id,
+                'businessId' => (string) $business->id,
+                'name' => $u->name,
+                'email' => $u->email,
+                'phone' => $u->phone,
+                'role' => $roleValue,
+                'status' => $u->pivot?->is_active ? 'active' : 'disabled',
+                'joinedAt' => $u->pivot?->created_at?->diffForHumans() ?? $u->created_at?->diffForHumans() ?? 'Recent',
+                'lastLoginAt' => null,
+            ];
+        });
 
         // 2. WhatsApp Connection
         $waConn = $business->whatsappConnection;
@@ -255,48 +365,61 @@ class SuperAdminController extends Controller
         // 3. AI Usage & Knowledge
         $businessAiMessages = Message::where('business_id', $business->id)->where('sender_type', 'ai')->count();
         $businessConversationsCount = Conversation::where('business_id', $business->id)->count();
-        $businessToolCallsCount = Message::where('business_id', $business->id)->where('sender_type', 'ai')->whereNotNull('metadata')->count();
-        $businessAiFailures = Message::where('business_id', $business->id)->where('status', 'failed')->count();
-        $faqs = Schema::hasTable('knowledge_faqs')
-            ? DB::table('knowledge_faqs')->where('business_id', $business->id)->get()->map(fn ($f) => [
-                'id' => (string) $f->id,
-                'name' => $f->question ?? 'FAQ Item',
-                'type' => 'FAQ',
-                'itemCount' => 1,
-                'status' => 'indexed',
-            ])
-            : (Schema::hasTable('knowledge_sources')
-                ? DB::table('knowledge_sources')->where('business_id', $business->id)->get()->map(fn ($f) => [
-                    'id' => (string) $f->id,
-                    'name' => $f->name ?? 'Knowledge Source',
-                    'type' => $f->type ?? 'Source',
-                    'itemCount' => 1,
-                    'status' => 'indexed',
-                ])
-                : collect());
+        $businessAiRuns = AiRun::query()->where('business_id', $business->id);
+        $businessToolCallsCount = AiToolCall::query()->whereHas('aiRun', fn ($q) => $q->where('business_id', $business->id))->count();
+        $businessAiFailures = (clone $businessAiRuns)->where('status', 'failed')->count()
+            + AiProviderCall::withoutGlobalScopes()->where('business_id', $business->id)->where('status', AiProviderCall::STATUS_FAILED)->count();
+        $toolBreakdown = AiToolCall::query()
+            ->whereHas('aiRun', fn ($q) => $q->where('business_id', $business->id))
+            ->select('tool_name', DB::raw('COUNT(*) as calls_count'))
+            ->groupBy('tool_name')->orderByDesc('calls_count')->get()
+            ->map(fn ($call) => ['toolName' => $call->tool_name, 'callsCount' => (int) $call->calls_count])->values();
+        $knowledgeSources = KnowledgeSource::query()->where('business_id', $business->id)->get()->map(function (KnowledgeSource $source) {
+            $activeChunks = $source->current_generation_id
+                ? KnowledgeChunk::query()->where('source_id', $source->id)->where('generation_id', $source->current_generation_id)->count()
+                : 0;
+            $config = is_array($source->config) ? $source->config : [];
+            $status = match (true) {
+                $source->status === 'failed' => 'failed',
+                in_array($source->status, ['processing', 'indexing'], true) || $source->pending_generation_id !== null => 'processing',
+                $source->current_generation_id !== null && $activeChunks > 0 => 'indexed',
+                default => 'pending',
+            };
+            $lastError = ! empty($config['last_error'])
+                ? preg_replace('/\b(api[_-]?key|token|secret|password)\s*[:=]\s*[^\s,;]+/i', '$1=[REDACTED]', SensitiveDataRedactor::redact((string) $config['last_error']))
+                : null;
 
-        // 4. Activity Audit Trail for this business
+            return ['id' => (string) $source->id, 'name' => $source->name, 'type' => $source->type, 'itemCount' => $activeChunks, 'status' => $status, 'generationId' => $source->current_generation_id, 'lastIndexedAt' => $config['last_indexed_at'] ?? null, 'lastError' => $lastError];
+        })->values();
+
+        // 4. Activity Logs for this business (Recent Business Activity)
         $activityLogs = collect();
         $recentMsgs = Message::where('business_id', $business->id)->latest('created_at')->take(15)->get();
         foreach ($recentMsgs as $m) {
+            $action = match ($m->sender_type) {
+                'ai' => 'AI Reply Sent',
+                'agent' => 'Human Reply Sent',
+                default => 'Customer Message Received',
+            };
             $activityLogs->push([
-                'id' => 'act-msg-' . $m->id,
+                'id' => 'act-msg-'.$m->id,
                 'actorName' => $m->sender_type === 'ai' ? 'Gemini AI Bot' : ($m->sender_type === 'agent' ? 'Human Agent' : 'WhatsApp Customer'),
                 'actorRole' => $m->sender_type === 'ai' ? 'AI Engine' : ($m->sender_type === 'agent' ? 'Operator' : 'Customer'),
-                'action' => $m->sender_type === 'ai' ? 'AI Reply Sent' : 'Message Received',
-                'details' => substr($m->content ?? '[Attachment]', 0, 100),
+                'action' => $action,
+                'details' => $action,
                 'timestamp' => $m->created_at?->diffForHumans() ?? 'Just now',
                 'created_at' => $m->created_at?->toIso8601String(),
             ]);
         }
         $recentOrds = RestaurantOrder::where('business_id', $business->id)->latest('created_at')->take(15)->get();
         foreach ($recentOrds as $o) {
+            $statusUpper = strtoupper($o->status);
             $activityLogs->push([
-                'id' => 'act-ord-' . $o->id,
+                'id' => 'act-ord-'.$o->id,
                 'actorName' => $o->customer_name ?? 'Customer',
                 'actorRole' => 'Customer',
-                'action' => 'Order ' . strtoupper($o->status),
-                'details' => "Order #ORD-" . substr($o->id, 0, 6) . " for PKR " . number_format((float) ($o->total ?? 0)),
+                'action' => 'Order '.$statusUpper,
+                'details' => 'Order #ORD-'.substr($o->id, 0, 6).' ('.$statusUpper.') - PKR '.number_format((float) ($o->total ?? 0)),
                 'timestamp' => $o->created_at?->diffForHumans() ?? 'Just now',
                 'created_at' => $o->created_at?->toIso8601String(),
             ]);
@@ -310,8 +433,8 @@ class SuperAdminController extends Controller
             ->get()
             ->map(fn ($o) => [
                 'id' => (string) $o->id,
-                'code' => 'ORD-' . substr($o->id, 0, 6),
-                'title' => 'Order (' . strtoupper($o->status) . ')',
+                'code' => 'ORD-'.substr($o->id, 0, 6),
+                'title' => 'Order ('.strtoupper($o->status).')',
                 'customerName' => $o->customer_name ?? 'Customer',
                 'amount' => (float) ($o->total ?? 0),
                 'status' => $o->status,
@@ -320,14 +443,39 @@ class SuperAdminController extends Controller
                 'details' => $o->delivery_address ?? $o->customer_phone ?? '',
             ]);
 
-        $avgLatency = (int) \App\Models\AiRun::where('business_id', $business->id)->avg('latency_ms');
+        $avgLatency = (int) (clone $businessAiRuns)->whereNotNull('latency_ms')->avg('latency_ms');
+        $tokensUsed = (int) (clone $businessAiRuns)->selectRaw('COALESCE(SUM(prompt_tokens), 0) + COALESCE(SUM(completion_tokens), 0) as total_tokens')->value('total_tokens');
 
         $activeSub = $business->activeSubscription()->with('plan')->first();
+
+        $planAccess = [
+            'active_subscription' => $activeSub ? [
+                'id' => (string) $activeSub->id,
+                'plan_id' => (string) $activeSub->plan_id,
+                'plan_name' => $activeSub->plan?->name ?? 'Custom Plan',
+                'status' => $activeSub->status,
+                'billing_cycle' => $activeSub->billing_cycle,
+                'amount' => (float) $activeSub->amount,
+                'currency' => $activeSub->currency ?? 'PKR',
+                'starts_at' => $activeSub->starts_at?->toIso8601String(),
+                'trial_ends_at' => $activeSub->trial_ends_at?->toIso8601String(),
+                'current_period_ends_at' => $activeSub->current_period_ends_at?->toIso8601String(),
+            ] : null,
+            'requested_plan' => $business->requested_plan,
+            'business_trial_ends_at' => $business->trial_ends_at?->toIso8601String(),
+            'trial_expired' => $business->isTrialExpired(),
+        ];
 
         $computedStatus = match ($business->approval_status) {
             'pending' => 'pending',
             'rejected' => 'rejected',
-            default => $business->is_active ? 'active' : 'suspended',
+            default => !$business->is_active
+                ? 'suspended'
+                : ($business->isTrialExpired()
+                    ? 'trial_expired'
+                    : ($business->isTrialActive()
+                        ? 'trial_active'
+                        : 'active')),
         };
 
         if ($business->approval_status === 'pending') {
@@ -336,7 +484,7 @@ class SuperAdminController extends Controller
             $subAmount = 0;
             $subStatus = 'pending';
             $subRenewsAt = 'Pending Approval';
-        } elseif ($business->trial_ends_at && $business->trial_ends_at->isFuture() && !$activeSub) {
+        } elseif ($business->trial_ends_at && $business->trial_ends_at->isFuture() && ! $activeSub) {
             $computedPlan = '3-Day Free Trial';
             $subPlanName = '3-Day Free Trial (Business Plan)';
             $subAmount = 0;
@@ -345,17 +493,75 @@ class SuperAdminController extends Controller
         } elseif ($activeSub?->plan) {
             $computedPlan = $activeSub->plan->name;
             $subPlanName = $activeSub->plan->name;
-            $subAmount = (float) $activeSub->plan->price;
-            $subStatus = 'active';
+            $subAmount = (float) $activeSub->plan->price_monthly ?? (float) $activeSub->amount;
+            $subStatus = $activeSub->status;
             $subRenewsAt = $activeSub->current_period_ends_at ? $activeSub->current_period_ends_at->toFormattedDateString() : 'N/A';
         } else {
-            $reqPlan = ucfirst($business->requested_plan ?? 'Business');
-            $computedPlan = "{$reqPlan} Plan";
-            $subPlanName = "{$reqPlan} Plan";
-            $subAmount = $reqPlan === 'Starter' ? 9999 : ($reqPlan === 'Pro' ? 12999 : 24999);
-            $subStatus = $business->is_active ? 'active' : 'expired';
-            $subRenewsAt = $business->trial_ends_at ? $business->trial_ends_at->toFormattedDateString() : 'Expired';
+            $computedPlan = null;
+            $subPlanName = null;
+            $subAmount = null;
+            $subStatus = null;
+            $subRenewsAt = null;
         }
+
+        $featuresCatalog = [
+            [
+                'featureKey' => 'baileys_gateway',
+                'featureName' => 'Direct WhatsApp QR Connection',
+                'description' => 'Direct QR scan connection for personal or business numbers without developer setup.',
+            ],
+            [
+                'featureKey' => 'meta_cloud_api',
+                'featureName' => 'WhatsApp Cloud API Integration',
+                'description' => 'Official Cloud API integration with phone WhatsApp coexistence, permanent tokens, and WABA templates.',
+            ],
+            [
+                'featureKey' => 'ai_bot',
+                'featureName' => 'Smart AI Customer Assistant',
+                'description' => 'Autonomous AI assistant handling customer conversations, inquiries, and FAQs on WhatsApp.',
+            ],
+            [
+                'featureKey' => 'catalog_sync',
+                'featureName' => 'Product & Catalog Sync',
+                'description' => 'Exposes live menu items, categories, variants, and pricing to AI search and customer browsing in chat.',
+            ],
+            [
+                'featureKey' => 'order_placement',
+                'featureName' => 'Automated Order Placement',
+                'description' => 'Allows AI and table-ordering to create, calculate totals, and record live orders into the kitchen dashboard.',
+            ],
+            [
+                'featureKey' => 'voice_ordering',
+                'featureName' => 'Voice Order Processing',
+                'description' => 'Speech-to-text multimodal AI transcription for Urdu/English customer voice notes sent in WhatsApp.',
+            ],
+            [
+                'featureKey' => 'analytics',
+                'featureName' => 'Advanced Business Analytics',
+                'description' => 'In-depth reporting on revenue, order conversion rates, peak rush hours, and customer trends.',
+            ],
+            [
+                'featureKey' => 'broadcast',
+                'featureName' => 'WhatsApp Broadcast Campaigns',
+                'description' => 'Bulk promotional messaging and deals distribution to opted-in customer contact lists.',
+            ],
+        ];
+
+        $hasAuthoritativePlan = (bool) ($activeSub && $activeSub->plan);
+        $featureAccess = array_map(function ($feat) use ($business, $activeSub, $hasAuthoritativePlan) {
+            $key = $feat['featureKey'];
+            $planAccess = $hasAuthoritativePlan ? (bool) $activeSub->plan->hasFeature($key) : null;
+
+            return [
+                'featureKey' => $key,
+                'featureName' => $feat['featureName'],
+                'description' => $feat['description'],
+                'planAccess' => $planAccess,
+                'adminOverride' => $business->getFeatureOverride($key),
+                'finalAccess' => (bool) $business->hasFeature($key),
+                'overrideReason' => $business->getFeatureOverrideReason($key),
+            ];
+        }, $featuresCatalog);
 
         return ApiResponse::success([
             'id' => (string) $business->id,
@@ -365,14 +571,16 @@ class SuperAdminController extends Controller
             'ownerName' => $business->users->first()?->name ?? 'N/A',
             'email' => $business->users->first()?->email ?? 'N/A',
             'phone' => $business->phone ?? 'N/A',
+            'is_active' => (bool) $business->is_active,
             'status' => $computedStatus,
             'approval_status' => $business->approval_status ?? 'approved',
             'requested_plan' => $business->requested_plan ?? 'trial',
             'trial_ends_at' => $business->trial_ends_at?->toIso8601String(),
             'is_trial_expired' => $business->isTrialExpired(),
+            'is_trial_active' => $business->isTrialActive(),
             'plan' => $computedPlan,
             'whatsappStatus' => $waConn?->status ?? 'disconnected',
-            'whatsappNumber' => $waConn?->display_phone_number ?? $waConn?->phone ?? $business->phone ?? 'N/A',
+            'whatsappNumber' => $waConn?->status === 'connected' ? ($waConn->display_phone_number ?? null) : null,
             'aiEnabled' => $business->isAiEnabled(),
             'onboardingStatus' => 'complete',
             'joinedAt' => $business->created_at?->toIso8601String(),
@@ -384,9 +592,9 @@ class SuperAdminController extends Controller
             'whatsapp' => [
                 'id' => $waConn?->id,
                 'status' => $waConn?->status ?? 'disconnected',
-                'number' => $waConn?->status === 'connected' ? ($waConn->display_phone_number ?? $waConn->phone ?? 'Linked') : 'Not Connected',
-                'connectionMethod' => $waConn?->isMetaCloud() ? 'Meta WhatsApp Cloud API' : 'Baileys Multi-Device',
-                'connectedSince' => $waConn?->status === 'connected' && $waConn->connected_at ? $waConn->connected_at->diffForHumans() : 'N/A',
+                'number' => $waConn?->status === 'connected' ? ($waConn->display_phone_number ?? null) : null,
+                'connectionMethod' => $waConn ? ($waConn->isMetaCloud() ? 'Meta WhatsApp Cloud API' : 'Baileys Multi-Device') : null,
+                'connectedSince' => $waConn?->status === 'connected' && $waConn->connected_at ? $waConn->connected_at->diffForHumans() : null,
                 'qr_code' => $waConn?->qr_code,
                 'lastIncomingAt' => $lastIncomingMsg?->created_at?->diffForHumans() ?? 'Never',
                 'incomingCount' => $waIncoming,
@@ -398,110 +606,39 @@ class SuperAdminController extends Controller
                         'id' => 'err-wa-1',
                         'type' => 'session_disconnected',
                         'message' => $waConn->last_error,
-                        'timestamp' => $waConn->updated_at?->diffForHumans() ?? 'Recently',
+                        'timestamp' => $waConn->updated_at?->diffForHumans(),
                         'details' => 'Socket disconnect or API authentication error',
-                    ]
+                    ],
                 ] : [],
             ],
             'ai' => [
                 'enabled' => $business->isAiEnabled(),
-                'model' => config('ai.gemini.model', 'gemini-2.0-flash'),
+                'model' => rescue(fn () => app(BusinessAiRuntimePolicyResolver::class)->resolve($business)->requestedModel, app(GlobalAiModelService::class)->current()?->provider_model_id),
                 'conversationsCount' => $businessConversationsCount,
                 'messagesCount' => $businessAiMessages,
                 'toolCallsCount' => $businessToolCallsCount,
                 'failedCount' => $businessAiFailures,
-                'humanTakeoversCount' => Conversation::where('business_id', $business->id)->where('requires_human', true)->count(),
+                'humanTakeoversCount' => Conversation::where('business_id', $business->id)->where('handling_mode', 'human')->count(),
                 'avgResponseTimeMs' => $avgLatency > 0 ? $avgLatency : null,
-                'tokensUsed' => null,
-                'toolBreakdown' => [],
-                'knowledgeSources' => $faqs,
+                'tokensUsed' => $tokensUsed,
+                'lastUsedAt' => $recentMsgs->firstWhere('sender_type', 'ai')?->created_at?->toIso8601String(),
+                'toolBreakdown' => $toolBreakdown,
+                'knowledgeSources' => $knowledgeSources,
             ],
             'subscription' => [
                 'plan' => $subPlanName,
                 'amount' => $subAmount,
                 'currency' => 'PKR',
-                'billing_cycle' => 'Monthly',
+                'billing_cycle' => $activeSub?->billing_cycle,
                 'status' => $subStatus,
                 'renews_at' => $subRenewsAt,
             ],
-            'feature_access' => [
-                [
-                    'featureKey' => 'baileys_gateway',
-                    'featureName' => 'Direct WhatsApp QR Connection',
-                    'description' => 'Direct QR scan connection for personal or business numbers without developer setup.',
-                    'planAccess' => true,
-                    'adminOverride' => $business->getFeatureOverride('baileys_gateway'),
-                    'finalAccess' => $business->hasFeature('baileys_gateway'),
-                    'overrideReason' => $business->getFeatureOverrideReason('baileys_gateway'),
-                ],
-                [
-                    'featureKey' => 'meta_cloud_api',
-                    'featureName' => 'WhatsApp Cloud API Integration',
-                    'description' => 'Official Cloud API integration with phone WhatsApp coexistence, permanent tokens, and WABA templates.',
-                    'planAccess' => true,
-                    'adminOverride' => $business->getFeatureOverride('meta_cloud_api'),
-                    'finalAccess' => $business->hasFeature('meta_cloud_api'),
-                    'overrideReason' => $business->getFeatureOverrideReason('meta_cloud_api'),
-                ],
-                [
-                    'featureKey' => 'ai_bot',
-                    'featureName' => 'Smart AI Customer Assistant',
-                    'description' => 'Autonomous AI assistant handling customer conversations, inquiries, and FAQs on WhatsApp.',
-                    'planAccess' => true,
-                    'adminOverride' => $business->getFeatureOverride('ai_bot'),
-                    'finalAccess' => $business->hasFeature('ai_bot'),
-                    'overrideReason' => $business->getFeatureOverrideReason('ai_bot'),
-                ],
-                [
-                    'featureKey' => 'catalog_sync',
-                    'featureName' => 'Product & Catalog Sync',
-                    'description' => 'Exposes live menu items, categories, variants, and pricing to AI search and customer browsing in chat.',
-                    'planAccess' => true,
-                    'adminOverride' => $business->getFeatureOverride('catalog_sync'),
-                    'finalAccess' => $business->hasFeature('catalog_sync'),
-                    'overrideReason' => $business->getFeatureOverrideReason('catalog_sync'),
-                ],
-                [
-                    'featureKey' => 'order_placement',
-                    'featureName' => 'Automated Order Placement',
-                    'description' => 'Allows AI and table-ordering to create, calculate totals, and record live orders into the kitchen dashboard.',
-                    'planAccess' => true,
-                    'adminOverride' => $business->getFeatureOverride('order_placement'),
-                    'finalAccess' => $business->hasFeature('order_placement'),
-                    'overrideReason' => $business->getFeatureOverrideReason('order_placement'),
-                ],
-                [
-                    'featureKey' => 'voice_ordering',
-                    'featureName' => 'Voice Order Processing',
-                    'description' => 'Speech-to-text multimodal AI transcription for Urdu/English customer voice notes sent in WhatsApp.',
-                    'planAccess' => false,
-                    'adminOverride' => $business->getFeatureOverride('voice_ordering'),
-                    'finalAccess' => $business->hasFeature('voice_ordering'),
-                    'overrideReason' => $business->getFeatureOverrideReason('voice_ordering'),
-                ],
-                [
-                    'featureKey' => 'analytics',
-                    'featureName' => 'Advanced Business Analytics',
-                    'description' => 'In-depth reporting on revenue, order conversion rates, peak rush hours, and customer trends.',
-                    'planAccess' => true,
-                    'adminOverride' => $business->getFeatureOverride('analytics'),
-                    'finalAccess' => $business->hasFeature('analytics'),
-                    'overrideReason' => $business->getFeatureOverrideReason('analytics'),
-                ],
-                [
-                    'featureKey' => 'broadcast',
-                    'featureName' => 'WhatsApp Broadcast Campaigns',
-                    'description' => 'Bulk promotional messaging and deals distribution to opted-in customer contact lists.',
-                    'planAccess' => false,
-                    'adminOverride' => $business->getFeatureOverride('broadcast'),
-                    'finalAccess' => $business->hasFeature('broadcast'),
-                    'overrideReason' => $business->getFeatureOverrideReason('broadcast'),
-                ],
-            ],
+            'plan_access' => $planAccess,
+            'feature_access' => $featureAccess,
             'metrics' => [
                 'customersCount' => $customersCount,
-                'newCustomersCount' => max(0, (int)($customersCount * 0.2)),
-                'returningCustomersCount' => max(0, (int)($customersCount * 0.8)),
+                'newCustomersCount' => null,
+                'returningCustomersCount' => null,
                 'revenue' => $totalRevenue,
                 'totalTransactions' => $orderCount,
                 'completedTransactions' => $completedOrders,
@@ -520,20 +657,48 @@ class SuperAdminController extends Controller
     public function toggleBusinessStatus(Request $request, string $id): JsonResponse
     {
         $business = Business::findOrFail($id);
-        $business->is_active = !$business->is_active;
+        $business->is_active = ! $business->is_active;
+
+        // Persist or clean up suspension details in business metadata
+        $metadata = $business->metadata ?? [];
+        if (is_string($metadata)) {
+            $metadata = json_decode($metadata, true) ?? [];
+        }
+
+        if (! $business->is_active) {
+            $reason = $request->input('reason');
+            $notes = $request->input('notes');
+
+            if ($reason !== null && $reason !== '') {
+                $metadata['suspension_reason'] = $reason;
+            } else {
+                unset($metadata['suspension_reason']);
+            }
+
+            if ($notes !== null && $notes !== '') {
+                $metadata['suspension_notes'] = $notes;
+            } else {
+                unset($metadata['suspension_notes']);
+            }
+            $metadata['suspended_at'] = now()->toIso8601String();
+        } else {
+            // Remove suspension metadata when business is reactivated
+            unset($metadata['suspension_reason'], $metadata['suspension_notes'], $metadata['suspended_at']);
+        }
+        $business->metadata = $metadata;
         $business->save();
 
         // If the business was just suspended, revoke active user sessions
-        if (!$business->is_active) {
+        if (! $business->is_active) {
             foreach ($business->users as $user) {
-                if (!$user->isSuperAdmin()) {
+                if (! $user->isSuperAdmin()) {
                     $hasOtherActive = $user->businesses()
                         ->where('businesses.id', '!=', $business->id)
                         ->where('businesses.is_active', true)
                         ->wherePivot('is_active', true)
                         ->exists();
 
-                    if (!$hasOtherActive) {
+                    if (! $hasOtherActive) {
                         $user->tokens()->delete();
                     }
                 }
@@ -562,10 +727,10 @@ class SuperAdminController extends Controller
 
         $plan = Plan::where('id', $planSlug)
             ->orWhere('slug', $planSlug)
-            ->orWhere('id', 'plan-' . $planSlug)
+            ->orWhere('id', 'plan-'.$planSlug)
             ->first() ?: Plan::where('slug', 'business')->first();
 
-        $trialDays = (int) $request->input('trial_days', 3);
+        $trialDays = (int) $request->input('trial_days', app(PlatformSettingsService::class)->getTrialDays());
 
         $business->approval_status = 'approved';
         $business->is_active = true;
@@ -593,7 +758,7 @@ class SuperAdminController extends Controller
             'approval_status' => 'approved',
             'is_active' => true,
             'trial_ends_at' => $business->trial_ends_at->toIso8601String(),
-            'message' => "Registration approved! 3-day free trial on Business Plan activated for {$business->name}.",
+            'message' => "Registration approved! {$trialDays}-day free trial on Business Plan activated for {$business->name}.",
         ]);
     }
 
@@ -671,42 +836,201 @@ class SuperAdminController extends Controller
         $business = Business::withTrashed()->findOrFail($id);
         $name = $business->name;
 
-        // 1. Revoke member user tokens
-        foreach ($business->users as $u) {
-            $u->tokens()->delete();
+        try {
+            DB::transaction(function () use ($business) {
+                // 1. Revoke tokens and delete user accounts associated exclusively with this business
+                $usersToEvaluate = $business->users;
+                foreach ($usersToEvaluate as $u) {
+                    $u->tokens()->delete();
+
+                    if (! $u->isSuperAdmin()) {
+                        $otherBusinessesCount = $u->businesses()
+                            ->where('businesses.id', '!=', $business->id)
+                            ->count();
+
+                        if ($otherBusinessesCount === 0) {
+                            DB::table('password_reset_tokens')
+                                ->where('email', $u->email)
+                                ->delete();
+
+                            $u->businesses()->detach();
+                            $u->delete();
+                        }
+                    }
+                }
+
+                // 2. Delete physical voice note audio files from disk
+                $messages = Message::where('business_id', $business->id)->get();
+                foreach ($messages as $msg) {
+                    $voicePath = $msg->metadata['voice_file_path'] ?? null;
+                    if (! empty($voicePath) && file_exists($voicePath)) {
+                        @unlink($voicePath);
+                    }
+                }
+
+                // 3. Delete physical uploaded menu flyer documents from disk
+                $flyers = MenuFlyer::where('business_id', $business->id)->get();
+                foreach ($flyers as $flyer) {
+                    if ($flyer->file_path && Storage::disk('public')->exists($flyer->file_path)) {
+                        Storage::disk('public')->delete($flyer->file_path);
+                    }
+                }
+
+                // 4. Delete physical business logo file if custom uploaded
+                if ($business->logo_url && str_contains($business->logo_url, 'business-logos/')) {
+                    $logoPath = 'business-logos/'.basename($business->logo_url);
+                    if (Storage::disk('public')->exists($logoPath)) {
+                        Storage::disk('public')->delete($logoPath);
+                    }
+                }
+
+                // 5. Delete menu item images if uploaded to storage
+                $menuItems = MenuItem::where('business_id', $business->id)->get();
+                foreach ($menuItems as $item) {
+                    if ($item->image_url && str_contains($item->image_url, 'storage/')) {
+                        $relativePath = Str::after($item->image_url, 'storage/');
+                        if (Storage::disk('public')->exists($relativePath)) {
+                            Storage::disk('public')->delete($relativePath);
+                        }
+                    }
+                }
+
+                // 6. Delete knowledge source files from disk if present
+                if (Schema::hasTable('knowledge_sources')) {
+                    $ksList = DB::table('knowledge_sources')
+                        ->where('business_id', $business->id)
+                        ->get();
+                    foreach ($ksList as $ks) {
+                        if (! empty($ks->file_path) && Storage::disk('public')->exists($ks->file_path)) {
+                            Storage::disk('public')->delete($ks->file_path);
+                        }
+                    }
+                }
+
+                // 7. Delete Baileys / WhatsApp session directory on disk if present
+                $baileysSessionDir = storage_path("app/baileys_sessions/{$business->id}");
+                if (is_dir($baileysSessionDir)) {
+                    File::deleteDirectory($baileysSessionDir);
+                }
+
+                // 8. Delete child table records that do not have business_id column directly (via subqueries)
+                if (Schema::hasTable('restaurant_order_items') && Schema::hasTable('restaurant_orders')) {
+                    DB::table('restaurant_order_items')
+                        ->whereIn('restaurant_order_id', function ($query) use ($business) {
+                            $query->select('id')->from('restaurant_orders')->where('business_id', $business->id);
+                        })->delete();
+                }
+
+                if (Schema::hasTable('cart_items') && Schema::hasTable('carts')) {
+                    DB::table('cart_items')
+                        ->whereIn('cart_id', function ($query) use ($business) {
+                            $query->select('id')->from('carts')->where('business_id', $business->id);
+                        })->delete();
+                }
+
+                if (Schema::hasTable('menu_deal_items') && Schema::hasTable('menu_deals')) {
+                    DB::table('menu_deal_items')
+                        ->whereIn('menu_deal_id', function ($query) use ($business) {
+                            $query->select('id')->from('menu_deals')->where('business_id', $business->id);
+                        })->delete();
+                }
+
+                if (Schema::hasTable('menu_item_variants') && Schema::hasTable('menu_items')) {
+                    DB::table('menu_item_variants')
+                        ->whereIn('item_id', function ($query) use ($business) {
+                            $query->select('id')->from('menu_items')->where('business_id', $business->id);
+                        })->delete();
+                }
+
+                if (Schema::hasTable('menu_item_add_ons') && Schema::hasTable('menu_items')) {
+                    DB::table('menu_item_add_ons')
+                        ->whereIn('item_id', function ($query) use ($business) {
+                            $query->select('id')->from('menu_items')->where('business_id', $business->id);
+                        })->delete();
+                }
+
+                if (Schema::hasTable('ai_tool_calls') && Schema::hasTable('ai_runs')) {
+                    DB::table('ai_tool_calls')
+                        ->whereIn('ai_run_id', function ($query) use ($business) {
+                            $query->select('id')->from('ai_runs')->where('business_id', $business->id);
+                        })->delete();
+                }
+
+                if (Schema::hasTable('business_ai_statement_collections') && Schema::hasTable('business_ai_billing_statements')) {
+                    DB::table('business_ai_statement_collections')
+                        ->whereIn('billing_statement_id', function ($query) use ($business) {
+                            $query->select('id')->from('business_ai_billing_statements')->where('business_id', $business->id);
+                        })->delete();
+                }
+
+                // 9. Explicitly delete records from all database tables containing business_id column
+                $tablesToClean = [
+                    'restaurant_order_sequences',
+                    'restaurant_orders',
+                    'carts',
+                    'menu_deals',
+                    'menu_flyers',
+                    'menu_item_variants',
+                    'menu_item_add_ons',
+                    'menu_items',
+                    'menu_categories',
+                    'menu_import_logs',
+                    'ai_provider_calls',
+                    'business_ai_budget_entries',
+                    'business_ai_billing_events',
+                    'business_ai_spend_reservations',
+                    'business_ai_billing_statements',
+                    'business_ai_settings',
+                    'business_ai_credentials',
+                    'business_ai_billing_settings',
+                    'ai_runs',
+                    'knowledge_chunks',
+                    'knowledge_faqs',
+                    'knowledge_sources',
+                    'messages',
+                    'conversations',
+                    'customers',
+                    'whatsapp_gateway_events',
+                    'whatsapp_session_secrets',
+                    'whatsapp_connections',
+                    'business_hours',
+                    'subscriptions',
+                    'business_members',
+                ];
+
+                foreach ($tablesToClean as $table) {
+                    if (Schema::hasTable($table) && Schema::hasColumn($table, 'business_id')) {
+                        DB::table($table)->where('business_id', $business->id)->delete();
+                    }
+                }
+
+                // 10. Force delete business record
+                $business->forceDelete();
+            });
+
+            return ApiResponse::success([
+                'id' => $id,
+                'message' => "Business '{$name}' and all associated database records, user accounts, WhatsApp voice notes, and media files have been permanently purged.",
+            ]);
+        } catch (\Throwable $e) {
+            Log::error("Purge business error for business {$id}: ".$e->getMessage(), [
+                'exception' => get_class($e),
+                'file' => $e->getFile(),
+                'line' => $e->getLine(),
+                'trace' => $e->getTraceAsString(),
+            ]);
+
+            return ApiResponse::error(
+                "Failed to purge business '{$name}': ".$e->getMessage(),
+                'BUSINESS_PURGE_FAILED',
+                500,
+                [
+                    'error_class' => get_class($e),
+                    'file' => basename($e->getFile()),
+                    'line' => $e->getLine(),
+                ]
+            );
         }
-
-        // 2. Delete physical voice note audio files from disk
-        $messages = \App\Models\Message::where('business_id', $business->id)->get();
-        foreach ($messages as $msg) {
-            $voicePath = $msg->metadata['voice_file_path'] ?? null;
-            if (!empty($voicePath) && file_exists($voicePath)) {
-                @unlink($voicePath);
-            }
-        }
-
-        // 3. Delete physical uploaded menu flyer documents from disk
-        $flyers = \App\Models\MenuFlyer::where('business_id', $business->id)->get();
-        foreach ($flyers as $flyer) {
-            if ($flyer->file_path && \Illuminate\Support\Facades\Storage::disk('public')->exists($flyer->file_path)) {
-                \Illuminate\Support\Facades\Storage::disk('public')->delete($flyer->file_path);
-            }
-        }
-
-        // 4. Delete physical business logo file if custom uploaded
-        if ($business->logo_url && str_contains($business->logo_url, 'business-logos/')) {
-            $logoPath = 'business-logos/' . basename($business->logo_url);
-            if (\Illuminate\Support\Facades\Storage::disk('public')->exists($logoPath)) {
-                \Illuminate\Support\Facades\Storage::disk('public')->delete($logoPath);
-            }
-        }
-
-        $business->forceDelete(); // Hard delete from database (cascades to all database tables)
-
-        return ApiResponse::success([
-            'id' => $id,
-            'message' => "Business '{$name}' and all associated database records, WhatsApp voice notes, and media files have been permanently purged.",
-        ]);
     }
 
     /**
@@ -726,7 +1050,8 @@ class SuperAdminController extends Controller
             'activate_immediately' => 'nullable|boolean',
         ]);
 
-        $result = DB::transaction(function () use ($validated) {
+        $configuredTrialDays = app(PlatformSettingsService::class)->getTrialDays();
+        $result = DB::transaction(function () use ($validated, $configuredTrialDays) {
             $user = User::create([
                 'name' => $validated['name'],
                 'email' => $validated['email'],
@@ -742,7 +1067,7 @@ class SuperAdminController extends Controller
 
             $business = Business::create([
                 'name' => $businessName,
-                'slug' => Str::slug($businessName) . '-' . Str::random(5),
+                'slug' => strtolower(Str::slug($businessName).'-'.Str::random(5)),
                 'type' => $businessType,
                 'phone' => $validated['phone'] ?? null,
                 'currency' => $validated['currency'] ?? 'PKR',
@@ -750,7 +1075,7 @@ class SuperAdminController extends Controller
                 'is_active' => $activateImmediately,
                 'approval_status' => $activateImmediately ? 'approved' : 'pending',
                 'requested_plan' => $requestedPlan,
-                'trial_ends_at' => $activateImmediately ? now()->addDays(3) : null,
+                'trial_ends_at' => $activateImmediately ? now()->addDays($configuredTrialDays) : null,
             ]);
 
             BusinessMember::create([
@@ -774,7 +1099,7 @@ class SuperAdminController extends Controller
                 $planSlug = $requestedPlan === 'trial' ? 'business' : $requestedPlan;
                 $plan = Plan::where('id', $planSlug)
                     ->orWhere('slug', $planSlug)
-                    ->orWhere('id', 'plan-' . $planSlug)
+                    ->orWhere('id', 'plan-'.$planSlug)
                     ->first() ?: Plan::where('slug', 'business')->first();
 
                 Subscription::create([
@@ -785,8 +1110,8 @@ class SuperAdminController extends Controller
                     'amount' => 0.00,
                     'currency' => $business->currency ?? 'PKR',
                     'starts_at' => now(),
-                    'trial_ends_at' => now()->addDays(3),
-                    'current_period_ends_at' => now()->addDays(3),
+                    'trial_ends_at' => now()->addDays($configuredTrialDays),
+                    'current_period_ends_at' => now()->addDays($configuredTrialDays),
                 ]);
             }
 
@@ -815,7 +1140,7 @@ class SuperAdminController extends Controller
         $business = Business::findOrFail($id);
         $metadata = $business->metadata ?? [];
         $currentAiState = $business->isAiEnabled();
-        $newAiState = !$currentAiState;
+        $newAiState = ! $currentAiState;
 
         $metadata['ai_active'] = $newAiState;
         $metadata['ai_enabled'] = $newAiState;
@@ -872,7 +1197,7 @@ class SuperAdminController extends Controller
         $whatsAppService->disconnect($business);
 
         return ApiResponse::success([
-            'message' => 'WhatsApp disconnected successfully for ' . $business->name,
+            'message' => 'WhatsApp disconnected successfully for '.$business->name,
             'success' => true,
         ]);
     }
@@ -886,7 +1211,7 @@ class SuperAdminController extends Controller
         $result = $whatsAppService->reconnect($business);
 
         return ApiResponse::success([
-            'message' => 'WhatsApp reconnection initiated for ' . $business->name,
+            'message' => 'WhatsApp reconnection initiated for '.$business->name,
             'result' => $result,
         ]);
     }
@@ -908,7 +1233,7 @@ class SuperAdminController extends Controller
         $connection->refresh();
 
         return ApiResponse::success([
-            'message' => 'Fresh QR code generated for ' . $business->name,
+            'message' => 'Fresh QR code generated for '.$business->name,
             'status' => $connection->status,
             'qr_code' => $connection->qr_code ?? $result['qr_code'] ?? null,
         ]);
@@ -924,7 +1249,7 @@ class SuperAdminController extends Controller
         try {
             DB::connection()->getPdo();
         } catch (\Throwable $e) {
-            $dbStatus = 'down: ' . $e->getMessage();
+            $dbStatus = 'down: '.$e->getMessage();
         }
 
         // 2. Gateway service check (port 3001)
@@ -939,8 +1264,8 @@ class SuperAdminController extends Controller
         }
 
         // 3. Gemini API check
-        $geminiModel = config('ai.gemini.model', 'gemini-3.6-flash');
-        $geminiStatus = 'configured (' . $geminiModel . ')';
+        $geminiModel = app(GlobalAiModelService::class)->current()?->provider_model_id;
+        $geminiStatus = $geminiModel ? 'configured ('.$geminiModel.')' : 'not configured';
 
         return ApiResponse::success([
             'timestamp' => now()->toIso8601String(),
@@ -1058,7 +1383,7 @@ class SuperAdminController extends Controller
             $recentErrors = [];
             if ($conn?->last_error) {
                 $recentErrors[] = [
-                    'id' => 'err-' . $conn->id,
+                    'id' => 'err-'.$conn->id,
                     'timestamp' => $conn->updated_at?->diffForHumans() ?? 'Recent',
                     'message' => $conn->last_error,
                     'details' => 'Gateway socket/API failure',
@@ -1066,7 +1391,7 @@ class SuperAdminController extends Controller
             }
 
             return [
-                'id' => $conn?->id ?? ('conn-' . $business->id),
+                'id' => $conn?->id ?? ('conn-'.$business->id),
                 'businessId' => (string) $business->id,
                 'business_id' => (string) $business->id,
                 'businessName' => $business->name,
@@ -1106,7 +1431,7 @@ class SuperAdminController extends Controller
      */
     public function aiUsageStats(): JsonResponse
     {
-        $activeModel = config('ai.gemini.model', 'gemini-2.0-flash');
+        $activeModel = app(GlobalAiModelService::class)->current()?->provider_model_id;
         $todayStart = now()->startOfDay();
 
         $totalConversations = Conversation::count();
@@ -1120,14 +1445,14 @@ class SuperAdminController extends Controller
             ->count();
 
         $totalFailures = Message::where('status', 'failed')->count();
-        $overallAvgLatency = (int) \App\Models\AiRun::avg('latency_ms');
+        $overallAvgLatency = (int) AiRun::avg('latency_ms');
 
         $businesses = Business::all()->map(function ($b) use ($activeModel) {
             $convCount = Conversation::where('business_id', $b->id)->count();
             $msgCount = Message::where('business_id', $b->id)->where('sender_type', 'ai')->count();
             $toolsCount = Message::where('business_id', $b->id)->where('sender_type', 'ai')->whereNotNull('metadata')->count();
             $failedCount = Message::where('business_id', $b->id)->where('status', 'failed')->count();
-            $avgLatency = (int) \App\Models\AiRun::where('business_id', $b->id)->avg('latency_ms');
+            $avgLatency = (int) AiRun::where('business_id', $b->id)->avg('latency_ms');
 
             $lastAiMsg = Message::where('business_id', $b->id)
                 ->where('sender_type', 'ai')
@@ -1140,7 +1465,7 @@ class SuperAdminController extends Controller
                 'businessName' => $b->name,
                 'businessType' => $b->type?->value ?? (is_string($b->type) ? $b->type : 'restaurant'),
                 'aiEnabled' => $b->isAiEnabled(),
-                'model' => $activeModel,
+                'model' => rescue(fn () => app(BusinessAiRuntimePolicyResolver::class)->resolve($b)->requestedModel, $activeModel),
                 'conversationsCount' => $convCount,
                 'messagesCount' => $msgCount,
                 'toolCallsCount' => $toolsCount,
@@ -1187,7 +1512,7 @@ class SuperAdminController extends Controller
 
         return ApiResponse::success([
             'active_model' => $activeModel,
-            'fallback_models' => ['gemini-2.0-flash'],
+            'fallback_models' => [],
             'total_conversations' => $totalConversations,
             'total_ai_messages' => $totalAiMessages,
             'today_ai_messages' => $todayAiMessages,
@@ -1195,7 +1520,7 @@ class SuperAdminController extends Controller
             'total_failures' => $totalFailures,
             'avg_response_time_ms' => $overallAvgLatency > 0 ? $overallAvgLatency : null,
             'daily_quota_limit' => null,
-            'status' => 'operational',
+            'status' => $activeModel ? 'configured' : 'not_configured',
             'businesses' => $businesses->values(),
             'grouped_errors' => $groupedErrors,
         ]);
@@ -1223,10 +1548,10 @@ class SuperAdminController extends Controller
             $action = $isAi ? 'AI Auto-Reply Sent' : ($isAgent ? 'Agent Reply Sent' : 'Inbound WhatsApp Message');
             $actionType = $isAi ? 'ai' : 'whatsapp';
 
-            $contentPreview = $msg->content ? (mb_strlen($msg->content) > 100 ? mb_substr($msg->content, 0, 100) . '...' : $msg->content) : '[Media / Attachment]';
+            $contentPreview = $msg->content ? (mb_strlen($msg->content) > 100 ? mb_substr($msg->content, 0, 100).'...' : $msg->content) : '[Media / Attachment]';
 
             $activities->push([
-                'id' => 'msg-' . $msg->id,
+                'id' => 'msg-'.$msg->id,
                 'created_at' => $msg->created_at?->toIso8601String(),
                 'timestamp' => $msg->created_at?->diffForHumans() ?? 'Just now',
                 'actorName' => $actorName,
@@ -1249,16 +1574,16 @@ class SuperAdminController extends Controller
         foreach ($recentOrders as $ord) {
             $statusLabel = strtoupper($ord->status ?? 'pending');
             $activities->push([
-                'id' => 'ord-' . $ord->id,
+                'id' => 'ord-'.$ord->id,
                 'created_at' => $ord->created_at?->toIso8601String(),
                 'timestamp' => $ord->created_at?->diffForHumans() ?? 'Just now',
                 'actorName' => $ord->customer_name ?? 'WhatsApp Customer',
                 'actorRole' => 'Customer',
-                'action' => 'Order ' . $statusLabel,
+                'action' => 'Order '.$statusLabel,
                 'actionType' => 'user',
                 'businessId' => (string) $ord->business_id,
                 'businessName' => $ord->business?->name ?? 'System Store',
-                'details' => "Order #ORD-" . substr($ord->id, 0, 6) . " for PKR " . number_format((float) ($ord->total ?? 0)) . " placed (" . ($ord->type ?? 'delivery') . ")",
+                'details' => 'Order #ORD-'.substr($ord->id, 0, 6).' for PKR '.number_format((float) ($ord->total ?? 0)).' placed ('.($ord->type ?? 'delivery').')',
                 'status' => $ord->status === 'cancelled' ? 'warning' : 'success',
             ]);
         }
@@ -1271,16 +1596,16 @@ class SuperAdminController extends Controller
 
         foreach ($recentConnections as $conn) {
             $activities->push([
-                'id' => 'conn-' . $conn->id,
+                'id' => 'conn-'.$conn->id,
                 'created_at' => $conn->updated_at?->toIso8601String(),
-                'timestamp' => $conn->updated_at?->diffForHumans() ?? 'Recently',
+                'timestamp' => $conn->updated_at?->diffForHumans(),
                 'actorName' => $conn->isMetaCloud() ? 'Meta Cloud API Gateway' : 'Baileys Multi-Device Gateway',
                 'actorRole' => 'Transport Engine',
-                'action' => 'WhatsApp Session ' . strtoupper($conn->status),
+                'action' => 'WhatsApp Session '.strtoupper($conn->status),
                 'actionType' => 'whatsapp',
                 'businessId' => (string) $conn->business_id,
                 'businessName' => $conn->business?->name ?? 'System Store',
-                'details' => "Transport socket status updated to {$conn->status}" . ($conn->last_error ? " (Last error: {$conn->last_error})" : ''),
+                'details' => "Transport socket status updated to {$conn->status}".($conn->last_error ? " (Last error: {$conn->last_error})" : ''),
                 'status' => $conn->status === 'connected' ? 'success' : ($conn->status === 'disconnected' ? 'error' : 'warning'),
             ]);
         }
@@ -1292,16 +1617,16 @@ class SuperAdminController extends Controller
 
         foreach ($recentBusinesses as $b) {
             $activities->push([
-                'id' => 'biz-' . $b->id,
+                'id' => 'biz-'.$b->id,
                 'created_at' => $b->created_at?->toIso8601String(),
-                'timestamp' => $b->created_at?->diffForHumans() ?? 'Recently',
+                'timestamp' => $b->created_at?->diffForHumans(),
                 'actorName' => $b->users->first()?->name ?? 'Store Owner',
                 'actorRole' => 'Store Owner',
                 'action' => 'Store Registered',
                 'actionType' => 'business',
                 'businessId' => (string) $b->id,
                 'businessName' => $b->name,
-                'details' => "New " . ($b->type?->value ?? (is_string($b->type) ? $b->type : 'restaurant')) . " store onboarded with phone " . ($b->phone ?? 'N/A'),
+                'details' => 'New '.($b->type?->value ?? (is_string($b->type) ? $b->type : 'restaurant')).' store onboarded with phone '.($b->phone ?? 'N/A'),
                 'status' => 'success',
             ]);
         }
@@ -1334,7 +1659,6 @@ class SuperAdminController extends Controller
             })->values();
         }
 
-
         return ApiResponse::success([
             'total' => $sortedActivities->count(),
             'activities' => $sortedActivities,
@@ -1352,12 +1676,13 @@ class SuperAdminController extends Controller
             $search = strtolower($request->query('search'));
             $query->where(function ($q) use ($search) {
                 $q->whereRaw('LOWER(name) LIKE ?', ["%{$search}%"])
-                  ->orWhereRaw('LOWER(email) LIKE ?', ["%{$search}%"]);
+                    ->orWhereRaw('LOWER(email) LIKE ?', ["%{$search}%"]);
             });
         }
 
         $usersList = $query->latest()->get()->map(function ($u) {
             $biz = $u->businesses->first();
+
             return [
                 'id' => (string) $u->id,
                 'name' => $u->name,
@@ -1367,8 +1692,8 @@ class SuperAdminController extends Controller
                 'status' => 'active',
                 'businessId' => $biz ? (string) $biz->id : null,
                 'businessName' => $biz?->name ?? 'Platform Admin',
-                'joinedAt' => $u->created_at ? $u->created_at->format('M d, Y') : 'Recent',
-                'lastLoginAt' => $u->updated_at ? $u->updated_at->diffForHumans() : 'Recently',
+                'joinedAt' => $u->created_at ? $u->created_at->format('M d, Y') : null,
+                'lastLoginAt' => $u->updated_at ? $u->updated_at->diffForHumans() : null,
             ];
         });
 
@@ -1385,7 +1710,7 @@ class SuperAdminController extends Controller
     {
         $dbPlans = Plan::where('is_active', true)->get();
         if ($dbPlans->isEmpty()) {
-            (new \Database\Seeders\PlanSeeder())->run();
+            (new PlanSeeder)->run();
             $dbPlans = Plan::where('is_active', true)->get();
         }
 
@@ -1397,6 +1722,7 @@ class SuperAdminController extends Controller
                     return true;
                 }
                 $metaPlan = $b->metadata['plan'] ?? 'Pro';
+
                 return strtolower($metaPlan) === strtolower($p->name);
             })->count();
 
@@ -1424,11 +1750,11 @@ class SuperAdminController extends Controller
             $totalRevenue = (float) RestaurantOrder::where('business_id', $b->id)->where('status', '!=', 'cancelled')->sum('total');
 
             return [
-                'id' => $sub?->id ?? ('sub-' . $b->id),
+                'id' => $sub?->id ?? ('sub-'.$b->id),
                 'businessId' => (string) $b->id,
                 'businessName' => $b->name,
                 'planName' => $planName,
-                'planId' => $sub?->plan_id ?? ('plan-' . strtolower($planName)),
+                'planId' => $sub?->plan_id ?? ('plan-'.strtolower($planName)),
                 'billingCycle' => $sub?->billing_cycle ?? 'monthly',
                 'status' => $sub?->status ?? ($b->is_active ? 'active' : 'suspended'),
                 'amount' => $amount,
@@ -1451,6 +1777,8 @@ class SuperAdminController extends Controller
      */
     public function updatePlan(Request $request, string $id): JsonResponse
     {
+        return $this->phaseOneDisabled('Subscription plan editing is disabled while the commercial billing model is being finalized.');
+
         $plan = Plan::findOrFail($id);
 
         $validated = $request->validate([
@@ -1482,6 +1810,8 @@ class SuperAdminController extends Controller
      */
     public function assignPlan(Request $request, string $businessId): JsonResponse
     {
+        return $this->phaseOneDisabled('Subscription plan assignment is disabled while the commercial billing model is being finalized.');
+
         $business = Business::findOrFail($businessId);
 
         $validated = $request->validate([
@@ -1528,7 +1858,7 @@ class SuperAdminController extends Controller
     public function updateFeatureOverride(Request $request, string $id): JsonResponse
     {
         $business = Business::find($id);
-        if (!$business) {
+        if (! $business) {
             return ApiResponse::error('Business not found', 404);
         }
 
@@ -1557,10 +1887,10 @@ class SuperAdminController extends Controller
 
         if ($validated['feature_key'] === 'baileys_gateway' && $validated['admin_override'] === false) {
             try {
-                $whatsAppService = app(\App\Services\WhatsAppService::class);
+                $whatsAppService = app(WhatsAppService::class);
                 $whatsAppService->disconnect($business);
             } catch (\Throwable $e) {
-                \Illuminate\Support\Facades\Log::warning('Failed to disconnect Baileys on feature override: ' . $e->getMessage());
+                Log::warning('Failed to disconnect Baileys on feature override: '.$e->getMessage());
             }
         }
 
@@ -1588,11 +1918,10 @@ class SuperAdminController extends Controller
      */
     public function settings(): JsonResponse
     {
-        $settingRecord = \Illuminate\Support\Facades\DB::table('system_settings')
-            ->where('key', 'platform_settings')
-            ->first();
-
-        $hasSecret = !empty(config('services.whatsapp_gateway.secret')) || !empty(env('GATEWAY_SECRET'));
+        $hasSecret = ! empty(config('services.whatsapp_gateway.secret')) || ! empty(env('GATEWAY_SECRET'));
+        $platform = app(PlatformSettingsService::class);
+        $globalModel = app(GlobalAiModelService::class)->current();
+        $managedCredential = app(ManagedGeminiCredentialService::class)->status();
 
         $defaultSettings = [
             'general' => [
@@ -1601,48 +1930,38 @@ class SuperAdminController extends Controller
                 'defaultCurrency' => 'PKR',
                 'defaultTimezone' => 'Asia/Karachi',
                 'allowPublicSignups' => true,
-                'maintenanceMode' => false,
             ],
             'defaults' => [
                 'defaultPlan' => null,
-                'trialDays' => 14,
-                'autoVerifyEmails' => true,
-                'maxTeamMembersPerBusiness' => 5,
-            ],
-            'businessTypes' => [
-                'restaurant' => true,
-                'retail' => true,
-                'services' => true,
-                'grocery' => true,
+                'trialDays' => $platform->getTrialDays(),
             ],
             'gateway' => [
                 'baileysServerUrl' => config('services.whatsapp_gateway.url', 'http://localhost:3001'),
-                'metaCloudWebhookUrl' => config('app.url') . '/api/v1/whatsapp/events',
+                'metaCloudWebhookUrl' => config('app.url').'/api/v1/whatsapp/events',
                 'session_secret_configured' => $hasSecret,
                 'enableCoexistence' => true,
             ],
-            'aiEngine' => [
-                'defaultModel' => config('ai.gemini.model', 'gemini-2.0-flash'),
-                'maxTokensPerReply' => 400,
-                'ragSimilarityThreshold' => 0.75,
-                'fallbackToHuman' => true,
-            ],
-            'notifications' => [
-                'adminNewSignupAlerts' => true,
-                'gatewayDisconnections' => true,
-                'aiFailureSpikes' => true,
-                'dailyReportEmail' => 'admin@orderpilot.ai',
+            'aiRuntime' => [
+                'defaultModel' => $globalModel ? ['id' => $globalModel->id, 'provider_model_id' => $globalModel->provider_model_id, 'display_name' => $globalModel->display_name] : null,
+                'fallbackEnabled' => true,
+                'fallbackModels' => app(GeminiLlmClient::class)->getRuntimeCandidateModels($globalModel?->provider_model_id),
+                'managedCredential' => $managedCredential,
             ],
         ];
 
-        if ($settingRecord && !empty($settingRecord->value)) {
-            $savedSettings = json_decode($settingRecord->value, true);
-            if (is_array($savedSettings)) {
-                $settings = array_replace_recursive($defaultSettings, $savedSettings);
-                $settings['gateway']['session_secret_configured'] = $hasSecret;
-                unset($settings['gateway']['sessionSecret']);
-                return ApiResponse::success($settings);
+        $savedSettings = $platform->getSettings();
+        if ($savedSettings !== []) {
+            $settings = $defaultSettings;
+            foreach (['general', 'defaults', 'gateway'] as $section) {
+                foreach (array_keys($defaultSettings[$section]) as $key) {
+                    if (array_key_exists($key, $savedSettings[$section] ?? [])) {
+                        $settings[$section][$key] = $savedSettings[$section][$key];
+                    }
+                }
             }
+            $settings['gateway']['session_secret_configured'] = $hasSecret;
+
+            return ApiResponse::success($settings);
         }
 
         return ApiResponse::success($defaultSettings);
@@ -1654,28 +1973,22 @@ class SuperAdminController extends Controller
     public function updateSettings(Request $request): JsonResponse
     {
         $validated = $request->validate([
-            'general' => 'nullable|array',
+            'general' => 'nullable|array:platformName,supportEmail,defaultCurrency,defaultTimezone,allowPublicSignups',
             'general.platformName' => 'nullable|string|max:100',
             'general.supportEmail' => 'nullable|email|max:150',
             'general.defaultCurrency' => 'nullable|string|max:10',
             'general.defaultTimezone' => 'nullable|string|max:50',
             'general.allowPublicSignups' => 'nullable|boolean',
-            'general.maintenanceMode' => 'nullable|boolean',
-            'defaults' => 'nullable|array',
+            'defaults' => 'nullable|array:defaultPlan,trialDays',
             'defaults.defaultPlan' => 'nullable|string|in:Starter,Pro,Business',
             'defaults.trialDays' => 'nullable|integer|min:0|max:365',
-            'defaults.autoVerifyEmails' => 'nullable|boolean',
-            'defaults.maxTeamMembersPerBusiness' => 'nullable|integer|min:1|max:100',
-            'businessTypes' => 'nullable|array',
-            'gateway' => 'nullable|array',
+            'gateway' => 'nullable|array:baileysServerUrl,metaCloudWebhookUrl,enableCoexistence',
             'gateway.baileysServerUrl' => 'nullable|url|max:255',
             'gateway.metaCloudWebhookUrl' => 'nullable|url|max:255',
             'gateway.enableCoexistence' => 'nullable|boolean',
-            'aiEngine' => 'nullable|array',
-            'notifications' => 'nullable|array',
         ]);
 
-        \Illuminate\Support\Facades\DB::table('system_settings')->updateOrInsert(
+        DB::table('system_settings')->updateOrInsert(
             ['key' => 'platform_settings'],
             [
                 'value' => json_encode($validated),
@@ -1688,9 +2001,42 @@ class SuperAdminController extends Controller
             'message' => 'Platform settings saved successfully to database.',
             'settings' => $validated,
         ]);
+    }
 
+    /**
+     * SuperAdmin action: Dispatch password reset instructions to a target user email
+     */
+    public function sendUserPasswordReset(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'email' => 'required|email',
+        ]);
+
+        $authService = app(AuthService::class);
+        $result = $authService->forgotPassword($validated['email']);
+
+        return ApiResponse::success([
+            'message' => "Password reset instructions sent successfully to {$validated['email']}.",
+            'details' => $result['message'],
+        ]);
+    }
+
+    /**
+     * AI quality evaluation metrics layer.
+     */
+    public function aiQualityEvaluation(Request $request): JsonResponse
+    {
+        $businessId = $request->query('business_id');
+        $days = (int) $request->query('days', 30);
+
+        $evalService = app(\App\Domain\AI\Services\AiQualityEvaluationService::class);
+        $result = $evalService->evaluate($businessId ? (string) $businessId : null, $days);
+
+        return ApiResponse::success($result);
+    }
+
+    private function phaseOneDisabled(string $message): JsonResponse
+    {
+        return ApiResponse::error('FEATURE_DISABLED', $message, 410);
     }
 }
-
-
-

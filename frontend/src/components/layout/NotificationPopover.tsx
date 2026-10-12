@@ -26,7 +26,7 @@ export function NotificationPopover() {
 
   // Sync notifications with real active orders
   useEffect(() => {
-    if (orders && orders.length > 0) {
+    if (orders) {
       syncNotificationsFromOrders(orders);
     }
   }, [orders, syncNotificationsFromOrders]);

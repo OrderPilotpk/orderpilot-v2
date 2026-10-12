@@ -19,16 +19,19 @@ return [
 
     'allowed_methods' => ['*'],
 
-    'allowed_origins' => ['*'],
+    'allowed_origins' => array_values(array_filter(explode(',', env('CORS_ALLOWED_ORIGINS', env('FRONTEND_URL', 'http://localhost:5173,http://127.0.0.1:5173,https://staging.orderpilot.pk,https://app.orderpilot.pk,https://admin.orderpilot.pk,https://orderpilot.pk'))))),
 
-    'allowed_origins_patterns' => [],
+    'allowed_origins_patterns' => [
+        '#^https?://(?:[a-z0-9-]+\.)?orderpilot\.pk$#i',
+        '#^https?://(?:[a-z0-9-]+\.)?staging\.orderpilot\.pk$#i',
+    ],
 
     'allowed_headers' => ['*'],
 
     'exposed_headers' => [],
 
-    'max_age' => 0,
+    'max_age' => 86400,
 
-    'supports_credentials' => false,
+    'supports_credentials' => true,
 
 ];

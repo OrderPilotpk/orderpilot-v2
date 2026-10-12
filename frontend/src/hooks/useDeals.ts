@@ -1,12 +1,14 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { dealsApi } from '../api/deals.api';
 import { MenuDeal } from '../types';
+import { useWorkspaceStore } from '../store/workspace.store';
 
 export function useDeals() {
   const queryClient = useQueryClient();
+  const businessId = useWorkspaceStore((s) => s.currentWorkspace?.id || '');
 
   const dealsQuery = useQuery<MenuDeal[]>({
-    queryKey: ['menu-deals'],
+    queryKey: ['menu-deals', businessId],
     queryFn: () => dealsApi.getDeals(),
     staleTime: 10000,
   });
@@ -46,11 +48,25 @@ export function useDeals() {
     },
   });
 
+  const groupsQuery = useQuery<string[]>({
+    queryKey: ['menu-deal-groups', businessId],
+    queryFn: () => dealsApi.getDealGroups(),
+    staleTime: 10000,
+  });
+
+  const createGroupMutation = useMutation({
+    mutationFn: (name: string) => dealsApi.createDealGroup(name),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['menu-deal-groups'] });
+    },
+  });
+
   const renameGroupMutation = useMutation({
     mutationFn: ({ oldGroup, newGroup }: { oldGroup: string; newGroup: string }) =>
       dealsApi.renameGroup(oldGroup, newGroup),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['menu-deals'] });
+      queryClient.invalidateQueries({ queryKey: ['menu-deal-groups'] });
     },
   });
 
@@ -59,12 +75,18 @@ export function useDeals() {
       dealsApi.deleteGroup(groupName, deleteDeals),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['menu-deals'] });
+      queryClient.invalidateQueries({ queryKey: ['menu-deal-groups'] });
     },
   });
 
   return {
     deals: dealsQuery.data || [],
+    groups: groupsQuery.data || [],
     isLoading: dealsQuery.isLoading,
+    isLoadingGroups: groupsQuery.isLoading,
+    isError: dealsQuery.isError,
+    error: dealsQuery.error,
+    refetch: dealsQuery.refetch,
     createDealAsync: createMutation.mutateAsync,
     isCreating: createMutation.isPending,
     updateDealAsync: updateMutation.mutateAsync,
@@ -74,6 +96,8 @@ export function useDeals() {
     bulkDeleteDeals: bulkDeleteMutation.mutateAsync,
     isBulkDeleting: bulkDeleteMutation.isPending,
     toggleAvailability: toggleAvailabilityMutation.mutate,
+    createGroupAsync: createGroupMutation.mutateAsync,
+    isCreatingGroup: createGroupMutation.isPending,
     renameGroupAsync: renameGroupMutation.mutateAsync,
     isRenamingGroup: renameGroupMutation.isPending,
     deleteGroupAsync: deleteGroupMutation.mutateAsync,

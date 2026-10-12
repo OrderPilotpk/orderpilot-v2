@@ -1,4 +1,11 @@
-import { Conversation, ChatMessage } from '../types';
+import {
+  Conversation,
+  ChatMessage,
+  ConversationFilter,
+  ActiveOrderResponse,
+  PresenceInfo,
+  ProfilePictureInfo,
+} from '../types';
 import { apiClient } from './http';
 
 interface ApiResponse<T> {
@@ -7,14 +14,37 @@ interface ApiResponse<T> {
 }
 
 export const conversationsApi = {
-  getConversations: async (): Promise<Conversation[]> => {
-    const res = await apiClient<ApiResponse<Conversation[]>>('/conversations');
+  getConversations: async (params?: {
+    page?: number;
+    per_page?: number;
+    search?: string;
+    filter?: ConversationFilter;
+  }): Promise<Conversation[]> => {
+    const query = new URLSearchParams();
+    if (params?.page) query.append('page', String(params.page));
+    if (params?.per_page) query.append('per_page', String(params.per_page));
+    if (params?.search) query.append('search', params.search);
+    if (params?.filter) query.append('filter', params.filter);
+    const qs = query.toString();
+    const res = await apiClient<ApiResponse<Conversation[]>>(`/conversations${qs ? `?${qs}` : ''}`);
     return Array.isArray(res.data) ? res.data : [];
   },
 
   getConversationById: async (id: string): Promise<Conversation | undefined> => {
     const res = await apiClient<ApiResponse<Conversation>>(`/conversations/${id}`);
     return res.data;
+  },
+
+  getConversationMessages: async (
+    id: string,
+    params?: { page?: number; per_page?: number }
+  ): Promise<ChatMessage[]> => {
+    const query = new URLSearchParams();
+    if (params?.page) query.append('page', String(params.page));
+    if (params?.per_page) query.append('per_page', String(params.per_page));
+    const qs = query.toString();
+    const res = await apiClient<ApiResponse<ChatMessage[]>>(`/conversations/${id}/messages${qs ? `?${qs}` : ''}`);
+    return Array.isArray(res.data) ? res.data : [];
   },
 
   createTestConversation: async (): Promise<Conversation> => {
@@ -80,10 +110,118 @@ export const conversationsApi = {
     return takeover ? conversationsApi.takeover(conversationId) : conversationsApi.returnToAi(conversationId);
   },
 
-  markAsRead: async (conversationId: string): Promise<boolean> => {
-    await apiClient<ApiResponse<any>>(`/conversations/${conversationId}/read`, {
+  markAsRead: async (conversationId: string): Promise<Conversation> => {
+    const res = await apiClient<ApiResponse<Conversation>>(`/conversations/${conversationId}/read`, {
       method: 'POST',
     });
-    return true;
+    return res.data;
+  },
+
+  markAsUnread: async (conversationId: string): Promise<Conversation> => {
+    const res = await apiClient<ApiResponse<Conversation>>(`/conversations/${conversationId}/unread`, {
+      method: 'POST',
+    });
+    return res.data;
+  },
+
+  pinConversation: async (conversationId: string): Promise<Conversation> => {
+    const res = await apiClient<ApiResponse<Conversation>>(`/conversations/${conversationId}/pin`, {
+      method: 'POST',
+    });
+    return res.data;
+  },
+
+  unpinConversation: async (conversationId: string): Promise<Conversation> => {
+    const res = await apiClient<ApiResponse<Conversation>>(`/conversations/${conversationId}/unpin`, {
+      method: 'POST',
+    });
+    return res.data;
+  },
+
+  archiveConversation: async (conversationId: string): Promise<Conversation> => {
+    const res = await apiClient<ApiResponse<Conversation>>(`/conversations/${conversationId}/archive`, {
+      method: 'POST',
+    });
+    return res.data;
+  },
+
+  unarchiveConversation: async (conversationId: string): Promise<Conversation> => {
+    const res = await apiClient<ApiResponse<Conversation>>(`/conversations/${conversationId}/unarchive`, {
+      method: 'POST',
+    });
+    return res.data;
+  },
+
+  blockConversation: async (conversationId: string): Promise<Conversation> => {
+    const res = await apiClient<ApiResponse<Conversation>>(`/conversations/${conversationId}/block`, {
+      method: 'POST',
+    });
+    return res.data;
+  },
+
+  unblockConversation: async (conversationId: string): Promise<Conversation> => {
+    const res = await apiClient<ApiResponse<Conversation>>(`/conversations/${conversationId}/unblock`, {
+      method: 'POST',
+    });
+    return res.data;
+  },
+
+  clearChat: async (conversationId: string): Promise<Conversation> => {
+    const res = await apiClient<ApiResponse<Conversation>>(`/conversations/${conversationId}/clear`, {
+      method: 'POST',
+    });
+    return res.data;
+  },
+
+  searchMessages: async (conversationId: string, query: string): Promise<ChatMessage[]> => {
+    const params = new URLSearchParams({ q: query });
+    const res = await apiClient<ApiResponse<ChatMessage[]>>(`/conversations/${conversationId}/search-messages?${params.toString()}`);
+    return Array.isArray(res.data) ? res.data : [];
+  },
+
+  getMessageContext: async (
+    conversationId: string,
+    messageId: string,
+    options?: { before?: number; after?: number }
+  ): Promise<{
+    target_id: string;
+    messages: ChatMessage[];
+    has_more_before: boolean;
+    has_more_after: boolean;
+  }> => {
+    const params = new URLSearchParams();
+    if (options?.before) params.set('before', String(options.before));
+    if (options?.after) params.set('after', String(options.after));
+    const qs = params.toString() ? `?${params.toString()}` : '';
+    const res = await apiClient<ApiResponse<{
+      target_id: string;
+      messages: ChatMessage[];
+      has_more_before: boolean;
+      has_more_after: boolean;
+    }>>(`/conversations/${conversationId}/messages/${messageId}/context${qs}`);
+    return res.data;
+  },
+
+  bulkDeleteMessages: async (conversationId: string, messageIds: string[]): Promise<{ deleted_count: number }> => {
+    const res = await apiClient<ApiResponse<{ deleted_count: number }>>(`/conversations/${conversationId}/messages/bulk-delete`, {
+      method: 'POST',
+      body: JSON.stringify({ message_ids: messageIds }),
+    });
+    return res.data;
+  },
+
+  getActiveOrder: async (conversationId: string): Promise<ActiveOrderResponse> => {
+    const res = await apiClient<ApiResponse<ActiveOrderResponse>>(`/conversations/${conversationId}/active-order`);
+    return res.data;
+  },
+
+  getPresence: async (conversationId: string): Promise<PresenceInfo> => {
+    const res = await apiClient<ApiResponse<PresenceInfo>>(`/conversations/${conversationId}/presence`);
+    return res.data;
+  },
+
+  getProfilePicture: async (conversationId: string): Promise<ProfilePictureInfo> => {
+    const res = await apiClient<ApiResponse<ProfilePictureInfo>>(`/conversations/${conversationId}/profile-picture`);
+    return res.data;
   },
 };

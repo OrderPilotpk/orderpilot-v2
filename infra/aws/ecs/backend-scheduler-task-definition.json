@@ -1,0 +1,64 @@
+{
+  "family": "orderpilot-backend-scheduler",
+  "networkMode": "awsvpc",
+  "requiresCompatibilities": ["FARGATE"],
+  "cpu": "256",
+  "memory": "512",
+  "executionRoleArn": "EXECUTION_ROLE_ARN",
+  "taskRoleArn": "TASK_ROLE_ARN",
+  "containerDefinitions": [
+    {
+      "name": "orderpilot-scheduler",
+      "image": "AWS_ACCOUNT_ID.dkr.ecr.AWS_REGION.amazonaws.com/ECR_REPOSITORY:IMAGE_TAG",
+      "essential": true,
+      "command": ["php", "artisan", "schedule:work"],
+      "stopTimeout": 60,
+      "logConfiguration": {
+        "logDriver": "awslogs",
+        "options": {
+          "awslogs-group": "LOG_GROUP",
+          "awslogs-region": "AWS_REGION",
+          "awslogs-stream-prefix": "scheduler",
+          "awslogs-create-group": "true"
+        }
+      },
+      "secrets": [
+        { "name": "APP_KEY", "valueFrom": "SECRET_ARNS:APP_KEY::" },
+        { "name": "DB_CONNECTION", "valueFrom": "SECRET_ARNS:DB_CONNECTION::" },
+        { "name": "DB_HOST", "valueFrom": "SECRET_ARNS:DB_HOST::" },
+        { "name": "DB_PORT", "valueFrom": "SECRET_ARNS:DB_PORT::" },
+        { "name": "DB_DATABASE", "valueFrom": "SECRET_ARNS:DB_DATABASE::" },
+        { "name": "DB_USERNAME", "valueFrom": "SECRET_ARNS:DB_USERNAME::" },
+        { "name": "DB_PASSWORD", "valueFrom": "SECRET_ARNS:DB_PASSWORD::" },
+        { "name": "DB_URL", "valueFrom": "SECRET_ARNS:DB_URL::" },
+        { "name": "CACHE_STORE", "valueFrom": "SECRET_ARNS:CACHE_STORE::" },
+        { "name": "QUEUE_CONNECTION", "valueFrom": "SECRET_ARNS:QUEUE_CONNECTION::" },
+        { "name": "REDIS_HOST", "valueFrom": "SECRET_ARNS:REDIS_HOST::" },
+        { "name": "REDIS_PORT", "valueFrom": "SECRET_ARNS:REDIS_PORT::" },
+        { "name": "REDIS_PASSWORD", "valueFrom": "SECRET_ARNS:REDIS_PASSWORD::" },
+        { "name": "REDIS_URL", "valueFrom": "SECRET_ARNS:REDIS_URL::" },
+        { "name": "FILESYSTEM_DISK", "valueFrom": "SECRET_ARNS:FILESYSTEM_DISK::" },
+        { "name": "AWS_BUCKET", "valueFrom": "SECRET_ARNS:AWS_BUCKET::" },
+        { "name": "AWS_DEFAULT_REGION", "valueFrom": "SECRET_ARNS:AWS_DEFAULT_REGION::" },
+        { "name": "AWS_USE_PATH_STYLE_ENDPOINT", "valueFrom": "SECRET_ARNS:AWS_USE_PATH_STYLE_ENDPOINT::" },
+        { "name": "GEMINI_API_KEY", "valueFrom": "SECRET_ARNS:GEMINI_API_KEY::" },
+        { "name": "META_SYSTEM_USER_TOKEN", "valueFrom": "SECRET_ARNS:META_SYSTEM_USER_TOKEN::" },
+        { "name": "MAIL_MAILER", "valueFrom": "SECRET_ARNS:MAIL_MAILER::" },
+        { "name": "MAIL_HOST", "valueFrom": "SECRET_ARNS:MAIL_HOST::" },
+        { "name": "MAIL_PORT", "valueFrom": "SECRET_ARNS:MAIL_PORT::" },
+        { "name": "MAIL_USERNAME", "valueFrom": "SECRET_ARNS:MAIL_USERNAME::" },
+        { "name": "MAIL_PASSWORD", "valueFrom": "SECRET_ARNS:MAIL_PASSWORD::" },
+        { "name": "MAIL_ENCRYPTION", "valueFrom": "SECRET_ARNS:MAIL_ENCRYPTION::" },
+        { "name": "MAIL_FROM_ADDRESS", "valueFrom": "SECRET_ARNS:MAIL_FROM_ADDRESS::" },
+        { "name": "MAIL_FROM_NAME", "valueFrom": "SECRET_ARNS:MAIL_FROM_NAME::" }
+      ],
+      "environment": [
+        { "name": "APP_ENV", "value": "production" },
+        { "name": "APP_DEBUG", "value": "false" },
+        { "name": "RUN_MIGRATIONS", "value": "false" },
+        { "name": "APP_URL", "value": "https://api.orderpilot.pk" },
+        { "name": "FRONTEND_URL", "value": "https://app.orderpilot.pk" }
+      ]
+    }
+  ]
+}

@@ -6,8 +6,13 @@ import { cn } from '../../lib/utils';
 
 export function HeaderDateFilter() {
   const location = useLocation();
+  const isDashboard = location.pathname === '/' || location.pathname === '/dashboard';
   const isAnalytics = location.pathname.startsWith('/analytics');
   const scope: DateFilterScope = isAnalytics ? 'analytics' : 'orders';
+
+  if (isDashboard) {
+    return null;
+  }
 
   const {
     getFilter,
@@ -64,7 +69,9 @@ export function HeaderDateFilter() {
   const handleApplyCustom = (e: React.FormEvent) => {
     e.preventDefault();
     if (customStart && customEnd) {
-      setCustomRange(customStart, customEnd, scope);
+      const start = customStart <= customEnd ? customStart : customEnd;
+      const end = customStart <= customEnd ? customEnd : customStart;
+      setCustomRange(start, end, scope);
       setIsOpen(false);
     }
   };

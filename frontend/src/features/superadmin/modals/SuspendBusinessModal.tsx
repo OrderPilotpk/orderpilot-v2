@@ -3,10 +3,10 @@ import { AlertTriangle, X } from 'lucide-react';
 import { Business } from '../mock/mockAdminData';
 
 interface SuspendBusinessModalProps {
-  business: Business | null;
+  business: (Business & { isActive?: boolean }) | null;
   isOpen: boolean;
   onClose: () => void;
-  onConfirm: (businessId: string, newStatus: 'active' | 'suspended', reason?: string) => void;
+  onConfirm: (businessId: string, newStatus: 'active' | 'suspended', reason?: string, notes?: string) => void;
 }
 
 export function SuspendBusinessModal({ business, isOpen, onClose, onConfirm }: SuspendBusinessModalProps) {
@@ -15,11 +15,17 @@ export function SuspendBusinessModal({ business, isOpen, onClose, onConfirm }: S
 
   if (!isOpen || !business) return null;
 
-  const isSuspending = business.status === 'active' || business.status === 'trial';
+  const isSuspending = business.isActive !== undefined
+    ? business.isActive
+    : business.status === 'active' || business.status === 'trial';
 
   const handleAction = () => {
-    const finalReason = isSuspending ? `${reason}${customNotes ? `: ${customNotes}` : ''}` : undefined;
-    onConfirm(business.id, isSuspending ? 'suspended' : 'active', finalReason);
+    onConfirm(
+      business.id,
+      isSuspending ? 'suspended' : 'active',
+      isSuspending ? reason : undefined,
+      isSuspending ? customNotes.trim() || undefined : undefined
+    );
     onClose();
   };
 

@@ -53,7 +53,8 @@ describe('Super Admin Stale Workspace & Impersonation Context Regression Tests',
 
     // Verification:
     expect(loginResult.user.is_superadmin).toBe(true);
-    expect(localStorage.getItem('orderpilot_token')).toBe('superadmin_jwt_token');
+    expect(localStorage.getItem('orderpilot_token')).toBeNull();
+    expect(localStorage.getItem('orderpilot_session_active')).toBe('true');
     // Stale business ID must be purged
     expect(localStorage.getItem('orderpilot_business_id')).toBeNull();
     expect(localStorage.getItem('orderpilot_impersonating_from_admin')).toBeNull();
@@ -87,13 +88,14 @@ describe('Super Admin Stale Workspace & Impersonation Context Regression Tests',
     const loginResult = await authApi.login('owner@karachibiryani.pk', 'OwnerPass123!');
 
     expect(loginResult.user.is_superadmin).toBe(false);
-    expect(localStorage.getItem('orderpilot_token')).toBe('owner_jwt_token');
+    expect(localStorage.getItem('orderpilot_token')).toBeNull();
+    expect(localStorage.getItem('orderpilot_session_active')).toBe('true');
     expect(localStorage.getItem('orderpilot_business_id')).toBe('biz_biryani_123');
   });
 
   it('Test C: Intentional Super Admin store impersonation retains business ID and enables workspace headers', async () => {
     // 1. Super Admin initiates impersonation
-    localStorage.setItem('orderpilot_token', 'superadmin_jwt_token');
+    localStorage.setItem('orderpilot_session_active', 'true');
     localStorage.setItem('orderpilot_business_id', 'impersonated_biz_777');
     localStorage.setItem('orderpilot_impersonating_from_admin', 'true');
     localStorage.setItem('orderpilot_impersonated_business_name', 'Target Impersonated Store');
@@ -111,14 +113,14 @@ describe('Super Admin Stale Workspace & Impersonation Context Regression Tests',
     await apiClient('/workspace');
 
     // Verification: X-Business-Id is passed for intentional impersonation
-    expect(capturedHeaders['Authorization']).toBe('Bearer superadmin_jwt_token');
+    expect(capturedHeaders['Authorization']).toBeUndefined();
     expect(capturedHeaders['X-Business-Id']).toBe('impersonated_biz_777');
     expect(localStorage.getItem('orderpilot_impersonating_from_admin')).toBe('true');
   });
 
   it('Test D: Logout and clearAuth remove token, business ID, and all impersonation state', async () => {
     // Set active auth & impersonation state
-    localStorage.setItem('orderpilot_token', 'active_token');
+    localStorage.setItem('orderpilot_session_active', 'true');
     localStorage.setItem('orderpilot_business_id', 'active_biz_id');
     localStorage.setItem('orderpilot_impersonating_from_admin', 'true');
     localStorage.setItem('orderpilot_impersonated_business_name', 'Impersonated Name');
@@ -131,13 +133,14 @@ describe('Super Admin Stale Workspace & Impersonation Context Regression Tests',
     // Perform API logout
     await authApi.logout();
 
+    expect(localStorage.getItem('orderpilot_session_active')).toBeNull();
     expect(localStorage.getItem('orderpilot_token')).toBeNull();
     expect(localStorage.getItem('orderpilot_business_id')).toBeNull();
     expect(localStorage.getItem('orderpilot_impersonating_from_admin')).toBeNull();
     expect(localStorage.getItem('orderpilot_impersonated_business_name')).toBeNull();
 
     // Set state again and test clearAuth() store helper
-    localStorage.setItem('orderpilot_token', 'active_token_2');
+    localStorage.setItem('orderpilot_session_active', 'true');
     localStorage.setItem('orderpilot_business_id', 'active_biz_id_2');
     localStorage.setItem('orderpilot_impersonating_from_admin', 'true');
     localStorage.setItem('orderpilot_impersonated_business_name', 'Impersonated Name 2');

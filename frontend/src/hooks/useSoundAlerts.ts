@@ -8,8 +8,9 @@ import { soundAlertService } from '../services/soundAlert.service';
  * triggering spoken audio alerts when enabled.
  */
 export function useSoundAlerts() {
-  const { orders } = useOrders();
-  const { conversations } = useInbox();
+  const { orders } = useOrders({ limit: 100 });
+  // Preserve the alert baseline without enabling a global polling timer.
+  const { conversations } = useInbox({ polling: false });
 
   const isOrdersInitializedRef = useRef(false);
   const isConvsInitializedRef = useRef(false);

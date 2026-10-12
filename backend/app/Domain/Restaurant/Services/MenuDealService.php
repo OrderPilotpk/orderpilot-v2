@@ -3,9 +3,11 @@
 namespace App\Domain\Restaurant\Services;
 
 use App\Models\MenuDeal;
+use App\Models\MenuDealGroup;
 use App\Models\MenuDealItem;
 use App\Models\MenuItem;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
 
 class MenuDealService
 {
@@ -15,7 +17,7 @@ class MenuDealService
     public function getDeals(string $businessId): array
     {
         $deals = MenuDeal::where('business_id', $businessId)
-            ->with(['items.menuItem.variants'])
+            ->with(['items.menuItem.variants', 'items.variant'])
             ->orderBy('group_name')
             ->orderBy('created_at', 'desc')
             ->get();
@@ -44,21 +46,47 @@ class MenuDealService
                     : [],
             ]);
 
-            if (!empty($data['items']) && is_array($data['items'])) {
+            if (! empty($data['items']) && is_array($data['items'])) {
                 foreach ($data['items'] as $itemData) {
                     $menuItemId = $itemData['menu_item_id'] ?? null;
-                    if (!$menuItemId) continue;
+                    if (! $menuItemId) {
+                        continue;
+                    }
+
+                    $menuItem = MenuItem::where('business_id', $businessId)->with('variants')->find($menuItemId);
+                    if (! $menuItem) {
+                        throw ValidationException::withMessages([
+                            'items' => ['The selected menu item does not belong to this business.'],
+                        ]);
+                    }
+
+                    if (! $menuItem->is_available) {
+                        throw ValidationException::withMessages([
+                            'items' => ["The menu item '{$menuItem->name}' is sold out / unavailable and cannot be added to a deal."],
+                        ]);
+                    }
+
+                    $variantId = $itemData['variant_id'] ?? null;
+                    if (! $variantId && ! empty($itemData['special_instructions'])) {
+                        $matchedVariant = $menuItem->variants->first(fn ($v) => (string) $v->id === (string) $itemData['special_instructions'] ||
+                            mb_strtolower($v->name) === mb_strtolower($itemData['special_instructions'])
+                        );
+                        if ($matchedVariant) {
+                            $variantId = (string) $matchedVariant->id;
+                        }
+                    }
 
                     MenuDealItem::create([
                         'menu_deal_id' => $deal->id,
-                        'menu_item_id' => $menuItemId,
+                        'menu_item_id' => $menuItem->id,
+                        'variant_id' => $variantId,
                         'quantity' => max((int) ($itemData['quantity'] ?? 1), 1),
                         'special_instructions' => $itemData['special_instructions'] ?? null,
                     ]);
                 }
             }
 
-            return $this->formatDeal($deal->fresh(['items.menuItem.variants']));
+            return $this->formatDeal($deal->fresh(['items.menuItem.variants', 'items.variant']));
         });
     }
 
@@ -69,7 +97,7 @@ class MenuDealService
     {
         $deal = MenuDeal::where('business_id', $businessId)->findOrFail($dealId);
 
-        return DB::transaction(function () use ($deal, $data) {
+        return DB::transaction(function () use ($deal, $businessId, $data) {
             $deal->update([
                 'group_name' => isset($data['group_name']) ? trim((string) $data['group_name']) : $deal->group_name,
                 'name' => isset($data['name']) ? trim((string) $data['name']) : $deal->name,
@@ -88,18 +116,44 @@ class MenuDealService
                 $deal->items()->delete();
                 foreach ($data['items'] as $itemData) {
                     $menuItemId = $itemData['menu_item_id'] ?? null;
-                    if (!$menuItemId) continue;
+                    if (! $menuItemId) {
+                        continue;
+                    }
+
+                    $menuItem = MenuItem::where('business_id', $businessId)->with('variants')->find($menuItemId);
+                    if (! $menuItem) {
+                        throw ValidationException::withMessages([
+                            'items' => ['The selected menu item does not belong to this business.'],
+                        ]);
+                    }
+
+                    if (! $menuItem->is_available) {
+                        throw ValidationException::withMessages([
+                            'items' => ["The menu item '{$menuItem->name}' is sold out / unavailable and cannot be added to a deal."],
+                        ]);
+                    }
+
+                    $variantId = $itemData['variant_id'] ?? null;
+                    if (! $variantId && ! empty($itemData['special_instructions'])) {
+                        $matchedVariant = $menuItem->variants->first(fn ($v) => (string) $v->id === (string) $itemData['special_instructions'] ||
+                            mb_strtolower($v->name) === mb_strtolower($itemData['special_instructions'])
+                        );
+                        if ($matchedVariant) {
+                            $variantId = (string) $matchedVariant->id;
+                        }
+                    }
 
                     MenuDealItem::create([
                         'menu_deal_id' => $deal->id,
-                        'menu_item_id' => $menuItemId,
+                        'menu_item_id' => $menuItem->id,
+                        'variant_id' => $variantId,
                         'quantity' => max((int) ($itemData['quantity'] ?? 1), 1),
                         'special_instructions' => $itemData['special_instructions'] ?? null,
                     ]);
                 }
             }
 
-            return $this->formatDeal($deal->fresh(['items.menuItem.variants']));
+            return $this->formatDeal($deal->fresh(['items.menuItem.variants', 'items.variant']));
         });
     }
 
@@ -109,6 +163,7 @@ class MenuDealService
     public function deleteDeal(string $businessId, string $dealId): bool
     {
         $deal = MenuDeal::where('business_id', $businessId)->findOrFail($dealId);
+
         return (bool) $deal->delete();
     }
 
@@ -128,34 +183,157 @@ class MenuDealService
     public function toggleAvailability(string $businessId, string $dealId): array
     {
         $deal = MenuDeal::where('business_id', $businessId)->findOrFail($dealId);
-        $deal->update(['is_available' => !$deal->is_available]);
-        return $this->formatDeal($deal->fresh(['items.menuItem.variants']));
+        $deal->update(['is_available' => ! $deal->is_available]);
+
+        return $this->formatDeal($deal->fresh(['items.menuItem.variants', 'items.variant']));
     }
 
     /**
-     * Rename a deal group across all deals in the business.
+     * Get all deal groups for a business (persisted + derived from existing deals + default).
+     */
+    public function getDealGroups(string $businessId): array
+    {
+        $persisted = MenuDealGroup::where('business_id', $businessId)->orderBy('name')->pluck('name')->all();
+        $fromDeals = MenuDeal::where('business_id', $businessId)
+            ->whereNotNull('group_name')
+            ->distinct()
+            ->pluck('group_name')
+            ->all();
+
+        $all = array_merge(['Special Deals'], $persisted, $fromDeals);
+        $unique = [];
+        $seen = [];
+        foreach ($all as $group) {
+            $trimmed = trim((string) $group);
+            if ($trimmed === '') {
+                continue;
+            }
+            $lower = mb_strtolower($trimmed);
+            if (! isset($seen[$lower])) {
+                $seen[$lower] = true;
+                $unique[] = $trimmed;
+            }
+        }
+
+        return $unique;
+    }
+
+    /**
+     * Persist a new deal group independently.
+     */
+    public function createDealGroup(string $businessId, string $name): string
+    {
+        $trimmed = trim($name);
+        if ($trimmed === '') {
+            throw ValidationException::withMessages([
+                'name' => ['Group name cannot be blank.'],
+            ]);
+        }
+
+        $lower = mb_strtolower($trimmed);
+        $exists = MenuDealGroup::where('business_id', $businessId)
+            ->whereRaw('LOWER(name) = ?', [$lower])
+            ->exists()
+            || MenuDeal::where('business_id', $businessId)
+            ->whereRaw('LOWER(group_name) = ?', [$lower])
+            ->exists();
+
+        if ($exists) {
+            throw ValidationException::withMessages([
+                'name' => ['A deal group with this name already exists in this restaurant.'],
+            ]);
+        }
+
+        MenuDealGroup::create([
+            'business_id' => $businessId,
+            'name' => $trimmed,
+        ]);
+
+        return $trimmed;
+    }
+
+    /**
+     * Rename a deal group across persisted groups and all deals in the business.
      */
     public function renameGroup(string $businessId, string $oldGroup, string $newGroup): int
     {
-        return MenuDeal::where('business_id', $businessId)
-            ->where('group_name', $oldGroup)
-            ->update(['group_name' => trim($newGroup)]);
+        $trimmedOld = trim($oldGroup);
+        $trimmedNew = trim($newGroup);
+
+        if ($trimmedNew === '') {
+            throw ValidationException::withMessages([
+                'new_group' => ['New group name cannot be blank.'],
+            ]);
+        }
+
+        if (mb_strtolower($trimmedOld) === mb_strtolower($trimmedNew)) {
+            return 0;
+        }
+
+        $lowerNew = mb_strtolower($trimmedNew);
+        $duplicateExists = MenuDealGroup::where('business_id', $businessId)
+            ->where('name', '!=', $trimmedOld)
+            ->whereRaw('LOWER(name) = ?', [$lowerNew])
+            ->exists()
+            || MenuDeal::where('business_id', $businessId)
+            ->where('group_name', '!=', $trimmedOld)
+            ->whereRaw('LOWER(group_name) = ?', [$lowerNew])
+            ->exists();
+
+        if ($duplicateExists) {
+            throw ValidationException::withMessages([
+                'new_group' => ['A deal group with this name already exists in this restaurant.'],
+            ]);
+        }
+
+        return DB::transaction(function () use ($businessId, $trimmedOld, $trimmedNew) {
+            $groupRow = MenuDealGroup::where('business_id', $businessId)
+                ->where('name', $trimmedOld)
+                ->first();
+
+            if ($groupRow) {
+                $groupRow->update(['name' => $trimmedNew]);
+            } else {
+                MenuDealGroup::firstOrCreate([
+                    'business_id' => $businessId,
+                    'name' => $trimmedNew,
+                ]);
+            }
+
+            return MenuDeal::where('business_id', $businessId)
+                ->where('group_name', $trimmedOld)
+                ->update(['group_name' => $trimmedNew]);
+        });
     }
 
     /**
-     * Delete a deal group across all deals in the business (reassigns to 'Special Deals' or deletes).
+     * Delete a deal group across persisted groups and deals in the business (reassigns to 'Special Deals' or deletes).
      */
     public function deleteGroup(string $businessId, string $groupName, bool $deleteDeals = false): int
     {
-        if ($deleteDeals) {
-            return MenuDeal::where('business_id', $businessId)
-                ->where('group_name', $groupName)
-                ->delete();
+        $trimmed = trim($groupName);
+
+        if (mb_strtolower($trimmed) === mb_strtolower('Special Deals')) {
+            throw ValidationException::withMessages([
+                'group_name' => ['The default group "Special Deals" cannot be deleted.'],
+            ]);
         }
 
-        return MenuDeal::where('business_id', $businessId)
-            ->where('group_name', $groupName)
-            ->update(['group_name' => 'Special Deals']);
+        return DB::transaction(function () use ($businessId, $trimmed, $deleteDeals) {
+            MenuDealGroup::where('business_id', $businessId)
+                ->where('name', $trimmed)
+                ->delete();
+
+            if ($deleteDeals) {
+                return MenuDeal::where('business_id', $businessId)
+                    ->where('group_name', $trimmed)
+                    ->delete();
+            }
+
+            return MenuDeal::where('business_id', $businessId)
+                ->where('group_name', $trimmed)
+                ->update(['group_name' => 'Special Deals']);
+        });
     }
 
     /**
@@ -165,26 +343,33 @@ class MenuDealService
     {
         $items = $deal->items->map(function (MenuDealItem $item) {
             $baseName = (string) ($item->menuItem?->name ?? 'Menu Item');
-            $variantName = $item->special_instructions ? trim($item->special_instructions) : null;
-            $displayName = $variantName && !str_contains($baseName, "({$variantName})")
+
+            // Prefer stable variant relation if present
+            $variant = $item->variant;
+            if (! $variant && $item->variant_id && $item->menuItem) {
+                $variant = $item->menuItem->variants?->firstWhere('id', $item->variant_id);
+            }
+            if (! $variant && $item->special_instructions && $item->menuItem) {
+                $rawVariants = $item->menuItem->variants ?? collect();
+                $variant = $rawVariants->first(fn ($v) => mb_strtolower($v->name) === mb_strtolower($item->special_instructions)
+                    || (string) $v->id === (string) $item->special_instructions
+                );
+            }
+
+            $variantName = $variant ? $variant->name : ($item->special_instructions ? trim($item->special_instructions) : null);
+            $displayName = $variantName && ! str_contains($baseName, "({$variantName})")
                 ? "{$baseName} ({$variantName})"
                 : $baseName;
 
             $price = (float) ($item->menuItem?->price ?? 0);
-            if ($variantName && $item->menuItem) {
-                $rawVariants = $item->menuItem->variants ?? collect();
-                $matchedVariant = $rawVariants->first(fn($v) =>
-                    mb_strtolower($v->name) === mb_strtolower($variantName)
-                    || (string)$v->id === (string)$variantName
-                );
-                if ($matchedVariant) {
-                    $price = (float) ($matchedVariant->price_override ?? $matchedVariant->price ?? $price);
-                }
+            if ($variant) {
+                $price = (float) ($variant->price_override ?? $variant->price ?? $price);
             }
 
             return [
                 'id' => (string) $item->id,
                 'menu_item_id' => (string) $item->menu_item_id,
+                'variant_id' => $item->variant_id ?: ($variant ? (string) $variant->id : null),
                 'name' => $displayName,
                 'quantity' => (int) $item->quantity,
                 'price' => $price,

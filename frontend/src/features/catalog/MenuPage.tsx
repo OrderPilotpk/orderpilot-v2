@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { toast } from 'sonner';
 import { useCatalog } from '../../hooks/useCatalog';
 import { MenuItemForm } from './MenuItemForm';
@@ -41,6 +41,9 @@ export function MenuPage() {
     items,
     categories,
     isLoading,
+    isError,
+    error,
+    refetch,
     toggleAvailability,
     deleteItemAsync,
     bulkDeleteItems,
@@ -120,9 +123,9 @@ export function MenuPage() {
       onCommit: async () => {
         try {
           await deleteItemAsync(item.id);
-        } catch (err) {
+        } catch (err: any) {
           console.error('Failed to delete menu item:', err);
-          showToast(`Failed to delete "${item.name}". Please try again.`, 'error');
+          showToast(err?.response?.data?.message || err?.message || `Failed to delete "${item.name}". Please try again.`, 'error');
           setHiddenItemIds((prev) => {
             const next = new Set(prev);
             next.delete(item.id);
@@ -133,10 +136,18 @@ export function MenuPage() {
     });
   };
 
+  // Visible item IDs based on active filter
+  const visibleItemIds = filteredItems.map((item) => item.id);
+
+  // Clear selection whenever category or search filter changes
+  useEffect(() => {
+    setSelectedItemIds([]);
+  }, [selectedCategory, searchQuery]);
+
   // Bulk Item Delete with instant optimistic UI + 10s Undo Toast
   const handleBulkDelete = () => {
-    if (selectedItemIds.length === 0) return;
-    const idsToDelete = [...selectedItemIds];
+    const idsToDelete = selectedItemIds.filter((id) => visibleItemIds.includes(id));
+    if (idsToDelete.length === 0) return;
     const count = idsToDelete.length;
 
     // 1. Optimistically hide all selected items immediately
@@ -163,9 +174,9 @@ export function MenuPage() {
       onCommit: async () => {
         try {
           await bulkDeleteItems(idsToDelete);
-        } catch (err) {
+        } catch (err: any) {
           console.error('Failed bulk delete:', err);
-          showToast('Failed to delete selected items.', 'error');
+          showToast(err?.response?.data?.message || err?.message || 'Failed to delete selected items.', 'error');
           setHiddenItemIds((prev) => {
             const next = new Set(prev);
             idsToDelete.forEach((id) => next.delete(id));
@@ -183,16 +194,16 @@ export function MenuPage() {
     );
   };
 
+  const allFilteredSelected =
+    visibleItemIds.length > 0 && visibleItemIds.every((id) => selectedItemIds.includes(id));
+
   const toggleSelectAll = () => {
-    if (selectedItemIds.length === filteredItems.length && filteredItems.length > 0) {
-      setSelectedItemIds([]);
+    if (allFilteredSelected) {
+      setSelectedItemIds((prev) => prev.filter((id) => !visibleItemIds.includes(id)));
     } else {
-      setSelectedItemIds(filteredItems.map((i) => i.id));
+      setSelectedItemIds((prev) => Array.from(new Set([...prev, ...visibleItemIds])));
     }
   };
-
-  const allFilteredSelected =
-    filteredItems.length > 0 && selectedItemIds.length === filteredItems.length;
 
   return (
     <div className="space-y-6 relative">
@@ -247,9 +258,7 @@ export function MenuPage() {
           <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900">
             Menu Catalog
           </h1>
-          <p className="text-sm text-slate-500 mt-1">
-            Manage your dishes, availability toggles, pricing, and WhatsApp AI ground-truth knowledge.
-          </p>
+
         </div>
 
         <div className="grid grid-cols-2 sm:flex sm:flex-wrap sm:items-center gap-2 sm:gap-2.5 shrink-0 w-full sm:w-auto mt-2 sm:mt-0">
@@ -327,6 +336,23 @@ export function MenuPage() {
       {/* Menu Flyer Image & Document Uploader - Conditionally visible */}
       {showFlyerSection && (
         <MenuFlyerUploader onClose={() => setShowFlyerSection(false)} />
+      )}
+
+      {/* Error State Banner if API fails */}
+      {isError && (
+        <div className="p-4 rounded-2xl bg-rose-50 border border-rose-200 flex items-center justify-between gap-4 text-rose-800">
+          <div className="text-xs font-semibold">
+            Failed to load menu catalog data. {error instanceof Error ? error.message : 'Please check your connection.'}
+          </div>
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => refetch()}
+            className="bg-white border-rose-200 text-rose-700 hover:bg-rose-100 text-xs font-bold"
+          >
+            Retry
+          </Button>
+        </div>
       )}
 
       {/* Pure CSS Slider Container for Menu & Deals Views */}
@@ -451,6 +477,14 @@ export function MenuPage() {
                     filteredItems.map((item) => {
                       const isSelected = selectedItemIds.includes(item.id);
                       const isDeletingThis = deletingItemId === item.id;
+                      const hasAiStructuredData = Boolean(
+                        item.aiDetails &&
+                          (item.aiDetails.dietaryType ||
+                            item.aiDetails.spiceLevel ||
+                            item.aiDetails.prepTimeMinutes ||
+                            item.aiDetails.servingSize ||
+                            (item.aiDetails.ingredients && item.aiDetails.ingredients.length > 0))
+                      );
 
                       return (
                         <TableRow
@@ -490,7 +524,7 @@ export function MenuPage() {
                               <h4 className="font-semibold text-slate-900 text-sm">
                                 {item.name}
                               </h4>
-                              {item.aiDetails && (
+                              {hasAiStructuredData && (
                                 <span
                                   className="inline-flex items-center p-0.5 text-[#16A34A]"
                                   title="AI Ground Truth Structured"
@@ -531,7 +565,7 @@ export function MenuPage() {
                             <div className="flex items-center gap-2">
                               <Switch
                                 checked={item.isAvailable}
-                                onChange={() => toggleAvailability(item.id)}
+                                onCheckedChange={(checked) => toggleAvailability(item.id, checked)}
                               />
                               <span className="text-xs text-slate-500 font-medium">
                                 {item.isAvailable ? 'Available' : 'Sold Out'}

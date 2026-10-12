@@ -1,0 +1,5 @@
+export const MAX_CONFIGURED_TABLES = 100
+export const MAX_ORDER_LINES = 50
+export const MAX_QUANTITY_PER_LINE = 50
+export const MAX_ADDONS_PER_LINE = 20
+export const MAX_PUBLIC_ORDER_REQUEST_BYTES = 64 * 1024

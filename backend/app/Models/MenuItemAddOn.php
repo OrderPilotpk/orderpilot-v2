@@ -10,11 +10,12 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 class MenuItemAddOn extends Model
 {
-    use HasFactory, HasUuid, BelongsToBusiness;
+    use BelongsToBusiness, HasFactory, HasUuid;
 
     protected $fillable = [
         'business_id',
         'item_id',
+        'addon_item_id',
         'name',
         'price',
         'is_available',
@@ -31,5 +32,56 @@ class MenuItemAddOn extends Model
     public function item(): BelongsTo
     {
         return $this->belongsTo(MenuItem::class, 'item_id');
+    }
+
+    public function addonItem(): BelongsTo
+    {
+        return $this->belongsTo(MenuItem::class, 'addon_item_id');
+    }
+
+    public function getPriceAttribute($value): float
+    {
+        if ($this->relationLoaded('addonItem') && $this->addonItem) {
+            return (float) $this->addonItem->price;
+        }
+        if ($this->addon_item_id && ! $this->relationLoaded('addonItem')) {
+            $addon = $this->addonItem()->first();
+            if ($addon) {
+                return (float) $addon->price;
+            }
+        }
+
+        return (float) ($value ?? 0);
+    }
+
+    public function getNameAttribute($value): string
+    {
+        if ($this->relationLoaded('addonItem') && $this->addonItem) {
+            return (string) $this->addonItem->name;
+        }
+        if ($this->addon_item_id && ! $this->relationLoaded('addonItem')) {
+            $addon = $this->addonItem()->first();
+            if ($addon) {
+                return (string) $addon->name;
+            }
+        }
+
+        return (string) ($value ?? '');
+    }
+
+    public function getIsAvailableAttribute($value): bool
+    {
+        $baseAvail = (bool) ($value ?? true);
+        if ($this->relationLoaded('addonItem') && $this->addonItem) {
+            return $baseAvail && (bool) $this->addonItem->is_available;
+        }
+        if ($this->addon_item_id && ! $this->relationLoaded('addonItem')) {
+            $addon = $this->addonItem()->first();
+            if ($addon) {
+                return $baseAvail && (bool) $addon->is_available;
+            }
+        }
+
+        return $baseAvail;
     }
 }

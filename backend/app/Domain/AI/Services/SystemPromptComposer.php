@@ -56,8 +56,10 @@ class SystemPromptComposer
         $formattingInstruction = $this->buildFormattingInstruction();
 
         // 4. Allowed Languages
-        $aiLangs = $metadata['ai_languages'] ?? ['english' => true, 'urdu' => false, 'romanUrdu' => true];
-        $languageInstruction = $this->buildLanguageInstruction($aiLangs);
+        $rawAiLangs = $metadata['ai_languages'] ?? null;
+        $aiLangs = CustomerLanguageResolver::normalizeConfig($rawAiLangs);
+        $targetLanguage = $options['target_language'] ?? null;
+        $languageInstruction = $this->buildLanguageInstruction($aiLangs, $targetLanguage);
 
         // 5. Store Owner Custom Conversational Instructions (Bounded)
         $customInstructionsText = $this->buildCustomInstructions($metadata);
@@ -128,7 +130,7 @@ PROMPT;
         // 11. Feature Restrictions (e.g. Voice Ordering, Order Placement, Catalog Sync)
         $audioBase64 = $incomingMessage->metadata['audio_base64'] ?? null;
         $voiceFilePath = $incomingMessage->metadata['voice_file_path'] ?? null;
-        if (!empty($audioBase64) || !empty($voiceFilePath)) {
+        if (!empty($audioBase64) || !empty($voiceFilePath) || $incomingMessage->message_type === 'audio') {
             if (!$business->hasFeature('voice_ordering')) {
                 $prompt .= "\n\nCRITICAL FEATURE RESTRICTION (STRICT): Voice Order Processing feature is DISABLED for this business. If the customer sent a voice note / audio message, respond: 'Maazrat! Voice note order processing is disabled for this store. Please send your order as a typed text message.' and DO NOT process audio.";
             }
@@ -197,15 +199,30 @@ READABILITY:
 FORMAT;
     }
 
-    public function buildLanguageInstruction(array $aiLangs): string
+    public function buildLanguageInstruction(array $aiLangs, ?string $targetLanguage = null): string
     {
         $enabledLangs = [];
         if (!empty($aiLangs['english'])) $enabledLangs[] = 'English';
         if (!empty($aiLangs['urdu'])) $enabledLangs[] = 'Urdu (Pakistani Script)';
-        if (!empty($aiLangs['romanUrdu'])) $enabledLangs[] = 'Roman Urdu';
+        if (!empty($aiLangs['romanUrdu']) || !empty($aiLangs['roman_urdu'])) $enabledLangs[] = 'Roman Urdu';
+        if (!empty($aiLangs['sindhi'])) $enabledLangs[] = 'Sindhi (Sindhi Script)';
         $langList = !empty($enabledLangs) ? implode(', ', $enabledLangs) : 'Roman Urdu, English';
 
-        return "ALLOWED COMMUNICATION LANGUAGES:\nRespond in: {$langList}. Match the language used by the customer.";
+        $header = "ALLOWED COMMUNICATION LANGUAGES: {$langList}.";
+        if (empty($targetLanguage)) {
+            return "{$header}\n\nVOICE LANGUAGE DIRECTIVE:\nDetect the customer's spoken language from the supplied audio and reply naturally in that language when it is enabled for this business. If it is not enabled, use an enabled fallback language.";
+        }
+
+        $targetUpper = strtoupper($targetLanguage);
+        $strictDirective = match (strtolower($targetLanguage)) {
+            'english' => "STRICT TARGET RESPONSE LANGUAGE FOR THIS TURN: ENGLISH\n- The current incoming customer message is in ENGLISH.\n- You MUST answer ONLY in ENGLISH (Latin script).\n- Do NOT answer in Roman Urdu (e.g. do NOT say 'Ji bilkul', 'hum', 'karte hain', etc.).\n- Do not switch to another language.\n- Do not repeat or quote the customer's question. Answer the question directly.",
+            'roman_urdu' => "STRICT TARGET RESPONSE LANGUAGE FOR THIS TURN: ROMAN URDU\n- The current incoming customer message is in ROMAN URDU.\n- Answer in Roman Urdu using Latin script.\n- Do not repeat or quote the customer's question. Answer directly.",
+            'urdu' => "STRICT TARGET RESPONSE LANGUAGE FOR THIS TURN: URDU\n- The current incoming customer message is in URDU.\n- Answer in Urdu script.\n- Do not repeat or quote the customer's question. Answer directly.",
+            'sindhi' => "STRICT TARGET RESPONSE LANGUAGE FOR THIS TURN: SINDHI\n- The current incoming customer message is in SINDHI.\n- Respond naturally to the Sindhi customer message in Sindhi script.\n- CRITICAL: Do NOT repeat, quote, or restate the customer's complete question at the beginning of your response. Answer the question directly.",
+            default => "TARGET RESPONSE LANGUAGE FOR THIS TURN: {$targetUpper}\n- Answer strictly in {$targetUpper}.\n- Do not repeat or quote the customer's question.",
+        };
+
+        return "{$header}\n\n{$strictDirective}";
     }
 
     public function buildCustomInstructions(array $metadata): string
@@ -261,6 +278,19 @@ CORE UNIVERSAL PRINCIPLES:
    - Respect effective capabilities: never offer or perform actions that are disabled or unsupported for this business.
    - Never expose internal IDs, UUIDs, tool names, database schemas, or technical implementation details. Communicate purely as a helpful human representative.
    - Maintain continuity with current conversation state. Never contradict current canonical database state.
+
+4. Internal Reasoning & Deliberation Prohibition:
+   - NEVER output internal model reasoning, chain-of-thought, <thinking>, <analysis>, tool reasoning, or hidden deliberation in the customer-visible response. Output ONLY the clean final customer message.
+
+5. Delivery Duration / ETA Grounding:
+   - Business_Info and structured business profile provide delivery coverage, zones, and fees, but DO NOT provide delivery duration or ETA.
+   - NEVER estimate or invent delivery duration or time ranges (such as "30 to 60 minutes" or "30-45 minutes") from general knowledge or assumption.
+   - You may state a delivery ETA ONLY if explicit, configured duration evidence is returned by Search_Knowledge for an established delivery policy.
+   - If no configured evidence exists, state clearly that delivery duration/time is not currently specified in store policy or that store staff will confirm upon order confirmation.
+
+6. Delivery Coverage & RAG Reconciliation:
+   - Configured structured backend delivery zones and coverage are absolute truth.
+   - Unstructured RAG knowledge must NEVER cause you to claim delivery is available in an unconfigured area (such as claiming delivery in Qasimabad when only Latifabad is configured), nor alter canonical delivery fees.
 UNIVERSAL_CORE;
     }
 

@@ -40,6 +40,7 @@ return [
 
 
     'meta' => [
+        'app_id' => env('META_APP_ID', '1290604882561765'),
         'webhook_verify_token' => env('META_WEBHOOK_VERIFY_TOKEN'),
         'app_secret' => env('META_APP_SECRET'),
         'system_user_token' => env('META_SYSTEM_USER_TOKEN'),

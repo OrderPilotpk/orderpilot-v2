@@ -14,6 +14,7 @@ class MenuDealItem extends Model
     protected $fillable = [
         'menu_deal_id',
         'menu_item_id',
+        'variant_id',
         'quantity',
         'special_instructions',
     ];
@@ -30,5 +31,10 @@ class MenuDealItem extends Model
     public function menuItem(): BelongsTo
     {
         return $this->belongsTo(MenuItem::class, 'menu_item_id');
+    }
+
+    public function variant(): BelongsTo
+    {
+        return $this->belongsTo(MenuItemVariant::class, 'variant_id');
     }
 }

@@ -1,5 +1,5 @@
 import { Menu, Loader2, AlertCircle } from 'lucide-react';
-import { Link } from 'react-router-dom';
+import { Link, useLocation } from 'react-router-dom';
 import { useUIStore } from '../../store/ui.store';
 import { useWorkspaceStore } from '../../store/workspace.store';
 import { useWhatsAppConnection } from '../../hooks/useWhatsAppConnection';
@@ -8,6 +8,8 @@ import { NotificationPopover } from './NotificationPopover';
 import { NotificationsModal } from './NotificationsModal';
 
 export function Topbar() {
+  const location = useLocation();
+  const isDashboard = location.pathname === '/' || location.pathname === '/dashboard';
   const { toggleSidebar } = useUIStore();
   const { currentUser } = useWorkspaceStore();
   const { connection } = useWhatsAppConnection();
@@ -78,7 +80,7 @@ export function Topbar() {
         {/* Right: Date Filter, Synced WhatsApp Badge, Notifications, Avatar */}
         <div className="flex items-center gap-1.5 sm:gap-4 shrink-0">
           {/* Header Date Range Filter Dropdown */}
-          <HeaderDateFilter />
+          {!isDashboard && <HeaderDateFilter />}
 
           {/* Dynamic WhatsApp Connection Badge */}
           {renderWhatsAppBadge()}

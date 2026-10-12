@@ -10,7 +10,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class Customer extends Model
 {
-    use HasFactory, HasUuid, BelongsToBusiness;
+    use BelongsToBusiness, HasFactory, HasUuid;
 
     protected $fillable = [
         'business_id',
@@ -25,6 +25,7 @@ class Customer extends Model
         'area',
         'total_orders',
         'total_spend',
+        'is_test',
         'last_active_at',
     ];
 
@@ -33,8 +34,14 @@ class Customer extends Model
         return [
             'total_orders' => 'integer',
             'total_spend' => 'decimal:2',
+            'is_test' => 'boolean',
             'last_active_at' => 'datetime',
         ];
+    }
+
+    public function orders(): HasMany
+    {
+        return $this->hasMany(RestaurantOrder::class);
     }
 
     public function conversations(): HasMany

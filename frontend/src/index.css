@@ -2,6 +2,28 @@
 @tailwind components;
 @tailwind utilities;
 
+@layer components {
+  .control {
+    @apply mt-0.5 h-11 w-full min-w-0 rounded-xl border border-brand-border bg-white px-3.5 text-sm font-medium text-brand-navy shadow-sm outline-none transition;
+  }
+
+  .control::placeholder {
+    @apply font-normal text-brand-muted;
+  }
+
+  .control:hover {
+    @apply border-slate-300;
+  }
+
+  .control:focus {
+    @apply border-brand-primary ring-4 ring-brand-primary/10;
+  }
+
+  select.control {
+    @apply cursor-pointer appearance-none bg-[linear-gradient(45deg,transparent_50%,#64748b_50%),linear-gradient(135deg,#64748b_50%,transparent_50%)] bg-[position:calc(100%-18px)_18px,calc(100%-13px)_18px] bg-[length:5px_5px,5px_5px] bg-no-repeat pr-10;
+  }
+}
+
 @layer base {
   :root {
     --background: #F8FAF9;

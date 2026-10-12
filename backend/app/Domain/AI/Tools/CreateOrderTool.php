@@ -2,18 +2,28 @@
 
 namespace App\Domain\AI\Tools;
 
+use App\Domain\AI\Services\CustomerChoiceGrounder;
+use App\Domain\AI\Services\DeliveryAddressGrounder;
+use App\Domain\AI\Services\OrderConfirmationGuard;
+use App\Domain\AI\Services\ServerIssuedAuthorizationContext;
+use App\Domain\CommercialBilling\CommercialOrderIntakeGuard;
+use App\Domain\CommercialBilling\CommercialOrderRestrictedException;
 use App\Domain\Restaurant\Services\PaymentMethodResolver;
 use App\Domain\Restaurant\Services\RestaurantCartService;
 use App\Domain\Restaurant\Services\RestaurantOrderService;
+use App\Models\Business;
 use App\Models\Cart;
-use Illuminate\Support\Str;
+use App\Models\RestaurantOrder;
+use App\Services\BusinessPaymentMethodService;
 
 class CreateOrderTool implements AiToolInterface
 {
     public function __construct(
         private readonly RestaurantCartService $cartService,
         private readonly RestaurantOrderService $orderService,
-        private readonly \App\Domain\AI\Services\CustomerChoiceGrounder $grounder = new \App\Domain\AI\Services\CustomerChoiceGrounder()
+        private readonly CustomerChoiceGrounder $grounder = new CustomerChoiceGrounder,
+        private readonly DeliveryAddressGrounder $addressGrounder = new DeliveryAddressGrounder,
+        private readonly OrderConfirmationGuard $confirmationGuard = new OrderConfirmationGuard
     ) {}
 
     public function getName(): string
@@ -23,7 +33,7 @@ class CreateOrderTool implements AiToolInterface
 
     public function getDescription(): string
     {
-        return 'Place customer order from active cart. Every order is created in "new" status. For COD, payment_status is "pending". For manual online payments (JazzCash/EasyPaisa/Bank Transfer), payment_status is "awaiting_receipt".';
+        return 'Prepare or place customer order from active cart. The first call prepares the final order confirmation summary. Once customer explicitly confirms, Create_Order creates the order in "new" status.';
     }
 
     public function getParameters(): array
@@ -57,32 +67,54 @@ class CreateOrderTool implements AiToolInterface
         $businessId = $context['business_id'] ?? null;
         $conversationId = $context['conversation_id'] ?? null;
 
-        if (!$businessId || !$conversationId) {
+        if (! $businessId || ! $conversationId) {
             return ['error' => 'Missing business_id or conversation_id in tool context'];
         }
 
-        // 0. Defense-in-depth: Verify capability
-        $business = \App\Models\Business::find($businessId);
-        if ($business && !$business->hasFeature('order_placement')) {
-            return [
-                'error' => 'ORDER_PLACEMENT_DISABLED',
-                'message' => 'Automated ordering is currently unavailable for this store.',
-            ];
+        // 0. Capability Check
+        $business = Business::find($businessId);
+        if ($business) {
+            if (! $business->hasFeature('order_placement')) {
+                return [
+                    'error' => 'ORDER_PLACEMENT_DISABLED',
+                    'message' => 'Automated ordering is currently unavailable for this store.',
+                ];
+            }
+
+            if (app(CommercialOrderIntakeGuard::class)->isRestricted($business)) {
+                return [
+                    'error' => CommercialOrderRestrictedException::ERROR_CODE,
+                    'message' => CommercialOrderRestrictedException::SAFE_MESSAGE,
+                ];
+            }
+
+            try {
+                $this->cartService->assertMutationAllowed($business);
+            } catch (\Throwable $e) {
+                return [
+                    'error' => $e->getMessage(),
+                ];
+            }
         }
 
-        // Defense-in-depth: Reject mutations in diagnostic read-only mode
-        if (!empty($context['diagnostic_read_only'])) {
+        // Diagnostic read-only mode check
+        if (! empty($context['diagnostic_read_only'])) {
             return [
                 'error' => 'MUTATION_DISABLED_IN_DIAGNOSTIC_MODE',
                 'message' => 'Mutations are strictly prohibited in diagnostic read-only mode.',
             ];
         }
 
-        // 0.1 Check for existing order with stable idempotency key before active cart check (P0-14)
+        // Verified server-issued authorization context
+        $serverAuthContext = ($context['server_auth_context'] ?? null) instanceof ServerIssuedAuthorizationContext
+            ? $context['server_auth_context']
+            : null;
+
+        // 0.1 Check for existing order with stable idempotency key
         $incomingMessageId = $context['incoming_message_id'] ?? ($context['message_id'] ?? null);
         if ($incomingMessageId) {
-            $idempotencyKey = 'order_' . hash('sha256', "{$businessId}_{$conversationId}_{$incomingMessageId}_confirm");
-            $existingOrder = \App\Models\RestaurantOrder::where('business_id', $businessId)
+            $idempotencyKey = 'order_'.hash('sha256', "{$businessId}_{$conversationId}_{$incomingMessageId}_confirm");
+            $existingOrder = RestaurantOrder::where('business_id', $businessId)
                 ->where('idempotency_key', $idempotencyKey)
                 ->with(['items', 'customer'])
                 ->first();
@@ -100,21 +132,22 @@ class CreateOrderTool implements AiToolInterface
             ->with(['items.menuItem', 'customer', 'conversation'])
             ->first();
 
-        if (!$cart || $cart->items->isEmpty()) {
+        if (! $cart || $cart->items->isEmpty()) {
             return [
                 'error' => 'CART_IS_EMPTY',
                 'message' => 'Cart is currently empty. Please add items to the cart before confirming the order.',
             ];
         }
 
-        // 2. Validate & Ground Fulfillment Type (Delivery vs Pickup)
+        // 2. Ground Fulfillment Type
         $rawFulfillment = $args['fulfillment_type'] ?? null;
         $customerText = $context['incoming_text'] ?? null;
 
         $groundedFulfillment = $this->grounder->resolveGroundedFulfillment($customerText, $cart->conversation, $business, $rawFulfillment);
 
-        if (!$groundedFulfillment) {
+        if (! $groundedFulfillment) {
             $enabledFulfillments = $this->grounder->getEnabledFulfillmentTypes($business);
+
             return [
                 'error' => 'FULFILLMENT_SELECTION_REQUIRED',
                 'message' => 'Customer must choose between delivery and pickup. Please ask the customer: "Delivery karwani hai ya pickup karenge?"',
@@ -124,28 +157,47 @@ class CreateOrderTool implements AiToolInterface
 
         $fulfillmentType = $groundedFulfillment['fulfillment_type'];
 
-        // 2.1 Validate delivery address for delivery orders; pickup does not require address
+        // 2.1 Ground Delivery Address
         $deliveryAddress = null;
-        if ($fulfillmentType === 'delivery') {
-            $deliveryAddress = trim((string) ($args['delivery_address'] ?? ''));
-            if (empty($deliveryAddress)) {
-                $customerAddress = $cart->customer?->address ?? null;
-                if (!empty($customerAddress)) {
-                    $deliveryAddress = $customerAddress;
-                }
-            }
+        $deliveryAddressSource = null;
 
-            if (empty($deliveryAddress)) {
+        if ($fulfillmentType === 'delivery') {
+            $proposedAddress = $args['delivery_address'] ?? null;
+            $grounding = $this->addressGrounder->ground(
+                $cart->conversation,
+                $cart->customer,
+                $proposedAddress,
+                $customerText,
+                $serverAuthContext,
+                $cart
+            );
+
+            if (! $grounding['grounded']) {
                 return [
-                    'error' => 'MISSING_DELIVERY_ADDRESS',
-                    'message' => 'Delivery address is required to place the order. Please ask the customer: "Apna delivery address bata dein taake order place kiya ja sake."',
+                    'error' => 'DELIVERY_ADDRESS_NOT_GROUNDED',
+                    'message' => 'Delivery address is required for delivery orders and must be provided by customer text or explicitly chosen from saved address.',
                 ];
             }
+
+            $deliveryAddress = $grounding['address'];
+            $deliveryAddressSource = $grounding['source'];
+
+            // Persist grounded workflow address for current conversation lifecycle
+            $this->addressGrounder->persistWorkflowAddress(
+                $cart->conversation,
+                $deliveryAddress,
+                $deliveryAddressSource,
+                (string) $cart->id,
+                $incomingMessageId,
+                null,
+                $customerText
+            );
         } else {
             $deliveryAddress = 'Pickup / Counter';
+            $deliveryAddressSource = null;
         }
 
-        // 3. Validate payment method strictly
+        // 3. Validate & Ground Payment Method
         $rawPaymentMethod = $args['payment_method'] ?? null;
         if (empty($rawPaymentMethod)) {
             return [
@@ -155,49 +207,111 @@ class CreateOrderTool implements AiToolInterface
         }
 
         $canonicalPaymentMethod = PaymentMethodResolver::resolve($rawPaymentMethod);
-        if (!$canonicalPaymentMethod) {
+        if (! $canonicalPaymentMethod) {
             return [
                 'error' => 'INVALID_PAYMENT_METHOD',
-                'message' => "Invalid payment method '{$rawPaymentMethod}'. Supported options are: " . implode(', ', PaymentMethodResolver::SUPPORTED_METHODS) . '.',
+                'message' => "Invalid payment method '{$rawPaymentMethod}'. Supported options are: ".implode(', ', PaymentMethodResolver::SUPPORTED_METHODS).'.',
             ];
         }
 
-        // 3.1 Payment Grounding: When multiple payment methods are enabled, verify customer choice
+        $pendingConfirmation = $this->confirmationGuard->getPending($cart->conversation);
+
         if ($business) {
-            $paymentService = new \App\Services\BusinessPaymentMethodService();
+            $paymentService = new BusinessPaymentMethodService;
             $enabledMethods = $paymentService->getEnabledMethods($business);
 
             if (count($enabledMethods) > 1) {
                 $isGrounded = false;
-                if (!empty($customerText)) {
+                if ($serverAuthContext !== null) {
+                    $isGrounded = true;
+                } elseif (! empty($customerText)) {
                     $isGrounded = $this->grounder->isPaymentMethodGrounded($canonicalPaymentMethod, $customerText);
-                } elseif ($isTrusted) {
+                }
+
+                if (! $isGrounded && $pendingConfirmation && ($pendingConfirmation['payment_method'] ?? null) === $canonicalPaymentMethod) {
                     $isGrounded = true;
                 }
 
-                if (!$isGrounded) {
-                    $methodNames = array_map(fn($m) => $m['name'] ?? $m['code'], $enabledMethods);
+                if (! $isGrounded) {
+                    $methodNames = array_map(fn ($m) => $m['name'] ?? $m['code'], $enabledMethods);
+                    $this->grounder->storePendingPaymentSelection($cart->conversation, $enabledMethods);
+
                     return [
                         'error' => 'PAYMENT_SELECTION_REQUIRED',
-                        'message' => 'Customer has not selected a payment method. Available options: ' . implode(', ', $methodNames) . '. Please ask the customer which payment method they prefer.',
+                        'message' => 'Customer has not selected a payment method. Available options: '.implode(', ', $methodNames).'. Please ask the customer which payment method they prefer.',
                         'available_payment_methods' => $enabledMethods,
                     ];
                 }
             }
         }
 
-        // 4. Place order via domain service with stable idempotency key (P0-14)
-        $incomingMessageId = $context['incoming_message_id'] ?? ($context['message_id'] ?? null);
+        // Recalculate cart totals for delivery
+        if ($fulfillmentType === 'delivery' && ! empty($deliveryAddress)) {
+            $cart = $this->cartService->recalculateTotals($cart, $deliveryAddress);
+        }
+
+        // 4. Server-Enforced Final Order Confirmation Guard Check
+        $pendingConfirmation = $this->confirmationGuard->getPending($cart->conversation);
+        $customerIsConfirming = ! empty($customerText) && $this->confirmationGuard->isExplicitConfirmation($customerText);
+
+        // Check if customer current message is explicit confirmation
+        if ($pendingConfirmation && ($pendingConfirmation['state'] ?? '') === OrderConfirmationGuard::STATE_AWAITING && $customerIsConfirming) {
+            $this->confirmationGuard->authorize(
+                $cart->conversation,
+                $incomingMessageId,
+                $cart,
+                [
+                    'fulfillment_type' => $fulfillmentType,
+                    'delivery_address' => $deliveryAddress,
+                    'delivery_address_source' => $pendingConfirmation['delivery_address_source'] ?? $deliveryAddressSource,
+                    'payment_method' => $canonicalPaymentMethod,
+                    'notes' => $args['notes'] ?? null,
+                ]
+            );
+            $pendingConfirmation = $this->confirmationGuard->getPending($cart->conversation);
+        }
+
+        $isAuthorized = $pendingConfirmation
+            && ($pendingConfirmation['state'] ?? '') === OrderConfirmationGuard::STATE_AUTHORIZED
+            && ! empty($pendingConfirmation['authorized']);
+
+        // If not authorized yet:
+        if (! $isAuthorized) {
+            // An explicit confirmation on a stale/invalid state must return actionable error, not an endless summary loop
+            if ($customerIsConfirming) {
+                return [
+                    'error' => 'STALE_CONFIRMATION_STATE',
+                    'message' => 'The order confirmation state is invalid or has expired. Please review your cart before confirming.',
+                ];
+            }
+
+            $snapshot = $this->confirmationGuard->prepare($cart->conversation, $cart, [
+                'subtotal' => $cart->subtotal,
+                'delivery_fee' => $fulfillmentType === 'pickup' ? 0.00 : $cart->delivery_fee,
+                'discount' => $cart->discount,
+                'total' => $fulfillmentType === 'pickup' ? max(0.00, round((float) $cart->subtotal - (float) $cart->discount, 2)) : $cart->total,
+                'fulfillment_type' => $fulfillmentType,
+                'delivery_address' => $deliveryAddress,
+                'delivery_address_source' => $deliveryAddressSource,
+                'payment_method' => $canonicalPaymentMethod,
+                'notes' => $args['notes'] ?? null,
+            ], $incomingMessageId);
+
+            return $this->confirmationGuard->formatConfirmationRequiredResponse($snapshot);
+        }
+
+        // 5. Place order via domain service with stable idempotency key
         if ($incomingMessageId) {
-            $idempotencyKey = 'order_' . hash('sha256', "{$businessId}_{$conversationId}_{$incomingMessageId}_confirm");
+            $idempotencyKey = 'order_'.hash('sha256', "{$businessId}_{$conversationId}_{$incomingMessageId}_confirm");
         } else {
-            $cartHash = $cart->id . '_v' . ($cart->version ?? 1);
-            $idempotencyKey = 'order_' . hash('sha256', "{$businessId}_{$conversationId}_{$cartHash}");
+            $cartHash = $cart->id.'_v'.($cart->version ?? 1);
+            $idempotencyKey = 'order_'.hash('sha256', "{$businessId}_{$conversationId}_{$cartHash}");
         }
 
         $params = [
             'fulfillment_type' => $fulfillmentType,
             'delivery_address' => $deliveryAddress,
+            'delivery_address_source' => $pendingConfirmation['delivery_address_source'] ?? $deliveryAddressSource,
             'payment_method' => $canonicalPaymentMethod,
             'notes' => $args['notes'] ?? null,
         ];
@@ -207,18 +321,26 @@ class CreateOrderTool implements AiToolInterface
                 $businessId,
                 $conversationId,
                 $params,
-                $idempotencyKey
+                $idempotencyKey,
+                $serverAuthContext
             );
 
-            // Clear pending clarification and fulfillment selection upon successful order
+            // Clear pending clarification, fulfillment selection, and confirmation guard state upon success
             if ($cart->conversation) {
-                $this->grounder->clearPendingClarification($cart->conversation);
-                $this->grounder->clearFulfillmentChoice($cart->conversation);
+                $conversation = $cart->conversation->fresh() ?? $cart->conversation;
+                $this->grounder->clearPendingClarification($conversation);
+                $this->grounder->clearFulfillmentChoice($conversation);
+                $this->confirmationGuard->clear($conversation);
             }
 
             return array_merge([
                 'success' => true,
             ], $orderData);
+        } catch (CommercialOrderRestrictedException $e) {
+            return [
+                'error' => CommercialOrderRestrictedException::ERROR_CODE,
+                'message' => CommercialOrderRestrictedException::SAFE_MESSAGE,
+            ];
         } catch (\Throwable $e) {
             return [
                 'error' => $e->getMessage(),

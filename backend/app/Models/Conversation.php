@@ -11,7 +11,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class Conversation extends Model
 {
-    use HasFactory, HasUuid, BelongsToBusiness;
+    use BelongsToBusiness, HasFactory, HasUuid;
 
     protected $fillable = [
         'business_id',
@@ -25,6 +25,13 @@ class Conversation extends Model
         'unread_count',
         'last_message_preview',
         'last_message_at',
+        'pinned_at',
+        'archived_at',
+        'blocked_at',
+        'blocked_by',
+        'manually_unread_at',
+        'cleared_at',
+        'cleared_by',
         'metadata',
     ];
 
@@ -33,15 +40,40 @@ class Conversation extends Model
         return [
             'unread_count' => 'integer',
             'last_message_at' => 'datetime',
+            'pinned_at' => 'datetime',
+            'archived_at' => 'datetime',
+            'blocked_at' => 'datetime',
+            'manually_unread_at' => 'datetime',
+            'cleared_at' => 'datetime',
             'metadata' => 'array',
         ];
     }
 
+    public function isPinned(): bool
+    {
+        return $this->pinned_at !== null;
+    }
+
+    public function isArchived(): bool
+    {
+        return $this->archived_at !== null;
+    }
+
+    public function isBlocked(): bool
+    {
+        return $this->blocked_at !== null;
+    }
+
+    public function isManuallyUnread(): bool
+    {
+        return $this->manually_unread_at !== null;
+    }
+
     public function isTest(): bool
     {
-        return $this->channel === 'test' 
-            || ($this->metadata['transport'] ?? '') === 'test' 
-            || !empty($this->metadata['is_test']);
+        return $this->channel === 'test'
+            || ($this->metadata['transport'] ?? '') === 'test'
+            || ! empty($this->metadata['is_test']);
     }
 
     public function customer(): BelongsTo

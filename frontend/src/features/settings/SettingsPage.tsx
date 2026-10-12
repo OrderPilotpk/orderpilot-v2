@@ -1,7 +1,10 @@
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { toast } from 'sonner';
 import { workspaceApi } from '../../api/workspace.api';
+import { validatePassword } from '../../lib/validations';
+import { isValidTableIdentifier, TABLE_IDENTIFIER_ERROR } from '../../lib/tableIdentifier';
 import { useWorkspaceStore } from '../../store/workspace.store';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '../../components/ui/tabs';
 import { Button } from '../../components/ui/button';
@@ -21,6 +24,7 @@ import {
   Loader2,
   AlertCircle,
   RefreshCw,
+  RotateCcw,
   Volume2,
   VolumeX,
   CreditCard,
@@ -38,19 +42,35 @@ import {
   Plus,
   Lock,
   Sparkles,
+  Globe2,
+  Unlink,
 } from 'lucide-react';
+import { ConfirmModal } from '../../components/ui/confirm-modal';
 import { authApi } from '../../api/auth.api';
 import { useWhatsAppConnection } from '../../hooks/useWhatsAppConnection';
 import { useMetaEmbeddedSignup } from '../../hooks/useMetaEmbeddedSignup';
-import { useSubscription } from '../../hooks/useSubscription';
+import { createTableQrDataUrl } from '../../lib/tableQr';
+import {
+  activeTableQrCredentials,
+  isPersistedActiveTable,
+  normalizeTableOrderingResponse,
+  type TableQrCredential,
+} from '../../lib/tableOrderingState';
+import { MAX_CONFIGURED_TABLES } from '../../lib/tableOrderingLimits';
+import { KitchenDisplaysSection } from './KitchenDisplaysSection';
 import { format12HourTime } from '../../lib/utils';
 import { soundAlertService } from '../../services/soundAlert.service';
+import { BillingUsageSettings } from './components/BillingUsageSettings';
+import { StorefrontCustomDomainSection } from './StorefrontCustomDomainSection';
 
 export function SettingsPage() {
   const [searchParams, setSearchParams] = useSearchParams();
-  const activeTab = searchParams.get('tab') || 'profile';
-  const queryClient = useQueryClient();
   const { currentWorkspace, setWorkspace, currentUser, setUser } = useWorkspaceStore();
+  const requestedTab = searchParams.get('tab') || 'profile';
+  const canViewCommercialBilling = ['owner', 'manager'].includes(String(currentUser?.role || '').toLowerCase());
+  const canManageKitchenDisplays = ['owner', 'manager'].includes(String(currentUser?.role || '').toLowerCase());
+  const activeTab = requestedTab === 'usage_api' || requestedTab === 'billing' || (requestedTab === 'billing_usage' && !canViewCommercialBilling) ? 'profile' : requestedTab;
+  const queryClient = useQueryClient();
   const {
     connection,
     connect: handleConnectWhatsApp,
@@ -70,8 +90,6 @@ export function SettingsPage() {
     revokeMetaSession,
   } = useMetaEmbeddedSignup();
 
-  const { subscription, usage } = useSubscription();
-
   const { data: settings } = useQuery({
     queryKey: ['workspace-settings', currentWorkspace.id],
     queryFn: workspaceApi.getWorkspace,
@@ -83,33 +101,60 @@ export function SettingsPage() {
 
   // Table Self-Ordering State & Query
   const { data: tableSettingsData, refetch: refetchTableSettings } = useQuery({
-    queryKey: ['table-ordering-settings'],
+    queryKey: ['table-ordering-settings', currentWorkspace.id, currentUser.id, currentUser.role],
     queryFn: workspaceApi.getTableOrderingSettings,
   });
 
+  const { data: storefrontDomainData, refetch: refetchStorefrontDomain } = useQuery({
+    queryKey: ['table-ordering-storefront-domain', currentWorkspace.id],
+    queryFn: workspaceApi.getStorefrontDomain,
+  });
+
   const [tableOrderingEnabled, setTableOrderingEnabled] = useState(false);
-  const [tablesList, setTablesList] = useState<string[]>(['1', '2', '3', '4', '5', '6', '7', '8', '9', '10']);
+  const [tablesList, setTablesList] = useState<string[]>([]);
   const [newTableName, setNewTableName] = useState('');
-  const [tableQrList, setTableQrList] = useState<Array<{ number: string; token: string; url: string }>>([]);
+  const [tableQrList, setTableQrList] = useState<TableQrCredential[]>([]);
+  const [canManageTableCredentials, setCanManageTableCredentials] = useState(false);
+  const credentialScopeRef = useRef<string | null>(null);
   const [isSavingTableOrdering, setIsSavingTableOrdering] = useState(false);
   const [tableSaveSuccess, setTableSaveSuccess] = useState(false);
   const [tableSaveError, setTableSaveError] = useState<string | null>(null);
-
+  const [rotatingTable, setRotatingTable] = useState<string | null>(null);
   useEffect(() => {
     if (tableSettingsData) {
-      setTableOrderingEnabled(tableSettingsData.enabled ?? false);
-      if (tableSettingsData.tables && tableSettingsData.tables.length > 0) {
-        setTableQrList(tableSettingsData.tables);
-        setTablesList(tableSettingsData.tables.map((t: any) => String(t.number)));
-      }
+      const snapshot = normalizeTableOrderingResponse(tableSettingsData);
+      setTableOrderingEnabled(snapshot.enabled);
+      setTableQrList(snapshot.qrCredentials);
+      setCanManageTableCredentials(snapshot.canManageCredentials);
+      setTablesList(snapshot.tableNumbers);
     }
   }, [tableSettingsData]);
+
+  useEffect(() => {
+    const scope = `${currentWorkspace.id}:${currentUser.id}:${currentUser.role}`;
+    if (credentialScopeRef.current === null) {
+      credentialScopeRef.current = scope;
+      return;
+    }
+    if (credentialScopeRef.current === scope) return;
+    credentialScopeRef.current = scope;
+    setTableQrList([]);
+    setCanManageTableCredentials(false);
+  }, [currentWorkspace.id, currentUser.id, currentUser.role]);
 
   const handleAddSingleTable = () => {
     const trimmed = newTableName.trim();
     if (!trimmed) return;
+    if (!isValidTableIdentifier(trimmed)) {
+      setTableSaveError(TABLE_IDENTIFIER_ERROR);
+      return;
+    }
     if (tablesList.includes(trimmed)) {
       setTableSaveError(`Table "${trimmed}" already exists.`);
+      return;
+    }
+    if (tablesList.length >= MAX_CONFIGURED_TABLES) {
+      setTableSaveError(`You can configure up to ${MAX_CONFIGURED_TABLES} tables.`);
       return;
     }
     setTablesList((prev) => [...prev, trimmed]);
@@ -122,6 +167,10 @@ export function SettingsPage() {
   };
 
   const handleAddPresetTables = (count: number) => {
+    if (tablesList.length + count > MAX_CONFIGURED_TABLES) {
+      setTableSaveError(`You can configure up to ${MAX_CONFIGURED_TABLES} tables.`);
+      return;
+    }
     const nextList = [...tablesList];
     let numericMax = 0;
     tablesList.forEach((t) => {
@@ -138,28 +187,88 @@ export function SettingsPage() {
     setTablesList(nextList);
   };
 
-  const displayQrList = useMemo(() => {
-    if (tableQrList.length > 0) return tableQrList;
-    return tablesList.map((t) => ({
-      number: t,
-      token: 'HMAC_PENDING_SAVE',
-      url: `${window.location.origin}?restaurant=${currentWorkspace.slug || 'store'}&table=${t}&token=preview`,
-    }));
-  }, [tableQrList, tablesList, currentWorkspace]);
+  // QR URLs are authoritative backend values. Never reconstruct them from the dashboard host.
+  const displayQrList = canManageTableCredentials
+    ? activeTableQrCredentials(tableQrList, tablesList, tableOrderingEnabled)
+    : [];
+
+  const TableQrPreview = ({ url, number }: { url: string; number: string }) => {
+    const [dataUrl, setDataUrl] = useState<string | null>(null);
+
+    useEffect(() => {
+      let active = true;
+      setDataUrl(null);
+      void createTableQrDataUrl(url).then((value) => {
+        if (active) setDataUrl(value);
+      });
+      return () => {
+        active = false;
+      };
+    }, [url]);
+
+    if (!dataUrl) {
+      return <div className="w-36 h-36 flex items-center justify-center text-xs text-slate-400">Preparing QR…</div>;
+    }
+
+    return <img src={dataUrl} alt={`QR for Table ${number}`} className="w-36 h-36 object-contain" />;
+  };
+
+  const TableQrDownload = ({ url, number }: { url: string; number: string }) => {
+    const [dataUrl, setDataUrl] = useState<string | null>(null);
+
+    useEffect(() => {
+      let active = true;
+      void createTableQrDataUrl(url).then((value) => {
+        if (active) setDataUrl(value);
+      });
+      return () => {
+        active = false;
+      };
+    }, [url]);
+
+    return (
+      <a
+        href={dataUrl ?? undefined}
+        download={`table-${number}-qr.png`}
+        aria-disabled={!dataUrl}
+        className={`inline-flex items-center justify-center gap-1 px-1 py-1.5 rounded-lg text-xs font-medium transition-colors ${
+          dataUrl
+            ? 'text-[#16A34A] hover:bg-emerald-50'
+            : 'text-slate-400 pointer-events-none'
+        }`}
+        title="Download Standee QR"
+      >
+        <Download className="w-3.5 h-3.5" />
+        <span>{dataUrl ? 'PNG' : 'Preparing…'}</span>
+      </a>
+    );
+  };
 
   const handleSaveTableOrdering = async () => {
     setIsSavingTableOrdering(true);
     setTableSaveError(null);
+    const invalidTable = tablesList.find((table) => !isValidTableIdentifier(table.trim()));
+    const normalizedTables = tablesList.map((table) => table.trim());
+    if (normalizedTables.length > MAX_CONFIGURED_TABLES) {
+      setTableSaveError(`You can configure up to ${MAX_CONFIGURED_TABLES} tables.`);
+      setIsSavingTableOrdering(false);
+      return;
+    }
+    if (invalidTable || normalizedTables.length !== new Set(normalizedTables).size) {
+      setTableSaveError(invalidTable ? TABLE_IDENTIFIER_ERROR : 'Table identifiers must be unique.');
+      setIsSavingTableOrdering(false);
+      return;
+    }
     try {
       const res = await workspaceApi.updateTableOrderingSettings({
         enabled: tableOrderingEnabled,
-        tables: tablesList,
+        tables: normalizedTables,
       });
 
-      if (res && res.tables) {
-        setTableQrList(res.tables);
-      }
-
+      const snapshot = normalizeTableOrderingResponse(res);
+      setTableQrList(snapshot.qrCredentials);
+      setTablesList(snapshot.tableNumbers);
+      setTableOrderingEnabled(snapshot.enabled);
       await refetchTableSettings();
       setTableSaveSuccess(true);
       setTimeout(() => setTableSaveSuccess(false), 2500);
@@ -167,6 +276,35 @@ export function SettingsPage() {
       setTableSaveError(err.message || 'Failed to save table ordering settings');
     } finally {
       setIsSavingTableOrdering(false);
+    }
+  };
+
+  const handleRotateTableQr = async (tableNumber: string) => {
+    if (!canManageTableCredentials || !tableOrderingEnabled || !isPersistedActiveTable(tableNumber, tableQrList, tableOrderingEnabled)) {
+      return;
+    }
+
+    const confirmed = window.confirm(`Existing printed QR for Table ${tableNumber} will stop working.`);
+    if (!confirmed || rotatingTable) return;
+
+    setTableSaveError(null);
+    setRotatingTable(tableNumber);
+    try {
+      const rotated = await workspaceApi.rotateTableQr(tableNumber);
+      setTableQrList((current) => [
+        ...current.filter((credential) => credential.number !== rotated.number),
+        {
+          number: String(rotated.number),
+          tableToken: String(rotated.tableToken),
+          url: String(rotated.url),
+        },
+      ]);
+      setTableSaveSuccess(true);
+      setTimeout(() => setTableSaveSuccess(false), 2500);
+    } catch (err: any) {
+      setTableSaveError(err.message || `Failed to rotate QR for Table ${tableNumber}.`);
+    } finally {
+      setRotatingTable(null);
     }
   };
 
@@ -200,6 +338,12 @@ export function SettingsPage() {
   const [closingTime, setClosingTime] = useState(settings?.closingTime || currentWorkspace.closingTime || '');
   const [deliveryFee, setDeliveryFee] = useState(settings?.deliveryFee ?? currentWorkspace.deliveryFee ?? null);
   const [minOrder, setMinOrder] = useState(settings?.minOrder ?? currentWorkspace.minOrder ?? null);
+  const [prepTimeMinutes, setPrepTimeMinutes] = useState<number>(settings?.prepTimeMinutes ?? currentWorkspace.prepTimeMinutes ?? 20);
+  const [deliveryEnabled, setDeliveryEnabled] = useState<boolean>(settings?.deliveryEnabled ?? currentWorkspace.deliveryEnabled ?? true);
+  const [takeawayEnabled, setTakeawayEnabled] = useState<boolean>(settings?.takeawayEnabled ?? currentWorkspace.takeawayEnabled ?? true);
+  const [dineInEnabled, setDineInEnabled] = useState<boolean>(settings?.dineInEnabled ?? currentWorkspace.dineInEnabled ?? true);
+  const [timezone, setTimezone] = useState<string>(settings?.timezone || currentWorkspace.timezone || 'Asia/Karachi');
+  const [currency, setCurrency] = useState<string>(settings?.currency || currentWorkspace.currency || 'PKR');
 
   // Payment Settings Form states
   const [codEnabled, setCodEnabled] = useState(settings?.paymentSettings?.cod_enabled ?? currentWorkspace.paymentSettings?.cod_enabled ?? false);
@@ -248,8 +392,9 @@ export function SettingsPage() {
     setLogoUploadError(null);
     try {
       const { logoUrl, workspace: updatedWorkspace } = await workspaceApi.uploadLogo(file);
+      queryClient.setQueryData(['workspace-settings', currentWorkspace.id], updatedWorkspace);
       setWorkspace(updatedWorkspace);
-      queryClient.invalidateQueries({ queryKey: ['workspace-settings'] });
+      queryClient.invalidateQueries({ queryKey: ['workspace-settings', currentWorkspace.id] });
       setLogoUploadSuccess(true);
       setTimeout(() => setLogoUploadSuccess(false), 2500);
     } catch (err: any) {
@@ -265,8 +410,9 @@ export function SettingsPage() {
     setLogoUploadError(null);
     try {
       const updated = await workspaceApi.updateWorkspace({ logoUrl: null });
+      queryClient.setQueryData(['workspace-settings', currentWorkspace.id], updated);
       setWorkspace(updated);
-      queryClient.invalidateQueries({ queryKey: ['workspace-settings'] });
+      queryClient.invalidateQueries({ queryKey: ['workspace-settings', currentWorkspace.id] });
       setLogoUploadSuccess(true);
       setTimeout(() => setLogoUploadSuccess(false), 2500);
     } catch (err: any) {
@@ -276,58 +422,136 @@ export function SettingsPage() {
     }
   };
 
-  useEffect(() => {
-    if (settings) {
-      setBusinessName(settings.name || currentWorkspace.name);
-      setPhone(settings.phone || currentWorkspace.phone || '');
-      setWhatsappPhone(settings.whatsappPhone || settings.phone || '');
-      setEmail(settings.email || currentWorkspace.email || '');
-      setAddress(settings.address || currentWorkspace.address);
-      setArea(settings.area || currentWorkspace.area);
-      setCity(settings.city || currentWorkspace.city);
-      setDescription(settings.description || '');
-      setOpeningTime(settings.openingTime || '');
-      setClosingTime(settings.closingTime || '');
-      setDeliveryFee(settings.deliveryFee !== undefined ? settings.deliveryFee : null);
-      setMinOrder(settings.minOrder !== undefined ? settings.minOrder : null);
+  const [isProfileDirty, setIsProfileDirty] = useState(false);
+  const [isPaymentsDirty, setIsPaymentsDirty] = useState(false);
+  const [isAiDirty, setIsAiDirty] = useState(false);
 
-      if (settings.logoUrl !== undefined && settings.logoUrl !== currentWorkspace.logoUrl) {
+  const lastWorkspaceIdRef = useRef<string | null>(null);
+  const justSavedSectionRef = useRef<'profile' | 'payments' | 'ai' | null>(null);
+
+  const syncProfileState = useCallback((srcSettings: any, srcWorkspace: any) => {
+    const src = srcSettings || srcWorkspace;
+    setBusinessName(src?.name || srcWorkspace.name);
+    setPhone(src?.phone || srcWorkspace.phone || '');
+    setWhatsappPhone(src?.whatsappPhone || src?.phone || srcWorkspace.phone || '');
+    setEmail(src?.email || srcWorkspace.email || '');
+    setAddress(src?.address || srcWorkspace.address);
+    setArea(src?.area || srcWorkspace.area);
+    setCity(src?.city || srcWorkspace.city);
+    setDescription(src?.description !== undefined ? src.description : (srcWorkspace.description || ''));
+    setOpeningTime(src?.openingTime !== undefined ? (src.openingTime || '') : (srcWorkspace.openingTime || ''));
+    setClosingTime(src?.closingTime !== undefined ? (src.closingTime || '') : (srcWorkspace.closingTime || ''));
+    setDeliveryFee(src?.deliveryFee !== undefined ? src.deliveryFee : (srcWorkspace.deliveryFee ?? null));
+    setMinOrder(src?.minOrder !== undefined ? src.minOrder : (srcWorkspace.minOrder ?? null));
+    setPrepTimeMinutes(src?.prepTimeMinutes !== undefined ? Number(src.prepTimeMinutes) : (srcWorkspace.prepTimeMinutes ?? 20));
+    setDeliveryEnabled(src?.deliveryEnabled !== undefined ? Boolean(src.deliveryEnabled) : (srcWorkspace.deliveryEnabled ?? true));
+    setTakeawayEnabled(src?.takeawayEnabled !== undefined ? Boolean(src.takeawayEnabled) : (srcWorkspace.takeawayEnabled ?? true));
+    setDineInEnabled(src?.dineInEnabled !== undefined ? Boolean(src.dineInEnabled) : (srcWorkspace.dineInEnabled ?? true));
+    setTimezone(src?.timezone || srcWorkspace.timezone || 'Asia/Karachi');
+    setCurrency(src?.currency || srcWorkspace.currency || 'PKR');
+  }, []);
+
+  const syncPaymentsState = useCallback((srcSettings: any, srcWorkspace: any) => {
+    const ps = srcSettings?.paymentSettings || srcWorkspace?.paymentSettings;
+    if (ps) {
+      setCodEnabled(ps.cod_enabled ?? false);
+      setJazzCashEnabled(ps.jazzcash?.enabled ?? false);
+      setJazzCashTitle(ps.jazzcash?.account_title || '');
+      setJazzCashNumber(ps.jazzcash?.account_number || '');
+
+      setEasyPaisaEnabled(ps.easypaisa?.enabled ?? false);
+      setEasyPaisaTitle(ps.easypaisa?.account_title || '');
+      setEasyPaisaNumber(ps.easypaisa?.account_number || '');
+
+      setBankTransferEnabled(ps.bank_transfer?.enabled ?? false);
+      setBankName(ps.bank_transfer?.bank_name || '');
+      setBankTitle(ps.bank_transfer?.account_title || '');
+      setBankNumber(ps.bank_transfer?.account_number || '');
+      setBankIban(ps.bank_transfer?.iban || '');
+
+      setReceiptRequired(ps.receipt_required ?? false);
+      if (ps.instructions !== undefined) {
+        setPaymentInstructions(ps.instructions || '');
+      }
+    }
+  }, []);
+
+  const syncAiState = useCallback((srcSettings: any, srcWorkspace: any) => {
+    const src = srcSettings || srcWorkspace;
+    if (src) {
+      if (src.aiReplyStyle) setAiReplyStyle(src.aiReplyStyle);
+      if (src.aiResponseLength) setAiResponseLength(src.aiResponseLength);
+      if (src.aiLanguages) {
+        setAiLanguages({
+          english: Boolean(src.aiLanguages.english),
+          urdu: Boolean(src.aiLanguages.urdu),
+          romanUrdu: Boolean(src.aiLanguages.romanUrdu),
+          sindhi: src.aiLanguages.sindhi !== undefined ? Boolean(src.aiLanguages.sindhi) : true,
+        });
+      }
+      if (src.aiRequestedActive !== undefined) setAiActive(src.aiRequestedActive);
+      else if (src.aiActive !== undefined) setAiActive(src.aiActive);
+      if (src.allowHumanTakeover !== undefined && src.allowHumanTakeover !== null) {
+        setAllowHumanTakeover(src.allowHumanTakeover);
+      }
+      if (src.fallbackMessage !== undefined) setFallbackMessage(src.fallbackMessage || '');
+    }
+  }, []);
+
+  const handleDiscardProfile = () => {
+    syncProfileState(settings, currentWorkspace);
+    setIsProfileDirty(false);
+  };
+
+  const handleDiscardPayments = () => {
+    syncPaymentsState(settings, currentWorkspace);
+    setIsPaymentsDirty(false);
+  };
+
+  const handleDiscardAi = () => {
+    syncAiState(settings, currentWorkspace);
+    setIsAiDirty(false);
+  };
+
+  useEffect(() => {
+    const isWorkspaceSwitch = lastWorkspaceIdRef.current !== currentWorkspace.id;
+    if (isWorkspaceSwitch) {
+      lastWorkspaceIdRef.current = currentWorkspace.id;
+      syncProfileState(settings, currentWorkspace);
+      syncPaymentsState(settings, currentWorkspace);
+      syncAiState(settings, currentWorkspace);
+      setIsProfileDirty(false);
+      setIsPaymentsDirty(false);
+      setIsAiDirty(false);
+      justSavedSectionRef.current = null;
+      return;
+    }
+
+    const activeSrc = justSavedSectionRef.current ? currentWorkspace : (settings || currentWorkspace);
+
+    if (activeSrc) {
+      if (settings?.logoUrl !== undefined && settings.logoUrl !== currentWorkspace.logoUrl) {
         setWorkspace({ logoUrl: settings.logoUrl });
       }
 
-      if (settings.paymentSettings) {
-        setCodEnabled(settings.paymentSettings.cod_enabled ?? false);
-        setJazzCashEnabled(settings.paymentSettings.jazzcash?.enabled ?? false);
-        setJazzCashTitle(settings.paymentSettings.jazzcash?.account_title || '');
-        setJazzCashNumber(settings.paymentSettings.jazzcash?.account_number || '');
-
-        setEasyPaisaEnabled(settings.paymentSettings.easypaisa?.enabled ?? false);
-        setEasyPaisaTitle(settings.paymentSettings.easypaisa?.account_title || '');
-        setEasyPaisaNumber(settings.paymentSettings.easypaisa?.account_number || '');
-
-        setBankTransferEnabled(settings.paymentSettings.bank_transfer?.enabled ?? false);
-        setBankName(settings.paymentSettings.bank_transfer?.bank_name || '');
-        setBankTitle(settings.paymentSettings.bank_transfer?.account_title || '');
-        setBankNumber(settings.paymentSettings.bank_transfer?.account_number || '');
-        setBankIban(settings.paymentSettings.bank_transfer?.iban || '');
-
-        setReceiptRequired(settings.paymentSettings.receipt_required ?? false);
-        if (settings.paymentSettings.instructions !== undefined) {
-          setPaymentInstructions(settings.paymentSettings.instructions || '');
-        }
+      if (!isProfileDirty || justSavedSectionRef.current === 'profile') {
+        syncProfileState(activeSrc, currentWorkspace);
+        setIsProfileDirty(false);
       }
 
-      if (settings.aiReplyStyle) setAiReplyStyle(settings.aiReplyStyle);
-      if (settings.aiResponseLength) setAiResponseLength(settings.aiResponseLength);
-      if (settings.aiLanguages) setAiLanguages(settings.aiLanguages);
-      if (settings.aiRequestedActive !== undefined) setAiActive(settings.aiRequestedActive);
-      else if (settings.aiActive !== undefined) setAiActive(settings.aiActive);
-      if (settings.allowHumanTakeover !== undefined && settings.allowHumanTakeover !== null) {
-        setAllowHumanTakeover(settings.allowHumanTakeover);
+      if (!isPaymentsDirty || justSavedSectionRef.current === 'payments') {
+        syncPaymentsState(activeSrc, currentWorkspace);
+        setIsPaymentsDirty(false);
       }
-      if (settings.fallbackMessage !== undefined) setFallbackMessage(settings.fallbackMessage || '');
+
+      if (!isAiDirty || justSavedSectionRef.current === 'ai') {
+        syncAiState(activeSrc, currentWorkspace);
+        setIsAiDirty(false);
+      }
+
+      justSavedSectionRef.current = null;
     }
-  }, [settings, currentWorkspace]);
+  }, [settings, currentWorkspace, isProfileDirty, isPaymentsDirty, isAiDirty, syncProfileState, syncPaymentsState, syncAiState]);
 
   // Account states
   const [accountName, setAccountName] = useState(currentUser.name || 'Store Admin');
@@ -339,14 +563,9 @@ export function SettingsPage() {
   const [accountError, setAccountError] = useState<string | null>(null);
 
   useEffect(() => {
-    authApi.me().then((res) => {
-      if (res.user) {
-        setUser({ id: res.user.id, name: res.user.name, email: res.user.email });
-        setAccountName(res.user.name);
-        setAccountEmail(res.user.email);
-      }
-    }).catch(() => {});
-  }, [setUser]);
+    setAccountName(currentUser.name || 'Store Admin');
+    setAccountEmail(currentUser.email || '');
+  }, [currentUser.name, currentUser.email]);
 
   // AI Preferences states
   const [aiReplyStyle, setAiReplyStyle] = useState<'professional' | 'friendly' | 'casual' | 'enthusiastic'>('friendly');
@@ -355,6 +574,7 @@ export function SettingsPage() {
     english: true,
     urdu: false,
     romanUrdu: true,
+    sindhi: true,
   });
   const [aiActive, setAiActive] = useState(
     settings?.aiRequestedActive ?? settings?.aiActive ?? currentWorkspace.aiRequestedActive ?? currentWorkspace.aiActive ?? false
@@ -366,8 +586,67 @@ export function SettingsPage() {
     settings?.fallbackMessage || currentWorkspace.fallbackMessage || ''
   );
 
-  const handleSave = async () => {
+  const handleSaveProfile = async () => {
     setIsSaving(true);
+    setSaveError(null);
+
+    const isOwner = String(currentUser?.role || '').toLowerCase() === 'owner' || Boolean(currentUser?.is_superadmin);
+
+    const payload: Record<string, any> = {
+      phone,
+      whatsappPhone,
+      email,
+      address,
+      area,
+      city,
+      description,
+      openingTime: openingTime || null,
+      closingTime: closingTime || null,
+      deliveryFee: deliveryFee !== null && deliveryFee !== undefined && deliveryFee !== ('' as any) ? Number(deliveryFee) : null,
+      minOrder: minOrder !== null && minOrder !== undefined && minOrder !== ('' as any) ? Number(minOrder) : null,
+      prepTimeMinutes: Number(prepTimeMinutes),
+      deliveryEnabled,
+      takeawayEnabled,
+      dineInEnabled,
+    };
+
+    if (isOwner) {
+      payload.name = businessName;
+      payload.currency = currency;
+      payload.timezone = timezone;
+    }
+
+    try {
+      const updated = await workspaceApi.updateWorkspace(payload);
+      justSavedSectionRef.current = 'profile';
+      setIsProfileDirty(false);
+      queryClient.setQueryData(['workspace-settings', currentWorkspace.id], updated);
+      setWorkspace(updated);
+      queryClient.invalidateQueries({ queryKey: ['workspace-settings', currentWorkspace.id] });
+      toast.success('Business profile updated successfully.');
+      setSavedSuccess(true);
+      setTimeout(() => setSavedSuccess(false), 2500);
+    } catch (e: any) {
+      const errorMsg = e?.response?.data?.message || e?.message || 'Failed to save profile settings. Please try again.';
+      setSaveError(errorMsg);
+      toast.error(errorMsg);
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  const handleSavePayments = async () => {
+    setIsSaving(true);
+    setSaveError(null);
+
+    const existingDefault = settings?.paymentSettings?.default_payment_method ?? currentWorkspace?.paymentSettings?.default_payment_method ?? null;
+
+    let targetDefault = existingDefault;
+    if (targetDefault === 'cod' && !codEnabled) targetDefault = null;
+    if (targetDefault === 'jazzcash' && (!jazzCashEnabled || (!jazzCashTitle.trim() && !jazzCashNumber.trim()))) targetDefault = null;
+    if (targetDefault === 'easypaisa' && (!easyPaisaEnabled || (!easyPaisaTitle.trim() && !easyPaisaNumber.trim()))) targetDefault = null;
+    if (targetDefault === 'bank_transfer' && (!bankTransferEnabled || (!bankName.trim() || (!bankNumber.trim() && !bankIban.trim())))) targetDefault = null;
+
     const paymentSettings = {
       cod_enabled: codEnabled,
       jazzcash: {
@@ -389,32 +668,41 @@ export function SettingsPage() {
       },
       receipt_required: receiptRequired,
       instructions: paymentInstructions,
+      default_payment_method: targetDefault,
     };
 
+    try {
+      const updated = await workspaceApi.updateWorkspace({ paymentSettings });
+      justSavedSectionRef.current = 'payments';
+      setIsPaymentsDirty(false);
+      queryClient.setQueryData(['workspace-settings', currentWorkspace.id], updated);
+      setWorkspace(updated);
+      queryClient.invalidateQueries({ queryKey: ['workspace-settings', currentWorkspace.id] });
+      toast.success('Payment settings saved successfully.');
+      setSavedSuccess(true);
+      setTimeout(() => setSavedSuccess(false), 2500);
+    } catch (e: any) {
+      const errorMsg = e?.response?.data?.message || e?.message || 'Failed to save payment settings. Please try again.';
+      setSaveError(errorMsg);
+      toast.error(errorMsg);
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  const handleSaveAi = async () => {
+    setIsSaving(true);
     setSaveError(null);
 
-    const hoursPayload = (openingTime && closingTime)
-      ? Array.from({ length: 7 }, (_, day) => ({
-          day_of_week: day,
-          open_time: openingTime.length === 5 ? `${openingTime}:00` : openingTime,
-          close_time: closingTime.length === 5 ? `${closingTime}:00` : closingTime,
-          is_closed: false,
-        }))
-      : undefined;
+    if (!aiLanguages.english && !aiLanguages.urdu && !aiLanguages.romanUrdu && !aiLanguages.sindhi) {
+      const errorMsg = 'At least one communication language must be enabled.';
+      setSaveError(errorMsg);
+      toast.error(errorMsg);
+      setIsSaving(false);
+      return;
+    }
 
     const payload = {
-      name: businessName,
-      phone,
-      whatsappPhone,
-      email,
-      address,
-      area,
-      city,
-      description,
-      deliveryFee: deliveryFee !== null && deliveryFee !== undefined && deliveryFee !== ('' as any) ? Number(deliveryFee) : null,
-      minOrder: minOrder !== null && minOrder !== undefined && minOrder !== ('' as any) ? Number(minOrder) : null,
-      hours: hoursPayload,
-      paymentSettings,
       aiReplyStyle,
       aiResponseLength,
       aiLanguages,
@@ -422,14 +710,21 @@ export function SettingsPage() {
       allowHumanTakeover,
       fallbackMessage,
     };
+
     try {
       const updated = await workspaceApi.updateWorkspace(payload);
+      justSavedSectionRef.current = 'ai';
+      setIsAiDirty(false);
+      queryClient.setQueryData(['workspace-settings', currentWorkspace.id], updated);
       setWorkspace(updated);
       queryClient.invalidateQueries({ queryKey: ['workspace-settings', currentWorkspace.id] });
+      toast.success('AI preferences updated successfully.');
       setSavedSuccess(true);
       setTimeout(() => setSavedSuccess(false), 2500);
     } catch (e: any) {
-      setSaveError(e?.message || 'Failed to save settings. Please try again.');
+      const errorMsg = e?.response?.data?.message || e?.message || 'Failed to save AI preferences. Please try again.';
+      setSaveError(errorMsg);
+      toast.error(errorMsg);
     } finally {
       setIsSaving(false);
     }
@@ -438,9 +733,16 @@ export function SettingsPage() {
   const handleSaveAccount = async (e: React.FormEvent) => {
     e.preventDefault();
     setAccountError(null);
-    if (newPassword && newPassword !== confirmPassword) {
-      setAccountError('New passwords do not match');
-      return;
+    if (newPassword) {
+      if (newPassword !== confirmPassword) {
+        setAccountError('New passwords do not match');
+        return;
+      }
+      const passError = validatePassword(newPassword);
+      if (passError) {
+        setAccountError(passError);
+        return;
+      }
     }
 
     try {
@@ -487,18 +789,28 @@ export function SettingsPage() {
         )}
       </div>
 
-      <Tabs value={activeTab} onValueChange={(val) => setSearchParams({ tab: val })} className="w-full">
+      <Tabs
+        value={activeTab}
+        onValueChange={(val) => {
+          const next = new URLSearchParams(searchParams);
+          next.set('tab', val);
+          setSearchParams(next);
+        }}
+        className="w-full"
+      >
         <TabsList className="bg-slate-100/90 p-1 rounded-xl inline-flex gap-1 border border-slate-200/60 max-w-full overflow-x-auto">
           <TabsTrigger value="profile">Business Profile</TabsTrigger>
           <TabsTrigger value="table_ordering">Table QR Ordering</TabsTrigger>
+          {canManageKitchenDisplays && <TabsTrigger value="kitchen_displays">Kitchen Displays</TabsTrigger>}
           <TabsTrigger value="whatsapp">WhatsApp</TabsTrigger>
           <TabsTrigger value="payments">Payments</TabsTrigger>
           <TabsTrigger value="ai">AI Preferences</TabsTrigger>
           <TabsTrigger value="account">Account</TabsTrigger>
-          <TabsTrigger value="billing">Subscription & Billing</TabsTrigger>
+          {canViewCommercialBilling && <TabsTrigger value="billing_usage">OrderPilot Billing</TabsTrigger>}
         </TabsList>
 
         {/* 1. BUSINESS PROFILE */}
+        {canManageKitchenDisplays && <TabsContent value="kitchen_displays" className="pt-4"><KitchenDisplaysSection /></TabsContent>}
         <TabsContent value="profile" className="pt-4">
           <Card className="p-6 sm:p-8 rounded-2xl border border-slate-200/80 shadow-[0_1px_3px_rgba(0,0,0,0.02)] space-y-6 bg-white">
             <div className="flex items-center gap-3">
@@ -599,13 +911,23 @@ export function SettingsPage() {
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
               <div className="space-y-1.5">
-                <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block">
-                  Business Name
-                </label>
+                <div className="flex items-center gap-1.5">
+                  <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block">
+                    Business Name
+                  </label>
+                  {!(String(currentUser?.role || '').toLowerCase() === 'owner' || Boolean(currentUser?.is_superadmin)) && (
+                    <span title="Owner permissions required"><Lock className="w-3 h-3 text-slate-400" /></span>
+                  )}
+                </div>
                 <Input
                   value={businessName}
-                  onChange={(e) => setBusinessName(e.target.value)}
-                  className="h-11 px-3.5 rounded-xl border border-slate-200 bg-white text-slate-900 text-sm focus:border-[#16A34A] focus:ring-1 focus:ring-[#16A34A] shadow-xs"
+                  disabled={!(String(currentUser?.role || '').toLowerCase() === 'owner' || Boolean(currentUser?.is_superadmin))}
+                  onChange={(e) => { setBusinessName(e.target.value); setIsProfileDirty(true); }}
+                  className={`h-11 px-3.5 rounded-xl border border-slate-200 text-sm focus:border-[#16A34A] focus:ring-1 focus:ring-[#16A34A] shadow-xs ${
+                    !(String(currentUser?.role || '').toLowerCase() === 'owner' || Boolean(currentUser?.is_superadmin))
+                      ? 'bg-slate-50 text-slate-500 cursor-not-allowed'
+                      : 'bg-white text-slate-900'
+                  }`}
                 />
               </div>
 
@@ -615,7 +937,7 @@ export function SettingsPage() {
                 </label>
                 <Input
                   value={phone}
-                  onChange={(e) => setPhone(e.target.value)}
+                  onChange={(e) => { setPhone(e.target.value); setIsProfileDirty(true); }}
                   className="h-11 px-3.5 rounded-xl border border-slate-200 bg-white text-slate-900 text-sm focus:border-[#16A34A] focus:ring-1 focus:ring-[#16A34A] shadow-xs"
                 />
               </div>
@@ -626,7 +948,7 @@ export function SettingsPage() {
                 </label>
                 <Input
                   value={whatsappPhone}
-                  onChange={(e) => setWhatsappPhone(e.target.value)}
+                  onChange={(e) => { setWhatsappPhone(e.target.value); setIsProfileDirty(true); }}
                   className="h-11 px-3.5 rounded-xl border border-slate-200 bg-white text-slate-900 text-sm focus:border-[#16A34A] focus:ring-1 focus:ring-[#16A34A] shadow-xs"
                 />
               </div>
@@ -653,7 +975,7 @@ export function SettingsPage() {
                 </label>
                 <Input
                   value={address}
-                  onChange={(e) => setAddress(e.target.value)}
+                  onChange={(e) => { setAddress(e.target.value); setIsProfileDirty(true); }}
                   className="h-11 px-3.5 rounded-xl border border-slate-200 bg-white text-slate-900 text-sm focus:border-[#16A34A] focus:ring-1 focus:ring-[#16A34A] shadow-xs"
                 />
               </div>
@@ -664,7 +986,7 @@ export function SettingsPage() {
                 </label>
                 <Input
                   value={city}
-                  onChange={(e) => setCity(e.target.value)}
+                  onChange={(e) => { setCity(e.target.value); setIsProfileDirty(true); }}
                   className="h-11 px-3.5 rounded-xl border border-slate-200 bg-white text-slate-900 text-sm focus:border-[#16A34A] focus:ring-1 focus:ring-[#16A34A] shadow-xs"
                 />
               </div>
@@ -675,7 +997,7 @@ export function SettingsPage() {
                 </label>
                 <Input
                   value={area}
-                  onChange={(e) => setArea(e.target.value)}
+                  onChange={(e) => { setArea(e.target.value); setIsProfileDirty(true); }}
                   className="h-11 px-3.5 rounded-xl border border-slate-200 bg-white text-slate-900 text-sm focus:border-[#16A34A] focus:ring-1 focus:ring-[#16A34A] shadow-xs"
                 />
               </div>
@@ -687,7 +1009,7 @@ export function SettingsPage() {
                 <textarea
                   rows={2}
                   value={description}
-                  onChange={(e) => setDescription(e.target.value)}
+                  onChange={(e) => { setDescription(e.target.value); setIsProfileDirty(true); }}
                   className="w-full text-xs p-3.5 rounded-xl border border-slate-200 bg-white text-slate-900 outline-none focus:border-[#16A34A] focus:ring-1 focus:ring-[#16A34A] shadow-xs"
                 />
               </div>
@@ -706,7 +1028,7 @@ export function SettingsPage() {
                 <Input
                   type="time"
                   value={openingTime}
-                  onChange={(e) => setOpeningTime(e.target.value)}
+                  onChange={(e) => { setOpeningTime(e.target.value); setIsProfileDirty(true); }}
                   className="h-11 px-3.5 rounded-xl border border-slate-200 bg-white text-slate-900 text-sm focus:border-[#16A34A] focus:ring-1 focus:ring-[#16A34A] shadow-xs"
                 />
               </div>
@@ -725,7 +1047,7 @@ export function SettingsPage() {
                 <Input
                   type="time"
                   value={closingTime}
-                  onChange={(e) => setClosingTime(e.target.value)}
+                  onChange={(e) => { setClosingTime(e.target.value); setIsProfileDirty(true); }}
                   className="h-11 px-3.5 rounded-xl border border-slate-200 bg-white text-slate-900 text-sm focus:border-[#16A34A] focus:ring-1 focus:ring-[#16A34A] shadow-xs"
                 />
               </div>
@@ -737,7 +1059,7 @@ export function SettingsPage() {
                 <Input
                   type="number"
                   value={deliveryFee ?? ''}
-                  onChange={(e) => setDeliveryFee(e.target.value === '' ? null : Number(e.target.value))}
+                  onChange={(e) => { setDeliveryFee(e.target.value === '' ? null : Number(e.target.value)); setIsProfileDirty(true); }}
                   className="h-11 px-3.5 rounded-xl border border-slate-200 bg-white text-slate-900 text-sm focus:border-[#16A34A] focus:ring-1 focus:ring-[#16A34A] shadow-xs"
                 />
               </div>
@@ -749,9 +1071,128 @@ export function SettingsPage() {
                 <Input
                   type="number"
                   value={minOrder ?? ''}
-                  onChange={(e) => setMinOrder(e.target.value === '' ? null : Number(e.target.value))}
+                  onChange={(e) => { setMinOrder(e.target.value === '' ? null : Number(e.target.value)); setIsProfileDirty(true); }}
                   className="h-11 px-3.5 rounded-xl border border-slate-200 bg-white text-slate-900 text-sm focus:border-[#16A34A] focus:ring-1 focus:ring-[#16A34A] shadow-xs"
                 />
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block">
+                  Average Preparation Time
+                </label>
+                <select
+                  value={prepTimeMinutes}
+                  onChange={(e) => { setPrepTimeMinutes(Number(e.target.value)); setIsProfileDirty(true); }}
+                  className="w-full h-11 px-3.5 rounded-xl border border-slate-200 bg-white text-slate-900 text-sm focus:border-[#16A34A] focus:ring-1 focus:ring-[#16A34A] shadow-xs outline-none"
+                >
+                  {Array.from(new Set([15, 20, 30, 45, Number(prepTimeMinutes)])).sort((a, b) => a - b).map((mins) => (
+                    <option key={mins} value={mins}>
+                      {mins} minutes
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="space-y-1.5">
+                <div className="flex items-center gap-1.5">
+                  <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block">
+                    Timezone
+                  </label>
+                  {!(String(currentUser?.role || '').toLowerCase() === 'owner' || Boolean(currentUser?.is_superadmin)) && (
+                    <span title="Owner permissions required"><Lock className="w-3 h-3 text-slate-400" /></span>
+                  )}
+                </div>
+                <select
+                  value={timezone}
+                  disabled={!(String(currentUser?.role || '').toLowerCase() === 'owner' || Boolean(currentUser?.is_superadmin))}
+                  onChange={(e) => { setTimezone(e.target.value); setIsProfileDirty(true); }}
+                  className={`w-full h-11 px-3.5 rounded-xl border border-slate-200 text-sm focus:border-[#16A34A] focus:ring-1 focus:ring-[#16A34A] shadow-xs outline-none ${
+                    !(String(currentUser?.role || '').toLowerCase() === 'owner' || Boolean(currentUser?.is_superadmin))
+                      ? 'bg-slate-50 text-slate-500 cursor-not-allowed'
+                      : 'bg-white text-slate-900'
+                  }`}
+                >
+                  {Array.from(new Set(['Asia/Karachi', 'Asia/Dubai', 'UTC', timezone])).map((tz) => (
+                    <option key={tz} value={tz}>
+                      {tz}
+                    </option>
+                  ))}
+                </select>
+                {!(String(currentUser?.role || '').toLowerCase() === 'owner' || Boolean(currentUser?.is_superadmin)) && (
+                  <span className="text-[11px] text-slate-400 block mt-1">
+                    Only business owners can change timezone settings.
+                  </span>
+                )}
+              </div>
+
+              <div className="space-y-1.5">
+                <div className="flex items-center gap-1.5">
+                  <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block">
+                    Currency
+                  </label>
+                  {!(String(currentUser?.role || '').toLowerCase() === 'owner' || Boolean(currentUser?.is_superadmin)) && (
+                    <span title="Owner permissions required"><Lock className="w-3 h-3 text-slate-400" /></span>
+                  )}
+                </div>
+                <select
+                  value={currency}
+                  disabled={!(String(currentUser?.role || '').toLowerCase() === 'owner' || Boolean(currentUser?.is_superadmin))}
+                  onChange={(e) => { setCurrency(e.target.value); setIsProfileDirty(true); }}
+                  className={`w-full h-11 px-3.5 rounded-xl border border-slate-200 text-sm focus:border-[#16A34A] focus:ring-1 focus:ring-[#16A34A] shadow-xs outline-none ${
+                    !(String(currentUser?.role || '').toLowerCase() === 'owner' || Boolean(currentUser?.is_superadmin))
+                      ? 'bg-slate-50 text-slate-500 cursor-not-allowed'
+                      : 'bg-white text-slate-900'
+                  }`}
+                >
+                  {Array.from(new Set(['PKR', 'AED', 'USD', currency])).map((cur) => (
+                    <option key={cur} value={cur}>
+                      {cur}
+                    </option>
+                  ))}
+                </select>
+                <span className="text-[11px] text-slate-400 block mt-1">
+                  Note: Changing currency updates display formatting only. Existing prices and amounts are not automatically converted.
+                </span>
+              </div>
+
+              <div className="space-y-2.5 sm:col-span-2 pt-2 border-t border-slate-100">
+                <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block">
+                  Fulfillment Service Channels
+                </label>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div className="flex items-center justify-between p-3 rounded-xl border border-slate-200 bg-white shadow-xs">
+                    <div>
+                      <span className="text-xs font-semibold text-slate-900 block">Delivery</span>
+                      <span className="text-[11px] text-slate-500 block">Accept delivery orders</span>
+                    </div>
+                    <Switch
+                      checked={deliveryEnabled}
+                      onCheckedChange={(checked) => { setDeliveryEnabled(checked); setIsProfileDirty(true); }}
+                    />
+                  </div>
+
+                  <div className="flex items-center justify-between p-3 rounded-xl border border-slate-200 bg-white shadow-xs">
+                    <div>
+                      <span className="text-xs font-semibold text-slate-900 block">Takeaway</span>
+                      <span className="text-[11px] text-slate-500 block">Accept pickup orders</span>
+                    </div>
+                    <Switch
+                      checked={takeawayEnabled}
+                      onCheckedChange={(checked) => { setTakeawayEnabled(checked); setIsProfileDirty(true); }}
+                    />
+                  </div>
+
+                  <div className="flex items-center justify-between p-3 rounded-xl border border-slate-200 bg-white shadow-xs">
+                    <div>
+                      <span className="text-xs font-semibold text-slate-900 block">Dine-In</span>
+                      <span className="text-[11px] text-slate-500 block">Accept table orders</span>
+                    </div>
+                    <Switch
+                      checked={dineInEnabled}
+                      onCheckedChange={(checked) => { setDineInEnabled(checked); setIsProfileDirty(true); }}
+                    />
+                  </div>
+                </div>
               </div>
             </div>
 
@@ -816,22 +1257,13 @@ export function SettingsPage() {
             <div className="pt-4 border-t border-slate-100 flex items-center justify-end gap-3">
               <button
                 type="button"
-                onClick={() => {
-                  if (settings) {
-                    setBusinessName(settings.name || currentWorkspace.name);
-                    setPhone(settings.phone || currentWorkspace.phone || '');
-                    setWhatsappPhone(settings.whatsappPhone || settings.phone || '');
-                    setAddress(settings.address || currentWorkspace.address);
-                    setArea(settings.area || currentWorkspace.area);
-                    setCity(settings.city || currentWorkspace.city);
-                  }
-                }}
+                onClick={handleDiscardProfile}
                 className="px-5 py-2.5 text-xs font-semibold text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded-xl transition-colors"
               >
                 Discard
               </button>
               <Button
-                onClick={handleSave}
+                onClick={handleSaveProfile}
                 disabled={isSaving}
                 className="px-6 py-2.5 text-xs font-semibold bg-[#16A34A] hover:bg-[#15803D] text-white rounded-xl shadow-xs transition-colors flex items-center gap-2"
               >
@@ -868,12 +1300,20 @@ export function SettingsPage() {
                   </p>
                 </div>
               </div>
-              {tableSaveSuccess && (
-                <div className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-emerald-50 border border-emerald-200/60 text-[#16A34A] text-xs font-semibold shadow-2xs">
-                  <Check className="w-4 h-4 text-[#16A34A]" />
-                  <span>Table Setup Saved</span>
-                </div>
-              )}
+              <div className="flex items-center gap-2">
+                {displayQrList[0]?.url && (
+                  <a href={displayQrList[0].url} target="_blank" rel="noopener noreferrer" className="hidden sm:inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-slate-700 text-xs font-semibold hover:bg-slate-100 transition-colors">
+                    <ExternalLink className="w-3.5 h-3.5" />
+                    <span>Test Customer View</span>
+                  </a>
+                )}
+                {tableSaveSuccess && (
+                  <div className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-emerald-50 border border-emerald-200/60 text-[#16A34A] text-xs font-semibold shadow-2xs">
+                    <Check className="w-4 h-4 text-[#16A34A]" />
+                    <span>Table Setup Saved</span>
+                  </div>
+                )}
+              </div>
             </div>
 
             {tableSaveError && (
@@ -953,7 +1393,7 @@ export function SettingsPage() {
                       handleAddSingleTable();
                     }
                   }}
-                  placeholder="Enter table identifier (e.g. Table 11 or VIP-1)..."
+                  placeholder="Enter table identifier (e.g. 11 or VIP-1)..."
                   className="h-10 px-3.5 rounded-xl border border-slate-200 bg-white text-slate-900 text-xs focus:border-[#16A34A] focus:ring-1 focus:ring-[#16A34A] shadow-xs flex-1"
                 />
                 <Button
@@ -985,17 +1425,27 @@ export function SettingsPage() {
 
                     <DiningTableSvg className="w-10 h-10 text-emerald-600 group-hover:scale-105 transition-transform" />
 
-                    <div>
-                      <span className="font-bold text-xs sm:text-sm text-slate-900 block truncate max-w-[120px]">
-                        Table {tableName}
-                      </span>
-                      <span className="text-[10px] font-semibold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-full inline-block mt-0.5">
-                        Active QR
-                      </span>
-                    </div>
+                      <div>
+                        <span className="font-bold text-xs sm:text-sm text-slate-900 block truncate max-w-[120px]">
+                          Table {tableName}
+                        </span>
+                           <span className={`text-[10px] font-semibold px-2 py-0.5 rounded-full inline-block mt-0.5 ${
+                          isPersistedActiveTable(tableName, tableQrList, tableOrderingEnabled)
+                            ? 'text-emerald-700 bg-emerald-50'
+                            : 'text-amber-700 bg-amber-50'
+                        }`}>
+                          {isPersistedActiveTable(tableName, tableQrList, tableOrderingEnabled) ? 'Active QR' : 'Unsaved / Preview'}
+                        </span>
+                      </div>
                   </div>
                 ))}
               </div>
+              {tablesList.length === 0 && (
+                <div className="rounded-2xl border border-dashed border-slate-300 bg-slate-50/60 px-5 py-8 text-center">
+                  <p className="text-sm font-semibold text-slate-700">No tables configured yet.</p>
+                  <p className="mt-1 text-xs text-slate-500">Add a table above, then save the setup to issue its secure QR credential.</p>
+                </div>
+              )}
 
               {/* Save Tables Button Bar */}
               <div className="pt-2 flex justify-end">
@@ -1037,9 +1487,17 @@ export function SettingsPage() {
 
                   <Button
                     type="button"
-                    onClick={() => {
-                      const printWin = window.open('', '_blank');
-                      if (!printWin) return;
+                  onClick={async () => {
+                    let qrDataUrls: string[];
+                    try {
+                      qrDataUrls = await Promise.all(displayQrList.map((table: any) => createTableQrDataUrl(table.url)));
+                    } catch {
+                      alert('Unable to prepare the table QR codes locally. Please try again.');
+                      return;
+                    }
+
+                    const printWin = window.open('', '_blank');
+                    if (!printWin) return;
                       const html = `
                         <!DOCTYPE html>
                         <html>
@@ -1077,13 +1535,13 @@ export function SettingsPage() {
                           </head>
                           <body>
                             <div class="grid">
-                              ${displayQrList.map((t: any) => `
+                              ${displayQrList.map((t: any, index: number) => `
                                 <div class="standee">
                                   <div>
                                     <img class="brand-logo" src="${window.location.origin}/brand/logo.png" alt="OrderPilot" />
                                     <div class="subtitle">Scan to View Menu & Place Order</div>
                                   </div>
-                                  <img class="qr" src="https://api.qrserver.com/v1/create-qr-code/?size=220x220&data=${encodeURIComponent(t.url)}" />
+                                  <img class="qr" src="${qrDataUrls[index]}" />
                                   <div>
                                     <div class="table-title">TABLE ${t.number}</div>
                                     <div class="url">Secure HMAC Token Verified</div>
@@ -1107,7 +1565,6 @@ export function SettingsPage() {
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
                   {displayQrList.map((table: any) => {
-                    const qrImageUrl = `https://api.qrserver.com/v1/create-qr-code/?size=220x220&data=${encodeURIComponent(table.url)}`;
                     return (
                       <div
                         key={table.number}
@@ -1135,11 +1592,7 @@ export function SettingsPage() {
                             className="h-6 w-auto object-contain mx-auto mb-0.5"
                           />
                           <div className="p-2 bg-white rounded-xl border border-slate-100 shadow-2xs">
-                            <img
-                              src={qrImageUrl}
-                              alt={`QR for Table ${table.number}`}
-                              className="w-36 h-36 object-contain"
-                            />
+                             <TableQrPreview url={table.url} number={table.number} />
                           </div>
                           <span className="text-[10px] font-medium text-slate-400">
                             Scan with Phone Camera to Order
@@ -1147,12 +1600,12 @@ export function SettingsPage() {
                         </div>
 
                         {/* Action Buttons */}
-                        <div className="w-full flex items-center justify-center gap-2 pt-1 border-t border-slate-100">
+                        <div className="w-full grid grid-cols-4 items-center gap-1 pt-3 border-t border-slate-100">
                           <a
                             href={table.url}
                             target="_blank"
                             rel="noopener noreferrer"
-                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold transition-colors"
+                            className="inline-flex items-center justify-center gap-1 px-1 py-1.5 rounded-lg text-slate-600 hover:bg-slate-50 text-xs font-medium transition-colors"
                             title="Test Order Page"
                           >
                             <ExternalLink className="w-3.5 h-3.5" />
@@ -1164,29 +1617,40 @@ export function SettingsPage() {
                               navigator.clipboard.writeText(table.url);
                               alert(`Copied URL for Table ${table.number}`);
                             }}
-                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold transition-colors"
+                            className="inline-flex items-center justify-center gap-1 px-1 py-1.5 rounded-lg text-slate-600 hover:bg-slate-50 text-xs font-medium transition-colors"
                             title="Copy URL"
                           >
                             <Copy className="w-3.5 h-3.5" />
                             <span>Copy</span>
                           </button>
-                          <a
-                            href={qrImageUrl}
-                            download={`table-${table.number}-qr.png`}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-[#16A34A] text-xs font-semibold transition-colors border border-emerald-200/60"
-                            title="Download Standee QR"
-                          >
-                            <Download className="w-3.5 h-3.5" />
-                            <span>QR PNG</span>
-                          </a>
+                          <TableQrDownload url={table.url} number={table.number} />
+                          {isPersistedActiveTable(table.number, tableQrList, tableOrderingEnabled) && (
+                            <button
+                              type="button"
+                              onClick={() => void handleRotateTableQr(table.number)}
+                              disabled={rotatingTable !== null}
+                              className="inline-flex items-center justify-center gap-1 px-1 py-1.5 rounded-lg text-amber-600 hover:bg-amber-50 text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50"
+                              title={`Rotate QR for Table ${table.number}`}
+                            >
+                              <RotateCcw className={`w-3.5 h-3.5 ${rotatingTable === table.number ? 'animate-spin' : ''}`} />
+                              <span>{rotatingTable === table.number ? 'Rotating...' : 'Rotate QR'}</span>
+                            </button>
+                          )}
                         </div>
                       </div>
                     );
                   })}
                 </div>
               </div>
+            )}
+
+            {/* 4. Storefront domain used by new Table QR codes */}
+            {storefrontDomainData?.can_manage && (
+              <StorefrontCustomDomainSection
+                storefrontDomainData={storefrontDomainData}
+                refetchStorefrontDomain={refetchStorefrontDomain}
+                refetchTableSettings={refetchTableSettings}
+              />
             )}
           </Card>
         </TabsContent>
@@ -1641,7 +2105,7 @@ export function SettingsPage() {
                       <p className="text-[11px] text-slate-500">Accept physical cash payment from customer upon delivery</p>
                     </div>
                   </div>
-                  <Switch checked={codEnabled} onCheckedChange={setCodEnabled} />
+                  <Switch checked={codEnabled} onCheckedChange={(val) => { setCodEnabled(val); setIsPaymentsDirty(true); }} />
                 </div>
               </div>
 
@@ -1657,7 +2121,7 @@ export function SettingsPage() {
                       <p className="text-[11px] text-slate-500">Accept mobile wallet payments via JazzCash</p>
                     </div>
                   </div>
-                  <Switch checked={jazzCashEnabled} onCheckedChange={setJazzCashEnabled} />
+                  <Switch checked={jazzCashEnabled} onCheckedChange={(val) => { setJazzCashEnabled(val); setIsPaymentsDirty(true); }} />
                 </div>
 
                 {jazzCashEnabled && (
@@ -1669,7 +2133,7 @@ export function SettingsPage() {
                       <Input
                         placeholder="e.g. Muhammad Ali"
                         value={jazzCashTitle}
-                        onChange={(e) => setJazzCashTitle(e.target.value)}
+                        onChange={(e) => { setJazzCashTitle(e.target.value); setIsPaymentsDirty(true); }}
                         className="h-11 px-3.5 rounded-xl border border-slate-200 bg-white text-slate-900 text-sm focus:border-[#16A34A] focus:ring-1 focus:ring-[#16A34A] shadow-xs"
                       />
                     </div>
@@ -1680,7 +2144,7 @@ export function SettingsPage() {
                       <Input
                         placeholder="e.g. 03001234567"
                         value={jazzCashNumber}
-                        onChange={(e) => setJazzCashNumber(e.target.value)}
+                        onChange={(e) => { setJazzCashNumber(e.target.value); setIsPaymentsDirty(true); }}
                         className="h-11 px-3.5 rounded-xl border border-slate-200 bg-white text-slate-900 text-sm focus:border-[#16A34A] focus:ring-1 focus:ring-[#16A34A] shadow-xs"
                       />
                     </div>
@@ -1700,7 +2164,7 @@ export function SettingsPage() {
                       <p className="text-[11px] text-slate-500">Accept mobile wallet payments via EasyPaisa</p>
                     </div>
                   </div>
-                  <Switch checked={easyPaisaEnabled} onCheckedChange={setEasyPaisaEnabled} />
+                  <Switch checked={easyPaisaEnabled} onCheckedChange={(val) => { setEasyPaisaEnabled(val); setIsPaymentsDirty(true); }} />
                 </div>
 
                 {easyPaisaEnabled && (
@@ -1712,7 +2176,7 @@ export function SettingsPage() {
                       <Input
                         placeholder="e.g. Muhammad Ali"
                         value={easyPaisaTitle}
-                        onChange={(e) => setEasyPaisaTitle(e.target.value)}
+                        onChange={(e) => { setEasyPaisaTitle(e.target.value); setIsPaymentsDirty(true); }}
                         className="h-11 px-3.5 rounded-xl border border-slate-200 bg-white text-slate-900 text-sm focus:border-[#16A34A] focus:ring-1 focus:ring-[#16A34A] shadow-xs"
                       />
                     </div>
@@ -1723,7 +2187,7 @@ export function SettingsPage() {
                       <Input
                         placeholder="e.g. 03331234567"
                         value={easyPaisaNumber}
-                        onChange={(e) => setEasyPaisaNumber(e.target.value)}
+                        onChange={(e) => { setEasyPaisaNumber(e.target.value); setIsPaymentsDirty(true); }}
                         className="h-11 px-3.5 rounded-xl border border-slate-200 bg-white text-slate-900 text-sm focus:border-[#16A34A] focus:ring-1 focus:ring-[#16A34A] shadow-xs"
                       />
                     </div>
@@ -1743,7 +2207,7 @@ export function SettingsPage() {
                       <p className="text-[11px] text-slate-500">Direct online IBFT / bank account transfer</p>
                     </div>
                   </div>
-                  <Switch checked={bankTransferEnabled} onCheckedChange={setBankTransferEnabled} />
+                  <Switch checked={bankTransferEnabled} onCheckedChange={(val) => { setBankTransferEnabled(val); setIsPaymentsDirty(true); }} />
                 </div>
 
                 {bankTransferEnabled && (
@@ -1755,7 +2219,7 @@ export function SettingsPage() {
                       <Input
                         placeholder="e.g. Meezan Bank / HBL"
                         value={bankName}
-                        onChange={(e) => setBankName(e.target.value)}
+                        onChange={(e) => { setBankName(e.target.value); setIsPaymentsDirty(true); }}
                         className="h-11 px-3.5 rounded-xl border border-slate-200 bg-white text-slate-900 text-sm focus:border-[#16A34A] focus:ring-1 focus:ring-[#16A34A] shadow-xs"
                       />
                     </div>
@@ -1766,7 +2230,7 @@ export function SettingsPage() {
                       <Input
                         placeholder="e.g. The Karachi Spice Grill"
                         value={bankTitle}
-                        onChange={(e) => setBankTitle(e.target.value)}
+                        onChange={(e) => { setBankTitle(e.target.value); setIsPaymentsDirty(true); }}
                         className="h-11 px-3.5 rounded-xl border border-slate-200 bg-white text-slate-900 text-sm focus:border-[#16A34A] focus:ring-1 focus:ring-[#16A34A] shadow-xs"
                       />
                     </div>
@@ -1777,7 +2241,7 @@ export function SettingsPage() {
                       <Input
                         placeholder="e.g. 01010101010101"
                         value={bankNumber}
-                        onChange={(e) => setBankNumber(e.target.value)}
+                        onChange={(e) => { setBankNumber(e.target.value); setIsPaymentsDirty(true); }}
                         className="h-11 px-3.5 rounded-xl border border-slate-200 bg-white text-slate-900 text-sm focus:border-[#16A34A] focus:ring-1 focus:ring-[#16A34A] shadow-xs"
                       />
                     </div>
@@ -1788,7 +2252,7 @@ export function SettingsPage() {
                       <Input
                         placeholder="e.g. PK00MEZN0000000101010101"
                         value={bankIban}
-                        onChange={(e) => setBankIban(e.target.value)}
+                        onChange={(e) => { setBankIban(e.target.value); setIsPaymentsDirty(true); }}
                         className="h-11 px-3.5 rounded-xl border border-slate-200 bg-white text-slate-900 text-sm focus:border-[#16A34A] focus:ring-1 focus:ring-[#16A34A] shadow-xs"
                       />
                     </div>
@@ -1811,7 +2275,7 @@ export function SettingsPage() {
                     </div>
                     <Switch
                       checked={receiptRequired}
-                      onCheckedChange={setReceiptRequired}
+                      onCheckedChange={(val) => { setReceiptRequired(val); setIsPaymentsDirty(true); }}
                     />
                   </div>
                 </div>
@@ -1823,7 +2287,7 @@ export function SettingsPage() {
                   <textarea
                     rows={2}
                     value={paymentInstructions}
-                    onChange={(e) => setPaymentInstructions(e.target.value)}
+                    onChange={(e) => { setPaymentInstructions(e.target.value); setIsPaymentsDirty(true); }}
                     placeholder="e.g. Payment karne ke baad receipt/screenshot WhatsApp par bhej dein."
                     className="w-full text-xs p-3.5 rounded-xl border border-slate-200 bg-white text-slate-900 outline-none focus:border-[#16A34A] focus:ring-1 focus:ring-[#16A34A] shadow-xs"
                   />
@@ -1834,8 +2298,15 @@ export function SettingsPage() {
               </div>
             </div>
 
-            <div className="pt-4 border-t border-slate-100 flex justify-end">
-              <Button onClick={handleSave} disabled={isSaving} className="px-6 py-2.5 text-xs font-semibold bg-[#16A34A] hover:bg-[#15803D] text-white rounded-xl shadow-xs transition-colors flex items-center gap-2">
+            <div className="pt-4 border-t border-slate-100 flex items-center justify-end gap-3">
+              <button
+                type="button"
+                onClick={handleDiscardPayments}
+                className="px-5 py-2.5 text-xs font-semibold text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded-xl transition-colors"
+              >
+                Discard
+              </button>
+              <Button onClick={handleSavePayments} disabled={isSaving} className="px-6 py-2.5 text-xs font-semibold bg-[#16A34A] hover:bg-[#15803D] text-white rounded-xl shadow-xs transition-colors flex items-center gap-2">
                 {isSaving && <Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin" />}
                 Save Payment Settings
               </Button>
@@ -1864,7 +2335,7 @@ export function SettingsPage() {
                     <button
                       key={style}
                       type="button"
-                      onClick={() => setAiReplyStyle(style)}
+                      onClick={() => { setAiReplyStyle(style); setIsAiDirty(true); }}
                       className={`p-3.5 rounded-xl border text-left transition-all ${
                         aiReplyStyle === style
                           ? 'border-[#16A34A] bg-emerald-50 text-slate-900 font-bold shadow-xs ring-1 ring-[#16A34A]'
@@ -1887,7 +2358,7 @@ export function SettingsPage() {
                     <button
                       key={len}
                       type="button"
-                      onClick={() => setAiResponseLength(len)}
+                      onClick={() => { setAiResponseLength(len); setIsAiDirty(true); }}
                       className={`p-3.5 rounded-xl border text-left transition-all ${
                         aiResponseLength === len
                           ? 'border-[#16A34A] bg-emerald-50 text-slate-900 font-bold shadow-xs ring-1 ring-[#16A34A]'
@@ -1908,14 +2379,15 @@ export function SettingsPage() {
                 <label className="text-[11px] font-bold uppercase text-slate-500 block">
                   Language Handling
                 </label>
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
                   <label className="flex items-center gap-3 p-3.5 rounded-xl border border-slate-200 bg-white cursor-pointer hover:bg-slate-50">
                     <input
                       type="checkbox"
                       checked={aiLanguages.english}
-                      onChange={(e) =>
-                        setAiLanguages({ ...aiLanguages, english: e.target.checked })
-                      }
+                      onChange={(e) => {
+                        setAiLanguages({ ...aiLanguages, english: e.target.checked });
+                        setIsAiDirty(true);
+                      }}
                       className="rounded border-slate-300 text-[#16A34A] focus:ring-[#16A34A] h-4 w-4"
                     />
                     <span className="text-xs font-semibold text-slate-900">English</span>
@@ -1925,9 +2397,10 @@ export function SettingsPage() {
                     <input
                       type="checkbox"
                       checked={aiLanguages.urdu}
-                      onChange={(e) =>
-                        setAiLanguages({ ...aiLanguages, urdu: e.target.checked })
-                      }
+                      onChange={(e) => {
+                        setAiLanguages({ ...aiLanguages, urdu: e.target.checked });
+                        setIsAiDirty(true);
+                      }}
                       className="rounded border-slate-300 text-[#16A34A] focus:ring-[#16A34A] h-4 w-4"
                     />
                     <span className="text-xs font-semibold text-slate-900">Urdu (اردو)</span>
@@ -1937,12 +2410,26 @@ export function SettingsPage() {
                     <input
                       type="checkbox"
                       checked={aiLanguages.romanUrdu}
-                      onChange={(e) =>
-                        setAiLanguages({ ...aiLanguages, romanUrdu: e.target.checked })
-                      }
+                      onChange={(e) => {
+                        setAiLanguages({ ...aiLanguages, romanUrdu: e.target.checked });
+                        setIsAiDirty(true);
+                      }}
                       className="rounded border-slate-300 text-[#16A34A] focus:ring-[#16A34A] h-4 w-4"
                     />
                     <span className="text-xs font-semibold text-slate-900">Roman Urdu</span>
+                  </label>
+
+                  <label className="flex items-center gap-3 p-3.5 rounded-xl border border-slate-200 bg-white cursor-pointer hover:bg-slate-50">
+                    <input
+                      type="checkbox"
+                      checked={aiLanguages.sindhi}
+                      onChange={(e) => {
+                        setAiLanguages({ ...aiLanguages, sindhi: e.target.checked });
+                        setIsAiDirty(true);
+                      }}
+                      className="rounded border-slate-300 text-[#16A34A] focus:ring-[#16A34A] h-4 w-4"
+                    />
+                    <span className="text-xs font-semibold text-slate-900">Sindhi (سنڌي)</span>
                   </label>
                 </div>
               </div>
@@ -1973,7 +2460,7 @@ export function SettingsPage() {
                       OrderPilot AI automatically responds to customer inquiries on WhatsApp when enabled and entitled by plan.
                     </span>
                   </div>
-                  <Switch checked={aiActive} onCheckedChange={setAiActive} />
+                  <Switch checked={aiActive} onCheckedChange={(val) => { setAiActive(val); setIsAiDirty(true); }} />
                 </div>
 
                 <div className="flex items-center justify-between pt-3 border-t border-slate-200/60">
@@ -1985,7 +2472,7 @@ export function SettingsPage() {
                       Allows staff operators to take over chats and pause automated AI replies.
                     </span>
                   </div>
-                  <Switch checked={allowHumanTakeover} onCheckedChange={setAllowHumanTakeover} />
+                  <Switch checked={allowHumanTakeover} onCheckedChange={(val) => { setAllowHumanTakeover(val); setIsAiDirty(true); }} />
                 </div>
               </div>
 
@@ -1997,14 +2484,22 @@ export function SettingsPage() {
                 <textarea
                   rows={2}
                   value={fallbackMessage}
-                  onChange={(e) => setFallbackMessage(e.target.value)}
+                  onChange={(e) => { setFallbackMessage(e.target.value); setIsAiDirty(true); }}
                   className="w-full text-xs p-3.5 rounded-xl border border-slate-200 bg-white text-slate-900 outline-none focus:border-[#16A34A] focus:ring-1 focus:ring-[#16A34A] shadow-xs"
                 />
               </div>
             </div>
 
-            <div className="pt-4 border-t border-slate-100 flex justify-end">
-              <Button onClick={handleSave} className="px-6 py-2.5 text-xs font-semibold bg-[#16A34A] hover:bg-[#15803D] text-white rounded-xl shadow-xs transition-colors flex items-center gap-2">
+            <div className="pt-4 border-t border-slate-100 flex items-center justify-end gap-3">
+              <button
+                type="button"
+                onClick={handleDiscardAi}
+                className="px-5 py-2.5 text-xs font-semibold text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded-xl transition-colors"
+              >
+                Discard
+              </button>
+              <Button onClick={handleSaveAi} disabled={isSaving} className="px-6 py-2.5 text-xs font-semibold bg-[#16A34A] hover:bg-[#15803D] text-white rounded-xl shadow-xs transition-colors flex items-center gap-2">
+                {isSaving && <Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin" />}
                 Save AI Preferences
               </Button>
             </div>
@@ -2135,141 +2630,8 @@ export function SettingsPage() {
           </Card>
         </TabsContent>
 
-        {/* 6. SUBSCRIPTION & BILLING */}
-        <TabsContent value="billing" className="pt-4">
-          <Card className="p-6 sm:p-8 rounded-2xl border border-slate-200/80 shadow-[0_1px_3px_rgba(0,0,0,0.02)] space-y-6 bg-white">
-            <div className="flex items-center justify-between pb-4 border-b border-slate-100">
-              <div className="flex items-center gap-3">
-                <div className="w-8 h-8 rounded-lg bg-emerald-50 border border-emerald-200/70 flex items-center justify-center text-[#16A34A] shrink-0">
-                  <CreditCard className="w-4.5 h-4.5 stroke-[2]" />
-                </div>
-                <div>
-                  <CardTitle className="text-base font-bold text-slate-900">Subscription & Plan Entitlements</CardTitle>
-                  <p className="text-xs text-slate-500 mt-0.5">Your current platform plan tier, feature capabilities, and staff seats quota.</p>
-                </div>
-              </div>
-            </div>
-
-            {/* Active Subscription Summary */}
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
-              <div className="p-5 rounded-2xl bg-slate-50/70 border border-slate-200/80 space-y-2 md:col-span-2">
-                <div className="flex items-center justify-between">
-                  <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400">Current Plan Tier</span>
-                  <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-[#16A34A] text-white uppercase tracking-wider shadow-xs">
-                    {subscription?.plan?.name || 'Pro'} Plan
-                  </span>
-                </div>
-                <div className="text-3xl font-extrabold text-slate-900 pt-1">
-                  Rs. {(subscription?.plan?.price_monthly || subscription?.amount || 12999).toLocaleString()}{' '}
-                  <span className="text-xs font-normal text-slate-500">/ month</span>
-                </div>
-                <p className="text-xs text-slate-500 leading-relaxed">
-                  {subscription?.plan?.description || 'Full AI automated bot, WhatsApp Cloud integration, and analytics engine.'}
-                </p>
-
-                <div className="pt-3 border-t border-slate-200/60 flex flex-wrap items-center justify-between gap-3 text-xs">
-                  <div className="flex items-center gap-2 text-slate-600">
-                    <ShieldCheck className="w-4 h-4 text-[#16A34A]" />
-                    <span>Billing Status: <strong className="text-slate-900 uppercase font-semibold">{subscription?.status || 'Active'}</strong></span>
-                  </div>
-                  <div className="text-slate-500">
-                    Next Renewal Date: <strong className="text-slate-900 font-semibold">{subscription?.current_period_ends_at ? new Date(subscription.current_period_ends_at).toLocaleDateString() : 'In 30 Days'}</strong>
-                  </div>
-                </div>
-              </div>
-
-              {/* Staff Quota Card */}
-              <div className="p-5 rounded-2xl bg-white border border-slate-200/80 shadow-xs space-y-3 flex flex-col justify-between">
-                <div>
-                  <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400 block mb-1">
-                    Staff User Quota
-                  </span>
-                  <div className="text-2xl font-bold text-slate-900">
-                    {usage?.staff_users?.used ?? 1} / {usage?.staff_users?.max ?? 5}{' '}
-                    <span className="text-xs font-normal text-slate-500">Seats Used</span>
-                  </div>
-                  <div className="w-full bg-slate-100 h-2 rounded-full overflow-hidden mt-3">
-                    <div
-                      className="bg-[#16A34A] h-full rounded-full transition-all duration-300"
-                      style={{
-                        width: `${Math.min(100, (((usage?.staff_users?.used ?? 1) / (usage?.staff_users?.max ?? 5)) * 100))}%`,
-                      }}
-                    />
-                  </div>
-                </div>
-                <p className="text-[11px] text-slate-400">
-                  {usage?.staff_users?.available ?? 4} staff seats available on your current plan tier.
-                </p>
-              </div>
-            </div>
-
-            {/* Included Capabilities Matrix */}
-            <div className="space-y-3 pt-2">
-              <h4 className="text-xs font-bold uppercase text-slate-900 tracking-wider">
-                Active Feature Entitlements
-              </h4>
-              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
-                {[
-                  { name: 'Direct WhatsApp QR Connection', key: 'baileys_gateway' },
-                  { name: 'WhatsApp Cloud API Integration', key: 'meta_cloud_api' },
-                  { name: 'Smart AI Assistant Engine', key: 'ai_bot' },
-                  { name: 'Menu & Catalog Sync', key: 'catalog_sync' },
-                  { name: 'Order Placement & Carts', key: 'order_placement' },
-                  { name: 'Knowledge Base & Smart Search', key: 'knowledge_faqs' },
-                  { name: 'Operational Analytics Dashboard', key: 'analytics' },
-                  { name: 'Table-Side QR Ordering', key: 'table_ordering' },
-                  { name: 'Broadcast Campaigns', key: 'broadcast' },
-                ].map((feat) => {
-                  const planFeatures = subscription?.plan?.features;
-                  let isEnabled = true;
-                  if (planFeatures) {
-                    if (Array.isArray(planFeatures)) {
-                      isEnabled = planFeatures.includes(feat.key);
-                    } else if (typeof planFeatures === 'object') {
-                      isEnabled = Boolean((planFeatures as Record<string, boolean>)[feat.key]);
-                    }
-                  }
-                  return (
-                    <div
-                      key={feat.key}
-                      className={`p-3 rounded-xl border flex items-center justify-between text-xs ${
-                        isEnabled
-                          ? 'border-emerald-200/80 bg-emerald-50/40 text-slate-900 font-medium'
-                          : 'border-slate-200 bg-slate-50 text-slate-400 opacity-60'
-                      }`}
-                    >
-                      <span>{feat.name}</span>
-                      {isEnabled ? (
-                        <CheckCircle2 className="w-4 h-4 text-[#16A34A] shrink-0" />
-                      ) : (
-                        <Lock className="w-4 h-4 text-slate-400 shrink-0" />
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-
-            {/* Upgrade Banner */}
-            <div className="p-4 rounded-2xl bg-gradient-to-r from-slate-900 to-slate-800 text-white flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 shadow-sm">
-              <div className="space-y-1">
-                <div className="flex items-center gap-2">
-                  <Sparkles className="w-4 h-4 text-emerald-400" />
-                  <span className="font-bold text-sm">Need More Staff Seats or Custom Limits?</span>
-                </div>
-                <p className="text-xs text-slate-300">
-                  Contact SuperAdmin or upgrade your plan tier for enterprise WhatsApp capabilities.
-                </p>
-              </div>
-              <Button
-                variant="outline"
-                onClick={() => window.open('https://orderpilot.pk', '_blank')}
-                className="text-xs font-semibold bg-white text-slate-900 hover:bg-slate-100 border-none rounded-xl shrink-0"
-              >
-                Contact SuperAdmin
-              </Button>
-            </div>
-          </Card>
+        <TabsContent value="billing_usage" className="pt-4">
+          <BillingUsageSettings />
         </TabsContent>
       </Tabs>
     </div>

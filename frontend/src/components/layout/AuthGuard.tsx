@@ -14,7 +14,6 @@ const VALID_VERTICALS = ['restaurant', 'salon', 'ecommerce', 'clinic', 'agency',
 export function AuthGuard({ children }: AuthGuardProps) {
   const location = useLocation();
   const [isChecking, setIsChecking] = useState(true);
-  const [isAuthenticated, setIsAuthenticated] = useState<boolean>(() => authApi.isAuthenticated());
   const {
     workspaceStatus,
     workspaceError,
@@ -24,9 +23,10 @@ export function AuthGuard({ children }: AuthGuardProps) {
     clearAuth,
   } = useWorkspaceStore();
 
+  const isAuthed = authApi.isAuthenticated();
+
   const verifySession = async () => {
     if (!authApi.isAuthenticated()) {
-      setIsAuthenticated(false);
       setWorkspaceStatus('idle');
       setIsChecking(false);
       return;
@@ -54,7 +54,6 @@ export function AuthGuard({ children }: AuthGuardProps) {
         localStorage.removeItem('orderpilot_business_id');
         localStorage.removeItem('orderpilot_impersonated_business_name');
         setWorkspaceStatus('ready');
-        setIsAuthenticated(true);
         setIsChecking(false);
         return;
       }
@@ -65,6 +64,9 @@ export function AuthGuard({ children }: AuthGuardProps) {
 
         if (activeBiz) {
           localStorage.setItem('orderpilot_business_id', activeBiz.id);
+          if (activeBiz.role) {
+            setUser({ role: activeBiz.role as any });
+          }
           setWorkspace({
             id: activeBiz.id,
             name: activeBiz.name,
@@ -80,25 +82,35 @@ export function AuthGuard({ children }: AuthGuardProps) {
 
       if (!VALID_VERTICALS.includes(ws.vertical)) {
         setWorkspaceStatus('error', `Invalid business vertical configured: "${ws.vertical}"`);
-        setIsAuthenticated(true);
         setIsChecking(false);
         return;
       }
 
       setWorkspace(ws);
       setWorkspaceStatus('ready');
-      setIsAuthenticated(true);
     } catch (err: any) {
-      if (err?.status === 401 || err?.statusCode === 401 || !authApi.isAuthenticated()) {
+      const errCode = err?.code || err?.errorCode;
+      const TERMINAL_AUTH_CODES = [
+        'BUSINESS_SUSPENDED',
+        'TRIAL_EXPIRED',
+        'REGISTRATION_PENDING',
+        'REGISTRATION_REJECTED',
+        'FORBIDDEN_WORKSPACE',
+      ];
+      const isTerminalAuthError =
+        err?.status === 401 ||
+        err?.statusCode === 401 ||
+        !authApi.isAuthenticated() ||
+        ((err?.status === 403 || err?.statusCode === 403) && TERMINAL_AUTH_CODES.includes(errCode));
+
+      if (isTerminalAuthError) {
         localStorage.removeItem('orderpilot_token');
         localStorage.removeItem('orderpilot_business_id');
         localStorage.removeItem('orderpilot_impersonating_from_admin');
         localStorage.removeItem('orderpilot_impersonated_business_name');
         clearAuth();
-        setIsAuthenticated(false);
       } else {
         setWorkspaceStatus('error', err?.message || 'Failed to load workspace. Please try again.');
-        setIsAuthenticated(true);
       }
     } finally {
       setIsChecking(false);
@@ -106,15 +118,27 @@ export function AuthGuard({ children }: AuthGuardProps) {
   };
 
   useEffect(() => {
-    verifySession();
+    if (authApi.isAuthenticated()) {
+      verifySession();
+    } else {
+      setIsChecking(false);
+    }
+
+    const handleStorageChange = (e: StorageEvent) => {
+      if (e.key === 'orderpilot_session_active' && !e.newValue) {
+        clearAuth();
+      }
+    };
+    window.addEventListener('storage', handleStorageChange);
+    return () => window.removeEventListener('storage', handleStorageChange);
   }, [setUser, setWorkspace, setWorkspaceStatus, clearAuth]);
 
-  if (isChecking || workspaceStatus === 'loading' || workspaceStatus === 'idle') {
-    return <RouteLoadingFallback />;
+  if (!isAuthed) {
+    return <Navigate to="/login" replace state={{ from: location.pathname }} />;
   }
 
-  if (!isAuthenticated) {
-    return <Navigate to="/login" replace state={{ from: location.pathname }} />;
+  if (isChecking || workspaceStatus === 'loading') {
+    return <RouteLoadingFallback />;
   }
 
   if (workspaceStatus === 'error') {
@@ -138,7 +162,6 @@ export function AuthGuard({ children }: AuthGuardProps) {
             <button
               onClick={() => {
                 clearAuth();
-                setIsAuthenticated(false);
               }}
               className="px-4 py-2 border border-slate-200 text-slate-700 rounded-xl text-sm font-semibold hover:bg-slate-50 transition-colors"
             >

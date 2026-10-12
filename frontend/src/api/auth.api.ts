@@ -1,5 +1,31 @@
 import { apiClient } from './http';
 import { User, BusinessVertical } from '../types';
+import { queryClient } from '../app/providers';
+import { useNotificationStore } from '../store/notification.store';
+import { useUIStore } from '../store/ui.store';
+
+export function purgeTenantState() {
+  try {
+    queryClient.clear();
+  } catch {
+    // ignore in environments without QueryClient initialized
+  }
+  try {
+    useNotificationStore.getState().resetStore();
+  } catch {
+    // ignore
+  }
+  try {
+    const ui = useUIStore.getState();
+    ui.closeOrderDetail();
+    ui.closeCustomerDetail();
+    ui.closeBookingDetail();
+    ui.closeAppointmentDetail();
+    ui.closeInquiryDetail();
+  } catch {
+    // ignore
+  }
+}
 
 interface LoginApiResponse {
   data: {
@@ -46,6 +72,11 @@ interface MeApiResponse {
   };
 }
 
+let inFlightMeRequest: Promise<{
+  user: { id: string; name: string; email: string; phone?: string | null; role: any; avatarUrl: string; is_superadmin: boolean };
+  businesses: MeApiResponse['data']['businesses'];
+}> | null = null;
+
 export const authApi = {
   signup: async (payload: {
     name: string;
@@ -55,6 +86,22 @@ export const authApi = {
     business_name?: string;
     business_type?: string;
     requested_plan?: string;
+    city?: string;
+    area?: string;
+    cuisine?: string;
+    prep_time?: number;
+    delivery?: boolean;
+    takeaway?: boolean;
+    dine_in?: boolean;
+    address?: string;
+    timezone?: string;
+    currency?: string;
+    hours?: Array<{
+      day_of_week: number;
+      open_time: string;
+      close_time: string;
+      is_closed?: boolean;
+    }>;
   }) => {
     const res = await apiClient<any>('/auth/signup', {
       method: 'POST',
@@ -64,8 +111,9 @@ export const authApi = {
     const { token, user, business, approval_pending, message } = res.data;
 
     if (token) {
-      localStorage.setItem('orderpilot_token', token);
+      localStorage.setItem('orderpilot_session_active', 'true');
     }
+    localStorage.removeItem('orderpilot_token');
     if (business?.id) {
       localStorage.setItem('orderpilot_business_id', business.id);
     }
@@ -86,18 +134,21 @@ export const authApi = {
     };
   },
 
-  login: async (email: string, password: string) => {
+  login: async (email: string, password: string, rememberMe = true) => {
     const res = await apiClient<LoginApiResponse>('/auth/login', {
       method: 'POST',
-      body: JSON.stringify({ email, password }),
+      body: JSON.stringify({ email, password, remember_me: rememberMe }),
     });
 
     const { token, user, business } = res.data;
     const isSuperAdmin = Boolean(user?.is_superadmin);
 
+    purgeTenantState();
+
     if (token) {
-      localStorage.setItem('orderpilot_token', token);
+      localStorage.setItem('orderpilot_session_active', 'true');
     }
+    localStorage.removeItem('orderpilot_token');
     if (isSuperAdmin || !business?.id) {
       localStorage.removeItem('orderpilot_business_id');
       localStorage.removeItem('orderpilot_impersonating_from_admin');
@@ -140,22 +191,36 @@ export const authApi = {
     return res.data;
   },
 
-  me: async () => {
-    const res = await apiClient<MeApiResponse>('/auth/me');
-    const { user, businesses } = res.data;
+  me: () => {
+    if (inFlightMeRequest) return inFlightMeRequest;
 
-    return {
-      user: {
-        id: user.id,
-        name: user.name,
-        email: user.email,
-        phone: user.phone,
-        role: (businesses[0]?.role || 'owner') as any,
-        avatarUrl: user.avatar_url || '',
-        is_superadmin: Boolean(user.is_superadmin),
-      },
-      businesses,
-    };
+    const request = (async () => {
+      const res = await apiClient<MeApiResponse>('/auth/me');
+      const { user, businesses } = res.data;
+
+      const storedBizId = localStorage.getItem('orderpilot_business_id');
+      const activeBiz = businesses && businesses.length > 0
+        ? (businesses.find((b) => b.id === storedBizId) || businesses[0])
+        : null;
+
+      return {
+        user: {
+          id: user.id,
+          name: user.name,
+          email: user.email,
+          phone: user.phone,
+          role: (activeBiz?.role || 'owner') as any,
+          avatarUrl: user.avatar_url || '',
+          is_superadmin: Boolean(user.is_superadmin),
+        },
+        businesses,
+      };
+    })();
+
+    inFlightMeRequest = request.finally(() => {
+      inFlightMeRequest = null;
+    });
+    return inFlightMeRequest;
   },
 
   logout: async () => {
@@ -164,10 +229,12 @@ export const authApi = {
     } catch {
       // Ignore network/server errors during logout
     } finally {
+      localStorage.removeItem('orderpilot_session_active');
       localStorage.removeItem('orderpilot_token');
       localStorage.removeItem('orderpilot_business_id');
       localStorage.removeItem('orderpilot_impersonating_from_admin');
       localStorage.removeItem('orderpilot_impersonated_business_name');
+      purgeTenantState();
     }
   },
 
@@ -179,8 +246,24 @@ export const authApi = {
     return res.data;
   },
 
-  getToken: () => localStorage.getItem('orderpilot_token'),
+  verifyEmail: async (id: string, hash: string, expires: string, signature: string) => {
+    const res = await apiClient<{ data: { verified: boolean; message: string } }>(
+      `/auth/email/verify/${id}/${hash}?expires=${encodeURIComponent(expires)}&signature=${encodeURIComponent(signature)}`,
+      { method: 'POST' }
+    );
+    return res.data;
+  },
+
+  resendVerificationEmail: async (email: string) => {
+    const res = await apiClient<{ data: { message: string } }>('/auth/email/resend', {
+      method: 'POST',
+      body: JSON.stringify({ email }),
+    });
+    return res.data;
+  },
+
+  getToken: () => null,
   getBusinessId: () => localStorage.getItem('orderpilot_business_id'),
-  isAuthenticated: () => Boolean(localStorage.getItem('orderpilot_token')),
+  isAuthenticated: () => Boolean(localStorage.getItem('orderpilot_session_active')),
 };
 

@@ -1,516 +1,556 @@
-import { useState, useEffect } from 'react';
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { Save, Eye, EyeOff, CheckCircle2, RefreshCw, AlertCircle } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useSearchParams } from 'react-router-dom';
+import { AiModelCatalogPanel } from '../ai/AiModelCatalogPanel';
+import {
+  KeyRound,
+  RefreshCw,
+  Save,
+  Settings2,
+  CheckCircle2,
+  ShieldCheck,
+  AlertCircle,
+  Server,
+  Layers,
+} from 'lucide-react';
+import { toast } from 'sonner';
 import { AdminHeader } from '../components/AdminHeader';
 import { superAdminApi } from '../../../api/superadmin.api';
+import { adminAiApi } from '../ai/api/adminAiApi';
+import { type AiModel } from '../../settings/api/aiUsageApi';
+import { Button } from '../../../components/ui/button';
+import { Badge } from '../../../components/ui/badge';
+import { Skeleton } from '../../../components/ui/skeleton';
 
-export interface BackendPlatformSettings {
+interface PlatformSettings {
   general: {
     platformName: string;
     supportEmail: string;
     defaultCurrency: string;
     defaultTimezone: string;
     allowPublicSignups: boolean;
-    maintenanceMode: boolean;
   };
   defaults: {
-    defaultPlan: string;
+    defaultPlan: string | null;
     trialDays: number;
-    autoVerifyEmails: boolean;
-    maxTeamMembersPerBusiness: number;
   };
-  businessTypes: Record<string, boolean>;
   gateway: {
     baileysServerUrl: string;
     metaCloudWebhookUrl: string;
-    sessionSecret: string;
+    session_secret_configured: boolean;
     enableCoexistence: boolean;
   };
-  aiEngine: {
-    defaultModel: string;
-    maxTokensPerReply: number;
-    ragSimilarityThreshold: number;
-    fallbackToHuman: boolean;
-  };
-  notifications: {
-    adminNewSignupAlerts: boolean;
-    gatewayDisconnections: boolean;
-    aiFailureSpikes: boolean;
-    dailyReportEmail: string;
+  aiRuntime: {
+    defaultModel: { id: string; provider_model_id: string; display_name: string } | null;
+    fallbackEnabled: boolean;
+    fallbackModels: string[];
+    managedCredential: {
+      configured: boolean;
+      status: string;
+      source: string;
+      last_verified_at: string | null;
+      rotation_mode: string;
+    };
   };
 }
 
 export function PlatformSettingsPage() {
   const queryClient = useQueryClient();
-  const [showSecretKey, setShowSecretKey] = useState(false);
-  const [saveToast, setSaveToast] = useState(false);
+  const [searchParams, setSearchParams] = useSearchParams();
+  const rawSection = searchParams.get('section');
+  const activeSection = ['general', 'ai-runtime', 'whatsapp'].includes(rawSection as string) ? rawSection : 'general';
+  const setSection = (section: string) => setSearchParams({ section });
+  const [form, setForm] = useState<PlatformSettings | null>(null);
+  const [modelReason, setModelReason] = useState<string>('');
+  const [selectedModel, setSelectedModel] = useState<string>('');
 
-  // Fetch real platform settings from API
-  const { data: apiData, isLoading, error, refetch } = useQuery({
+  const settingsQuery = useQuery({
     queryKey: ['superadmin-settings'],
-    queryFn: async () => {
-      const data = await superAdminApi.getPlatformSettings();
-      return data as BackendPlatformSettings;
-    },
+    queryFn: () => superAdminApi.getPlatformSettings() as Promise<PlatformSettings>,
   });
 
-  const [formState, setFormState] = useState<BackendPlatformSettings | null>(null);
+  const modelsQuery = useQuery({
+    queryKey: ['admin-ai-models'],
+    queryFn: adminAiApi.getModels,
+  });
 
   useEffect(() => {
-    if (apiData) {
-      setFormState(apiData);
+    if (settingsQuery.data) {
+      setForm(settingsQuery.data);
+      setSelectedModel(settingsQuery.data.aiRuntime.defaultModel?.id ?? '');
     }
-  }, [apiData]);
+  }, [settingsQuery.data]);
 
-  // Mutation to save settings to DB
-  const saveMutation = useMutation({
-    mutationFn: async (updated: BackendPlatformSettings) => {
-      const data = await superAdminApi.updatePlatformSettings(updated);
-      return data;
-    },
+  const saveSettingsMutation = useMutation({
+    mutationFn: () =>
+      superAdminApi.updatePlatformSettings({
+        general: form!.general,
+        defaults: form!.defaults,
+        gateway: {
+          baileysServerUrl: form!.gateway.baileysServerUrl,
+          metaCloudWebhookUrl: form!.gateway.metaCloudWebhookUrl,
+          enableCoexistence: form!.gateway.enableCoexistence,
+        },
+      }),
     onSuccess: () => {
+      toast.success('Platform settings saved successfully');
       queryClient.invalidateQueries({ queryKey: ['superadmin-settings'] });
-      setSaveToast(true);
-      setTimeout(() => setSaveToast(false), 4000);
     },
+    onError: (err: Error) => toast.error(`Saving settings failed: ${err.message}`),
   });
 
+  const setDefaultMutation = useMutation({
+    mutationFn: () => adminAiApi.setDefaultModel(selectedModel, modelReason.trim()),
+    onSuccess: () => {
+      toast.success('Platform global default AI model updated');
+      setModelReason('');
+      queryClient.invalidateQueries({ queryKey: ['superadmin-settings'] });
+      queryClient.invalidateQueries({ queryKey: ['admin-ai-models'] });
+      queryClient.invalidateQueries({ queryKey: ['admin-ai-businesses'] });
+    },
+    onError: (err: Error) => toast.error(`Default model update failed: ${err.message}`),
+  });
 
+  const testManagedMutation = useMutation({
+    mutationFn: adminAiApi.testManagedCredential,
+    onSuccess: (res) => {
+      if (res.status === 'valid' || res.status === 'active') {
+        toast.success('Managed Gemini credential verified successfully');
+      } else {
+        toast.info(`Managed credential status: ${res.status}`);
+      }
+      queryClient.invalidateQueries({ queryKey: ['superadmin-settings'] });
+    },
+    onError: (err: Error) => toast.error(`Managed credential verification failed: ${err.message}`),
+  });
 
-  const handleSave = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (formState) {
-      saveMutation.mutate(formState);
-    }
-  };
-
-  if (isLoading || !formState) {
+  if (settingsQuery.isLoading || modelsQuery.isLoading || !form) {
     return (
       <div className="space-y-6">
-        <AdminHeader
-          title="Platform Settings"
-          subtitle="Global platform configuration, signup defaults, gateway secrets, and notification preferences."
-        />
-        <div className="bg-white rounded-2xl border border-brand-border/80 p-12 text-center flex flex-col items-center justify-center space-y-3 shadow-xs">
-          <RefreshCw className="w-8 h-8 text-brand-primary animate-spin" />
-          <p className="text-sm font-semibold text-brand-navy">Loading Live Platform Settings from Database...</p>
-        </div>
+        <Skeleton className="h-24 rounded-2xl" />
+        <Skeleton className="h-64 rounded-2xl" />
+        <Skeleton className="h-64 rounded-2xl" />
       </div>
     );
   }
 
-  if (error) {
+  if (settingsQuery.isError || modelsQuery.isError) {
     return (
-      <div className="space-y-6">
-        <AdminHeader
-          title="Platform Settings"
-          subtitle="Global platform configuration, signup defaults, gateway secrets, and notification preferences."
-        />
-        <div className="bg-rose-50 border border-rose-200 rounded-2xl p-6 text-rose-800 space-y-3">
-          <div className="flex items-center gap-2 font-bold text-sm">
-            <AlertCircle className="w-5 h-5 text-rose-600" />
-            Failed to Load Platform Settings
-          </div>
-          <p className="text-xs text-rose-700 font-medium">
-            Could not fetch live platform configuration from the backend API.
-          </p>
-          <button
-            onClick={() => refetch()}
-            className="px-4 py-2 bg-rose-600 text-white rounded-xl text-xs font-semibold hover:bg-rose-700"
-          >
-            Retry Loading Settings
-          </button>
-        </div>
+      <div className="rounded-2xl border border-rose-200 bg-rose-50/60 p-8 text-center">
+        <AlertCircle className="mx-auto h-7 w-7 text-rose-600" />
+        <h3 className="mt-2 text-sm font-bold text-rose-800">Unable to load platform settings</h3>
+        <p className="mt-1 text-xs text-rose-600">Please verify connection and retry.</p>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          onClick={() => {
+            settingsQuery.refetch();
+            modelsQuery.refetch();
+          }}
+          className="mt-3 rounded-xl border-rose-300 text-rose-700 text-xs"
+        >
+          <RefreshCw className="mr-1.5 h-3.5 w-3.5" /> Retry
+        </Button>
       </div>
     );
   }
+
+  // Canonical eligible primary models
+  const eligibleModels = (modelsQuery.data ?? []).filter(
+    (m: AiModel) =>
+      m.provider === 'gemini' &&
+      m.status === 'active' &&
+      (m.approval_status === 'approved' || m.approval_status === undefined) &&
+      (m.runtime_compatible ?? true) &&
+      (m.business_selectable ?? m.enabled_for_businesses) &&
+      !m.fallback_only &&
+      !m.is_internal
+  );
 
   return (
     <div className="space-y-6">
       <AdminHeader
         title="Platform Settings"
-        subtitle="Global platform configuration, signup defaults, gateway secrets, and notification preferences."
+        subtitle="Authoritative platform defaults, onboarding parameters, and AI runtime infrastructure configuration."
         primaryAction={
-          <button
-            onClick={handleSave}
-            disabled={saveMutation.isPending}
-            className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-brand-primary hover:bg-brand-primary-hover disabled:opacity-50 rounded-xl shadow-xs transition-all"
+          <Button
+            type="button"
+            disabled={saveSettingsMutation.isPending}
+            onClick={() => saveSettingsMutation.mutate()}
+            className="bg-[#16A34A] hover:bg-[#15803D] text-white rounded-xl text-xs font-semibold h-9 px-4"
           >
-            {saveMutation.isPending ? (
-              <RefreshCw className="w-4 h-4 animate-spin" />
-            ) : (
-              <Save className="w-4 h-4" />
-            )}
-            Save Platform Settings
-          </button>
+            <Save className="mr-1.5 h-3.5 w-3.5" />
+            {saveSettingsMutation.isPending ? 'Saving…' : 'Save Settings'}
+          </Button>
         }
       />
 
-      {saveToast && (
-        <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-xl text-xs font-semibold text-emerald-800 flex items-center justify-between animate-in fade-in duration-150">
-          <span className="flex items-center gap-2">
-            <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-            Platform settings successfully saved to database!
-          </span>
-          <button onClick={() => setSaveToast(false)} className="text-emerald-900 hover:underline">
-            Dismiss
+
+      {/* Navigation tabs */}
+      <div className="overflow-x-auto mb-6">
+        <div className="flex min-w-max items-center gap-1 rounded-xl border border-slate-200/80 bg-white p-1 shadow-xs">
+          <button
+            type="button"
+            onClick={() => setSection('general')}
+            className={`flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold transition-colors ${
+              activeSection === 'general' ? 'bg-[#16A34A] text-white shadow-xs' : 'text-slate-500 hover:bg-slate-50 hover:text-slate-900'
+            }`}
+          >
+            General Defaults
+          </button>
+          <button
+            type="button"
+            onClick={() => setSection('ai-runtime')}
+            className={`flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold transition-colors ${
+              activeSection === 'ai-runtime' ? 'bg-[#16A34A] text-white shadow-xs' : 'text-slate-500 hover:bg-slate-50 hover:text-slate-900'
+            }`}
+          >
+            AI Runtime
+          </button>
+          <button
+            type="button"
+            onClick={() => setSection('whatsapp')}
+            className={`flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold transition-colors ${
+              activeSection === 'whatsapp' ? 'bg-[#16A34A] text-white shadow-xs' : 'text-slate-500 hover:bg-slate-50 hover:text-slate-900'
+            }`}
+          >
+            WhatsApp Gateway
           </button>
         </div>
+      </div>
+
+      {/* 1. General Platform Settings */}
+      {activeSection === 'general' && (
+      <div className="space-y-6">
+      <section className="rounded-2xl border border-slate-200/80 bg-white p-6 shadow-xs space-y-4">
+        <h2 className="text-sm font-bold text-slate-900">General Platform Defaults</h2>
+        <div className="grid gap-4 md:grid-cols-2 text-xs">
+          <div>
+            <label htmlFor="settings-platform-name" className="font-semibold text-slate-700 block mb-1">
+              Platform Name
+            </label>
+            <input
+              id="settings-platform-name"
+              type="text"
+              value={form.general.platformName}
+              onChange={(e) =>
+                setForm({ ...form, general: { ...form.general, platformName: e.target.value } })
+              }
+              className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs text-slate-900 focus:border-[#16A34A] focus:outline-none"
+            />
+          </div>
+
+          <div>
+            <label htmlFor="settings-support-email" className="font-semibold text-slate-700 block mb-1">
+              Support Email
+            </label>
+            <input
+              id="settings-support-email"
+              type="email"
+              value={form.general.supportEmail}
+              onChange={(e) =>
+                setForm({ ...form, general: { ...form.general, supportEmail: e.target.value } })
+              }
+              className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs text-slate-900 focus:border-[#16A34A] focus:outline-none"
+            />
+          </div>
+
+          <div>
+            <label htmlFor="settings-default-currency" className="font-semibold text-slate-700 block mb-1">
+              Default Currency
+            </label>
+            <input
+              id="settings-default-currency"
+              type="text"
+              value={form.general.defaultCurrency}
+              onChange={(e) =>
+                setForm({ ...form, general: { ...form.general, defaultCurrency: e.target.value } })
+              }
+              className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs text-slate-900 focus:border-[#16A34A] focus:outline-none"
+            />
+          </div>
+
+          <div>
+            <label htmlFor="settings-default-timezone" className="font-semibold text-slate-700 block mb-1">
+              Default Timezone
+            </label>
+            <input
+              id="settings-default-timezone"
+              type="text"
+              value={form.general.defaultTimezone}
+              onChange={(e) =>
+                setForm({ ...form, general: { ...form.general, defaultTimezone: e.target.value } })
+              }
+              className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs text-slate-900 focus:border-[#16A34A] focus:outline-none"
+            />
+          </div>
+        </div>
+
+        <label className="flex items-center gap-2 text-xs font-semibold text-slate-700 cursor-pointer pt-2">
+          <input
+            type="checkbox"
+            checked={form.general.allowPublicSignups}
+            onChange={(e) =>
+              setForm({
+                ...form,
+                general: { ...form.general, allowPublicSignups: e.target.checked },
+              })
+            }
+            className="rounded text-[#16A34A] focus:ring-[#16A34A]"
+          />
+          Allow Public Self-Signups (creates pending business approval)
+        </label>
+      </section>
+
+      {/* 2. Onboarding Defaults */}
+      <section className="rounded-2xl border border-slate-200/80 bg-white p-6 shadow-xs space-y-4">
+        <h2 className="text-sm font-bold text-slate-900">Onboarding &amp; Trial Parameters</h2>
+        <div className="grid gap-4 md:grid-cols-2 text-xs">
+          <div>
+            <label htmlFor="settings-default-plan" className="font-semibold text-slate-700 block mb-1">
+              Default Subscription Plan
+            </label>
+            <select
+              id="settings-default-plan"
+              value={form.defaults.defaultPlan ?? ''}
+              onChange={(e) =>
+                setForm({
+                  ...form,
+                  defaults: { ...form.defaults, defaultPlan: e.target.value || null },
+                })
+              }
+              className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs text-slate-900 focus:border-[#16A34A] focus:outline-none"
+            >
+              <option value="">No automatic plan (Manual approval)</option>
+              <option value="Starter">Starter</option>
+              <option value="Pro">Pro</option>
+              <option value="Business">Business</option>
+            </select>
+          </div>
+
+          <div>
+            <label htmlFor="settings-trial-days" className="font-semibold text-slate-700 block mb-1">
+              Trial Duration (Days)
+            </label>
+            <input
+              id="settings-trial-days"
+              type="number"
+              min="0"
+              max="365"
+              value={String(form.defaults.trialDays)}
+              onChange={(e) =>
+                setForm({
+                  ...form,
+                  defaults: { ...form.defaults, trialDays: Math.max(0, Number(e.target.value)) },
+                })
+              }
+              className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs text-slate-900 focus:border-[#16A34A] focus:outline-none"
+            />
+          </div>
+        </div>
+      </section>
+
+            </div>
       )}
 
-      <form onSubmit={handleSave} className="space-y-6">
-        {/* 1. GENERAL */}
-        <div className="bg-white rounded-2xl border border-brand-border/80 p-5 shadow-xs space-y-4">
-          <div className="border-b border-brand-border/60 pb-3">
-            <h2 className="text-base font-bold text-brand-navy">General Settings</h2>
-            <p className="text-xs text-brand-muted">Core platform metadata</p>
+      {/* 3. AI Runtime & Global Model Policy */}
+      {activeSection === 'ai-runtime' && (
+      <div className="space-y-6">
+      <section className="rounded-2xl border border-slate-200/80 bg-white p-6 shadow-xs space-y-5">
+        <div className="flex items-center gap-2.5 border-b border-slate-100 pb-3">
+          <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-emerald-50 text-[#16A34A]">
+            <Settings2 className="h-4 w-4" />
           </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
-            <div>
-              <label className="block font-semibold text-brand-navy mb-1">Platform Name</label>
-              <input
-                type="text"
-                value={formState.general.platformName}
-                onChange={(e) =>
-                  setFormState({ ...formState, general: { ...formState.general, platformName: e.target.value } })
-                }
-                className="w-full px-3 py-1.5 border border-brand-border rounded-lg text-xs"
-              />
-            </div>
-
-            <div>
-              <label className="block font-semibold text-brand-navy mb-1">Support Email</label>
-              <input
-                type="email"
-                value={formState.general.supportEmail}
-                onChange={(e) =>
-                  setFormState({ ...formState, general: { ...formState.general, supportEmail: e.target.value } })
-                }
-                className="w-full px-3 py-1.5 border border-brand-border rounded-lg text-xs"
-              />
-            </div>
-
-            <div>
-              <label className="block font-semibold text-brand-navy mb-1">Default Platform Currency</label>
-              <select
-                value={formState.general.defaultCurrency}
-                onChange={(e) =>
-                  setFormState({ ...formState, general: { ...formState.general, defaultCurrency: e.target.value } })
-                }
-                className="w-full px-3 py-1.5 border border-brand-border rounded-lg text-xs font-semibold"
-              >
-                <option value="PKR">PKR (Pakistani Rupee)</option>
-                <option value="USD">USD (US Dollar)</option>
-                <option value="AED">AED (UAE Dirham)</option>
-              </select>
-            </div>
-
-            <div>
-              <label className="block font-semibold text-brand-navy mb-1">Timezone</label>
-              <input
-                type="text"
-                value={formState.general.defaultTimezone}
-                onChange={(e) =>
-                  setFormState({ ...formState, general: { ...formState.general, defaultTimezone: e.target.value } })
-                }
-                className="w-full px-3 py-1.5 border border-brand-border rounded-lg text-xs"
-              />
-            </div>
+          <div>
+            <h2 className="text-sm font-bold text-slate-900">AI Runtime Model Authority</h2>
+            <p className="text-xs text-slate-500">
+              Platform global default model inherited by all businesses without an explicit override.
+            </p>
           </div>
         </div>
 
-        {/* 2. REGISTRATION */}
-        <div className="bg-white rounded-2xl border border-brand-border/80 p-5 shadow-xs space-y-4">
-          <div className="border-b border-brand-border/60 pb-3">
-            <h2 className="text-base font-bold text-brand-navy">Registration & Onboarding Defaults</h2>
-            <p className="text-xs text-brand-muted">Control new business signup rules</p>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 text-xs">
-            <div className="flex items-center justify-between bg-brand-bg/50 p-3 rounded-xl border border-brand-border/60">
-              <div>
-                <span className="font-semibold text-brand-navy block">Allow New Registrations</span>
-                <span className="text-[11px] text-brand-muted">Enable public self-serve signup</span>
-              </div>
-              <input
-                type="checkbox"
-                checked={formState.general.allowPublicSignups}
-                onChange={(e) =>
-                  setFormState({
-                    ...formState,
-                    general: { ...formState.general, allowPublicSignups: e.target.checked },
-                  })
-                }
-                className="w-4 h-4 text-brand-primary border-brand-border rounded focus:ring-brand-primary"
-              />
-            </div>
-
-            <div>
-              <label className="block font-semibold text-brand-navy mb-1">Default Trial Days</label>
-              <input
-                type="number"
-                value={formState.defaults.trialDays}
-                onChange={(e) =>
-                  setFormState({
-                    ...formState,
-                    defaults: { ...formState.defaults, trialDays: parseInt(e.target.value) || 14 },
-                  })
-                }
-                className="w-full px-3 py-1.5 border border-brand-border rounded-lg text-xs font-semibold"
-              />
-            </div>
-
-            <div>
-              <label className="block font-semibold text-brand-navy mb-1">Default Signup Plan</label>
-              <select
-                value={formState.defaults.defaultPlan}
-                onChange={(e) =>
-                  setFormState({ ...formState, defaults: { ...formState.defaults, defaultPlan: e.target.value } })
-                }
-                className="w-full px-3 py-1.5 border border-brand-border rounded-lg text-xs font-semibold"
-              >
-                <option value="Starter">Starter Plan</option>
-                <option value="Pro">Pro Plan</option>
-                <option value="Business">Business Plan</option>
-              </select>
-            </div>
-          </div>
-        </div>
-
-        {/* 3. BUSINESS VERTICALS */}
-        <div className="bg-white rounded-2xl border border-brand-border/80 p-5 shadow-xs space-y-4">
-          <div className="border-b border-brand-border/60 pb-3">
-            <h2 className="text-base font-bold text-brand-navy">Supported Business Verticals</h2>
-            <p className="text-xs text-brand-muted">Toggle enabled business categories across platform</p>
-          </div>
-
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
-            {Object.entries(formState.businessTypes).map(([typeKey, isEnabled]) => (
-              <div
-                key={typeKey}
-                onClick={() =>
-                  setFormState({
-                    ...formState,
-                    businessTypes: {
-                      ...formState.businessTypes,
-                      [typeKey]: !isEnabled,
-                    },
-                  })
-                }
-                className={`p-3 rounded-xl border cursor-pointer transition-all flex items-center justify-between ${
-                  isEnabled
-                    ? 'bg-emerald-50/50 border-emerald-200 text-emerald-900 font-bold'
-                    : 'bg-slate-50 border-slate-200 text-slate-400 font-medium'
-                }`}
-              >
-                <span className="capitalize">{typeKey}</span>
-                <input
-                  type="checkbox"
-                  checked={isEnabled}
-                  onChange={() => {}}
-                  className="w-4 h-4 text-emerald-600 rounded"
-                />
-              </div>
-            ))}
-          </div>
-        </div>
-
-        {/* 4. AI ENGINE */}
-        <div className="bg-white rounded-2xl border border-brand-border/80 p-5 shadow-xs space-y-4">
-          <div className="border-b border-brand-border/60 pb-3">
-            <h2 className="text-base font-bold text-brand-navy">AI Engine Configuration</h2>
-            <p className="text-xs text-brand-muted">Global Gemini LLM platform defaults</p>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 text-xs">
-            <div>
-              <label className="block font-semibold text-brand-navy mb-1">Default AI Model</label>
-              <input
-                type="text"
-                value={formState.aiEngine.defaultModel}
-                onChange={(e) =>
-                  setFormState({
-                    ...formState,
-                    aiEngine: { ...formState.aiEngine, defaultModel: e.target.value },
-                  })
-                }
-                className="w-full px-3 py-1.5 border border-brand-border rounded-lg text-xs font-semibold"
-              />
-            </div>
-
-            <div>
-              <label className="block font-semibold text-brand-navy mb-1">Max Tokens per Reply</label>
-              <input
-                type="number"
-                value={formState.aiEngine.maxTokensPerReply}
-                onChange={(e) =>
-                  setFormState({
-                    ...formState,
-                    aiEngine: { ...formState.aiEngine, maxTokensPerReply: parseInt(e.target.value) || 400 },
-                  })
-                }
-                className="w-full px-3 py-1.5 border border-brand-border rounded-lg text-xs font-semibold"
-              />
-            </div>
-
-            <div className="flex items-center justify-between bg-brand-bg/50 p-3 rounded-xl border border-brand-border/60">
-              <div>
-                <span className="font-semibold text-brand-navy block">Human Fallback on Failure</span>
-                <span className="text-[11px] text-brand-muted">Route to human if AI encounters error</span>
-              </div>
-              <input
-                type="checkbox"
-                checked={formState.aiEngine.fallbackToHuman}
-                onChange={(e) =>
-                  setFormState({
-                    ...formState,
-                    aiEngine: { ...formState.aiEngine, fallbackToHuman: e.target.checked },
-                  })
-                }
-                className="w-4 h-4 text-brand-primary rounded"
-              />
-            </div>
-          </div>
-        </div>
-
-        {/* 5. WHATSAPP GATEWAY */}
-        <div className="bg-white rounded-2xl border border-brand-border/80 p-5 shadow-xs space-y-4">
-          <div className="border-b border-brand-border/60 pb-3">
-            <h2 className="text-base font-bold text-brand-navy">WhatsApp Gateway Integration</h2>
-            <p className="text-xs text-brand-muted">Baileys gateway WebSocket endpoints and secret credentials</p>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
-            <div>
-              <label className="block font-semibold text-brand-navy mb-1">Gateway Server URL</label>
-              <input
-                type="text"
-                value={formState.gateway.baileysServerUrl}
-                onChange={(e) =>
-                  setFormState({
-                    ...formState,
-                    gateway: { ...formState.gateway, baileysServerUrl: e.target.value },
-                  })
-                }
-                className="w-full px-3 py-1.5 border border-brand-border rounded-lg text-xs font-mono"
-              />
-            </div>
-
-            <div>
-              <label className="block font-semibold text-brand-navy mb-1">Gateway Secret Key</label>
-              <div className="relative">
-                <input
-                  type={showSecretKey ? 'text' : 'password'}
-                  value={formState.gateway.sessionSecret}
-                  onChange={(e) =>
-                    setFormState({
-                      ...formState,
-                      gateway: { ...formState.gateway, sessionSecret: e.target.value },
-                    })
-                  }
-                  className="w-full px-3 py-1.5 border border-brand-border rounded-lg text-xs font-mono pr-10"
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowSecretKey(!showSecretKey)}
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-brand-muted hover:text-brand-navy"
-                >
-                  {showSecretKey ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        {/* 6. ADMIN NOTIFICATIONS */}
-        <div className="bg-white rounded-2xl border border-brand-border/80 p-5 shadow-xs space-y-4">
-          <div className="border-b border-brand-border/60 pb-3">
-            <h2 className="text-base font-bold text-brand-navy">Admin Email & Alert Notifications</h2>
-            <p className="text-xs text-brand-muted">Receive automatic alerts on critical events</p>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
-            <div
-              onClick={() =>
-                setFormState({
-                  ...formState,
-                  notifications: {
-                    ...formState.notifications,
-                    adminNewSignupAlerts: !formState.notifications.adminNewSignupAlerts,
-                  },
-                })
-              }
-              className="p-3 rounded-xl bg-brand-bg/50 border border-brand-border/60 flex items-center justify-between cursor-pointer"
+        <div className="grid gap-4 md:grid-cols-2 text-xs">
+          <div>
+            <label htmlFor="settings-global-model-select" className="font-semibold text-slate-700 block mb-1">
+              Global Default Model <span className="text-rose-500">*</span>
+            </label>
+            <select
+              id="settings-global-model-select"
+              value={selectedModel}
+              onChange={(e) => setSelectedModel(e.target.value)}
+              className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs text-slate-900 focus:border-[#16A34A] focus:outline-none"
             >
-              <span className="font-semibold text-brand-navy">New Signup Alerts</span>
-              <input
-                type="checkbox"
-                checked={formState.notifications.adminNewSignupAlerts}
-                onChange={() => {}}
-                className="w-4 h-4 text-brand-primary rounded"
-              />
-            </div>
+              {eligibleModels.map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.display_name} ({m.provider_model_id})
+                </option>
+              ))}
+            </select>
+          </div>
 
-            <div
-              onClick={() =>
-                setFormState({
-                  ...formState,
-                  notifications: {
-                    ...formState.notifications,
-                    gatewayDisconnections: !formState.notifications.gatewayDisconnections,
-                  },
-                })
-              }
-              className="p-3 rounded-xl bg-brand-bg/50 border border-brand-border/60 flex items-center justify-between cursor-pointer"
-            >
-              <span className="font-semibold text-brand-navy">Gateway Disconnection Alerts</span>
-              <input
-                type="checkbox"
-                checked={formState.notifications.gatewayDisconnections}
-                onChange={() => {}}
-                className="w-4 h-4 text-brand-primary rounded"
-              />
-            </div>
+          <div>
+            <label htmlFor="settings-model-reason" className="font-semibold text-slate-700 block mb-1">
+              Reason for Global Model Change <span className="text-rose-500">*</span>
+            </label>
+            <input
+              id="settings-model-reason"
+              type="text"
+              value={modelReason}
+              onChange={(e) => setModelReason(e.target.value)}
+              placeholder="e.g. Upgrading platform baseline to Gemini 1.5 Pro"
+              maxLength={500}
+              className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs text-slate-900 focus:border-[#16A34A] focus:outline-none focus:ring-1 focus:ring-[#16A34A]"
+            />
+          </div>
+        </div>
 
-            <div
-              onClick={() =>
-                setFormState({
-                  ...formState,
-                  notifications: {
-                    ...formState.notifications,
-                    aiFailureSpikes: !formState.notifications.aiFailureSpikes,
-                  },
-                })
-              }
-              className="p-3 rounded-xl bg-brand-bg/50 border border-brand-border/60 flex items-center justify-between cursor-pointer"
-            >
-              <span className="font-semibold text-brand-navy">AI Error Spike Alerts</span>
-              <input
-                type="checkbox"
-                checked={formState.notifications.aiFailureSpikes}
-                onChange={() => {}}
-                className="w-4 h-4 text-brand-primary rounded"
-              />
+        <Button
+          type="button"
+          disabled={!selectedModel || !modelReason.trim() || setDefaultMutation.isPending}
+          onClick={() => setDefaultMutation.mutate()}
+          className="bg-[#16A34A] hover:bg-[#15803D] text-white rounded-xl text-xs font-semibold h-9 px-4"
+        >
+          {setDefaultMutation.isPending ? 'Updating Global Model…' : 'Apply Global Model Change'}
+        </Button>
+
+        {/* Fallback Policy Banner */}
+        <div className="rounded-xl border border-slate-200 bg-slate-50/60 p-4 text-xs space-y-1.5">
+          <div className="flex items-center gap-2">
+            <Layers className="h-4 w-4 text-[#16A34A]" />
+            <span className="font-bold text-slate-900">Runtime Failover Order (Read-Only)</span>
+          </div>
+          <p className="text-slate-600 font-mono text-[11px]">
+            {form.aiRuntime.fallbackModels.length > 0
+              ? form.aiRuntime.fallbackModels.join(' → ')
+              : 'Configured via config/ai.php'}
+          </p>
+          <p className="text-[11px] text-slate-400">
+            If the primary model returns rate-limiting or provider downtime, execution automatically cascades through this failover sequence.
+          </p>
+        </div>
+      </section>
+
+      {/* 4. Managed Gemini Credential */}
+      <section className="rounded-2xl border border-slate-200/80 bg-white p-6 shadow-xs space-y-4">
+        <div className="flex items-center gap-2.5 border-b border-slate-100 pb-3">
+          <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-emerald-50 text-[#16A34A]">
+            <KeyRound className="h-4 w-4" />
+          </div>
+          <div>
+            <h2 className="text-sm font-bold text-slate-900">Managed Gemini API Infrastructure</h2>
+            <p className="text-xs text-slate-500">Platform-wide Gemini credential injected into runtime workers.</p>
+          </div>
+        </div>
+
+        <div className="grid gap-3 text-xs sm:grid-cols-3">
+          <div className="rounded-xl border border-slate-200 bg-slate-50/50 p-3.5">
+            <div className="text-[10px] uppercase font-semibold text-slate-400">Secret Status</div>
+            <div className="mt-1 font-bold text-slate-900 flex items-center gap-1.5">
+              {form.aiRuntime.managedCredential.configured ? (
+                <>
+                  <CheckCircle2 className="h-4 w-4 text-emerald-600" />
+                  <span className="text-emerald-700 capitalize">
+                    {form.aiRuntime.managedCredential.status || 'Configured'}
+                  </span>
+                </>
+              ) : (
+                <span className="text-rose-600">Missing</span>
+              )}
+            </div>
+          </div>
+
+          <div className="rounded-xl border border-slate-200 bg-slate-50/50 p-3.5">
+            <div className="text-[10px] uppercase font-semibold text-slate-400">Credential Source</div>
+            <div className="mt-1 font-bold text-slate-900">AWS Secrets Manager</div>
+          </div>
+
+          <div className="rounded-xl border border-slate-200 bg-slate-50/50 p-3.5">
+            <div className="text-[10px] uppercase font-semibold text-slate-400">Last Verified</div>
+            <div className="mt-1 font-semibold text-slate-700">
+              {form.aiRuntime.managedCredential.last_verified_at
+                ? new Date(form.aiRuntime.managedCredential.last_verified_at).toLocaleString()
+                : 'Not verified'}
             </div>
           </div>
         </div>
 
-        <div className="flex justify-end pt-2">
-          <button
-            type="submit"
-            disabled={saveMutation.isPending}
-            className="px-6 py-2.5 font-semibold text-xs text-white bg-brand-primary hover:bg-brand-primary-hover disabled:opacity-50 rounded-xl shadow-md flex items-center gap-2"
+        <div className="flex items-center gap-3 pt-1">
+          <Button
+            type="button"
+            variant="outline"
+            disabled={!form.aiRuntime.managedCredential.configured || testManagedMutation.isPending}
+            onClick={() => testManagedMutation.mutate()}
+            className="rounded-xl border-slate-200 text-xs font-semibold h-9 px-4 hover:bg-slate-50"
           >
-            {saveMutation.isPending ? (
-              <RefreshCw className="w-4 h-4 animate-spin" />
-            ) : (
-              <Save className="w-4 h-4" />
-            )}
-            Save Platform Settings
-          </button>
+            <RefreshCw
+              className={`mr-1.5 h-3.5 w-3.5 ${testManagedMutation.isPending ? 'animate-spin' : ''}`}
+            />
+            {testManagedMutation.isPending ? 'Testing Connection…' : 'Test Managed Connection'}
+          </Button>
         </div>
-      </form>
+
+        <p className="text-[11px] text-slate-400 leading-relaxed">
+          Rotation is managed through AWS Secrets Manager; the application never stores or returns the managed key.
+        </p>
+      </section>
+
+            <AiModelCatalogPanel />
+      </div>
+      )}
+
+      {/* 5. WhatsApp Infrastructure */}
+      {activeSection === 'whatsapp' && (
+      <div className="space-y-6">
+      <section className="rounded-2xl border border-slate-200/80 bg-white p-6 shadow-xs space-y-4">
+        <h2 className="text-sm font-bold text-slate-900">WhatsApp Gateway Infrastructure</h2>
+        <div className="grid gap-4 md:grid-cols-2 text-xs">
+          <div>
+            <label htmlFor="settings-baileys-url" className="font-semibold text-slate-700 block mb-1">
+              Baileys Gateway Server URL
+            </label>
+            <input
+              id="settings-baileys-url"
+              type="text"
+              value={form.gateway.baileysServerUrl}
+              onChange={(e) =>
+                setForm({ ...form, gateway: { ...form.gateway, baileysServerUrl: e.target.value } })
+              }
+              className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs text-slate-900 focus:border-[#16A34A] focus:outline-none"
+            />
+          </div>
+
+          <div>
+            <label htmlFor="settings-meta-webhook" className="font-semibold text-slate-700 block mb-1">
+              Meta Cloud Webhook URL
+            </label>
+            <input
+              id="settings-meta-webhook"
+              type="text"
+              value={form.gateway.metaCloudWebhookUrl}
+              onChange={(e) =>
+                setForm({
+                  ...form,
+                  gateway: { ...form.gateway, metaCloudWebhookUrl: e.target.value },
+                })
+              }
+              className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs text-slate-900 focus:border-[#16A34A] focus:outline-none"
+            />
+          </div>
+        </div>
+
+        <p className="text-[11px] text-slate-400">
+          Gateway session secret:{' '}
+          <span className="font-semibold text-slate-600">
+            {form.gateway.session_secret_configured
+              ? 'Configured via environment / secret injection'
+              : 'Missing'}
+          </span>
+          . Secrets cannot be edited here.
+        </p>
+      </section>
+      </div>
+      )}
     </div>
   );
 }

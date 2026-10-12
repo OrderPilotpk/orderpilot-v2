@@ -9,6 +9,7 @@ use Illuminate\Support\Facades\Log;
 class CheckSubscriptionExpirationsCommand extends Command
 {
     protected $signature = 'app:check-subscription-expirations';
+
     protected $description = 'Process subscription expirations, transition past due accounts to grace period, and expire past grace period contracts.';
 
     public function handle(): int
@@ -40,6 +41,7 @@ class CheckSubscriptionExpirationsCommand extends Command
         }
 
         $this->info("Subscription expirations processed: {$toGrace->count()} moved to grace period, {$toExpire->count()} marked as expired.");
+
         return Command::SUCCESS;
     }
 }

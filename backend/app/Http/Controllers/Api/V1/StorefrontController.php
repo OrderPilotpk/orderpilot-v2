@@ -2,46 +2,104 @@
 
 namespace App\Http\Controllers\Api\V1;
 
+use App\Domain\CommercialBilling\CommercialOrderIntakeGuard;
+use App\Domain\CommercialBilling\CommercialOrderRestrictedException;
+use App\Domain\MultiTenancy\CurrentBusinessResolver;
+use App\Domain\Restaurant\Services\CustomerMetricsService;
+use App\Domain\Restaurant\Services\RestaurantOrderService;
+use App\Domain\Restaurant\Services\RestaurantTableSessionService;
+use App\Domain\Restaurant\Services\RestaurantTableServiceRequestService;
+use App\Domain\Restaurant\Services\RestaurantOrderChangeRequestService;
+use App\Enums\BusinessMemberRole;
 use App\Http\Controllers\Controller;
 use App\Models\Business;
+use App\Models\BusinessStorefrontDomain;
 use App\Models\Customer;
 use App\Models\MenuCategory;
 use App\Models\MenuDeal;
 use App\Models\MenuItem;
 use App\Models\RestaurantOrder;
 use App\Models\RestaurantOrderItem;
+use App\Services\BusinessOperatingHoursService;
+use App\Services\BusinessPaymentMethodService;
+use App\Services\BusinessProfileService;
+use App\Services\DeliveryZoneService;
+use App\Services\StorefrontDomainProvisioningService;
+use App\Services\StorefrontTenantResolver;
+use App\Services\StorefrontUrlResolver;
+use App\Services\TableOrderingAvailabilityService;
 use App\Support\ApiResponse;
+use App\Support\OrderTrackingToken;
+use App\Support\PhoneNormalizer;
+use App\Support\StorefrontHostname;
+use App\Support\TableIdentifier;
 use App\Support\TableToken;
+use Illuminate\Database\QueryException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
 
 class StorefrontController extends Controller
 {
+    private const CART_CHANGED_MESSAGE = 'One or more items changed since you opened the menu. Please review your cart.';
+
+    public function __construct(
+        private readonly StorefrontUrlResolver $storefrontUrlResolver,
+        private readonly TableOrderingAvailabilityService $tableOrderingAvailability,
+        private readonly StorefrontTenantResolver $storefrontTenantResolver,
+        private readonly StorefrontDomainProvisioningService $domainProvisioningService,
+    ) {
+    }
+
+    private const DEFAULT_TABLE_ORDERING_SETTINGS = [
+        'enabled' => false,
+        'tables' => [],
+        'require_customer_name' => true,
+        'require_customer_phone' => true,
+        'auto_confirm' => true,
+    ];
+
     /**
      * Get the public storefront catalog (restaurant info, categories, items, and deals).
      */
-    public function menu(string $slug): JsonResponse
+    public function resolveHost(Request $request): JsonResponse
     {
-        $business = Business::where('slug', $slug)
-            ->where('is_active', true)
-            ->first();
-
-        if (!$business) {
+        $business = $this->storefrontTenantResolver->resolve($request);
+        if (! $business) {
             return ApiResponse::error('NOT_FOUND', 'Restaurant not found or inactive', 404);
         }
 
-        $profileService = app(\App\Services\BusinessProfileService::class);
-        $hoursService = app(\App\Services\BusinessOperatingHoursService::class);
-        $paymentService = app(\App\Services\BusinessPaymentMethodService::class);
+        return ApiResponse::success(['slug' => $business->slug]);
+    }
+
+    public function menu(string $slug): JsonResponse
+    {
+        $business = $this->storefrontTenantResolver->resolve(request(), $slug);
+
+        if (! $business) {
+            return ApiResponse::error('NOT_FOUND', 'Restaurant not found or inactive', 404);
+        }
+
+        $profileService = app(BusinessProfileService::class);
+        $hoursService = app(BusinessOperatingHoursService::class);
+        $paymentService = app(BusinessPaymentMethodService::class);
 
         $profile = $profileService->resolve($business);
         $hours = $hoursService->resolve($business);
         $payments = $paymentService->resolve($business);
 
         $meta = $business->metadata ?? [];
-        $tableOrdering = $meta['table_ordering'] ?? [];
+        $tableOrdering = $this->tableOrderingSettings($business);
+
+        $bankMethod = collect($payments['methods'])->firstWhere('code', 'bank_transfer');
+        $bankDetails = $bankMethod ? [
+            'bankName' => $bankMethod['bank_name'] ?? null,
+            'accountTitle' => $bankMethod['account_title'] ?? null,
+            'accountNumber' => $bankMethod['account_number'] ?? null,
+            'iban' => $bankMethod['iban'] ?? null,
+        ] : null;
 
         // 1. Restaurant Summary (Canonical source of truth)
         $restaurant = [
@@ -67,23 +125,26 @@ class StorefrontController extends Controller
             'minOrder' => $profile['min_order'],
             'paymentMethods' => $payments['methods'],
             'paymentInstructions' => $payments['instructions'],
-            'bankDetails' => $meta['bank_details'] ?? [
-                'bankName' => 'Meezan Bank',
-                'accountTitle' => $business->name,
-                'accountNumber' => '0217-0104567890',
-                'iban' => 'PK15MEZN0002170104567890',
-            ],
-            'tableOrderingEnabled' => (bool) ($tableOrdering['enabled'] ?? false),
+            'bankDetails' => $bankDetails,
+            'tableOrderingEnabled' => (bool) ($tableOrdering['enabled'] ?? false) && (array_key_exists('dine_in_enabled', $meta) ? (bool) $meta['dine_in_enabled'] : true),
+            'deliveryEnabled' => array_key_exists('delivery_enabled', $meta) ? (bool) $meta['delivery_enabled'] : true,
+            'takeawayEnabled' => array_key_exists('takeaway_enabled', $meta)
+                ? (bool) $meta['takeaway_enabled']
+                : (array_key_exists('pickup_enabled', $meta) ? (bool) $meta['pickup_enabled'] : true),
         ];
 
         // 2. Categories with active item counts
         $categories = MenuCategory::where('business_id', $business->id)
+            ->where('is_active', true)
             ->orderBy('sort_order')
             ->get();
 
-        // 3. Products with variants and addons
+        $activeCategoryIds = $categories->pluck('id')->all();
+
+        // 3. Products with variants and addons (belonging to active categories)
         $items = MenuItem::where('business_id', $business->id)
             ->where('is_available', true)
+            ->whereIn('category_id', $activeCategoryIds)
             ->with(['variants', 'addOns'])
             ->orderBy('sort_order')
             ->get();
@@ -124,17 +185,27 @@ class StorefrontController extends Controller
                 'price' => (float) $item->price,
                 'imageUrl' => $item->image_url ?: null,
                 'badge' => $item->spice_level ? ucfirst($item->spice_level) : null,
-                'variations' => !empty($variantNames) ? $variantNames : null,
+                'variations' => ! empty($variantNames) ? $variantNames : null,
                 'variants' => $variants,
                 'addOns' => $addOns,
             ];
         })->values();
 
-        // 4. Deals
+        // 4. Deals (Only deals where is_available is true AND all bundled items are available)
         $deals = MenuDeal::where('business_id', $business->id)
             ->where('is_available', true)
-            ->with('items')
+            ->with('items.menuItem')
             ->get()
+            ->filter(function ($deal) {
+                // If any item in the deal is sold out / deleted / unavailable, exclude deal from storefront
+                foreach ($deal->items as $di) {
+                    if (! $di->menuItem || ! $di->menuItem->is_available) {
+                        return false;
+                    }
+                }
+
+                return true;
+            })
             ->map(function ($deal) {
                 return [
                     'id' => (string) $deal->id,
@@ -145,9 +216,15 @@ class StorefrontController extends Controller
                     'badge' => $deal->group_name ?: 'Special Deal',
                     'imageUrl' => $deal->image_url ?? null,
                     'products' => $deal->items->map(function ($di) {
+                        $baseName = (string) ($di->menuItem?->name ?? 'Menu Item');
+                        $variantName = $di->special_instructions ? trim($di->special_instructions) : null;
+                        $displayName = $variantName && ! str_contains($baseName, "({$variantName})")
+                            ? "{$baseName} ({$variantName})"
+                            : $baseName;
+
                         return [
                             'id' => (string) $di->id,
-                            'name' => $di->item_name,
+                            'name' => $displayName,
                             'quantity' => (int) ($di->quantity ?? 1),
                         ];
                     })->values(),
@@ -163,26 +240,79 @@ class StorefrontController extends Controller
     }
 
     /**
+     * Validate a public table QR before the storefront enables dine-in ordering.
+     */
+    public function validateTableToken(Request $request, string $slug): JsonResponse
+    {
+        $validator = Validator::make($request->query(), [
+            'table' => 'required|string|max:16',
+            'table_token' => 'required|string|size:64',
+        ]);
+
+        if ($validator->fails()) {
+            return ApiResponse::error('INVALID_TABLE_QR', 'This table QR is not valid.', 422);
+        }
+
+        $business = $this->storefrontTenantResolver->resolve($request, $slug);
+
+        if (! $business) {
+            return ApiResponse::error('INVALID_TABLE_QR', 'This table QR is not valid.', 404);
+        }
+
+        $validated = $validator->validated();
+        if (! TableIdentifier::isValid($validated['table'])) {
+            return ApiResponse::error('INVALID_TABLE_QR', 'This table QR is not valid.', 422);
+        }
+        $tableOrdering = $this->tableOrderingSettings($business);
+        if (! $this->tableOrderingAvailability->isAvailable($business, $tableOrdering)
+            || ! $this->hasCurrentTableToken(
+                $business,
+                $tableOrdering,
+                $validated['table'],
+                $validated['table_token']
+            )) {
+            return ApiResponse::error('INVALID_TABLE_QR', 'This table QR is not valid.', 422);
+        }
+
+        $meta = $business->metadata ?? [];
+        $dineInEnabled = array_key_exists('dine_in_enabled', $meta) ? (bool) $meta['dine_in_enabled'] : true;
+        if (! $dineInEnabled) {
+            return ApiResponse::error('DINE_IN_DISABLED', 'Dine-in ordering is currently disabled for this restaurant.', 403);
+        }
+
+        return ApiResponse::success([
+            'valid' => true,
+            'table' => $validated['table'],
+        ]);
+    }
+
+    /**
      * Place a dine-in order from the QR menu storefront.
      * Public endpoint — no auth required. Secured via HMAC table token.
      */
     public function placeOrder(Request $request, string $slug): JsonResponse
     {
+        $maxOrderLines = (int) config('storefront.limits.max_order_lines', 50);
+        $maxQuantityPerLine = (int) config('storefront.limits.max_quantity_per_line', 50);
+        $maxAddOnsPerLine = (int) config('storefront.limits.max_add_ons_per_line', 20);
+
         // 1. Validate input
         $validator = Validator::make($request->all(), [
             'table_number' => 'required|string|max:16',
-            'token' => 'required|string|size:64',
-            'items' => 'required|array|min:1',
-            'items.*.menu_item_id' => 'required|uuid',
-            'items.*.quantity' => 'required|integer|min:1|max:50',
+            'table_token' => 'nullable|string|size:64',
+            'items' => ['required', 'array', 'min:1', 'max:'.$maxOrderLines],
+            'items.*.menu_item_id' => 'nullable|uuid',
+            'items.*.menu_deal_id' => 'nullable|uuid',
+            'items.*.quantity' => ['required', 'integer', 'min:1', 'max:'.$maxQuantityPerLine],
             'items.*.variant_id' => 'nullable|uuid',
-            'items.*.add_on_ids' => 'nullable|array',
+            'items.*.add_on_ids' => ['nullable', 'array', 'max:'.$maxAddOnsPerLine],
             'items.*.add_on_ids.*' => 'uuid',
+            'items.*.expected_unit_price' => 'nullable|numeric|min:0',
             'items.*.special_instructions' => 'nullable|string|max:500',
             'customer_name' => 'nullable|string|max:180',
             'customer_phone' => 'nullable|string|max:32',
             'notes' => 'nullable|string|max:1000',
-            'payment_method' => 'nullable|string|in:cod,card',
+            'payment_method' => 'nullable|string|max:50',
             'idempotency_key' => 'nullable|string|max:128',
         ]);
 
@@ -191,186 +321,702 @@ class StorefrontController extends Controller
         }
 
         $validated = $validator->validated();
+        foreach ($validated['items'] as $idx => $cartItem) {
+            if (! is_int($cartItem['quantity'])) {
+                return ApiResponse::error('VALIDATION_ERROR', "Item at index {$idx} quantity must be an integer.", 422);
+            }
+        }
+        if (! TableIdentifier::isValid($validated['table_number'])) {
+            return ApiResponse::error('INVALID_TABLE', 'Use letters, numbers, hyphens, or underscores only.', 422);
+        }
+
+        // Ensure each item specifies at least a menu_item_id or a menu_deal_id
+        foreach ($validated['items'] as $idx => $cartItem) {
+            if (empty($cartItem['menu_item_id']) && empty($cartItem['menu_deal_id'])) {
+                return ApiResponse::error('VALIDATION_ERROR', "Item at index {$idx} must have either menu_item_id or menu_deal_id", 422);
+            }
+        }
 
         // 2. Resolve business
-        $business = Business::where('slug', $slug)
-            ->where('is_active', true)
-            ->first();
+        $business = $this->storefrontTenantResolver->resolve($request, $slug);
 
-        if (!$business) {
+        if (! $business) {
             return ApiResponse::error('NOT_FOUND', 'Restaurant not found or inactive', 404);
         }
 
-        // 3. Check table ordering is enabled
-        $tableOrdering = ($business->metadata ?? [])['table_ordering'] ?? [];
-        if (empty($tableOrdering['enabled'])) {
+        // 3. Check table ordering is enabled and enforce current server settings
+        $tableOrdering = $this->tableOrderingSettings($business);
+        if (! $this->tableOrderingAvailability->isEntitled($business)) {
+            return ApiResponse::error('TABLE_ORDERING_UNAVAILABLE', 'This table ordering link is not available.', 403);
+        }
+        if (! (bool) ($tableOrdering['enabled'] ?? false)) {
             return ApiResponse::error('TABLE_ORDERING_DISABLED', 'Table ordering is not enabled for this restaurant', 403);
         }
 
+        $presentedTableSessionToken = $request->header('X-Table-Session-Token');
+        $tableSessionService = app(RestaurantTableSessionService::class);
+        $authorizedSession = null;
+        if (is_string($presentedTableSessionToken) && $presentedTableSessionToken !== '') {
+            $authorizedSession = $tableSessionService->findActive($business->id, $validated['table_number']);
+            if (! $tableSessionService->validateCredential($authorizedSession, $presentedTableSessionToken, $business->id, $validated['table_number'])) {
+                return ApiResponse::error('TABLE_SESSION_INVALID', 'This table visit is no longer active.', 403);
+            }
+            if (! $authorizedSession->primary_customer_id) {
+                return ApiResponse::error('TABLE_SESSION_INVALID', 'This table visit cannot place additional orders.', 409);
+            }
+        }
+        $isSupplementalOrder = $authorizedSession !== null;
+
+        $customerName = trim((string) ($validated['customer_name'] ?? ''));
+        $rawPhone = trim((string) ($validated['customer_phone'] ?? ''));
+        $customerPhone = $rawPhone !== '' ? PhoneNormalizer::normalize($rawPhone) : null;
+
+        if (! $isSupplementalOrder && $customerName === '') {
+            return ApiResponse::error('CUSTOMER_NAME_REQUIRED', 'Customer name is required for table ordering', 422);
+        }
+
+        if (! $isSupplementalOrder && $customerPhone === null) {
+            if ($rawPhone === '') {
+                return ApiResponse::error('CUSTOMER_PHONE_REQUIRED', 'WhatsApp number is required for table ordering', 422);
+            }
+
+            return ApiResponse::error('CUSTOMER_PHONE_INVALID', 'Enter a valid WhatsApp number', 422);
+        }
+
+        $validated['customer_name'] = $isSupplementalOrder ? null : ($customerName !== '' ? $customerName : null);
+        $validated['customer_phone'] = $isSupplementalOrder ? null : $customerPhone;
+
         // 4. Verify table number is in configured tables list
         $configuredTables = $tableOrdering['tables'] ?? [];
-        if (!empty($configuredTables) && !in_array($validated['table_number'], array_map('strval', $configuredTables))) {
+        if (! empty($configuredTables) && ! in_array($validated['table_number'], array_map('strval', $configuredTables))) {
             return ApiResponse::error('INVALID_TABLE', 'This table number is not configured', 400);
         }
 
         // 5. Verify HMAC token
-        if (!TableToken::verify($validated['token'], $business->id, $validated['table_number'])) {
+        if (! $isSupplementalOrder && (empty($validated['table_token']) || ! $this->hasCurrentTableToken($business, $tableOrdering, $validated['table_number'], $validated['table_token']))) {
             return ApiResponse::error('INVALID_TOKEN', 'Invalid or tampered table token', 403);
         }
 
-        // 6. Idempotency check
-        if (!empty($validated['idempotency_key'])) {
-            $existing = RestaurantOrder::where('business_id', $business->id)
-                ->where('idempotency_key', $validated['idempotency_key'])
-                ->first();
-
-            if ($existing) {
-                return ApiResponse::success($this->transformPublicOrder($existing->load('items')));
+        // Validate payment method against business configuration
+        $paymentMethod = $isSupplementalOrder ? 'cod' : ($validated['payment_method'] ?? 'cod');
+        try {
+            $resolvedPayment = app(BusinessPaymentMethodService::class)->validateForOrder($business, $paymentMethod);
+            $paymentMethod = $resolvedPayment['method'] ?? $resolvedPayment['code'] ?? $paymentMethod;
+        } catch (\Throwable $e) {
+            // For dine-in table ordering, if payment settings are not explicitly configured, default to table COD
+            if ($paymentMethod === 'cod' && empty($business->metadata['payment_settings'])) {
+                $paymentMethod = 'cod';
+            } else {
+                return ApiResponse::error('PAYMENT_METHOD_INVALID', $e->getMessage(), 422);
             }
         }
 
-        // 7. Build order atomically
-        $order = DB::transaction(function () use ($business, $validated) {
-            // Resolve or create guest customer
-            $customerId = $this->resolveGuestCustomer(
-                $business->id,
-                $validated['customer_name'] ?? null,
-                $validated['customer_phone'] ?? null,
-                $validated['table_number']
-            );
+        // Dine-In table orders only support Cash / Pay at Table (receipt verification flow is not supported for Dine-In)
+        if ($paymentMethod !== 'cod') {
+            return ApiResponse::error('PAYMENT_METHOD_INVALID', 'Dine-in table orders only support Cash / Pay at Table (COD).', 422);
+        }
 
-            // Validate and price all items from DB
-            $orderItems = [];
-            $subtotal = 0;
-
-            foreach ($validated['items'] as $cartItem) {
-                $menuItem = MenuItem::where('id', $cartItem['menu_item_id'])
-                    ->where('business_id', $business->id)
-                    ->where('is_available', true)
-                    ->first();
-
-                if (!$menuItem) {
-                    throw new \InvalidArgumentException("Item not found or unavailable: {$cartItem['menu_item_id']}");
+        // 6. Build order atomically
+        $wasIdempotentRetry = false;
+        $trackingToken = null;
+        $tableSessionToken = null;
+        $tableSession = null;
+        $orderService = app(RestaurantOrderService::class);
+        $intakeGuard = app(CommercialOrderIntakeGuard::class);
+        try {
+            $order = DB::transaction(function () use ($business, $validated, $paymentMethod, $orderService, $tableSessionService, $intakeGuard, $presentedTableSessionToken, $isSupplementalOrder, $authorizedSession, &$wasIdempotentRetry, &$trackingToken, &$tableSession, &$tableSessionToken) {
+                $business = Business::whereKey($business->id)->lockForUpdate()->firstOrFail();
+                $tableOrdering = $this->tableOrderingSettings($business);
+                if (! $this->tableOrderingAvailability->isEntitled($business)) {
+                    throw new \RuntimeException('TABLE_ORDERING_UNAVAILABLE');
+                }
+                if (! (bool) ($tableOrdering['enabled'] ?? false)) {
+                    throw new \RuntimeException('TABLE_ORDERING_DISABLED');
                 }
 
-                $unitPrice = (float) $menuItem->price;
-                $variantName = null;
-                $variantAdj = 0;
+                if (! empty($validated['idempotency_key'])) {
+                    $existing = RestaurantOrder::where('business_id', $business->id)
+                        ->where('idempotency_key', $validated['idempotency_key'])
+                        ->with(['items', 'tableSession'])
+                        ->first();
 
-                // Resolve variant
-                if (!empty($cartItem['variant_id'])) {
-                    $variant = $menuItem->variants()->where('id', $cartItem['variant_id'])->first();
-                    if ($variant) {
+                    if ($existing) {
+                        $wasIdempotentRetry = true;
+                        if ($existing->encrypted_tracking_token) {
+                            try {
+                                $trackingToken = Crypt::decryptString($existing->encrypted_tracking_token);
+                            } catch (\Throwable $e) {
+                                $trackingToken = null;
+                            }
+                        }
+                        if ($existing->tableSession) {
+                            $tableSession = $existing->tableSession;
+                            $tableSessionToken = $tableSessionService->recoverToken($tableSession);
+                        }
+
+                        return $existing;
+                    }
+                }
+
+                $meta = $business->metadata ?? [];
+                $dineInEnabled = array_key_exists('dine_in_enabled', $meta) ? (bool) $meta['dine_in_enabled'] : true;
+                if (! $dineInEnabled) {
+                    throw new \RuntimeException('DINE_IN_DISABLED');
+                }
+
+                // Genuinely NEW order: assert commercial intake allowed
+                $intakeGuard->assertIntakeAllowed($business, 'qr_menu');
+
+                // Validate and price all items from DB
+                $orderItems = [];
+                $subtotal = 0;
+
+                foreach ($validated['items'] as $cartItem) {
+                    if (! empty($cartItem['menu_deal_id'])) {
+                        $deal = MenuDeal::where('id', $cartItem['menu_deal_id'])
+                            ->where('business_id', $business->id)
+                            ->where('is_available', true)
+                            ->with(['items.menuItem', 'items.variant'])
+                            ->first();
+
+                        if (! $deal) {
+                            throw new \InvalidArgumentException('DEAL_SELECTION_CHANGED');
+                        }
+
+                        if ($deal->items->isEmpty()) {
+                            throw new \InvalidArgumentException('DEAL_SELECTION_CHANGED');
+                        }
+
+                        foreach ($deal->items as $dealItem) {
+                            $component = $dealItem->menuItem;
+                            if (! $component
+                                || (string) $component->business_id !== (string) $business->id
+                                || ! $component->is_available
+                                || (int) $dealItem->quantity < 1
+                            ) {
+                                throw new \InvalidArgumentException('DEAL_SELECTION_CHANGED');
+                            }
+
+                            $componentVariants = $component->variants()->get();
+                            if ($dealItem->variant_id) {
+                                $variant = $dealItem->variant;
+                                if (! $variant
+                                    || (string) $variant->item_id !== (string) $component->id
+                                    || (string) $variant->business_id !== (string) $business->id
+                                ) {
+                                    throw new \InvalidArgumentException('DEAL_SELECTION_CHANGED');
+                                }
+                            } elseif ($componentVariants->isNotEmpty()) {
+                                throw new \InvalidArgumentException('DEAL_SELECTION_CHANGED');
+                            }
+                        }
+
+                        $dealPrice = (float) $deal->price;
+                        if (isset($cartItem['expected_unit_price']) && abs($dealPrice - (float) $cartItem['expected_unit_price']) > 0.005) {
+                            throw new \InvalidArgumentException('CART_CHANGED');
+                        }
+                        $lineTotal = $dealPrice * (int) $cartItem['quantity'];
+                        $subtotal += $lineTotal;
+
+                        $orderItems[] = [
+                            'menu_item_id' => null,
+                            'menu_deal_id' => $deal->id,
+                            'item_name_snapshot' => $deal->name,
+                            'unit_price' => $dealPrice,
+                            'quantity' => (int) $cartItem['quantity'],
+                            'variant_name_snapshot' => null,
+                            'variant_price_adjustment' => 0,
+                            'add_ons_snapshot' => null,
+                            'deal_snapshot' => [
+                                'id' => $deal->id,
+                                'name' => $deal->name,
+                                'price' => $dealPrice,
+                                'items' => $deal->items->map(fn ($di) => [
+                                    'item_name' => $di->menuItem?->name,
+                                    'quantity' => (int) ($di->quantity ?? 1),
+                                    'variant_name' => $di->variant?->name,
+                                    'special_instructions' => $di->special_instructions,
+                                ])->values()->all(),
+                            ],
+                            'special_instructions' => $cartItem['special_instructions'] ?? null,
+                            'line_total' => $lineTotal,
+                        ];
+
+                        continue;
+                    }
+
+                    $menuItem = MenuItem::where('id', $cartItem['menu_item_id'])
+                        ->where('business_id', $business->id)
+                        ->where('is_available', true)
+                        ->first();
+
+                    if (! $menuItem) {
+                        throw new \InvalidArgumentException("Item not found or unavailable: {$cartItem['menu_item_id']}");
+                    }
+
+                    $availableVariants = $menuItem->variants()->get();
+                    if ($availableVariants->isNotEmpty() && empty($cartItem['variant_id'])) {
+                        throw new \InvalidArgumentException("A variant is required for menu item {$cartItem['menu_item_id']}");
+                    }
+
+                    $unitPrice = (float) $menuItem->price;
+                    $variantName = null;
+                    $variantAdj = 0;
+
+                    // Resolve variant
+                    if (! empty($cartItem['variant_id'])) {
+                        $variant = $availableVariants->firstWhere('id', $cartItem['variant_id']);
+                        if (! $variant) {
+                            throw new \InvalidArgumentException("Variant {$cartItem['variant_id']} does not belong to menu item {$cartItem['menu_item_id']}");
+                        }
                         $variantName = $variant->name;
                         // If variant has a price_override, use it as the base price
-                        if ($variant->price_override && $variant->price_override > 0) {
+                        if ($variant->price_override !== null && (float) $variant->price_override > 0) {
                             $unitPrice = (float) $variant->price_override;
                         }
                         $variantAdj = (float) ($variant->price_adjustment ?? 0);
                     }
+
+                    // Resolve add-ons snapshot if present (legacy standalone add-ons deferred in Menu audit)
+                    $addOnsSnapshot = [];
+                    $addOnsTotal = 0;
+                    $requestedAddOnIds = array_values($cartItem['add_on_ids'] ?? []);
+                    if (count($requestedAddOnIds) !== count(array_unique($requestedAddOnIds))) {
+                        throw new \InvalidArgumentException('ADD_ON_SELECTION_CHANGED');
+                    }
+
+                    if ($requestedAddOnIds !== []) {
+                        $addOns = $menuItem->addOns()
+                            ->whereIn('id', $requestedAddOnIds)
+                            ->with('addonItem')
+                            ->get();
+
+                        if ($addOns->count() !== count($requestedAddOnIds) || $addOns->contains(fn ($addOn) => ! $addOn->is_available)) {
+                            throw new \InvalidArgumentException('ADD_ON_SELECTION_CHANGED');
+                        }
+
+                        foreach ($addOns as $addOn) {
+                            $addOnsSnapshot[] = [
+                                'id' => $addOn->id,
+                                'name' => $addOn->name,
+                                'price' => (float) $addOn->price,
+                            ];
+                            $addOnsTotal += (float) $addOn->price;
+                        }
+                    }
+
+                    $effectivePrice = $unitPrice + $variantAdj + $addOnsTotal;
+                    if (isset($cartItem['expected_unit_price']) && abs($effectivePrice - (float) $cartItem['expected_unit_price']) > 0.005) {
+                        throw new \InvalidArgumentException('CART_CHANGED');
+                    }
+                    $lineTotal = $effectivePrice * (int) $cartItem['quantity'];
+                    $subtotal += $lineTotal;
+
+                    $orderItems[] = [
+                        'menu_item_id' => $menuItem->id,
+                        'menu_deal_id' => null,
+                        'item_name_snapshot' => $menuItem->name,
+                        'unit_price' => $effectivePrice,
+                        'quantity' => (int) $cartItem['quantity'],
+                        'variant_name_snapshot' => $variantName,
+                        'variant_price_adjustment' => $variantAdj,
+                        'add_ons_snapshot' => ! empty($addOnsSnapshot) ? $addOnsSnapshot : null,
+                        'deal_snapshot' => null,
+                        'special_instructions' => $cartItem['special_instructions'] ?? null,
+                        'line_total' => $lineTotal,
+                    ];
                 }
 
-                // Resolve add-ons
-                $addOnsSnapshot = [];
-                $addOnsTotal = 0;
-                if (!empty($cartItem['add_on_ids'])) {
-                    $addOns = $menuItem->addOns()
-                        ->whereIn('id', $cartItem['add_on_ids'])
-                        ->where('is_available', true)
-                        ->get();
+                // Only create the guest customer after every catalog and price check passes.
+                $customerId = $isSupplementalOrder
+                    ? $authorizedSession->primary_customer_id
+                    : $this->resolveGuestCustomer(
+                        $business->id,
+                        $validated['customer_name'] ?? null,
+                        $validated['customer_phone'] ?? null,
+                        $validated['table_number']
+                    );
 
-                    foreach ($addOns as $addOn) {
-                        $addOnsSnapshot[] = [
-                            'id' => $addOn->id,
-                            'name' => $addOn->name,
-                            'price' => (float) $addOn->price,
-                        ];
-                        $addOnsTotal += (float) $addOn->price;
+                $acquiredSession = $tableSessionService->acquireForOrder(
+                    $business,
+                    $validated['table_number'],
+                    $customerId,
+                    $presentedTableSessionToken
+                );
+                $tableSession = $acquiredSession['session'];
+                $tableSessionToken = $acquiredSession['token'];
+
+                $orderNumber = $orderService->generateOrderNumber($business->id);
+                $trackingCredential = OrderTrackingToken::issue();
+                $trackingToken = $trackingCredential['plain'];
+                $encryptedTrackingToken = Crypt::encryptString($trackingCredential['plain']);
+
+                // Table QR orders always require an operator to explicitly confirm them.
+                $order = RestaurantOrder::create([
+                    'business_id' => $business->id,
+                    'order_number' => $orderNumber,
+                    'customer_id' => $customerId,
+                    'conversation_id' => null,
+                    'status' => 'new',
+                    'fulfillment_type' => 'dine_in',
+                    'table_number' => $validated['table_number'],
+                    'table_session_id' => $tableSession->id,
+                    'delivery_address' => null,
+                    'area' => null,
+                    'subtotal' => $subtotal,
+                    'delivery_fee' => 0,
+                    'discount' => 0,
+                    'total' => $subtotal,
+                    'payment_method' => $paymentMethod,
+                    'payment_status' => 'pending',
+                    'source' => 'qr_menu',
+                    'idempotency_key' => $validated['idempotency_key'] ?? null,
+                    'tracking_token_hash' => $trackingCredential['hash'],
+                    'encrypted_tracking_token' => $encryptedTrackingToken,
+                    'notes' => $validated['notes'] ?? null,
+                    'placed_at' => now(),
+                ]);
+
+                // Create order items
+                foreach ($orderItems as $itemData) {
+                    RestaurantOrderItem::create(array_merge($itemData, [
+                        'restaurant_order_id' => $order->id,
+                    ]));
+                }
+
+                // Update customer stats
+                if ($customerId) {
+                    $cust = Customer::find($customerId);
+                    if ($cust) {
+                        CustomerMetricsService::recalculate($cust);
                     }
                 }
 
-                $effectivePrice = $unitPrice + $variantAdj + $addOnsTotal;
-                $lineTotal = $effectivePrice * (int) $cartItem['quantity'];
-                $subtotal += $lineTotal;
-
-                $orderItems[] = [
-                    'menu_item_id' => $menuItem->id,
-                    'item_name_snapshot' => $menuItem->name,
-                    'unit_price' => $effectivePrice,
-                    'quantity' => (int) $cartItem['quantity'],
-                    'variant_name_snapshot' => $variantName,
-                    'variant_price_adjustment' => $variantAdj,
-                    'add_ons_snapshot' => !empty($addOnsSnapshot) ? $addOnsSnapshot : null,
-                    'special_instructions' => $cartItem['special_instructions'] ?? null,
-                    'line_total' => $lineTotal,
-                ];
+                return $order;
+            });
+        } catch (\RuntimeException $e) {
+            if ($e instanceof CommercialOrderRestrictedException || $e->getMessage() === CommercialOrderRestrictedException::ERROR_CODE || str_starts_with($e->getMessage(), CommercialOrderRestrictedException::ERROR_CODE)) {
+                return ApiResponse::error(
+                    CommercialOrderRestrictedException::ERROR_CODE,
+                    CommercialOrderRestrictedException::SAFE_MESSAGE,
+                    403
+                );
+            }
+            if ($e->getMessage() === 'DINE_IN_DISABLED') {
+                return ApiResponse::error('DINE_IN_DISABLED', 'Dine-in ordering is currently disabled for this restaurant.', 403);
+            }
+            if ($e->getMessage() === 'TABLE_ORDERING_UNAVAILABLE') {
+                return ApiResponse::error('TABLE_ORDERING_UNAVAILABLE', 'This table ordering link is not available.', 403);
+            }
+            if ($e->getMessage() === 'TABLE_ORDERING_DISABLED') {
+                return ApiResponse::error('TABLE_ORDERING_DISABLED', 'Table ordering is not enabled for this restaurant', 403);
+            }
+            if ($e->getMessage() === 'TABLE_SESSION_ACTIVE_REQUIRES_RESUME') {
+                return ApiResponse::error('TABLE_SESSION_ACTIVE_REQUIRES_RESUME', 'This table already has an active visit. Resume the table session before placing another order.', 409);
+            }
+            if ($e->getMessage() === 'TABLE_SESSION_INVALID') {
+                return ApiResponse::error('TABLE_SESSION_INVALID', 'This table visit is no longer active.', 403);
             }
 
-            // Generate order number
-            $count = RestaurantOrder::where('business_id', $business->id)->count() + 1;
-            $orderNumber = 'OP-' . str_pad((string) $count, 4, '0', STR_PAD_LEFT);
-
-            // Dine-in = no delivery fee
-            $autoConfirm = (bool) (($business->metadata ?? [])['table_ordering']['auto_confirm'] ?? true);
-
-            $order = RestaurantOrder::create([
-                'business_id' => $business->id,
-                'order_number' => $orderNumber,
-                'customer_id' => $customerId,
-                'conversation_id' => null,
-                'status' => $autoConfirm ? 'confirmed' : 'new',
-                'fulfillment_type' => 'dine_in',
-                'table_number' => $validated['table_number'],
-                'delivery_address' => null,
-                'area' => null,
-                'subtotal' => $subtotal,
-                'delivery_fee' => 0,
-                'discount' => 0,
-                'total' => $subtotal,
-                'payment_method' => $validated['payment_method'] ?? 'cod',
-                'payment_status' => 'pending',
-                'source' => 'qr_menu',
-                'idempotency_key' => $validated['idempotency_key'] ?? null,
-                'notes' => $validated['notes'] ?? null,
-                'placed_at' => now(),
-            ]);
-
-            // Create order items
-            foreach ($orderItems as $itemData) {
-                RestaurantOrderItem::create(array_merge($itemData, [
-                    'restaurant_order_id' => $order->id,
-                ]));
+            throw $e;
+        } catch (\InvalidArgumentException $e) {
+            $staleCartReasons = [
+                'CART_CHANGED',
+                'ADD_ON_SELECTION_CHANGED',
+                'DEAL_SELECTION_CHANGED',
+            ];
+            if (in_array($e->getMessage(), $staleCartReasons, true)
+                || str_starts_with($e->getMessage(), 'Item not found or unavailable:')
+                || str_starts_with($e->getMessage(), 'Variant ')
+                || str_starts_with($e->getMessage(), 'A variant is required')) {
+                return ApiResponse::error('CART_CHANGED', self::CART_CHANGED_MESSAGE, 409);
             }
 
-            // Update customer stats
-            if ($customerId) {
-                Customer::where('id', $customerId)->increment('total_orders');
-                Customer::where('id', $customerId)->update(['last_active_at' => now()]);
-            }
-
-            return $order;
-        });
+            throw $e;
+        }
 
         $order->load('items');
 
-        return ApiResponse::success($this->transformPublicOrder($order), [], 201);
+        $response = $this->transformPublicOrder($order, $trackingToken);
+        if ($tableSession && $tableSessionToken) {
+            $response['tableSession'] = $this->transformPublicTableSession($tableSession, $tableSessionToken);
+        }
+
+        return ApiResponse::success(
+            $response,
+            [],
+            $wasIdempotentRetry ? 200 : 201
+        );
+    }
+
+    public function resolveTableSession(Request $request, string $slug): JsonResponse
+    {
+        $validator = Validator::make($request->all(), [
+            'table_number' => 'required|string|max:16',
+            'table_token' => 'required|string|size:64',
+        ]);
+        if ($validator->fails()) {
+            return ApiResponse::error('INVALID_TABLE_QR', 'This table QR is not valid.', 422);
+        }
+
+        $business = $this->storefrontTenantResolver->resolve($request, $slug);
+        $validated = $validator->validated();
+        if (! $business || ! TableIdentifier::isValid($validated['table_number'])) {
+            return ApiResponse::error('INVALID_TABLE_QR', 'This table QR is not valid.', 404);
+        }
+
+        $tableOrdering = $this->tableOrderingSettings($business);
+        $configuredTables = array_map('strval', $tableOrdering['tables'] ?? []);
+        if (! $this->tableOrderingAvailability->isAvailable($business, $tableOrdering)
+            || ! in_array($validated['table_number'], $configuredTables, true)
+            || ! $this->hasCurrentTableToken($business, $tableOrdering, $validated['table_number'], $validated['table_token'])) {
+            return ApiResponse::error('INVALID_TABLE_QR', 'This table QR is not valid.', 422);
+        }
+
+        $service = app(RestaurantTableSessionService::class);
+        $session = $service->findActive($business->id, $validated['table_number']);
+        if (! $session) {
+            return ApiResponse::success(['state' => 'available', 'tableNumber' => $validated['table_number']]);
+        }
+
+        if (! $service->validateCredential($session, $request->header('X-Table-Session-Token'), $business->id, $validated['table_number'])) {
+            return ApiResponse::success(['state' => 'active_requires_recovery', 'tableNumber' => $validated['table_number']]);
+        }
+
+        return ApiResponse::success([
+            'state' => 'active_authorized',
+            'session' => [
+                'id' => $session->id,
+                'tableNumber' => $session->table_number,
+                'status' => $session->status,
+                'lastActivityAt' => $session->last_activity_at?->toISOString(),
+            ],
+        ]);
+    }
+
+    public function tableSessionHub(Request $request, string $slug): JsonResponse
+    {
+        $tableNumber = (string) $request->query('table_number', '');
+        $business = $this->storefrontTenantResolver->resolve($request, $slug);
+        if (! $business || ! TableIdentifier::isValid($tableNumber)) {
+            return ApiResponse::error('NOT_FOUND', 'Table visit not found.', 404);
+        }
+
+        $service = app(RestaurantTableSessionService::class);
+        $session = $service->findActive($business->id, $tableNumber);
+        if (! $service->validateCredential($session, $request->header('X-Table-Session-Token'), $business->id, $tableNumber)) {
+            return ApiResponse::error('NOT_FOUND', 'Table visit not found.', 404);
+        }
+
+        $orders = RestaurantOrder::where('business_id', $business->id)
+            ->where('table_session_id', $session->id)
+            ->with('items')
+            ->orderBy('placed_at')
+            ->orderBy('created_at')
+            ->get();
+
+        return ApiResponse::success([
+            'session' => [
+                'id' => $session->id,
+                'tableNumber' => $session->table_number,
+                'status' => $session->status,
+                'openedAt' => $session->opened_at?->toIso8601String(),
+                'lastActivityAt' => $session->last_activity_at?->toIso8601String(),
+            ],
+            'orders' => $orders->map(fn (RestaurantOrder $order) => $this->transformTableHubOrder($order))->values()->all(),
+            'bill' => [
+                'tableTotal' => (float) $orders->where('status', '!=', 'cancelled')->sum('total'),
+                'amountPaid' => (float) $orders->where('status', '!=', 'cancelled')->where('payment_status', 'paid')->sum('total'),
+                'amountDue' => (float) $orders->where('status', '!=', 'cancelled')->sum('total') - (float) $orders->where('status', '!=', 'cancelled')->where('payment_status', 'paid')->sum('total'),
+            ],
+            'requests' => $session->serviceRequests()->orderBy('requested_at')->get()->map(fn ($serviceRequest) => $this->transformPublicTableServiceRequest($serviceRequest))->values()->all(),
+            'orderRequests' => $session->orderChangeRequests()->with('order')->orderBy('requested_at')->get()->map(fn ($item) => app(\App\Http\Controllers\Api\V1\RestaurantOrderChangeRequestController::class)->dto($item))->values()->all(),
+        ]);
+    }
+
+    public function createOrderChangeRequest(Request $request, string $slug): JsonResponse
+    {
+        $validator = Validator::make($request->all(), ['table_number'=>'required|string|max:16','order_id'=>'required|uuid','type'=>'required|in:change_order,cancel_order','reason_code'=>'nullable|in:ordered_by_mistake,no_longer_needed,duplicate_order,other','customer_note'=>'nullable|string|max:300']);
+        if ($validator->fails()) return ApiResponse::error('VALIDATION_ERROR','Please provide a valid order request.',422);
+        $data=$validator->validated(); $data['customer_note']=isset($data['customer_note'])?trim($data['customer_note']):null;
+        if($data['type']==='change_order' && mb_strlen((string)$data['customer_note'])<3)return ApiResponse::error('VALIDATION_ERROR','Please describe the change you need.',422);
+        if($data['type']==='cancel_order' && empty($data['reason_code']))return ApiResponse::error('VALIDATION_ERROR','Please choose a cancellation reason.',422);
+        $business=$this->storefrontTenantResolver->resolve($request,$slug); if(!$business||!TableIdentifier::isValid($data['table_number']))return ApiResponse::error('NOT_FOUND','Table visit not found.',404);
+        $sessions=app(RestaurantTableSessionService::class); $session=$sessions->findActive($business->id,$data['table_number']); if(!$sessions->validateCredential($session,$request->header('X-Table-Session-Token'),$business->id,$data['table_number']))return ApiResponse::error('NOT_FOUND','Table visit not found.',404);
+        $order=RestaurantOrder::where('business_id',$business->id)->where('id',$data['order_id'])->where('table_session_id',$session->id)->where('table_number',$session->table_number)->first();
+        if(!$order)return ApiResponse::error('NOT_FOUND','Order not found.',404); if(in_array($order->status,['completed','cancelled'],true))return ApiResponse::error('ORDER_NOT_ELIGIBLE','This order can no longer accept requests.',422);
+        $item=app(RestaurantOrderChangeRequestService::class)->createOrReturnActive($session,$order,$data['type'],$data['reason_code']??null,$data['customer_note']); $session->update(['last_activity_at'=>now()]); return ApiResponse::success(app(\App\Http\Controllers\Api\V1\RestaurantOrderChangeRequestController::class)->dto($item));
+    }
+
+    public function createTableServiceRequest(Request $request, string $slug): JsonResponse
+    {
+        $validator = Validator::make($request->all(), [
+            'table_number' => 'required|string|max:16',
+            'type' => 'required|string|in:call_waiter,request_bill',
+            'reason' => 'nullable|string|in:general_assistance,water_cutlery,payment_help,other',
+        ]);
+        if ($validator->fails()) return ApiResponse::error('VALIDATION_ERROR', 'Please choose a valid table request.', 422);
+        $validated = $validator->validated();
+        if ($validated['type'] === 'call_waiter' && empty($validated['reason'])) return ApiResponse::error('VALIDATION_ERROR', 'Please choose a reason for calling staff.', 422);
+        if ($validated['type'] === 'request_bill') $validated['reason'] = null;
+
+        $business = $this->storefrontTenantResolver->resolve($request, $slug);
+        if (! $business || ! TableIdentifier::isValid($validated['table_number'])) return ApiResponse::error('NOT_FOUND', 'Table visit not found.', 404);
+        $sessionService = app(RestaurantTableSessionService::class);
+        $session = $sessionService->findActive($business->id, $validated['table_number']);
+        if (! $sessionService->validateCredential($session, $request->header('X-Table-Session-Token'), $business->id, $validated['table_number'])) return ApiResponse::error('NOT_FOUND', 'Table visit not found.', 404);
+        $serviceRequest = app(RestaurantTableServiceRequestService::class)->createOrReturn($session, $validated['type'], $validated['reason'] ?? null);
+        $session->update(['last_activity_at' => now()]);
+        return ApiResponse::success($this->transformPublicTableServiceRequest($serviceRequest));
     }
 
     /**
      * Get order status by ID (public, no auth).
      */
-    public function orderStatus(string $orderId): JsonResponse
+    public function orderStatus(Request $request, string $orderId): JsonResponse
     {
+        $trackingToken = (string) $request->header('X-Order-Tracking-Token', '');
         $order = RestaurantOrder::where('id', $orderId)
-            ->where('source', 'qr_menu')
+            ->whereIn('source', ['qr_menu', 'web'])
             ->with('items')
             ->first();
 
-        if (!$order) {
+        if (! $order || ! OrderTrackingToken::matches($trackingToken, $order->tracking_token_hash)) {
             return ApiResponse::error('NOT_FOUND', 'Order not found', 404);
         }
 
-        return ApiResponse::success($this->transformPublicOrder($order));
+        return ApiResponse::success($this->transformPublicTrackingOrder($order));
+    }
+
+    /** Public delivery quote for a resolved storefront tenant. */
+    public function deliveryQuote(Request $request, string $slug): JsonResponse
+    {
+        $validator = Validator::make($request->all(), ['delivery_address' => 'required|string|max:500']);
+        if ($validator->fails()) return ApiResponse::error('VALIDATION_ERROR', $validator->errors()->first(), 422);
+        $business = $this->storefrontTenantResolver->resolve($request, $slug);
+        if (! $business) return ApiResponse::error('NOT_FOUND', 'Restaurant not found or inactive', 404);
+        $input = $validator->validated();
+        $quote = app(DeliveryZoneService::class)->quote($business, $input['delivery_address']);
+        if ($quote['fee'] === null) {
+            return ApiResponse::error('DELIVERY_UNAVAILABLE', 'This address is outside the restaurant delivery area.', 422);
+        }
+        return ApiResponse::success(['deliverable' => true, 'fee' => (float) $quote['fee'], 'area' => $quote['matched_zone_name'], 'minimumOrder' => $quote['min_order']]);
+    }
+
+    /**
+     * Direct web ordering deliberately does not share the QR/table entry point.
+     * It retains the same authoritative catalog, idempotency, tracking and billing contracts.
+     */
+    public function placeWebOrder(Request $request, string $slug): JsonResponse
+    {
+        $maxLines = (int) config('storefront.limits.max_order_lines', 50);
+        $maxQuantity = (int) config('storefront.limits.max_quantity_per_line', 50);
+        $maxAddOns = (int) config('storefront.limits.max_add_ons_per_line', 20);
+        $validator = Validator::make($request->all(), [
+            'fulfillment_type' => 'required|in:delivery,pickup', 'items' => ['required','array','min:1','max:'.$maxLines],
+            'items.*.menu_item_id' => 'nullable|uuid', 'items.*.menu_deal_id' => 'nullable|uuid',
+            'items.*.quantity' => ['required','integer','min:1','max:'.$maxQuantity], 'items.*.variant_id' => 'nullable|uuid',
+            'items.*.add_on_ids' => ['nullable','array','max:'.$maxAddOns], 'items.*.add_on_ids.*' => 'uuid',
+            'items.*.expected_unit_price' => 'nullable|numeric|min:0', 'items.*.special_instructions' => 'nullable|string|max:500',
+            'customer_name' => 'required|string|max:180', 'customer_phone' => 'required|string|max:32',
+            'delivery_address' => 'nullable|string|max:500', 'area' => 'nullable|string|max:180',
+            'payment_method' => 'required|string|max:50', 'notes' => 'nullable|string|max:1000', 'idempotency_key' => 'nullable|string|max:128',
+        ]);
+        if ($validator->fails()) return ApiResponse::error('VALIDATION_ERROR', $validator->errors()->first(), 422);
+        $data = $validator->validated();
+        foreach ($data['items'] as $item) if (empty($item['menu_item_id']) && empty($item['menu_deal_id'])) return ApiResponse::error('VALIDATION_ERROR', 'Each item must identify a menu item or deal.', 422);
+        if ($data['fulfillment_type'] === 'delivery' && trim((string) ($data['delivery_address'] ?? '')) === '') return ApiResponse::error('DELIVERY_ADDRESS_REQUIRED', 'Delivery address is required.', 422);
+        $business = $this->storefrontTenantResolver->resolve($request, $slug);
+        if (! $business) return ApiResponse::error('NOT_FOUND', 'Restaurant not found or inactive', 404);
+        if (! app(BusinessOperatingHoursService::class)->resolve($business)['is_open']) return ApiResponse::error('RESTAURANT_CLOSED', 'This restaurant is currently closed.', 422);
+        $phone = PhoneNormalizer::normalize(trim($data['customer_phone']));
+        if (! $phone) return ApiResponse::error('CUSTOMER_PHONE_INVALID', 'Enter a valid phone number.', 422);
+        try { $payment = app(BusinessPaymentMethodService::class)->validateForOrder($business, $data['payment_method']); }
+        catch (\InvalidArgumentException $e) { return ApiResponse::error('PAYMENT_METHOD_INVALID', 'This payment method is unavailable.', 422); }
+        // A public receipt submission endpoint does not exist. Do not accept a method that needs one.
+        if (($payment['requires_receipt'] ?? false) || ($payment['method'] ?? '') !== 'cod') return ApiResponse::error('PAYMENT_METHOD_INVALID', 'This payment method is unavailable for web ordering.', 422);
+        try {
+            $retry = false; $token = null;
+            $order = DB::transaction(function () use ($business, $data, $phone, $payment, &$retry, &$token) {
+                $business = Business::whereKey($business->id)->lockForUpdate()->firstOrFail();
+                if (!empty($data['idempotency_key']) && ($existing = RestaurantOrder::where('business_id',$business->id)->where('idempotency_key',$data['idempotency_key'])->with('items')->first())) {
+                    $retry = true; $token = $existing->encrypted_tracking_token ? Crypt::decryptString($existing->encrypted_tracking_token) : null; return $existing;
+                }
+                $meta = $business->metadata ?? [];
+                if ($data['fulfillment_type'] === 'delivery') {
+                    $enabled = array_key_exists('delivery_enabled', $meta) ? (bool) $meta['delivery_enabled'] : true;
+                    if (! $enabled) {
+                        throw new \InvalidArgumentException('DELIVERY_DISABLED');
+                    }
+                } elseif (in_array($data['fulfillment_type'], ['pickup', 'takeaway'], true)) {
+                    $enabled = array_key_exists('takeaway_enabled', $meta)
+                        ? (bool) $meta['takeaway_enabled']
+                        : (array_key_exists('pickup_enabled', $meta) ? (bool) $meta['pickup_enabled'] : true);
+                    if (! $enabled) {
+                        throw new \InvalidArgumentException('TAKEAWAY_DISABLED');
+                    }
+                }
+                app(CommercialOrderIntakeGuard::class)->assertIntakeAllowed($business, 'web');
+                $quote = ['fee' => 0, 'matched_zone_name' => null, 'min_order' => null];
+                if ($data['fulfillment_type'] === 'delivery') {
+                    $quote = app(DeliveryZoneService::class)->quote($business, $data['delivery_address']);
+                    if ($quote['fee'] === null || (isset($quote['is_eligible']) && $quote['is_eligible'] === false)) throw new \InvalidArgumentException('DELIVERY_UNAVAILABLE');
+                }
+                [$items, $subtotal] = $this->priceWebOrderItems($business, $data['items']);
+                if ($quote['min_order'] !== null && $subtotal < (float) $quote['min_order']) throw new \InvalidArgumentException('MINIMUM_ORDER');
+                $customer = Customer::firstOrNew(['business_id' => $business->id, 'phone' => $phone]);
+                $customer->name = $customer->name ?: trim($data['customer_name']);
+                if ($data['fulfillment_type'] === 'delivery') { $customer->delivery_address = trim($data['delivery_address']); $customer->delivery_area = $quote['matched_zone_name']; }
+                $customer->save();
+                $credential = OrderTrackingToken::issue(); $token = $credential['plain'];
+                $order = RestaurantOrder::create(['business_id'=>$business->id,'order_number'=>app(RestaurantOrderService::class)->generateOrderNumber($business->id),'customer_id'=>$customer->id,'status'=>'new','fulfillment_type'=>$data['fulfillment_type'],'delivery_address'=>$data['fulfillment_type']==='delivery' ? trim($data['delivery_address']) : null,'area'=>$data['fulfillment_type']==='delivery' ? $quote['matched_zone_name'] : null,'subtotal'=>$subtotal,'delivery_fee'=>$data['fulfillment_type']==='delivery' ? (float)$quote['fee'] : 0,'discount'=>0,'total'=>$subtotal + ($data['fulfillment_type']==='delivery' ? (float)$quote['fee'] : 0),'payment_method'=>$payment['method'],'payment_status'=>'pending','source'=>'web','idempotency_key'=>$data['idempotency_key'] ?? null,'tracking_token_hash'=>$credential['hash'],'encrypted_tracking_token'=>Crypt::encryptString($token),'notes'=>$data['notes'] ?? null,'placed_at'=>now()]);
+                foreach ($items as $item) RestaurantOrderItem::create($item + ['restaurant_order_id'=>$order->id]);
+                CustomerMetricsService::recalculate($customer); return $order;
+            });
+        } catch (CommercialOrderRestrictedException $e) { return ApiResponse::error(CommercialOrderRestrictedException::ERROR_CODE, CommercialOrderRestrictedException::SAFE_MESSAGE, 403); }
+        catch (\InvalidArgumentException $e) {
+            if ($e->getMessage() === 'DELIVERY_DISABLED') {
+                return ApiResponse::error('DELIVERY_DISABLED', 'Delivery ordering is currently disabled for this restaurant.', 403);
+            }
+            if ($e->getMessage() === 'TAKEAWAY_DISABLED') {
+                return ApiResponse::error('TAKEAWAY_DISABLED', 'Takeaway ordering is currently disabled for this restaurant.', 403);
+            }
+            return ApiResponse::error($e->getMessage() === 'MINIMUM_ORDER' ? 'MINIMUM_ORDER' : ($e->getMessage() === 'DELIVERY_UNAVAILABLE' ? 'DELIVERY_UNAVAILABLE' : 'CART_CHANGED'), $e->getMessage() === 'MINIMUM_ORDER' ? 'Minimum order amount has not been met.' : ($e->getMessage() === 'DELIVERY_UNAVAILABLE' ? 'Delivery pricing is not configured for this restaurant.' : self::CART_CHANGED_MESSAGE), $e->getMessage() === 'DELIVERY_UNAVAILABLE' ? 422 : 409);
+        }
+        $order->load('items'); return ApiResponse::success($this->transformPublicOrder($order, $token), [], $retry ? 200 : 201);
+    }
+
+    /** @return array{0: array<int, array<string,mixed>>, 1: float} */
+    private function priceWebOrderItems(Business $business, array $cartItems): array
+    {
+        $items = []; $subtotal = 0.0;
+        foreach ($cartItems as $cart) {
+            if (!empty($cart['menu_deal_id'])) {
+                $deal = MenuDeal::where('id',$cart['menu_deal_id'])->where('business_id',$business->id)->where('is_available',true)->with(['items.menuItem','items.variant'])->first();
+                if (!$deal || $deal->items->isEmpty()) throw new \InvalidArgumentException('CART_CHANGED');
+                foreach ($deal->items as $dealItem) {
+                    $component = $dealItem->menuItem;
+                    if (!$component || (string) $component->business_id !== (string) $business->id || !$component->is_available || (int) $dealItem->quantity < 1) throw new \InvalidArgumentException('CART_CHANGED');
+                    $variants = $component->variants()->get();
+                    if ($dealItem->variant_id) {
+                        $variant = $dealItem->variant;
+                        if (!$variant || (string) $variant->item_id !== (string) $component->id || (string) $variant->business_id !== (string) $business->id) throw new \InvalidArgumentException('CART_CHANGED');
+                    } elseif ($variants->isNotEmpty()) throw new \InvalidArgumentException('CART_CHANGED');
+                }
+                $price=(float)$deal->price; if (isset($cart['expected_unit_price']) && abs($price-(float)$cart['expected_unit_price'])>.005) throw new \InvalidArgumentException('CART_CHANGED');
+                $line=$price*(int)$cart['quantity']; $subtotal+=$line;
+                $items[]=['menu_item_id'=>null,'menu_deal_id'=>$deal->id,'item_name_snapshot'=>$deal->name,'unit_price'=>$price,'quantity'=>(int)$cart['quantity'],'variant_name_snapshot'=>null,'variant_price_adjustment'=>0,'add_ons_snapshot'=>null,'deal_snapshot'=>['id'=>$deal->id,'name'=>$deal->name,'price'=>$price,'items'=>$deal->items->map(fn($di)=>['item_name'=>$di->menuItem?->name,'quantity'=>(int)($di->quantity??1),'variant_name'=>$di->variant?->name,'special_instructions'=>$di->special_instructions])->values()->all()],'special_instructions'=>$cart['special_instructions']??null,'line_total'=>$line]; continue;
+            }
+            $menu = MenuItem::where('id',$cart['menu_item_id'])->where('business_id',$business->id)->where('is_available',true)->first();
+            if (!$menu) throw new \InvalidArgumentException('CART_CHANGED'); $variants=$menu->variants()->get();
+            if ($variants->isNotEmpty() && empty($cart['variant_id'])) throw new \InvalidArgumentException('CART_CHANGED');
+            $price=(float)$menu->price; $variantName=null; $adjustment=0.0;
+            if (!empty($cart['variant_id'])) { $variant=$variants->firstWhere('id',$cart['variant_id']); if(!$variant) throw new \InvalidArgumentException('CART_CHANGED'); $variantName=$variant->name; $price=$variant->price_override !== null && (float)$variant->price_override>0 ? (float)$variant->price_override : $price; $adjustment=(float)($variant->price_adjustment??0); }
+            $ids=array_values($cart['add_on_ids']??[]); if(count($ids)!==count(array_unique($ids))) throw new \InvalidArgumentException('CART_CHANGED'); $addons=[]; $addonTotal=0.0;
+            if($ids){$rows=$menu->addOns()->whereIn('id',$ids)->get(); if($rows->count()!==count($ids)||$rows->contains(fn($a)=>!$a->is_available)) throw new \InvalidArgumentException('CART_CHANGED'); foreach($rows as $a){$addons[]=['id'=>$a->id,'name'=>$a->name,'price'=>(float)$a->price];$addonTotal+=(float)$a->price;}}
+            $effective=$price+$adjustment+$addonTotal; if(isset($cart['expected_unit_price'])&&abs($effective-(float)$cart['expected_unit_price'])>.005) throw new \InvalidArgumentException('CART_CHANGED'); $line=$effective*(int)$cart['quantity'];$subtotal+=$line;
+            $items[]=['menu_item_id'=>$menu->id,'menu_deal_id'=>null,'item_name_snapshot'=>$menu->name,'unit_price'=>$effective,'quantity'=>(int)$cart['quantity'],'variant_name_snapshot'=>$variantName,'variant_price_adjustment'=>$adjustment,'add_ons_snapshot'=>$addons?:null,'deal_snapshot'=>null,'special_instructions'=>$cart['special_instructions']??null,'line_total'=>$line];
+        } return [$items,$subtotal];
     }
 
     /**
@@ -379,29 +1025,34 @@ class StorefrontController extends Controller
      */
     public function tableSettings(Request $request): JsonResponse
     {
-        $business = $request->attributes->get('business');
-        if (!$business) {
+        $business = $request->attributes->get('business') ?? CurrentBusinessResolver::get();
+        if (! $business) {
             return ApiResponse::error('NO_BUSINESS', 'Business context required', 403);
         }
 
-        $meta = $business->metadata ?? [];
-        $tableOrdering = $meta['table_ordering'] ?? [
-            'enabled' => false,
-            'tables' => [],
-            'require_customer_name' => false,
-            'require_customer_phone' => false,
-            'auto_confirm' => true,
-        ];
+        $tableOrdering = $this->tableOrderingSettings($business);
+        $tableOrderingAvailable = $this->tableOrderingAvailability->isAvailable($business, $tableOrdering);
+        $canManageCredentials = $this->canManageTableCredentials($request);
 
-        // Generate tokens for each configured table
+        // Generate tokens only while the effective feature is available.
         $tables = [];
-        foreach (($tableOrdering['tables'] ?? []) as $tableNum) {
-            $tableStr = (string) $tableNum;
-            $tables[] = [
-                'number' => $tableStr,
-                'token' => TableToken::generate($business->id, $tableStr),
-                'url' => url("/") . "?restaurant={$business->slug}&table={$tableStr}&token=" . TableToken::generate($business->id, $tableStr),
-            ];
+        try {
+            foreach ($tableOrderingAvailable ? ($tableOrdering['tables'] ?? []) : [] as $tableNum) {
+                $tableStr = (string) $tableNum;
+                if (! TableIdentifier::isValid($tableStr)) {
+                    return ApiResponse::error('INVALID_TABLE_CONFIGURATION', 'A saved table identifier is invalid. Update the table configuration before generating QR codes.', 422);
+                }
+                $table = ['number' => $tableStr, 'persisted' => true, 'active' => true];
+                if ($canManageCredentials) {
+                    $tokenVersion = $this->tableTokenVersion($tableOrdering, $tableStr);
+                    $tableToken = TableToken::generate($business->id, $tableStr, $tokenVersion);
+                    $table['tableToken'] = $tableToken;
+                    $table['url'] = $this->storefrontUrlResolver->tableQrUrl($business, $tableStr, $tableToken);
+                }
+                $tables[] = $table;
+            }
+        } catch (\InvalidArgumentException $e) {
+            return ApiResponse::error('STOREFRONT_URL_UNAVAILABLE', 'A canonical storefront URL is not available for this restaurant.', 503);
         }
 
         return ApiResponse::success([
@@ -410,9 +1061,145 @@ class StorefrontController extends Controller
             'require_customer_name' => (bool) ($tableOrdering['require_customer_name'] ?? false),
             'require_customer_phone' => (bool) ($tableOrdering['require_customer_phone'] ?? false),
             'auto_confirm' => (bool) ($tableOrdering['auto_confirm'] ?? true),
+            'can_manage_credentials' => $canManageCredentials,
             'business_slug' => $business->slug,
             'business_name' => $business->name,
         ]);
+    }
+
+    public function storefrontDomain(Request $request): JsonResponse
+    {
+        $business = $request->attributes->get('business') ?? CurrentBusinessResolver::get();
+        if (! $business) {
+            return ApiResponse::error('NO_BUSINESS', 'Business context required', 403);
+        }
+
+        $domain = BusinessStorefrontDomain::query()
+            ->where('business_id', $business->id)
+            ->where('is_primary', true)
+            ->first();
+
+        // Normal Settings GET must be fast and side-effect free.
+        // It returns persisted state and does NOT perform outbound DNS or provider inspection.
+        return ApiResponse::success($this->storefrontDomainPayload($business, $domain, $request, null));
+    }
+
+    public function updateStorefrontDomain(Request $request): JsonResponse
+    {
+        $business = $request->attributes->get('business') ?? CurrentBusinessResolver::get();
+        if (! $business) {
+            return ApiResponse::error('NO_BUSINESS', 'Business context required', 403);
+        }
+
+        $validator = Validator::make($request->all(), [
+            'hostname' => ['nullable', 'string', 'max:253'],
+        ]);
+        if ($validator->fails()) {
+            return ApiResponse::error('VALIDATION_ERROR', $validator->errors()->first(), 422);
+        }
+
+        $hostname = trim((string) ($validator->validated()['hostname'] ?? ''));
+        if ($hostname === '') {
+            $currentPrimary = BusinessStorefrontDomain::query()
+                ->where('business_id', $business->id)
+                ->where('is_primary', true)
+                ->first();
+            if ($currentPrimary) {
+                $this->domainProvisioningService->deactivate($currentPrimary);
+            }
+            return ApiResponse::success($this->storefrontDomainPayload($business, null, $request));
+        }
+
+        try {
+            $domain = $this->domainProvisioningService->provision($business, $hostname);
+        } catch (\InvalidArgumentException $e) {
+            return ApiResponse::error('INVALID_STOREFRONT_DOMAIN', $e->getMessage(), 422);
+        } catch (\RuntimeException $e) {
+            if ($e->getMessage() === 'DOMAIN_ALREADY_IN_USE') {
+                return ApiResponse::error('DOMAIN_ALREADY_IN_USE', 'This domain is already connected to another restaurant.', 409);
+            }
+            throw $e;
+        } catch (\Illuminate\Database\QueryException $e) {
+            if ((int) ($e->errorInfo[1] ?? 0) === 1062 || str_contains(strtolower($e->getMessage()), 'unique')) {
+                return ApiResponse::error('DOMAIN_ALREADY_IN_USE', 'This domain is already connected to another restaurant.', 409);
+            }
+            throw $e;
+        }
+
+        $diagnostics = $this->domainProvisioningService->diagnose($domain);
+        return ApiResponse::success($this->storefrontDomainPayload($business, $domain, $request, $diagnostics));
+    }
+
+    public function verifyStorefrontDomain(Request $request): JsonResponse
+    {
+        $business = $request->attributes->get('business') ?? CurrentBusinessResolver::get();
+        if (! $business) {
+            return ApiResponse::error('NO_BUSINESS', 'Business context required', 403);
+        }
+
+        $domain = BusinessStorefrontDomain::query()
+            ->where('business_id', $business->id)
+            ->where('is_primary', true)
+            ->first();
+        if (! $domain) {
+            return ApiResponse::error('DOMAIN_NOT_CONFIGURED', 'Add a custom domain before verifying it.', 422);
+        }
+
+        $diagnostics = $this->domainProvisioningService->verify($domain);
+        $freshDomain = $domain->fresh();
+
+        if ($diagnostics['status'] === BusinessStorefrontDomain::STATUS_ACTIVE) {
+            return ApiResponse::success($this->storefrontDomainPayload($business, $freshDomain, $request, $diagnostics));
+        }
+
+        if (in_array($diagnostics['status'], [BusinessStorefrontDomain::STATUS_PENDING_CERTIFICATE, BusinessStorefrontDomain::STATUS_PENDING_DEPLOYMENT], true)) {
+            // DNS verified! Cloud provisioning in progress
+            return ApiResponse::success($this->storefrontDomainPayload($business, $freshDomain, $request, $diagnostics));
+        }
+
+        return ApiResponse::error(
+            'DOMAIN_NOT_VERIFIED',
+            $diagnostics['action_required'] ?: 'Domain verification pending. Point this hostname to the OrderPilot target and try again.',
+            422,
+            $diagnostics
+        );
+    }
+
+    private function storefrontDomainPayload(Business $business, ?BusinessStorefrontDomain $domain, Request $request, ?array $diagnostics = null): array
+    {
+        $slug = strtolower(trim((string) $business->slug));
+        $baseDomain = strtolower(trim((string) config('storefront.base_domain', 'orderpilot.pk')));
+        $scheme = strtolower(trim((string) config('storefront.scheme', 'https')));
+        $defaultUrl = "{$scheme}://{$slug}.{$baseDomain}";
+        $canonicalUrl = $this->storefrontUrlResolver->baseUrl($business);
+        $configuredDomain = $domain?->hostname;
+        $dnsTarget = $domain?->dns_target ?: \App\Services\StorefrontDomainProvisioningService::resolveConfiguredTarget();
+
+        $status = !$configuredDomain ? 'not_configured' : ($domain->status ?: ($domain->is_active ? 'active' : 'pending_dns'));
+        $metadata = $domain?->provider_metadata ?? [];
+        $certValidationRecord = $diagnostics['certificate_validation_record'] ?? ($metadata['certificate_validation_record'] ?? null);
+
+        return [
+            'default_url' => $defaultUrl,
+            'canonical_url' => $canonicalUrl,
+            'hostname' => $configuredDomain,
+            'status' => $status,
+            'is_verified' => (bool) ($domain?->is_verified ?? false),
+            'is_active' => (bool) ($domain?->is_active ?? false),
+            'is_primary' => (bool) ($domain?->is_primary ?? false),
+            'verified_at' => $domain?->verified_at?->toISOString(),
+            'last_checked_at' => $domain?->last_checked_at?->toISOString(),
+            'dns_target' => $dnsTarget,
+            'expected_dns_target' => $dnsTarget,
+            'domain_ownership_status' => $domain?->domain_ownership_status,
+            'certificate_status' => $domain?->certificate_status,
+            'deployment_status' => $domain?->deployment_status,
+            'certificate_validation_record' => $certValidationRecord,
+            'provider_metadata' => $metadata,
+            'last_error' => $domain?->last_error,
+            'diagnostics' => $diagnostics,
+            'can_manage' => $this->canManageTableCredentials($request),
+        ];
     }
 
     /**
@@ -421,15 +1208,15 @@ class StorefrontController extends Controller
      */
     public function updateTableSettings(Request $request): JsonResponse
     {
-        $business = $request->attributes->get('business');
-        if (!$business) {
+        $business = $request->attributes->get('business') ?? CurrentBusinessResolver::get();
+        if (! $business) {
             return ApiResponse::error('NO_BUSINESS', 'Business context required', 403);
         }
 
         $validator = Validator::make($request->all(), [
             'enabled' => 'required|boolean',
-            'tables' => 'present|array',
-            'tables.*' => 'nullable',
+            'tables' => ['present', 'array', 'max:'.(int) config('storefront.limits.max_configured_tables', 100)],
+            'tables.*' => 'required|string|max:16',
             'require_customer_name' => 'nullable|boolean',
             'require_customer_phone' => 'nullable|boolean',
             'auto_confirm' => 'nullable|boolean',
@@ -440,38 +1227,178 @@ class StorefrontController extends Controller
         }
 
         $validated = $validator->validated();
-        $meta = $business->metadata ?? [];
+        $existingSettings = $this->tableOrderingSettings($business);
+        if ($validated['enabled'] && ! $this->tableOrderingAvailability->isAvailable(
+            $business,
+            array_merge($existingSettings, ['enabled' => true])
+        )) {
+            return ApiResponse::error('TABLE_ORDERING_UNAVAILABLE', 'Table ordering is not available for this restaurant.', 403);
+        }
 
-        $cleanTables = array_values(array_unique(array_filter(
-            array_map('strval', $validated['tables'] ?? []),
-            fn($t) => trim($t) !== ''
-        )));
+        try {
+            $updated = DB::transaction(function () use ($business, $validated) {
+                $business = Business::whereKey($business->id)->lockForUpdate()->firstOrFail();
+                $existingSettings = $this->tableOrderingSettings($business);
+                if ($validated['enabled'] && ! $this->tableOrderingAvailability->isAvailable(
+                    $business,
+                    array_merge($existingSettings, ['enabled' => true])
+                )) {
+                    throw new \RuntimeException('TABLE_ORDERING_UNAVAILABLE');
+                }
+                $existingTables = array_map('strval', $existingSettings['tables'] ?? []);
+                $existingVersions = is_array($existingSettings['token_versions'] ?? null)
+                    ? $existingSettings['token_versions']
+                    : [];
+                $meta = $business->metadata ?? [];
 
-        $meta['table_ordering'] = [
-            'enabled' => (bool) $validated['enabled'],
-            'tables' => $cleanTables,
-            'require_customer_name' => (bool) ($validated['require_customer_name'] ?? false),
-            'require_customer_phone' => (bool) ($validated['require_customer_phone'] ?? false),
-            'auto_confirm' => (bool) ($validated['auto_confirm'] ?? true),
-        ];
+                try {
+                    $cleanTables = array_map(
+                        fn ($table) => TableIdentifier::normalize((string) $table),
+                        $validated['tables'] ?? []
+                    );
+                } catch (\InvalidArgumentException $e) {
+                    throw $e;
+                }
 
-        $business->update(['metadata' => $meta]);
+                if (count($cleanTables) !== count(array_unique($cleanTables, SORT_STRING))) {
+                    throw new \InvalidArgumentException('DUPLICATE_TABLE_IDENTIFIER: Table identifiers must be unique within this business.');
+                }
+
+                $tokenVersions = [];
+                foreach ($cleanTables as $tableNumber) {
+                    $currentVersion = max(1, (int) ($existingVersions[$tableNumber] ?? 1));
+                    $tokenVersions[$tableNumber] = in_array($tableNumber, $existingTables, true)
+                        ? $currentVersion
+                        : (array_key_exists($tableNumber, $existingVersions) ? $currentVersion + 1 : 1);
+                }
+
+                foreach ($existingTables as $tableNumber) {
+                    if (! in_array($tableNumber, $cleanTables, true)) {
+                        $tokenVersions[$tableNumber] = max(1, (int) ($existingVersions[$tableNumber] ?? 1)) + 1;
+                    }
+                }
+
+                $meta['table_ordering'] = array_merge($existingSettings, [
+                    'enabled' => (bool) $validated['enabled'],
+                    'tables' => $cleanTables,
+                    'token_versions' => $tokenVersions,
+                    'require_customer_name' => true,
+                    'require_customer_phone' => true,
+                    'auto_confirm' => array_key_exists('auto_confirm', $validated)
+                        ? (bool) $validated['auto_confirm']
+                        : (bool) ($existingSettings['auto_confirm'] ?? true),
+                ]);
+
+                $business->update(['metadata' => $meta]);
+
+                return [$business, $meta['table_ordering']];
+            });
+        } catch (\RuntimeException $e) {
+            if ($e->getMessage() === 'TABLE_ORDERING_UNAVAILABLE') {
+                return ApiResponse::error('TABLE_ORDERING_UNAVAILABLE', 'Table ordering is not available for this restaurant.', 403);
+            }
+
+            throw $e;
+        } catch (\InvalidArgumentException $e) {
+            $parts = explode(':', $e->getMessage(), 2);
+
+            return ApiResponse::error(
+                trim($parts[0]),
+                trim($parts[1] ?? $e->getMessage()),
+                422
+            );
+        }
+
+        [$business, $tableOrdering] = $updated;
+        $cleanTables = $tableOrdering['tables'];
 
         // Generate updated tokens for response
         $tables = [];
-        foreach ($cleanTables as $tableNum) {
-            $tableStr = (string) $tableNum;
-            $tables[] = [
-                'number' => $tableStr,
-                'token' => TableToken::generate($business->id, $tableStr),
-                'url' => url("/") . "?restaurant={$business->slug}&table={$tableStr}&token=" . TableToken::generate($business->id, $tableStr),
-            ];
+        try {
+            foreach ($cleanTables as $tableNum) {
+                $tableStr = (string) $tableNum;
+                if (! TableIdentifier::isValid($tableStr)) {
+                    return ApiResponse::error('INVALID_TABLE_CONFIGURATION', 'A saved table identifier is invalid. Update the table configuration before generating QR codes.', 422);
+                }
+                $tokenVersion = $this->tableTokenVersion($tableOrdering, $tableStr);
+                $tableToken = TableToken::generate($business->id, $tableStr, $tokenVersion);
+                $tables[] = [
+                    'number' => $tableStr,
+                    'tableToken' => $tableToken,
+                    'url' => $this->storefrontUrlResolver->tableQrUrl($business, $tableStr, $tableToken),
+                ];
+            }
+        } catch (\InvalidArgumentException $e) {
+            return ApiResponse::error('STOREFRONT_URL_UNAVAILABLE', 'A canonical storefront URL is not available for this restaurant.', 503);
         }
 
         return ApiResponse::success([
-            'enabled' => (bool) $meta['table_ordering']['enabled'],
+            'enabled' => (bool) $tableOrdering['enabled'],
             'tables' => $tables,
+            'require_customer_name' => true,
+            'require_customer_phone' => true,
+            'auto_confirm' => (bool) ($tableOrdering['auto_confirm'] ?? true),
             'message' => 'Table ordering settings updated successfully',
+        ]);
+    }
+
+    public function rotateTableToken(Request $request, string $tableNumber): JsonResponse
+    {
+        $business = $request->attributes->get('business') ?? CurrentBusinessResolver::get();
+        if (! $business) {
+            return ApiResponse::error('NO_BUSINESS', 'Business context required', 403);
+        }
+
+        try {
+            [$business, $token] = DB::transaction(function () use ($business, $tableNumber) {
+                $business = Business::whereKey($business->id)->lockForUpdate()->firstOrFail();
+                $tableOrdering = $this->tableOrderingSettings($business);
+                if (! $this->tableOrderingAvailability->isAvailable($business, $tableOrdering)) {
+                    throw new \RuntimeException('TABLE_ORDERING_UNAVAILABLE');
+                }
+                $configuredTables = array_map('strval', $tableOrdering['tables'] ?? []);
+
+                if (! TableIdentifier::isValid($tableNumber)) {
+                    throw new \InvalidArgumentException('INVALID_TABLE_IDENTIFIER: Use letters, numbers, hyphens, or underscores only.');
+                }
+
+                if (! in_array($tableNumber, $configuredTables, true)) {
+                    throw new \InvalidArgumentException('INVALID_TABLE: This table number is not configured');
+                }
+
+                $meta = $business->metadata ?? [];
+                $versions = is_array($tableOrdering['token_versions'] ?? null)
+                    ? $tableOrdering['token_versions']
+                    : [];
+                $nextVersion = $this->tableTokenVersion($tableOrdering, $tableNumber) + 1;
+                $versions[$tableNumber] = $nextVersion;
+                $meta['table_ordering']['token_versions'] = $versions;
+                $business->update(['metadata' => $meta]);
+
+                $token = TableToken::generate($business->id, $tableNumber, $nextVersion);
+
+                return [$business, $token];
+            });
+        } catch (\RuntimeException $e) {
+            if ($e->getMessage() === 'TABLE_ORDERING_UNAVAILABLE') {
+                return ApiResponse::error('TABLE_ORDERING_UNAVAILABLE', 'Table ordering is not available for this restaurant.', 403);
+            }
+
+            throw $e;
+        } catch (\InvalidArgumentException $e) {
+            return ApiResponse::error('INVALID_TABLE', 'This table number is not configured', 422);
+        }
+
+        try {
+            $url = $this->storefrontUrlResolver->tableQrUrl($business, $tableNumber, $token);
+        } catch (\InvalidArgumentException $e) {
+            return ApiResponse::error('STOREFRONT_URL_UNAVAILABLE', 'A canonical storefront URL is not available for this restaurant.', 503);
+        }
+
+        return ApiResponse::success([
+            'number' => $tableNumber,
+            'tableToken' => $token,
+            'url' => $url,
         ]);
     }
 
@@ -484,24 +1411,31 @@ class StorefrontController extends Controller
         ?string $phone,
         string $tableNumber
     ): string {
+        $normalizedPhone = $phone ? PhoneNormalizer::normalize($phone) : null;
+
         // If phone provided, try to find existing customer
-        if ($phone) {
+        if ($normalizedPhone) {
             $customer = Customer::where('business_id', $businessId)
-                ->where('phone', $phone)
+                ->where('phone', $normalizedPhone)
                 ->first();
 
             if ($customer) {
                 // Update name if provided and missing
-                if ($name && !$customer->name) {
+                if ($name && ! $customer->name) {
                     $customer->update(['name' => $name]);
                 }
+
                 return $customer->id;
             }
         }
 
         // Create guest customer
-        $guestName = $name ?: "Table {$tableNumber} Guest";
-        $guestPhone = $phone ?: "table-{$tableNumber}-" . now()->format('YmdHis');
+        if (! $name || ! $normalizedPhone) {
+            throw new \InvalidArgumentException('CUSTOMER_REQUIRED: A real customer name and WhatsApp number are required.');
+        }
+
+        $guestName = $name;
+        $guestPhone = $normalizedPhone;
 
         $customer = Customer::create([
             'business_id' => $businessId,
@@ -513,15 +1447,74 @@ class StorefrontController extends Controller
         return $customer->id;
     }
 
+    private function tableOrderingSettings(Business $business): array
+    {
+        $configured = data_get($business->metadata ?? [], 'table_ordering', []);
+
+        $settings = array_merge(
+            self::DEFAULT_TABLE_ORDERING_SETTINGS,
+            is_array($configured) ? $configured : []
+        );
+
+        // Table QR MVP always requires real customer identity. Legacy stored
+        // flags remain readable but can never weaken the effective contract.
+        $settings['require_customer_name'] = true;
+        $settings['require_customer_phone'] = true;
+
+        return $settings;
+    }
+
+    private function canManageTableCredentials(Request $request): bool
+    {
+        $user = $request->user();
+        if (! $user) {
+            return false;
+        }
+
+        if ($user->isSuperAdmin()) {
+            return true;
+        }
+
+        $member = $request->attributes->get('business_member');
+        $role = $member?->role;
+        $role = $role instanceof BusinessMemberRole ? $role->value : (string) $role;
+
+        return in_array($role, [
+            BusinessMemberRole::OWNER->value,
+            BusinessMemberRole::MANAGER->value,
+        ], true);
+    }
+
+    private function tableTokenVersion(array $tableOrdering, string $tableNumber): int
+    {
+        return max(1, (int) (($tableOrdering['token_versions'] ?? [])[$tableNumber] ?? 1));
+    }
+
+    private function hasCurrentTableToken(Business $business, array $tableOrdering, string $tableNumber, string $tableToken): bool
+    {
+        $configuredTables = array_map('strval', $tableOrdering['tables'] ?? []);
+        if (empty($configuredTables) || ! in_array($tableNumber, $configuredTables, true)) {
+            return false;
+        }
+
+        return TableToken::verify(
+            $tableToken,
+            $business->id,
+            $tableNumber,
+            $this->tableTokenVersion($tableOrdering, $tableNumber)
+        );
+    }
+
     /**
      * Transform order for public (customer-facing) response.
      */
-    private function transformPublicOrder(RestaurantOrder $order): array
+    private function transformPublicOrder(RestaurantOrder $order, ?string $trackingToken = null): array
     {
-        return [
+        $response = [
             'id' => $order->id,
             'orderNumber' => $order->order_number,
             'status' => $order->status,
+            'fulfillmentType' => $order->fulfillment_type,
             'tableNumber' => $order->table_number,
             'items' => $order->items->map(function ($item) {
                 return [
@@ -531,14 +1524,99 @@ class StorefrontController extends Controller
                     'lineTotal' => (float) $item->line_total,
                     'variant' => $item->variant_name_snapshot,
                     'addOns' => $item->add_ons_snapshot ?? [],
+                    'dealComponents' => $item->deal_snapshot['items'] ?? [],
                     'specialInstructions' => $item->special_instructions,
                 ];
             })->values()->all(),
             'subtotal' => (float) $order->subtotal,
+            'deliveryFee' => (float) $order->delivery_fee,
+            'discount' => (float) $order->discount,
             'total' => (float) $order->total,
             'paymentMethod' => $order->payment_method,
+            'paymentStatus' => $order->payment_status,
+            'deliveryAddress' => $order->delivery_address,
+            'area' => $order->area,
             'placedAt' => $order->placed_at?->toIso8601String(),
             'createdAt' => $order->created_at?->toIso8601String(),
         ];
+
+        if ($trackingToken !== null) {
+            $response['trackingToken'] = $trackingToken;
+        }
+
+        return $response;
+    }
+
+    private function transformPublicTableSession(\App\Models\RestaurantTableSession $session, string $token): array
+    {
+        return [
+            'id' => $session->id,
+            'tableNumber' => $session->table_number,
+            'status' => $session->status,
+            'token' => $token,
+        ];
+    }
+
+    private function transformTableHubOrder(RestaurantOrder $order): array
+    {
+        return [
+            'id' => $order->id,
+            'orderNumber' => $order->order_number,
+            'status' => $order->status,
+            'paymentStatus' => $order->payment_status,
+            'paymentMethod' => in_array(strtolower((string) $order->payment_method), ['cod', 'cash'], true) ? 'pay_at_table' : $order->payment_method,
+            'placedAt' => $order->placed_at?->toIso8601String(),
+            'total' => (float) $order->total,
+            'items' => $order->items->map(fn ($item) => [
+                'name' => $item->item_name_snapshot,
+                'quantity' => (int) $item->quantity,
+                'variant' => $item->variant_name_snapshot,
+                'addOns' => collect($item->add_ons_snapshot ?? [])->map(fn ($addOn) => ['name' => $addOn['name'] ?? null])->values()->all(),
+                'specialInstructions' => $item->special_instructions,
+            ])->values()->all(),
+        ];
+    }
+
+    private function transformPublicTableServiceRequest(\App\Models\RestaurantTableServiceRequest $request): array
+    {
+        return ['id' => $request->id, 'type' => $request->type, 'status' => $request->status, 'reason' => $request->reason,
+            'requestedAt' => $request->requested_at?->toIso8601String(), 'acknowledgedAt' => $request->acknowledged_at?->toIso8601String(),
+            'resolvedAt' => $request->resolved_at?->toIso8601String()];
+    }
+
+    private function transformPublicTrackingOrder(RestaurantOrder $order): array
+    {
+        $response = [
+            'orderNumber' => $order->order_number,
+            'status' => $order->status,
+            'fulfillmentType' => $order->fulfillment_type,
+            'tableNumber' => $order->table_number,
+            'paymentStatus' => $order->payment_status,
+            'items' => $order->items->map(function ($item) {
+                return [
+                    'name' => $item->item_name_snapshot,
+                    'quantity' => (int) $item->quantity,
+                    'unitPrice' => (float) $item->unit_price,
+                    'lineTotal' => (float) $item->line_total,
+                    'variant' => $item->variant_name_snapshot,
+                    'addOns' => $item->add_ons_snapshot ?? [],
+                    'dealComponents' => $item->deal_snapshot['items'] ?? [],
+                ];
+            })->values()->all(),
+            'subtotal' => (float) $order->subtotal,
+            'total' => (float) $order->total,
+            'placedAt' => $order->placed_at?->toIso8601String(),
+            'createdAt' => $order->created_at?->toIso8601String(),
+        ];
+
+        if ($order->source === 'web') {
+            $response['deliveryFee'] = (float) $order->delivery_fee;
+            $response['discount'] = (float) $order->discount;
+            $response['paymentMethod'] = $order->payment_method;
+            $response['deliveryAddress'] = $order->delivery_address;
+            $response['area'] = $order->area;
+        }
+
+        return $response;
     }
 }
