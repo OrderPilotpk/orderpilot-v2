@@ -7,18 +7,18 @@ use App\Domain\AI\Metering\AiMeteringUnavailableException;
 use App\Domain\AI\Metering\AiProviderAttemptFinalizationException;
 use App\Domain\AI\Runtime\BusinessApiCredentialRequiredException;
 use App\Domain\AI\Runtime\BusinessApiRuntimeNotEnabledException;
+use App\Domain\AI\Services\CatalogFactualValidator;
 use App\Domain\AI\Services\ConversationSessionManager;
 use App\Domain\AI\Services\CustomerChoiceGrounder;
 use App\Domain\AI\Services\DeliveryAddressGrounder;
 use App\Domain\AI\Services\OrderConfirmationGuard;
 use App\Domain\AI\Tools\AddToCartTool;
+use App\Domain\AI\Tools\CreateOrderTool;
 use App\Domain\AI\Tools\GetCartTool;
 use App\Domain\CommercialBilling\CommercialOrderIntakeGuard;
-use App\Domain\CommercialBilling\CommercialOrderRestrictedException;
 use App\Domain\Restaurant\Services\MenuFlyerService;
 use App\Domain\Restaurant\Services\PaymentMethodResolver;
 use App\Domain\Restaurant\Services\RestaurantCartService;
-use App\Domain\Restaurant\Services\RestaurantOrderService;
 use App\Events\ConversationUpdated;
 use App\Events\MessageCreated;
 use App\Models\AiRun;
@@ -192,93 +192,84 @@ class ProcessConversationMessage implements ShouldQueue
                 }
 
                 if ($confirmationGuard->isExplicitConfirmation($trimmedContent)) {
-                    if ($cart && $cart->items->isNotEmpty()) {
-                        $authorized = $confirmationGuard->authorize(
-                            $conversation,
-                            $message->id,
-                            $cart,
-                            [
-                                'fulfillment_type' => $pendingConfirmation['fulfillment_type'],
-                                'delivery_address' => $pendingConfirmation['delivery_address'],
-                                'delivery_address_source' => $pendingConfirmation['delivery_address_source'],
-                                'payment_method' => $pendingConfirmation['payment_method'],
-                                'notes' => $pendingConfirmation['notes'],
-                            ]
+                    $orderResult = app(CreateOrderTool::class)->execute([], [
+                        'business_id' => $conversation->business_id,
+                        'conversation_id' => $conversation->id,
+                        'incoming_message_id' => $message->id,
+                        'incoming_text' => $message->content,
+                    ]);
+                    $validator = app(CatalogFactualValidator::class);
+                    $toolTraces = [[
+                        'tool' => 'Create_Order',
+                        'result' => $orderResult,
+                    ]];
+                    $validationContext = [
+                        'business_id' => (string) $conversation->business_id,
+                        'conversation_id' => (string) $conversation->id,
+                    ];
+                    $verifiedOrder = ! empty($orderResult['success'])
+                        ? $validator->verifyPersistedOrder((string) $conversation->business_id, (string) $conversation->id, $orderResult)
+                        : null;
+
+                    if (! $verifiedOrder) {
+                        $validation = $validator->validate(
+                            'Is waqt order confirm nahi ho saka. Barah-e-karam dobara koshish karein.',
+                            $trimmedContent,
+                            $validationContext,
+                            $toolTraces
                         );
 
-                        if ($authorized) {
-                            $orderService = app(RestaurantOrderService::class);
-                            $idempotencyKey = 'order_'.hash('sha256', "{$conversation->business_id}_{$conversation->id}_{$message->id}_confirm");
+                        $this->sendDeterministicReply($conversation, $validation['reply'], [
+                            'intent' => 'order_creation_failed',
+                            'is_deterministic' => true,
+                            'factual_validation_status' => $validation['status'],
+                        ]);
 
-                            try {
-                                $orderResult = $orderService->createFromCart(
-                                    $conversation->business_id,
-                                    $conversation->id,
-                                    [
-                                        'fulfillment_type' => $pendingConfirmation['fulfillment_type'],
-                                        'delivery_address' => $pendingConfirmation['delivery_address'],
-                                        'delivery_address_source' => $pendingConfirmation['delivery_address_source'],
-                                        'payment_method' => $pendingConfirmation['payment_method'],
-                                        'notes' => $pendingConfirmation['notes'],
-                                    ],
-                                    $idempotencyKey
-                                );
-                            } catch (CommercialOrderRestrictedException $e) {
-                                $this->sendDeterministicReply(
-                                    $conversation,
-                                    'New online orders are temporarily unavailable for this restaurant. Please contact the restaurant directly.',
-                                    [
-                                        'intent' => 'ordering_temporarily_unavailable',
-                                        'is_deterministic' => true,
-                                    ]
-                                );
-
-                                return;
-                            }
-
-                            $canonicalMethod = $pendingConfirmation['payment_method'];
-                            $orderNumber = $orderResult['order_number'] ?? '';
-                            $totalAmount = number_format($orderResult['total'] ?? $cart->total, 0);
-
-                            if (in_array($canonicalMethod, ['easypaisa', 'jazzcash', 'bank_transfer'], true)) {
-                                $paymentService = app(BusinessPaymentMethodService::class);
-                                $paymentResolution = $paymentService->resolve($conversation->business);
-                                $methodConfig = collect($paymentResolution['methods'])->firstWhere('code', $canonicalMethod);
-                                $accTitle = $methodConfig['account_title'] ?? '';
-                                $accNumber = $methodConfig['account_number'] ?? '';
-                                $bankName = $methodConfig['bank_name'] ?? '';
-                                $iban = $methodConfig['iban'] ?? '';
-
-                                $methodDetails = match ($canonicalMethod) {
-                                    'easypaisa' => "EasyPaisa Account Details:\nAccount Title: {$accTitle}\nAccount Number: {$accNumber}",
-                                    'jazzcash' => "JazzCash Account Details:\nAccount Title: {$accTitle}\nAccount Number: {$accNumber}",
-                                    'bank_transfer' => "Bank Transfer Details:\nBank: {$bankName}\nAccount Title: {$accTitle}\nAccount Number: {$accNumber}".($iban ? "\nIBAN: {$iban}" : ''),
-                                };
-
-                                $replyText = "Order {$orderNumber} note ho gaya hai! Total: {$totalAmount} PKR.\n\n"
-                                    ."{$methodDetails}\n\n"
-                                    ."Payment ke baad receipt/screenshot bhej dein.\n"
-                                    .'Payment verify hone ke baad order confirm hoga.';
-                            } else {
-                                $replyText = "Order {$orderNumber} receive ho gaya hai! ✅\n"
-                                    ."Total Bill: {$totalAmount} PKR (Cash on Delivery).\n"
-                                    .'Hamari team jald tayyari shuru karegi. Shukriya!';
-                            }
-
-                            $this->sendDeterministicReply($conversation, $replyText, [
-                                'intent' => 'order_created',
-                                'payment_method' => $canonicalMethod,
-                                'order_id' => $orderResult['order_id'] ?? null,
-                                'order_number' => $orderNumber,
-                                'total' => (float) ($orderResult['total'] ?? $cart->total),
-                                'is_deterministic' => true,
-                            ]);
-
-                            $grounder->clearPendingClarification($conversation);
-
-                            return;
-                        }
+                        return;
                     }
+
+                    $canonicalMethod = (string) $verifiedOrder->payment_method;
+                    $orderNumber = (string) $verifiedOrder->order_number;
+                    $totalAmount = number_format((float) $verifiedOrder->total, 0);
+
+                    if (in_array($canonicalMethod, ['easypaisa', 'jazzcash', 'bank_transfer'], true)) {
+                        $paymentService = app(BusinessPaymentMethodService::class);
+                        $paymentResolution = $paymentService->resolve($conversation->business);
+                        $methodConfig = collect($paymentResolution['methods'])->firstWhere('code', $canonicalMethod);
+                        $accTitle = $methodConfig['account_title'] ?? '';
+                        $accNumber = $methodConfig['account_number'] ?? '';
+                        $bankName = $methodConfig['bank_name'] ?? '';
+                        $iban = $methodConfig['iban'] ?? '';
+
+                        $methodDetails = match ($canonicalMethod) {
+                            'easypaisa' => "EasyPaisa Account Details:\nAccount Title: {$accTitle}\nAccount Number: {$accNumber}",
+                            'jazzcash' => "JazzCash Account Details:\nAccount Title: {$accTitle}\nAccount Number: {$accNumber}",
+                            'bank_transfer' => "Bank Transfer Details:\nBank: {$bankName}\nAccount Title: {$accTitle}\nAccount Number: {$accNumber}".($iban ? "\nIBAN: {$iban}" : ''),
+                        };
+
+                        $replyText = "Order {$orderNumber} note ho gaya hai! Total: {$totalAmount} PKR.\n\n"
+                            ."{$methodDetails}\n\n"
+                            ."Payment ke baad receipt/screenshot bhej dein.\n"
+                            .'Payment verify hone ke baad order confirm hoga.';
+                    } else {
+                        $replyText = "Order {$orderNumber} receive ho gaya hai! ✅\n"
+                            ."Total Bill: {$totalAmount} PKR (Cash on Delivery).\n"
+                            .'Hamari team jald tayyari shuru karegi. Shukriya!';
+                    }
+
+                    $validation = $validator->validate($replyText, $trimmedContent, $validationContext, $toolTraces);
+
+                    $this->sendDeterministicReply($conversation, $validation['reply'], [
+                        'intent' => 'order_created',
+                        'payment_method' => $canonicalMethod,
+                        'order_id' => (string) $verifiedOrder->id,
+                        'order_number' => $orderNumber,
+                        'total' => (float) $verifiedOrder->total,
+                        'is_deterministic' => true,
+                        'factual_validation_status' => $validation['status'],
+                    ]);
+
+                    return;
                 }
             }
 
@@ -337,36 +328,86 @@ class ProcessConversationMessage implements ShouldQueue
                     if (! empty($mutation['success'])) {
                         $autoAddedNames = [];
                         $receiptMutation = $mutation;
+                        $mutationTraces = [[
+                            'tool' => 'Add_To_Cart',
+                            'result' => $mutation,
+                        ]];
                         $plan = $conversation->fresh()->metadata['pending_order_plan'] ?? null;
-                        if (is_array($plan) && ! empty($plan['intents'])) {
-                            foreach ($plan['intents'] as $intent) {
+                        $planCreatedAt = null;
+                        if (is_array($plan) && ! empty($plan['created_at'])) {
+                            try {
+                                $planCreatedAt = Carbon::parse($plan['created_at']);
+                            } catch (\Throwable) {
+                                $planCreatedAt = null;
+                            }
+                        }
+                        $isActivePlan = $planCreatedAt?->greaterThanOrEqualTo(now()->subMinutes(CustomerChoiceGrounder::PENDING_CLARIFICATION_TTL_MINUTES)) ?? false;
+                        $planIntents = $plan['intents'] ?? [];
+                        $isPlanForResolvedVariant = $isActivePlan && collect($planIntents)->contains(
+                            fn ($intent) => ($intent['state'] ?? '') === 'awaiting_variant'
+                                && (string) ($intent['menu_item_id'] ?? '') === (string) $pendingItem->id
+                        );
+                        if ($isPlanForResolvedVariant) {
+                            foreach ($planIntents as $intent) {
                                 if (($intent['state'] ?? '') !== 'pending' || ! empty($intent['requires_variant'])) {
                                     continue;
                                 }
 
+                                $siblingItemId = (string) ($intent['menu_item_id'] ?? '');
+                                $siblingQuantity = (int) ($intent['quantity'] ?? 0);
+                                $siblingItem = Str::isUuid($siblingItemId)
+                                    ? MenuItem::where('business_id', $conversation->business_id)
+                                        ->whereKey($siblingItemId)
+                                        ->where('is_available', true)
+                                        ->first()
+                                    : null;
+
+                                if (! $siblingItem || $siblingQuantity < 1) {
+                                    continue;
+                                }
+
                                 $siblingMutation = app(AddToCartTool::class)->execute([
-                                    'item_id' => (string) ($intent['menu_item_id'] ?? ''),
-                                    'quantity' => max(1, (int) ($intent['quantity'] ?? 1)),
+                                    'item_id' => (string) $siblingItem->id,
+                                    'quantity' => $siblingQuantity,
                                 ], [
                                     'business_id' => $conversation->business_id,
                                     'conversation_id' => $conversation->id,
-                                    'incoming_text' => $message->content,
+                                    'trusted_programmatic_context' => true,
                                 ]);
 
                                 if (! empty($siblingMutation['success'])) {
-                                    $autoAddedNames[] = (string) ($intent['item_name'] ?? 'Item');
+                                    $siblingName = (string) ($siblingMutation['added_item']['name'] ?? '');
+                                    if ($siblingName !== '') {
+                                        $autoAddedNames[] = $siblingName;
+                                    }
                                     $receiptMutation = $siblingMutation;
+                                    $mutationTraces[] = [
+                                        'tool' => 'Add_To_Cart',
+                                        'result' => $siblingMutation,
+                                    ];
                                 }
                             }
+
+                            $freshConversation = $conversation->fresh();
+                            $metadata = $freshConversation->metadata ?? [];
+                            unset($metadata['pending_order_plan']);
+                            $freshConversation->metadata = $metadata;
+                            $freshConversation->save();
+                            $conversation->metadata = $metadata;
                         }
 
                         $itemName = $mutation['added_item']['name'] ?? $pendingItem->name;
                         $variantName = $mutation['added_item']['variant'] ?? $resolvedVariant['variant']->name;
                         $siblingText = $autoAddedNames !== [] ? ' '.implode(', ', $autoAddedNames).' bhi note kar liya hai.' : '';
                         $replyText = "{$itemName} ({$variantName}) cart mein add kar diya hai.{$siblingText} Total: Rs ".number_format((float) ($receiptMutation['total'] ?? 0), 0).'.';
-                        $this->sendDeterministicReply($conversation, $replyText, [
+                        $validation = app(CatalogFactualValidator::class)->validate($replyText, $trimmedContent, [
+                            'business_id' => (string) $conversation->business_id,
+                            'conversation_id' => (string) $conversation->id,
+                        ], array_reverse($mutationTraces));
+                        $this->sendDeterministicReply($conversation, $validation['reply'], [
                             'intent' => 'variant_clarification_resolved',
                             'is_deterministic' => true,
+                            'factual_validation_status' => $validation['status'],
                             'receipt' => [
                                 'action' => 'add_to_cart',
                                 'item_id' => $mutation['added_item']['menu_item_id'] ?? $pendingItem->id,

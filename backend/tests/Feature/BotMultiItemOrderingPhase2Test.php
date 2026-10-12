@@ -516,6 +516,260 @@ class BotMultiItemOrderingPhase2Test extends TestCase
         $this->assertStringNotContainsString('Mutton BBQ Plate', $validated['reply']);
     }
 
+    public function test_factual_validator_rejects_cart_success_claim_when_mutation_failed(): void
+    {
+        $validator = $this->app->make(CatalogFactualValidator::class);
+
+        $validated = $validator->validate(
+            'Chicken Biryani cart mein add kar diya hai. Total: Rs 380.',
+            '1 biryani krdo',
+            [
+                'business_id' => (string) $this->business->id,
+                'conversation_id' => (string) $this->conversation->id,
+                'target_language' => 'roman_urdu',
+            ],
+            [[
+                'tool' => 'Add_To_Cart',
+                'result' => [
+                    'success' => false,
+                    'error' => 'VARIANT_SELECTION_REQUIRED',
+                    'message' => 'Please select a variant before adding this item.',
+                    'clarification_required' => true,
+                ],
+            ]]
+        );
+
+        $this->assertFalse($validated['is_valid']);
+        $this->assertContains('uncommitted_cart_mutation_claimed_as_success', $validated['violations']);
+        $this->assertStringNotContainsString('cart mein add kar diya hai', $validated['reply']);
+    }
+
+    public function test_factual_validator_uses_successful_cart_receipt_total(): void
+    {
+        $validator = $this->app->make(CatalogFactualValidator::class);
+
+        $validated = $validator->validate(
+            'Chicken Biryani cart mein add kar diya hai. Total: Rs 999.',
+            '1 biryani krdo',
+            [
+                'business_id' => (string) $this->business->id,
+                'conversation_id' => (string) $this->conversation->id,
+                'target_language' => 'roman_urdu',
+            ],
+            [[
+                'tool' => 'Add_To_Cart',
+                'result' => [
+                    'success' => true,
+                    'added_item' => [
+                        'name' => 'Chicken Biryani',
+                        'unit_price' => 380,
+                        'quantity' => 1,
+                    ],
+                    'total' => 380,
+                    'subtotal' => 380,
+                ],
+            ]]
+        );
+
+        $this->assertStringContainsString('380', $validated['reply']);
+        $this->assertStringNotContainsString('999', $validated['reply']);
+    }
+
+    public function test_factual_validator_uses_final_receipt_for_multiple_successful_additions(): void
+    {
+        $validator = $this->app->make(CatalogFactualValidator::class);
+
+        $validated = $validator->validate(
+            'Chicken Biryani cart mein add kar diya hai. Chicken Tikka Pizza bhi note kar liya hai. Total: Rs 1,630.',
+            'biryani aur tikka pizza',
+            [
+                'business_id' => (string) $this->business->id,
+                'conversation_id' => (string) $this->conversation->id,
+                'target_language' => 'roman_urdu',
+            ],
+            [
+                [
+                    'tool' => 'Add_To_Cart',
+                    'result' => [
+                        'success' => true,
+                        'added_item' => [
+                            'name' => 'Chicken Tikka Pizza',
+                            'unit_price' => 1250,
+                            'quantity' => 1,
+                        ],
+                        'total' => 1630,
+                        'subtotal' => 1630,
+                    ],
+                ],
+                [
+                    'tool' => 'Add_To_Cart',
+                    'result' => [
+                        'success' => true,
+                        'added_item' => [
+                            'name' => 'Chicken Biryani',
+                            'unit_price' => 380,
+                            'quantity' => 1,
+                        ],
+                        'total' => 380,
+                        'subtotal' => 380,
+                    ],
+                ],
+            ]
+        );
+
+        $this->assertStringContainsString('Chicken Biryani', $validated['reply']);
+        $this->assertStringContainsString('Chicken Tikka Pizza', $validated['reply']);
+        $this->assertStringContainsString('1,630', $validated['reply']);
+        $this->assertStringNotContainsString('Total: Rs 380', $validated['reply']);
+    }
+
+    public function test_variant_resolution_uses_sibling_mutation_receipt_name_in_reply(): void
+    {
+        Queue::fake([SendWhatsAppMessage::class]);
+
+        $variant = MenuItemVariant::create([
+            'business_id' => $this->business->id,
+            'item_id' => $this->biryani->id,
+            'name' => 'Large',
+            'price_override' => 380,
+        ]);
+        $this->conversation->update([
+            'metadata' => [
+                'pending_clarification' => [
+                    'type' => 'variant_selection',
+                    'menu_item_id' => (string) $this->biryani->id,
+                    'quantity' => 1,
+                    'created_at' => now()->toIso8601String(),
+                ],
+                'pending_order_plan' => [
+                    'created_at' => now()->toIso8601String(),
+                    'intents' => [
+                        [
+                            'state' => 'awaiting_variant',
+                            'requires_variant' => true,
+                            'menu_item_id' => (string) $this->biryani->id,
+                            'quantity' => 1,
+                        ],
+                        [
+                            'state' => 'pending',
+                            'requires_variant' => false,
+                            'menu_item_id' => (string) $this->tikkaPizza->id,
+                            'quantity' => 1,
+                            'item_name' => 'Planned but incorrect name',
+                        ],
+                    ],
+                ],
+            ],
+        ]);
+        $incomingMessage = Message::create([
+            'business_id' => $this->business->id,
+            'conversation_id' => $this->conversation->id,
+            'direction' => 'inbound',
+            'sender_type' => 'customer',
+            'content' => 'large',
+            'message_type' => 'text',
+            'status' => 'received',
+        ]);
+
+        (new ProcessConversationMessage($this->conversation->id, $incomingMessage->id))
+            ->handle($this->app->make(NativeChatbotEngine::class));
+
+        $reply = Message::where('conversation_id', $this->conversation->id)
+            ->where('metadata->intent', 'variant_clarification_resolved')
+            ->latest('id')
+            ->firstOrFail();
+
+        $this->assertStringContainsString('Chicken Tikka Pizza', $reply->content);
+        $this->assertStringNotContainsString('Planned but incorrect name', $reply->content);
+        $this->assertStringContainsString('1,780', $reply->content);
+        $this->assertNotNull($variant);
+    }
+
+    public function test_new_single_item_variant_selection_does_not_replay_consumed_multi_item_plan(): void
+    {
+        Queue::fake([SendWhatsAppMessage::class]);
+
+        $variant = MenuItemVariant::create([
+            'business_id' => $this->business->id,
+            'item_id' => $this->biryani->id,
+            'name' => 'Large',
+            'price_override' => 380,
+        ]);
+        $this->conversation->update([
+            'metadata' => [
+                'pending_clarification' => [
+                    'type' => 'variant_selection',
+                    'menu_item_id' => (string) $this->biryani->id,
+                    'quantity' => 1,
+                    'created_at' => now()->toIso8601String(),
+                ],
+                'pending_order_plan' => [
+                    'created_at' => now()->toIso8601String(),
+                    'intents' => [
+                        [
+                            'state' => 'awaiting_variant',
+                            'requires_variant' => true,
+                            'menu_item_id' => (string) $this->biryani->id,
+                            'quantity' => 1,
+                        ],
+                        [
+                            'state' => 'pending',
+                            'requires_variant' => false,
+                            'menu_item_id' => (string) $this->tikkaPizza->id,
+                            'quantity' => 1,
+                        ],
+                    ],
+                ],
+            ],
+        ]);
+
+        $firstMessage = Message::create([
+            'business_id' => $this->business->id,
+            'conversation_id' => $this->conversation->id,
+            'direction' => 'inbound',
+            'sender_type' => 'customer',
+            'content' => 'large',
+            'message_type' => 'text',
+            'status' => 'received',
+        ]);
+        (new ProcessConversationMessage($this->conversation->id, $firstMessage->id))
+            ->handle($this->app->make(NativeChatbotEngine::class));
+
+        $this->assertArrayNotHasKey('pending_order_plan', $this->conversation->fresh()->metadata);
+
+        $this->conversation->update([
+            'metadata' => [
+                'pending_clarification' => [
+                    'type' => 'variant_selection',
+                    'menu_item_id' => (string) $this->biryani->id,
+                    'quantity' => 1,
+                    'created_at' => now()->toIso8601String(),
+                ],
+            ],
+        ]);
+        $secondMessage = Message::create([
+            'business_id' => $this->business->id,
+            'conversation_id' => $this->conversation->id,
+            'direction' => 'inbound',
+            'sender_type' => 'customer',
+            'content' => 'large',
+            'message_type' => 'text',
+            'status' => 'received',
+        ]);
+        (new ProcessConversationMessage($this->conversation->id, $secondMessage->id))
+            ->handle($this->app->make(NativeChatbotEngine::class));
+
+        $cart = Cart::where('conversation_id', $this->conversation->id)
+            ->where('status', 'active')
+            ->with('items.menuItem')
+            ->firstOrFail();
+
+        $pizzaLine = $cart->items->firstWhere('menu_item_id', $this->tikkaPizza->id);
+        $this->assertNotNull($pizzaLine);
+        $this->assertSame(1, $pizzaLine->quantity);
+        $this->assertNotNull($variant);
+    }
+
     /**
      * Multi-item order must fail closed if ANY non-negated segment is unmatched (zero partial writes).
      * Regression for "2 biryni aur 1 unknown burger aur 2 tikka pizza".
