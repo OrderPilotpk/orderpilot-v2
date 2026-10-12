@@ -1,7 +1,16 @@
+// @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import React from 'react';
+import { renderHook, act, render, fireEvent, waitFor } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { customersApi } from '../api/customers.api';
 import * as httpModule from '../api/http';
 import { Customer } from '../types';
+import { useCustomerDetail } from '../hooks/useCustomers';
+import { CustomerDetailDrawer } from '../features/customers/CustomerDetailDrawer';
+import { useUIStore } from '../store/ui.store';
+import { useWorkspaceStore, defaultWorkspace } from '../store/workspace.store';
+import { MemoryRouter } from 'react-router-dom';
 
 describe('Customers Hardening & Production Reliability Contracts', () => {
   let localStorageMock: Record<string, string> = {};
@@ -460,6 +469,373 @@ describe('Customers Hardening & Production Reliability Contracts', () => {
       // When no target was requested, it selects first
       const defaultResult = resolveActiveConversation(conversations, null, null);
       expect(defaultResult?.id).toBe('conv_1');
+    });
+  });
+
+  describe('10. Targeted Fixes: Cache History Preservation & Cancel Draft Discard Contracts', () => {
+    let queryClient: QueryClient;
+
+    beforeEach(() => {
+      queryClient = new QueryClient({
+        defaultOptions: {
+          queries: { retry: false },
+          mutations: { retry: false },
+        },
+      });
+      useWorkspaceStore.setState({
+        currentWorkspace: {
+          ...defaultWorkspace,
+          id: 'biz_123',
+          vertical: 'restaurant',
+        },
+      });
+      useUIStore.setState({
+        customerDetailOpen: false,
+        selectedCustomerId: null,
+      });
+    });
+
+    it('1. Profile save preserves recentOrders in the detail cache', async () => {
+      const customerWithOrders: Customer = {
+        id: 'cust_1',
+        name: 'Original Customer',
+        phone: '+923001234567',
+        email: 'orig@test.com',
+        area: 'DHA Phase 5',
+        address: 'Street 1',
+        totalOrders: 3,
+        totalSpent: 4500,
+        lastOrderDate: 'Today',
+        isVip: false,
+        notes: 'Original note',
+        tags: [],
+        hasConversation: true,
+        recentOrders: [
+          { id: 'ord_1', orderNumber: 'OP-1001', status: 'completed', total: 1500, items: [] },
+          { id: 'ord_2', orderNumber: 'OP-1002', status: 'completed', total: 2000, items: [] },
+          { id: 'ord_3', orderNumber: 'OP-1003', status: 'completed', total: 1000, items: [] },
+        ],
+      };
+
+      // Seed detail cache
+      queryClient.setQueryData(['customer', 'biz_123', 'cust_1'], customerWithOrders);
+
+      // Server PATCH response returns summary WITHOUT recentOrders
+      vi.spyOn(customersApi, 'updateCustomer').mockResolvedValueOnce({
+        id: 'cust_1',
+        name: 'Updated Name',
+        phone: '+923001234567',
+        email: 'orig@test.com',
+        area: 'Clifton Block 4',
+        address: 'New Street 2',
+        totalOrders: 3,
+        totalSpent: 4500,
+        lastOrderDate: 'Today',
+        isVip: false,
+        notes: 'Original note',
+        tags: [],
+        hasConversation: true,
+      } as Customer);
+
+      const wrapper = ({ children }: { children: React.ReactNode }) =>
+        React.createElement(QueryClientProvider, { client: queryClient }, children);
+
+      const { result } = renderHook(() => useCustomerDetail('cust_1'), { wrapper });
+
+      await act(async () => {
+        await result.current.updateCustomer({
+          name: 'Updated Name',
+          delivery_area: 'Clifton Block 4',
+          delivery_address: 'New Street 2',
+        });
+      });
+
+      // Verify cached detail
+      const cached = queryClient.getQueryData<Customer>(['customer', 'biz_123', 'cust_1']);
+      expect(cached).toBeDefined();
+      expect(cached?.name).toBe('Updated Name');
+      expect(cached?.area).toBe('Clifton Block 4');
+      expect(cached?.recentOrders).toBeDefined();
+      expect(cached?.recentOrders).toHaveLength(3);
+      expect(cached?.recentOrders?.[0].orderNumber).toBe('OP-1001');
+      expect(cached?.recentOrders?.[1].orderNumber).toBe('OP-1002');
+      expect(cached?.recentOrders?.[2].orderNumber).toBe('OP-1003');
+    });
+
+    it('2. Notes save preserves recentOrders', async () => {
+      const customerWithOrders: Customer = {
+        id: 'cust_notes_1',
+        name: 'Notes Customer',
+        phone: '+923009998877',
+        email: 'notes@test.com',
+        area: 'Gulshan',
+        address: 'House 5',
+        totalOrders: 2,
+        totalSpent: 3000,
+        lastOrderDate: 'Yesterday',
+        isVip: false,
+        notes: 'Old note',
+        tags: [],
+        hasConversation: false,
+        recentOrders: [
+          { id: 'ord_10', orderNumber: 'OP-2001', status: 'completed', total: 1500, items: [] },
+          { id: 'ord_11', orderNumber: 'OP-2002', status: 'completed', total: 1500, items: [] },
+        ],
+      };
+
+      queryClient.setQueryData(['customer', 'biz_123', 'cust_notes_1'], customerWithOrders);
+
+      // Server PATCH notes returns summary WITHOUT recentOrders
+      vi.spyOn(customersApi, 'updateCustomerNotes').mockResolvedValueOnce({
+        id: 'cust_notes_1',
+        name: 'Notes Customer',
+        phone: '+923009998877',
+        notes: 'Updated staff instructions',
+      } as Customer);
+
+      const wrapper = ({ children }: { children: React.ReactNode }) =>
+        React.createElement(QueryClientProvider, { client: queryClient }, children);
+
+      const { result } = renderHook(() => useCustomerDetail('cust_notes_1'), { wrapper });
+
+      await act(async () => {
+        await result.current.updateNotes('Updated staff instructions');
+      });
+
+      const cached = queryClient.getQueryData<Customer>(['customer', 'biz_123', 'cust_notes_1']);
+      expect(cached).toBeDefined();
+      expect(cached?.notes).toBe('Updated staff instructions');
+      expect(cached?.recentOrders).toBeDefined();
+      expect(cached?.recentOrders).toHaveLength(2);
+      expect(cached?.recentOrders?.[0].orderNumber).toBe('OP-2001');
+    });
+
+    it('3. Cancel resets all unsaved profile fields', async () => {
+      const customerRecord: Customer = {
+        id: 'cust_cancel_1',
+        name: 'Original Farhan',
+        phone: '+923001112233',
+        email: 'farhan@orig.com',
+        area: 'Original Area',
+        address: 'Original Address',
+        totalOrders: 1,
+        totalSpent: 500,
+        lastOrderDate: 'Today',
+        isVip: false,
+        notes: '',
+        tags: [],
+        hasConversation: false,
+      };
+
+      queryClient.setQueryData(['customer', 'biz_123', 'cust_cancel_1'], customerRecord);
+      vi.spyOn(customersApi, 'getCustomerById').mockResolvedValue(customerRecord);
+      useUIStore.setState({ customerDetailOpen: true, selectedCustomerId: 'cust_cancel_1' });
+
+      const patchSpy = vi.spyOn(customersApi, 'updateCustomer');
+
+      const { getByTitle, getAllByText, getByDisplayValue, queryByText } = render(
+        React.createElement(
+          QueryClientProvider,
+          { client: queryClient },
+          React.createElement(MemoryRouter, null, React.createElement(CustomerDetailDrawer, null))
+        )
+      );
+
+      // 1. Click Edit in header
+      const editBtn = getByTitle('Edit Profile Fields');
+      fireEvent.click(editBtn);
+
+      // 2. Modify fields
+      const nameInput = getByDisplayValue('Original Farhan') as HTMLInputElement;
+      const phoneInput = getByDisplayValue('+923001112233') as HTMLInputElement;
+      const areaInput = getByDisplayValue('Original Area') as HTMLInputElement;
+
+      fireEvent.change(nameInput, { target: { value: 'Modified Name' } });
+      fireEvent.change(phoneInput, { target: { value: '+923009999999' } });
+      fireEvent.change(areaInput, { target: { value: 'Modified Area' } });
+
+      // 3. Click Cancel inside the form
+      const cancelBtns = getAllByText('Cancel');
+      fireEvent.click(cancelBtns[cancelBtns.length - 1]);
+
+      // 4. Form should be closed
+      expect(queryByText('Edit Customer Profile')).toBeNull();
+      expect(patchSpy).not.toHaveBeenCalled();
+
+      // 5. Re-open Edit mode
+      fireEvent.click(editBtn);
+
+      // 6. All fields must display original saved values
+      expect((getByDisplayValue('Original Farhan') as HTMLInputElement).value).toBe('Original Farhan');
+      expect((getByDisplayValue('+923001112233') as HTMLInputElement).value).toBe('+923001112233');
+      expect((getByDisplayValue('Original Area') as HTMLInputElement).value).toBe('Original Area');
+    });
+
+    it('4. Cancel after successful save restores newly persisted values', async () => {
+      const customerRecord: Customer = {
+        id: 'cust_save_then_cancel',
+        name: 'Initial Name',
+        phone: '+923001112233',
+        email: 'save@test.com',
+        area: 'Phase 1',
+        address: 'House 1',
+        totalOrders: 1,
+        totalSpent: 1000,
+        lastOrderDate: 'Today',
+        isVip: false,
+        notes: '',
+        tags: [],
+        hasConversation: false,
+      };
+
+      queryClient.setQueryData(['customer', 'biz_123', 'cust_save_then_cancel'], customerRecord);
+      vi.spyOn(customersApi, 'getCustomerById').mockImplementation(async (id: string) => {
+        return (queryClient.getQueryData(['customer', 'biz_123', id]) as Customer) || customerRecord;
+      });
+      useUIStore.setState({ customerDetailOpen: true, selectedCustomerId: 'cust_save_then_cancel' });
+
+      vi.spyOn(customersApi, 'updateCustomer').mockResolvedValueOnce({
+        ...customerRecord,
+        name: 'Persisted New Name',
+        area: 'Phase 2',
+      });
+
+      const { getByTitle, getByText, getAllByText, getByDisplayValue, queryByText } = render(
+        React.createElement(
+          QueryClientProvider,
+          { client: queryClient },
+          React.createElement(MemoryRouter, null, React.createElement(CustomerDetailDrawer, null))
+        )
+      );
+
+      // 1. Open Edit and change name
+      const editBtn = getByTitle('Edit Profile Fields');
+      fireEvent.click(editBtn);
+
+      const nameInput = getByDisplayValue('Initial Name') as HTMLInputElement;
+      fireEvent.change(nameInput, { target: { value: 'Persisted New Name' } });
+
+      // 2. Click Save Changes
+      const saveBtn = getByText('Save Changes');
+      await act(async () => {
+        fireEvent.click(saveBtn);
+      });
+
+      // 3. Edit mode closed after save
+      await waitFor(() => {
+        expect(queryByText('Edit Customer Profile')).toBeNull();
+      });
+
+      // 4. Reopen Edit
+      fireEvent.click(editBtn);
+      expect(getByDisplayValue('Persisted New Name')).toBeDefined();
+
+      // 5. Modify name again to unsaved transient draft
+      const reloadedNameInput = getByDisplayValue('Persisted New Name') as HTMLInputElement;
+      fireEvent.change(reloadedNameInput, { target: { value: 'Transient Unsaved Name' } });
+
+      // 6. Click Cancel (using the form Cancel button)
+      const cancelBtns = getAllByText('Cancel');
+      fireEvent.click(cancelBtns[cancelBtns.length - 1]);
+
+      // 7. Reopen Edit again
+      fireEvent.click(editBtn);
+
+      // 8. Name must equal the latest successfully saved value ('Persisted New Name')
+      expect((getByDisplayValue('Persisted New Name') as HTMLInputElement).value).toBe('Persisted New Name');
+    });
+
+    it('5. Customer switching does not leak draft values or history', async () => {
+      const customerA: Customer = {
+        id: 'cust_switch_A',
+        name: 'Customer Alpha',
+        phone: '+923001111111',
+        email: 'alpha@test.com',
+        area: 'Area Alpha',
+        address: 'Address Alpha',
+        totalOrders: 1,
+        totalSpent: 100,
+        lastOrderDate: 'Today',
+        isVip: false,
+        notes: 'Alpha Note',
+        tags: [],
+        hasConversation: false,
+        recentOrders: [
+          { id: 'ord_A', orderNumber: 'OP-ALPHA', status: 'completed', total: 100, items: [] },
+        ],
+      };
+
+      const customerB: Customer = {
+        id: 'cust_switch_B',
+        name: 'Customer Beta',
+        phone: '+923002222222',
+        email: 'beta@test.com',
+        area: 'Area Beta',
+        address: 'Address Beta',
+        totalOrders: 2,
+        totalSpent: 500,
+        lastOrderDate: 'Yesterday',
+        isVip: false,
+        notes: 'Beta Note',
+        tags: [],
+        hasConversation: false,
+        recentOrders: [
+          { id: 'ord_B', orderNumber: 'OP-BETA', status: 'completed', total: 500, items: [] },
+        ],
+      };
+
+      queryClient.setQueryData(['customer', 'biz_123', 'cust_switch_A'], customerA);
+      queryClient.setQueryData(['customer', 'biz_123', 'cust_switch_B'], customerB);
+
+      // Open Customer A
+      useUIStore.setState({ customerDetailOpen: true, selectedCustomerId: 'cust_switch_A' });
+
+      const { getByTitle, getByText, getByDisplayValue, queryByText } = render(
+        React.createElement(
+          QueryClientProvider,
+          { client: queryClient },
+          React.createElement(MemoryRouter, null, React.createElement(CustomerDetailDrawer, null))
+        )
+      );
+
+      // 1. Open Edit on Customer A and type unsaved draft
+      const editBtn = getByTitle('Edit Profile Fields');
+      fireEvent.click(editBtn);
+      const nameInput = getByDisplayValue('Customer Alpha') as HTMLInputElement;
+      fireEvent.change(nameInput, { target: { value: 'Alpha Leaked Draft' } });
+
+      // 2. Close drawer
+      act(() => {
+        useUIStore.getState().closeCustomerDetail();
+      });
+
+      // 3. Open Customer B
+      act(() => {
+        useUIStore.getState().openCustomerDetail('cust_switch_B');
+      });
+
+      // 4. Customer B must show Customer B's details and history, not Alpha's draft or order
+      expect(getByText('Customer Beta')).toBeDefined();
+      expect(getByText('OP-BETA')).toBeDefined();
+      expect(queryByText('Alpha Leaked Draft')).toBeNull();
+      expect(queryByText('OP-ALPHA')).toBeNull();
+
+      // 5. Close Customer B and Reopen Customer A
+      act(() => {
+        useUIStore.getState().closeCustomerDetail();
+      });
+      act(() => {
+        useUIStore.getState().openCustomerDetail('cust_switch_A');
+      });
+
+      // 6. Customer A must show Alpha's saved values and OP-ALPHA history without draft leakage
+      expect(getByText('Customer Alpha')).toBeDefined();
+      expect(getByText('OP-ALPHA')).toBeDefined();
+      expect(queryByText('Alpha Leaked Draft')).toBeNull();
+
+      // Opening Edit mode shows original saved name, not the leaked draft
+      fireEvent.click(getByTitle('Edit Profile Fields'));
+      expect((getByDisplayValue('Customer Alpha') as HTMLInputElement).value).toBe('Customer Alpha');
     });
   });
 });

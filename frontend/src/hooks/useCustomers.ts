@@ -37,7 +37,17 @@ export function useCustomers(options: CustomersQueryOptions & { enabled?: boolea
       customersApi.updateCustomer(id, data),
     onSuccess: (updatedCustomer) => {
       queryClient.invalidateQueries({ queryKey: ['customers', businessId] });
-      queryClient.setQueryData(['customer', businessId, updatedCustomer.id], updatedCustomer);
+      queryClient.setQueryData<Customer | undefined>(
+        ['customer', businessId, updatedCustomer.id],
+        (old) => {
+          if (!old || old.id !== updatedCustomer.id) return updatedCustomer;
+          return {
+            ...old,
+            ...updatedCustomer,
+            recentOrders: updatedCustomer.recentOrders !== undefined ? updatedCustomer.recentOrders : old.recentOrders,
+          };
+        }
+      );
     },
   });
 
@@ -46,7 +56,17 @@ export function useCustomers(options: CustomersQueryOptions & { enabled?: boolea
       customersApi.updateCustomerNotes(id, notes),
     onSuccess: (updatedCustomer) => {
       queryClient.invalidateQueries({ queryKey: ['customers', businessId] });
-      queryClient.setQueryData(['customer', businessId, updatedCustomer.id], updatedCustomer);
+      queryClient.setQueryData<Customer | undefined>(
+        ['customer', businessId, updatedCustomer.id],
+        (old) => {
+          if (!old || old.id !== updatedCustomer.id) return updatedCustomer;
+          return {
+            ...old,
+            ...updatedCustomer,
+            recentOrders: updatedCustomer.recentOrders !== undefined ? updatedCustomer.recentOrders : old.recentOrders,
+          };
+        }
+      );
     },
   });
 
@@ -83,7 +103,17 @@ export function useCustomerDetail(customerId: string | null, options: { enabled?
     mutationFn: (data: Partial<Customer>) =>
       customersApi.updateCustomer(customerId!, data),
     onSuccess: (updatedCustomer) => {
-      queryClient.setQueryData(['customer', businessId, customerId], updatedCustomer);
+      queryClient.setQueryData<Customer | undefined>(
+        ['customer', businessId, customerId],
+        (old) => {
+          if (!old || old.id !== updatedCustomer.id) return updatedCustomer;
+          return {
+            ...old,
+            ...updatedCustomer,
+            recentOrders: updatedCustomer.recentOrders !== undefined ? updatedCustomer.recentOrders : old.recentOrders,
+          };
+        }
+      );
       queryClient.invalidateQueries({ queryKey: ['customers', businessId] });
     },
   });
@@ -92,7 +122,17 @@ export function useCustomerDetail(customerId: string | null, options: { enabled?
     mutationFn: (notes: string) =>
       customersApi.updateCustomerNotes(customerId!, notes),
     onSuccess: (updatedCustomer) => {
-      queryClient.setQueryData(['customer', businessId, customerId], updatedCustomer);
+      queryClient.setQueryData<Customer | undefined>(
+        ['customer', businessId, customerId],
+        (old) => {
+          if (!old || old.id !== updatedCustomer.id) return updatedCustomer;
+          return {
+            ...old,
+            ...updatedCustomer,
+            recentOrders: updatedCustomer.recentOrders !== undefined ? updatedCustomer.recentOrders : old.recentOrders,
+          };
+        }
+      );
       queryClient.invalidateQueries({ queryKey: ['customers', businessId] });
     },
   });

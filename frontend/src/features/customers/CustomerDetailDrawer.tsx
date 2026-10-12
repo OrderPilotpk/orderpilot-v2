@@ -57,6 +57,24 @@ export function CustomerDetailDrawer() {
   const [editArea, setEditArea] = useState('');
   const [editAddress, setEditAddress] = useState('');
 
+  const resetProfileDraft = () => {
+    if (customer) {
+      setEditName(customer.name || '');
+      setEditPhone(customer.phone || '');
+      setEditEmail(customer.email || '');
+      setEditArea(customer.area || '');
+      setEditAddress(customer.address || '');
+    } else {
+      setEditName('');
+      setEditPhone('');
+      setEditEmail('');
+      setEditArea('');
+      setEditAddress('');
+    }
+    setIsEditingProfile(false);
+    setSaveError(null);
+  };
+
   // Sync state whenever selected customer ID or customer payload changes
   useEffect(() => {
     if (customer && customer.id === selectedCustomerId) {
@@ -70,6 +88,11 @@ export function CustomerDetailDrawer() {
       setSaveError(null);
     } else if (!customerDetailOpen) {
       setNotes('');
+      setEditName('');
+      setEditPhone('');
+      setEditEmail('');
+      setEditArea('');
+      setEditAddress('');
       setIsEditingProfile(false);
       setSaveError(null);
     }
@@ -93,13 +116,20 @@ export function CustomerDetailDrawer() {
     if (isUpdating) return;
     setSaveError(null);
     try {
-      await updateCustomer({
+      const updated = await updateCustomer({
         name: editName,
         phone: editPhone || null,
         email: editEmail || null,
         delivery_area: editArea || null,
         delivery_address: editAddress || null,
       });
+      if (updated) {
+        setEditName(updated.name || '');
+        setEditPhone(updated.phone || '');
+        setEditEmail(updated.email || '');
+        setEditArea(updated.area || '');
+        setEditAddress(updated.address || '');
+      }
       setIsEditingProfile(false);
       setSavedNotes(true);
       setTimeout(() => setSavedNotes(false), 2000);
@@ -166,7 +196,13 @@ export function CustomerDetailDrawer() {
 
                 <div className="flex items-center gap-2">
                   <button
-                    onClick={() => setIsEditingProfile((prev) => !prev)}
+                    onClick={() => {
+                      if (isEditingProfile) {
+                        resetProfileDraft();
+                      } else {
+                        setIsEditingProfile(true);
+                      }
+                    }}
                     className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-200 bg-white text-slate-700 text-xs font-semibold hover:bg-slate-50 transition-colors shadow-xs"
                     title="Edit Profile Fields"
                   >
@@ -220,7 +256,7 @@ export function CustomerDetailDrawer() {
                       Edit Customer Profile
                     </span>
                     <button
-                      onClick={() => setIsEditingProfile(false)}
+                      onClick={resetProfileDraft}
                       className="text-slate-400 hover:text-slate-600"
                     >
                       <X className="w-4 h-4" />
@@ -284,7 +320,7 @@ export function CustomerDetailDrawer() {
                       size="sm"
                       variant="outline"
                       disabled={isUpdating}
-                      onClick={() => setIsEditingProfile(false)}
+                      onClick={resetProfileDraft}
                       className="text-xs rounded-xl border-slate-200"
                     >
                       Cancel
