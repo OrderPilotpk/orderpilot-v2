@@ -107,8 +107,25 @@ export async function apiClient<T>(
 /** Authenticated binary fetch for private, streamed API resources. */
 export async function apiBlob(endpoint: string, options: RequestInit = {}): Promise<Blob> {
   const businessId = localStorage.getItem('orderpilot_business_id');
-  const url = endpoint.startsWith('http') ? endpoint : `${API_BASE}${endpoint.startsWith('/') ? endpoint : `/${endpoint}`}`;
-  const response = await fetch(url, { credentials: 'include', ...options, headers: { Accept: '*/*', ...(businessId ? { 'X-Business-Id': businessId } : {}), ...(options.headers as Record<string, string> || {}) } });
+  const token = localStorage.getItem('orderpilot_token');
+
+  let cleanEndpoint = endpoint;
+  if (!cleanEndpoint.startsWith('http') && API_BASE.endsWith('/api/v1') && cleanEndpoint.startsWith('/api/v1/')) {
+    cleanEndpoint = cleanEndpoint.substring('/api/v1'.length);
+  }
+
+  const url = cleanEndpoint.startsWith('http')
+    ? cleanEndpoint
+    : `${API_BASE}${cleanEndpoint.startsWith('/') ? cleanEndpoint : `/${cleanEndpoint}`}`;
+
+  const headers: Record<string, string> = {
+    Accept: '*/*',
+    ...(businessId ? { 'X-Business-Id': businessId } : {}),
+    ...(token && !((options.headers as Record<string, string>)?.Authorization) ? { Authorization: `Bearer ${token}` } : {}),
+    ...(options.headers as Record<string, string> || {}),
+  };
+
+  const response = await fetch(url, { credentials: 'include', ...options, headers });
   if (!response.ok) {
     const errorData = await response.json().catch(() => ({ message: response.statusText }));
     const errObj = errorData?.error || errorData;

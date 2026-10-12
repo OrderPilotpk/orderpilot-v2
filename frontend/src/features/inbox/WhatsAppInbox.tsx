@@ -65,21 +65,12 @@ import { useWorkspaceStore } from '../../store/workspace.store';
 import { getVerticalConfig } from '../../verticals/registry';
 import { getCustomerContextAdapter } from '../../verticals/adapters/customerContextAdapter';
 import { ChatMessage, Conversation, ConversationFilter, MessageStatus } from '../../types';
-
-const resolveMediaUrl = (url?: string | null): string => {
-  if (!url) return '';
-  if (url.startsWith('http://') || url.startsWith('https://') || url.startsWith('data:')) {
-    return url;
-  }
-  const apiBase = (import.meta as any).env?.VITE_API_URL || '';
-  const origin = apiBase.startsWith('http') ? new URL(apiBase).origin : '';
-  const token = localStorage.getItem('orderpilot_token');
-  const fullUrl = `${origin}${url.startsWith('/') ? url : `/${url}`}`;
-  if (token && !fullUrl.includes('token=')) {
-    return `${fullUrl}${fullUrl.includes('?') ? '&' : '?'}token=${encodeURIComponent(token)}`;
-  }
-  return fullUrl;
-};
+import {
+  SecureAudioPlayer,
+  SecureImagePreview,
+  SecureDocumentLink,
+  resolveMediaUrl,
+} from './SecureMedia';
 
 function MessageStatusIcon({ status }: { status?: MessageStatus | string }) {
   switch (status) {
@@ -1688,14 +1679,10 @@ export function WhatsAppInbox() {
                               <span>Voice Note Recording</span>
                             </div>
                             {msg.mediaUrl ? (
-                              <audio
-                                controls
-                                preload="metadata"
-                                src={resolveMediaUrl(msg.mediaUrl)}
-                                className="w-full h-8 rounded-lg outline-none"
-                              >
-                                Your browser does not support audio playback.
-                              </audio>
+                              <SecureAudioPlayer
+                                mediaUrl={msg.mediaUrl}
+                                conversationId={activeConvId}
+                              />
                             ) : (
                               <span className="text-[11px] text-brand-muted block italic">
                                 🎤 Voice message received
@@ -1719,24 +1706,19 @@ export function WhatsAppInbox() {
                               </div>
                             </div>
                             {msg.mediaUrl && (
-                              <a
-                                href={msg.mediaUrl}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 rounded-lg transition-colors w-full justify-center"
-                              >
-                                <Download className="w-3.5 h-3.5" />
-                                <span>View / Download File</span>
-                              </a>
+                              <SecureDocumentLink
+                                mediaUrl={msg.mediaUrl}
+                                fileName={msg.fileName || msg.content || 'Attached Document'}
+                                conversationId={activeConvId}
+                              />
                             )}
                           </div>
                         ) : hasMedia ? (
                           <div className="my-1 rounded-xl overflow-hidden border border-brand-border/80 max-w-xs shadow-sm bg-slate-50">
-                            <img
-                              src={mediaSrc}
+                            <SecureImagePreview
+                              mediaUrl={mediaSrc}
                               alt="Attachment"
-                              className="w-full h-auto max-h-64 object-contain rounded-xl hover:scale-[1.02] transition-transform cursor-pointer"
-                              onClick={() => window.open(mediaSrc, '_blank')}
+                              conversationId={activeConvId}
                             />
                             {msg.content && msg.mediaUrl && (
                               <p className="p-2 text-xs whitespace-pre-line leading-relaxed bg-white/80 border-t border-brand-border/50">

@@ -305,6 +305,7 @@ export interface ChatMessage {
   isSystemEvent?: boolean;
   messageType?: string;
   mediaUrl?: string | null;
+  fileName?: string | null;
   replyTo?: {
     id: string;
     senderName?: string;

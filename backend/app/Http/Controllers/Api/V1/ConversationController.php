@@ -214,14 +214,6 @@ class ConversationController extends Controller
 
     public function showMedia(Request $request, string $id, string $messageId): BinaryFileResponse|JsonResponse
     {
-        if (! auth('sanctum')->check() && ($request->has('token') || $request->has('api_token'))) {
-            $tokenStr = $request->query('token') ?? $request->query('api_token');
-            $token = \Laravel\Sanctum\PersonalAccessToken::findToken($tokenStr);
-            if ($token && $token->tokenable) {
-                auth()->setUser($token->tokenable);
-            }
-        }
-
         $business = CurrentBusinessResolver::get();
         $conversation = Conversation::where('business_id', $business->id)->findOrFail($id);
         $message = Message::where('conversation_id', $conversation->id)
