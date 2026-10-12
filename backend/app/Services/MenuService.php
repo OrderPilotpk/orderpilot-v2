@@ -433,6 +433,79 @@ class MenuService
         })->delete();
     }
 
+    public function attachAddOn(string $addonItemId, array $parentItemIds): array
+    {
+        $businessId = CurrentBusinessResolver::id()
+            ?? auth()->user()?->business_id
+            ?? throw new \RuntimeException('Business context required.');
+
+        $addonItem = MenuItem::where('business_id', $businessId)->find($addonItemId);
+        if (! $addonItem) {
+            throw ValidationException::withMessages([
+                'addon_item_id' => ['The selected add-on item does not belong to this business.'],
+            ]);
+        }
+
+        if (empty($parentItemIds)) {
+            throw ValidationException::withMessages([
+                'parent_item_ids' => ['At least one parent menu item must be selected.'],
+            ]);
+        }
+
+        $parentItems = MenuItem::where('business_id', $businessId)
+            ->whereIn('id', $parentItemIds)
+            ->get()
+            ->keyBy('id');
+
+        foreach ($parentItemIds as $pid) {
+            if ($pid === $addonItemId) {
+                throw ValidationException::withMessages([
+                    'parent_item_ids' => ['A menu item cannot attach itself as an add-on.'],
+                ]);
+            }
+
+            if (! $parentItems->has($pid)) {
+                throw ValidationException::withMessages([
+                    'parent_item_ids' => ["Selected parent item {$pid} does not belong to this business."],
+                ]);
+            }
+        }
+
+        return DB::transaction(function () use ($businessId, $addonItem, $parentItemIds, $parentItems) {
+            $attachedCount = 0;
+            $skippedCount = 0;
+
+            foreach ($parentItemIds as $pid) {
+                $alreadyAttached = MenuItemAddOn::where('business_id', $businessId)
+                    ->where('item_id', $pid)
+                    ->where('addon_item_id', $addonItem->id)
+                    ->exists();
+
+                if ($alreadyAttached) {
+                    $skippedCount++;
+                    continue;
+                }
+
+                $parent = $parentItems->get($pid);
+                $parent->addOns()->create([
+                    'business_id' => $businessId,
+                    'addon_item_id' => $addonItem->id,
+                    'name' => $addonItem->name,
+                    'price' => (float) $addonItem->price,
+                    'is_available' => true,
+                ]);
+                $attachedCount++;
+            }
+
+            return [
+                'addon_item_id' => $addonItem->id,
+                'attached_count' => $attachedCount,
+                'skipped_count' => $skippedCount,
+                'total_parents' => count($parentItemIds),
+            ];
+        });
+    }
+
     public function bulkImportMenuItems(array $itemsData, ?string $idempotencyKey = null): array
     {
         $businessId = CurrentBusinessResolver::id()

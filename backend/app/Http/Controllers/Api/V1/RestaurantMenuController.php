@@ -294,6 +294,19 @@ class RestaurantMenuController extends Controller
         ]);
     }
 
+    public function attachAddOn(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'addon_item_id' => 'required|string',
+            'parent_item_ids' => 'required|array|min:1',
+            'parent_item_ids.*' => 'required|string',
+        ]);
+
+        $result = $this->menuService->attachAddOn($validated['addon_item_id'], $validated['parent_item_ids']);
+
+        return ApiResponse::success($result);
+    }
+
     public function bulkImport(Request $request): JsonResponse
     {
         $validated = $request->validate([

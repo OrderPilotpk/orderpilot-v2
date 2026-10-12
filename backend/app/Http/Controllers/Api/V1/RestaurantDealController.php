@@ -134,4 +134,24 @@ class RestaurantDealController extends Controller
 
         return ApiResponse::success(['message' => "Processed group deletion across {$count} deals", 'count' => $count]);
     }
+
+    public function indexGroups(): JsonResponse
+    {
+        $businessId = $this->getBusinessId();
+        $groups = $this->dealService->getDealGroups($businessId);
+
+        return ApiResponse::success($groups);
+    }
+
+    public function storeGroup(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'name' => ['required', 'string', 'max:100'],
+        ]);
+
+        $businessId = $this->getBusinessId();
+        $groupName = $this->dealService->createDealGroup($businessId, $validated['name']);
+
+        return ApiResponse::success(['name' => $groupName], [], 201);
+    }
 }

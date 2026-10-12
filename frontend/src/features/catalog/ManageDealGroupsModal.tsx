@@ -30,7 +30,7 @@ interface ManageDealGroupsModalProps {
   deals: MenuDeal[];
   onRenameGroup: (oldGroup: string, newGroup: string) => Promise<void>;
   onDeleteGroup: (groupName: string, deleteDeals: boolean) => Promise<void>;
-  onGroupAdded?: (newGroup: string) => void;
+  onGroupAdded?: (newGroup: string) => void | Promise<void>;
 }
 
 export function ManageDealGroupsModal({
@@ -60,7 +60,7 @@ export function ManageDealGroupsModal({
     !hiddenGroups.includes(g) && g.toLowerCase().includes(searchQuery.toLowerCase())
   );
 
-  const handleCreateGroup = (e: React.FormEvent) => {
+  const handleCreateGroup = async (e: React.FormEvent) => {
     e.preventDefault();
     const trimmed = newGroupName.trim();
     if (!trimmed) return;
@@ -71,11 +71,18 @@ export function ManageDealGroupsModal({
     }
 
     setError(null);
-    if (onGroupAdded) {
-      onGroupAdded(trimmed);
+    setIsSubmitting(true);
+    try {
+      if (onGroupAdded) {
+        await onGroupAdded(trimmed);
+      }
+      showToast(`Added new Deal Group "${trimmed}"`);
+      setNewGroupName('');
+    } catch (err: any) {
+      setError(err?.response?.data?.message || err?.message || 'Failed to create group');
+    } finally {
+      setIsSubmitting(false);
     }
-    showToast(`Added new Deal Group "${trimmed}"`);
-    setNewGroupName('');
   };
 
   const handleStartEdit = (groupName: string) => {
@@ -254,15 +261,21 @@ export function ManageDealGroupsModal({
                       >
                         <Pencil className="w-3.5 h-3.5" />
                       </Button>
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => handleDeleteGroupClick(group)}
-                        className="h-8 w-8 p-0 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg"
-                        title="Delete Group"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </Button>
+                      {group !== 'Special Deals' ? (
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => handleDeleteGroupClick(group)}
+                          className="h-8 w-8 p-0 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg"
+                          title="Delete Group"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </Button>
+                      ) : (
+                        <span className="text-[10px] text-slate-400 font-semibold px-2 py-0.5 rounded bg-slate-100">
+                          Default
+                        </span>
+                      )}
                     </div>
                   )}
                 </div>

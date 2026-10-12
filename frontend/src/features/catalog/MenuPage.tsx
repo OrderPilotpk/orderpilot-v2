@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { toast } from 'sonner';
 import { useCatalog } from '../../hooks/useCatalog';
 import { MenuItemForm } from './MenuItemForm';
@@ -136,10 +136,18 @@ export function MenuPage() {
     });
   };
 
+  // Visible item IDs based on active filter
+  const visibleItemIds = filteredItems.map((item) => item.id);
+
+  // Clear selection whenever category or search filter changes
+  useEffect(() => {
+    setSelectedItemIds([]);
+  }, [selectedCategory, searchQuery]);
+
   // Bulk Item Delete with instant optimistic UI + 10s Undo Toast
   const handleBulkDelete = () => {
-    if (selectedItemIds.length === 0) return;
-    const idsToDelete = [...selectedItemIds];
+    const idsToDelete = selectedItemIds.filter((id) => visibleItemIds.includes(id));
+    if (idsToDelete.length === 0) return;
     const count = idsToDelete.length;
 
     // 1. Optimistically hide all selected items immediately
@@ -186,16 +194,16 @@ export function MenuPage() {
     );
   };
 
+  const allFilteredSelected =
+    visibleItemIds.length > 0 && visibleItemIds.every((id) => selectedItemIds.includes(id));
+
   const toggleSelectAll = () => {
-    if (selectedItemIds.length === filteredItems.length && filteredItems.length > 0) {
-      setSelectedItemIds([]);
+    if (allFilteredSelected) {
+      setSelectedItemIds((prev) => prev.filter((id) => !visibleItemIds.includes(id)));
     } else {
-      setSelectedItemIds(filteredItems.map((i) => i.id));
+      setSelectedItemIds((prev) => Array.from(new Set([...prev, ...visibleItemIds])));
     }
   };
-
-  const allFilteredSelected =
-    filteredItems.length > 0 && selectedItemIds.length === filteredItems.length;
 
   return (
     <div className="space-y-6 relative">

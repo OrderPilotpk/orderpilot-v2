@@ -318,6 +318,7 @@ Route::prefix('v1')->group(function () {
 
                 // Deals & Combos Management (Must precede wildcard menu/{id} routes)
                 Route::get('menu/deals', [RestaurantDealController::class, 'index']);
+                Route::get('menu/deals/groups', [RestaurantDealController::class, 'indexGroups']);
                 Route::get('menu/{id}', [RestaurantMenuController::class, 'show']);
 
                 // Menu Flyers / Documents Upload
@@ -326,6 +327,7 @@ Route::prefix('v1')->group(function () {
                 // Catalog Mutations (Owner & Manager only)
                 Route::middleware('business.role:owner,manager')->group(function () {
                     Route::post('menu/deals', [RestaurantDealController::class, 'store']);
+                    Route::post('menu/deals/groups', [RestaurantDealController::class, 'storeGroup']);
                     Route::post('menu/deals/bulk-delete', [RestaurantDealController::class, 'bulkDestroy']);
                     Route::post('menu/deals/groups/rename', [RestaurantDealController::class, 'renameGroup']);
                     Route::post('menu/deals/groups/delete', [RestaurantDealController::class, 'deleteGroup']);
@@ -337,6 +339,7 @@ Route::prefix('v1')->group(function () {
                     Route::post('menu/items/bulk-delete', [RestaurantMenuController::class, 'bulkDestroy']);
                     Route::post('menu/bulk-import', [RestaurantMenuController::class, 'bulkImport']);
                     Route::post('menu/add-ons/detach', [RestaurantMenuController::class, 'detachAddOn']);
+                    Route::post('menu/add-ons/attach', [RestaurantMenuController::class, 'attachAddOn']);
                     Route::post('menu/add-ons/delete-by-name', [RestaurantMenuController::class, 'deleteAddOnByName']);
                     Route::post('menu/categories', [RestaurantMenuController::class, 'storeCategory']);
                     Route::patch('menu/categories/{id}', [RestaurantMenuController::class, 'updateCategory']);

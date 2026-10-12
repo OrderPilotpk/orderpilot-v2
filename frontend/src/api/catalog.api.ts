@@ -389,6 +389,17 @@ export const catalogApi = {
     });
   },
 
+  attachAddOn: async (addonItemId: string, parentItemIds: string[]): Promise<any> => {
+    const res = await apiClient<ApiResponse<any>>('/restaurant/menu/add-ons/attach', {
+      method: 'POST',
+      body: JSON.stringify({
+        addon_item_id: addonItemId,
+        parent_item_ids: parentItemIds,
+      }),
+    });
+    return res?.data ?? res;
+  },
+
   deleteAddOnByName: async (name: string): Promise<void> => {
     try {
       await apiClient('/restaurant/menu/add-ons/delete-by-name', {
