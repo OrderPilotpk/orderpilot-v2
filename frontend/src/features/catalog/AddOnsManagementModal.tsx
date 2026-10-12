@@ -61,6 +61,7 @@ export function AddOnsManagementModal({ isOpen, onClose }: AddOnsManagementModal
   const [createFormDishSearch, setCreateFormDishSearch] = useState('');
   const [selectedParentDishIds, setSelectedParentDishIds] = useState<string[]>([]);
   const [isCreating, setIsCreating] = useState(false);
+  const [pendingCreatedItem, setPendingCreatedItem] = useState<{ id: string; name: string } | null>(null);
 
   // Attach Existing Catalog Item State
   const [attachingCatalogItem, setAttachingCatalogItem] = useState<MenuItem | null>(null);
@@ -188,31 +189,44 @@ export function AddOnsManagementModal({ isOpen, onClose }: AddOnsManagementModal
 
     setIsCreating(true);
     try {
-      // 1. Create real menu item
-      const createdItem = await catalogApi.createMenuItem({
-        name: newAddonName.trim(),
-        price: numericPrice,
-        categoryId: resolvedCatId,
-        categoryName: categories.find((c) => c.id === resolvedCatId)?.name || '',
-        description: '',
-        isAvailable: newAddonAvailable,
-      });
+      let targetItemId = pendingCreatedItem?.id;
+      let targetItemName = pendingCreatedItem?.name || newAddonName.trim();
+
+      // 1. If not already created in catalog, create the real catalog item
+      if (!targetItemId) {
+        const createdItem = await catalogApi.createMenuItem({
+          name: newAddonName.trim(),
+          price: numericPrice,
+          categoryId: resolvedCatId,
+          categoryName: categories.find((c) => c.id === resolvedCatId)?.name || '',
+          description: '',
+          isAvailable: newAddonAvailable,
+        });
+        targetItemId = createdItem.id;
+        targetItemName = createdItem.name;
+        setPendingCreatedItem({ id: targetItemId, name: targetItemName });
+      }
 
       // 2. Attach to selected parent dishes if any
       if (selectedParentDishIds.length > 0) {
         try {
-          await catalogApi.attachAddOn(createdItem.id, selectedParentDishIds);
+          await catalogApi.attachAddOn(targetItemId, selectedParentDishIds);
         } catch (attachErr: any) {
-          toast.error('Add-on created in catalog, but attaching to dishes failed: ' + (attachErr?.message || 'Error'));
           await queryClient.invalidateQueries({ queryKey: ['menu-items'] });
+          toast.error(
+            `Add-on "${targetItemName}" was created in catalog, but attaching to dishes failed: ` +
+              (attachErr?.response?.data?.message || attachErr?.message || 'Error') +
+              '. Click Retry to attach.'
+          );
           setIsCreating(false);
           return;
         }
       }
 
       await queryClient.invalidateQueries({ queryKey: ['menu-items'] });
-      toast.success(`Add-on "${createdItem.name}" created and saved!`);
-      // Reset form
+      toast.success(`Add-on "${targetItemName}" created and saved!`);
+      // Reset form and clear pending state
+      setPendingCreatedItem(null);
       setNewAddonName('');
       setNewAddonPrice('');
       setSelectedParentDishIds([]);
@@ -280,7 +294,10 @@ export function AddOnsManagementModal({ isOpen, onClose }: AddOnsManagementModal
           <Button
             type="button"
             size="sm"
-            onClick={() => setShowCreateForm((prev) => !prev)}
+            onClick={() => {
+              setShowCreateForm((prev) => !prev);
+              setPendingCreatedItem(null);
+            }}
             className="text-xs bg-[#16A34A] hover:bg-[#15803D] text-white font-semibold gap-1.5 rounded-xl shrink-0"
           >
             {showCreateForm ? <X className="w-3.5 h-3.5" /> : <Plus className="w-3.5 h-3.5" />}
@@ -294,14 +311,36 @@ export function AddOnsManagementModal({ isOpen, onClose }: AddOnsManagementModal
             onSubmit={handleCreateAndAttach}
             className="p-4 rounded-2xl bg-emerald-50/50 border border-emerald-200/80 space-y-3.5 animate-in fade-in slide-in-from-top-2"
           >
+            {/* Partial Success / Pending Attachment Banner */}
+            {pendingCreatedItem && (
+              <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-900 text-xs flex items-center justify-between">
+                <div>
+                  <span className="font-bold">Item Created in Catalog:</span> "{pendingCreatedItem.name}".
+                  <p className="text-[11px] text-amber-800/80 mt-0.5">
+                    Attachment to dishes is pending. Retrying will only attach to selected dishes without creating a duplicate catalog item.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setPendingCreatedItem(null)}
+                  className="text-[11px] text-amber-800 hover:text-amber-950 underline font-semibold ml-2 shrink-0"
+                >
+                  Start New
+                </button>
+              </div>
+            )}
+
             <div className="flex items-center justify-between">
               <span className="text-xs font-bold text-emerald-900 flex items-center gap-1.5">
                 <Plus className="w-4 h-4 text-[#16A34A]" />
-                Create New Catalog Add-on & Attach to Dishes
+                {pendingCreatedItem ? 'Retry Attaching Add-on to Dishes' : 'Create New Catalog Add-on & Attach to Dishes'}
               </span>
               <button
                 type="button"
-                onClick={() => setShowCreateForm(false)}
+                onClick={() => {
+                  setShowCreateForm(false);
+                  setPendingCreatedItem(null);
+                }}
                 className="text-slate-400 hover:text-slate-600 text-xs"
               >
                 <X className="w-4 h-4" />
@@ -431,7 +470,10 @@ export function AddOnsManagementModal({ isOpen, onClose }: AddOnsManagementModal
                 type="button"
                 variant="outline"
                 size="sm"
-                onClick={() => setShowCreateForm(false)}
+                onClick={() => {
+                  setShowCreateForm(false);
+                  setPendingCreatedItem(null);
+                }}
                 className="text-xs rounded-xl"
               >
                 Cancel
@@ -445,12 +487,12 @@ export function AddOnsManagementModal({ isOpen, onClose }: AddOnsManagementModal
                 {isCreating ? (
                   <>
                     <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                    <span>Saving...</span>
+                    <span>{pendingCreatedItem ? 'Attaching...' : 'Saving...'}</span>
                   </>
                 ) : (
                   <>
                     <Check className="w-3.5 h-3.5" />
-                    <span>Create & Attach Add-on</span>
+                    <span>{pendingCreatedItem ? 'Retry Attaching Add-on' : 'Create & Attach Add-on'}</span>
                   </>
                 )}
               </Button>

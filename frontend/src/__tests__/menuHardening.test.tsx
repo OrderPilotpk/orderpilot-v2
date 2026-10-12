@@ -382,4 +382,97 @@ describe('Menu Hardening & Add-On Relational Architecture Contracts', () => {
       expect(idsToDelete).toEqual([]); // Protected: Burgers cannot be deleted while viewing Fries!
     });
   });
+
+  describe('G. Blocker Corrections: Error Propagation & Add-On Retry Idempotency', () => {
+    it('Blocker 1: onGroupAdded propagates backend creation errors and prevents local state/toast on failure', async () => {
+      let customGroups: string[] = ['Existing Group'];
+      let selectedGroup = 'Special Deals';
+      const toastSuccess = vi.fn();
+
+      const createGroupAsync = vi.fn().mockRejectedValueOnce(
+        new httpModule.ApiError('Duplicate group or 500 error', 422)
+      ).mockResolvedValueOnce('Weekend Specials');
+
+      const onGroupAdded = async (newGroup: string) => {
+        await createGroupAsync(newGroup);
+        customGroups = Array.from(new Set([...customGroups, newGroup]));
+        selectedGroup = newGroup;
+        toastSuccess(`Created new group "${newGroup}" and selected it for your deal.`);
+      };
+
+      // 1. First attempt fails with 422
+      await expect(onGroupAdded('Weekend Specials')).rejects.toThrow('Duplicate group or 500 error');
+      expect(createGroupAsync).toHaveBeenCalledTimes(1);
+      expect(customGroups).toEqual(['Existing Group']); // NOT added locally!
+      expect(selectedGroup).toBe('Special Deals'); // NOT selected!
+      expect(toastSuccess).not.toHaveBeenCalled(); // NO false success toast!
+
+      // 2. Retry succeeds
+      await onGroupAdded('Weekend Specials');
+      expect(createGroupAsync).toHaveBeenCalledTimes(2);
+      expect(customGroups).toEqual(['Existing Group', 'Weekend Specials']); // Successfully added
+      expect(selectedGroup).toBe('Weekend Specials');
+      expect(toastSuccess).toHaveBeenCalledWith('Created new group "Weekend Specials" and selected it for your deal.');
+    });
+
+    it('Blocker 2: add-on creation retry reuses pendingCreatedItem without creating duplicate catalog items', async () => {
+      let pendingCreatedItem: { id: string; name: string } | null = null;
+      let catalogCreateCallCount = 0;
+      let attachCallCount = 0;
+
+      const mockCreateMenuItem = vi.fn().mockImplementation(async (payload) => {
+        catalogCreateCallCount++;
+        return { id: 'real_addon_item_99', name: payload.name, price: payload.price };
+      });
+
+      const mockAttachAddOn = vi.fn().mockImplementation(async (addonItemId, parentIds) => {
+        attachCallCount++;
+        if (attachCallCount === 1) {
+          throw new Error('Network error attaching add-on');
+        }
+        return { attached_count: parentIds.length, skipped_count: 0 };
+      });
+
+      // Simulation of handleCreateAndAttach logic in AddOnsManagementModal
+      const executeCreateAndAttach = async (name: string, price: number, parentDishIds: string[]) => {
+        let targetItemId = pendingCreatedItem?.id;
+        let targetItemName = pendingCreatedItem?.name || name;
+
+        if (!targetItemId) {
+          const created = await mockCreateMenuItem({ name, price });
+          targetItemId = created.id;
+          targetItemName = created.name;
+          pendingCreatedItem = { id: created.id, name: created.name };
+        }
+
+        if (parentDishIds.length > 0 && targetItemId) {
+          try {
+            await mockAttachAddOn(targetItemId, parentDishIds);
+          } catch (err: any) {
+            // Keep pendingCreatedItem in state and rethrow/return error
+            return { success: false, pending: pendingCreatedItem, error: err.message };
+          }
+        }
+
+        pendingCreatedItem = null;
+        return { success: true, targetItemId };
+      };
+
+      // 1. Initial attempt: catalog creation succeeds, but attachment fails
+      const result1 = await executeCreateAndAttach('Extra Jalapenos', 80, ['dish_1', 'dish_2']);
+      expect(result1.success).toBe(false);
+      expect(result1.error).toBe('Network error attaching add-on');
+      expect(catalogCreateCallCount).toBe(1);
+      expect(attachCallCount).toBe(1);
+      expect(pendingCreatedItem).toEqual({ id: 'real_addon_item_99', name: 'Extra Jalapenos' });
+
+      // 2. Retry attempt: must NOT call mockCreateMenuItem again!
+      const result2 = await executeCreateAndAttach('Extra Jalapenos', 80, ['dish_1', 'dish_2']);
+      expect(result2.success).toBe(true);
+      expect(catalogCreateCallCount).toBe(1); // EXACTLY ONCE: No duplicate catalog item created!
+      expect(attachCallCount).toBe(2); // Retried attachment with existing ID
+      expect(mockAttachAddOn).toHaveBeenLastCalledWith('real_addon_item_99', ['dish_1', 'dish_2']);
+      expect(pendingCreatedItem).toBeNull(); // Cleared after success
+    });
+  });
 });

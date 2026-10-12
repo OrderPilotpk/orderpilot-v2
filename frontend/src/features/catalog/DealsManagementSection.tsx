@@ -1029,11 +1029,7 @@ export function DealsManagementSection({ onBackToMenu }: DealsManagementSectionP
           showToast(`Group "${groupNameToDelete}" deleted`);
         }}
         onGroupAdded={async (newGroup) => {
-          try {
-            await createGroupAsync(newGroup);
-          } catch (err: any) {
-            console.error('Failed to persist deal group:', err);
-          }
+          await createGroupAsync(newGroup);
           const updated = Array.from(new Set([...customGroups, newGroup]));
           saveCustomGroups(updated);
           setGroupName(newGroup);
