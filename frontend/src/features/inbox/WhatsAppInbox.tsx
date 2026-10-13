@@ -258,6 +258,7 @@ export function WhatsAppInbox() {
   const pendingSendsRef = useRef<Set<string>>(new Set());
   const [pendingSendConvIds, setPendingSendConvIds] = useState<Set<string>>(new Set());
   const conversationClientMessageIdRef = useRef<Map<string, string>>(new Map());
+  const manuallyUnreadActiveConvIdRef = useRef<string | null>(null);
 
   const setConversationFailedDraft = (convId: string, draft: FailedMessageDraft | null) => {
     if (draft) {
@@ -600,6 +601,9 @@ export function WhatsAppInbox() {
     prevLastMessageKeyRef.current = lastMessageKey;
 
     if (isThreadChanged) {
+      if (manuallyUnreadActiveConvIdRef.current && manuallyUnreadActiveConvIdRef.current !== activeConv.id) {
+        manuallyUnreadActiveConvIdRef.current = null;
+      }
       contextRequestIdRef.current++;
       seenMessageIdsRef.current = new Set(sortedMessages.map((m) => m.id));
       setIsSelectionMode(false);
@@ -743,7 +747,19 @@ export function WhatsAppInbox() {
 
   // Mark read when selecting an unread conversation
   useEffect(() => {
-    if (activeConv?.id && (activeConv.unreadCount > 0 || activeConv.isManuallyUnread)) {
+    if (!activeConv?.id) return;
+
+    // Guard: When operator manually marks the active conversation unread, preserve it while active
+    if (manuallyUnreadActiveConvIdRef.current === activeConv.id) {
+      // If a real incoming message arrives (unreadCount > 0), clear suppression and allow auto-read
+      if (activeConv.unreadCount > 0) {
+        manuallyUnreadActiveConvIdRef.current = null;
+      } else {
+        return;
+      }
+    }
+
+    if (activeConv.unreadCount > 0 || activeConv.isManuallyUnread) {
       markAsRead(activeConv.id).catch((err) => {
         console.warn(`[Inbox] Auto markAsRead rejected for conversation ${activeConv.id}:`, err);
       });
@@ -1079,9 +1095,17 @@ export function WhatsAppInbox() {
   const handleToggleReadStatus = async (conv: Conversation) => {
     try {
       if (conv.isManuallyUnread || conv.unreadCount > 0) {
+        if (manuallyUnreadActiveConvIdRef.current === conv.id) {
+          manuallyUnreadActiveConvIdRef.current = null;
+        }
+        setSelectedConv((prev) => (prev && prev.id === conv.id ? { ...prev, isManuallyUnread: false, unreadCount: 0 } : prev));
         await markAsRead(conv.id);
         toast.success('Marked as read');
       } else {
+        if (activeConvIdRef.current === conv.id) {
+          manuallyUnreadActiveConvIdRef.current = conv.id;
+        }
+        setSelectedConv((prev) => (prev && prev.id === conv.id ? { ...prev, isManuallyUnread: true } : prev));
         await markAsUnread(conv.id);
         toast.success('Marked as unread');
       }
@@ -1311,13 +1335,17 @@ export function WhatsAppInbox() {
                   <button
                     type="button"
                     onClick={() => {
+                      const isNewlyOpened = activeConvId !== conv.id;
                       activeConvIdRef.current = conv.id;
                       contextRequestIdRef.current++;
                       setActiveConvId(conv.id);
                       setSelectedConv(conv);
                       setShowMobileChat(true);
                       setSearchParams({ conversation: conv.id }, { replace: true });
-                      if (hasUnread) {
+                      if (hasUnread && (isNewlyOpened || manuallyUnreadActiveConvIdRef.current !== conv.id)) {
+                        if (isNewlyOpened) {
+                          manuallyUnreadActiveConvIdRef.current = null;
+                        }
                         markAsRead(conv.id).catch((err) => {
                           console.warn(`[Inbox] markAsRead rejected for conversation ${conv.id}:`, err);
                         });
@@ -1800,8 +1828,17 @@ export function WhatsAppInbox() {
                         }}
                         className="w-full px-3 py-2 text-left hover:bg-slate-50 flex items-center gap-2 text-slate-700"
                       >
-                        <Mail className="w-3.5 h-3.5 text-blue-600" />
-                        <span>Mark as Unread</span>
+                        {activeConv.isManuallyUnread || activeConv.unreadCount > 0 ? (
+                          <>
+                            <MailCheck className="w-3.5 h-3.5 text-blue-600" />
+                            <span>Mark as Read</span>
+                          </>
+                        ) : (
+                          <>
+                            <Mail className="w-3.5 h-3.5 text-blue-600" />
+                            <span>Mark as Unread</span>
+                          </>
+                        )}
                       </button>
 
                       <button
