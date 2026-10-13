@@ -45,16 +45,26 @@ class SendWhatsAppMessage implements ShouldQueue
 
         $clientMessageId = $this->options['client_message_id'] ?? null;
         $messageId = $this->options['message_id'] ?? null;
+        $hasExplicitMessageRef = ($clientMessageId !== null && $clientMessageId !== '') || ($messageId !== null && $messageId !== '');
         $messageModel = null;
 
         if ($clientMessageId) {
-            $messageModel = Message::where('business_id', $this->businessId)
+            $messageModel = Message::withTrashed()
+                ->where('business_id', $this->businessId)
                 ->where('client_message_id', $clientMessageId)
                 ->first();
         } elseif ($messageId) {
-            $messageModel = Message::where('business_id', $this->businessId)
+            $messageModel = Message::withTrashed()
+                ->where('business_id', $this->businessId)
                 ->where('id', $messageId)
                 ->first();
+        }
+
+        // Safety Guard: Explicitly referenced message must exist for this tenant, otherwise suppress to prevent block policy bypass
+        if ($hasExplicitMessageRef && ! $messageModel) {
+            Log::warning("SendWhatsAppMessage: Referenced message was not found for business {$this->businessId}. Suppressing delivery to prevent block policy bypass.");
+
+            return;
         }
 
         // Retry Safety Guard: If message was already terminal failed due to conversation block suppression, do not send

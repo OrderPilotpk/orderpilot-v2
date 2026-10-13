@@ -452,4 +452,269 @@ class QueuedMessageBlockSafetyTest extends TestCase
 
         $job->handle($mockGateway);
     }
+
+    /**
+     * Scenario 10: Queued operator message soft-deleted, then conversation blocked: gateway never called.
+     */
+    public function test_queued_operator_message_soft_deleted_then_conversation_blocked_suppresses_delivery(): void
+    {
+        $message = Message::create([
+            'business_id' => $this->business->id,
+            'conversation_id' => $this->conversation->id,
+            'client_message_id' => 'op-soft-del-blocked-1',
+            'direction' => 'outbound',
+            'sender_type' => 'operator',
+            'content' => 'Soft-deleted operator message',
+            'status' => 'queued',
+        ]);
+
+        // Soft-delete the queued message before worker execution
+        $message->delete();
+        $this->assertSoftDeleted('messages', ['id' => $message->id]);
+
+        // Conversation is subsequently blocked
+        $this->conversation->update(['blocked_at' => now()]);
+
+        $mockGateway = $this->createMock(WhatsAppGateway::class);
+        $mockGateway->expects($this->never())->method('sendMessage');
+
+        $job = new SendWhatsAppMessage(
+            $this->business->id,
+            (string) $this->customer->whatsapp_jid,
+            $message->content,
+            ['client_message_id' => 'op-soft-del-blocked-1']
+        );
+
+        $job->handle($mockGateway);
+
+        $freshMsg = Message::withTrashed()->find($message->id);
+        $this->assertNotNull($freshMsg);
+        $this->assertEquals('failed', $freshMsg->status);
+        $this->assertEquals('conversation_blocked', $freshMsg->metadata['failure_reason'] ?? null);
+        $this->assertNotNull($freshMsg->deleted_at, 'Message must remain soft-deleted');
+    }
+
+    /**
+     * Scenario 11: Queued AI message soft-deleted, then blocked: gateway never called.
+     */
+    public function test_queued_ai_message_soft_deleted_then_blocked_suppresses_delivery(): void
+    {
+        $this->conversation->update(['handling_mode' => 'ai']);
+
+        $message = Message::create([
+            'business_id' => $this->business->id,
+            'conversation_id' => $this->conversation->id,
+            'client_message_id' => 'ai-soft-del-blocked-1',
+            'direction' => 'outbound',
+            'sender_type' => 'ai',
+            'content' => 'Soft-deleted AI message',
+            'status' => 'queued',
+        ]);
+
+        $message->delete();
+        $this->assertSoftDeleted('messages', ['id' => $message->id]);
+
+        $this->conversation->update(['blocked_at' => now()]);
+
+        $mockGateway = $this->createMock(WhatsAppGateway::class);
+        $mockGateway->expects($this->never())->method('sendMessage');
+
+        $job = new SendWhatsAppMessage(
+            $this->business->id,
+            (string) $this->customer->whatsapp_jid,
+            $message->content,
+            ['client_message_id' => 'ai-soft-del-blocked-1']
+        );
+
+        $job->handle($mockGateway);
+
+        $freshMsg = Message::withTrashed()->find($message->id);
+        $this->assertNotNull($freshMsg);
+        $this->assertEquals('failed', $freshMsg->status);
+        $this->assertEquals('conversation_blocked', $freshMsg->metadata['failure_reason'] ?? null);
+        $this->assertNotNull($freshMsg->deleted_at);
+    }
+
+    /**
+     * Scenario 12: Suppression metadata can still be verified on the soft-deleted record.
+     */
+    public function test_suppression_metadata_can_be_verified_on_soft_deleted_record(): void
+    {
+        $message = Message::create([
+            'business_id' => $this->business->id,
+            'conversation_id' => $this->conversation->id,
+            'client_message_id' => 'meta-check-soft-del-1',
+            'direction' => 'outbound',
+            'sender_type' => 'operator',
+            'content' => 'Metadata verification test',
+            'status' => 'queued',
+            'metadata' => ['initial_tag' => 'inbox_bulk_delete'],
+        ]);
+
+        $message->delete();
+        $this->conversation->update(['blocked_at' => now()]);
+
+        $mockGateway = $this->createMock(WhatsAppGateway::class);
+        $mockGateway->expects($this->never())->method('sendMessage');
+
+        $job = new SendWhatsAppMessage(
+            $this->business->id,
+            (string) $this->customer->whatsapp_jid,
+            $message->content,
+            ['client_message_id' => 'meta-check-soft-del-1']
+        );
+
+        $job->handle($mockGateway);
+
+        $freshMsg = Message::withTrashed()->find($message->id);
+        $this->assertEquals('failed', $freshMsg->status);
+        $this->assertEquals('conversation_blocked', $freshMsg->metadata['failure_reason']);
+        $this->assertNotEmpty($freshMsg->metadata['suppressed_at']);
+        $this->assertEquals('inbox_bulk_delete', $freshMsg->metadata['initial_tag']);
+        $this->assertNotNull($freshMsg->deleted_at);
+    }
+
+    /**
+     * Scenario 13: message_id lookup honors the same safety rule.
+     */
+    public function test_message_id_lookup_honors_soft_deleted_block_safety_rule(): void
+    {
+        $message = Message::create([
+            'business_id' => $this->business->id,
+            'conversation_id' => $this->conversation->id,
+            'client_message_id' => 'msg-id-check-1',
+            'direction' => 'outbound',
+            'sender_type' => 'operator',
+            'content' => 'Message ID lookup test',
+            'status' => 'queued',
+        ]);
+
+        $message->delete();
+        $this->conversation->update(['blocked_at' => now()]);
+
+        $mockGateway = $this->createMock(WhatsAppGateway::class);
+        $mockGateway->expects($this->never())->method('sendMessage');
+
+        // Reference by direct message_id instead of client_message_id
+        $job = new SendWhatsAppMessage(
+            $this->business->id,
+            (string) $this->customer->whatsapp_jid,
+            $message->content,
+            ['message_id' => $message->id]
+        );
+
+        $job->handle($mockGateway);
+
+        $freshMsg = Message::withTrashed()->find($message->id);
+        $this->assertEquals('failed', $freshMsg->status);
+        $this->assertEquals('conversation_blocked', $freshMsg->metadata['failure_reason']);
+    }
+
+    /**
+     * Scenario 14: Retry after unblock does not send previously suppressed message.
+     */
+    public function test_retry_after_unblock_does_not_send_previously_suppressed_soft_deleted_message(): void
+    {
+        $message = Message::create([
+            'business_id' => $this->business->id,
+            'conversation_id' => $this->conversation->id,
+            'client_message_id' => 'soft-del-retry-test-1',
+            'direction' => 'outbound',
+            'sender_type' => 'operator',
+            'content' => 'Retry after unblock test',
+            'status' => 'queued',
+        ]);
+
+        $message->delete();
+        $this->conversation->update(['blocked_at' => now()]);
+
+        $mockGateway = $this->createMock(WhatsAppGateway::class);
+        $mockGateway->expects($this->never())->method('sendMessage');
+
+        $job = new SendWhatsAppMessage(
+            $this->business->id,
+            (string) $this->customer->whatsapp_jid,
+            $message->content,
+            ['client_message_id' => 'soft-del-retry-test-1']
+        );
+
+        // Run 1: Suppressed
+        $job->handle($mockGateway);
+
+        $freshMsg = Message::withTrashed()->find($message->id);
+        $this->assertEquals('failed', $freshMsg->status);
+        $this->assertEquals('conversation_blocked', $freshMsg->metadata['failure_reason']);
+
+        // Unblock conversation
+        $this->conversation->update(['blocked_at' => null]);
+
+        // Run 2: Worker retry after unblock
+        $retryJob = new SendWhatsAppMessage(
+            $this->business->id,
+            (string) $this->customer->whatsapp_jid,
+            $message->content,
+            ['client_message_id' => 'soft-del-retry-test-1']
+        );
+        $retryJob->handle($mockGateway);
+
+        // Message remains failed and gateway was never called
+        $this->assertEquals('failed', Message::withTrashed()->find($message->id)->status);
+    }
+
+    /**
+     * Scenario 15: Another tenant's soft-deleted message cannot be resolved.
+     */
+    public function test_another_tenant_soft_deleted_message_cannot_be_resolved(): void
+    {
+        $businessB = Business::create([
+            'name' => 'Pizza House',
+            'slug' => 'pizza-house',
+            'type' => 'restaurant',
+            'settings' => ['features' => ['baileys_gateway' => true]],
+        ]);
+
+        $customerB = Customer::create([
+            'business_id' => $businessB->id,
+            'name' => 'B Customer',
+            'phone' => '+923007778899',
+            'whatsapp_jid' => '923007778899@s.whatsapp.net',
+        ]);
+
+        $convB = Conversation::create([
+            'business_id' => $businessB->id,
+            'customer_id' => $customerB->id,
+            'channel' => 'whatsapp',
+            'remote_jid' => '923007778899@s.whatsapp.net',
+        ]);
+
+        $msgB = Message::create([
+            'business_id' => $businessB->id,
+            'conversation_id' => $convB->id,
+            'client_message_id' => 'tenant-b-msg-1',
+            'direction' => 'outbound',
+            'sender_type' => 'operator',
+            'content' => 'Tenant B message',
+            'status' => 'queued',
+        ]);
+
+        $msgB->delete();
+
+        $mockGateway = $this->createMock(WhatsAppGateway::class);
+        $mockGateway->expects($this->never())->method('sendMessage');
+
+        // Business A tries to execute a job referencing Tenant B's soft-deleted message
+        $job = new SendWhatsAppMessage(
+            $this->business->id,
+            (string) $this->customer->whatsapp_jid,
+            'Malicious attempt',
+            ['client_message_id' => 'tenant-b-msg-1']
+        );
+
+        $job->handle($mockGateway);
+
+        // Verify Tenant B's message was never modified or suppressed by Tenant A's worker
+        $freshB = Message::withTrashed()->find($msgB->id);
+        $this->assertEquals('queued', $freshB->status);
+        $this->assertArrayNotHasKey('failure_reason', $freshB->metadata ?? []);
+    }
 }
