@@ -56,6 +56,7 @@ describe('INB-05: Historical Message Search Isolation', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     useWorkspaceStore.getState().setWorkspace({ id: 'biz_inb05_test', vertical: 'restaurant' });
+    useWorkspaceStore.getState().setUser({ id: 'user_inb05', role: 'owner' });
 
     queryClient = new QueryClient({
       defaultOptions: {

@@ -210,9 +210,21 @@ export function WhatsAppInbox() {
 
   const { customers } = useCustomers();
   const { openOrderDetail, openBookingDetail, openAppointmentDetail, openInquiryDetail } = useUIStore();
-  const { currentWorkspace } = useWorkspaceStore();
+  const { currentWorkspace, currentUser, businesses } = useWorkspaceStore();
   const config = getVerticalConfig(currentWorkspace.vertical);
   const customerAdapter = getCustomerContextAdapter(currentWorkspace.vertical);
+
+  // INB-10: Determine permitted role for active workspace
+  // Owner & Manager: allowed destructive management actions
+  // Operator / Unknown / Uninitialized: restricted
+  const isUserInitialized = Boolean(currentUser?.id && currentWorkspace?.id);
+  const activeBizMembership = businesses?.find((b) => b.id === currentWorkspace.id);
+  const resolvedRole = activeBizMembership?.role || (isUserInitialized ? currentUser?.role : null);
+
+  const canManageInbox = Boolean(
+    isUserInitialized &&
+    (resolvedRole === 'owner' || resolvedRole === 'manager')
+  );
 
   const [activeConvId, setActiveConvId] = useState<string>('');
   const [showMobileChat, setShowMobileChat] = useState(false);
@@ -279,6 +291,27 @@ export function WhatsAppInbox() {
       });
     }
   };
+
+  // INB-10: Guard against stale selection or modals on role / workspace switch
+  const prevWorkspaceIdRef = useRef(currentWorkspace.id);
+  const prevCanManageInboxRef = useRef(canManageInbox);
+
+  useEffect(() => {
+    const workspaceChanged = prevWorkspaceIdRef.current !== currentWorkspace.id;
+    const canManageChanged = prevCanManageInboxRef.current !== canManageInbox;
+    prevWorkspaceIdRef.current = currentWorkspace.id;
+    prevCanManageInboxRef.current = canManageInbox;
+
+    if (!canManageInbox || workspaceChanged || canManageChanged) {
+      if (!canManageInbox || workspaceChanged) {
+        setClearModalConv(null);
+        setBlockModalData(null);
+        setIsBulkDeleteModalOpen(false);
+        setIsSelectionMode(false);
+        setSelectedMessageIds([]);
+      }
+    }
+  }, [canManageInbox, currentWorkspace.id]);
 
   const hasTargetParam = Boolean(targetCustomerId || targetConvId || targetPhone);
 
@@ -772,6 +805,9 @@ export function WhatsAppInbox() {
   }, [activeConv?.id, activeConv?.unreadCount, activeConv?.isManuallyUnread, markAsRead]);
 
   const handleCreateTest = async () => {
+    if (!canManageInbox) {
+      return;
+    }
     try {
       const newConv = await createTestConversation();
       if (newConv?.id) {
@@ -1120,7 +1156,10 @@ export function WhatsAppInbox() {
   };
 
   const handleConfirmBlock = async () => {
-    if (!blockModalData) return;
+    if (!canManageInbox || !blockModalData) {
+      setBlockModalData(null);
+      return;
+    }
     try {
       if (blockModalData.isBlock) {
         await blockConversation(blockModalData.conv.id);
@@ -1137,7 +1176,10 @@ export function WhatsAppInbox() {
   };
 
   const handleConfirmClearChat = async () => {
-    if (!clearModalConv) return;
+    if (!canManageInbox || !clearModalConv) {
+      setClearModalConv(null);
+      return;
+    }
     const targetConvId = clearModalConv.id;
     try {
       await clearChat(targetConvId);
@@ -1187,12 +1229,14 @@ export function WhatsAppInbox() {
   };
 
   const handleToggleSelectMessage = (msgId: string) => {
+    if (!canManageInbox) return;
     setSelectedMessageIds((prev) =>
       prev.includes(msgId) ? prev.filter((id) => id !== msgId) : [...prev, msgId]
     );
   };
 
   const handleSelectAllMessages = () => {
+    if (!canManageInbox) return;
     if (selectedMessageIds.length === sortedMessages.length) {
       setSelectedMessageIds([]);
     } else {
@@ -1201,7 +1245,12 @@ export function WhatsAppInbox() {
   };
 
   const handleConfirmBulkDelete = async () => {
-    if (!activeConv || selectedMessageIds.length === 0) return;
+    if (!canManageInbox || !activeConv || selectedMessageIds.length === 0) {
+      setIsBulkDeleteModalOpen(false);
+      setIsSelectionMode(false);
+      setSelectedMessageIds([]);
+      return;
+    }
     try {
       const res = await bulkDeleteMessages({
         conversationId: activeConv.id,
@@ -1254,17 +1303,19 @@ export function WhatsAppInbox() {
               Chats
             </h2>
             <div className="flex items-center gap-1.5">
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={handleCreateTest}
-                disabled={isCreatingTest}
-                className="h-7 px-2 text-[11px] font-semibold border-slate-200 hover:bg-slate-50 text-slate-700 flex items-center gap-1 rounded-lg"
-                title="Create a local test conversation to test AI, orders and receipts"
-              >
-                <Plus className="w-3 h-3 text-[#16A34A]" />
-                <span>New Test Conv</span>
-              </Button>
+              {canManageInbox && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={handleCreateTest}
+                  disabled={isCreatingTest}
+                  className="h-7 px-2 text-[11px] font-semibold border-slate-200 hover:bg-slate-50 text-slate-700 flex items-center gap-1 rounded-lg"
+                  title="Create a local test conversation to test AI, orders and receipts"
+                >
+                  <Plus className="w-3 h-3 text-[#16A34A]" />
+                  <span>New Test Conv</span>
+                </Button>
+              )}
               <span className="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200/60 shrink-0">
                 {pagination?.total !== undefined ? pagination.total : conversations.length}
               </span>
@@ -1583,46 +1634,50 @@ export function WhatsAppInbox() {
                           )}
                         </button>
 
-                        <div className="my-1 border-t border-slate-100" />
+                        {canManageInbox && (
+                          <>
+                            <div className="my-1 border-t border-slate-100" />
 
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setOpenMenuConvId(null);
-                            setClearModalConv(conv);
-                          }}
-                          className="w-full px-3 py-2 text-left hover:bg-slate-50 flex items-center gap-2 text-slate-700"
-                        >
-                          <Trash2 className="w-3.5 h-3.5 text-slate-500" />
-                          <span>Clear Chat History</span>
-                        </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setOpenMenuConvId(null);
+                                setClearModalConv(conv);
+                              }}
+                              className="w-full px-3 py-2 text-left hover:bg-slate-50 flex items-center gap-2 text-slate-700"
+                            >
+                              <Trash2 className="w-3.5 h-3.5 text-slate-500" />
+                              <span>Clear Chat History</span>
+                            </button>
 
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setOpenMenuConvId(null);
-                            setBlockModalData({
-                              conv,
-                              isBlock: !conv.isBlocked,
-                            });
-                          }}
-                          className={cn(
-                            'w-full px-3 py-2 text-left hover:bg-slate-50 flex items-center gap-2',
-                            conv.isBlocked ? 'text-emerald-700' : 'text-rose-700'
-                          )}
-                        >
-                          {conv.isBlocked ? (
-                            <>
-                              <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
-                              <span>Unblock Contact</span>
-                            </>
-                          ) : (
-                            <>
-                              <Ban className="w-3.5 h-3.5 text-rose-600" />
-                              <span>Block Contact</span>
-                            </>
-                          )}
-                        </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setOpenMenuConvId(null);
+                                setBlockModalData({
+                                  conv,
+                                  isBlock: !conv.isBlocked,
+                                });
+                              }}
+                              className={cn(
+                                'w-full px-3 py-2 text-left hover:bg-slate-50 flex items-center gap-2',
+                                conv.isBlocked ? 'text-emerald-700' : 'text-rose-700'
+                              )}
+                            >
+                              {conv.isBlocked ? (
+                                <>
+                                  <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
+                                  <span>Unblock Contact</span>
+                                </>
+                              ) : (
+                                <>
+                                  <Ban className="w-3.5 h-3.5 text-rose-600" />
+                                  <span>Block Contact</span>
+                                </>
+                              )}
+                            </button>
+                          </>
+                        )}
                       </div>
                     )}
                   </div>
@@ -1750,21 +1805,23 @@ export function WhatsAppInbox() {
                 </Button>
 
                 {/* Multi-Select Toggle */}
-                <Button
-                  size="sm"
-                  variant={isSelectionMode ? 'default' : 'ghost'}
-                  onClick={() => {
-                    setIsSelectionMode((prev) => !prev);
-                    setSelectedMessageIds([]);
-                  }}
-                  className={cn(
-                    'h-8 w-8 p-0 rounded-lg',
-                    isSelectionMode ? 'bg-[#16A34A] text-white' : 'text-slate-600 hover:bg-slate-100'
-                  )}
-                  title="Select messages to delete"
-                >
-                  <CheckSquare className="w-4 h-4" />
-                </Button>
+                {canManageInbox && (
+                  <Button
+                    size="sm"
+                    variant={isSelectionMode ? 'default' : 'ghost'}
+                    onClick={() => {
+                      setIsSelectionMode((prev) => !prev);
+                      setSelectedMessageIds([]);
+                    }}
+                    className={cn(
+                      'h-8 w-8 p-0 rounded-lg',
+                      isSelectionMode ? 'bg-[#16A34A] text-white' : 'text-slate-600 hover:bg-slate-100'
+                    )}
+                    title="Select messages to delete"
+                  >
+                    <CheckSquare className="w-4 h-4" />
+                  </Button>
+                )}
 
                 {/* AI Handling Controls */}
                 {isAiActiveMode && (
@@ -1909,46 +1966,50 @@ export function WhatsAppInbox() {
                         )}
                       </button>
 
-                      <div className="my-1 border-t border-slate-100" />
+                      {canManageInbox && (
+                        <>
+                          <div className="my-1 border-t border-slate-100" />
 
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setIsHeaderMenuOpen(false);
-                          setClearModalConv(activeConv);
-                        }}
-                        className="w-full px-3 py-2 text-left hover:bg-slate-50 flex items-center gap-2 text-slate-700"
-                      >
-                        <Trash2 className="w-3.5 h-3.5 text-slate-500" />
-                        <span>Clear Chat History</span>
-                      </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setIsHeaderMenuOpen(false);
+                              setClearModalConv(activeConv);
+                            }}
+                            className="w-full px-3 py-2 text-left hover:bg-slate-50 flex items-center gap-2 text-slate-700"
+                          >
+                            <Trash2 className="w-3.5 h-3.5 text-slate-500" />
+                            <span>Clear Chat History</span>
+                          </button>
 
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setIsHeaderMenuOpen(false);
-                          setBlockModalData({
-                            conv: activeConv,
-                            isBlock: !activeConv.isBlocked,
-                          });
-                        }}
-                        className={cn(
-                          'w-full px-3 py-2 text-left hover:bg-slate-50 flex items-center gap-2',
-                          activeConv.isBlocked ? 'text-emerald-700' : 'text-rose-700'
-                        )}
-                      >
-                        {activeConv.isBlocked ? (
-                          <>
-                            <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
-                            <span>Unblock Contact</span>
-                          </>
-                        ) : (
-                          <>
-                            <Ban className="w-3.5 h-3.5 text-rose-600" />
-                            <span>Block Contact</span>
-                          </>
-                        )}
-                      </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setIsHeaderMenuOpen(false);
+                              setBlockModalData({
+                                conv: activeConv,
+                                isBlock: !activeConv.isBlocked,
+                              });
+                            }}
+                            className={cn(
+                              'w-full px-3 py-2 text-left hover:bg-slate-50 flex items-center gap-2',
+                              activeConv.isBlocked ? 'text-emerald-700' : 'text-rose-700'
+                            )}
+                          >
+                            {activeConv.isBlocked ? (
+                              <>
+                                <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
+                                <span>Unblock Contact</span>
+                              </>
+                            ) : (
+                              <>
+                                <Ban className="w-3.5 h-3.5 text-rose-600" />
+                                <span>Block Contact</span>
+                              </>
+                            )}
+                          </button>
+                        </>
+                      )}
                     </div>
                   )}
                 </div>
@@ -2033,7 +2094,7 @@ export function WhatsAppInbox() {
             )}
 
             {/* Selection Mode Actions Bar */}
-            {isSelectionMode && (
+            {canManageInbox && isSelectionMode && (
               <div className="px-4 py-2 bg-emerald-50 border-b border-emerald-200 flex items-center justify-between gap-2 shrink-0 animate-in slide-in-from-top duration-150">
                 <div className="flex items-center gap-2 text-xs text-emerald-900 font-semibold">
                   <span>{selectedMessageIds.length} message(s) selected</span>
@@ -2079,18 +2140,20 @@ export function WhatsAppInbox() {
                     <strong>CONVERSATION BLOCKED:</strong> AI responses and outbound messaging are disabled.
                   </span>
                 </div>
-                <Button
-                  size="sm"
-                  onClick={() =>
-                    setBlockModalData({
-                      conv: activeConv,
-                      isBlock: false,
-                    })
-                  }
-                  className="h-6 px-2 text-[11px] font-bold bg-rose-600 hover:bg-rose-700 text-white rounded"
-                >
-                  Unblock Contact
-                </Button>
+                {canManageInbox && (
+                  <Button
+                    size="sm"
+                    onClick={() =>
+                      setBlockModalData({
+                        conv: activeConv,
+                        isBlock: false,
+                      })
+                    }
+                    className="h-6 px-2 text-[11px] font-bold bg-rose-600 hover:bg-rose-700 text-white rounded"
+                  >
+                    Unblock Contact
+                  </Button>
+                )}
               </div>
             ) : activeConv.isTest ? (
               <div className="px-4 py-2 text-xs font-medium bg-amber-50 border-b border-amber-200 text-amber-900 flex items-center justify-between shrink-0">
@@ -2172,7 +2235,7 @@ export function WhatsAppInbox() {
                           isNew && 'message-rise-in'
                         )}
                       >
-                        {isSelectionMode && (
+                        {canManageInbox && isSelectionMode && (
                           <button
                             type="button"
                             onClick={() => handleToggleSelectMessage(msg.id)}
@@ -2204,7 +2267,7 @@ export function WhatsAppInbox() {
                           isNew && 'message-rise-in'
                         )}
                       >
-                        {isSelectionMode && (
+                        {canManageInbox && isSelectionMode && (
                           <button
                             type="button"
                             onClick={() => handleToggleSelectMessage(msg.id)}
@@ -2266,7 +2329,7 @@ export function WhatsAppInbox() {
                         isNew && 'message-rise-in'
                       )}
                     >
-                      {isSelectionMode && !isOutbound && (
+                      {canManageInbox && isSelectionMode && !isOutbound && (
                         <button
                           type="button"
                           onClick={() => handleToggleSelectMessage(msg.id)}
@@ -2391,7 +2454,7 @@ export function WhatsAppInbox() {
                         </div>
                       </div>
 
-                      {isSelectionMode && isOutbound && (
+                      {canManageInbox && isSelectionMode && isOutbound && (
                         <button
                           type="button"
                           onClick={() => handleToggleSelectMessage(msg.id)}
@@ -2438,18 +2501,20 @@ export function WhatsAppInbox() {
                     <Ban className="w-4 h-4 text-rose-600 shrink-0" />
                     <span>This conversation is blocked. Unblock contact to send messages.</span>
                   </div>
-                  <Button
-                    size="sm"
-                    onClick={() =>
-                      setBlockModalData({
-                        conv: activeConv,
-                        isBlock: false,
-                      })
-                    }
-                    className="h-7 px-2.5 text-xs font-bold bg-rose-600 hover:bg-rose-700 text-white shrink-0"
-                  >
-                    Unblock Contact
-                  </Button>
+                  {canManageInbox && (
+                    <Button
+                      size="sm"
+                      onClick={() =>
+                        setBlockModalData({
+                          conv: activeConv,
+                          isBlock: false,
+                        })
+                      }
+                      className="h-7 px-2.5 text-xs font-bold bg-rose-600 hover:bg-rose-700 text-white shrink-0"
+                    >
+                      Unblock Contact
+                    </Button>
+                  )}
                 </div>
               ) : (
                 !isHumanMode && (
@@ -2747,7 +2812,7 @@ export function WhatsAppInbox() {
 
       {/* MODAL: Clear Chat History Confirmation */}
       <ConfirmModal
-        isOpen={Boolean(clearModalConv)}
+        isOpen={Boolean(canManageInbox && clearModalConv)}
         onClose={() => setClearModalConv(null)}
         onConfirm={handleConfirmClearChat}
         title="Clear Chat History?"
@@ -2758,7 +2823,7 @@ export function WhatsAppInbox() {
 
       {/* MODAL: Block / Unblock Confirmation */}
       <ConfirmModal
-        isOpen={Boolean(blockModalData)}
+        isOpen={Boolean(canManageInbox && blockModalData)}
         onClose={() => setBlockModalData(null)}
         onConfirm={handleConfirmBlock}
         title={
@@ -2777,7 +2842,7 @@ export function WhatsAppInbox() {
 
       {/* MODAL: Bulk Delete Selected Messages Confirmation */}
       <ConfirmModal
-        isOpen={isBulkDeleteModalOpen}
+        isOpen={Boolean(canManageInbox && isBulkDeleteModalOpen)}
         onClose={() => setIsBulkDeleteModalOpen(false)}
         onConfirm={handleConfirmBulkDelete}
         title="Delete Selected Messages?"
