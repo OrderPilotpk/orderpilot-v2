@@ -28,16 +28,17 @@ class ConversationController extends Controller
         $page = max(1, (int) $request->input('page', 1));
         $search = $request->input('search');
         $filter = $request->input('filter', 'all');
+        $customerId = $request->input('customer_id');
 
         // If explicitly requested without pagination parameters, return collection of summaries
-        if (! $request->has('page') && ! $request->has('per_page') && ! $request->has('search')) {
+        if (! $request->has('page') && ! $request->has('per_page') && ! $request->has('search') && ! $request->has('customer_id')) {
             $conversations = $this->conversationService->getConversations($filter);
             $formatted = $conversations->map(fn (Conversation $c) => $this->conversationService->formatForFrontend($c));
 
             return ApiResponse::success($formatted);
         }
 
-        $paginator = $this->conversationService->getConversationSummaries($perPage, $page, $search, $filter);
+        $paginator = $this->conversationService->getConversationSummaries($perPage, $page, $search, $filter, $customerId);
         $items = collect($paginator->items())->map(fn (Conversation $c) => $this->conversationService->formatSummaryForFrontend($c))->all();
 
         return ApiResponse::success($items, [
@@ -48,8 +49,14 @@ class ConversationController extends Controller
         ]);
     }
 
-    public function show(string $id): JsonResponse
+    public function show(Request $request, string $id): JsonResponse
     {
+        if ($request->boolean('summary')) {
+            $conversation = $this->conversationService->getConversationSummary($id);
+
+            return ApiResponse::success($this->conversationService->formatSummaryForFrontend($conversation));
+        }
+
         $conversation = $this->conversationService->getConversation($id);
 
         return ApiResponse::success($this->conversationService->formatForFrontend($conversation));

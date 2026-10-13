@@ -9,7 +9,7 @@ import {
   usePresence,
   useProfilePicture,
 } from '../../hooks/useInbox';
-import { useCustomers } from '../../hooks/useCustomers';
+import { useCustomers, useCustomerDetail } from '../../hooks/useCustomers';
 import { useUIStore } from '../../store/ui.store';
 import { Button } from '../../components/ui/button';
 import { SearchInput } from '../../components/shared/SearchInput';
@@ -59,6 +59,8 @@ import {
   MailCheck,
   Mail,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
 } from 'lucide-react';
 import { cn } from '../../lib/utils';
 import { useWorkspaceStore } from '../../store/workspace.store';
@@ -120,9 +122,29 @@ export function WhatsAppInbox() {
   const targetPhone = searchParams.get('phone');
 
   const [currentFilter, setCurrentFilter] = useState<ConversationFilter>('all');
+  const [currentPage, setCurrentPage] = useState(1);
+  const [searchInput, setSearchInput] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
+  const [selectedConv, setSelectedConv] = useState<Conversation | null>(null);
+
+  // Debounce search input to avoid requests on every keystroke
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedSearch(searchInput.trim());
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [searchInput]);
+
+  // Reset pagination to page 1 on filter or search change
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [debouncedSearch, currentFilter]);
 
   const {
     conversations,
+    pagination,
+    isLoading: isInboxLoading,
+    isFetching: isInboxFetching,
     sendMessage,
     createTestConversation,
     isCreatingTest,
@@ -140,7 +162,13 @@ export function WhatsAppInbox() {
     unblockConversation,
     clearChat,
     bulkDeleteMessages,
-  } = useInbox({ polling: true, filter: currentFilter });
+  } = useInbox({
+    polling: true,
+    filter: currentFilter,
+    page: currentPage,
+    perPage: 20,
+    search: debouncedSearch,
+  });
 
   const { customers } = useCustomers();
   const { openOrderDetail, openBookingDetail, openAppointmentDetail, openInquiryDetail } = useUIStore();
@@ -148,11 +176,10 @@ export function WhatsAppInbox() {
   const config = getVerticalConfig(currentWorkspace.vertical);
   const customerAdapter = getCustomerContextAdapter(currentWorkspace.vertical);
 
-  const [activeConvId, setActiveConvId] = useState<string>(conversations[0]?.id || '');
+  const [activeConvId, setActiveConvId] = useState<string>('');
   const [showMobileChat, setShowMobileChat] = useState(false);
   const [showInfoPanel, setShowInfoPanel] = useState(false);
   const [inputText, setInputText] = useState('');
-  const [searchQuery, setSearchQuery] = useState('');
   const [selectedImage, setSelectedImage] = useState<File | null>(null);
   const [imagePreviewUrl, setImagePreviewUrl] = useState<string | null>(null);
   const [replyingTo, setReplyingTo] = useState<ChatMessage | null>(null);
@@ -188,56 +215,145 @@ export function WhatsAppInbox() {
   const hasTargetParam = Boolean(targetCustomerId || targetConvId || targetPhone);
 
   useEffect(() => {
-    if (conversations.length > 0) {
-      if (targetConvId) {
-        const match = conversations.find((c) => c.id === targetConvId);
-        if (match) {
-          setActiveConvId(match.id);
-          setShowMobileChat(true);
-          if (targetCustomerId || targetPhone) {
-            setSearchParams({ conversation: match.id }, { replace: true });
-          }
-          return;
+    let isCancelled = false;
+
+    // 1. Deep link by conversation ID
+    if (targetConvId) {
+      const match = conversations.find((c) => c.id === targetConvId);
+      if (match) {
+        setActiveConvId(match.id);
+        setSelectedConv(match);
+        setShowMobileChat(true);
+        if (targetCustomerId || targetPhone) {
+          setSearchParams({ conversation: match.id }, { replace: true });
         }
+        return;
       }
-      if (targetCustomerId) {
-        const match = conversations.find((c) => c.customerId === targetCustomerId);
+
+      // Conversation not in current page: resolve bounded summary
+      conversationsApi
+        .getConversationById(targetConvId, { summary: true })
+        .then((conv) => {
+          if (!isCancelled && conv) {
+            setActiveConvId(conv.id);
+            setSelectedConv(conv);
+            setShowMobileChat(true);
+            if (targetCustomerId || targetPhone) {
+              setSearchParams({ conversation: conv.id }, { replace: true });
+            }
+          } else if (!isCancelled && !conv) {
+            setActiveConvId('');
+            setSelectedConv(null);
+            setShowMobileChat(false);
+          }
+        })
+        .catch((err) => {
+          console.warn('[Inbox] Failed to resolve deep-link conversation:', err);
+          if (!isCancelled) {
+            setActiveConvId('');
+            setSelectedConv(null);
+            setShowMobileChat(false);
+          }
+        });
+      return () => {
+        isCancelled = true;
+      };
+    }
+
+    // 2. Deep link by customer ID
+    if (targetCustomerId) {
+      const match = conversations.find((c) => c.customerId === targetCustomerId);
+      if (match) {
+        setActiveConvId(match.id);
+        setSelectedConv(match);
+        setShowMobileChat(true);
+        setSearchParams({ conversation: match.id }, { replace: true });
+        return;
+      }
+
+      // Customer not in current page: resolve bounded summary by customer_id
+      conversationsApi
+        .getPaginatedConversations({ customer_id: targetCustomerId, per_page: 1 })
+        .then((res) => {
+          if (!isCancelled && res.data.length > 0) {
+            const conv = res.data[0];
+            setActiveConvId(conv.id);
+            setSelectedConv(conv);
+            setShowMobileChat(true);
+            setSearchParams({ conversation: conv.id }, { replace: true });
+          } else if (!isCancelled) {
+            setActiveConvId('');
+            setSelectedConv(null);
+            setShowMobileChat(false);
+          }
+        })
+        .catch((err) => {
+          console.warn('[Inbox] Failed to resolve deep-link customer conversation:', err);
+          if (!isCancelled) {
+            setActiveConvId('');
+            setSelectedConv(null);
+            setShowMobileChat(false);
+          }
+        });
+      return () => {
+        isCancelled = true;
+      };
+    }
+
+    // 3. Deep link by phone
+    if (targetPhone) {
+      const cleanPhone = targetPhone.replace(/\D/g, '');
+      if (cleanPhone) {
+        const match = conversations.find((c) => {
+          const cPhone = (c.customerPhone || '').replace(/\D/g, '');
+          return cPhone.includes(cleanPhone) || cleanPhone.includes(cPhone);
+        });
         if (match) {
           setActiveConvId(match.id);
+          setSelectedConv(match);
           setShowMobileChat(true);
           setSearchParams({ conversation: match.id }, { replace: true });
           return;
         }
-      }
-      if (targetPhone) {
-        const cleanPhone = targetPhone.replace(/\D/g, '');
-        if (cleanPhone) {
-          const match = conversations.find((c) => {
-            const cPhone = (c.customerPhone || '').replace(/\D/g, '');
-            return cPhone.includes(cleanPhone) || cleanPhone.includes(cPhone);
+
+        // Phone not in current page: resolve bounded summary by search
+        conversationsApi
+          .getPaginatedConversations({ search: cleanPhone, per_page: 1 })
+          .then((res) => {
+            if (!isCancelled && res.data.length > 0) {
+              const conv = res.data[0];
+              setActiveConvId(conv.id);
+              setSelectedConv(conv);
+              setShowMobileChat(true);
+              setSearchParams({ conversation: conv.id }, { replace: true });
+            } else if (!isCancelled) {
+              setActiveConvId('');
+              setSelectedConv(null);
+              setShowMobileChat(false);
+            }
+          })
+          .catch((err) => {
+            console.warn('[Inbox] Failed to resolve deep-link phone conversation:', err);
+            if (!isCancelled) {
+              setActiveConvId('');
+              setSelectedConv(null);
+              setShowMobileChat(false);
+            }
           });
-          if (match) {
-            setActiveConvId(match.id);
-            setShowMobileChat(true);
-            setSearchParams({ conversation: match.id }, { replace: true });
-            return;
-          }
-        }
+        return () => {
+          isCancelled = true;
+        };
       }
-
-      if (hasTargetParam) {
-        setActiveConvId('');
-        setShowMobileChat(false);
-        return;
-      }
-
-      if (!activeConvId || !conversations.some((c) => c.id === activeConvId)) {
-        setActiveConvId(conversations[0]?.id || '');
-      }
-    } else {
-      setActiveConvId('');
     }
-  }, [conversations, targetCustomerId, targetConvId, targetPhone, setSearchParams]);
+
+    // 4. Default selection on initial load (only when no conversation is active)
+    if (!hasTargetParam) {
+      if (!activeConvId && conversations.length > 0) {
+        setActiveConvId(conversations[0].id);
+        setSelectedConv(conversations[0]);
+      }
+    }
+  }, [conversations, targetCustomerId, targetConvId, targetPhone, setSearchParams, hasTargetParam, activeConvId]);
 
   // Close menus on outside click
   useEffect(() => {
@@ -251,8 +367,14 @@ export function WhatsAppInbox() {
 
   const activeConv =
     conversations.find((c) => c.id === activeConvId) ||
+    (selectedConv?.id === activeConvId ? selectedConv : null) ||
     (hasTargetParam ? null : conversations[0] || null);
-  const activeCustomer = customers.find((c) => c.id === activeConv?.customerId);
+
+  const activeCustomerDetailQuery = useCustomerDetail(
+    activeConv?.customerId && !activeConv.isTest ? activeConv.customerId : null
+  );
+  const activeCustomer =
+    activeCustomerDetailQuery.customer || customers.find((c) => c.id === activeConv?.customerId);
 
   // Dedicated queries for active conversation context
   const activeOrderQuery = useActiveOrder(activeConv?.id || null);
@@ -646,15 +768,6 @@ export function WhatsAppInbox() {
     }
   };
 
-  const filteredConversations = conversations.filter((c) => {
-    if (!searchQuery) return true;
-    const q = searchQuery.toLowerCase();
-    const nameMatch = (c.customerName || '').toLowerCase().includes(q);
-    const phoneMatch = c.customerPhone ? c.customerPhone.toLowerCase().includes(q) : false;
-    const areaMatch = c.area ? c.area.toLowerCase().includes(q) : false;
-    return nameMatch || phoneMatch || areaMatch;
-  });
-
   // Render Presence Text
   const renderPresence = () => {
     if (!presenceQuery.data) {
@@ -704,14 +817,14 @@ export function WhatsAppInbox() {
                 <span>New Test Conv</span>
               </Button>
               <span className="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200/60 shrink-0">
-                {conversations.length}
+                {pagination?.total !== undefined ? pagination.total : conversations.length}
               </span>
             </div>
           </div>
 
           <SearchInput
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
+            value={searchInput}
+            onChange={(e) => setSearchInput(e.target.value)}
             placeholder="Search conversations..."
             className="h-9 text-xs"
           />
@@ -743,18 +856,22 @@ export function WhatsAppInbox() {
 
         {/* Conversation items */}
         <div className="flex-1 overflow-y-auto divide-y divide-slate-100">
-          {filteredConversations.length === 0 ? (
+          {conversations.length === 0 ? (
             <div className="p-8 text-center text-xs text-slate-400 space-y-1">
               <MessageSquare className="w-6 h-6 mx-auto text-slate-300 mb-1" />
-              <p className="font-semibold text-slate-600">No {currentFilter} conversations</p>
+              <p className="font-semibold text-slate-600">
+                {debouncedSearch ? 'No matching conversations' : `No ${currentFilter} conversations`}
+              </p>
               <p className="text-[11px]">
-                {currentFilter === 'all'
+                {debouncedSearch
+                  ? `No conversations match "${debouncedSearch}".`
+                  : currentFilter === 'all'
                   ? 'No conversations found.'
                   : `Switch filters to view all conversations.`}
               </p>
             </div>
           ) : (
-            filteredConversations.map((conv) => {
+            conversations.map((conv) => {
               const isSelected = conv.id === activeConv?.id;
               const convIsHuman = conv.handlingMode === 'human' || conv.isTakeoverActive;
               const convIsPaused = conv.handlingMode === 'ai_paused' || conv.isAiPaused;
@@ -775,6 +892,7 @@ export function WhatsAppInbox() {
                     type="button"
                     onClick={() => {
                       setActiveConvId(conv.id);
+                      setSelectedConv(conv);
                       setShowMobileChat(true);
                       setSearchParams({ conversation: conv.id }, { replace: true });
                       if (hasUnread) {
@@ -1016,6 +1134,37 @@ export function WhatsAppInbox() {
             })
           )}
         </div>
+
+        {/* Pagination Controls Toolbar */}
+        {pagination && pagination.last_page > 1 && (
+          <div className="p-2.5 border-t border-slate-200/80 bg-white flex items-center justify-between text-xs text-slate-600 shrink-0">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+              disabled={currentPage <= 1 || isInboxFetching}
+              className="h-7 px-2 text-xs flex items-center gap-1 rounded-lg"
+            >
+              <ChevronLeft className="w-3.5 h-3.5" />
+              <span>Prev</span>
+            </Button>
+            <span className="text-[11px] font-medium text-slate-500">
+              Page {pagination.current_page} of {pagination.last_page}
+            </span>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => setCurrentPage((p) => Math.min(pagination.last_page, p + 1))}
+              disabled={currentPage >= pagination.last_page || isInboxFetching}
+              className="h-7 px-2 text-xs flex items-center gap-1 rounded-lg"
+            >
+              <span>Next</span>
+              <ChevronRight className="w-3.5 h-3.5" />
+            </Button>
+          </div>
+        )}
       </div>
 
       {/* MIDDLE PANEL (Fluid): WhatsApp Chat Thread */}

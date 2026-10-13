@@ -13,25 +13,84 @@ interface ApiResponse<T> {
   message?: string;
 }
 
+export interface PaginationMeta {
+  current_page: number;
+  per_page: number;
+  total: number;
+  last_page: number;
+}
+
+export interface PaginatedConversations {
+  data: Conversation[];
+  meta: PaginationMeta;
+}
+
 export const conversationsApi = {
+  getPaginatedConversations: async (params?: {
+    page?: number;
+    per_page?: number;
+    search?: string;
+    filter?: ConversationFilter;
+    customer_id?: string;
+    phone?: string;
+  }): Promise<PaginatedConversations> => {
+    const query = new URLSearchParams();
+    query.append('page', String(params?.page || 1));
+    query.append('per_page', String(params?.per_page || 20));
+    if (params?.search) query.append('search', params.search);
+    if (params?.filter) query.append('filter', params.filter);
+    if (params?.customer_id) query.append('customer_id', params.customer_id);
+    if (params?.phone) query.append('phone', params.phone);
+    const qs = query.toString();
+    const res = await apiClient<any>(`/conversations${qs ? `?${qs}` : ''}`);
+    const data = Array.isArray(res.data) ? res.data : [];
+    const rawMeta = res.meta || {};
+    const meta: PaginationMeta = {
+      current_page: rawMeta.current_page ?? res.current_page ?? params?.page ?? 1,
+      per_page: rawMeta.per_page ?? res.per_page ?? params?.per_page ?? 20,
+      total: rawMeta.total ?? res.total ?? data.length,
+      last_page: rawMeta.last_page ?? res.last_page ?? 1,
+    };
+    return { data, meta };
+  },
+
   getConversations: async (params?: {
     page?: number;
     per_page?: number;
     search?: string;
     filter?: ConversationFilter;
+    customer_id?: string;
+    phone?: string;
   }): Promise<Conversation[]> => {
     const query = new URLSearchParams();
     if (params?.page) query.append('page', String(params.page));
     if (params?.per_page) query.append('per_page', String(params.per_page));
     if (params?.search) query.append('search', params.search);
     if (params?.filter) query.append('filter', params.filter);
+    if (params?.customer_id) query.append('customer_id', params.customer_id);
+    if (params?.phone) query.append('phone', params.phone);
     const qs = query.toString();
-    const res = await apiClient<ApiResponse<Conversation[]>>(`/conversations${qs ? `?${qs}` : ''}`);
-    return Array.isArray(res.data) ? res.data : [];
+    const res = await apiClient<any>(`/conversations${qs ? `?${qs}` : ''}`);
+    const data = Array.isArray(res.data) ? res.data : [];
+    const rawMeta = res.meta || {};
+    const meta: PaginationMeta = {
+      current_page: rawMeta.current_page ?? res.current_page ?? params?.page ?? 1,
+      per_page: rawMeta.per_page ?? res.per_page ?? params?.per_page ?? 20,
+      total: rawMeta.total ?? res.total ?? data.length,
+      last_page: rawMeta.last_page ?? res.last_page ?? 1,
+    };
+    Object.defineProperty(data, 'pagination', {
+      value: meta,
+      writable: true,
+      enumerable: false,
+      configurable: true,
+    });
+    return data;
   },
 
-  getConversationById: async (id: string): Promise<Conversation | undefined> => {
-    const res = await apiClient<ApiResponse<Conversation>>(`/conversations/${id}`);
+  getConversationById: async (id: string, options?: { summary?: boolean }): Promise<Conversation | undefined> => {
+    const qs = options?.summary ? '?summary=1' : '';
+    const res = await apiClient<ApiResponse<Conversation>>(`/conversations/${id}${qs}`);
     return res.data;
   },
 
