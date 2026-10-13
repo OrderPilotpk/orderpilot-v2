@@ -61,6 +61,8 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  Loader2,
+  RefreshCw,
 } from 'lucide-react';
 import { cn } from '../../lib/utils';
 import { useWorkspaceStore } from '../../store/workspace.store';
@@ -178,6 +180,9 @@ export function WhatsAppInbox() {
     pagination,
     isLoading: isInboxLoading,
     isFetching: isInboxFetching,
+    isError: isInboxError,
+    error: inboxError,
+    refetch: refetchConversations,
     sendMessage,
     createTestConversation,
     isCreatingTest,
@@ -1300,7 +1305,49 @@ export function WhatsAppInbox() {
 
         {/* Conversation items */}
         <div className="flex-1 overflow-y-auto divide-y divide-slate-100">
-          {conversations.length === 0 ? (
+          {/* Background Polling / Sync Error Banner when conversations are already cached */}
+          {isInboxError && conversations.length > 0 && (
+            <div className="px-3 py-2 bg-amber-50 border-b border-amber-200/60 flex items-center justify-between gap-2 text-xs text-amber-800">
+              <div className="flex items-center gap-1.5 min-w-0">
+                <AlertCircle className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                <span className="truncate text-[11px]">Sync issue: Unable to refresh conversations.</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => refetchConversations()}
+                className="text-[11px] font-semibold text-amber-900 underline hover:no-underline shrink-0"
+              >
+                Retry
+              </button>
+            </div>
+          )}
+
+          {/* Initial Loading State */}
+          {isInboxLoading && conversations.length === 0 ? (
+            <div className="p-8 text-center text-xs text-slate-400 space-y-2 flex flex-col items-center justify-center">
+              <Loader2 className="w-6 h-6 animate-spin text-[#16A34A]" />
+              <p className="font-semibold text-slate-600">Loading conversations...</p>
+            </div>
+          ) : isInboxError && conversations.length === 0 ? (
+            /* API Failure without Cached Data */
+            <div className="p-8 text-center text-xs text-slate-400 space-y-3 flex flex-col items-center justify-center">
+              <AlertCircle className="w-8 h-8 text-amber-500 mx-auto" />
+              <div className="space-y-1">
+                <p className="font-semibold text-slate-700 text-sm">Unable to load conversations.</p>
+                <p className="text-[11px] text-slate-500">Please check your connection and try again.</p>
+              </div>
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => refetchConversations()}
+                className="h-8 px-3 text-xs font-semibold gap-1.5 rounded-lg border-slate-200 hover:bg-slate-50 text-slate-700"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                <span>Retry</span>
+              </Button>
+            </div>
+          ) : conversations.length === 0 ? (
+            /* Successful Empty Response */
             <div className="p-8 text-center text-xs text-slate-400 space-y-1">
               <MessageSquare className="w-6 h-6 mx-auto text-slate-300 mb-1" />
               <p className="font-semibold text-slate-600">

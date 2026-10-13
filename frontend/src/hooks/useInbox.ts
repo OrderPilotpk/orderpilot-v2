@@ -186,6 +186,8 @@ export function useInbox(options: {
     totalConversations: pagination.total,
     isLoading: conversationsQuery.isLoading,
     isFetching: conversationsQuery.isFetching,
+    isError: conversationsQuery.isError,
+    error: conversationsQuery.error,
     refetch: conversationsQuery.refetch,
     createTestConversation: createTestConversationMutation.mutateAsync,
     isCreatingTest: createTestConversationMutation.isPending,
