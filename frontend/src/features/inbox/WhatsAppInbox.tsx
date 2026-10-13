@@ -229,6 +229,17 @@ export function WhatsAppInbox() {
   const prevLastMessageKeyRef = useRef<string>('');
   const seenMessageIdsRef = useRef<Set<string>>(new Set());
   const contextRequestIdRef = useRef<number>(0);
+  const activeConvIdRef = useRef<string>('');
+  const inputTextRef = useRef<string>('');
+  const selectedImageRef = useRef<File | null>(null);
+  const imagePreviewUrlRef = useRef<string | null>(null);
+  const replyingToRef = useRef<ChatMessage | null>(null);
+  const conversationDraftsRef = useRef<
+    Map<string, { text: string; image: File | null; replyingTo: ChatMessage | null }>
+  >(new Map());
+  const failedDraftsRef = useRef<
+    Map<string, { conversationId: string; text: string; image: File | null; replyingTo: ChatMessage | null; failedAt: number }>
+  >(new Map());
 
   const hasTargetParam = Boolean(targetCustomerId || targetConvId || targetPhone);
 
@@ -511,10 +522,12 @@ export function WhatsAppInbox() {
       }
     }
     requestAnimationFrame(() => {
-      messagesEndRef.current?.scrollIntoView({
-        block: 'end',
-        behavior: instant ? 'auto' : 'smooth',
-      });
+      if (typeof messagesEndRef.current?.scrollIntoView === 'function') {
+        messagesEndRef.current.scrollIntoView({
+          block: 'end',
+          behavior: instant ? 'auto' : 'smooth',
+        });
+      }
       requestAnimationFrame(() => {
         if (messagesContainerRef.current) {
           messagesContainerRef.current.scrollTop = messagesContainerRef.current.scrollHeight;
@@ -534,14 +547,15 @@ export function WhatsAppInbox() {
 
     const isThreadChanged = prevActiveConvIdRef.current !== activeConv.id;
     const isNewMessage = prevLastMessageKeyRef.current !== lastMessageKey;
+    const prevConvId = prevActiveConvIdRef.current;
 
     prevActiveConvIdRef.current = activeConv.id;
+    activeConvIdRef.current = activeConv.id;
     prevLastMessageKeyRef.current = lastMessageKey;
 
     if (isThreadChanged) {
       contextRequestIdRef.current++;
       seenMessageIdsRef.current = new Set(sortedMessages.map((m) => m.id));
-      setReplyingTo(null);
       setIsSelectionMode(false);
       setSelectedMessageIds([]);
       setIsMessageSearchOpen(false);
@@ -550,10 +564,90 @@ export function WhatsAppInbox() {
       setIsViewingHistoryContext(false);
       setHighlightedMessageId(null);
       scrollToBottom(true);
+
+      // Save previous conversation draft before switching away
+      if (prevConvId && prevConvId !== activeConv.id) {
+        if (inputTextRef.current.trim() || selectedImageRef.current || replyingToRef.current) {
+          conversationDraftsRef.current.set(prevConvId, {
+            text: inputTextRef.current,
+            image: selectedImageRef.current,
+            replyingTo: replyingToRef.current,
+          });
+        } else {
+          conversationDraftsRef.current.delete(prevConvId);
+        }
+      }
+
+      // Revoke any previous image preview object URL from previous conversation
+      if (imagePreviewUrlRef.current) {
+        URL.revokeObjectURL(imagePreviewUrlRef.current);
+        imagePreviewUrlRef.current = null;
+        setImagePreviewUrl(null);
+      }
+
+      // Check if newly activated conversation has a failed draft (priority for retry)
+      const failedDraft = failedDraftsRef.current.get(activeConv.id);
+      const regularDraft = conversationDraftsRef.current.get(activeConv.id);
+
+      if (failedDraft) {
+        setInputText(failedDraft.text || '');
+        inputTextRef.current = failedDraft.text || '';
+
+        setSelectedImage(failedDraft.image);
+        selectedImageRef.current = failedDraft.image;
+        if (failedDraft.image) {
+          const url = URL.createObjectURL(failedDraft.image);
+          setImagePreviewUrl(url);
+          imagePreviewUrlRef.current = url;
+        } else {
+          setImagePreviewUrl(null);
+          imagePreviewUrlRef.current = null;
+        }
+
+        setReplyingTo(failedDraft.replyingTo);
+        replyingToRef.current = failedDraft.replyingTo;
+
+        failedDraftsRef.current.delete(activeConv.id);
+      } else if (regularDraft) {
+        setInputText(regularDraft.text || '');
+        inputTextRef.current = regularDraft.text || '';
+
+        setSelectedImage(regularDraft.image);
+        selectedImageRef.current = regularDraft.image;
+        if (regularDraft.image) {
+          const url = URL.createObjectURL(regularDraft.image);
+          setImagePreviewUrl(url);
+          imagePreviewUrlRef.current = url;
+        } else {
+          setImagePreviewUrl(null);
+          imagePreviewUrlRef.current = null;
+        }
+
+        setReplyingTo(regularDraft.replyingTo);
+        replyingToRef.current = regularDraft.replyingTo;
+      } else {
+        setInputText('');
+        inputTextRef.current = '';
+        setSelectedImage(null);
+        selectedImageRef.current = null;
+        setImagePreviewUrl(null);
+        imagePreviewUrlRef.current = null;
+        setReplyingTo(null);
+        replyingToRef.current = null;
+      }
     } else if (isNewMessage && !isViewingHistoryContext) {
       scrollToBottom(false);
     }
   }, [activeConv?.id, lastMessageKey, sortedMessages.length, isViewingHistoryContext]);
+
+  // Clean up any remaining object URL on unmount
+  useEffect(() => {
+    return () => {
+      if (imagePreviewUrlRef.current) {
+        URL.revokeObjectURL(imagePreviewUrlRef.current);
+      }
+    };
+  }, []);
 
   // Mark rendered messages as seen
   useEffect(() => {
@@ -582,6 +676,7 @@ export function WhatsAppInbox() {
     try {
       const newConv = await createTestConversation();
       if (newConv?.id) {
+        activeConvIdRef.current = newConv.id;
         setActiveConvId(newConv.id);
         setShowMobileChat(true);
         setSearchParams({ conversation: newConv.id }, { replace: true });
@@ -595,16 +690,27 @@ export function WhatsAppInbox() {
   const handleImageChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (file) {
+      if (imagePreviewUrlRef.current) {
+        URL.revokeObjectURL(imagePreviewUrlRef.current);
+      }
       setSelectedImage(file);
-      setImagePreviewUrl(URL.createObjectURL(file));
+      selectedImageRef.current = file;
+      const url = URL.createObjectURL(file);
+      setImagePreviewUrl(url);
+      imagePreviewUrlRef.current = url;
     }
   };
 
   const clearImage = () => {
     setSelectedImage(null);
+    selectedImageRef.current = null;
     if (imagePreviewUrl) {
       URL.revokeObjectURL(imagePreviewUrl);
       setImagePreviewUrl(null);
+    }
+    if (imagePreviewUrlRef.current) {
+      URL.revokeObjectURL(imagePreviewUrlRef.current);
+      imagePreviewUrlRef.current = null;
     }
     if (fileInputRef.current) {
       fileInputRef.current.value = '';
@@ -633,28 +739,82 @@ export function WhatsAppInbox() {
     if (!isHumanMode && !activeConv?.isTest) return;
     if ((!inputText.trim() && !selectedImage) || !activeConv) return;
 
-    const text = inputText;
-    const imageToSend = selectedImage;
+    // 1. Capture ownership and payload at submission time
+    const targetConvId = activeConv.id;
+    const textToSend = inputTextRef.current || inputText;
+    const imageToSend = selectedImageRef.current || selectedImage;
+    const replyingToSend = replyingToRef.current || replyingTo;
+
+    // Immediately clear active composer and draft store for this conversation
     setInputText('');
+    inputTextRef.current = '';
     clearImage();
     setReplyingTo(null);
+    replyingToRef.current = null;
+
+    conversationDraftsRef.current.delete(targetConvId);
+    failedDraftsRef.current.delete(targetConvId);
 
     const sender = isHumanMode ? 'operator' : activeConv.isTest ? 'customer' : 'operator';
 
     try {
       await sendMessage({
-        conversationId: activeConv.id,
-        content: text,
+        conversationId: targetConvId,
+        content: textToSend,
         sender,
         image: imageToSend,
       });
-      scrollToBottom(false);
-    } catch (err: any) {
-      setInputText(text);
-      if (imageToSend) {
-        setSelectedImage(imageToSend);
-        setImagePreviewUrl(URL.createObjectURL(imageToSend));
+
+      // 3. Safe successful send: only scroll if operator is still viewing this exact conversation
+      if (activeConvIdRef.current === targetConvId) {
+        scrollToBottom(false);
       }
+    } catch (err: any) {
+      // 2. Safe failure recovery:
+      const isStillActive = activeConvIdRef.current === targetConvId;
+
+      if (isStillActive) {
+        // Operator is still in the same conversation:
+        // Do not overwrite newer text typed while request was pending
+        if (!inputTextRef.current.trim()) {
+          setInputText(textToSend);
+          inputTextRef.current = textToSend;
+        } else {
+          // Newer text exists; preserve failed draft in failedDraftsRef
+          failedDraftsRef.current.set(targetConvId, {
+            conversationId: targetConvId,
+            text: textToSend,
+            image: imageToSend,
+            replyingTo: replyingToSend,
+            failedAt: Date.now(),
+          });
+        }
+
+        if (imageToSend && !selectedImageRef.current) {
+          setSelectedImage(imageToSend);
+          selectedImageRef.current = imageToSend;
+          const url = URL.createObjectURL(imageToSend);
+          setImagePreviewUrl(url);
+          imagePreviewUrlRef.current = url;
+        }
+
+        if (replyingToSend && !replyingToRef.current) {
+          setReplyingTo(replyingToSend);
+          replyingToRef.current = replyingToSend;
+        }
+      } else {
+        // Operator switched to another conversation:
+        // NEVER restore text, image, or reply into the other conversation's composer!
+        // Preserve failed draft for safe retry when original conversation is reopened
+        failedDraftsRef.current.set(targetConvId, {
+          conversationId: targetConvId,
+          text: textToSend,
+          image: imageToSend,
+          replyingTo: replyingToSend,
+          failedAt: Date.now(),
+        });
+      }
+
       toast.error(err.message || 'Failed to send message. Please try again.');
     }
   };
@@ -772,9 +932,17 @@ export function WhatsAppInbox() {
         setSelectedMessageIds([]);
         setIsSelectionMode(false);
         setReplyingTo(null);
+        replyingToRef.current = null;
         setIsMessageSearchOpen(false);
         setMessageSearchQuery('');
+        setInputText('');
+        inputTextRef.current = '';
+        clearImage();
       }
+
+      // Delete any saved drafts or failed drafts for this cleared conversation
+      conversationDraftsRef.current.delete(targetConvId);
+      failedDraftsRef.current.delete(targetConvId);
 
       // Update selectedConv metadata if it matches the cleared conversation
       setSelectedConv((prev) => {
@@ -951,6 +1119,7 @@ export function WhatsAppInbox() {
                   <button
                     type="button"
                     onClick={() => {
+                      activeConvIdRef.current = conv.id;
                       setActiveConvId(conv.id);
                       setSelectedConv(conv);
                       setShowMobileChat(true);
@@ -2090,7 +2259,10 @@ export function WhatsAppInbox() {
                   type="text"
                   value={inputText}
                   disabled={isBlocked || (!isHumanMode && !activeConv.isTest)}
-                  onChange={(e) => setInputText(e.target.value)}
+                  onChange={(e) => {
+                    inputTextRef.current = e.target.value;
+                    setInputText(e.target.value);
+                  }}
                   placeholder={
                     isBlocked
                       ? 'Conversation is blocked'
