@@ -625,6 +625,27 @@ class WhatsAppInboxHardeningTest extends TestCase
 
         $unauthorizedRes->assertStatus(403);
 
+        $this->flushHeaders();
+        auth()->forgetGuards();
+
+        // Missing authentication is rejected
+        $missingAuthRes = $this->withHeader('X-Business-Id', $this->business->id)
+            ->getJson("/api/v1/conversations/{$conv->id}/messages/{$msg->id}/media");
+        $missingAuthRes->assertStatus(401);
+
+        $this->flushHeaders();
+
+        // Query-string login token alone cannot bypass authentication
+        $queryTokenRes = $this->withHeader('X-Business-Id', $this->business->id)
+            ->getJson("/api/v1/conversations/{$conv->id}/messages/{$msg->id}/media?token={$this->operatorToken}");
+        $queryTokenRes->assertStatus(401);
+
+        $this->flushHeaders();
+
+        $queryApiTokenRes = $this->withHeader('X-Business-Id', $this->business->id)
+            ->getJson("/api/v1/conversations/{$conv->id}/messages/{$msg->id}/media?api_token={$this->operatorToken}");
+        $queryApiTokenRes->assertStatus(401);
+
         // Clean up test file
         if (file_exists($fullPath)) {
             @unlink($fullPath);

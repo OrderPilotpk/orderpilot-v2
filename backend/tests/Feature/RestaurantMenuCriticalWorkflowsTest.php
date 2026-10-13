@@ -253,4 +253,50 @@ class RestaurantMenuCriticalWorkflowsTest extends TestCase
         ]);
         $this->assertNotContains('Tenant A Group', $listB->json('data') ?? []);
     }
+
+    public function test_addon_item_creation_edit_and_pricing_sync_to_attached_dishes(): void
+    {
+        $cat = MenuCategory::create(['business_id' => $this->businessA->id, 'name' => 'Sides']);
+        $dish = MenuItem::create(['business_id' => $this->businessA->id, 'category_id' => $cat->id, 'name' => 'Zinger Burger', 'price' => 500]);
+
+        // 1. Create add-on with is_addon = true
+        $createRes = $this->postJson('/api/v1/restaurant/menu', [
+            'name' => 'Extra Dip Sauce',
+            'price' => 70,
+            'category_id' => $cat->id,
+            'is_addon' => true,
+        ], $this->authHeaders($this->businessA->id));
+
+        $createRes->assertStatus(201);
+        $addonId = $createRes->json('data.id');
+        $this->assertTrue($createRes->json('data.is_addon'));
+
+        // 2. Attach to dish
+        $attachRes = $this->postJson('/api/v1/restaurant/menu/add-ons/attach', [
+            'addon_item_id' => $addonId,
+            'parent_item_ids' => [$dish->id],
+        ], $this->authHeaders($this->businessA->id));
+        $attachRes->assertStatus(200);
+
+        // 3. Edit add-on price from 70 to 95
+        $updateRes = $this->patchJson("/api/v1/restaurant/menu/{$addonId}", [
+            'price' => 95,
+            'name' => 'Garlic Dip Sauce',
+        ], $this->authHeaders($this->businessA->id));
+
+        $updateRes->assertStatus(200);
+        $this->assertEquals(95.00, (float) $updateRes->json('data.price'));
+        $this->assertEquals('Garlic Dip Sauce', $updateRes->json('data.name'));
+
+        // 4. Verify parent dish reflects updated add-on price and name
+        $itemsRes = $this->getJson('/api/v1/restaurant/menu/items', $this->authHeaders($this->businessA->id));
+        $itemsRes->assertStatus(200);
+
+        $parentInList = collect($itemsRes->json('data'))->firstWhere('id', $dish->id);
+        $this->assertNotNull($parentInList);
+        $this->assertCount(1, $parentInList['add_ons']);
+        $this->assertEquals($addonId, $parentInList['add_ons'][0]['addon_item_id']);
+        $this->assertEquals(95.00, (float) $parentInList['add_ons'][0]['price']);
+        $this->assertEquals('Garlic Dip Sauce', $parentInList['add_ons'][0]['name']);
+    }
 }

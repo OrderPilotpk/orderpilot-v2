@@ -1,0 +1,96 @@
+schema: spec-driven
+
+# ──────────────────────────────────────────────────────────────────────────────
+# PROJECT CONTEXT
+# Constraints an agent cannot infer by reading code alone.
+# Discoverable codebase facts are intentionally excluded.
+# ──────────────────────────────────────────────────────────────────────────────
+context: |
+  ## OrderPilot v2 — Engineering Invariants
+
+  ### Architecture
+  - Laravel backend is the single source of truth for business logic, state, and total calculation.
+  - AI orchestration is owned exclusively by the Laravel NativeChatbotEngine and AgentRuntime, using the active configured model and runtime policy (managed or Business API/BYOK). The provider and model are runtime-configurable; do not hardcode Gemini as the only provider. External services must not own business state or receive database credentials.
+  - Baileys WhatsApp gateway contains NO business logic and NO AI logic; it is a pure transport layer replaceable with MetaCloudGateway without touching backend code.
+  - Same-conversation WhatsApp messages must be serialized. Different conversations may execute in parallel.
+  - Human-takeover flag immediately disables AI auto-replies for that conversation; no grace period.
+
+  ### Multi-Tenancy
+  - Every database query that touches tenant-owned data must be scoped using verified server-resolved business context. This applies to authenticated API routes (business_id from authenticated membership) and properly validated public paths (storefront, QR, WhatsApp webhook) where tenant identity is resolved server-side from the token, HMAC credential, or gateway context — never from an arbitrary caller-supplied business ID.
+  - Cross-tenant data leakage is a CRITICAL defect. Always verify tenant isolation in new endpoints and queries.
+
+  ### Authentication & Payments
+  - Never issue tokens, approve accounts, or grant entitlements without completing the required verification step first. Email verification before login applies only to new public registrations (users with email_verification_required = true); legacy and existing accounts must not be blocked. SuperAdmin approval and email verification are independent gates — email verification does not trigger approval, and SuperAdmin approval does not substitute for email verification. Payment confirmation is required before plan upgrades.
+  - Payment and billing logic is owned by a separate developer. Do not touch plan selection, subscriptions, billing, pricing, or entitlement logic unless a change explicitly scopes it.
+
+  ### Safety Constraints
+  - Never merge to develop, push to develop, or deploy to staging/production without explicit human approval.
+  - Never modify .env* files, output secrets, or alter API keys in any artifact or code change.
+  - Never add new npm or Composer packages without explicit user approval.
+  - Never run database migrations on production or staging without explicit approval.
+
+  ### Investigation Approach
+  - Always investigate root cause before proposing a fix. Read DEBUG_LOG.md and DECISIONS.md first for non-trivial changes.
+  - Prefer single-point fixes at the canonical entry point. When a correct fix genuinely requires changes across multiple layers (e.g. migration + controller + frontend), each layer change must be justified explicitly in the task or design artifact.
+  - If two consecutive fix attempts fail, stop, log verbatim errors to MEMORY/DEBUG_LOG.md, and present root-cause findings to the user before proceeding.
+
+  ### Scope
+  - Changes must be minimal: implement only what the task requires, reusing existing helpers, types, and utilities before writing new code.
+  - Do not introduce speculative features, unused interfaces, or boilerplate not required by the task.
+
+# ──────────────────────────────────────────────────────────────────────────────
+# PER-ARTIFACT RULES
+# Applied when an agent authors or reviews a specific artifact.
+# ──────────────────────────────────────────────────────────────────────────────
+rules:
+  proposal:
+    - State the classification (SMALL / MEDIUM / LARGE / CRITICAL) and justify it.
+    - Explicitly list what is OUT OF SCOPE, including adjacent areas under active development by other developers.
+    - If the change touches authentication, payments, or multi-tenancy, flag the security surface in the proposal summary.
+    - Reference the verified evidence (file paths, line ranges, or GitHub run IDs) that motivated the change — never propose based on assumptions.
+    - Keep proposals concise; omit discoverable codebase facts already visible in the code.
+
+  specs:
+    - Every requirement must map to a verifiable behaviour, not an implementation detail.
+    - Requirements that touch tenant-scoped data must include an explicit tenant-isolation scenario.
+    - Requirements that touch authentication or payment flows must include a scenario for the failure/rejection path.
+    - Removed requirements must include a Migration note describing how existing data or sessions are handled.
+    - Do not include billing, plan, or entitlement requirements unless the change explicitly scopes them.
+
+  design:
+    - Identify the single entry point where the fix or feature will be applied; justify why it is the right place.
+    - Document any architectural constraint from the invariants above that influenced the design decision.
+    - If the design deviates from an existing pattern, name the pattern and justify the deviation.
+    - "Keep design decisions minimal: do not document speculative future work."
+
+  tasks:
+    - Break tasks into independently verifiable units; each task must have a clear done condition.
+    - The first task for any non-trivial change must be "Read MEMORY/DEBUG_LOG.md and MEMORY/DECISIONS.md".
+    - Security-sensitive tasks (auth, payments, tenant isolation) must include an explicit verification step.
+    - Do not create tasks for work that is already done or that is out of scope for this change.
+    - Tasks for backend changes that affect business logic, authentication, payments, or multi-tenancy must include a corresponding test task (Feature or Unit as appropriate to risk). Trivial or isolated config-only changes may omit a test task when risk does not justify it.
+    - Tasks must not require merging to develop, deploying, or modifying production; those steps require human approval.
+
+# ──────────────────────────────────────────────────────────────────────────────
+# PER-OPERATION GUIDANCE
+# Advisory guidance for how apply and archive work is conducted.
+# ──────────────────────────────────────────────────────────────────────────────
+operations:
+  apply:
+    guidance:
+      - Before writing any code, run the 7-step PONYTAIL decision ladder (YAGNI → Reuse → Stdlib → Platform → Installed dep → One-liner → Minimum custom code).
+      - Prefer fixing at the canonical root-cause location. When a correct fix requires coordinated changes across multiple layers (e.g. migration + controller + frontend), apply each layer change and justify it explicitly in the task or design artifact; do not patch the same bug redundantly at multiple call sites.
+      - After two consecutive failed attempts on the same issue, stop and present root-cause findings to the user.
+      - Do not add new dependencies (npm or Composer) without explicit user approval.
+      - "Keep diffs minimal: only edit the exact lines required; do not reformat or rewrite untouched code."
+      - Implementation work is done on a focused branch cut from origin/develop. Never merge to develop, push directly to develop, or deploy without explicit human approval.
+      - Test tasks must be completed before marking their paired implementation task done.
+      - "For independent GitHub review: note the branch name and PR number in the task completion comment."
+
+  archive:
+    guidance:
+      - Confirm all tasks are marked complete and no CRITICAL issues remain before initiating archive.
+      - Summarise the net change in behaviour (what works now that did not before, and what was removed).
+      - Verify that no out-of-scope files were modified (billing, plan, entitlement, .env*, secrets).
+      - Do not archive if a change touches an area under active parallel development without confirming with the other developer.
+      - After archive, update MEMORY/DEBUG_LOG.md with a SUCCESS entry for any bug that was fixed.

@@ -19,6 +19,56 @@ export class ApiError extends Error {
   }
 }
 
+/**
+ * Resolves trusted OrderPilot API origins based on environment configuration
+ * and browser origin context without hardcoded hostnames.
+ */
+export function getTrustedApiOrigins(): string[] {
+  const origins = new Set<string>();
+  const apiBase = (import.meta as any).env?.VITE_API_URL || '';
+  if (apiBase && (apiBase.startsWith('http://') || apiBase.startsWith('https://'))) {
+    try {
+      origins.add(new URL(apiBase).origin.toLowerCase());
+    } catch {
+      // ignore invalid URL
+    }
+  }
+
+  if (typeof window !== 'undefined' && window.location?.origin && window.location.origin !== 'null') {
+    origins.add(window.location.origin.toLowerCase());
+  }
+
+  return Array.from(origins);
+}
+
+/**
+ * Validates whether a target URL belongs to a trusted OrderPilot API origin.
+ * Relative URLs (starting with '/' but not '//') are always same-origin and trusted.
+ */
+export function isTrustedApiUrl(url?: string | null): boolean {
+  if (!url || typeof url !== 'string') return false;
+
+  const trimmed = url.trim();
+  if (!trimmed) return false;
+
+  // Protocol-relative URLs (e.g. '//evil.com' or '/\evil.com') are untrusted
+  if (trimmed.startsWith('//') || trimmed.startsWith('/\\')) return false;
+
+  // Root-relative paths are same-origin / trusted
+  if (trimmed.startsWith('/')) return true;
+
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return false;
+    }
+    const trustedOrigins = getTrustedApiOrigins();
+    return trustedOrigins.includes(parsed.origin.toLowerCase());
+  } catch {
+    return false;
+  }
+}
+
 export async function apiClient<T>(
   endpoint: string,
   options: RequestInit = {}
@@ -107,8 +157,36 @@ export async function apiClient<T>(
 /** Authenticated binary fetch for private, streamed API resources. */
 export async function apiBlob(endpoint: string, options: RequestInit = {}): Promise<Blob> {
   const businessId = localStorage.getItem('orderpilot_business_id');
-  const url = endpoint.startsWith('http') ? endpoint : `${API_BASE}${endpoint.startsWith('/') ? endpoint : `/${endpoint}`}`;
-  const response = await fetch(url, { credentials: 'include', ...options, headers: { Accept: '*/*', ...(businessId ? { 'X-Business-Id': businessId } : {}), ...(options.headers as Record<string, string> || {}) } });
+  const token = localStorage.getItem('orderpilot_token');
+
+  const trimmedEndpoint = (endpoint || '').trim();
+  // Protocol-relative URLs are untrusted external network paths
+  if (trimmedEndpoint.startsWith('//') || trimmedEndpoint.startsWith('/\\')) {
+    throw new ApiError('Untrusted API origin: authenticated binary request rejected.', 400, 'UNTRUSTED_ORIGIN');
+  }
+
+  let cleanEndpoint = trimmedEndpoint;
+  if (!cleanEndpoint.startsWith('http') && API_BASE.endsWith('/api/v1') && cleanEndpoint.startsWith('/api/v1/')) {
+    cleanEndpoint = cleanEndpoint.substring('/api/v1'.length);
+  }
+
+  const url = cleanEndpoint.startsWith('http')
+    ? cleanEndpoint
+    : `${API_BASE}${cleanEndpoint.startsWith('/') ? cleanEndpoint : `/${cleanEndpoint}`}`;
+
+  // Defense-in-depth: Never forward authentication credentials to untrusted external origins
+  if (!isTrustedApiUrl(url)) {
+    throw new ApiError('Untrusted API origin: authenticated binary request rejected.', 400, 'UNTRUSTED_ORIGIN');
+  }
+
+  const headers: Record<string, string> = {
+    Accept: '*/*',
+    ...(businessId ? { 'X-Business-Id': businessId } : {}),
+    ...(token && !((options.headers as Record<string, string>)?.Authorization) ? { Authorization: `Bearer ${token}` } : {}),
+    ...(options.headers as Record<string, string> || {}),
+  };
+
+  const response = await fetch(url, { credentials: 'include', ...options, headers });
   if (!response.ok) {
     const errorData = await response.json().catch(() => ({ message: response.statusText }));
     const errObj = errorData?.error || errorData;

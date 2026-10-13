@@ -8,7 +8,7 @@ import {
   DialogTitle,
 } from '../../components/ui/dialog';
 import { Button } from '../../components/ui/button';
-import { formatPKR } from '../../lib/utils';
+import { formatPKR, cn } from '../../lib/utils';
 import { Download, UploadCloud, CheckCircle2, FileText, ArrowRight, ArrowLeft, AlertCircle, Layers } from 'lucide-react';
 
 interface CSVImportDialogProps {
@@ -72,22 +72,20 @@ export function groupCSVRowsToMenuItems(rows: ParsedCSVRow[]): GroupedMenuItem[]
     ingredients: Set<string>;
     spiceLevel: string;
     dietaryType: string;
-    servingSizes: Set<string>;
+    servingSize: string;
     prepTimeMinutes: number;
     variants: Array<{ name: string; price: number }>;
   }>();
 
   for (const r of rows) {
     let cleanName = r.name.trim();
-    let variantName = r.servingSize ? r.servingSize.trim() : '';
+    let variantName = '';
 
     const match = cleanName.match(sizeSuffixRegex);
     if (match) {
       const extractedSize = match[1].trim();
       cleanName = cleanName.replace(sizeSuffixRegex, '').trim();
-      if (!variantName) {
-        variantName = extractedSize.charAt(0).toUpperCase() + extractedSize.slice(1);
-      }
+      variantName = extractedSize.charAt(0).toUpperCase() + extractedSize.slice(1);
     }
 
     const categoryKey = (r.category || 'General').trim().toLowerCase();
@@ -103,7 +101,7 @@ export function groupCSVRowsToMenuItems(rows: ParsedCSVRow[]): GroupedMenuItem[]
         ingredients: new Set(r.ingredients ? r.ingredients.split(/[;,]/).map((s) => s.trim()).filter(Boolean) : []),
         spiceLevel: r.spiceLevel || '',
         dietaryType: r.dietaryType || '',
-        servingSizes: new Set(),
+        servingSize: r.servingSize ? r.servingSize.trim() : '',
         prepTimeMinutes: r.prepTimeMinutes || 0,
         variants: [],
       };
@@ -111,9 +109,19 @@ export function groupCSVRowsToMenuItems(rows: ParsedCSVRow[]): GroupedMenuItem[]
     }
 
     if (!group.description && r.description) group.description = r.description.trim();
+    if (!group.servingSize && r.servingSize) group.servingSize = r.servingSize.trim();
+    if (!group.spiceLevel && r.spiceLevel) group.spiceLevel = r.spiceLevel;
+    if (!group.dietaryType && r.dietaryType) group.dietaryType = r.dietaryType;
+    if (!group.prepTimeMinutes && r.prepTimeMinutes) group.prepTimeMinutes = r.prepTimeMinutes;
+
+    if (r.aliases) {
+      r.aliases.split(/[;,]/).map((s) => s.trim()).filter(Boolean).forEach((a) => group.aliases.add(a));
+    }
+    if (r.ingredients) {
+      r.ingredients.split(/[;,]/).map((s) => s.trim()).filter(Boolean).forEach((i) => group.ingredients.add(i));
+    }
 
     if (variantName) {
-      group.servingSizes.add(variantName);
       if (!group.variants.some((v) => v.name.toLowerCase() === variantName.toLowerCase())) {
         group.variants.push({
           name: variantName,
@@ -133,7 +141,6 @@ export function groupCSVRowsToMenuItems(rows: ParsedCSVRow[]): GroupedMenuItem[]
   return Array.from(groupedMap.values()).map((g) => {
     const hasVariants = g.variants.length > 1;
     const basePrice = g.variants.length > 0 ? Math.min(...g.variants.map((v) => v.price)) : 0;
-    const servingSizeStr = Array.from(g.servingSizes).join(', ') || '';
 
     return {
       name: g.baseName,
@@ -144,7 +151,7 @@ export function groupCSVRowsToMenuItems(rows: ParsedCSVRow[]): GroupedMenuItem[]
       ingredients: Array.from(g.ingredients),
       spiceLevel: g.spiceLevel,
       dietaryType: g.dietaryType,
-      servingSize: servingSizeStr,
+      servingSize: g.servingSize,
       prepTimeMinutes: g.prepTimeMinutes,
       variants: hasVariants
         ? g.variants.map((v, idx) => ({
@@ -159,7 +166,7 @@ export function groupCSVRowsToMenuItems(rows: ParsedCSVRow[]): GroupedMenuItem[]
 }
 
 export function CSVImportDialog({ isOpen, onClose }: CSVImportDialogProps) {
-  const { bulkImport } = useCatalog();
+  const { items: catalogItems, bulkImport } = useCatalog();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const [step, setStep] = useState<1 | 2 | 3 | 4>(1);
@@ -167,16 +174,41 @@ export function CSVImportDialog({ isOpen, onClose }: CSVImportDialogProps) {
   const [parsedRows, setParsedRows] = useState<ParsedCSVRow[]>([]);
   const [parseError, setParseError] = useState<string | null>(null);
   const [isImporting, setIsImporting] = useState(false);
+  const [importedCount, setImportedCount] = useState<number>(0);
+  const [skippedCount, setSkippedCount] = useState<number>(0);
 
   const groupedItems = useMemo(() => groupCSVRowsToMenuItems(parsedRows), [parsedRows]);
 
+  const existingNamesSet = useMemo(() => {
+    return new Set((catalogItems || []).map((it) => it.name.trim().toLowerCase()));
+  }, [catalogItems]);
+
+  const itemsWithDupStatus = useMemo(() => {
+    return groupedItems.map((item) => ({
+      ...item,
+      isDuplicate: existingNamesSet.has(item.name.trim().toLowerCase()),
+    }));
+  }, [groupedItems, existingNamesSet]);
+
+  const nonDuplicateItems = useMemo(() => {
+    return itemsWithDupStatus.filter((it) => !it.isDuplicate);
+  }, [itemsWithDupStatus]);
+
+  const duplicateCount = itemsWithDupStatus.length - nonDuplicateItems.length;
+
   // Generate downloadable sample CSV template
   const handleDownloadTemplate = () => {
-    const csvContent =
-      'Name,Category,Price,Description,Aliases,Ingredients,SpiceLevel,DietaryType,ServingSize,PrepTime\n' +
-      'Gourmet Beef Burger,Burgers,850,Prime beef with cheddar,smash beef;burger,Beef;Cheese;Brioche,mild,halal,1 Person,15\n' +
-      'Crispy Zinger Fillet,Burgers,690,Crispy spicy chicken breast,zinger;crispy,Chicken;Bun;Mayo,hot,halal,1 Person,12\n' +
-      'Cheesy Loaded Fries,Sides & Fries,490,Cheddar queso with jalapenos,cheese fries,Potatoes;Cheddar,medium,vegetarian,2 Persons,10\n';
+    const header = 'Name,Category,Price,Description,Aliases,Ingredients,SpiceLevel,DietaryType,ServingSize,PrepTime';
+    const rows = [
+      'Gourmet Beef Burger,Burgers,850,Prime beef patty with cheddar cheese and brioche bun,smash beef;burger;beef burger,Beef;Cheddar;Brioche;Lettuce;Tomato,mild,halal,1 Person,15',
+      'Crispy Zinger Fillet,Burgers,690,Crispy spicy chicken breast with coleslaw,zinger;crispy chicken;spicy burger,Chicken;Bun;Mayo;Cabbage,hot,halal,1 Person,12',
+      'Cheesy Loaded Fries,Sides & Fries,490,Golden fries topped with cheddar queso and jalapeños,cheese fries;loaded fries,Potatoes;Cheddar;Jalapeños,medium,vegetarian,2 Persons,10',
+      'Margherita Pizza - Small,Pizza,750,Classic tomato base with fresh mozzarella,margherita;classic pizza,Flour;Tomato;Mozzarella;Basil,mild,vegetarian,Small,18',
+      'Margherita Pizza - Large,Pizza,1200,Classic tomato base with fresh mozzarella,margherita;classic pizza,Flour;Tomato;Mozzarella;Basil,mild,vegetarian,Large,22',
+      'Chicken Tikka Roll,Rolls,380,Tender tikka chicken wrapped in paratha,tikka roll;chicken paratha,Chicken;Paratha;Chutney;Onion,hot,halal,1 Person,10',
+      'Mango Milkshake,Beverages,250,Fresh mango blended with milk and cream,mango shake;mango lassi,Mango;Milk;Cream,mild,vegetarian,1 Glass,5',
+    ];
+    const csvContent = [header, ...rows].join('\n');
 
     const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
@@ -342,11 +374,14 @@ export function CSVImportDialog({ isOpen, onClose }: CSVImportDialogProps) {
   };
 
   const handleStartImport = async () => {
-    if (groupedItems.length === 0) return;
+    if (nonDuplicateItems.length === 0) {
+      setParseError('All items in the uploaded file already exist in your menu. Duplicate items cannot be created.');
+      return;
+    }
     setIsImporting(true);
     try {
       await bulkImport(
-        groupedItems.map((r) => ({
+        nonDuplicateItems.map((r) => ({
           name: r.name,
           categoryId: '', // catalogApi will resolve/create category by categoryName
           categoryName: r.category || 'General',
@@ -360,6 +395,12 @@ export function CSVImportDialog({ isOpen, onClose }: CSVImportDialogProps) {
             price_override: v.price_override,
             sort_order: i,
           })),
+          aliases: r.aliases.length > 0 ? r.aliases : [],
+          ingredients: r.ingredients.length > 0 ? r.ingredients : [],
+          spice_level: r.spiceLevel || null,
+          dietary_type: r.dietaryType || null,
+          serving_size: r.servingSize || null,
+          prep_time_minutes: r.prepTimeMinutes > 0 ? r.prepTimeMinutes : null,
           aiDetails: {
             aliases: r.aliases.length > 0 ? r.aliases : [],
             ingredients: r.ingredients.length > 0 ? r.ingredients : [],
@@ -378,6 +419,8 @@ export function CSVImportDialog({ isOpen, onClose }: CSVImportDialogProps) {
           },
         }))
       );
+      setImportedCount(nonDuplicateItems.length);
+      setSkippedCount(duplicateCount);
       setStep(4);
     } catch (err: any) {
       setParseError(err?.message || 'Failed to import items. Please try again.');
@@ -391,6 +434,8 @@ export function CSVImportDialog({ isOpen, onClose }: CSVImportDialogProps) {
     setFileName('');
     setParsedRows([]);
     setParseError(null);
+    setImportedCount(0);
+    setSkippedCount(0);
     onClose();
   };
 
@@ -429,7 +474,7 @@ export function CSVImportDialog({ isOpen, onClose }: CSVImportDialogProps) {
                     Download Official OrderPilot CSV Template
                   </h4>
                   <p className="text-xs text-slate-500 mt-0.5">
-                    Includes columns for Item Name, Price (PKR), Category, Description, and AI Aliases.
+                    Columns: Name, Category, Price, Description, Aliases (semicolon-separated), Ingredients, SpiceLevel, DietaryType, ServingSize, PrepTime
                   </p>
                 </div>
               </div>
@@ -519,26 +564,58 @@ export function CSVImportDialog({ isOpen, onClose }: CSVImportDialogProps) {
           <div className="space-y-4 py-2">
             <div className="flex items-center justify-between">
               <p className="text-xs text-slate-500">
-                Validation passed: {parsedRows.length} rows grouped into {groupedItems.length} menu items.
+                {parsedRows.length} spreadsheet rows grouped into {itemsWithDupStatus.length} menu items.
               </p>
-              <span className="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-emerald-50 text-[#16A34A] border border-emerald-200/60">
-                All Rows Valid & Grouped
-              </span>
+              {duplicateCount > 0 ? (
+                <span className="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-amber-50 text-amber-700 border border-amber-200">
+                  {duplicateCount} Duplicate{duplicateCount > 1 ? 's' : ''} Detected
+                </span>
+              ) : (
+                <span className="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-emerald-50 text-[#16A34A] border border-emerald-200/60">
+                  All Items Ready to Import
+                </span>
+              )}
             </div>
+
+            {duplicateCount > 0 && (
+              <div className="p-3 rounded-xl border border-amber-200 bg-amber-50 text-amber-800 text-xs flex items-center justify-between shadow-xs">
+                <div className="flex items-center gap-2">
+                  <AlertCircle className="w-4 h-4 text-amber-600 shrink-0" />
+                  <span>
+                    <strong>Duplicate prevention active:</strong> {duplicateCount} item{duplicateCount > 1 ? 's' : ''} already exist in your menu and will be skipped.
+                  </span>
+                </div>
+                <span className="font-bold text-amber-900 bg-amber-100 px-2 py-0.5 rounded-full text-[11px] border border-amber-200 shrink-0 ml-2">
+                  {duplicateCount} Skipped
+                </span>
+              </div>
+            )}
 
             <div className="border border-slate-200/80 rounded-2xl overflow-hidden text-xs bg-white max-h-64 overflow-y-auto shadow-[0_1px_3px_rgba(0,0,0,0.02)]">
               <div className="grid grid-cols-4 bg-slate-50/70 p-3 font-bold text-slate-700 border-b border-slate-200/80 sticky top-0 text-[11px] uppercase tracking-wider">
                 <span>Item Name</span>
                 <span>Category</span>
-                <span>Variations & Add-ons</span>
+                <span>Details & Variations</span>
                 <span className="text-right">Starting Price</span>
               </div>
-              {groupedItems.map((r, i) => (
+              {itemsWithDupStatus.map((r, i) => (
                 <div
                   key={i}
-                  className="grid grid-cols-4 p-3 border-b border-slate-100 last:border-0 items-center hover:bg-slate-50/50"
+                  className={cn(
+                    'grid grid-cols-4 p-3 border-b border-slate-100 last:border-0 items-center transition-colors',
+                    r.isDuplicate ? 'bg-amber-50/30 text-slate-400' : 'hover:bg-slate-50/50'
+                  )}
                 >
-                  <span className="font-semibold text-slate-900 truncate">{r.name}</span>
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <span className={cn('font-semibold truncate', r.isDuplicate && 'line-through text-slate-400')}>
+                      {r.name}
+                    </span>
+                    {r.isDuplicate && (
+                      <span className="text-[10px] font-semibold text-amber-700 bg-amber-100 px-1.5 py-0.5 rounded-md border border-amber-200">
+                        Duplicate (Exists)
+                      </span>
+                    )}
+                  </div>
                   <span className="text-slate-500 truncate">{r.category}</span>
                   <div className="truncate text-[11px] space-y-0.5">
                     {r.variants.length > 0 ? (
@@ -547,15 +624,17 @@ export function CSVImportDialog({ isOpen, onClose }: CSVImportDialogProps) {
                         {r.variants.length} Sizes ({r.variants.map((v) => v.name).join(', ')})
                       </span>
                     ) : (
-                      <span className="text-slate-400">{r.servingSize}</span>
+                      <span className="text-slate-500">{r.servingSize || 'Single Item'}</span>
                     )}
-                    {r.addOns && r.addOns.length > 0 && (
-                      <div className="text-[10px] text-emerald-600 font-medium">
-                        + {r.addOns.length} Add-on{r.addOns.length > 1 ? 's' : ''} ({r.addOns.map((a) => a.name).join(', ')})
+                    {(r.dietaryType || r.spiceLevel) && (
+                      <div className="flex items-center gap-1 text-[10px] text-slate-400">
+                        {r.dietaryType && <span className="capitalize">{r.dietaryType}</span>}
+                        {r.dietaryType && r.spiceLevel && <span>•</span>}
+                        {r.spiceLevel && <span className="capitalize">{r.spiceLevel}</span>}
                       </div>
                     )}
                   </div>
-                  <span className="text-right font-bold text-[#16A34A]">
+                  <span className={cn('text-right font-bold', r.isDuplicate ? 'text-slate-400' : 'text-[#16A34A]')}>
                     {formatPKR(r.price)}
                   </span>
                 </div>
@@ -568,10 +647,18 @@ export function CSVImportDialog({ isOpen, onClose }: CSVImportDialogProps) {
               </Button>
               <Button
                 onClick={handleStartImport}
-                disabled={isImporting || groupedItems.length === 0}
-                className="font-semibold gap-2 rounded-xl bg-[#16A34A] hover:bg-[#15803D] text-white h-10 px-5 shadow-xs text-xs"
+                disabled={isImporting || nonDuplicateItems.length === 0}
+                className="font-semibold gap-2 rounded-xl bg-[#16A34A] hover:bg-[#15803D] text-white h-10 px-5 shadow-xs text-xs disabled:opacity-50"
               >
-                <span>{isImporting ? 'Importing Menu...' : `Import ${groupedItems.length} Menu Items`}</span>
+                <span>
+                  {isImporting
+                    ? 'Importing Menu...'
+                    : nonDuplicateItems.length === 0
+                    ? 'All Items Already Exist (No Duplicates Allowed)'
+                    : duplicateCount > 0
+                    ? `Import ${nonDuplicateItems.length} New Items (${duplicateCount} Skipped)`
+                    : `Import ${nonDuplicateItems.length} Menu Items`}
+                </span>
               </Button>
             </div>
           </div>
@@ -588,7 +675,8 @@ export function CSVImportDialog({ isOpen, onClose }: CSVImportDialogProps) {
                 Import Complete!
               </h3>
               <p className="text-xs text-slate-500 max-w-sm mx-auto mt-1 leading-relaxed">
-                {groupedItems.length} menu items with size variations ({parsedRows.length} spreadsheet rows) have been added to your catalog and indexed for WhatsApp AI ordering.
+                {importedCount} menu items ({parsedRows.length} spreadsheet rows) have been successfully added to your catalog and indexed for WhatsApp AI ordering.
+                {skippedCount > 0 && ` (${skippedCount} duplicate items were skipped to prevent duplicate creation).`}
               </p>
             </div>
             <Button onClick={handleClose} className="w-full max-w-xs mx-auto rounded-xl bg-[#16A34A] hover:bg-[#15803D] text-white font-semibold h-11 shadow-xs text-xs">

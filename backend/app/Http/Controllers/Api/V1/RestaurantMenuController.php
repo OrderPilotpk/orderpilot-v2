@@ -114,6 +114,7 @@ class RestaurantMenuController extends Controller
             'price' => 'required|numeric|min:0',
             'image_url' => 'nullable|string',
             'is_available' => 'nullable|boolean',
+            'is_addon' => 'nullable|boolean',
             'sort_order' => 'nullable|integer',
             'variants' => 'nullable|array',
             'variants.*.id' => 'nullable|string',
@@ -185,6 +186,7 @@ class RestaurantMenuController extends Controller
             'price' => 'sometimes|numeric|min:0',
             'image_url' => 'nullable|string',
             'is_available' => 'sometimes|boolean',
+            'is_addon' => 'sometimes|boolean',
             'sort_order' => 'sometimes|integer',
             'variants' => 'nullable|array',
             'variants.*.id' => 'nullable|string',
@@ -317,8 +319,57 @@ class RestaurantMenuController extends Controller
             'items.*.category_id' => 'nullable|string',
             'items.*.categoryName' => 'nullable|string',
             'items.*.description' => 'nullable|string',
+            'items.*.image_url' => 'nullable|string',
             'items.*.is_available' => 'nullable|boolean',
+            'items.*.is_addon' => 'nullable|boolean',
+            'items.*.sort_order' => 'nullable|integer',
+            'items.*.variants' => 'nullable|array',
+            'items.*.variants.*.id' => 'nullable|string',
+            'items.*.variants.*.name' => 'required_with:items.*.variants|string',
+            'items.*.variants.*.price_override' => 'nullable|numeric|min:0',
+            'items.*.variants.*.price' => 'nullable|numeric|min:0',
+            'items.*.variants.*.sort_order' => 'nullable|integer',
+            'items.*.add_ons' => 'nullable|array',
+            'items.*.add_ons.*.id' => 'nullable|string',
+            'items.*.add_ons.*.addon_item_id' => 'nullable|string',
+            'items.*.add_ons.*.name' => 'required_with:items.*.add_ons|string',
+            'items.*.add_ons.*.price' => 'nullable|numeric|min:0',
+            'items.*.add_ons.*.is_available' => 'nullable|boolean',
+            'items.*.aliases' => 'nullable|array',
+            'items.*.aliases.*' => 'string|max:255',
+            'items.*.ingredients' => 'nullable|array',
+            'items.*.ingredients.*' => 'string|max:255',
+            'items.*.spice_level' => 'nullable|string|max:50',
+            'items.*.dietary_type' => 'nullable|string|max:50',
+            'items.*.serving_size' => 'nullable|string|max:100',
+            'items.*.prep_time_minutes' => 'nullable|integer|min:0',
+            'items.*.aiDetails' => 'nullable|array',
         ]);
+
+        foreach ($validated['items'] as &$item) {
+            if (isset($item['aiDetails']) && is_array($item['aiDetails'])) {
+                $ai = $item['aiDetails'];
+                if (! array_key_exists('aliases', $item) && array_key_exists('aliases', $ai)) {
+                    $item['aliases'] = $ai['aliases'];
+                }
+                if (! array_key_exists('ingredients', $item) && array_key_exists('ingredients', $ai)) {
+                    $item['ingredients'] = $ai['ingredients'];
+                }
+                if (! array_key_exists('spice_level', $item) && array_key_exists('spiceLevel', $ai)) {
+                    $item['spice_level'] = $ai['spiceLevel'];
+                }
+                if (! array_key_exists('dietary_type', $item) && array_key_exists('dietaryType', $ai)) {
+                    $item['dietary_type'] = $ai['dietaryType'];
+                }
+                if (! array_key_exists('serving_size', $item) && array_key_exists('servingSize', $ai)) {
+                    $item['serving_size'] = $ai['servingSize'];
+                }
+                if (! array_key_exists('prep_time_minutes', $item) && (array_key_exists('prepTimeMinutes', $ai) || array_key_exists('prep_time_minutes', $ai))) {
+                    $item['prep_time_minutes'] = $ai['prepTimeMinutes'] ?? $ai['prep_time_minutes'];
+                }
+            }
+        }
+        unset($item);
 
         $created = $this->menuService->bulkImportMenuItems($validated['items'], $validated['idempotency_key'] ?? null);
 

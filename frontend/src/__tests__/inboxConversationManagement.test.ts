@@ -1,6 +1,13 @@
+// @vitest-environment jsdom
+import React from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { renderHook, waitFor } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { conversationsApi } from '../api/conversations.api';
 import * as httpModule from '../api/http';
+import { useInbox, useConversationMessages } from '../hooks/useInbox';
+import { useWorkspaceStore } from '../store/workspace.store';
+import { normalizePhone, isExactPhoneMatch } from '../features/inbox/WhatsAppInbox';
 
 describe('Inbox Conversation Management & Active Order API Contracts', () => {
   beforeEach(() => {
@@ -278,6 +285,361 @@ describe('Inbox Conversation Management & Active Order API Contracts', () => {
       expect(res.messages).toHaveLength(3);
       expect(res.has_more_before).toBe(true);
       expect(res.has_more_after).toBe(true);
+    });
+  });
+
+  describe('G. Bounded Inbox Loading, Server-Side Search & Pagination (INB-02)', () => {
+    const createWrapper = () => {
+      const queryClient = new QueryClient({
+        defaultOptions: {
+          queries: {
+            retry: false,
+            gcTime: 0,
+          },
+        },
+      });
+      return ({ children }: { children: React.ReactNode }) =>
+        React.createElement(QueryClientProvider, { client: queryClient }, children);
+    };
+
+    beforeEach(() => {
+      useWorkspaceStore.getState().setWorkspace({ id: 'biz_inb02_test' });
+    });
+
+    it('1. Initial load requests page 1, 20 items bounded', async () => {
+      const mockApiClient = vi.spyOn(httpModule, 'apiClient').mockResolvedValueOnce({
+        data: Array.from({ length: 20 }, (_, i) => ({
+          id: `conv_${i + 1}`,
+          customer_name: `Customer ${i + 1}`,
+          customer_phone: `+9230000000${i.toString().padStart(2, '0')}`,
+        })),
+        current_page: 1,
+        per_page: 20,
+        total: 55,
+        last_page: 3,
+      });
+
+      const wrapper = createWrapper();
+      const { result } = renderHook(() => useInbox(), { wrapper });
+
+      await waitFor(() => {
+        expect(result.current.isLoading).toBe(false);
+      });
+
+      expect(mockApiClient).toHaveBeenCalledWith(
+        expect.stringMatching(/\/conversations\?.*page=1.*per_page=20/)
+      );
+      expect(result.current.conversations).toHaveLength(20);
+    });
+
+    it('2. Conversation listing uses server pagination metadata', async () => {
+      vi.spyOn(httpModule, 'apiClient').mockResolvedValue({
+        data: [{ id: 'conv_1', customer_name: 'Test Customer' }],
+        current_page: 1,
+        per_page: 20,
+        total: 42,
+        last_page: 3,
+      });
+
+      const wrapper = createWrapper();
+      const { result, unmount } = renderHook(() => useInbox({ page: 1, perPage: 20 }), { wrapper });
+
+      await waitFor(() => {
+        expect(result.current.isLoading).toBe(false);
+      });
+
+      expect(result.current.pagination?.current_page).toBe(1);
+      expect(result.current.pagination?.per_page).toBe(20);
+      expect(result.current.pagination?.total).toBe(42);
+      expect(result.current.pagination?.last_page).toBe(3);
+      expect(result.current.totalConversations).toBe(42);
+    });
+
+    it('3. List response excludes full message histories', async () => {
+      vi.spyOn(httpModule, 'apiClient').mockResolvedValueOnce({
+        data: [
+          {
+            id: 'conv_summary_1',
+            customer_name: 'Fast Summary Customer',
+            last_message: 'Hello, need menu',
+          },
+        ],
+        current_page: 1,
+        per_page: 20,
+        total: 1,
+        last_page: 1,
+      });
+
+      const paginatedRes = await conversationsApi.getPaginatedConversations({ page: 1, per_page: 20 });
+      expect(paginatedRes.data).toHaveLength(1);
+      // Summaries must not eager-load historical messages collection
+      expect(paginatedRes.data[0].messages).toBeUndefined();
+    });
+
+    it('4. Next and Previous loads the correct page', async () => {
+      const mockApiClient = vi.spyOn(httpModule, 'apiClient').mockResolvedValue({
+        data: [{ id: 'conv_p2_1', customer_name: 'Page 2 Customer' }],
+        current_page: 2,
+        per_page: 20,
+        total: 40,
+        last_page: 2,
+      });
+
+      const wrapper = createWrapper();
+      const { rerender } = renderHook(
+        ({ page }) => useInbox({ page, perPage: 20 }),
+        { wrapper, initialProps: { page: 2 } }
+      );
+
+      await waitFor(() => {
+        expect(mockApiClient).toHaveBeenCalledWith(
+          expect.stringMatching(/\/conversations\?.*page=2.*per_page=20/)
+        );
+      });
+
+      rerender({ page: 1 });
+
+      await waitFor(() => {
+        expect(mockApiClient).toHaveBeenCalledWith(
+          expect.stringMatching(/\/conversations\?.*page=1.*per_page=20/)
+        );
+      });
+    });
+
+    it('5. Search queries server-side and resets pagination to page 1', async () => {
+      const mockApiClient = vi.spyOn(httpModule, 'apiClient').mockResolvedValue({
+        data: [{ id: 'conv_search_1', customer_name: 'Zinger Burger' }],
+        current_page: 1,
+        per_page: 20,
+        total: 1,
+        last_page: 1,
+      });
+
+      const wrapper = createWrapper();
+      renderHook(
+        () => useInbox({ search: 'Zinger', page: 1, perPage: 20 }),
+        { wrapper }
+      );
+
+      await waitFor(() => {
+        expect(mockApiClient).toHaveBeenCalledWith(
+          expect.stringMatching(/\/conversations\?.*page=1.*search=Zinger/)
+        );
+      });
+    });
+
+    it('6. Search works for conversations beyond first page across full dataset', async () => {
+      const mockApiClient = vi.spyOn(httpModule, 'apiClient').mockResolvedValueOnce({
+        data: [
+          {
+            id: 'conv_p9_match',
+            customer_name: 'Deep Result',
+            area: 'Gulshan Block 4',
+          },
+        ],
+        current_page: 1,
+        per_page: 20,
+        total: 1,
+        last_page: 1,
+      });
+
+      const res = await conversationsApi.getPaginatedConversations({
+        search: 'Gulshan Block 4',
+        page: 1,
+        per_page: 20,
+      });
+
+      expect(mockApiClient).toHaveBeenCalledWith(
+        expect.stringMatching(/\/conversations\?.*search=Gulshan\+Block\+4|search=Gulshan%20Block%204/)
+      );
+      expect(res.data[0].id).toBe('conv_p9_match');
+      expect(res.data[0].area).toBe('Gulshan Block 4');
+    });
+
+    it('7. Filters retain expected behavior alongside pagination', async () => {
+      const mockApiClient = vi.spyOn(httpModule, 'apiClient').mockResolvedValue({
+        data: [],
+        current_page: 1,
+        per_page: 20,
+        total: 0,
+        last_page: 1,
+      });
+
+      const wrapper = createWrapper();
+      renderHook(() => useInbox({ filter: 'unread', page: 1, perPage: 20 }), { wrapper });
+
+      await waitFor(() => {
+        expect(mockApiClient).toHaveBeenCalledWith(
+          expect.stringMatching(/\/conversations\?.*filter=unread/)
+        );
+      });
+    });
+
+    it('8. Selected chat remains stable during list polling', async () => {
+      let callCount = 0;
+      vi.spyOn(httpModule, 'apiClient').mockImplementation(async () => {
+        callCount++;
+        return {
+          data: [
+            { id: 'conv_active', customer_name: 'Active Chat', unread_count: 0 },
+            { id: 'conv_other', customer_name: 'Other Chat', unread_count: callCount },
+          ],
+          current_page: 1,
+          per_page: 20,
+          total: 2,
+          last_page: 1,
+        };
+      });
+
+      const wrapper = createWrapper();
+      const { result } = renderHook(() => useInbox({ polling: true }), { wrapper });
+
+      await waitFor(() => {
+        expect(result.current.conversations).toHaveLength(2);
+      });
+
+      const firstConv = result.current.conversations[0];
+      expect(firstConv.id).toBe('conv_active');
+    });
+
+    it('9. Deep links resolve conversations outside the current page with summary-only bounded requests', async () => {
+      const mockApiClient = vi.spyOn(httpModule, 'apiClient').mockResolvedValueOnce({
+        data: {
+          id: 'conv_deep_link_99',
+          customerName: 'Faraway Customer',
+          customerPhone: '+923119999999',
+          businessId: 'biz_inb02_test',
+        },
+      });
+
+      const summaryRes = await conversationsApi.getConversationById('conv_deep_link_99', { summary: true });
+
+      expect(mockApiClient).toHaveBeenCalledWith('/conversations/conv_deep_link_99?summary=1');
+      expect(summaryRes?.id).toBe('conv_deep_link_99');
+      expect(summaryRes?.customerName).toBe('Faraway Customer');
+
+      // Test customer_id deep-link bounded resolution
+      mockApiClient.mockResolvedValueOnce({
+        data: [
+          {
+            id: 'conv_customer_linked',
+            customer_id: 'cust_outside_p1',
+            customer_name: 'Linked Customer',
+          },
+        ],
+        current_page: 1,
+        per_page: 1,
+        total: 1,
+        last_page: 1,
+      });
+
+      const customerLookupRes = await conversationsApi.getPaginatedConversations({
+        customer_id: 'cust_outside_p1',
+        per_page: 1,
+      });
+
+      expect(mockApiClient).toHaveBeenCalledWith(
+        expect.stringMatching(/\/conversations\?.*per_page=1.*customer_id=cust_outside_p1/)
+      );
+      expect(customerLookupRes.data[0].id).toBe('conv_customer_linked');
+    });
+
+    it('9b. Phone deep link exact normalized matching strictly rejects previews and partial numbers', async () => {
+      // Normalization tests
+      expect(isExactPhoneMatch('+92 300 1234567', '03001234567')).toBe(true);
+      expect(isExactPhoneMatch('+923001234567', '3001234567')).toBe(true);
+      expect(isExactPhoneMatch('+923001234567', '+9230012345678')).toBe(false); // partial/extra digits rejected
+      expect(isExactPhoneMatch('+923001234567', '0300123')).toBe(false); // short partial rejected
+      expect(isExactPhoneMatch('+923451112233', '03001234567')).toBe(false); // unrelated phone rejected
+
+      // Query param test: getPaginatedConversations with phone
+      const mockApiClient = vi.spyOn(httpModule, 'apiClient').mockResolvedValueOnce({
+        data: [
+          {
+            id: 'conv_exact_phone',
+            customerName: 'Exact Contact',
+            customerPhone: '+923001234567',
+            lastMessage: 'Hello there',
+          },
+        ],
+        current_page: 1,
+        per_page: 1,
+        total: 1,
+        last_page: 1,
+      });
+
+      const res = await conversationsApi.getPaginatedConversations({
+        phone: '03001234567',
+        per_page: 1,
+      });
+
+      expect(mockApiClient).toHaveBeenCalledWith(
+        expect.stringMatching(/\/conversations\?.*phone=03001234567/)
+      );
+      expect(res.data[0].id).toBe('conv_exact_phone');
+      expect(isExactPhoneMatch(res.data[0].customerPhone, '03001234567')).toBe(true);
+
+      // Verify that if a returned conversation has the target phone only in its message content/preview, it is rejected
+      const unrelatedPreviewConv = {
+        id: 'conv_unrelated_preview',
+        customerName: 'Different Customer',
+        customerPhone: '+923459998877',
+        lastMessage: 'Call me at 03001234567',
+      };
+      expect(isExactPhoneMatch(unrelatedPreviewConv.customerPhone, '03001234567')).toBe(false);
+    });
+
+    it('10. Active-thread polling remains separate from conversation list polling', async () => {
+      const mockApiClient = vi.spyOn(httpModule, 'apiClient').mockResolvedValue({
+        data: [
+          { id: 'msg_1', content: 'Thread message', sender: 'customer', timestamp: '10:00' },
+        ],
+        has_more: false,
+      });
+
+      const wrapper = createWrapper();
+      const { result } = renderHook(
+        () => useConversationMessages('conv_thread_1', { polling: true }),
+        { wrapper }
+      );
+
+      await waitFor(() => {
+        expect(result.current.isSuccess).toBe(true);
+      });
+
+      expect(mockApiClient).toHaveBeenCalledWith(
+        expect.stringMatching(/\/conversations\/conv_thread_1\/messages/)
+      );
+    });
+
+    it('11. Tenant-scoped query caching incorporates businessId for cross-tenant isolation', async () => {
+      const queryClient = new QueryClient();
+      const wrapper = ({ children }: { children: React.ReactNode }) =>
+        React.createElement(QueryClientProvider, { client: queryClient }, children);
+
+      vi.spyOn(httpModule, 'apiClient').mockResolvedValue({
+        data: [{ id: 'conv_tenant_1', customer_name: 'Tenant 1' }],
+        current_page: 1,
+        per_page: 20,
+        total: 1,
+        last_page: 1,
+      });
+
+      useWorkspaceStore.getState().setWorkspace({ id: 'tenant_alpha' });
+      renderHook(() => useInbox({ page: 1, perPage: 20 }), { wrapper });
+
+      await waitFor(() => {
+        const cacheAlpha = queryClient.getQueryCache().findAll({
+          queryKey: ['conversations', 'tenant_alpha'],
+        });
+        expect(cacheAlpha.length).toBeGreaterThan(0);
+      });
+
+      // Verify tenant beta is not present under alpha key
+      const cacheBeta = queryClient.getQueryCache().findAll({
+        queryKey: ['conversations', 'tenant_beta'],
+      });
+      expect(cacheBeta).toHaveLength(0);
     });
   });
 });
