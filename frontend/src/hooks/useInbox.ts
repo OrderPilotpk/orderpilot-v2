@@ -38,12 +38,14 @@ export function useInbox(options: {
       content,
       sender,
       image,
+      clientMessageId,
     }: {
       conversationId: string;
       content: string;
       sender?: 'operator' | 'ai' | 'customer';
       image?: File | null;
-    }) => conversationsApi.sendMessage(conversationId, content, sender, image),
+      clientMessageId?: string;
+    }) => conversationsApi.sendMessage(conversationId, content, sender, image, clientMessageId),
     onSuccess: (_, variables) => {
       queryClient.invalidateQueries({ queryKey: ['conversations', businessId] });
       queryClient.invalidateQueries({ queryKey: ['conversation-messages', businessId, variables.conversationId] });

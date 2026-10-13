@@ -379,7 +379,8 @@ describe('INB-04: Prevent Wrong-Customer Message Draft Restoration', () => {
         'conv_test_sim',
         'Mujhe 2 burgers chahiye',
         'customer',
-        null
+        null,
+        expect.any(String)
       );
     });
 

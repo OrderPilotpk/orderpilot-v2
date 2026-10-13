@@ -99,12 +99,19 @@ class SendWhatsAppMessage implements ShouldQueue
             return;
         }
 
+        // Duplicate Send Guard: Avoid re-sending messages with confirmed terminal successful statuses (sent, delivered, read)
+        if ($messageModel && in_array($messageModel->status, ['sent', 'delivered', 'read'])) {
+            Log::info("SendWhatsAppMessage: Message {$messageModel->id} is already in '{$messageModel->status}' state. Suppressing duplicate gateway send.");
+
+            return;
+        }
+
         // 2. Recheck current conversation handling mode before sending queued AI messages
         if ($messageModel && $messageModel->sender_type === 'ai') {
             $isHandoffAck = ! empty($messageModel->metadata['is_handoff_acknowledgement']);
             if ($conversation && ($conversation->handling_mode !== 'ai' && ! $isHandoffAck)) {
                 Log::info("SendWhatsAppMessage: Suppressing queued AI message {$messageModel->id} because conversation {$conversation->id} is in '{$conversation->handling_mode}' mode.");
-                if (! in_array($messageModel->status, ['delivered', 'read'])) {
+                if (! in_array($messageModel->status, ['sent', 'delivered', 'read'])) {
                     $messageModel->update([
                         'status' => 'failed',
                         'metadata' => array_merge($messageModel->metadata ?? [], [
@@ -122,7 +129,7 @@ class SendWhatsAppMessage implements ShouldQueue
         $transportFeature = ($connection && $connection->isMetaCloud()) ? 'meta_cloud_api' : 'baileys_gateway';
         if ($business && ! $business->hasFeature($transportFeature)) {
             Log::warning("Cannot send WhatsApp message: Business {$this->businessId} does not have {$transportFeature} feature enabled");
-            if ($messageModel && ! in_array($messageModel->status, ['delivered', 'read'])) {
+            if ($messageModel && ! in_array($messageModel->status, ['sent', 'delivered', 'read'])) {
                 $messageModel->update([
                     'status' => 'failed',
                     'metadata' => array_merge($messageModel->metadata ?? [], [
@@ -138,7 +145,7 @@ class SendWhatsAppMessage implements ShouldQueue
         $isConnected = $connection && ($connection->status === 'connected' || ($connection->isMetaCloud() && ! empty($connection->meta_phone_number_id)));
         if (! $isConnected) {
             Log::warning("Cannot send WhatsApp message: Business {$this->businessId} connection is not connected");
-            if ($messageModel && ! in_array($messageModel->status, ['delivered', 'read'])) {
+            if ($messageModel && ! in_array($messageModel->status, ['sent', 'delivered', 'read'])) {
                 $messageModel->update([
                     'status' => 'failed',
                     'metadata' => array_merge($messageModel->metadata ?? [], [
@@ -163,7 +170,7 @@ class SendWhatsAppMessage implements ShouldQueue
                 }
                 $messageModel->update($updates);
             } else {
-                if (! in_array($messageModel->status, ['delivered', 'read'])) {
+                if (! in_array($messageModel->status, ['sent', 'delivered', 'read'])) {
                     $messageModel->update([
                         'status' => 'failed',
                         'metadata' => array_merge($messageModel->metadata ?? [], [

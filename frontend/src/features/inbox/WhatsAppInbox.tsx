@@ -138,6 +138,14 @@ interface FailedMessageDraft {
   image: File | null;
   replyingTo: ChatMessage | null;
   failedAt: number;
+  clientMessageId?: string;
+}
+
+function generateClientMessageId(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return 'msg_' + crypto.randomUUID();
+  }
+  return 'msg_' + Date.now() + '_' + Math.random().toString(36).substring(2, 11);
 }
 
 export function WhatsAppInbox() {
@@ -247,6 +255,9 @@ export function WhatsAppInbox() {
   >(new Map());
   const [failedDrafts, setFailedDrafts] = useState<Record<string, FailedMessageDraft>>({});
   const failedDraftsRef = useRef<Map<string, FailedMessageDraft>>(new Map());
+  const pendingSendsRef = useRef<Set<string>>(new Set());
+  const [pendingSendConvIds, setPendingSendConvIds] = useState<Set<string>>(new Set());
+  const conversationClientMessageIdRef = useRef<Map<string, string>>(new Map());
 
   const setConversationFailedDraft = (convId: string, draft: FailedMessageDraft | null) => {
     if (draft) {
@@ -806,11 +817,36 @@ export function WhatsAppInbox() {
     if (!isHumanMode && !activeConv?.isTest) return;
     if ((!inputText.trim() && !selectedImage) || !activeConv) return;
 
-    // 1. Capture ownership and payload at submission time
     const targetConvId = activeConv.id;
+
+    // Synchronous pending guard to prevent rapid double-click or repeated Enter submissions
+    if (pendingSendsRef.current.has(targetConvId)) {
+      return;
+    }
+    pendingSendsRef.current.add(targetConvId);
+    setPendingSendConvIds(new Set(pendingSendsRef.current));
+
+    // 1. Capture ownership and payload at submission time
     const textToSend = inputTextRef.current || inputText;
     const imageToSend = selectedImageRef.current || selectedImage;
     const replyingToSend = replyingToRef.current || replyingTo;
+
+    // Stable request identity: reuse existing clientMessageId if retrying, else generate fresh
+    const existingFailed = failedDraftsRef.current.get(targetConvId);
+    let clientMsgId = conversationClientMessageIdRef.current.get(targetConvId);
+    if (!clientMsgId) {
+      if (
+        existingFailed &&
+        existingFailed.text === textToSend &&
+        existingFailed.image === imageToSend &&
+        existingFailed.clientMessageId
+      ) {
+        clientMsgId = existingFailed.clientMessageId;
+      } else {
+        clientMsgId = generateClientMessageId();
+      }
+      conversationClientMessageIdRef.current.set(targetConvId, clientMsgId);
+    }
 
     // Immediately clear active composer and draft store for this conversation
     setInputText('');
@@ -821,7 +857,6 @@ export function WhatsAppInbox() {
 
     conversationDraftsRef.current.delete(targetConvId);
     // If the message being sent matches the stored failed draft, clear it from failed drafts
-    const existingFailed = failedDraftsRef.current.get(targetConvId);
     if (existingFailed && existingFailed.text === textToSend && existingFailed.image === imageToSend) {
       setConversationFailedDraft(targetConvId, null);
     }
@@ -834,7 +869,11 @@ export function WhatsAppInbox() {
         content: textToSend,
         sender,
         image: imageToSend,
+        clientMessageId: clientMsgId,
       });
+
+      // Clear stable operation ID on confirmed success so next intentional message gets a new ID
+      conversationClientMessageIdRef.current.delete(targetConvId);
 
       // 3. Safe successful send: only scroll if operator is still viewing this exact conversation
       if (activeConvIdRef.current === targetConvId) {
@@ -868,7 +907,14 @@ export function WhatsAppInbox() {
             replyingToRef.current = replyingToSend;
           }
 
-          setConversationFailedDraft(targetConvId, null);
+          setConversationFailedDraft(targetConvId, {
+            conversationId: targetConvId,
+            text: textToSend,
+            image: imageToSend,
+            replyingTo: replyingToSend,
+            failedAt: Date.now(),
+            clientMessageId: clientMsgId,
+          });
         } else {
           // Newer text/image exists; preserve failed draft in failed store without overwriting composer
           setConversationFailedDraft(targetConvId, {
@@ -877,6 +923,7 @@ export function WhatsAppInbox() {
             image: imageToSend,
             replyingTo: replyingToSend,
             failedAt: Date.now(),
+            clientMessageId: clientMsgId,
           });
         }
       } else {
@@ -889,10 +936,14 @@ export function WhatsAppInbox() {
           image: imageToSend,
           replyingTo: replyingToSend,
           failedAt: Date.now(),
+          clientMessageId: clientMsgId,
         });
       }
 
       toast.error(err.message || 'Failed to send message. Please try again.');
+    } finally {
+      pendingSendsRef.current.delete(targetConvId);
+      setPendingSendConvIds(new Set(pendingSendsRef.current));
     }
   };
 
@@ -931,6 +982,10 @@ export function WhatsAppInbox() {
     setReplyingTo(failedDraft.replyingTo);
     replyingToRef.current = failedDraft.replyingTo;
 
+    if (failedDraft.clientMessageId) {
+      conversationClientMessageIdRef.current.set(activeConv.id, failedDraft.clientMessageId);
+    }
+
     if (hasCurrentComposerContent) {
       const alternateDraft: FailedMessageDraft = {
         conversationId: activeConv.id,
@@ -952,6 +1007,7 @@ export function WhatsAppInbox() {
 
   const handleDismissFailedDraft = () => {
     if (!activeConv?.id) return;
+    conversationClientMessageIdRef.current.delete(activeConv.id);
     setConversationFailedDraft(activeConv.id, null);
   };
 
@@ -2432,6 +2488,9 @@ export function WhatsAppInbox() {
                   value={inputText}
                   disabled={isBlocked || (!isHumanMode && !activeConv.isTest)}
                   onChange={(e) => {
+                    if (e.target.value !== inputTextRef.current) {
+                      conversationClientMessageIdRef.current.delete(activeConv?.id || '');
+                    }
                     inputTextRef.current = e.target.value;
                     setInputText(e.target.value);
                   }}
@@ -2440,8 +2499,8 @@ export function WhatsAppInbox() {
                       ? 'Conversation is blocked'
                       : !isHumanMode && !activeConv.isTest
                       ? isAiPausedMode
-                        ? 'AI is paused. Take over to reply manually'
-                        : 'Replies are disabled while AI is handling this conversation'
+                          ? 'AI is paused. Take over to reply manually'
+                          : 'Replies are disabled while AI is handling this conversation'
                       : isHumanMode
                       ? 'Type your message...'
                       : 'Simulate customer message (e.g. Mujhe 2 burgers chahiye)...'
@@ -2454,7 +2513,8 @@ export function WhatsAppInbox() {
                   disabled={
                     isBlocked ||
                     (!isHumanMode && !activeConv.isTest) ||
-                    (!inputText.trim() && !selectedImage)
+                    (!inputText.trim() && !selectedImage) ||
+                    (activeConv ? pendingSendConvIds.has(activeConv.id) : false)
                   }
                   className="h-10 px-4 font-semibold gap-1.5 disabled:opacity-40"
                 >
