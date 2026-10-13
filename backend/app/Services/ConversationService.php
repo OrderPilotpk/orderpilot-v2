@@ -18,6 +18,7 @@ use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use App\Support\PhoneNormalizer;
 
 class ConversationService
 {
@@ -39,7 +40,8 @@ class ConversationService
         int $page = 1,
         ?string $search = null,
         string $filter = 'all',
-        ?string $customerId = null
+        ?string $customerId = null,
+        ?string $phone = null
     ): LengthAwarePaginator {
         $business = CurrentBusinessResolver::get();
         $query = Conversation::with(['customer'])
@@ -47,6 +49,19 @@ class ConversationService
 
         if (! empty($customerId)) {
             $query->where('customer_id', $customerId);
+        }
+
+        if (! empty($phone)) {
+            $normalized = PhoneNormalizer::normalize($phone) ?? trim($phone);
+            $cleanDigits = preg_replace('/\D/', '', $phone);
+            $query->whereHas('customer', function ($cq) use ($normalized, $cleanDigits, $phone) {
+                $cq->where('phone', $normalized)
+                    ->orWhere('phone', $phone);
+                if (! empty($cleanDigits)) {
+                    $cq->orWhere('phone', '+'.$cleanDigits)
+                        ->orWhere('phone', $cleanDigits);
+                }
+            });
         }
 
         $this->applyConversationFilter($query, $filter);
@@ -59,7 +74,6 @@ class ConversationService
                         $cq->where('name', 'like', "%{$trimmed}%")
                             ->orWhere('phone', 'like', "%{$trimmed}%")
                             ->orWhere('delivery_area', 'like', "%{$trimmed}%")
-                            ->orWhere('area', 'like', "%{$trimmed}%")
                             ->orWhere('delivery_address', 'like', "%{$trimmed}%");
                     });
             });

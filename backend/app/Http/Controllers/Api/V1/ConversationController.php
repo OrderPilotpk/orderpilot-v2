@@ -29,16 +29,17 @@ class ConversationController extends Controller
         $search = $request->input('search');
         $filter = $request->input('filter', 'all');
         $customerId = $request->input('customer_id');
+        $phone = $request->input('phone');
 
         // If explicitly requested without pagination parameters, return collection of summaries
-        if (! $request->has('page') && ! $request->has('per_page') && ! $request->has('search') && ! $request->has('customer_id')) {
+        if (! $request->has('page') && ! $request->has('per_page') && ! $request->has('search') && ! $request->has('customer_id') && ! $request->has('phone')) {
             $conversations = $this->conversationService->getConversations($filter);
             $formatted = $conversations->map(fn (Conversation $c) => $this->conversationService->formatForFrontend($c));
 
             return ApiResponse::success($formatted);
         }
 
-        $paginator = $this->conversationService->getConversationSummaries($perPage, $page, $search, $filter, $customerId);
+        $paginator = $this->conversationService->getConversationSummaries($perPage, $page, $search, $filter, $customerId, $phone);
         $items = collect($paginator->items())->map(fn (Conversation $c) => $this->conversationService->formatSummaryForFrontend($c))->all();
 
         return ApiResponse::success($items, [

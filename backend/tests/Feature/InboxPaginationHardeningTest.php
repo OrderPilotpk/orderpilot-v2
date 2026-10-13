@@ -270,6 +270,7 @@ class InboxPaginationHardeningTest extends TestCase
             'name' => 'Farhan Qureshi',
             'phone' => '+923459998877',
             'delivery_area' => 'Gulberg III',
+            'delivery_address' => 'House 42 Street 12 Block B',
         ]);
         $convTarget = Conversation::create([
             'business_id' => $this->business->id,
@@ -295,12 +296,111 @@ class InboxPaginationHardeningTest extends TestCase
         $resPhone->assertStatus(200);
         $this->assertContains($convTarget->id, collect($resPhone->json('data'))->pluck('id')->all());
 
-        // 3. Search by area
+        // 3. Search by delivery_area (canonical column)
         $resArea = $this->withHeader('Authorization', "Bearer {$this->token}")
             ->withHeader('X-Business-Id', $this->business->id)
             ->getJson('/api/v1/conversations?page=1&per_page=20&search=Gulberg');
         $resArea->assertStatus(200);
         $this->assertContains($convTarget->id, collect($resArea->json('data'))->pluck('id')->all());
+
+        // 4. Search by delivery_address (canonical column)
+        $resAddress = $this->withHeader('Authorization', "Bearer {$this->token}")
+            ->withHeader('X-Business-Id', $this->business->id)
+            ->getJson('/api/v1/conversations?page=1&per_page=20&search=Block+B');
+        $resAddress->assertStatus(200);
+        $this->assertContains($convTarget->id, collect($resAddress->json('data'))->pluck('id')->all());
+    }
+
+    /**
+     * Requirement: Exact normalized phone lookup & preview isolation
+     */
+    public function test_exact_normalized_phone_lookup_and_tenant_isolation()
+    {
+        // Target customer with phone in canonical E.164
+        $custExact = Customer::create([
+            'business_id' => $this->business->id,
+            'name' => 'Exact Phone Customer',
+            'phone' => '+923007654321',
+            'delivery_area' => 'Clifton',
+        ]);
+        $convExact = Conversation::create([
+            'business_id' => $this->business->id,
+            'customer_id' => $custExact->id,
+            'channel' => 'whatsapp',
+            'status' => 'open',
+            'handling_mode' => 'ai',
+            'last_message_preview' => 'Hello from exact customer',
+            'last_message_at' => now(),
+        ]);
+
+        // Unrelated customer whose preview merely contains the target phone
+        $custUnrelated = Customer::create([
+            'business_id' => $this->business->id,
+            'name' => 'Unrelated Customer',
+            'phone' => '+923451112233',
+            'delivery_area' => 'Defence',
+        ]);
+        $convUnrelated = Conversation::create([
+            'business_id' => $this->business->id,
+            'customer_id' => $custUnrelated->id,
+            'channel' => 'whatsapp',
+            'status' => 'open',
+            'handling_mode' => 'human',
+            'last_message_preview' => 'Please call my friend at 03007654321 or +923007654321',
+            'last_message_at' => now()->addMinute(),
+        ]);
+
+        // 1. Phone lookup with local PK format (03007654321) matches only the exact customer, never the preview
+        $resPhoneLocal = $this->withHeader('Authorization', "Bearer {$this->token}")
+            ->withHeader('X-Business-Id', $this->business->id)
+            ->getJson('/api/v1/conversations?phone=03007654321&per_page=1');
+        $resPhoneLocal->assertStatus(200);
+        $this->assertCount(1, $resPhoneLocal->json('data'));
+        $this->assertEquals($convExact->id, $resPhoneLocal->json('data.0.id'));
+        $this->assertNotEquals($convUnrelated->id, $resPhoneLocal->json('data.0.id'));
+
+        // 2. Phone lookup with E.164 format (+923007654321)
+        $resPhoneE164 = $this->withHeader('Authorization', "Bearer {$this->token}")
+            ->withHeader('X-Business-Id', $this->business->id)
+            ->getJson('/api/v1/conversations?phone=%2B923007654321&per_page=1');
+        $resPhoneE164->assertStatus(200);
+        $this->assertEquals($convExact->id, $resPhoneE164->json('data.0.id'));
+
+        // 3. Partial phone number (0300765) does NOT return match
+        $resPartial = $this->withHeader('Authorization', "Bearer {$this->token}")
+            ->withHeader('X-Business-Id', $this->business->id)
+            ->getJson('/api/v1/conversations?phone=0300765&per_page=1');
+        $resPartial->assertStatus(200);
+        $this->assertCount(0, $resPartial->json('data'));
+
+        // 4. Cross-tenant isolation: Foreign business has a customer with identical phone
+        $foreignBiz = Business::create([
+            'name' => 'Foreign Cafe',
+            'slug' => 'foreign-cafe-'.uniqid(),
+            'type' => 'restaurant',
+            'is_active' => true,
+        ]);
+        $foreignCust = Customer::create([
+            'business_id' => $foreignBiz->id,
+            'name' => 'Foreign Customer',
+            'phone' => '+923007654321',
+        ]);
+        $foreignConv = Conversation::create([
+            'business_id' => $foreignBiz->id,
+            'customer_id' => $foreignCust->id,
+            'channel' => 'whatsapp',
+            'status' => 'open',
+            'handling_mode' => 'ai',
+        ]);
+
+        // When $this->business queries for this phone, it gets ONLY its own conversation, NEVER foreignConv
+        $resPhoneInBiz = $this->withHeader('Authorization', "Bearer {$this->token}")
+            ->withHeader('X-Business-Id', $this->business->id)
+            ->getJson('/api/v1/conversations?phone=03007654321&per_page=20');
+        $resPhoneInBiz->assertStatus(200);
+        $ids = collect($resPhoneInBiz->json('data'))->pluck('id')->all();
+        $this->assertContains($convExact->id, $ids);
+        $this->assertNotContains($foreignConv->id, $ids);
     }
 
     /**

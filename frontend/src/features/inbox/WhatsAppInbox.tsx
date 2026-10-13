@@ -115,6 +115,23 @@ function MessageStatusIcon({ status }: { status?: MessageStatus | string }) {
   }
 }
 
+export function normalizePhone(phone?: string | null): string {
+  if (!phone) return '';
+  const digits = phone.replace(/\D/g, '');
+  if (!digits) return '';
+  if (digits.startsWith('92') && digits.length === 12) return digits;
+  if (digits.startsWith('03') && digits.length === 11) return '92' + digits.slice(1);
+  if (digits.startsWith('3') && digits.length === 10) return '92' + digits;
+  return digits;
+}
+
+export function isExactPhoneMatch(a?: string | null, b?: string | null): boolean {
+  const normA = normalizePhone(a);
+  const normB = normalizePhone(b);
+  if (!normA || !normB) return false;
+  return normA === normB;
+}
+
 export function WhatsAppInbox() {
   const [searchParams, setSearchParams] = useSearchParams();
   const targetCustomerId = searchParams.get('customer');
@@ -302,48 +319,46 @@ export function WhatsAppInbox() {
 
     // 3. Deep link by phone
     if (targetPhone) {
-      const cleanPhone = targetPhone.replace(/\D/g, '');
-      if (cleanPhone) {
-        const match = conversations.find((c) => {
-          const cPhone = (c.customerPhone || '').replace(/\D/g, '');
-          return cPhone.includes(cleanPhone) || cleanPhone.includes(cPhone);
-        });
-        if (match) {
-          setActiveConvId(match.id);
-          setSelectedConv(match);
-          setShowMobileChat(true);
-          setSearchParams({ conversation: match.id }, { replace: true });
-          return;
-        }
+      const match = conversations.find((c) => isExactPhoneMatch(c.customerPhone, targetPhone));
+      if (match) {
+        setActiveConvId(match.id);
+        setSelectedConv(match);
+        setShowMobileChat(true);
+        setSearchParams({ conversation: match.id }, { replace: true });
+        return;
+      }
 
-        // Phone not in current page: resolve bounded summary by search
-        conversationsApi
-          .getPaginatedConversations({ search: cleanPhone, per_page: 1 })
-          .then((res) => {
-            if (!isCancelled && res.data.length > 0) {
-              const conv = res.data[0];
+      // Phone not in current page: resolve bounded summary by exact phone lookup
+      conversationsApi
+        .getPaginatedConversations({ phone: targetPhone, per_page: 1 })
+        .then((res) => {
+          if (!isCancelled && res.data.length > 0) {
+            const conv = res.data[0];
+            if (isExactPhoneMatch(conv.customerPhone, targetPhone)) {
               setActiveConvId(conv.id);
               setSelectedConv(conv);
               setShowMobileChat(true);
               setSearchParams({ conversation: conv.id }, { replace: true });
-            } else if (!isCancelled) {
-              setActiveConvId('');
-              setSelectedConv(null);
-              setShowMobileChat(false);
+              return;
             }
-          })
-          .catch((err) => {
-            console.warn('[Inbox] Failed to resolve deep-link phone conversation:', err);
-            if (!isCancelled) {
-              setActiveConvId('');
-              setSelectedConv(null);
-              setShowMobileChat(false);
-            }
-          });
-        return () => {
-          isCancelled = true;
-        };
-      }
+          }
+          if (!isCancelled) {
+            setActiveConvId('');
+            setSelectedConv(null);
+            setShowMobileChat(false);
+          }
+        })
+        .catch((err) => {
+          console.warn('[Inbox] Failed to resolve deep-link phone conversation:', err);
+          if (!isCancelled) {
+            setActiveConvId('');
+            setSelectedConv(null);
+            setShowMobileChat(false);
+          }
+        });
+      return () => {
+        isCancelled = true;
+      };
     }
 
     // 4. Default selection on initial load (only when no conversation is active)
