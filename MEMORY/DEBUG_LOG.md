@@ -1,5 +1,36 @@
 # Verbatim Error & Failed Attempt Drawer (DEBUG_LOG)
 
+### [2026-10-13] Entry ID: INBOX-SECURE-MEDIA-AUTH-002 | Component: @w-frontend / @w-security / @w-inbox
+- **Task**: Fix INB-01 Security Review Blocker: Eliminate bearer-token exfiltration risk in authenticated media fetching.
+- **Symptom / Security Review Blocker**:
+  `frontend/src/features/inbox/SecureMedia.tsx` `isPrivateMediaUrl()` previously matched any URL containing `/api/v1/conversations/` and `/media` without origin validation, while `apiBlob()` in `frontend/src/api/http.ts` accepted arbitrary absolute URLs and forwarded the OrderPilot bearer token. An attacker-controlled URL with matching path or lookalike origin could therefore induce authenticated requests and exfiltrate authentication credentials.
+- **Root Cause & Fix**:
+  1. `frontend/src/api/http.ts`: Added `getTrustedApiOrigins()` which resolves trusted OrderPilot API origins dynamically from configured `VITE_API_URL` and `window.location.origin` without hardcoding staging/production hostnames.
+  2. `frontend/src/api/http.ts`: Added `isTrustedApiUrl()` performing strict URL protocol (`http:`, `https:`) and origin validation while immediately rejecting protocol-relative URLs (`//`, `/\`).
+  3. `frontend/src/api/http.ts`: Enforced defense-in-depth origin guard in `apiBlob()`: rejects untrusted origins and protocol-relative paths before network dispatch (`throw new ApiError('Untrusted API origin...', 400, 'UNTRUSTED_ORIGIN')`).
+  4. `frontend/src/features/inbox/SecureMedia.tsx`: Updated `isPrivateMediaUrl()` to use strict URL parsing and `isTrustedApiUrl()`. Untrusted external origins and lookalike hostnames return `false`, causing UI media components (`useSecureMediaUrl`) to bypass `apiBlob` and treat them as external media without attaching credentials.
+  5. `frontend/src/features/inbox/SecureMedia.tsx`: Preserved valid external S3 presigned URLs without altering query signatures or injecting token parameters. Maintained Blob URL lifecycle cleanup and cross-conversation isolation.
+- **Validation [PASS]**:
+  - Frontend Vitest suite (`inboxSecureMediaAuth.test.tsx`): 14/14 passed (100%).
+  - Tests verify: trusted relative private media fetch, trusted absolute OrderPilot API URL fetch, rejection of external URLs containing media paths (no bearer header sent), rejection of lookalike hostnames, preservation of external S3 presigned URLs without re-fetch, secure audio/image/document rendering, and blob URL cleanup across conversations.
+  - Frontend production build (`npm run build`): PASS (`tsc && vite build` built in 33.79s, 0 errors).
+- **Status**: SUCCESS / FIXED AND VERIFIED.
+
+### [2026-10-13] Entry ID: INBOX-SECURE-MEDIA-AUTH-001 | Component: @w-frontend / @w-backend / @w-inbox / @w-security
+- **Task**: Fix INB-01: Remove authentication token exposure from WhatsApp Inbox media URLs while preserving authenticated playback, previews, downloads, and tenant isolation.
+- **Root Cause & Fix**:
+  1. `frontend/src/features/inbox/WhatsAppInbox.tsx` previously contained `resolveMediaUrl()` which read `localStorage.getItem('orderpilot_token')` and appended `?token=...` or `&token=...` to media URLs, exposing long-lived credentials in URLs, browser history, network logs, and unencrypted query strings.
+  2. Created `SecureMedia.tsx` providing `useSecureMediaUrl`, `SecureAudioPlayer`, `SecureImagePreview`, and `SecureDocumentLink` utilizing `apiBlob` authenticated HTTP streaming (`credentials: 'include'`, `X-Business-Id`, optional Bearer header) to create temporary Blob object URLs (`URL.createObjectURL`), safely revoking them (`URL.revokeObjectURL`) on unmount and conversation switch (`conversationId` change) to prevent Customer A's media leaking into Customer B's view.
+  3. External presigned URLs (such as AWS S3 menu flyers) and data/blob URIs are rendered directly without modification or double-fetching.
+  4. Normalized endpoint routing in `frontend/src/api/http.ts` `apiBlob` to avoid duplicate `/api/v1` prefixes and attached optional Authorization header when local tokens are present.
+  5. In `backend/app/Http/Controllers/Api/V1/ConversationController.php`, removed legacy query-string token authentication (`$request->has('token') || $request->has('api_token')`) from `showMedia()`, ensuring media endpoints strictly rely on authenticated session cookies or Bearer tokens under Sanctum and tenant resolution.
+  6. Added comprehensive regression tests in `frontend/src/__tests__/inboxSecureMediaAuth.test.tsx` (11 tests passing) and `backend/tests/Feature/WhatsAppInboxHardeningTest.php` (verifying 401 on unauthenticated requests and query-token bypass attempts).
+- **Validation [PASS]**:
+  - Frontend Vitest suite (`inboxSecureMediaAuth.test.tsx`, `inboxConversationManagement.test.ts`, `inboxMutationTruth.test.ts`): 36/36 passed (100%).
+  - Frontend production build (`tsc && vite build`): PASS (0 errors, 40.23s).
+  - Backend PHPUnit suite (`WhatsAppInboxHardeningTest`): 19/19 passed (60 assertions), 0 failures.
+- **Status**: SUCCESS / FIXED AND VERIFIED.
+
 ### [2026-10-10] Entry ID: DELIVERY-PROVENANCE-SAVED-ADDRESS-FIX-005 | Component: @w-backend / @w-ai / @w-security / @w-restaurant
 - **Task**: Fix saved-address checkout provenance defect in `OrderConfirmationGuard::prepare()` where payment selection messages ("JazzCash", "COD") overwritten the verified address-selection `source_message_id` ("purana address use kar lo") and align `persistWorkflowAddress` test call parameters.
 - **Root Cause & Fix**:
