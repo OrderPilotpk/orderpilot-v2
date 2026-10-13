@@ -419,6 +419,8 @@ export function WhatsAppInbox() {
     (selectedConv?.id === activeConvId ? selectedConv : null) ||
     (hasTargetParam ? null : conversations[0] || null);
 
+  activeConvIdRef.current = activeConv?.id || '';
+
   const activeFailedDraft = activeConv?.id ? failedDrafts[activeConv.id] || null : null;
 
   const activeCustomerDetailQuery = useCustomerDetail(
@@ -453,7 +455,11 @@ export function WhatsAppInbox() {
 
   const allMessagesMap = new Map<string, ChatMessage>();
   threadMessages.forEach((m) => allMessagesMap.set(m.id, m));
-  extraMessages.forEach((m) => allMessagesMap.set(m.id, m));
+  extraMessages.forEach((m) => {
+    if (!m.conversationId || m.conversationId === activeConv?.id) {
+      allMessagesMap.set(m.id, m);
+    }
+  });
   const rawMessages = Array.from(allMessagesMap.values());
 
   // Guarantee chronological ascending order (oldest at top, newest at bottom)
@@ -502,21 +508,26 @@ export function WhatsAppInbox() {
       });
 
       // Guard: Discard late response if thread switched, cleared, or superseded
-      if (contextRequestIdRef.current !== currentReqId || activeConvId !== targetConvId) {
+      if (contextRequestIdRef.current !== currentReqId || activeConvIdRef.current !== targetConvId) {
         return;
       }
 
       setExtraMessages((prev) => {
         const map = new Map<string, ChatMessage>();
         prev.forEach((m) => map.set(m.id, m));
-        context.messages.forEach((m) => map.set(m.id, m));
+        context.messages.forEach((m) => {
+          map.set(m.id, {
+            ...m,
+            conversationId: m.conversationId || targetConvId,
+          });
+        });
         return Array.from(map.values());
       });
       setIsViewingHistoryContext(true);
 
       requestAnimationFrame(() => {
         setTimeout(() => {
-          if (contextRequestIdRef.current !== currentReqId || activeConvId !== targetConvId) return;
+          if (contextRequestIdRef.current !== currentReqId || activeConvIdRef.current !== targetConvId) return;
           setHighlightedMessageId(targetMsg.id);
           const el = document.getElementById(`chat-msg-${targetMsg.id}`);
           if (el) {
@@ -526,7 +537,7 @@ export function WhatsAppInbox() {
         }, 120);
       });
     } catch (err: any) {
-      if (contextRequestIdRef.current === currentReqId && activeConvId === targetConvId) {
+      if (contextRequestIdRef.current === currentReqId && activeConvIdRef.current === targetConvId) {
         toast.error(err.message || 'Failed to load message context');
       }
     }
@@ -1050,7 +1061,7 @@ export function WhatsAppInbox() {
       contextRequestIdRef.current++;
 
       // Only reset visible thread state if the cleared conversation is still the active conversation
-      if (activeConvId === targetConvId) {
+      if (activeConvIdRef.current === targetConvId) {
         setExtraMessages([]);
         setHighlightedMessageId(null);
         setIsViewingHistoryContext(false);
@@ -1245,6 +1256,7 @@ export function WhatsAppInbox() {
                     type="button"
                     onClick={() => {
                       activeConvIdRef.current = conv.id;
+                      contextRequestIdRef.current++;
                       setActiveConvId(conv.id);
                       setSelectedConv(conv);
                       setShowMobileChat(true);
