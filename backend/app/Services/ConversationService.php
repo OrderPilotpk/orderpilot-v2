@@ -301,8 +301,9 @@ class ConversationService
         $businessId = $conversation->business_id;
         $clientMessageId = $clientMessageId ?: 'msg_'.(string) Str::uuid();
 
-        // Check if message with this client_message_id already exists for this business
-        $existing = Message::where('business_id', $businessId)
+        // Check if message with this client_message_id already exists for this business (including soft-deleted records)
+        $existing = Message::withTrashed()
+            ->where('business_id', $businessId)
             ->where('client_message_id', $clientMessageId)
             ->first();
 
@@ -338,7 +339,8 @@ class ConversationService
             ]);
         } catch (\Illuminate\Database\QueryException $e) {
             // Concurrent race condition: another request just inserted this (business_id, client_message_id)
-            $existing = Message::where('business_id', $businessId)
+            $existing = Message::withTrashed()
+                ->where('business_id', $businessId)
                 ->where('client_message_id', $clientMessageId)
                 ->first();
 

@@ -439,4 +439,209 @@ class DuplicateMessageSendProtectionTest extends TestCase
         $resReplay->assertStatus(200);
         $this->assertEquals($res->json('data.id'), $resReplay->json('data.id'));
     }
+
+    /**
+     * Blocker 1 Regression: Send succeeds -> conversation becomes blocked -> queue job replayed -> gateway not called again and status remains sent.
+     */
+    public function test_sent_message_not_downgraded_to_failed_when_conversation_blocked_and_job_replayed(): void
+    {
+        $message = Message::create([
+            'business_id' => $this->business->id,
+            'conversation_id' => $this->conversation->id,
+            'client_message_id' => 'blocker1_regression_key',
+            'direction' => 'outbound',
+            'sender_type' => 'operator',
+            'content' => 'Already sent message before block',
+            'status' => 'sent',
+            'whatsapp_message_id' => 'wa_sent_12345',
+        ]);
+
+        // Conversation becomes blocked after message was already sent
+        $this->conversation->update(['blocked_at' => now()]);
+
+        $mockGateway = $this->createMock(WhatsAppGateway::class);
+        $mockGateway->expects($this->never())->method('sendMessage');
+
+        $job = new SendWhatsAppMessage(
+            $this->business->id,
+            (string) $this->customer->whatsapp_jid,
+            $message->content,
+            ['client_message_id' => 'blocker1_regression_key']
+        );
+        $job->handle($mockGateway);
+
+        // Status must remain 'sent' (NEVER downgraded to 'failed')
+        $fresh = $message->fresh();
+        $this->assertEquals('sent', $fresh->status);
+        $this->assertEquals('wa_sent_12345', $fresh->whatsapp_message_id);
+    }
+
+    /**
+     * Blocker 2 Regression 1: Same key replay after soft delete returns existing message without another dispatch and message remains soft-deleted.
+     */
+    public function test_soft_deleted_message_idempotency_replay_without_dispatch(): void
+    {
+        Queue::fake([SendWhatsAppMessage::class]);
+
+        $clientMsgId = 'soft_deleted_replay_key_1';
+        $content = 'Important order confirmation';
+
+        // 1. Initial creation
+        $res1 = $this->withHeader('Authorization', "Bearer {$this->token}")
+            ->withHeader('X-Business-Id', $this->business->id)
+            ->postJson("/api/v1/conversations/{$this->conversation->id}/messages", [
+                'content' => $content,
+                'sender' => 'operator',
+                'client_message_id' => $clientMsgId,
+            ]);
+        $res1->assertStatus(201);
+        $msgId = $res1->json('data.id');
+
+        // Message is soft deleted
+        $message = Message::findOrFail($msgId);
+        $message->delete();
+        $this->assertTrue($message->fresh()->trashed());
+
+        // Clear queue fake assertions
+        Queue::fake([SendWhatsAppMessage::class]);
+
+        // 2. Replay with same key and same payload
+        $resReplay = $this->withHeader('Authorization', "Bearer {$this->token}")
+            ->withHeader('X-Business-Id', $this->business->id)
+            ->postJson("/api/v1/conversations/{$this->conversation->id}/messages", [
+                'content' => $content,
+                'sender' => 'operator',
+                'client_message_id' => $clientMsgId,
+            ]);
+
+        $resReplay->assertStatus(200);
+        $this->assertEquals($msgId, $resReplay->json('data.id'));
+
+        // No new message created in DB (only 1 row exists, soft-deleted)
+        $this->assertEquals(1, Message::withTrashed()->where('client_message_id', $clientMsgId)->count());
+        $this->assertEquals(0, Message::where('client_message_id', $clientMsgId)->count());
+
+        // No new job dispatched
+        Queue::assertNothingPushed();
+
+        // Message remains soft-deleted (not restored to inbox)
+        $this->assertTrue($message->fresh()->trashed());
+        $this->assertNotNull($message->fresh()->deleted_at);
+    }
+
+    /**
+     * Blocker 2 Regression 2: Conflicting payload after soft delete returns 409 and message remains soft-deleted.
+     */
+    public function test_soft_deleted_message_conflicting_payload_returns_409(): void
+    {
+        Queue::fake([SendWhatsAppMessage::class]);
+
+        $clientMsgId = 'soft_deleted_conflict_key_1';
+
+        $message = Message::create([
+            'business_id' => $this->business->id,
+            'conversation_id' => $this->conversation->id,
+            'client_message_id' => $clientMsgId,
+            'direction' => 'outbound',
+            'sender_type' => 'operator',
+            'content' => 'Original soft-deleted content',
+            'status' => 'sent',
+        ]);
+        $message->delete();
+        $this->assertTrue($message->fresh()->trashed());
+
+        // Submit conflicting content with same key
+        $res = $this->withHeader('Authorization', "Bearer {$this->token}")
+            ->withHeader('X-Business-Id', $this->business->id)
+            ->postJson("/api/v1/conversations/{$this->conversation->id}/messages", [
+                'content' => 'Completely different content',
+                'sender' => 'operator',
+                'client_message_id' => $clientMsgId,
+            ]);
+
+        $res->assertStatus(409);
+        $res->assertJsonPath('error.code', 'IDEMPOTENCY_CONFLICT');
+
+        // Original message remains untouched and soft-deleted
+        $this->assertTrue($message->fresh()->trashed());
+        $this->assertEquals('Original soft-deleted content', $message->fresh()->content);
+    }
+
+    /**
+     * Blocker 2 Regression 3: Cross-tenant isolation remains enforced when a message is soft-deleted.
+     */
+    public function test_soft_deleted_message_cross_tenant_isolation_enforced(): void
+    {
+        Queue::fake([SendWhatsAppMessage::class]);
+
+        $sharedKey = 'tenant_soft_del_key_1';
+
+        // Business A has a soft-deleted message
+        $msgA = Message::create([
+            'business_id' => $this->business->id,
+            'conversation_id' => $this->conversation->id,
+            'client_message_id' => $sharedKey,
+            'direction' => 'outbound',
+            'sender_type' => 'operator',
+            'content' => 'Business A confidential note',
+            'status' => 'sent',
+        ]);
+        $msgA->delete();
+        $this->assertTrue($msgA->fresh()->trashed());
+
+        // Setup Business B
+        $userB = User::factory()->create();
+        $businessB = Business::create([
+            'name' => 'Burger Lab',
+            'slug' => 'burger-lab',
+            'type' => 'restaurant',
+            'settings' => ['features' => ['baileys_gateway' => true]],
+        ]);
+        BusinessMember::create([
+            'business_id' => $businessB->id,
+            'user_id' => $userB->id,
+            'role' => 'owner',
+        ]);
+        $tokenB = $userB->createToken('test_b')->plainTextToken;
+        $custB = Customer::create([
+            'business_id' => $businessB->id,
+            'name' => 'Customer B',
+            'phone' => '+923009998877',
+            'whatsapp_jid' => '923009998877@s.whatsapp.net',
+        ]);
+        $convB = Conversation::create([
+            'business_id' => $businessB->id,
+            'customer_id' => $custB->id,
+            'channel' => 'whatsapp',
+            'remote_jid' => '923009998877@s.whatsapp.net',
+            'canonical_reply_jid' => '923009998877@s.whatsapp.net',
+            'handling_mode' => 'human',
+        ]);
+        WhatsAppConnection::create([
+            'business_id' => $businessB->id,
+            'session_id' => (string) $businessB->id,
+            'status' => 'connected',
+            'transport' => 'baileys',
+        ]);
+
+        $this->flushHeaders();
+        $this->app['auth']->forgetGuards();
+
+        // Business B submits same key
+        $resB = $this->withHeader('Authorization', "Bearer {$tokenB}")
+            ->withHeader('X-Business-Id', $businessB->id)
+            ->postJson("/api/v1/conversations/{$convB->id}/messages", [
+                'content' => 'Business B message',
+                'sender' => 'operator',
+                'client_message_id' => $sharedKey,
+            ]);
+
+        $resB->assertStatus(201);
+        $msgIdB = $resB->json('data.id');
+
+        $this->assertNotEquals($msgA->id, $msgIdB);
+        $this->assertEquals(1, Message::withTrashed()->where('business_id', $this->business->id)->where('client_message_id', $sharedKey)->count());
+        $this->assertEquals(1, Message::where('business_id', $businessB->id)->where('client_message_id', $sharedKey)->count());
+    }
 }
+

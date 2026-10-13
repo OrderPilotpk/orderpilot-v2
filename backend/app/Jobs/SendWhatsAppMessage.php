@@ -74,6 +74,13 @@ class SendWhatsAppMessage implements ShouldQueue
             return;
         }
 
+        // Duplicate Send Guard: Avoid re-sending messages with confirmed terminal successful statuses (sent, delivered, read)
+        if ($messageModel && in_array($messageModel->status, ['sent', 'delivered', 'read'])) {
+            Log::info("SendWhatsAppMessage: Message {$messageModel->id} is already in '{$messageModel->status}' state. Suppressing duplicate gateway send.");
+
+            return;
+        }
+
         $conversationId = $messageModel?->conversation_id ?? ($this->options['conversation_id'] ?? null);
         $conversation = null;
 
@@ -86,7 +93,7 @@ class SendWhatsAppMessage implements ShouldQueue
         // 1. Conversation Block Safety Guard: Suppress delivery whenever conversation is blocked, regardless of sender type
         if ($conversation && $conversation->isBlocked()) {
             Log::info("SendWhatsAppMessage: Suppressing queued message " . ($messageModel?->id ?? 'unknown') . " because conversation {$conversation->id} is blocked.");
-            if ($messageModel && ! in_array($messageModel->status, ['delivered', 'read'])) {
+            if ($messageModel && ! in_array($messageModel->status, ['sent', 'delivered', 'read'])) {
                 $messageModel->update([
                     'status' => 'failed',
                     'metadata' => array_merge($messageModel->metadata ?? [], [
@@ -95,13 +102,6 @@ class SendWhatsAppMessage implements ShouldQueue
                     ]),
                 ]);
             }
-
-            return;
-        }
-
-        // Duplicate Send Guard: Avoid re-sending messages with confirmed terminal successful statuses (sent, delivered, read)
-        if ($messageModel && in_array($messageModel->status, ['sent', 'delivered', 'read'])) {
-            Log::info("SendWhatsAppMessage: Message {$messageModel->id} is already in '{$messageModel->status}' state. Suppressing duplicate gateway send.");
 
             return;
         }
