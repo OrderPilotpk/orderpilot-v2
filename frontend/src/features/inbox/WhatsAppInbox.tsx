@@ -132,6 +132,14 @@ export function isExactPhoneMatch(a?: string | null, b?: string | null): boolean
   return normA === normB;
 }
 
+interface FailedMessageDraft {
+  conversationId: string;
+  text: string;
+  image: File | null;
+  replyingTo: ChatMessage | null;
+  failedAt: number;
+}
+
 export function WhatsAppInbox() {
   const [searchParams, setSearchParams] = useSearchParams();
   const targetCustomerId = searchParams.get('customer');
@@ -237,9 +245,23 @@ export function WhatsAppInbox() {
   const conversationDraftsRef = useRef<
     Map<string, { text: string; image: File | null; replyingTo: ChatMessage | null }>
   >(new Map());
-  const failedDraftsRef = useRef<
-    Map<string, { conversationId: string; text: string; image: File | null; replyingTo: ChatMessage | null; failedAt: number }>
-  >(new Map());
+  const [failedDrafts, setFailedDrafts] = useState<Record<string, FailedMessageDraft>>({});
+  const failedDraftsRef = useRef<Map<string, FailedMessageDraft>>(new Map());
+
+  const setConversationFailedDraft = (convId: string, draft: FailedMessageDraft | null) => {
+    if (draft) {
+      failedDraftsRef.current.set(convId, draft);
+      setFailedDrafts((prev) => ({ ...prev, [convId]: draft }));
+    } else {
+      failedDraftsRef.current.delete(convId);
+      setFailedDrafts((prev) => {
+        if (!prev[convId]) return prev;
+        const next = { ...prev };
+        delete next[convId];
+        return next;
+      });
+    }
+  };
 
   const hasTargetParam = Boolean(targetCustomerId || targetConvId || targetPhone);
 
@@ -396,6 +418,8 @@ export function WhatsAppInbox() {
     conversations.find((c) => c.id === activeConvId) ||
     (selectedConv?.id === activeConvId ? selectedConv : null) ||
     (hasTargetParam ? null : conversations[0] || null);
+
+  const activeFailedDraft = activeConv?.id ? failedDrafts[activeConv.id] || null : null;
 
   const activeCustomerDetailQuery = useCustomerDetail(
     activeConv?.customerId && !activeConv.isTest ? activeConv.customerId : null
@@ -585,18 +609,27 @@ export function WhatsAppInbox() {
         setImagePreviewUrl(null);
       }
 
-      // Check if newly activated conversation has a failed draft (priority for retry)
+      // Check drafts for newly activated conversation
       const failedDraft = failedDraftsRef.current.get(activeConv.id);
       const regularDraft = conversationDraftsRef.current.get(activeConv.id);
 
-      if (failedDraft) {
-        setInputText(failedDraft.text || '');
-        inputTextRef.current = failedDraft.text || '';
+      const hasFailedDraft = Boolean(
+        failedDraft && (failedDraft.text.trim() || failedDraft.image || failedDraft.replyingTo)
+      );
+      const hasRegularDraft = Boolean(
+        regularDraft && (regularDraft.text.trim() || regularDraft.image || regularDraft.replyingTo)
+      );
 
-        setSelectedImage(failedDraft.image);
-        selectedImageRef.current = failedDraft.image;
-        if (failedDraft.image) {
-          const url = URL.createObjectURL(failedDraft.image);
+      if (hasFailedDraft && hasRegularDraft) {
+        // BOTH exist:
+        // 1. Preserve newer regular draft in composer
+        setInputText(regularDraft!.text || '');
+        inputTextRef.current = regularDraft!.text || '';
+
+        setSelectedImage(regularDraft!.image);
+        selectedImageRef.current = regularDraft!.image;
+        if (regularDraft!.image) {
+          const url = URL.createObjectURL(regularDraft!.image);
           setImagePreviewUrl(url);
           imagePreviewUrlRef.current = url;
         } else {
@@ -604,18 +637,20 @@ export function WhatsAppInbox() {
           imagePreviewUrlRef.current = null;
         }
 
-        setReplyingTo(failedDraft.replyingTo);
-        replyingToRef.current = failedDraft.replyingTo;
+        setReplyingTo(regularDraft!.replyingTo);
+        replyingToRef.current = regularDraft!.replyingTo;
 
-        failedDraftsRef.current.delete(activeConv.id);
-      } else if (regularDraft) {
-        setInputText(regularDraft.text || '');
-        inputTextRef.current = regularDraft.text || '';
+        // 2. Preserve older failed draft in failedDrafts for explicit recovery affordance (do NOT delete)
+      } else if (hasFailedDraft && !hasRegularDraft) {
+        // ONLY failed draft exists:
+        // Preserve standard recovery behavior: restore into composer and remove from failed store
+        setInputText(failedDraft!.text || '');
+        inputTextRef.current = failedDraft!.text || '';
 
-        setSelectedImage(regularDraft.image);
-        selectedImageRef.current = regularDraft.image;
-        if (regularDraft.image) {
-          const url = URL.createObjectURL(regularDraft.image);
+        setSelectedImage(failedDraft!.image);
+        selectedImageRef.current = failedDraft!.image;
+        if (failedDraft!.image) {
+          const url = URL.createObjectURL(failedDraft!.image);
           setImagePreviewUrl(url);
           imagePreviewUrlRef.current = url;
         } else {
@@ -623,9 +658,30 @@ export function WhatsAppInbox() {
           imagePreviewUrlRef.current = null;
         }
 
-        setReplyingTo(regularDraft.replyingTo);
-        replyingToRef.current = regularDraft.replyingTo;
+        setReplyingTo(failedDraft!.replyingTo);
+        replyingToRef.current = failedDraft!.replyingTo;
+
+        setConversationFailedDraft(activeConv.id, null);
+      } else if (hasRegularDraft) {
+        // ONLY regular draft exists: restore it
+        setInputText(regularDraft!.text || '');
+        inputTextRef.current = regularDraft!.text || '';
+
+        setSelectedImage(regularDraft!.image);
+        selectedImageRef.current = regularDraft!.image;
+        if (regularDraft!.image) {
+          const url = URL.createObjectURL(regularDraft!.image);
+          setImagePreviewUrl(url);
+          imagePreviewUrlRef.current = url;
+        } else {
+          setImagePreviewUrl(null);
+          imagePreviewUrlRef.current = null;
+        }
+
+        setReplyingTo(regularDraft!.replyingTo);
+        replyingToRef.current = regularDraft!.replyingTo;
       } else {
+        // Neither exists: clear composer
         setInputText('');
         inputTextRef.current = '';
         setSelectedImage(null);
@@ -753,7 +809,11 @@ export function WhatsAppInbox() {
     replyingToRef.current = null;
 
     conversationDraftsRef.current.delete(targetConvId);
-    failedDraftsRef.current.delete(targetConvId);
+    // If the message being sent matches the stored failed draft, clear it from failed drafts
+    const existingFailed = failedDraftsRef.current.get(targetConvId);
+    if (existingFailed && existingFailed.text === textToSend && existingFailed.image === imageToSend) {
+      setConversationFailedDraft(targetConvId, null);
+    }
 
     const sender = isHumanMode ? 'operator' : activeConv.isTest ? 'customer' : 'operator';
 
@@ -775,13 +835,32 @@ export function WhatsAppInbox() {
 
       if (isStillActive) {
         // Operator is still in the same conversation:
-        // Do not overwrite newer text typed while request was pending
-        if (!inputTextRef.current.trim()) {
+        const hasNewerContent = Boolean(
+          inputTextRef.current.trim() || selectedImageRef.current || replyingToRef.current
+        );
+
+        if (!hasNewerContent) {
+          // No newer content typed: restore directly into composer
           setInputText(textToSend);
           inputTextRef.current = textToSend;
+
+          if (imageToSend) {
+            setSelectedImage(imageToSend);
+            selectedImageRef.current = imageToSend;
+            const url = URL.createObjectURL(imageToSend);
+            setImagePreviewUrl(url);
+            imagePreviewUrlRef.current = url;
+          }
+
+          if (replyingToSend) {
+            setReplyingTo(replyingToSend);
+            replyingToRef.current = replyingToSend;
+          }
+
+          setConversationFailedDraft(targetConvId, null);
         } else {
-          // Newer text exists; preserve failed draft in failedDraftsRef
-          failedDraftsRef.current.set(targetConvId, {
+          // Newer text/image exists; preserve failed draft in failed store without overwriting composer
+          setConversationFailedDraft(targetConvId, {
             conversationId: targetConvId,
             text: textToSend,
             image: imageToSend,
@@ -789,24 +868,11 @@ export function WhatsAppInbox() {
             failedAt: Date.now(),
           });
         }
-
-        if (imageToSend && !selectedImageRef.current) {
-          setSelectedImage(imageToSend);
-          selectedImageRef.current = imageToSend;
-          const url = URL.createObjectURL(imageToSend);
-          setImagePreviewUrl(url);
-          imagePreviewUrlRef.current = url;
-        }
-
-        if (replyingToSend && !replyingToRef.current) {
-          setReplyingTo(replyingToSend);
-          replyingToRef.current = replyingToSend;
-        }
       } else {
         // Operator switched to another conversation:
         // NEVER restore text, image, or reply into the other conversation's composer!
         // Preserve failed draft for safe retry when original conversation is reopened
-        failedDraftsRef.current.set(targetConvId, {
+        setConversationFailedDraft(targetConvId, {
           conversationId: targetConvId,
           text: textToSend,
           image: imageToSend,
@@ -817,6 +883,65 @@ export function WhatsAppInbox() {
 
       toast.error(err.message || 'Failed to send message. Please try again.');
     }
+  };
+
+  const handleRestoreFailedDraft = () => {
+    if (!activeConv?.id) return;
+    const failedDraft = failedDraftsRef.current.get(activeConv.id);
+    if (!failedDraft) return;
+
+    const currentComposerText = inputTextRef.current;
+    const currentComposerImage = selectedImageRef.current;
+    const currentComposerReplyingTo = replyingToRef.current;
+    const hasCurrentComposerContent = Boolean(
+      currentComposerText.trim() || currentComposerImage || currentComposerReplyingTo
+    );
+
+    if (imagePreviewUrlRef.current) {
+      URL.revokeObjectURL(imagePreviewUrlRef.current);
+      imagePreviewUrlRef.current = null;
+      setImagePreviewUrl(null);
+    }
+
+    setInputText(failedDraft.text || '');
+    inputTextRef.current = failedDraft.text || '';
+
+    setSelectedImage(failedDraft.image);
+    selectedImageRef.current = failedDraft.image;
+    if (failedDraft.image) {
+      const url = URL.createObjectURL(failedDraft.image);
+      setImagePreviewUrl(url);
+      imagePreviewUrlRef.current = url;
+    } else {
+      setImagePreviewUrl(null);
+      imagePreviewUrlRef.current = null;
+    }
+
+    setReplyingTo(failedDraft.replyingTo);
+    replyingToRef.current = failedDraft.replyingTo;
+
+    if (hasCurrentComposerContent) {
+      const alternateDraft: FailedMessageDraft = {
+        conversationId: activeConv.id,
+        text: currentComposerText,
+        image: currentComposerImage,
+        replyingTo: currentComposerReplyingTo,
+        failedAt: Date.now(),
+      };
+      conversationDraftsRef.current.set(activeConv.id, {
+        text: currentComposerText,
+        image: currentComposerImage,
+        replyingTo: currentComposerReplyingTo,
+      });
+      setConversationFailedDraft(activeConv.id, alternateDraft);
+    } else {
+      setConversationFailedDraft(activeConv.id, null);
+    }
+  };
+
+  const handleDismissFailedDraft = () => {
+    if (!activeConv?.id) return;
+    setConversationFailedDraft(activeConv.id, null);
   };
 
   const handleTakeover = async () => {
@@ -942,7 +1067,7 @@ export function WhatsAppInbox() {
 
       // Delete any saved drafts or failed drafts for this cleared conversation
       conversationDraftsRef.current.delete(targetConvId);
-      failedDraftsRef.current.delete(targetConvId);
+      setConversationFailedDraft(targetConvId, null);
 
       // Update selectedConv metadata if it matches the cleared conversation
       setSelectedConv((prev) => {
@@ -2200,6 +2325,41 @@ export function WhatsAppInbox() {
                     </Button>
                   </div>
                 )
+              )}
+
+              {/* Recovery affordance for older failed message */}
+              {activeFailedDraft && (
+                <div
+                  role="region"
+                  aria-label="Failed message recovery"
+                  className="px-3.5 py-2 bg-amber-50/90 border-b border-amber-200/80 flex items-center justify-between gap-3 text-xs"
+                >
+                  <div className="flex items-center gap-2 min-w-0 text-amber-900">
+                    <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+                    <span className="font-medium truncate">
+                      Failed message: <span className="font-normal italic">"{activeFailedDraft.text || (activeFailedDraft.image ? activeFailedDraft.image.name : 'Attachment')}"</span>
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={handleRestoreFailedDraft}
+                      className="h-6 px-2 text-[11px] font-semibold border-amber-300 text-amber-800 hover:bg-amber-100 bg-white shadow-none"
+                    >
+                      Restore Failed Message
+                    </Button>
+                    <button
+                      type="button"
+                      onClick={handleDismissFailedDraft}
+                      aria-label="Dismiss failed message"
+                      className="p-1 text-amber-700 hover:text-amber-900 rounded hover:bg-amber-100 transition-colors"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
               )}
 
               {/* Image Attachment Preview (Test Simulation Mode) */}

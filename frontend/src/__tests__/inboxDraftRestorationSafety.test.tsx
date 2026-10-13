@@ -385,4 +385,321 @@ describe('INB-04: Prevent Wrong-Customer Message Draft Restoration', () => {
 
     expect(input.value).toBe('');
   });
+
+  it('8. Failed A message + newer A draft: newer draft remains visible in composer', async () => {
+    let rejectSend!: (err: Error) => void;
+    const sendPromise = new Promise((_, reject) => {
+      rejectSend = reject;
+    });
+
+    vi.spyOn(conversationsApi, 'sendMessage').mockImplementation(() => sendPromise as any);
+
+    renderInbox('conv_a');
+
+    const elementsA = await screen.findAllByText('Customer A');
+    expect(elementsA.length).toBeGreaterThan(0);
+    const input = (await screen.findByPlaceholderText('Type your message...')) as HTMLInputElement;
+
+    // Send first message
+    fireEvent.change(input, { target: { value: 'Older failed message for A' } });
+    fireEvent.click(screen.getByRole('button', { name: /send/i }));
+    expect(input.value).toBe('');
+
+    // Operator immediately types newer draft while send is pending
+    fireEvent.change(input, { target: { value: 'Newer un-sent draft for A' } });
+
+    // Send fails
+    rejectSend(new Error('Gateway error 504'));
+    await waitFor(() => {
+      expect(toast.error).toHaveBeenCalledWith('Gateway error 504');
+    });
+
+    // Newer draft remains visible and was NOT overwritten by the failed message
+    expect(input.value).toBe('Newer un-sent draft for A');
+
+    // Operator switches to B and back to A
+    const customerBElements = await screen.findAllByText('Customer B');
+    fireEvent.click(customerBElements[0]);
+    await waitFor(() => {
+      expect(input.value).toBe('');
+    });
+
+    const returnAElements = await screen.findAllByText('Customer A');
+    fireEvent.click(returnAElements[0]);
+
+    // On return, newer draft is still preserved in composer
+    await waitFor(() => {
+      expect(input.value).toBe('Newer un-sent draft for A');
+    });
+
+    // And recovery affordance is present for older failed message
+    expect(screen.getByRole('region', { name: /failed message recovery/i })).toBeTruthy();
+    expect(screen.getByText(/"Older failed message for A"/i)).toBeTruthy();
+  });
+
+  it('9. Older failed A message remains recoverable via explicit affordance', async () => {
+    let rejectSend!: (err: Error) => void;
+    const sendPromise = new Promise((_, reject) => {
+      rejectSend = reject;
+    });
+
+    vi.spyOn(conversationsApi, 'sendMessage').mockImplementation(() => sendPromise as any);
+
+    renderInbox('conv_a');
+
+    const elementsA = await screen.findAllByText('Customer A');
+    expect(elementsA.length).toBeGreaterThan(0);
+    const input = (await screen.findByPlaceholderText('Type your message...')) as HTMLInputElement;
+
+    // Send message that will fail
+    fireEvent.change(input, { target: { value: 'Original important message for A' } });
+    fireEvent.click(screen.getByRole('button', { name: /send/i }));
+
+    // Type newer draft
+    fireEvent.change(input, { target: { value: 'Newer work in progress' } });
+
+    // Fail send
+    rejectSend(new Error('500 Server error'));
+    await waitFor(() => {
+      expect(screen.getByRole('region', { name: /failed message recovery/i })).toBeTruthy();
+    });
+
+    expect(input.value).toBe('Newer work in progress');
+
+    // Click "Restore Failed Message"
+    const restoreButton = screen.getByRole('button', { name: /restore failed message/i });
+    fireEvent.click(restoreButton);
+
+    // Composer now has the recovered failed message
+    expect(input.value).toBe('Original important message for A');
+
+    // The newer draft was NOT destroyed; it was preserved and swapped into affordance
+    expect(screen.getByText(/"Newer work in progress"/i)).toBeTruthy();
+  });
+
+  it('10. Failed A image does not replace a newer A attachment', async () => {
+    let rejectSend!: (err: Error) => void;
+    const sendPromise = new Promise((_, reject) => {
+      rejectSend = reject;
+    });
+
+    vi.spyOn(conversationsApi, 'sendMessage').mockImplementation(() => sendPromise as any);
+
+    renderInbox('conv_test_sim');
+
+    const testSimElements = await screen.findAllByText('Test Sim');
+    expect(testSimElements.length).toBeGreaterThan(0);
+
+    const fileInput = document.querySelector('input[type="file"]') as HTMLInputElement;
+    expect(fileInput).toBeTruthy();
+
+    const failedImage = new File(['fail content'], 'older_failed_slip.png', { type: 'image/png' });
+    fireEvent.change(fileInput, { target: { files: [failedImage] } });
+
+    expect(await screen.findByText('older_failed_slip.png')).toBeTruthy();
+
+    // Click Simulate to send
+    const simulateButton = document.querySelector('button[type="submit"]') as HTMLButtonElement;
+    fireEvent.click(simulateButton);
+
+    // While send is pending, attach newer image
+    const newerImage = new File(['newer content'], 'newer_confirmed_slip.png', { type: 'image/png' });
+    fireEvent.change(fileInput, { target: { files: [newerImage] } });
+    expect(await screen.findByText('newer_confirmed_slip.png')).toBeTruthy();
+
+    // Send fails
+    rejectSend(new Error('Failed to upload image'));
+    await waitFor(() => {
+      expect(toast.error).toHaveBeenCalledWith('Failed to upload image');
+    });
+
+    // CRITICAL: The newer attachment 'newer_confirmed_slip.png' is STILL visible in preview!
+    expect(screen.getByText('newer_confirmed_slip.png')).toBeTruthy();
+
+    // The older failed image did NOT overwrite the newer attachment
+    const affordance = screen.getByRole('region', { name: /failed message recovery/i });
+    expect(affordance).toBeTruthy();
+    expect(screen.getByText(/"older_failed_slip.png"/i)).toBeTruthy();
+  });
+
+  it('11. Customer A\'s drafts and recovery affordance never appear in Customer B', async () => {
+    let rejectSend!: (err: Error) => void;
+    const sendPromise = new Promise((_, reject) => {
+      rejectSend = reject;
+    });
+
+    vi.spyOn(conversationsApi, 'sendMessage').mockImplementation(() => sendPromise as any);
+
+    renderInbox('conv_a');
+
+    const elementsA = await screen.findAllByText('Customer A');
+    expect(elementsA.length).toBeGreaterThan(0);
+    const input = (await screen.findByPlaceholderText('Type your message...')) as HTMLInputElement;
+
+    // Send in Customer A and type newer draft
+    fireEvent.change(input, { target: { value: 'Secret quote for Customer A' } });
+    fireEvent.click(screen.getByRole('button', { name: /send/i }));
+    fireEvent.change(input, { target: { value: 'Unsent notes on Customer A' } });
+
+    // Fail send
+    rejectSend(new Error('Timeout'));
+    await waitFor(() => {
+      expect(screen.getByRole('region', { name: /failed message recovery/i })).toBeTruthy();
+    });
+
+    // Switch to Customer B
+    const customerBElements = await screen.findAllByText('Customer B');
+    fireEvent.click(customerBElements[0]);
+
+    // In Customer B:
+    // 1. Composer is empty
+    await waitFor(() => {
+      expect(input.value).toBe('');
+    });
+
+    // 2. No recovery affordance for Customer A appears in Customer B!
+    expect(screen.queryByRole('region', { name: /failed message recovery/i })).toBeNull();
+    expect(screen.queryByText(/Secret quote for Customer A/i)).toBeNull();
+    expect(screen.queryByText(/Unsent notes on Customer A/i)).toBeNull();
+  });
+
+  it('12. Standard failed-send recovery still works when no newer draft exists', async () => {
+    let rejectSend!: (err: Error) => void;
+    const sendPromise = new Promise((_, reject) => {
+      rejectSend = reject;
+    });
+
+    vi.spyOn(conversationsApi, 'sendMessage').mockImplementation(() => sendPromise as any);
+
+    renderInbox('conv_a');
+
+    const elementsA = await screen.findAllByText('Customer A');
+    expect(elementsA.length).toBeGreaterThan(0);
+    const input = (await screen.findByPlaceholderText('Type your message...')) as HTMLInputElement;
+
+    // Send single message
+    fireEvent.change(input, { target: { value: 'Single failed message' } });
+    fireEvent.click(screen.getByRole('button', { name: /send/i }));
+    expect(input.value).toBe('');
+
+    // Switch to B
+    const customerBElements = await screen.findAllByText('Customer B');
+    fireEvent.click(customerBElements[0]);
+
+    // Send fails while in B
+    rejectSend(new Error('Send error'));
+    await waitFor(() => {
+      expect(toast.error).toHaveBeenCalledWith('Send error');
+    });
+
+    // Switch back to A (with no newer draft)
+    const returnAElements = await screen.findAllByText('Customer A');
+    fireEvent.click(returnAElements[0]);
+
+    // Standard recovery behavior: restores directly into composer!
+    await waitFor(() => {
+      expect(input.value).toBe('Single failed message');
+    });
+
+    // Affordance banner is NOT displayed because it was directly restored
+    expect(screen.queryByRole('region', { name: /failed message recovery/i })).toBeNull();
+  });
+
+  it('13. Switching back and forth does not destroy drafts', async () => {
+    let rejectSend!: (err: Error) => void;
+    const sendPromise = new Promise((_, reject) => {
+      rejectSend = reject;
+    });
+
+    vi.spyOn(conversationsApi, 'sendMessage').mockImplementation(() => sendPromise as any);
+
+    renderInbox('conv_a');
+
+    const elementsA = await screen.findAllByText('Customer A');
+    expect(elementsA.length).toBeGreaterThan(0);
+    const input = (await screen.findByPlaceholderText('Type your message...')) as HTMLInputElement;
+
+    // Send message 1 in A
+    fireEvent.change(input, { target: { value: 'M1 failed for A' } });
+    fireEvent.click(screen.getByRole('button', { name: /send/i }));
+
+    // Type newer draft M2 in A
+    fireEvent.change(input, { target: { value: 'M2 newer draft for A' } });
+
+    // Fail M1
+    rejectSend(new Error('Failed delivery'));
+    await waitFor(() => {
+      expect(screen.getByRole('region', { name: /failed message recovery/i })).toBeTruthy();
+    });
+
+    // Switch to Customer B
+    const customerBElements = await screen.findAllByText('Customer B');
+    fireEvent.click(customerBElements[0]);
+    await waitFor(() => {
+      expect(input.value).toBe('');
+    });
+
+    // Type a draft in Customer B
+    fireEvent.change(input, { target: { value: 'Draft belonging to B' } });
+
+    // Switch back to Customer A
+    const returnAElements = await screen.findAllByText('Customer A');
+    fireEvent.click(returnAElements[0]);
+
+    // Customer A has M2 in composer and M1 in affordance
+    await waitFor(() => {
+      expect(input.value).toBe('M2 newer draft for A');
+    });
+    expect(screen.getByRole('region', { name: /failed message recovery/i })).toBeTruthy();
+    expect(screen.getByText(/"M1 failed for A"/i)).toBeTruthy();
+
+    // Switch back to Customer B
+    const returnBElements = await screen.findAllByText('Customer B');
+    fireEvent.click(returnBElements[0]);
+
+    // Customer B still has its own draft intact
+    await waitFor(() => {
+      expect(input.value).toBe('Draft belonging to B');
+    });
+    expect(screen.queryByRole('region', { name: /failed message recovery/i })).toBeNull();
+
+    // Switch back to Customer A again
+    fireEvent.click(returnAElements[0]);
+
+    // Customer A still has M2 and M1 intact
+    await waitFor(() => {
+      expect(input.value).toBe('M2 newer draft for A');
+    });
+    expect(screen.getByRole('region', { name: /failed message recovery/i })).toBeTruthy();
+  });
+
+  it('14. Dismissing failed message affordance clears the failed draft cleanly', async () => {
+    let rejectSend!: (err: Error) => void;
+    const sendPromise = new Promise((_, reject) => {
+      rejectSend = reject;
+    });
+
+    vi.spyOn(conversationsApi, 'sendMessage').mockImplementation(() => sendPromise as any);
+
+    renderInbox('conv_a');
+
+    const elementsA = await screen.findAllByText('Customer A');
+    expect(elementsA.length).toBeGreaterThan(0);
+    const input = (await screen.findByPlaceholderText('Type your message...')) as HTMLInputElement;
+
+    fireEvent.change(input, { target: { value: 'Old message to dismiss' } });
+    fireEvent.click(screen.getByRole('button', { name: /send/i }));
+    fireEvent.change(input, { target: { value: 'Current draft' } });
+
+    rejectSend(new Error('Gateway error'));
+    await waitFor(() => {
+      expect(screen.getByRole('region', { name: /failed message recovery/i })).toBeTruthy();
+    });
+
+    const dismissButton = screen.getByRole('button', { name: /dismiss failed message/i });
+    fireEvent.click(dismissButton);
+
+    expect(screen.queryByRole('region', { name: /failed message recovery/i })).toBeNull();
+    expect(input.value).toBe('Current draft');
+  });
 });
