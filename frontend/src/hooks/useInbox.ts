@@ -1,7 +1,7 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { conversationsApi, PaginationMeta } from '../api/conversations.api';
 import { useWorkspaceStore } from '../store/workspace.store';
-import { ConversationFilter } from '../types';
+import { ConversationFilter, ChatMessage } from '../types';
 
 export function useInbox(options: {
   enabled?: boolean;
@@ -153,6 +153,10 @@ export function useInbox(options: {
   const clearChatMutation = useMutation({
     mutationFn: (conversationId: string) => conversationsApi.clearChat(conversationId),
     onSuccess: (_, conversationId) => {
+      queryClient.setQueriesData<ChatMessage[]>(
+        { queryKey: ['conversation-messages', businessId, conversationId] },
+        () => []
+      );
       queryClient.invalidateQueries({ queryKey: ['conversations', businessId] });
       queryClient.invalidateQueries({ queryKey: ['conversation-messages', businessId, conversationId] });
     },

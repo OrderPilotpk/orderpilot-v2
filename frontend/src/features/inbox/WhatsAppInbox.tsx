@@ -228,6 +228,7 @@ export function WhatsAppInbox() {
   const prevActiveConvIdRef = useRef<string>('');
   const prevLastMessageKeyRef = useRef<string>('');
   const seenMessageIdsRef = useRef<Set<string>>(new Set());
+  const contextRequestIdRef = useRef<number>(0);
 
   const hasTargetParam = Boolean(targetCustomerId || targetConvId || targetPhone);
 
@@ -409,11 +410,14 @@ export function WhatsAppInbox() {
   // Fetch dedicated message thread & merge with loaded historical context messages
   const threadMessagesQuery = useConversationMessages(activeConv?.id || null, { polling: true });
 
-  const allMessagesMap = new Map<string, ChatMessage>();
-  (threadMessagesQuery.data && threadMessagesQuery.data.length > 0
+  // A successfully resolved thread query (even if empty []) is authoritative.
+  // Fall back to activeConv.messages only during initial uninitialized load before query resolves.
+  const threadMessages = threadMessagesQuery.data !== undefined
     ? threadMessagesQuery.data
-    : activeConv?.messages || []
-  ).forEach((m) => allMessagesMap.set(m.id, m));
+    : (activeConv?.messages || []);
+
+  const allMessagesMap = new Map<string, ChatMessage>();
+  threadMessages.forEach((m) => allMessagesMap.set(m.id, m));
   extraMessages.forEach((m) => allMessagesMap.set(m.id, m));
   const rawMessages = Array.from(allMessagesMap.values());
 
@@ -454,11 +458,18 @@ export function WhatsAppInbox() {
     }
 
     if (!activeConv) return;
+    const targetConvId = activeConv.id;
+    const currentReqId = ++contextRequestIdRef.current;
     try {
-      const context = await conversationsApi.getMessageContext(activeConv.id, targetMsg.id, {
+      const context = await conversationsApi.getMessageContext(targetConvId, targetMsg.id, {
         before: 25,
         after: 25,
       });
+
+      // Guard: Discard late response if thread switched, cleared, or superseded
+      if (contextRequestIdRef.current !== currentReqId || activeConvId !== targetConvId) {
+        return;
+      }
 
       setExtraMessages((prev) => {
         const map = new Map<string, ChatMessage>();
@@ -470,6 +481,7 @@ export function WhatsAppInbox() {
 
       requestAnimationFrame(() => {
         setTimeout(() => {
+          if (contextRequestIdRef.current !== currentReqId || activeConvId !== targetConvId) return;
           setHighlightedMessageId(targetMsg.id);
           const el = document.getElementById(`chat-msg-${targetMsg.id}`);
           if (el) {
@@ -479,7 +491,9 @@ export function WhatsAppInbox() {
         }, 120);
       });
     } catch (err: any) {
-      toast.error(err.message || 'Failed to load message context');
+      if (contextRequestIdRef.current === currentReqId && activeConvId === targetConvId) {
+        toast.error(err.message || 'Failed to load message context');
+      }
     }
   };
 
@@ -525,6 +539,7 @@ export function WhatsAppInbox() {
     prevLastMessageKeyRef.current = lastMessageKey;
 
     if (isThreadChanged) {
+      contextRequestIdRef.current++;
       seenMessageIdsRef.current = new Set(sortedMessages.map((m) => m.id));
       setReplyingTo(null);
       setIsSelectionMode(false);
@@ -742,8 +757,38 @@ export function WhatsAppInbox() {
 
   const handleConfirmClearChat = async () => {
     if (!clearModalConv) return;
+    const targetConvId = clearModalConv.id;
     try {
-      await clearChat(clearModalConv.id);
+      await clearChat(targetConvId);
+
+      // Invalidate any in-flight historical context fetch
+      contextRequestIdRef.current++;
+
+      // Only reset visible thread state if the cleared conversation is still the active conversation
+      if (activeConvId === targetConvId) {
+        setExtraMessages([]);
+        setHighlightedMessageId(null);
+        setIsViewingHistoryContext(false);
+        setSelectedMessageIds([]);
+        setIsSelectionMode(false);
+        setReplyingTo(null);
+        setIsMessageSearchOpen(false);
+        setMessageSearchQuery('');
+      }
+
+      // Update selectedConv metadata if it matches the cleared conversation
+      setSelectedConv((prev) => {
+        if (prev && prev.id === targetConvId) {
+          return {
+            ...prev,
+            messages: [],
+            lastMessage: '',
+            clearedAt: new Date().toISOString(),
+          };
+        }
+        return prev;
+      });
+
       toast.success('Chat history cleared from OrderPilot');
     } catch (err: any) {
       toast.error(err.message || 'Failed to clear chat');

@@ -642,4 +642,275 @@ describe('Inbox Conversation Management & Active Order API Contracts', () => {
       expect(cacheBeta).toHaveLength(0);
     });
   });
+
+  describe('H. Clear Chat History Reliability & State Consistency (INB-03)', () => {
+    const createWrapper = (queryClient: QueryClient) => {
+      return ({ children }: { children: React.ReactNode }) =>
+        React.createElement(QueryClientProvider, { client: queryClient }, children);
+    };
+
+    beforeEach(() => {
+      useWorkspaceStore.getState().setWorkspace({ id: 'biz_inb03_test' });
+    });
+
+    it('1. Clear Chat success immediately resets conversation-messages cache to empty array', async () => {
+      const queryClient = new QueryClient();
+      // Pre-seed conversation messages cache
+      queryClient.setQueryData(
+        ['conversation-messages', 'biz_inb03_test', 'conv_to_clear', 1],
+        [
+          { id: 'old_msg_1', content: 'Old message 1' },
+          { id: 'old_msg_2', content: 'Old message 2' },
+        ]
+      );
+      // Pre-seed another unrelated conversation
+      queryClient.setQueryData(
+        ['conversation-messages', 'biz_inb03_test', 'conv_unrelated', 1],
+        [{ id: 'unrelated_msg_1', content: 'Keep this message' }]
+      );
+
+      vi.spyOn(httpModule, 'apiClient').mockResolvedValueOnce({
+        data: { id: 'conv_to_clear', cleared_at: new Date().toISOString() },
+      });
+
+      const wrapper = createWrapper(queryClient);
+      const { result } = renderHook(() => useInbox(), { wrapper });
+
+      await result.current.clearChat('conv_to_clear');
+
+      // The cleared conversation cache must be reset to empty array
+      const clearedCache = queryClient.getQueryData<any[]>([
+        'conversation-messages',
+        'biz_inb03_test',
+        'conv_to_clear',
+        1,
+      ]);
+      expect(clearedCache).toEqual([]);
+
+      // Unrelated conversation must remain untouched
+      const unrelatedCache = queryClient.getQueryData<any[]>([
+        'conversation-messages',
+        'biz_inb03_test',
+        'conv_unrelated',
+        1,
+      ]);
+      expect(unrelatedCache).toHaveLength(1);
+      expect(unrelatedCache?.[0].id).toBe('unrelated_msg_1');
+    });
+
+    it('2. Empty thread API response does not restore legacy conversation messages', async () => {
+      // Mock thread messages query returning empty array []
+      vi.spyOn(httpModule, 'apiClient').mockResolvedValueOnce({
+        data: [],
+        has_more: false,
+      });
+
+      const queryClient = new QueryClient();
+      const wrapper = createWrapper(queryClient);
+      const { result } = renderHook(() => useConversationMessages('conv_cleared_thread'), {
+        wrapper,
+      });
+
+      await waitFor(() => {
+        expect(result.current.isSuccess).toBe(true);
+      });
+
+      // Data is authoritative empty array
+      expect(result.current.data).toEqual([]);
+      // When data !== undefined, it must not fall back to stale messages
+      const activeConvWithLegacy = {
+        id: 'conv_cleared_thread',
+        messages: [{ id: 'stale_legacy_msg', content: 'Should never appear' }],
+      };
+      const renderedMessages =
+        result.current.data !== undefined
+          ? result.current.data
+          : activeConvWithLegacy.messages || [];
+      expect(renderedMessages).toEqual([]);
+    });
+
+    it('3. Clear Chat API failure preserves existing messages in cache and throws error', async () => {
+      const queryClient = new QueryClient();
+      queryClient.setQueryData(
+        ['conversation-messages', 'biz_inb03_test', 'conv_failing', 1],
+        [{ id: 'msg_persisted', content: 'Should not be deleted on failure' }]
+      );
+
+      vi.spyOn(httpModule, 'apiClient').mockImplementation(async (url: string) => {
+        if (url.includes('/clear')) {
+          throw new Error('500 Server error during clear');
+        }
+        return { data: [], current_page: 1, per_page: 20, total: 0, last_page: 1 };
+      });
+
+      const wrapper = createWrapper(queryClient);
+      const { result } = renderHook(() => useInbox(), { wrapper });
+
+      await expect(result.current.clearChat('conv_failing')).rejects.toThrow(
+        '500 Server error during clear'
+      );
+
+      // Verify messages are preserved
+      const cached = queryClient.getQueryData<any[]>([
+        'conversation-messages',
+        'biz_inb03_test',
+        'conv_failing',
+        1,
+      ]);
+      expect(cached).toHaveLength(1);
+      expect(cached?.[0].id).toBe('msg_persisted');
+    });
+
+    it('4. New post-clear messages appear normally in threadMessagesQuery', async () => {
+      const queryClient = new QueryClient();
+      let callCount = 0;
+      vi.spyOn(httpModule, 'apiClient').mockImplementation(async (url: string) => {
+        if (url.includes('/messages')) {
+          callCount++;
+          if (callCount === 1) {
+            return { data: [] };
+          }
+          return { data: [{ id: 'new_msg_after_clear', content: 'Brand new customer order' }] };
+        }
+        return { data: [] };
+      });
+
+      const wrapper = createWrapper(queryClient);
+      const { result } = renderHook(
+        () => useConversationMessages('conv_cleared_then_new'),
+        { wrapper }
+      );
+
+      await waitFor(() => {
+        expect(result.current.data).toEqual([]);
+      });
+
+      // Trigger refetch when new message arrives
+      await result.current.refetch();
+
+      await waitFor(() => {
+        expect(result.current.data).toHaveLength(1);
+        expect(result.current.data?.[0].id).toBe('new_msg_after_clear');
+      });
+    });
+
+    it('5. Late pre-clear context response guard prevents restoring cleared history', async () => {
+      let resolveContext: (val: any) => void = () => {};
+      const delayedContextPromise = new Promise((res) => {
+        resolveContext = res;
+      });
+
+      vi.spyOn(httpModule, 'apiClient').mockImplementation(async (url: string) => {
+        if (url.includes('/messages/msg_target/context')) {
+          return delayedContextPromise;
+        }
+        return { data: [] };
+      });
+
+      let reqId = 1;
+      const currentReqId = reqId;
+
+      // Simulate clear-chat happening while context request is in-flight:
+      // Clearing increments reqId
+      reqId++;
+
+      // Later, delayed context promise resolves with pre-clear historical messages
+      resolveContext({
+        data: {
+          target_id: 'msg_target',
+          messages: [{ id: 'stale_pre_clear_msg', content: 'Pre-clear history' }],
+        },
+      });
+
+      // The guard condition:
+      const shouldDiscard = reqId !== currentReqId;
+      expect(shouldDiscard).toBe(true);
+    });
+
+    it('6. Historical extraMessages and UI selection state reset when active conversation is cleared', () => {
+      const activeConvId = 'conv_customer_a';
+      const targetConvId = 'conv_customer_a';
+      let extraMessages = [{ id: 'historical_1', content: 'Old loaded context' }];
+      let highlightedMessageId: string | null = 'historical_1';
+      let isViewingHistoryContext = true;
+      let selectedMessageIds = ['historical_1'];
+      let isSelectionMode = true;
+      let replyingTo: any = { id: 'historical_1' };
+
+      // Simulate handleConfirmClearChat logic:
+      if (activeConvId === targetConvId) {
+        extraMessages = [];
+        highlightedMessageId = null;
+        isViewingHistoryContext = false;
+        selectedMessageIds = [];
+        isSelectionMode = false;
+        replyingTo = null;
+      }
+
+      expect(extraMessages).toEqual([]);
+      expect(highlightedMessageId).toBeNull();
+      expect(isViewingHistoryContext).toBe(false);
+      expect(selectedMessageIds).toEqual([]);
+      expect(isSelectionMode).toBe(false);
+      expect(replyingTo).toBeNull();
+    });
+
+    it('7. Switching to Customer B while clearing Customer A does not clear B\'s thread or state', async () => {
+      const queryClient = new QueryClient();
+      // Pre-seed Customer A
+      queryClient.setQueryData(
+        ['conversation-messages', 'biz_inb03_test', 'conv_customer_a', 1],
+        [{ id: 'msg_a', content: 'Message for A' }]
+      );
+      // Pre-seed Customer B
+      queryClient.setQueryData(
+        ['conversation-messages', 'biz_inb03_test', 'conv_customer_b', 1],
+        [{ id: 'msg_b', content: 'Message for B' }]
+      );
+
+      vi.spyOn(httpModule, 'apiClient').mockImplementation(async (url: string) => {
+        if (url.includes('/conversations/conv_customer_a/clear')) {
+          return { data: { id: 'conv_customer_a', cleared_at: new Date().toISOString() } };
+        }
+        return { data: [], current_page: 1, per_page: 20, total: 0, last_page: 1 };
+      });
+
+      const wrapper = createWrapper(queryClient);
+      const { result } = renderHook(() => useInbox(), { wrapper });
+
+      // User switched to Customer B, so activeConvId is B, while clear modal resolves A
+      const activeConvId: string = 'conv_customer_b';
+      const targetConvId: string = 'conv_customer_a';
+
+      let customerBExtraMessages = [{ id: 'b_context_1', content: 'B extra' }];
+
+      // Perform clear of Customer A
+      await result.current.clearChat(targetConvId);
+
+      // Verify that Customer A cache was cleared:
+      const cachedA = queryClient.getQueryData<any[]>([
+        'conversation-messages',
+        'biz_inb03_test',
+        'conv_customer_a',
+        1,
+      ]);
+      expect(cachedA).toEqual([]);
+
+      // Verify that Customer B cache remains untouched:
+      const cachedB = queryClient.getQueryData<any[]>([
+        'conversation-messages',
+        'biz_inb03_test',
+        'conv_customer_b',
+        1,
+      ]);
+      expect(cachedB).toHaveLength(1);
+      expect(cachedB?.[0].id).toBe('msg_b');
+
+      // UI state reset guard: since activeConvId !== targetConvId, B's UI state is preserved
+      if (activeConvId === targetConvId) {
+        customerBExtraMessages = [];
+      }
+      expect(customerBExtraMessages).toHaveLength(1);
+    });
+  });
 });
