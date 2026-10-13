@@ -215,14 +215,16 @@ export function WhatsAppInbox() {
   const customerAdapter = getCustomerContextAdapter(currentWorkspace.vertical);
 
   // INB-10: Determine permitted role for active workspace
-  // Owner & Manager: allowed destructive management actions
-  // Operator / Unknown / Uninitialized: restricted
+  // Privileged Inbox permissions are resolved strictly from verified membership matching active workspace ID
+  // If no matching membership exists, deny destructive Inbox UI permissions.
+  // Never fall back to an unrelated workspace's currentUser.role.
   const isUserInitialized = Boolean(currentUser?.id && currentWorkspace?.id);
   const activeBizMembership = businesses?.find((b) => b.id === currentWorkspace.id);
-  const resolvedRole = activeBizMembership?.role || (isUserInitialized ? currentUser?.role : null);
+  const resolvedRole = activeBizMembership?.role ?? null;
 
   const canManageInbox = Boolean(
     isUserInitialized &&
+    activeBizMembership &&
     (resolvedRole === 'owner' || resolvedRole === 'manager')
   );
 

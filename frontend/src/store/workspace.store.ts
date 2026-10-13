@@ -84,9 +84,10 @@ export const useWorkspaceStore = create<WorkspaceState>((set) => ({
       const matchedBiz = state.businesses?.find((b) => b.id === nextWorkspace.id);
       return {
         currentWorkspace: nextWorkspace,
-        currentUser: matchedBiz && matchedBiz.role
-          ? { ...state.currentUser, role: matchedBiz.role as any }
-          : state.currentUser,
+        currentUser: {
+          ...state.currentUser,
+          role: (matchedBiz && matchedBiz.role ? matchedBiz.role : '') as any,
+        },
       };
     }),
   setUser: (updates) =>
@@ -98,9 +99,10 @@ export const useWorkspaceStore = create<WorkspaceState>((set) => ({
       const matchedBiz = businesses.find((b) => b.id === state.currentWorkspace.id);
       return {
         businesses,
-        currentUser: matchedBiz && matchedBiz.role
-          ? { ...state.currentUser, role: matchedBiz.role as any }
-          : state.currentUser,
+        currentUser: {
+          ...state.currentUser,
+          role: (matchedBiz && matchedBiz.role ? matchedBiz.role : '') as any,
+        },
       };
     }),
   clearWorkspace: () =>

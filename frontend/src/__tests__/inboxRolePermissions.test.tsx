@@ -138,7 +138,8 @@ describe('INB-10: Inbox Role-Based UI Permissions', () => {
     );
   }
 
-  it('1. Owner sees and can invoke permitted destructive actions', async () => {
+  it('1. Owner with matching membership: authorized', async () => {
+    useWorkspaceStore.getState().setBusinesses([{ id: 'biz_owner_test', role: 'owner' }]);
     useWorkspaceStore.getState().setWorkspace({ id: 'biz_owner_test', vertical: 'restaurant' });
     useWorkspaceStore.getState().setUser({ id: 'user_owner', role: 'owner' });
 
@@ -178,7 +179,8 @@ describe('INB-10: Inbox Role-Based UI Permissions', () => {
     });
   });
 
-  it('2. Manager sees and can invoke permitted destructive actions', async () => {
+  it('2. Manager with matching membership: authorized', async () => {
+    useWorkspaceStore.getState().setBusinesses([{ id: 'biz_mgr_test', role: 'manager' }]);
     useWorkspaceStore.getState().setWorkspace({ id: 'biz_mgr_test', vertical: 'restaurant' });
     useWorkspaceStore.getState().setUser({ id: 'user_mgr', role: 'manager' });
 
@@ -206,7 +208,8 @@ describe('INB-10: Inbox Role-Based UI Permissions', () => {
     });
   });
 
-  it('3. Operator cannot see Block, Unblock, Clear Chat or Bulk Delete', async () => {
+  it('3. Operator with matching membership: restricted', async () => {
+    useWorkspaceStore.getState().setBusinesses([{ id: 'biz_op_test', role: 'operator' }]);
     useWorkspaceStore.getState().setWorkspace({ id: 'biz_op_test', vertical: 'restaurant' });
     useWorkspaceStore.getState().setUser({ id: 'user_op', role: 'operator' });
 
@@ -247,6 +250,7 @@ describe('INB-10: Inbox Role-Based UI Permissions', () => {
   });
 
   it('4. Operator retains Send, Read/Unread, Pin and Archive functionality', async () => {
+    useWorkspaceStore.getState().setBusinesses([{ id: 'biz_op_test', role: 'operator' }]);
     useWorkspaceStore.getState().setWorkspace({ id: 'biz_op_test', vertical: 'restaurant' });
     useWorkspaceStore.getState().setUser({ id: 'user_op', role: 'operator' });
 
@@ -292,8 +296,106 @@ describe('INB-10: Inbox Role-Based UI Permissions', () => {
     });
   });
 
-  it('5. Operator cannot invoke restricted mutations through stale selection/modal state', async () => {
-    // Start as owner
+  it('5. Authenticated owner switching to workspace with missing membership: restricted', async () => {
+    // Authenticated user with verified membership only in biz_owned
+    useWorkspaceStore.getState().setBusinesses([{ id: 'biz_owned', role: 'owner' }]);
+    useWorkspaceStore.getState().setWorkspace({ id: 'biz_owned', vertical: 'restaurant' });
+    useWorkspaceStore.getState().setUser({ id: 'user_auth_owner', role: 'owner' });
+
+    renderInbox();
+
+    await waitFor(() => {
+      expect(screen.getByText('New Test Conv')).toBeTruthy();
+      expect(screen.getByTitle('Select messages to delete')).toBeTruthy();
+    });
+
+    // Switch active workspace to one with missing membership
+    useWorkspaceStore.getState().setWorkspace({ id: 'biz_missing_membership' });
+
+    await waitFor(() => {
+      expect(screen.queryByText('New Test Conv')).toBeNull();
+      expect(screen.queryByTitle('Select messages to delete')).toBeNull();
+    });
+  });
+
+  it('6. Previously open destructive modal closes when membership becomes unresolved', async () => {
+    useWorkspaceStore.getState().setBusinesses([{ id: 'biz_modal_test', role: 'owner' }]);
+    useWorkspaceStore.getState().setWorkspace({ id: 'biz_modal_test', vertical: 'restaurant' });
+    useWorkspaceStore.getState().setUser({ id: 'user_modal_owner', role: 'owner' });
+
+    renderInbox();
+
+    await waitFor(() => {
+      expect(screen.getByTitle('Conversation options')).toBeTruthy();
+    });
+
+    // Open Clear Chat modal
+    const optionsBtn = screen.getByTitle('Conversation options');
+    fireEvent.click(optionsBtn);
+    fireEvent.click(screen.getByText('Clear Chat History'));
+    expect(screen.getByText('Clear Chat History?')).toBeTruthy();
+
+    // Workspace switches to an unresolved workspace without matching membership
+    useWorkspaceStore.getState().setWorkspace({ id: 'biz_unresolved' });
+
+    await waitFor(() => {
+      expect(screen.queryByText('Clear Chat History?')).toBeNull();
+    });
+  });
+
+  it('7. Switching to workspace with confirmed manager membership restores appropriate actions', async () => {
+    useWorkspaceStore.getState().setBusinesses([
+      { id: 'biz_op_initial', role: 'operator' },
+      { id: 'biz_mgr_target', role: 'manager' },
+    ]);
+    useWorkspaceStore.getState().setWorkspace({ id: 'biz_op_initial', vertical: 'restaurant' });
+    useWorkspaceStore.getState().setUser({ id: 'user_switching', role: 'operator' });
+
+    renderInbox();
+
+    await waitFor(() => {
+      expect(screen.getAllByText('Customer Alpha').length).toBeGreaterThan(0);
+    });
+
+    // Initially restricted
+    expect(screen.queryByText('New Test Conv')).toBeNull();
+    expect(screen.queryByTitle('Select messages to delete')).toBeNull();
+
+    // Switch to workspace with confirmed manager membership
+    useWorkspaceStore.getState().setWorkspace({ id: 'biz_mgr_target' });
+
+    // Actions restored
+    await waitFor(() => {
+      expect(screen.getByText('New Test Conv')).toBeTruthy();
+      expect(screen.getByTitle('Select messages to delete')).toBeTruthy();
+    });
+  });
+
+  it('8. currentUser.role = owner without matching membership does not grant access', async () => {
+    // currentUser.role is owner, but businesses has NO match for active workspace
+    useWorkspaceStore.getState().setBusinesses([{ id: 'some_other_biz', role: 'owner' }]);
+    useWorkspaceStore.getState().setWorkspace({ id: 'biz_unmatched', vertical: 'restaurant' });
+    useWorkspaceStore.getState().setUser({ id: 'user_unmatched', role: 'owner' });
+
+    renderInbox();
+
+    await waitFor(() => {
+      expect(screen.getAllByText('Customer Alpha').length).toBeGreaterThan(0);
+    });
+
+    // Restricted UI elements MUST NOT appear
+    expect(screen.queryByText('New Test Conv')).toBeNull();
+    expect(screen.queryByTitle('Select messages to delete')).toBeNull();
+
+    const optionsBtn = screen.getByTitle('Conversation options');
+    fireEvent.click(optionsBtn);
+    expect(screen.queryByText('Clear Chat History')).toBeNull();
+    expect(screen.queryByText('Block Contact')).toBeNull();
+  });
+
+  it('9. Operator cannot invoke restricted mutations through stale selection/modal state', async () => {
+    // Start as owner with verified membership
+    useWorkspaceStore.getState().setBusinesses([{ id: 'biz_stale_test', role: 'owner' }]);
     useWorkspaceStore.getState().setWorkspace({ id: 'biz_stale_test', vertical: 'restaurant' });
     useWorkspaceStore.getState().setUser({ id: 'user_owner', role: 'owner' });
 
@@ -308,8 +410,9 @@ describe('INB-10: Inbox Role-Based UI Permissions', () => {
     fireEvent.click(multiSelectBtn);
     expect(screen.getByText(/message\(s\) selected/i)).toBeTruthy();
 
-    // Role is downgraded to operator
-    useWorkspaceStore.getState().setUser({ role: 'operator' });
+    // Role is downgraded in businesses membership
+    useWorkspaceStore.getState().setBusinesses([{ id: 'biz_stale_test', role: 'operator' }]);
+    useWorkspaceStore.getState().setWorkspace({ id: 'biz_stale_test' });
 
     // Stale selection mode must be immediately closed!
     await waitFor(() => {
@@ -322,32 +425,9 @@ describe('INB-10: Inbox Role-Based UI Permissions', () => {
     expect(conversationsApi.clearChat).not.toHaveBeenCalled();
   });
 
-  it('6. Switching from authorized workspace to restricted workspace does not retain privileged controls', async () => {
-    useWorkspaceStore.getState().setBusinesses([
-      { id: 'biz_authorized', role: 'owner' },
-      { id: 'biz_restricted', role: 'operator' },
-    ]);
-    useWorkspaceStore.getState().setWorkspace({ id: 'biz_authorized', vertical: 'restaurant' });
-    useWorkspaceStore.getState().setUser({ id: 'user_multi', role: 'owner' });
-
-    renderInbox();
-
-    await waitFor(() => {
-      expect(screen.getByText('New Test Conv')).toBeTruthy();
-      expect(screen.getByTitle('Select messages to delete')).toBeTruthy();
-    });
-
-    // Switch active workspace to restricted
-    useWorkspaceStore.getState().setWorkspace({ id: 'biz_restricted' });
-
-    await waitFor(() => {
-      expect(screen.queryByText('New Test Conv')).toBeNull();
-      expect(screen.queryByTitle('Select messages to delete')).toBeNull();
-    });
-  });
-
-  it('7. Unknown/uninitialized role does not expose destructive actions', async () => {
-    // Default store / uninitialized user (currentUser.id is empty)
+  it('10. Unknown/uninitialized role does not expose destructive actions', async () => {
+    // Default store / uninitialized user (currentUser.id is empty, no businesses)
+    useWorkspaceStore.getState().setBusinesses([]);
     useWorkspaceStore.getState().setWorkspace({ id: 'biz_uninit', vertical: 'restaurant' });
     useWorkspaceStore.getState().setUser({ id: '', role: 'owner' }); // uninitialized despite default role
 
