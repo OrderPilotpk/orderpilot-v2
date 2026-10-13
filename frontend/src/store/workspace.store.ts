@@ -4,15 +4,26 @@ import { purgeTenantState } from '../api/auth.api';
 
 export type WorkspaceStatus = 'idle' | 'loading' | 'ready' | 'error';
 
+export interface WorkspaceMembership {
+  id: string;
+  name?: string;
+  type?: BusinessVertical;
+  role: string;
+  currency?: string;
+  features?: Record<string, boolean>;
+}
+
 interface WorkspaceState {
   workspaceStatus: WorkspaceStatus;
   workspaceError: string | null;
   currentWorkspace: Workspace;
   currentUser: User;
+  businesses: WorkspaceMembership[];
   onboardingDraft: Partial<Workspace> & { step?: number; businessType?: BusinessVertical };
   setWorkspaceStatus: (status: WorkspaceStatus, error?: string | null) => void;
   setWorkspace: (workspace: Partial<Workspace>) => void;
   setUser: (user: Partial<User>) => void;
+  setBusinesses: (businesses: WorkspaceMembership[]) => void;
   setVertical: (vertical: BusinessVertical) => void;
   clearWorkspace: () => void;
   updateOnboardingDraft: (draft: Partial<WorkspaceState['onboardingDraft']>) => void;
@@ -56,6 +67,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set) => ({
   workspaceError: null,
   currentWorkspace: defaultWorkspace,
   currentUser: defaultUser,
+  businesses: [],
   onboardingDraft: {
     step: 1,
     businessType: 'restaurant',
@@ -67,13 +79,32 @@ export const useWorkspaceStore = create<WorkspaceState>((set) => ({
       workspaceError: error,
     }),
   setWorkspace: (updates) =>
-    set((state) => ({
-      currentWorkspace: { ...state.currentWorkspace, ...updates },
-    })),
+    set((state) => {
+      const nextWorkspace = { ...state.currentWorkspace, ...updates };
+      const matchedBiz = state.businesses?.find((b) => b.id === nextWorkspace.id);
+      return {
+        currentWorkspace: nextWorkspace,
+        currentUser: {
+          ...state.currentUser,
+          role: (matchedBiz && matchedBiz.role ? matchedBiz.role : '') as any,
+        },
+      };
+    }),
   setUser: (updates) =>
     set((state) => ({
       currentUser: { ...state.currentUser, ...updates },
     })),
+  setBusinesses: (businesses) =>
+    set((state) => {
+      const matchedBiz = businesses.find((b) => b.id === state.currentWorkspace.id);
+      return {
+        businesses,
+        currentUser: {
+          ...state.currentUser,
+          role: (matchedBiz && matchedBiz.role ? matchedBiz.role : '') as any,
+        },
+      };
+    }),
   clearWorkspace: () =>
     set({
       currentWorkspace: defaultWorkspace,
@@ -91,6 +122,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set) => ({
     set({
       currentWorkspace: defaultWorkspace,
       currentUser: defaultUser,
+      businesses: [],
       workspaceStatus: 'idle',
       workspaceError: null,
     });

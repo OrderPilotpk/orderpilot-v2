@@ -20,6 +20,7 @@ export function AuthGuard({ children }: AuthGuardProps) {
     setWorkspaceStatus,
     setUser,
     setWorkspace,
+    setBusinesses,
     clearAuth,
   } = useWorkspaceStore();
 
@@ -59,6 +60,7 @@ export function AuthGuard({ children }: AuthGuardProps) {
       }
 
       if (me.businesses && me.businesses.length > 0) {
+        setBusinesses(me.businesses);
         const storedBizId = authApi.getBusinessId();
         const activeBiz = me.businesses.find((b) => b.id === storedBizId) || me.businesses[0];
 
@@ -131,7 +133,7 @@ export function AuthGuard({ children }: AuthGuardProps) {
     };
     window.addEventListener('storage', handleStorageChange);
     return () => window.removeEventListener('storage', handleStorageChange);
-  }, [setUser, setWorkspace, setWorkspaceStatus, clearAuth]);
+  }, [setUser, setWorkspace, setWorkspaceStatus, setBusinesses, clearAuth]);
 
   if (!isAuthed) {
     return <Navigate to="/login" replace state={{ from: location.pathname }} />;

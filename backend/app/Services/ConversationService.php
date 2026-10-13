@@ -18,6 +18,7 @@ use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use App\Support\PhoneNormalizer;
 
 class ConversationService
 {
@@ -34,11 +35,34 @@ class ConversationService
         return $query->get();
     }
 
-    public function getConversationSummaries(int $perPage = 20, int $page = 1, ?string $search = null, string $filter = 'all'): LengthAwarePaginator
-    {
+    public function getConversationSummaries(
+        int $perPage = 20,
+        int $page = 1,
+        ?string $search = null,
+        string $filter = 'all',
+        ?string $customerId = null,
+        ?string $phone = null
+    ): LengthAwarePaginator {
         $business = CurrentBusinessResolver::get();
         $query = Conversation::with(['customer'])
             ->where('business_id', $business->id);
+
+        if (! empty($customerId)) {
+            $query->where('customer_id', $customerId);
+        }
+
+        if (! empty($phone)) {
+            $normalized = PhoneNormalizer::normalize($phone) ?? trim($phone);
+            $cleanDigits = preg_replace('/\D/', '', $phone);
+            $query->whereHas('customer', function ($cq) use ($normalized, $cleanDigits, $phone) {
+                $cq->where('phone', $normalized)
+                    ->orWhere('phone', $phone);
+                if (! empty($cleanDigits)) {
+                    $cq->orWhere('phone', '+'.$cleanDigits)
+                        ->orWhere('phone', $cleanDigits);
+                }
+            });
+        }
 
         $this->applyConversationFilter($query, $filter);
 
@@ -48,7 +72,9 @@ class ConversationService
                 $q->where('last_message_preview', 'like', "%{$trimmed}%")
                     ->orWhereHas('customer', function ($cq) use ($trimmed) {
                         $cq->where('name', 'like', "%{$trimmed}%")
-                            ->orWhere('phone', 'like', "%{$trimmed}%");
+                            ->orWhere('phone', 'like', "%{$trimmed}%")
+                            ->orWhere('delivery_area', 'like', "%{$trimmed}%")
+                            ->orWhere('delivery_address', 'like', "%{$trimmed}%");
                     });
             });
         }
@@ -56,6 +82,15 @@ class ConversationService
         $this->applyConversationOrdering($query, $filter);
 
         return $query->paginate($perPage, ['*'], 'page', $page);
+    }
+
+    public function getConversationSummary(string $id): Conversation
+    {
+        $business = CurrentBusinessResolver::get();
+
+        return Conversation::with(['customer'])
+            ->where('business_id', $business->id)
+            ->findOrFail($id);
     }
 
     private function applyConversationFilter($query, string $filter): void
@@ -261,28 +296,67 @@ class ConversationService
         return $message;
     }
 
-    public function sendMessage(Conversation $conversation, string $content, string $sender = 'operator'): Message
+    public function sendMessage(Conversation $conversation, string $content, string $sender = 'operator', ?string $clientMessageId = null): Message
     {
         $businessId = $conversation->business_id;
-        $clientMessageId = 'msg_'.(string) Str::uuid();
+        $clientMessageId = $clientMessageId ?: 'msg_'.(string) Str::uuid();
+
+        // Check if message with this client_message_id already exists for this business (including soft-deleted records)
+        $existing = Message::withTrashed()
+            ->where('business_id', $businessId)
+            ->where('client_message_id', $clientMessageId)
+            ->first();
+
+        if ($existing) {
+            // Check for payload / conversation conflict
+            if (
+                $existing->conversation_id !== $conversation->id ||
+                $existing->content !== $content
+            ) {
+                throw new \InvalidArgumentException("Idempotency conflict: message with client_message_id '{$clientMessageId}' already exists with different payload or conversation.");
+            }
+
+            return $existing;
+        }
 
         // Enforce staff sender type to operator server-side
         $senderType = ($sender === 'operator' || ! $conversation->isTest()) ? 'operator' : 'ai';
 
-        // Persist message record with canonical initial status 'queued' (or 'sent' for internal test simulation)
-        $message = Message::create([
-            'business_id' => $businessId,
-            'conversation_id' => $conversation->id,
-            'client_message_id' => $clientMessageId,
-            'direction' => 'outbound',
-            'sender_type' => $senderType,
-            'content' => $content,
-            'message_type' => 'text',
-            'status' => $conversation->isTest() ? 'sent' : 'queued',
-            'metadata' => [
-                'sender_name' => $senderType === 'operator' ? 'Staff Operator' : 'OrderPilot AI',
-            ],
-        ]);
+        try {
+            // Persist message record with canonical initial status 'queued' (or 'sent' for internal test simulation)
+            $message = Message::create([
+                'business_id' => $businessId,
+                'conversation_id' => $conversation->id,
+                'client_message_id' => $clientMessageId,
+                'direction' => 'outbound',
+                'sender_type' => $senderType,
+                'content' => $content,
+                'message_type' => 'text',
+                'status' => $conversation->isTest() ? 'sent' : 'queued',
+                'metadata' => [
+                    'sender_name' => $senderType === 'operator' ? 'Staff Operator' : 'OrderPilot AI',
+                ],
+            ]);
+        } catch (\Illuminate\Database\QueryException $e) {
+            // Concurrent race condition: another request just inserted this (business_id, client_message_id)
+            $existing = Message::withTrashed()
+                ->where('business_id', $businessId)
+                ->where('client_message_id', $clientMessageId)
+                ->first();
+
+            if ($existing) {
+                if (
+                    $existing->conversation_id !== $conversation->id ||
+                    $existing->content !== $content
+                ) {
+                    throw new \InvalidArgumentException("Idempotency conflict: message with client_message_id '{$clientMessageId}' already exists with different payload or conversation.");
+                }
+
+                return $existing;
+            }
+
+            throw $e;
+        }
 
         // Update conversation summary & clear attention flag if staff operator responds
         $conversation->update([

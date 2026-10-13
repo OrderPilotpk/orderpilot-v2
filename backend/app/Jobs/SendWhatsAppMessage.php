@@ -44,21 +44,74 @@ class SendWhatsAppMessage implements ShouldQueue
         $connection = WhatsAppConnection::where('business_id', $this->businessId)->first();
 
         $clientMessageId = $this->options['client_message_id'] ?? null;
+        $messageId = $this->options['message_id'] ?? null;
+        $hasExplicitMessageRef = ($clientMessageId !== null && $clientMessageId !== '') || ($messageId !== null && $messageId !== '');
         $messageModel = null;
 
         if ($clientMessageId) {
-            $messageModel = Message::where('business_id', $this->businessId)
+            $messageModel = Message::withTrashed()
+                ->where('business_id', $this->businessId)
                 ->where('client_message_id', $clientMessageId)
+                ->first();
+        } elseif ($messageId) {
+            $messageModel = Message::withTrashed()
+                ->where('business_id', $this->businessId)
+                ->where('id', $messageId)
                 ->first();
         }
 
-        // 1. Recheck current conversation handling mode before sending queued AI messages
+        // Safety Guard: Explicitly referenced message must exist for this tenant, otherwise suppress to prevent block policy bypass
+        if ($hasExplicitMessageRef && ! $messageModel) {
+            Log::warning("SendWhatsAppMessage: Referenced message was not found for business {$this->businessId}. Suppressing delivery to prevent block policy bypass.");
+
+            return;
+        }
+
+        // Retry Safety Guard: If message was already terminal failed due to conversation block suppression, do not send
+        if ($messageModel && ($messageModel->metadata['failure_reason'] ?? null) === 'conversation_blocked') {
+            Log::info("SendWhatsAppMessage: Skipping retry for message {$messageModel->id} previously suppressed because conversation is blocked.");
+
+            return;
+        }
+
+        // Duplicate Send Guard: Avoid re-sending messages with confirmed terminal successful statuses (sent, delivered, read)
+        if ($messageModel && in_array($messageModel->status, ['sent', 'delivered', 'read'])) {
+            Log::info("SendWhatsAppMessage: Message {$messageModel->id} is already in '{$messageModel->status}' state. Suppressing duplicate gateway send.");
+
+            return;
+        }
+
+        $conversationId = $messageModel?->conversation_id ?? ($this->options['conversation_id'] ?? null);
+        $conversation = null;
+
+        if ($conversationId) {
+            $conversation = \App\Models\Conversation::where('business_id', $this->businessId)
+                ->where('id', $conversationId)
+                ->first();
+        }
+
+        // 1. Conversation Block Safety Guard: Suppress delivery whenever conversation is blocked, regardless of sender type
+        if ($conversation && $conversation->isBlocked()) {
+            Log::info("SendWhatsAppMessage: Suppressing queued message " . ($messageModel?->id ?? 'unknown') . " because conversation {$conversation->id} is blocked.");
+            if ($messageModel && ! in_array($messageModel->status, ['sent', 'delivered', 'read'])) {
+                $messageModel->update([
+                    'status' => 'failed',
+                    'metadata' => array_merge($messageModel->metadata ?? [], [
+                        'failure_reason' => 'conversation_blocked',
+                        'suppressed_at' => now()->toIso8601String(),
+                    ]),
+                ]);
+            }
+
+            return;
+        }
+
+        // 2. Recheck current conversation handling mode before sending queued AI messages
         if ($messageModel && $messageModel->sender_type === 'ai') {
-            $conversation = \App\Models\Conversation::find($messageModel->conversation_id);
             $isHandoffAck = ! empty($messageModel->metadata['is_handoff_acknowledgement']);
-            if ($conversation && ($conversation->isBlocked() || ($conversation->handling_mode !== 'ai' && ! $isHandoffAck))) {
-                Log::info("SendWhatsAppMessage: Suppressing queued AI message {$messageModel->id} because conversation {$conversation->id} is in '{$conversation->handling_mode}' mode or blocked.");
-                if (! in_array($messageModel->status, ['delivered', 'read'])) {
+            if ($conversation && ($conversation->handling_mode !== 'ai' && ! $isHandoffAck)) {
+                Log::info("SendWhatsAppMessage: Suppressing queued AI message {$messageModel->id} because conversation {$conversation->id} is in '{$conversation->handling_mode}' mode.");
+                if (! in_array($messageModel->status, ['sent', 'delivered', 'read'])) {
                     $messageModel->update([
                         'status' => 'failed',
                         'metadata' => array_merge($messageModel->metadata ?? [], [
@@ -76,7 +129,7 @@ class SendWhatsAppMessage implements ShouldQueue
         $transportFeature = ($connection && $connection->isMetaCloud()) ? 'meta_cloud_api' : 'baileys_gateway';
         if ($business && ! $business->hasFeature($transportFeature)) {
             Log::warning("Cannot send WhatsApp message: Business {$this->businessId} does not have {$transportFeature} feature enabled");
-            if ($messageModel && ! in_array($messageModel->status, ['delivered', 'read'])) {
+            if ($messageModel && ! in_array($messageModel->status, ['sent', 'delivered', 'read'])) {
                 $messageModel->update([
                     'status' => 'failed',
                     'metadata' => array_merge($messageModel->metadata ?? [], [
@@ -92,7 +145,7 @@ class SendWhatsAppMessage implements ShouldQueue
         $isConnected = $connection && ($connection->status === 'connected' || ($connection->isMetaCloud() && ! empty($connection->meta_phone_number_id)));
         if (! $isConnected) {
             Log::warning("Cannot send WhatsApp message: Business {$this->businessId} connection is not connected");
-            if ($messageModel && ! in_array($messageModel->status, ['delivered', 'read'])) {
+            if ($messageModel && ! in_array($messageModel->status, ['sent', 'delivered', 'read'])) {
                 $messageModel->update([
                     'status' => 'failed',
                     'metadata' => array_merge($messageModel->metadata ?? [], [
@@ -117,7 +170,7 @@ class SendWhatsAppMessage implements ShouldQueue
                 }
                 $messageModel->update($updates);
             } else {
-                if (! in_array($messageModel->status, ['delivered', 'read'])) {
+                if (! in_array($messageModel->status, ['sent', 'delivered', 'read'])) {
                     $messageModel->update([
                         'status' => 'failed',
                         'metadata' => array_merge($messageModel->metadata ?? [], [

@@ -28,16 +28,18 @@ class ConversationController extends Controller
         $page = max(1, (int) $request->input('page', 1));
         $search = $request->input('search');
         $filter = $request->input('filter', 'all');
+        $customerId = $request->input('customer_id');
+        $phone = $request->input('phone');
 
         // If explicitly requested without pagination parameters, return collection of summaries
-        if (! $request->has('page') && ! $request->has('per_page') && ! $request->has('search')) {
+        if (! $request->has('page') && ! $request->has('per_page') && ! $request->has('search') && ! $request->has('customer_id') && ! $request->has('phone')) {
             $conversations = $this->conversationService->getConversations($filter);
             $formatted = $conversations->map(fn (Conversation $c) => $this->conversationService->formatForFrontend($c));
 
             return ApiResponse::success($formatted);
         }
 
-        $paginator = $this->conversationService->getConversationSummaries($perPage, $page, $search, $filter);
+        $paginator = $this->conversationService->getConversationSummaries($perPage, $page, $search, $filter, $customerId, $phone);
         $items = collect($paginator->items())->map(fn (Conversation $c) => $this->conversationService->formatSummaryForFrontend($c))->all();
 
         return ApiResponse::success($items, [
@@ -48,8 +50,14 @@ class ConversationController extends Controller
         ]);
     }
 
-    public function show(string $id): JsonResponse
+    public function show(Request $request, string $id): JsonResponse
     {
+        if ($request->boolean('summary')) {
+            $conversation = $this->conversationService->getConversationSummary($id);
+
+            return ApiResponse::success($this->conversationService->formatSummaryForFrontend($conversation));
+        }
+
         $conversation = $this->conversationService->getConversation($id);
 
         return ApiResponse::success($this->conversationService->formatForFrontend($conversation));
@@ -140,14 +148,26 @@ class ConversationController extends Controller
             $validated = $request->validate([
                 'content' => 'required|string',
                 'sender' => 'nullable|string',
+                'client_message_id' => 'nullable|string|max:128',
             ]);
 
-            // Staff sender is strictly forced to 'operator' server-side (cannot impersonate AI)
-            $message = $this->conversationService->sendMessage(
-                $conversation,
-                $validated['content'],
-                'operator'
-            );
+            $clientMessageId = $validated['client_message_id'] ?? null;
+
+            try {
+                // Staff sender is strictly forced to 'operator' server-side (cannot impersonate AI)
+                $message = $this->conversationService->sendMessage(
+                    $conversation,
+                    $validated['content'],
+                    'operator',
+                    $clientMessageId
+                );
+            } catch (\InvalidArgumentException $e) {
+                return ApiResponse::error(
+                    'IDEMPOTENCY_CONFLICT',
+                    $e->getMessage(),
+                    409
+                );
+            }
 
             return ApiResponse::success([
                 'id' => $message->id,
@@ -157,7 +177,7 @@ class ConversationController extends Controller
                 'content' => $message->content,
                 'timestamp' => $message->created_at->format('h:i A'),
                 'status' => $message->status, // Return real persisted status (queued)
-            ], [], 201);
+            ], [], $message->wasRecentlyCreated ? 201 : 200);
         }
 
         // Test / sandbox conversation handling: operator reply vs simulated customer message
@@ -165,13 +185,25 @@ class ConversationController extends Controller
             $validated = $request->validate([
                 'content' => 'required|string',
                 'sender' => 'required|string|in:operator',
+                'client_message_id' => 'nullable|string|max:128',
             ]);
 
-            $message = $this->conversationService->sendMessage(
-                $conversation,
-                $validated['content'],
-                'operator'
-            );
+            $clientMessageId = $validated['client_message_id'] ?? null;
+
+            try {
+                $message = $this->conversationService->sendMessage(
+                    $conversation,
+                    $validated['content'],
+                    'operator',
+                    $clientMessageId
+                );
+            } catch (\InvalidArgumentException $e) {
+                return ApiResponse::error(
+                    'IDEMPOTENCY_CONFLICT',
+                    $e->getMessage(),
+                    409
+                );
+            }
 
             return ApiResponse::success([
                 'id' => $message->id,
@@ -181,7 +213,7 @@ class ConversationController extends Controller
                 'content' => $message->content,
                 'timestamp' => $message->created_at->format('h:i A'),
                 'status' => $message->status,
-            ], [], 201);
+            ], [], $message->wasRecentlyCreated ? 201 : 200);
         }
 
         $validated = $request->validate([

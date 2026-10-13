@@ -1,12 +1,13 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { conversationsApi } from '../api/conversations.api';
+import { conversationsApi, PaginationMeta } from '../api/conversations.api';
 import { useWorkspaceStore } from '../store/workspace.store';
-import { ConversationFilter } from '../types';
+import { ConversationFilter, ChatMessage } from '../types';
 
 export function useInbox(options: {
   enabled?: boolean;
   polling?: boolean;
   page?: number;
+  perPage?: number;
   search?: string;
   filter?: ConversationFilter;
 } = {}) {
@@ -14,14 +15,18 @@ export function useInbox(options: {
   const { currentWorkspace } = useWorkspaceStore();
   const businessId = currentWorkspace?.id || 'default';
   const filter = options.filter || 'all';
+  const page = options.page ?? 1;
+  const perPage = options.perPage ?? 20;
+  const search = (options.search || '').trim();
 
   const conversationsQuery = useQuery({
-    queryKey: ['conversations', businessId, filter, options.page || 1, options.search || ''],
+    queryKey: ['conversations', businessId, filter, page, perPage, search],
     queryFn: () =>
-      conversationsApi.getConversations({
-        page: options.page,
-        search: options.search,
-        filter: options.filter,
+      conversationsApi.getPaginatedConversations({
+        page,
+        per_page: perPage,
+        search: search || undefined,
+        filter,
       }),
     enabled: options.enabled ?? true,
     refetchInterval: options.polling ? 5000 : false,
@@ -33,12 +38,14 @@ export function useInbox(options: {
       content,
       sender,
       image,
+      clientMessageId,
     }: {
       conversationId: string;
       content: string;
       sender?: 'operator' | 'ai' | 'customer';
       image?: File | null;
-    }) => conversationsApi.sendMessage(conversationId, content, sender, image),
+      clientMessageId?: string;
+    }) => conversationsApi.sendMessage(conversationId, content, sender, image, clientMessageId),
     onSuccess: (_, variables) => {
       queryClient.invalidateQueries({ queryKey: ['conversations', businessId] });
       queryClient.invalidateQueries({ queryKey: ['conversation-messages', businessId, variables.conversationId] });
@@ -148,6 +155,10 @@ export function useInbox(options: {
   const clearChatMutation = useMutation({
     mutationFn: (conversationId: string) => conversationsApi.clearChat(conversationId),
     onSuccess: (_, conversationId) => {
+      queryClient.setQueriesData<ChatMessage[]>(
+        { queryKey: ['conversation-messages', businessId, conversationId] },
+        () => []
+      );
       queryClient.invalidateQueries({ queryKey: ['conversations', businessId] });
       queryClient.invalidateQueries({ queryKey: ['conversation-messages', businessId, conversationId] });
     },
@@ -162,9 +173,21 @@ export function useInbox(options: {
     },
   });
 
+  const pagination: PaginationMeta = conversationsQuery.data?.meta ?? {
+    current_page: page,
+    per_page: perPage,
+    total: 0,
+    last_page: 1,
+  };
+
   return {
-    conversations: conversationsQuery.data ?? [],
+    conversations: conversationsQuery.data?.data ?? [],
+    pagination,
+    totalConversations: pagination.total,
     isLoading: conversationsQuery.isLoading,
+    isFetching: conversationsQuery.isFetching,
+    isError: conversationsQuery.isError,
+    error: conversationsQuery.error,
     refetch: conversationsQuery.refetch,
     createTestConversation: createTestConversationMutation.mutateAsync,
     isCreatingTest: createTestConversationMutation.isPending,
