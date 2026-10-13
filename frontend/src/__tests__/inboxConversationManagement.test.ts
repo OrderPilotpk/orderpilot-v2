@@ -7,6 +7,7 @@ import { conversationsApi } from '../api/conversations.api';
 import * as httpModule from '../api/http';
 import { useInbox, useConversationMessages } from '../hooks/useInbox';
 import { useWorkspaceStore } from '../store/workspace.store';
+import { normalizePhone, isExactPhoneMatch } from '../features/inbox/WhatsAppInbox';
 
 describe('Inbox Conversation Management & Active Order API Contracts', () => {
   beforeEach(() => {
@@ -541,6 +542,51 @@ describe('Inbox Conversation Management & Active Order API Contracts', () => {
         expect.stringMatching(/\/conversations\?.*per_page=1.*customer_id=cust_outside_p1/)
       );
       expect(customerLookupRes.data[0].id).toBe('conv_customer_linked');
+    });
+
+    it('9b. Phone deep link exact normalized matching strictly rejects previews and partial numbers', async () => {
+      // Normalization tests
+      expect(isExactPhoneMatch('+92 300 1234567', '03001234567')).toBe(true);
+      expect(isExactPhoneMatch('+923001234567', '3001234567')).toBe(true);
+      expect(isExactPhoneMatch('+923001234567', '+9230012345678')).toBe(false); // partial/extra digits rejected
+      expect(isExactPhoneMatch('+923001234567', '0300123')).toBe(false); // short partial rejected
+      expect(isExactPhoneMatch('+923451112233', '03001234567')).toBe(false); // unrelated phone rejected
+
+      // Query param test: getPaginatedConversations with phone
+      const mockApiClient = vi.spyOn(httpModule, 'apiClient').mockResolvedValueOnce({
+        data: [
+          {
+            id: 'conv_exact_phone',
+            customerName: 'Exact Contact',
+            customerPhone: '+923001234567',
+            lastMessage: 'Hello there',
+          },
+        ],
+        current_page: 1,
+        per_page: 1,
+        total: 1,
+        last_page: 1,
+      });
+
+      const res = await conversationsApi.getPaginatedConversations({
+        phone: '03001234567',
+        per_page: 1,
+      });
+
+      expect(mockApiClient).toHaveBeenCalledWith(
+        expect.stringMatching(/\/conversations\?.*phone=03001234567/)
+      );
+      expect(res.data[0].id).toBe('conv_exact_phone');
+      expect(isExactPhoneMatch(res.data[0].customerPhone, '03001234567')).toBe(true);
+
+      // Verify that if a returned conversation has the target phone only in its message content/preview, it is rejected
+      const unrelatedPreviewConv = {
+        id: 'conv_unrelated_preview',
+        customerName: 'Different Customer',
+        customerPhone: '+923459998877',
+        lastMessage: 'Call me at 03001234567',
+      };
+      expect(isExactPhoneMatch(unrelatedPreviewConv.customerPhone, '03001234567')).toBe(false);
     });
 
     it('10. Active-thread polling remains separate from conversation list polling', async () => {
