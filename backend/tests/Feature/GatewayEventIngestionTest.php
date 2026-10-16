@@ -9,6 +9,9 @@ use App\Models\Customer;
 use App\Models\Message;
 use App\Models\User;
 use App\Models\WhatsAppConnection;
+use App\Jobs\ProcessConversationMessage;
+use App\Services\GatewayEventProcessor;
+use Illuminate\Support\Facades\Queue;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
@@ -218,6 +221,303 @@ class GatewayEventIngestionTest extends TestCase
         // Verify conversation updated
         $conversation->refresh();
         $this->assertEquals('Second message from known customer', $conversation->last_message_preview);
+    }
+    public function test_sequential_duplicate_inbound_message_is_cleanly_suppressed(): void
+    {
+        Queue::fake([ProcessConversationMessage::class]);
+        $this->business->update(['is_active' => true]);
+        $this->business->setFeatureOverride('ai_bot', true);
+
+        $payload1 = [
+            'event_id' => 'evt_seq_dup_1',
+            'event_type' => 'message.received',
+            'session_id' => $this->business->id,
+            'payload' => [
+                'whatsapp_message_id' => 'wamid_seq_dup_123',
+                'from_phone' => '+923001112233',
+                'push_name' => 'Seq Tester',
+                'message_type' => 'text',
+                'content' => 'First delivery',
+            ],
+        ];
+
+        $res1 = $this->withHeader('X-Gateway-Secret', $this->secret)
+            ->postJson('/api/internal/v1/whatsapp/events', $payload1);
+        $res1->assertStatus(200);
+
+        $conversation = Conversation::where('business_id', $this->business->id)->firstOrFail();
+        $this->assertSame(2, (int) $conversation->next_inbound_sequence);
+        $this->assertSame(1, Message::where('business_id', $this->business->id)->where('whatsapp_message_id', 'wamid_seq_dup_123')->count());
+        Queue::assertPushed(ProcessConversationMessage::class, 1);
+
+        // Second delivery with distinct event_id but identical whatsapp_message_id
+        $payload2 = [
+            'event_id' => 'evt_seq_dup_2',
+            'event_type' => 'message.received',
+            'session_id' => $this->business->id,
+            'payload' => [
+                'whatsapp_message_id' => 'wamid_seq_dup_123',
+                'from_phone' => '+923001112233',
+                'push_name' => 'Seq Tester',
+                'message_type' => 'text',
+                'content' => 'First delivery replay',
+            ],
+        ];
+
+        $res2 = $this->withHeader('X-Gateway-Secret', $this->secret)
+            ->postJson('/api/internal/v1/whatsapp/events', $payload2);
+        $res2->assertStatus(200);
+
+        // Sequence must NOT have incremented, message count must still be 1, no second queue dispatch
+        $conversation->refresh();
+        $this->assertSame(2, (int) $conversation->next_inbound_sequence);
+        $this->assertSame(1, Message::where('business_id', $this->business->id)->where('whatsapp_message_id', 'wamid_seq_dup_123')->count());
+        Queue::assertPushed(ProcessConversationMessage::class, 1);
+    }
+
+    public function test_soft_deleted_message_replay_is_cleanly_suppressed(): void
+    {
+        Queue::fake([ProcessConversationMessage::class]);
+
+        // First delivery
+        $payload1 = [
+            'event_id' => 'evt_soft_del_1',
+            'event_type' => 'message.received',
+            'session_id' => $this->business->id,
+            'payload' => [
+                'whatsapp_message_id' => 'wamid_soft_del_456',
+                'from_phone' => '+923002223344',
+                'message_type' => 'text',
+                'content' => 'Will be cleared by staff',
+            ],
+        ];
+
+        $this->withHeader('X-Gateway-Secret', $this->secret)
+            ->postJson('/api/internal/v1/whatsapp/events', $payload1)
+            ->assertStatus(200);
+
+        $message = Message::where('business_id', $this->business->id)
+            ->where('whatsapp_message_id', 'wamid_soft_del_456')
+            ->firstOrFail();
+
+        // Simulate operator clearing conversation (soft deletes messages)
+        $message->delete();
+        $this->assertTrue($message->trashed());
+
+        $conversation = Conversation::where('business_id', $this->business->id)->firstOrFail();
+        $seqBefore = (int) $conversation->next_inbound_sequence;
+
+        // Replay delivery with new event_id but same whatsapp_message_id
+        $payload2 = [
+            'event_id' => 'evt_soft_del_2',
+            'event_type' => 'message.received',
+            'session_id' => $this->business->id,
+            'payload' => [
+                'whatsapp_message_id' => 'wamid_soft_del_456',
+                'from_phone' => '+923002223344',
+                'message_type' => 'text',
+                'content' => 'Will be cleared by staff replay',
+            ],
+        ];
+
+        $this->withHeader('X-Gateway-Secret', $this->secret)
+            ->postJson('/api/internal/v1/whatsapp/events', $payload2)
+            ->assertStatus(200);
+
+        // Sequence must NOT be burned, no new active message row
+        $conversation->refresh();
+        $this->assertSame($seqBefore, (int) $conversation->next_inbound_sequence);
+        $this->assertSame(0, Message::where('business_id', $this->business->id)->where('whatsapp_message_id', 'wamid_soft_del_456')->count());
+        $this->assertSame(1, Message::withTrashed()->where('business_id', $this->business->id)->where('whatsapp_message_id', 'wamid_soft_del_456')->count());
+    }
+
+    public function test_cross_tenant_identical_wamid_is_isolated_and_permitted(): void
+    {
+        $businessB = Business::create([
+            'name' => 'Second Restaurant',
+            'slug' => 'second-restaurant',
+            'type' => 'restaurant',
+        ]);
+
+        WhatsAppConnection::create([
+            'business_id' => $businessB->id,
+            'session_id' => $businessB->id,
+            'status' => 'connected',
+            'transport' => 'baileys',
+        ]);
+
+        $sharedWamid = 'wamid_shared_cross_tenant_789';
+
+        // Delivery to Business A
+        $payloadA = [
+            'event_id' => 'evt_cross_tenant_A',
+            'event_type' => 'message.received',
+            'session_id' => $this->business->id,
+            'payload' => [
+                'whatsapp_message_id' => $sharedWamid,
+                'from_phone' => '+923003334455',
+                'message_type' => 'text',
+                'content' => 'Message to Business A',
+            ],
+        ];
+
+        $this->withHeader('X-Gateway-Secret', $this->secret)
+            ->postJson('/api/internal/v1/whatsapp/events', $payloadA)
+            ->assertStatus(200);
+
+        // Delivery to Business B with same WAMID
+        $payloadB = [
+            'event_id' => 'evt_cross_tenant_B',
+            'event_type' => 'message.received',
+            'session_id' => $businessB->id,
+            'payload' => [
+                'whatsapp_message_id' => $sharedWamid,
+                'from_phone' => '+923003334455',
+                'message_type' => 'text',
+                'content' => 'Message to Business B',
+            ],
+        ];
+
+        $this->withHeader('X-Gateway-Secret', $this->secret)
+            ->postJson('/api/internal/v1/whatsapp/events', $payloadB)
+            ->assertStatus(200);
+
+        // Verify both businesses have exactly one message with this WAMID
+        $this->assertSame(1, Message::where('business_id', $this->business->id)->where('whatsapp_message_id', $sharedWamid)->count());
+        $this->assertSame(1, Message::where('business_id', $businessB->id)->where('whatsapp_message_id', $sharedWamid)->count());
+    }
+
+    public function test_smb_coexistence_echo_deduplication(): void
+    {
+        $echoWamid = 'wamid_echo_smb_101';
+
+        $payloadEcho1 = [
+            'event_id' => 'evt_echo_1',
+            'event_type' => 'message.received',
+            'session_id' => $this->business->id,
+            'payload' => [
+                'whatsapp_message_id' => $echoWamid,
+                'from_phone' => '+923004445566',
+                'direction' => 'outbound',
+                'from_me' => true,
+                'is_echo' => true,
+                'message_type' => 'text',
+                'content' => 'Echo from mobile app',
+            ],
+        ];
+
+        $this->withHeader('X-Gateway-Secret', $this->secret)
+            ->postJson('/api/internal/v1/whatsapp/events', $payloadEcho1)
+            ->assertStatus(200);
+
+        $this->assertSame(1, Message::where('business_id', $this->business->id)->where('whatsapp_message_id', $echoWamid)->count());
+        $echoMsg = Message::where('business_id', $this->business->id)->where('whatsapp_message_id', $echoWamid)->first();
+        $this->assertSame('outbound', $echoMsg->direction);
+        $this->assertNull($echoMsg->turn_sequence);
+
+        // Redelivery of echo
+        $payloadEcho2 = [
+            'event_id' => 'evt_echo_2',
+            'event_type' => 'message.received',
+            'session_id' => $this->business->id,
+            'payload' => [
+                'whatsapp_message_id' => $echoWamid,
+                'from_phone' => '+923004445566',
+                'direction' => 'outbound',
+                'from_me' => true,
+                'is_echo' => true,
+                'message_type' => 'text',
+                'content' => 'Echo from mobile app replay',
+            ],
+        ];
+
+        $this->withHeader('X-Gateway-Secret', $this->secret)
+            ->postJson('/api/internal/v1/whatsapp/events', $payloadEcho2)
+            ->assertStatus(200);
+
+        $this->assertSame(1, Message::where('business_id', $this->business->id)->where('whatsapp_message_id', $echoWamid)->count());
+    }
+
+    public function test_multiple_outbound_messages_with_null_wamid_do_not_collide(): void
+    {
+        $customer = Customer::create([
+            'business_id' => $this->business->id,
+            'name' => 'Outbound Null Test Customer',
+            'phone' => '+923005556677',
+        ]);
+
+        $conversation = Conversation::create([
+            'business_id' => $this->business->id,
+            'customer_id' => $customer->id,
+            'channel' => 'whatsapp',
+            'status' => 'open',
+            'handling_mode' => 'ai',
+        ]);
+
+        // Create multiple pending outbound messages with null whatsapp_message_id
+        $msg1 = Message::create([
+            'business_id' => $this->business->id,
+            'conversation_id' => $conversation->id,
+            'whatsapp_message_id' => null,
+            'direction' => 'outbound',
+            'sender_type' => 'operator',
+            'content' => 'Pending send 1',
+            'status' => 'queued',
+        ]);
+
+        $msg2 = Message::create([
+            'business_id' => $this->business->id,
+            'conversation_id' => $conversation->id,
+            'whatsapp_message_id' => null,
+            'direction' => 'outbound',
+            'sender_type' => 'operator',
+            'content' => 'Pending send 2',
+            'status' => 'queued',
+        ]);
+
+        $this->assertNotNull($msg1->id);
+        $this->assertNotNull($msg2->id);
+        $this->assertSame(2, Message::where('business_id', $this->business->id)->whereNull('whatsapp_message_id')->count());
+    }
+
+    public function test_unrelated_unique_constraint_violation_is_not_suppressed_as_duplicate_message(): void
+    {
+        $dispatcher = Message::getEventDispatcher();
+        Message::saving(function ($message) {
+            if ($message->whatsapp_message_id === 'wamid_unrelated_fail_999') {
+                throw new \Illuminate\Database\UniqueConstraintViolationException(
+                    'sqlite',
+                    'INSERT INTO messages ...',
+                    [],
+                    new \Exception('UNIQUE constraint failed: unrelated_table.unrelated_column')
+                );
+            }
+        });
+
+        try {
+            $this->expectException(\Illuminate\Database\UniqueConstraintViolationException::class);
+
+            app(GatewayEventProcessor::class)->process([
+                'event_id' => 'evt_unrelated_violation_1',
+                'event_type' => 'message.received',
+                'session_id' => $this->business->id,
+                'payload' => [
+                    'whatsapp_message_id' => 'wamid_unrelated_fail_999',
+                    'from_phone' => '+923007778899',
+                    'message_type' => 'text',
+                    'content' => 'Simulate unexpected unique violation',
+                ],
+            ]);
+        } finally {
+            Message::flushEventListeners();
+            if ($dispatcher) {
+                Message::setEventDispatcher($dispatcher);
+            }
+        }
+
+        $this->assertDatabaseMissing('messages', [
+            'whatsapp_message_id' => 'wamid_unrelated_fail_999',
+        ]);
     }
     public function test_legacy_unsequenced_messages_remain_intact_when_new_turns_are_sequenced(): void
     {

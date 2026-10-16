@@ -271,7 +271,8 @@ class GatewayEventProcessor
         }
 
         // 1. Message Idempotency Check
-        $existingMessage = Message::where('business_id', $businessId)
+        $existingMessage = Message::withTrashed()
+            ->where('business_id', $businessId)
             ->where('whatsapp_message_id', $whatsappMessageId)
             ->first();
 
@@ -312,13 +313,31 @@ class GatewayEventProcessor
             : ($cleanPhone ? "Customer ({$cleanPhone})" : 'WhatsApp Customer ('.substr((string) $remoteJid, 0, 15).')');
 
         if (! $customer) {
-            $customer = Customer::create([
-                'business_id' => $businessId,
-                'phone' => $cleanPhone,
-                'whatsapp_jid' => $remoteJid,
-                'name' => $displayName,
-                'last_active_at' => now(),
-            ]);
+            try {
+                // Use a nested transaction so PostgreSQL rolls back only the
+                // failed insert savepoint when another gateway worker creates
+                // the same customer first. The outer event transaction remains
+                // usable for the subsequent locked lookup.
+                $customer = DB::transaction(fn (): Customer => Customer::create([
+                    'business_id' => $businessId,
+                    'phone' => $cleanPhone,
+                    'whatsapp_jid' => $remoteJid,
+                    'name' => $displayName,
+                    'last_active_at' => now(),
+                ]));
+            } catch (UniqueConstraintViolationException) {
+                $customer = Customer::query()
+                    ->where('business_id', $businessId)
+                    ->where(function ($query) use ($cleanPhone, $remoteJid) {
+                        if ($cleanPhone) {
+                            $query->where('phone', $cleanPhone);
+                        }
+                        if ($remoteJid) {
+                            $cleanPhone ? $query->orWhere('whatsapp_jid', $remoteJid) : $query->where('whatsapp_jid', $remoteJid);
+                        }
+                    })
+                    ->firstOrFail();
+            }
         } else {
             $updates = ['last_active_at' => now()];
             if ($cleanPhone && empty($customer->phone)) {
@@ -338,6 +357,18 @@ class GatewayEventProcessor
         // It also provides the parent lock that protects turn sequence
         // assignment below without relying on arrival timestamps.
         $customer = Customer::query()->whereKey($customer->id)->lockForUpdate()->firstOrFail();
+ 
+        // In-lock idempotency re-check: catches concurrent deliveries serialized behind customer lock
+        $lockedExistingMessage = Message::withTrashed()
+            ->where('business_id', $businessId)
+            ->where('whatsapp_message_id', $whatsappMessageId)
+            ->first();
+
+        if ($lockedExistingMessage) {
+            Log::info("Duplicate WhatsApp message suppressed after customer lock acquisition: {$whatsappMessageId}");
+
+            return;
+        }
 
         // 3. Resolve or Create Conversation
         $conversation = Conversation::where('business_id', $businessId)
@@ -462,27 +493,63 @@ class GatewayEventProcessor
             }
         }
 
-        $turnSequence = null;
-        if (! $isOutbound) {
-            $lockedConversation = Conversation::query()->whereKey($conversation->id)->lockForUpdate()->firstOrFail();
-            $turnSequence = (int) $lockedConversation->next_inbound_sequence;
-            $lockedConversation->increment('next_inbound_sequence');
-        }
+        // 4. Sequence Allocation & Message Creation within a nested transaction savepoint.
+        // Wrapping both sequence increment and Message::create() in DB::transaction()
+        // ensures that if a database unique violation occurs on (business_id, whatsapp_message_id),
+        // the sequence increment is safely rolled back to the savepoint and no turn sequence gap is created.
+        try {
+            $message = DB::transaction(function () use (
+                $isOutbound,
+                $conversation,
+                $businessId,
+                $whatsappMessageId,
+                $remoteJid,
+                $senderType,
+                $displayContent,
+                $messageType,
+                $metadata
+            ): Message {
+                $turnSequence = null;
+                if (! $isOutbound) {
+                    $lockedConversation = Conversation::query()->whereKey($conversation->id)->lockForUpdate()->firstOrFail();
+                    $turnSequence = (int) $lockedConversation->next_inbound_sequence;
+                    $lockedConversation->increment('next_inbound_sequence');
+                }
 
-        // 4. Create Message
-        $message = Message::create([
-            'business_id' => $businessId,
-            'conversation_id' => $conversation->id,
-            'whatsapp_message_id' => $whatsappMessageId,
-            'remote_jid' => $remoteJid,
-            'direction' => $isOutbound ? 'outbound' : 'inbound',
-            'sender_type' => $senderType,
-            'content' => $displayContent,
-            'message_type' => $messageType,
-            'status' => $isOutbound ? 'sent' : 'received',
-            'turn_sequence' => $turnSequence,
-            'metadata' => $metadata,
-        ]);
+                return Message::create([
+                    'business_id' => $businessId,
+                    'conversation_id' => $conversation->id,
+                    'whatsapp_message_id' => $whatsappMessageId,
+                    'remote_jid' => $remoteJid,
+                    'direction' => $isOutbound ? 'outbound' : 'inbound',
+                    'sender_type' => $senderType,
+                    'content' => $displayContent,
+                    'message_type' => $messageType,
+                    'status' => $isOutbound ? 'sent' : 'received',
+                    'turn_sequence' => $turnSequence,
+                    'metadata' => $metadata,
+                ]);
+            });
+        } catch (UniqueConstraintViolationException $e) {
+            // Confirm that the unique violation was specifically due to an existing (business_id, whatsapp_message_id) record.
+            // If the message does NOT exist in the database, this was an unrelated unique constraint violation
+            // and must NOT be silently swallowed as a duplicate message.
+            $confirmedDuplicate = ! empty($whatsappMessageId) && Message::withTrashed()
+                ->where('business_id', $businessId)
+                ->where('whatsapp_message_id', $whatsappMessageId)
+                ->exists();
+
+            if ($confirmedDuplicate) {
+                Log::info("Duplicate WhatsApp message suppressed via unique constraint savepoint: {$whatsappMessageId}", [
+                    'business_id' => $businessId,
+                    'whatsapp_message_id' => $whatsappMessageId,
+                ]);
+
+                return;
+            }
+
+            throw $e;
+        }
 
         // 5. Update Conversation summary
         $convUpdate = [
@@ -508,7 +575,9 @@ class GatewayEventProcessor
 
         // 7. Dispatch AI Orchestration if enabled (NEVER for outbound echo messages or blocked conversations)
         if (! $isOutbound && ! $conversation->isBlocked() && $conversation->handling_mode === 'ai' && $conversation->business?->is_active && $conversation->business->isAiEnabled()) {
-            ProcessConversationMessage::dispatch($conversation->id, $message->id);
+            DB::afterCommit(function () use ($conversation, $message): void {
+                ProcessConversationMessage::dispatch($conversation->id, $message->id);
+            });
         }
     }
 
