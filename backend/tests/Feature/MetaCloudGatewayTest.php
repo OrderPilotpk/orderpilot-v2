@@ -579,4 +579,95 @@ class MetaCloudGatewayTest extends TestCase
         $this->assertEquals('wamid.HBgLOTEzMDAxMjM0NTY3FQIAERgSQjU1RDAyOENBNEI4NUI1NkE2AA==', $result['message_id']);
         $this->assertEquals('wamid.HBgLOTEzMDAxMjM0NTY3FQIAERgSQjU1RDAyOENBNEI4NUI1NkE2AA==', $result['messageId']);
     }
+
+    public function test_meta_delivery_status_webhook_resolves_connection_and_updates_status(): void
+    {
+        $business = Business::create([
+            'name' => 'Status Webhook Test Resto',
+            'slug' => 'status-wh-test-resto',
+            'email' => 'statuswh@test.com',
+            'phone' => '+923001234567',
+        ]);
+
+        $connection = WhatsAppConnection::create([
+            'business_id' => $business->id,
+            'session_id' => $business->id,
+            'transport' => 'meta_cloud',
+            'meta_waba_id' => '813552291591250',
+            'meta_phone_number_id' => '1040851302454864',
+            'status' => 'connected',
+        ]);
+
+        $customer = \App\Models\Customer::create([
+            'business_id' => $business->id,
+            'name' => 'Test Customer',
+            'phone' => '+923009998877',
+            'whatsapp_jid' => '923009998877@s.whatsapp.net',
+        ]);
+
+        $conversation = \App\Models\Conversation::create([
+            'business_id' => $business->id,
+            'customer_id' => $customer->id,
+            'status' => 'active',
+            'channel' => 'whatsapp',
+            'remote_jid' => '923009998877@s.whatsapp.net',
+        ]);
+
+        $message = \App\Models\Message::create([
+            'business_id' => $business->id,
+            'conversation_id' => $conversation->id,
+            'client_message_id' => 'meta_client_status_001',
+            'direction' => 'outbound',
+            'sender_type' => 'ai',
+            'content' => 'Your meal is being prepared',
+            'status' => 'sent',
+            'whatsapp_message_id' => 'wamid.META_STATUS_TEST_001',
+        ]);
+
+        $claim = \App\Models\WhatsAppOutboundClaim::create([
+            'business_id' => $business->id,
+            'connection_id' => (string) $connection->id,
+            'message_id' => $message->id,
+            'client_message_id' => $message->client_message_id,
+            'provider_message_id' => $message->whatsapp_message_id,
+            'status' => 'sent',
+            'attempts' => 1,
+        ]);
+
+        $statusPayload = [
+            'object' => 'whatsapp_business_account',
+            'entry' => [
+                [
+                    'id' => '813552291591250',
+                    'changes' => [
+                        [
+                            'field' => 'messages',
+                            'value' => [
+                                'messaging_product' => 'whatsapp',
+                                'metadata' => [
+                                    'display_phone_number' => '15552009065',
+                                    'phone_number_id' => '1040851302454864',
+                                ],
+                                'statuses' => [
+                                    [
+                                        'id' => 'wamid.META_STATUS_TEST_001',
+                                        'status' => 'delivered',
+                                        'timestamp' => '1729191500',
+                                        'recipient_id' => '923009998877',
+                                    ],
+                                ],
+                            ],
+                        ],
+                    ],
+                ],
+            ],
+        ];
+
+        $response = $this->postMetaWebhook($statusPayload);
+        $response->assertStatus(200);
+        $response->assertJsonPath('status', 'success');
+
+        $this->assertSame('delivered', $message->fresh()->status);
+        $this->assertSame('delivered', $claim->fresh()->status);
+    }
 }

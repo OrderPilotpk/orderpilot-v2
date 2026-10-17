@@ -1276,5 +1276,229 @@ class WhatsAppOutboundIdempotencyTest extends TestCase
         $this->assertSame(['status' => 'ignored', 'reason' => 'backward_or_identical_status'], $result2);
         $this->assertSame('sent', $message->fresh()->status, 'Sent message must not downgrade without provider evidence');
         $this->assertSame('sent', $claim->fresh()->status);
+
+        // 3. Attempt downgrade with generic free-form errors ("Gateway unavailable", "Connection refused")
+        $result3 = $processor->process([
+            'event_id' => 'evt_generic_err_1',
+            'event_type' => 'message.status',
+            'session_id' => $this->connection->session_id,
+            'payload' => [
+                'whatsapp_message_id' => 'WAMID_TIMEOUT_PROTECT_001',
+                'client_message_id' => $message->client_message_id,
+                'status' => 'failed',
+                'error' => 'Gateway unavailable',
+            ],
+        ]);
+
+        $this->assertSame(['status' => 'ignored', 'reason' => 'backward_or_identical_status'], $result3);
+        $this->assertSame('sent', $message->fresh()->status, 'Sent message must not downgrade on generic gateway unavailable text');
+        $this->assertSame('sent', $claim->fresh()->status);
+
+        $result4 = $processor->process([
+            'event_id' => 'evt_generic_err_2',
+            'event_type' => 'message.status',
+            'session_id' => $this->connection->session_id,
+            'payload' => [
+                'whatsapp_message_id' => 'WAMID_TIMEOUT_PROTECT_001',
+                'client_message_id' => $message->client_message_id,
+                'status' => 'failed',
+                'error' => 'Connection refused',
+            ],
+        ]);
+
+        $this->assertSame(['status' => 'ignored', 'reason' => 'backward_or_identical_status'], $result4);
+        $this->assertSame('sent', $message->fresh()->status, 'Sent message must not downgrade on generic connection refused text');
+        $this->assertSame('sent', $claim->fresh()->status);
+    }
+
+    /** 25. Baileys raw status 0 and numeric provider error codes are accepted as authoritative rejection */
+    public function test_baileys_raw_error_status_and_provider_error_code_accepted_as_authoritative(): void
+    {
+        $message = Message::create([
+            'business_id' => $this->business->id,
+            'conversation_id' => $this->conversation->id,
+            'client_message_id' => 'client_uuid_raw_status_fail_1',
+            'direction' => 'outbound',
+            'sender_type' => 'ai',
+            'content' => 'Baileys raw status failure test',
+            'status' => 'sent',
+            'whatsapp_message_id' => 'WAMID_BAILEYS_RAW_FAIL_001',
+        ]);
+
+        $claim = WhatsAppOutboundClaim::create([
+            'business_id' => $this->business->id,
+            'connection_id' => (string) $this->connection->id,
+            'message_id' => $message->id,
+            'client_message_id' => $message->client_message_id,
+            'provider_message_id' => $message->whatsapp_message_id,
+            'status' => 'sent',
+            'attempts' => 1,
+        ]);
+
+        $processor = app(GatewayEventProcessor::class);
+
+        // 1. Baileys server error ACK (raw_status => 0)
+        $result = $processor->process([
+            'event_id' => 'evt_baileys_err_ack_1',
+            'event_type' => 'message.status',
+            'session_id' => $this->connection->session_id,
+            'payload' => [
+                'whatsapp_message_id' => 'WAMID_BAILEYS_RAW_FAIL_001',
+                'client_message_id' => $message->client_message_id,
+                'status' => 'failed',
+                'raw_status' => 0,
+            ],
+        ]);
+
+        $this->assertSame(['status' => 'processed'], $result);
+        $this->assertSame('failed', $message->fresh()->status);
+        $this->assertSame('failed', $claim->fresh()->status);
+        $this->assertSame(0, $message->fresh()->metadata['provider_error_code'] ?? null);
+
+        // 2. Numeric provider_error_code on another message
+        $message2 = Message::create([
+            'business_id' => $this->business->id,
+            'conversation_id' => $this->conversation->id,
+            'client_message_id' => 'client_uuid_provider_code_fail_1',
+            'direction' => 'outbound',
+            'sender_type' => 'ai',
+            'content' => 'Provider error code failure test',
+            'status' => 'sent',
+            'whatsapp_message_id' => 'WAMID_PROV_CODE_FAIL_001',
+        ]);
+
+        $claim2 = WhatsAppOutboundClaim::create([
+            'business_id' => $this->business->id,
+            'connection_id' => (string) $this->connection->id,
+            'message_id' => $message2->id,
+            'client_message_id' => $message2->client_message_id,
+            'provider_message_id' => $message2->whatsapp_message_id,
+            'status' => 'sent',
+            'attempts' => 1,
+        ]);
+
+        $result2 = $processor->process([
+            'event_id' => 'evt_prov_code_fail_1',
+            'event_type' => 'message.status',
+            'session_id' => $this->connection->session_id,
+            'payload' => [
+                'whatsapp_message_id' => 'WAMID_PROV_CODE_FAIL_001',
+                'client_message_id' => $message2->client_message_id,
+                'status' => 'failed',
+                'provider_error_code' => 131026,
+            ],
+        ]);
+
+        $this->assertSame(['status' => 'processed'], $result2);
+        $this->assertSame('failed', $message2->fresh()->status);
+        $this->assertSame('failed', $claim2->fresh()->status);
+        $this->assertSame(131026, $message2->fresh()->metadata['provider_error_code'] ?? null);
+    }
+
+    /** 26. In multi-connection setups, unverified status updates fail closed */
+    public function test_unverified_message_in_multi_connection_business_fails_closed(): void
+    {
+        // Add a second connection to the business
+        $connectionB = WhatsAppConnection::create([
+            'business_id' => $this->business->id,
+            'session_id' => "business_{$this->business->id}_second",
+            'status' => 'connected',
+            'phone_number' => '+923005554433',
+        ]);
+
+        // Create an unverified message (no claim, no conversation connection_id, no metadata)
+        $unverifiedConversation = Conversation::create([
+            'business_id' => $this->business->id,
+            'customer_id' => $this->customer->id,
+            'status' => 'active',
+            'channel' => 'whatsapp',
+            'remote_jid' => '923009998877@s.whatsapp.net',
+        ]);
+
+        $message = Message::create([
+            'business_id' => $this->business->id,
+            'conversation_id' => $unverifiedConversation->id,
+            'client_message_id' => 'client_uuid_unverified_multi_1',
+            'direction' => 'outbound',
+            'sender_type' => 'ai',
+            'content' => 'Unverified message in multi-connection business',
+            'status' => 'sent',
+            'whatsapp_message_id' => 'WAMID_UNVERIFIED_MULTI_001',
+        ]);
+
+        $processor = app(GatewayEventProcessor::class);
+
+        // Status update arrives on connection A
+        $resultA = $processor->process([
+            'event_id' => 'evt_multi_fail_closed_a',
+            'event_type' => 'message.status',
+            'session_id' => $this->connection->session_id,
+            'payload' => [
+                'whatsapp_message_id' => 'WAMID_UNVERIFIED_MULTI_001',
+                'client_message_id' => $message->client_message_id,
+                'status' => 'delivered',
+            ],
+        ]);
+
+        $this->assertSame(['status' => 'ignored', 'reason' => 'connection_mismatch'], $resultA);
+        $this->assertSame('sent', $message->fresh()->status, 'Message must not update when connection ownership is unverified in multi-conn business');
+
+        // Status update arrives on connection B
+        $resultB = $processor->process([
+            'event_id' => 'evt_multi_fail_closed_b',
+            'event_type' => 'message.status',
+            'session_id' => $connectionB->session_id,
+            'payload' => [
+                'whatsapp_message_id' => 'WAMID_UNVERIFIED_MULTI_001',
+                'client_message_id' => $message->client_message_id,
+                'status' => 'delivered',
+            ],
+        ]);
+
+        $this->assertSame(['status' => 'ignored', 'reason' => 'connection_mismatch'], $resultB);
+        $this->assertSame('sent', $message->fresh()->status);
+    }
+
+    /** 27. In single-connection setups, legacy unverified messages pass ownership verification */
+    public function test_legacy_message_in_single_connection_business_passes_ownership(): void
+    {
+        // Business has only 1 connection ($this->connection)
+        $this->assertSame(1, WhatsAppConnection::where('business_id', $this->business->id)->count());
+
+        $legacyConversation = Conversation::create([
+            'business_id' => $this->business->id,
+            'customer_id' => $this->customer->id,
+            'status' => 'active',
+            'channel' => 'whatsapp',
+            'remote_jid' => '923009998877@s.whatsapp.net',
+        ]);
+
+        $legacyMessage = Message::create([
+            'business_id' => $this->business->id,
+            'conversation_id' => $legacyConversation->id,
+            'client_message_id' => 'client_uuid_legacy_single_1',
+            'direction' => 'outbound',
+            'sender_type' => 'ai',
+            'content' => 'Legacy message in single connection business',
+            'status' => 'sent',
+            'whatsapp_message_id' => 'WAMID_LEGACY_SINGLE_001',
+        ]);
+
+        $processor = app(GatewayEventProcessor::class);
+
+        $result = $processor->process([
+            'event_id' => 'evt_legacy_single_1',
+            'event_type' => 'message.status',
+            'session_id' => $this->connection->session_id,
+            'payload' => [
+                'whatsapp_message_id' => 'WAMID_LEGACY_SINGLE_001',
+                'client_message_id' => $legacyMessage->client_message_id,
+                'status' => 'delivered',
+                'timestamp' => 1729191000,
+            ],
+        ]);
+
+        $this->assertSame(['status' => 'processed'], $result);
+        $this->assertSame('delivered', $legacyMessage->fresh()->status);
     }
 }

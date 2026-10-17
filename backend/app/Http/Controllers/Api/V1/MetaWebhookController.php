@@ -270,8 +270,10 @@ class MetaWebhookController extends Controller
                         $canonicalEvent = [
                             'event_id' => $msg['id'],
                             'event_type' => 'message.received',
-                            'session_id' => $connection->session_id ?? $connection->business_id,
+                            'connection_id' => (string) $connection->id,
+                            'session_id' => $connection->session_id ?? (string) $connection->id,
                             'payload' => [
+                                'connection_id' => (string) $connection->id,
                                 'whatsapp_message_id' => $msg['id'],
                                 'from_phone' => "+{$fromWaId}",
                                 'remote_jid' => "{$fromWaId}@s.whatsapp.net",
@@ -309,8 +311,10 @@ class MetaWebhookController extends Controller
                         $canonicalEvent = [
                             'event_id' => $echo['id'],
                             'event_type' => 'message.received',
-                            'session_id' => $connection->session_id ?? $connection->business_id,
+                            'connection_id' => (string) $connection->id,
+                            'session_id' => $connection->session_id ?? (string) $connection->id,
                             'payload' => [
+                                'connection_id' => (string) $connection->id,
                                 'whatsapp_message_id' => $echo['id'],
                                 'from_phone' => "+{$toPhone}",
                                 'to_phone' => "+{$toPhone}",
@@ -337,8 +341,10 @@ class MetaWebhookController extends Controller
                         $canonicalEvent = [
                             'event_id' => $statusUpdate['id'] . '_' . ($statusUpdate['status'] ?? 'status'),
                             'event_type' => 'message.status',
-                            'session_id' => $connection->session_id ?? $connection->business_id,
+                            'connection_id' => (string) $connection->id,
+                            'session_id' => $connection->session_id ?? (string) $connection->id,
                             'payload' => [
+                                'connection_id' => (string) $connection->id,
                                 'whatsapp_message_id' => $statusUpdate['id'],
                                 'status' => $statusUpdate['status'],
                                 'recipient_id' => $statusUpdate['recipient_id'] ?? null,

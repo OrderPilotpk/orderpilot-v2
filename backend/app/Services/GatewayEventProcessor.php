@@ -35,6 +35,9 @@ class GatewayEventProcessor
         if (! empty($event['connection_id']) && Str::isUuid($event['connection_id'])) {
             $connection = WhatsAppConnection::find($event['connection_id']);
         }
+        if (! $connection && ! empty($payload['connection_id']) && Str::isUuid($payload['connection_id'])) {
+            $connection = WhatsAppConnection::find($payload['connection_id']);
+        }
         if (! $connection) {
             if (Str::isUuid($sessionId)) {
                 $connection = WhatsAppConnection::find($sessionId)
@@ -865,9 +868,17 @@ class GatewayEventProcessor
                 }
                 if (isset($payload['error_code'])) {
                     $metadata['provider_error_code'] = $payload['error_code'];
+                } elseif (isset($payload['provider_error_code'])) {
+                    $metadata['provider_error_code'] = $payload['provider_error_code'];
+                } elseif (isset($payload['raw_status'])) {
+                    $metadata['provider_error_code'] = $payload['raw_status'];
+                } elseif (isset($payload['raw']['status'])) {
+                    $metadata['provider_error_code'] = $payload['raw']['status'];
                 }
                 if (isset($payload['error'])) {
                     $metadata['last_gateway_error'] = $payload['error'];
+                } elseif (isset($payload['errors'][0]['message'])) {
+                    $metadata['last_gateway_error'] = $payload['errors'][0]['message'];
                 }
             }
 
@@ -956,6 +967,9 @@ class GatewayEventProcessor
         if (! empty($message->metadata['connection_id'])) {
             return (string) $message->metadata['connection_id'] === $connectionId;
         }
+        if (! empty($message->metadata['whatsapp_connection_id'])) {
+            return (string) $message->metadata['whatsapp_connection_id'] === $connectionId;
+        }
 
         // 3. Check Conversation connection
         if ($message->conversation) {
@@ -970,24 +984,47 @@ class GatewayEventProcessor
             }
         }
 
+        // 4. In multi-connection setups, fail closed if no ownership evidence exists.
+        // For single-connection setups, preserve legacy-message compatibility.
+        $connectionCount = WhatsAppConnection::where('business_id', $connection->business_id)->count();
+        if ($connectionCount > 1) {
+            Log::warning("Unverified connection ownership in multi-connection business {$connection->business_id}: message {$message->id} lacks claim/metadata binding; rejecting status update on connection {$connectionId}");
+
+            return false;
+        }
+
         return true;
     }
 
     public function hasDefinitiveProviderRejection(array $payload): bool
     {
-        if (! empty($payload['errors']) || ! empty($payload['error_code']) || ! empty($payload['raw']['errors'])) {
+        // 1. Structured Meta provider error collections or numeric error codes
+        if (! empty($payload['errors']) && is_array($payload['errors'])) {
+            return true;
+        }
+        if (isset($payload['error_code']) && is_numeric($payload['error_code'])) {
+            return true;
+        }
+        if (! empty($payload['raw']['errors']) && is_array($payload['raw']['errors'])) {
+            return true;
+        }
+        if (isset($payload['raw']['error_code']) && is_numeric($payload['raw']['error_code'])) {
+            return true;
+        }
+        if (isset($payload['provider_error_code']) && is_numeric($payload['provider_error_code'])) {
             return true;
         }
 
-        if (! empty($payload['error'])) {
-            $errorStr = (string) $payload['error'];
-            if (preg_match('/timeout|timed out|socket closed|econnreset|connection reset|network|aborted/i', $errorStr)) {
-                return false;
-            }
-
+        // 2. Baileys / WhatsApp server raw error ACK (proto status 0 = ERROR)
+        if (isset($payload['raw_status']) && ($payload['raw_status'] === 0 || $payload['raw_status'] === '0')) {
+            return true;
+        }
+        if (isset($payload['raw']['status']) && ($payload['raw']['status'] === 0 || $payload['raw']['status'] === '0')) {
             return true;
         }
 
+        // Free-form strings (e.g. "Gateway unavailable", "Connection refused")
+        // without deterministic provider error codes are NOT authoritative provider rejection.
         return false;
     }
 
