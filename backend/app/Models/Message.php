@@ -47,4 +47,18 @@ class Message extends Model
     {
         return $this->metadata['media_path'] ?? null;
     }
+
+    public function getDeliveredAtAttribute(): ?\Carbon\Carbon
+    {
+        return isset($this->metadata['delivered_at'])
+            ? \Carbon\Carbon::parse($this->metadata['delivered_at'])
+            : null;
+    }
+
+    public function getReadAtAttribute(): ?\Carbon\Carbon
+    {
+        return isset($this->metadata['read_at'])
+            ? \Carbon\Carbon::parse($this->metadata['read_at'])
+            : null;
+    }
 }

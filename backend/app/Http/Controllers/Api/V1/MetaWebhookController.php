@@ -342,6 +342,10 @@ class MetaWebhookController extends Controller
                                 'whatsapp_message_id' => $statusUpdate['id'],
                                 'status' => $statusUpdate['status'],
                                 'recipient_id' => $statusUpdate['recipient_id'] ?? null,
+                                'timestamp' => isset($statusUpdate['timestamp']) ? (int) $statusUpdate['timestamp'] : null,
+                                'errors' => $statusUpdate['errors'] ?? null,
+                                'error_code' => isset($statusUpdate['errors'][0]['code']) ? (int) $statusUpdate['errors'][0]['code'] : null,
+                                'error' => isset($statusUpdate['errors'][0]['message']) ? $statusUpdate['errors'][0]['message'] : ($statusUpdate['errors'][0]['title'] ?? null),
                                 'raw' => $statusUpdate,
                             ],
                         ];

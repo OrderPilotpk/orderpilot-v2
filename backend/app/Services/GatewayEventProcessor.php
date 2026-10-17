@@ -12,7 +12,9 @@ use App\Models\Customer;
 use App\Models\Message;
 use App\Models\WhatsAppConnection;
 use App\Models\WhatsAppGatewayEvent;
+use App\Models\WhatsAppOutboundClaim;
 use App\Support\PhoneNormalizer;
+use Carbon\Carbon;
 use Illuminate\Database\QueryException;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\DB;
@@ -29,9 +31,19 @@ class GatewayEventProcessor
         $payload = $event['payload'] ?? [];
 
         // 1. Resolve Connection & Business
-        $connection = WhatsAppConnection::where('session_id', $sessionId)
-            ->orWhere('business_id', $sessionId)
-            ->first();
+        $connection = null;
+        if (! empty($event['connection_id']) && Str::isUuid($event['connection_id'])) {
+            $connection = WhatsAppConnection::find($event['connection_id']);
+        }
+        if (! $connection) {
+            if (Str::isUuid($sessionId)) {
+                $connection = WhatsAppConnection::find($sessionId)
+                    ?? WhatsAppConnection::where('session_id', $sessionId)->first()
+                    ?? WhatsAppConnection::where('business_id', $sessionId)->first();
+            } else {
+                $connection = WhatsAppConnection::where('session_id', $sessionId)->first();
+            }
+        }
 
         if (! $connection) {
             Log::warning("Gateway event for unknown session: {$sessionId}");
@@ -90,25 +102,83 @@ class GatewayEventProcessor
                 return ['status' => 'ignored', 'reason' => 'invalid_status_payload'];
             }
 
-            $messageQuery = Message::where('business_id', $businessId);
-            if ($whatsappMessageId) {
-                $messageQuery->where(function ($q) use ($whatsappMessageId, $clientMessageId) {
-                    $q->where('whatsapp_message_id', $whatsappMessageId);
-                    if ($clientMessageId) {
-                        $q->orWhere('client_message_id', $clientMessageId);
-                    }
-                });
-            } else {
-                $messageQuery->where('client_message_id', $clientMessageId);
+            // Conflicting identifiers check: both IDs supplied but conflict across messages or claims
+            if ($whatsappMessageId && $clientMessageId) {
+                $msgByWamid = Message::where('business_id', $businessId)
+                    ->where('whatsapp_message_id', $whatsappMessageId)
+                    ->first();
+                $msgByClient = Message::where('business_id', $businessId)
+                    ->where('client_message_id', $clientMessageId)
+                    ->first();
+
+                if ($msgByWamid && $msgByClient && $msgByWamid->id !== $msgByClient->id) {
+                    Log::warning("Conflicting identifiers in status event: wamid {$whatsappMessageId} -> {$msgByWamid->id}, client_id {$clientMessageId} -> {$msgByClient->id}");
+
+                    return ['status' => 'ignored', 'reason' => 'conflicting_identifiers'];
+                }
+
+                if ($msgByWamid && ! empty($msgByWamid->client_message_id) && $msgByWamid->client_message_id !== $clientMessageId) {
+                    Log::warning("Conflicting client_message_id in status event: message has {$msgByWamid->client_message_id}, event supplied {$clientMessageId}");
+
+                    return ['status' => 'ignored', 'reason' => 'conflicting_identifiers'];
+                }
+
+                if ($msgByClient && ! empty($msgByClient->whatsapp_message_id) && $msgByClient->whatsapp_message_id !== $whatsappMessageId) {
+                    Log::warning("Conflicting whatsapp_message_id in status event: message has {$msgByClient->whatsapp_message_id}, event supplied {$whatsappMessageId}");
+
+                    return ['status' => 'ignored', 'reason' => 'conflicting_identifiers'];
+                }
+
+                $claimByWamid = WhatsAppOutboundClaim::where('business_id', $businessId)
+                    ->where('provider_message_id', $whatsappMessageId)
+                    ->first();
+                $claimByClient = WhatsAppOutboundClaim::where('business_id', $businessId)
+                    ->where('client_message_id', $clientMessageId)
+                    ->first();
+
+                if ($claimByWamid && $claimByClient && $claimByWamid->id !== $claimByClient->id) {
+                    Log::warning("Conflicting claim IDs in status event: claimByWamid {$claimByWamid->id} vs claimByClient {$claimByClient->id}");
+
+                    return ['status' => 'ignored', 'reason' => 'conflicting_identifiers'];
+                }
+
+                if ($claimByWamid && ! empty($claimByWamid->client_message_id) && $claimByWamid->client_message_id !== $clientMessageId) {
+                    return ['status' => 'ignored', 'reason' => 'conflicting_identifiers'];
+                }
+
+                if ($claimByClient && ! empty($claimByClient->provider_message_id) && $claimByClient->provider_message_id !== $whatsappMessageId) {
+                    return ['status' => 'ignored', 'reason' => 'conflicting_identifiers'];
+                }
             }
 
-            $message = $messageQuery->first();
+            $message = null;
+            if ($clientMessageId) {
+                $message = Message::where('business_id', $businessId)
+                    ->where('client_message_id', $clientMessageId)
+                    ->first();
+            }
+            if (! $message && $whatsappMessageId) {
+                $message = Message::where('business_id', $businessId)
+                    ->where('whatsapp_message_id', $whatsappMessageId)
+                    ->first();
+            }
 
             if (! $message) {
+                Log::warning("Uncorrelated WhatsApp status update received for unknown message ID: {$whatsappMessageId}, connection: {$connection->id}, status: {$incomingStatus}");
+
                 return ['status' => 'ignored', 'reason' => 'unknown_message'];
             }
 
-            if ($this->isBackwardStatusTransition($message->status, $incomingStatus)) {
+            // Connection ownership verification
+            if (! $this->verifyConnectionOwnership($connection, $message, $whatsappMessageId, $clientMessageId)) {
+                Log::warning("WhatsApp status update rejected: message {$message->id} does not belong to connection {$connection->id}");
+
+                return ['status' => 'ignored', 'reason' => 'connection_mismatch'];
+            }
+
+            $isLateDeliveredEvidence = ($message->status === 'read' && $incomingStatus === 'delivered' && ! empty($payload['timestamp']));
+
+            if ($this->isBackwardStatusTransition($message->status, $incomingStatus, $payload) && ! $isLateDeliveredEvidence) {
                 return ['status' => 'ignored', 'reason' => 'backward_or_identical_status'];
             }
         }
@@ -204,7 +274,7 @@ class GatewayEventProcessor
                         break;
 
                     case 'message.status':
-                        $this->handleMessageStatusUpdate($businessId, $payload);
+                        $this->handleMessageStatusUpdate($businessId, $connection, $payload);
                         break;
                 }
             });
@@ -721,7 +791,7 @@ class GatewayEventProcessor
         }
     }
 
-    private function handleMessageStatusUpdate(string $businessId, array $payload): void
+    private function handleMessageStatusUpdate(string $businessId, WhatsAppConnection $connection, array $payload): void
     {
         $whatsappMessageId = $payload['whatsapp_message_id'] ?? null;
         $clientMessageId = $payload['client_message_id'] ?? null;
@@ -731,25 +801,197 @@ class GatewayEventProcessor
             return;
         }
 
-        $message = null;
-        if ($whatsappMessageId) {
-            $message = Message::where('business_id', $businessId)
-                ->where('whatsapp_message_id', $whatsappMessageId)
-                ->first();
-        }
-        if (! $message && $clientMessageId) {
-            $message = Message::where('business_id', $businessId)
-                ->where('client_message_id', $clientMessageId)
-                ->first();
-        }
+        DB::transaction(function () use ($businessId, $connection, $whatsappMessageId, $clientMessageId, $status, $payload) {
+            $message = null;
+            if ($clientMessageId) {
+                $message = Message::where('business_id', $businessId)
+                    ->where('client_message_id', $clientMessageId)
+                    ->lockForUpdate()
+                    ->first();
+            }
+            if (! $message && $whatsappMessageId) {
+                $message = Message::where('business_id', $businessId)
+                    ->where('whatsapp_message_id', $whatsappMessageId)
+                    ->lockForUpdate()
+                    ->first();
+            }
 
-        if ($message && ! $this->isBackwardStatusTransition($message->status, $status)) {
-            $message->update(['status' => $status]);
+            if (! $message) {
+                return;
+            }
+
+            // In-lock verification of conflicting identifiers
+            if ($whatsappMessageId && ! empty($message->whatsapp_message_id) && $message->whatsapp_message_id !== $whatsappMessageId) {
+                return;
+            }
+            if ($clientMessageId && ! empty($message->client_message_id) && $message->client_message_id !== $clientMessageId) {
+                return;
+            }
+
+            // In-lock verification of connection ownership
+            if (! $this->verifyConnectionOwnership($connection, $message, $whatsappMessageId, $clientMessageId)) {
+                return;
+            }
+
+            // Late delivery evidence: if message is already read and delivered arrives with timestamp, persist delivered_at
+            if ($message->status === 'read') {
+                if ($status === 'delivered' && ! empty($payload['timestamp'])) {
+                    $metadata = $message->metadata ?? [];
+                    if (empty($metadata['delivered_at'])) {
+                        $metadata['delivered_at'] = Carbon::createFromTimestamp($payload['timestamp'])->toIso8601String();
+                        $message->update(['metadata' => $metadata]);
+                        event(new MessageCreated($message));
+                    }
+                }
+
+                return;
+            }
+
+            if ($this->isBackwardStatusTransition($message->status, $status, $payload)) {
+                return;
+            }
+
+            $metadata = $message->metadata ?? [];
+
+            // If recovering from failed or uncertain, preserve audit evidence
+            if (in_array($message->status, ['failed', 'uncertain']) && in_array($status, ['sent', 'delivered', 'read'])) {
+                $metadata['recovered_from_failure'] = $metadata['last_gateway_error'] ?? $metadata['error'] ?? $message->status;
+            }
+
+            // Capture provider error payloads if status is failed
+            if ($status === 'failed') {
+                if (isset($payload['errors'])) {
+                    $metadata['provider_errors'] = $payload['errors'];
+                }
+                if (isset($payload['error_code'])) {
+                    $metadata['provider_error_code'] = $payload['error_code'];
+                }
+                if (isset($payload['error'])) {
+                    $metadata['last_gateway_error'] = $payload['error'];
+                }
+            }
+
+            // Capture timestamps accurately without fabricating in metadata
+            if ($status === 'delivered') {
+                if (isset($payload['timestamp'])) {
+                    $metadata['delivered_at'] = Carbon::createFromTimestamp($payload['timestamp'])->toIso8601String();
+                }
+            } elseif ($status === 'read') {
+                if (isset($payload['timestamp'])) {
+                    $metadata['read_at'] = Carbon::createFromTimestamp($payload['timestamp'])->toIso8601String();
+                }
+            }
+
+            $updateData = [
+                'status' => $status,
+                'metadata' => $metadata,
+            ];
+
+            // If provider_message_id is now known, ensure it is set
+            if ($whatsappMessageId && empty($message->whatsapp_message_id)) {
+                $updateData['whatsapp_message_id'] = $whatsappMessageId;
+            }
+
+            $message->update($updateData);
+
+            // Reconcile WhatsAppOutboundClaim if it exists strictly under this connection
+            $claimQuery = WhatsAppOutboundClaim::where('business_id', $businessId)
+                ->where('connection_id', (string) $connection->id);
+            if ($message->client_message_id) {
+                $claimQuery->where('client_message_id', $message->client_message_id);
+            } elseif ($whatsappMessageId) {
+                $claimQuery->where('provider_message_id', $whatsappMessageId);
+            }
+
+            $claim = $claimQuery->lockForUpdate()->first();
+            if ($claim) {
+                $claimUpdate = [
+                    'status' => $status,
+                    'lease_until' => null,
+                ];
+                if ($whatsappMessageId && empty($claim->provider_message_id)) {
+                    $claimUpdate['provider_message_id'] = $whatsappMessageId;
+                }
+                if ($status === 'failed') {
+                    $claimUpdate['last_error'] = $payload['error'] ?? ($payload['error_code'] ?? 'provider_delivery_failed');
+                }
+                if (isset($metadata['recovered_from_failure'])) {
+                    $claimMeta = $claim->metadata ?? [];
+                    $claimMeta['recovered_from_failure'] = $metadata['recovered_from_failure'];
+                    $claimUpdate['metadata'] = $claimMeta;
+                }
+                $claim->update($claimUpdate);
+            }
+
             event(new MessageCreated($message));
-        }
+        });
     }
 
-    public function isBackwardStatusTransition(string $currentStatus, string $newStatus): bool
+    public function verifyConnectionOwnership(WhatsAppConnection $connection, Message $message, ?string $whatsappMessageId = null, ?string $clientMessageId = null): bool
+    {
+        $connectionId = (string) $connection->id;
+
+        // 1. Check WhatsAppOutboundClaim
+        $claim = WhatsAppOutboundClaim::where('business_id', $connection->business_id)
+            ->where(function ($q) use ($message, $whatsappMessageId, $clientMessageId) {
+                $q->where('message_id', $message->id);
+                if ($clientMessageId) {
+                    $q->orWhere('client_message_id', $clientMessageId);
+                } elseif ($message->client_message_id) {
+                    $q->orWhere('client_message_id', $message->client_message_id);
+                }
+                if ($whatsappMessageId) {
+                    $q->orWhere('provider_message_id', $whatsappMessageId);
+                } elseif ($message->whatsapp_message_id) {
+                    $q->orWhere('provider_message_id', $message->whatsapp_message_id);
+                }
+            })
+            ->first();
+
+        if ($claim) {
+            return (string) $claim->connection_id === $connectionId;
+        }
+
+        // 2. Check Message metadata
+        if (! empty($message->metadata['connection_id'])) {
+            return (string) $message->metadata['connection_id'] === $connectionId;
+        }
+
+        // 3. Check Conversation connection
+        if ($message->conversation) {
+            if (! empty($message->conversation->whatsapp_connection_id)) {
+                return (string) $message->conversation->whatsapp_connection_id === $connectionId;
+            }
+            if (! empty($message->conversation->metadata['whatsapp_connection_id'])) {
+                return (string) $message->conversation->metadata['whatsapp_connection_id'] === $connectionId;
+            }
+            if (! empty($message->conversation->metadata['connection_id'])) {
+                return (string) $message->conversation->metadata['connection_id'] === $connectionId;
+            }
+        }
+
+        return true;
+    }
+
+    public function hasDefinitiveProviderRejection(array $payload): bool
+    {
+        if (! empty($payload['errors']) || ! empty($payload['error_code']) || ! empty($payload['raw']['errors'])) {
+            return true;
+        }
+
+        if (! empty($payload['error'])) {
+            $errorStr = (string) $payload['error'];
+            if (preg_match('/timeout|timed out|socket closed|econnreset|connection reset|network|aborted/i', $errorStr)) {
+                return false;
+            }
+
+            return true;
+        }
+
+        return false;
+    }
+
+    public function isBackwardStatusTransition(string $currentStatus, string $newStatus, array $payload = []): bool
     {
         if ($currentStatus === $newStatus) {
             return true;
@@ -760,33 +1002,60 @@ class GatewayEventProcessor
             return true;
         }
 
-        // Delivered cannot downgrade
-        if ($currentStatus === 'delivered' && in_array($newStatus, ['sent', 'queued', 'uncertain', 'failed'])) {
+        // Delivered can advance to read, but cannot downgrade
+        if ($currentStatus === 'delivered') {
+            if ($newStatus === 'read') {
+                return false;
+            }
+
             return true;
         }
 
-        // Sent cannot downgrade
-        if ($currentStatus === 'sent' && in_array($newStatus, ['queued', 'uncertain', 'failed'])) {
+        // Sent can advance to delivered, read, or provider delivery-failed
+        if ($currentStatus === 'sent') {
+            if (in_array($newStatus, ['delivered', 'read'])) {
+                return false;
+            }
+
+            if ($newStatus === 'failed') {
+                return ! $this->hasDefinitiveProviderRejection($payload);
+            }
+
             return true;
         }
 
-        // Uncertain cannot downgrade to queued or failed
-        if ($currentStatus === 'uncertain' && in_array($newStatus, ['queued', 'failed'])) {
+        // Uncertain can advance to sent, delivered, read, or provider delivery-failed
+        if ($currentStatus === 'uncertain') {
+            if (in_array($newStatus, ['sent', 'delivered', 'read'])) {
+                return false;
+            }
+
+            if ($newStatus === 'failed') {
+                return ! $this->hasDefinitiveProviderRejection($payload);
+            }
+
             return true;
         }
 
-        $ranks = [
-            'queued' => 0,
-            'sent' => 1,
-            'delivered' => 2,
-            'read' => 3,
-            'failed' => 4,
-        ];
+        // Authoritative provider confirmations recover failed states
+        if ($currentStatus === 'failed') {
+            if (in_array($newStatus, ['sent', 'delivered', 'read'])) {
+                return false;
+            }
 
-        $currentRank = $ranks[$currentStatus] ?? 0;
-        $newRank = $ranks[$newStatus] ?? 0;
+            return true;
+        }
 
-        return $newRank <= $currentRank;
+        // Queued can advance to any active, terminal, or error state
+        if ($currentStatus === 'queued') {
+            if (in_array($newStatus, ['sent', 'delivered', 'read', 'failed', 'uncertain'])) {
+                return false;
+            }
+
+            return true;
+        }
+
+        return false;
     }
 
     public function sanitizePayload(array $payload): array

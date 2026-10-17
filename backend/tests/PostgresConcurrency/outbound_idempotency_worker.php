@@ -80,20 +80,30 @@ class TrackingPostgresWhatsAppGateway implements WhatsAppGateway
 }
 
 try {
-    $job = new SendWhatsAppMessage(
-        $payload['business_id'],
-        $payload['to_phone'],
-        $payload['content'],
-        $payload['options']
-    );
+    if (isset($payload['action']) && $payload['action'] === 'gateway_event') {
+        $processor = app(\App\Services\GatewayEventProcessor::class);
+        $result = $processor->process($payload['event']);
 
-    $job->handle(new TrackingPostgresWhatsAppGateway);
+        echo json_encode([
+            'ok' => true,
+            'result' => $result,
+        ], JSON_THROW_ON_ERROR);
+    } else {
+        $job = new SendWhatsAppMessage(
+            $payload['business_id'],
+            $payload['to_phone'],
+            $payload['content'],
+            $payload['options']
+        );
 
-    echo json_encode([
-        'ok' => true,
-        'business_id' => $payload['business_id'],
-        'client_message_id' => $payload['options']['client_message_id'] ?? null,
-    ], JSON_THROW_ON_ERROR);
+        $job->handle(new TrackingPostgresWhatsAppGateway);
+
+        echo json_encode([
+            'ok' => true,
+            'business_id' => $payload['business_id'],
+            'client_message_id' => $payload['options']['client_message_id'] ?? null,
+        ], JSON_THROW_ON_ERROR);
+    }
 } catch (Throwable $exception) {
     echo json_encode([
         'ok' => false,

@@ -99,9 +99,23 @@ export function isBackwardTransition(
   if (currentStatus === newStatus) return true; // identical status is no-op
   if (currentStatus === 'read') return true; // read is terminal success, cannot downgrade
   if (currentStatus === 'delivered' && (newStatus === 'sent' || newStatus === 'failed')) return true;
-  if (currentStatus === 'sent' && newStatus === 'sent') return true;
+  if (currentStatus === 'sent' && (newStatus === 'sent' || newStatus === 'failed')) return true;
 
-  const currentRank = STATUS_RANKS[currentStatus as NormalizedMessageStatus] || 0;
+  // Authoritative provider confirmations recover failed states
+  if (currentStatus === 'failed') {
+    if (newStatus === 'sent' || newStatus === 'delivered' || newStatus === 'read') {
+      return false; // forward recovery
+    }
+    return true;
+  }
+
+  const STATUS_RANKS: Record<string, number> = {
+    sent: 1,
+    delivered: 2,
+    read: 3,
+  };
+
+  const currentRank = STATUS_RANKS[currentStatus] || 0;
   const newRank = STATUS_RANKS[newStatus] || 0;
 
   return newRank <= currentRank;

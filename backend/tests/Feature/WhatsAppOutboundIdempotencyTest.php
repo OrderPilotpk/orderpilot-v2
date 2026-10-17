@@ -776,4 +776,505 @@ class WhatsAppOutboundIdempotencyTest extends TestCase
         $this->assertSame('sent', $claimConn1->status);
         $this->assertSame('sending', $claimConn2->status);
     }
+
+    /** 16. Authoritative delivered/read callbacks recover failed/uncertain message and preserve audit error */
+    public function test_local_failed_message_recovers_to_delivered_and_read_preserving_audit(): void
+    {
+        $message = Message::create([
+            'business_id' => $this->business->id,
+            'conversation_id' => $this->conversation->id,
+            'client_message_id' => 'client_uuid_failed_recover_1',
+            'direction' => 'outbound',
+            'sender_type' => 'ai',
+            'content' => 'Delivery status recovery test',
+            'status' => 'failed',
+            'whatsapp_message_id' => 'WAMID_RECOVER_001',
+            'metadata' => [
+                'last_gateway_error' => 'Connection timed out after 30000ms',
+            ],
+        ]);
+
+        $claim = WhatsAppOutboundClaim::create([
+            'business_id' => $this->business->id,
+            'connection_id' => (string) $this->connection->id,
+            'client_message_id' => $message->client_message_id,
+            'provider_message_id' => 'WAMID_RECOVER_001',
+            'status' => 'failed',
+            'last_error' => 'Connection timed out after 30000ms',
+            'attempts' => 1,
+        ]);
+
+        $processor = app(GatewayEventProcessor::class);
+
+        // Ingest 'delivered' callback with timestamp
+        $processor->process([
+            'event_id' => 'evt_status_delivered_1',
+            'event_type' => 'message.status',
+            'session_id' => $this->connection->session_id,
+            'payload' => [
+                'whatsapp_message_id' => 'WAMID_RECOVER_001',
+                'client_message_id' => $message->client_message_id,
+                'status' => 'delivered',
+                'timestamp' => 1729190400,
+            ],
+        ]);
+
+        $message->refresh();
+        $this->assertSame('delivered', $message->status, 'Authoritative delivered status must recover failed message');
+        $this->assertNotNull($message->delivered_at);
+        $this->assertSame(1729190400, $message->delivered_at->timestamp);
+        $this->assertSame('Connection timed out after 30000ms', $message->metadata['recovered_from_failure'] ?? null);
+
+        $claim->refresh();
+        $this->assertSame('delivered', $claim->status, 'Outbound claim must recover to delivered');
+        $this->assertNull($claim->lease_until);
+
+        // Next, ingest 'read' callback
+        $processor->process([
+            'event_id' => 'evt_status_read_1',
+            'event_type' => 'message.status',
+            'session_id' => $this->connection->session_id,
+            'payload' => [
+                'whatsapp_message_id' => 'WAMID_RECOVER_001',
+                'client_message_id' => $message->client_message_id,
+                'status' => 'read',
+                'timestamp' => 1729190500,
+            ],
+        ]);
+
+        $message->refresh();
+        $this->assertSame('read', $message->status);
+        $this->assertNotNull($message->read_at);
+        $this->assertSame(1729190500, $message->read_at->timestamp);
+
+        // Late out-of-order 'delivered' callback must NOT downgrade 'read'
+        $processor->process([
+            'event_id' => 'evt_status_delivered_late_1',
+            'event_type' => 'message.status',
+            'session_id' => $this->connection->session_id,
+            'payload' => [
+                'whatsapp_message_id' => 'WAMID_RECOVER_001',
+                'client_message_id' => $message->client_message_id,
+                'status' => 'delivered',
+                'timestamp' => 1729190400,
+            ],
+        ]);
+
+        $message->refresh();
+        $this->assertSame('read', $message->status, 'Delayed delivered callback must not downgrade read status');
+    }
+
+    /** 17. Outbound claim is reconciled and lease cleared on status update */
+    public function test_outbound_claim_reconciled_and_lease_cleared_on_status_update(): void
+    {
+        $message = Message::create([
+            'business_id' => $this->business->id,
+            'conversation_id' => $this->conversation->id,
+            'client_message_id' => 'client_uuid_claim_sync_1',
+            'direction' => 'outbound',
+            'sender_type' => 'ai',
+            'content' => 'Testing claim reconciliation',
+            'status' => 'sending',
+        ]);
+
+        $claim = WhatsAppOutboundClaim::create([
+            'business_id' => $this->business->id,
+            'connection_id' => (string) $this->connection->id,
+            'client_message_id' => $message->client_message_id,
+            'status' => 'sending',
+            'lease_until' => now()->addSeconds(30),
+            'attempts' => 1,
+        ]);
+
+        $processor = app(GatewayEventProcessor::class);
+
+        $processor->process([
+            'event_id' => 'evt_claim_sync_1',
+            'event_type' => 'message.status',
+            'session_id' => $this->connection->session_id,
+            'payload' => [
+                'whatsapp_message_id' => 'WAMID_CLAIM_SYNC_123',
+                'client_message_id' => $message->client_message_id,
+                'status' => 'delivered',
+                'timestamp' => 1729190600,
+            ],
+        ]);
+
+        $message->refresh();
+        $this->assertSame('delivered', $message->status);
+        $this->assertSame('WAMID_CLAIM_SYNC_123', $message->whatsapp_message_id);
+
+        $claim->refresh();
+        $this->assertSame('delivered', $claim->status);
+        $this->assertSame('WAMID_CLAIM_SYNC_123', $claim->provider_message_id);
+        $this->assertNull($claim->lease_until);
+    }
+
+    /** 18. Meta failed status captures provider errors payload in metadata */
+    public function test_meta_failed_status_captures_errors_payload_in_metadata(): void
+    {
+        $message = Message::create([
+            'business_id' => $this->business->id,
+            'conversation_id' => $this->conversation->id,
+            'client_message_id' => 'client_uuid_meta_fail_1',
+            'direction' => 'outbound',
+            'sender_type' => 'ai',
+            'content' => 'Testing meta failure payload capture',
+            'status' => 'sent',
+            'whatsapp_message_id' => 'wamid.HBgMOTIzMDAxMjM0NTY3FQIAERgSRjQ2NUU1QzND...',
+        ]);
+
+        $processor = app(GatewayEventProcessor::class);
+
+        $processor->process([
+            'event_id' => 'evt_meta_fail_1',
+            'event_type' => 'message.status',
+            'session_id' => $this->connection->session_id,
+            'payload' => [
+                'whatsapp_message_id' => $message->whatsapp_message_id,
+                'status' => 'failed',
+                'errors' => [
+                    [
+                        'code' => 131026,
+                        'title' => 'Message Undeliverable',
+                        'message' => 'The recipient phone number is not valid',
+                    ],
+                ],
+                'error_code' => 131026,
+                'error' => 'The recipient phone number is not valid',
+            ],
+        ]);
+
+        $message->refresh();
+        $this->assertSame('failed', $message->status);
+        $this->assertNotNull($message->metadata);
+        $this->assertSame(131026, $message->metadata['provider_error_code'] ?? null);
+        $this->assertSame('The recipient phone number is not valid', $message->metadata['last_gateway_error'] ?? null);
+        $this->assertIsArray($message->metadata['provider_errors'] ?? null);
+    }
+
+    /** 19. Uncorrelated Meta wamid remains safely unresolved without heuristic guessing */
+    public function test_uncorrelated_meta_wamid_remains_safely_unresolved_without_heuristic_guessing(): void
+    {
+        // An uncertain message exists for the customer, without a known wamid
+        $uncertainMessage = Message::create([
+            'business_id' => $this->business->id,
+            'conversation_id' => $this->conversation->id,
+            'client_message_id' => 'client_uuid_uncertain_meta_1',
+            'direction' => 'outbound',
+            'sender_type' => 'ai',
+            'content' => 'Unacknowledged send awaiting provider receipt',
+            'status' => 'uncertain',
+            'whatsapp_message_id' => null,
+        ]);
+
+        $processor = app(GatewayEventProcessor::class);
+
+        // Meta delivers a status update for an unknown wamid with the same recipient phone
+        $result = $processor->process([
+            'event_id' => 'evt_unknown_wamid_1',
+            'event_type' => 'message.status',
+            'session_id' => $this->connection->session_id,
+            'payload' => [
+                'whatsapp_message_id' => 'wamid.HBgMOTIzMDAxMjM0NTY3FQIAERgSRjQ2NUU1QzND_UNKNOWN',
+                'recipient_id' => '923009998877',
+                'status' => 'delivered',
+                'timestamp' => 1729190700,
+            ],
+        ]);
+
+        $this->assertSame(['status' => 'ignored', 'reason' => 'unknown_message'], $result);
+
+        // The uncertain message MUST NOT be heuristically updated
+        $uncertainMessage->refresh();
+        $this->assertSame('uncertain', $uncertainMessage->status);
+        $this->assertNull($uncertainMessage->whatsapp_message_id);
+    }
+
+    /** 20. Read before delivered retains read and records both timestamps without fabrication */
+    public function test_read_before_delivered_retains_read_and_records_both_timestamps(): void
+    {
+        $message = Message::create([
+            'business_id' => $this->business->id,
+            'conversation_id' => $this->conversation->id,
+            'client_message_id' => 'client_uuid_read_first_1',
+            'direction' => 'outbound',
+            'sender_type' => 'ai',
+            'content' => 'Testing out of order read before delivered',
+            'status' => 'sent',
+            'whatsapp_message_id' => 'WAMID_READ_FIRST_1',
+        ]);
+
+        $processor = app(GatewayEventProcessor::class);
+
+        // 1. Ingest 'read' first with timestamp 1729190800
+        $processor->process([
+            'event_id' => 'evt_read_first_1',
+            'event_type' => 'message.status',
+            'session_id' => $this->connection->session_id,
+            'payload' => [
+                'whatsapp_message_id' => 'WAMID_READ_FIRST_1',
+                'status' => 'read',
+                'timestamp' => 1729190800,
+            ],
+        ]);
+
+        $message->refresh();
+        $this->assertSame('read', $message->status);
+        $this->assertNotNull($message->read_at);
+        $this->assertSame(1729190800, $message->read_at->timestamp);
+        $this->assertNull($message->delivered_at, 'Read callback must not fabricate delivered_at timestamp');
+
+        // 2. Delayed 'delivered' callback arrives with timestamp 1729190750
+        $processor->process([
+            'event_id' => 'evt_delivered_second_1',
+            'event_type' => 'message.status',
+            'session_id' => $this->connection->session_id,
+            'payload' => [
+                'whatsapp_message_id' => 'WAMID_READ_FIRST_1',
+                'status' => 'delivered',
+                'timestamp' => 1729190750,
+            ],
+        ]);
+
+        $message->refresh();
+        // Status MUST stay 'read'
+        $this->assertSame('read', $message->status, 'Status must not regress to delivered');
+        $this->assertNotNull($message->delivered_at, 'Late delivered callback must record delivered_at');
+        $this->assertSame(1729190750, $message->delivered_at->timestamp);
+    }
+
+    /** 21. Cross-connection isolation rejects status updates from a different connection */
+    public function test_cross_connection_isolation_rejects_status_update_from_different_connection(): void
+    {
+        $connectionB = WhatsAppConnection::create([
+            'business_id' => $this->business->id,
+            'session_id' => "business_{$this->business->id}_conn_b",
+            'status' => 'connected',
+            'phone_number' => '+923007654321',
+        ]);
+
+        $message = Message::create([
+            'business_id' => $this->business->id,
+            'conversation_id' => $this->conversation->id,
+            'client_message_id' => 'client_uuid_conn_iso_1',
+            'direction' => 'outbound',
+            'sender_type' => 'ai',
+            'content' => 'Message owned by connection A',
+            'status' => 'sent',
+            'whatsapp_message_id' => 'WAMID_CONN_A_001',
+        ]);
+
+        $claim = WhatsAppOutboundClaim::create([
+            'business_id' => $this->business->id,
+            'connection_id' => (string) $this->connection->id,
+            'message_id' => $message->id,
+            'client_message_id' => $message->client_message_id,
+            'provider_message_id' => $message->whatsapp_message_id,
+            'status' => 'sent',
+            'attempts' => 1,
+        ]);
+
+        $processor = app(GatewayEventProcessor::class);
+
+        // Status update arrives on connection B for the message owned by connection A
+        $result = $processor->process([
+            'event_id' => 'evt_conn_b_tamper_1',
+            'event_type' => 'message.status',
+            'session_id' => $connectionB->session_id,
+            'payload' => [
+                'whatsapp_message_id' => 'WAMID_CONN_A_001',
+                'client_message_id' => $message->client_message_id,
+                'status' => 'delivered',
+                'timestamp' => 1729190900,
+            ],
+        ]);
+
+        $this->assertSame(['status' => 'ignored', 'reason' => 'connection_mismatch'], $result);
+
+        $message->refresh();
+        $this->assertSame('sent', $message->status, 'Message owned by connection A must remain unchanged');
+        $this->assertNull($message->delivered_at);
+
+        $claim->refresh();
+        $this->assertSame('sent', $claim->status, 'Claim under connection A must remain unchanged');
+    }
+
+    /** 22. Conflicting client_message_id and provider_message_id are rejected */
+    public function test_conflicting_client_and_provider_message_ids_rejected(): void
+    {
+        $messageA = Message::create([
+            'business_id' => $this->business->id,
+            'conversation_id' => $this->conversation->id,
+            'client_message_id' => 'client_id_conflict_a',
+            'direction' => 'outbound',
+            'sender_type' => 'ai',
+            'content' => 'Message A',
+            'status' => 'sent',
+            'whatsapp_message_id' => 'WAMID_CONFL_A',
+        ]);
+
+        $messageB = Message::create([
+            'business_id' => $this->business->id,
+            'conversation_id' => $this->conversation->id,
+            'client_message_id' => 'client_id_conflict_b',
+            'direction' => 'outbound',
+            'sender_type' => 'ai',
+            'content' => 'Message B',
+            'status' => 'sent',
+            'whatsapp_message_id' => 'WAMID_CONFL_B',
+        ]);
+
+        $processor = app(GatewayEventProcessor::class);
+
+        // Send status event where wamid points to Message A, but client_message_id points to Message B
+        $result = $processor->process([
+            'event_id' => 'evt_conflict_id_1',
+            'event_type' => 'message.status',
+            'session_id' => $this->connection->session_id,
+            'payload' => [
+                'whatsapp_message_id' => 'WAMID_CONFL_A',
+                'client_message_id' => 'client_id_conflict_b',
+                'status' => 'delivered',
+            ],
+        ]);
+
+        $this->assertSame(['status' => 'ignored', 'reason' => 'conflicting_identifiers'], $result);
+
+        $this->assertSame('sent', $messageA->fresh()->status);
+        $this->assertSame('sent', $messageB->fresh()->status);
+
+        // Send status event where wamid is known for Message A, but client_message_id is an unknown mismatched ID
+        $result2 = $processor->process([
+            'event_id' => 'evt_conflict_id_2',
+            'event_type' => 'message.status',
+            'session_id' => $this->connection->session_id,
+            'payload' => [
+                'whatsapp_message_id' => 'WAMID_CONFL_A',
+                'client_message_id' => 'client_unknown_mismatch',
+                'status' => 'delivered',
+            ],
+        ]);
+
+        $this->assertSame(['status' => 'ignored', 'reason' => 'conflicting_identifiers'], $result2);
+        $this->assertSame('sent', $messageA->fresh()->status);
+    }
+
+    /** 23. Sent message only transitions to failed with authoritative provider evidence */
+    public function test_sent_message_only_transitions_to_failed_with_authoritative_provider_evidence(): void
+    {
+        $message = Message::create([
+            'business_id' => $this->business->id,
+            'conversation_id' => $this->conversation->id,
+            'client_message_id' => 'client_uuid_auth_fail_1',
+            'direction' => 'outbound',
+            'sender_type' => 'ai',
+            'content' => 'Authoritative failure test',
+            'status' => 'sent',
+            'whatsapp_message_id' => 'WAMID_AUTH_FAIL_001',
+        ]);
+
+        $claim = WhatsAppOutboundClaim::create([
+            'business_id' => $this->business->id,
+            'connection_id' => (string) $this->connection->id,
+            'message_id' => $message->id,
+            'client_message_id' => $message->client_message_id,
+            'provider_message_id' => $message->whatsapp_message_id,
+            'status' => 'sent',
+            'attempts' => 1,
+        ]);
+
+        $processor = app(GatewayEventProcessor::class);
+
+        // Authoritative provider rejection payload
+        $processor->process([
+            'event_id' => 'evt_auth_failed_1',
+            'event_type' => 'message.status',
+            'session_id' => $this->connection->session_id,
+            'payload' => [
+                'whatsapp_message_id' => 'WAMID_AUTH_FAIL_001',
+                'client_message_id' => $message->client_message_id,
+                'status' => 'failed',
+                'errors' => [
+                    [
+                        'code' => 131047,
+                        'title' => 'Re-engagement message',
+                        'message' => 'More than 24 hours have passed since the customer last replied',
+                    ],
+                ],
+                'error_code' => 131047,
+                'error' => 'More than 24 hours have passed since the customer last replied',
+            ],
+        ]);
+
+        $message->refresh();
+        $this->assertSame('failed', $message->status);
+        $this->assertSame(131047, $message->metadata['provider_error_code'] ?? null);
+        $this->assertSame('More than 24 hours have passed since the customer last replied', $message->metadata['last_gateway_error'] ?? null);
+
+        $claim->refresh();
+        $this->assertSame('failed', $claim->status);
+        $this->assertNull($claim->lease_until);
+        $this->assertSame('More than 24 hours have passed since the customer last replied', $claim->last_error);
+    }
+
+    /** 24. Unverified or timeout payload cannot downgrade sent message to failed */
+    public function test_unverified_or_timeout_payload_cannot_downgrade_sent_message_to_failed(): void
+    {
+        $message = Message::create([
+            'business_id' => $this->business->id,
+            'conversation_id' => $this->conversation->id,
+            'client_message_id' => 'client_uuid_timeout_fail_1',
+            'direction' => 'outbound',
+            'sender_type' => 'ai',
+            'content' => 'Message protected from timeout downgrade',
+            'status' => 'sent',
+            'whatsapp_message_id' => 'WAMID_TIMEOUT_PROTECT_001',
+        ]);
+
+        $claim = WhatsAppOutboundClaim::create([
+            'business_id' => $this->business->id,
+            'connection_id' => (string) $this->connection->id,
+            'message_id' => $message->id,
+            'client_message_id' => $message->client_message_id,
+            'provider_message_id' => $message->whatsapp_message_id,
+            'status' => 'sent',
+            'attempts' => 1,
+        ]);
+
+        $processor = app(GatewayEventProcessor::class);
+
+        // 1. Attempt downgrade using transport timeout error
+        $result = $processor->process([
+            'event_id' => 'evt_timeout_attempt_1',
+            'event_type' => 'message.status',
+            'session_id' => $this->connection->session_id,
+            'payload' => [
+                'whatsapp_message_id' => 'WAMID_TIMEOUT_PROTECT_001',
+                'client_message_id' => $message->client_message_id,
+                'status' => 'failed',
+                'error' => 'Connection timed out after 30000ms',
+            ],
+        ]);
+
+        $this->assertSame(['status' => 'ignored', 'reason' => 'backward_or_identical_status'], $result);
+        $this->assertSame('sent', $message->fresh()->status, 'Sent message must not downgrade on timeout');
+        $this->assertSame('sent', $claim->fresh()->status, 'Claim must not downgrade on timeout');
+
+        // 2. Attempt downgrade with empty/unverified error payload
+        $result2 = $processor->process([
+            'event_id' => 'evt_unverified_attempt_1',
+            'event_type' => 'message.status',
+            'session_id' => $this->connection->session_id,
+            'payload' => [
+                'whatsapp_message_id' => 'WAMID_TIMEOUT_PROTECT_001',
+                'client_message_id' => $message->client_message_id,
+                'status' => 'failed',
+            ],
+        ]);
+
+        $this->assertSame(['status' => 'ignored', 'reason' => 'backward_or_identical_status'], $result2);
+        $this->assertSame('sent', $message->fresh()->status, 'Sent message must not downgrade without provider evidence');
+        $this->assertSame('sent', $claim->fresh()->status);
+    }
 }

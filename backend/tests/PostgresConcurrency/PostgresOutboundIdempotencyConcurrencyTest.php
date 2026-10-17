@@ -136,6 +136,110 @@ class PostgresOutboundIdempotencyConcurrencyTest extends TestCase
         $this->assertSame($claims->first()->provider_message_id, $message->whatsapp_message_id);
     }
 
+    public function test_concurrent_delivered_and_read_status_callbacks_serialize_safely_in_postgres(): void
+    {
+        $business = Business::create([
+            'name' => 'Concurrency Status Cafe',
+            'slug' => 'concurrency-status-cafe-'.Str::random(6),
+            'type' => 'restaurant',
+            'is_active' => true,
+        ]);
+
+        $connection = WhatsAppConnection::create([
+            'business_id' => $business->id,
+            'session_id' => "business_{$business->id}",
+            'status' => 'connected',
+            'phone_number' => '+923001234567',
+        ]);
+
+        $customer = Customer::create([
+            'business_id' => $business->id,
+            'name' => 'Concurrent Status Customer',
+            'phone' => '+923005554444',
+            'whatsapp_jid' => '923005554444@s.whatsapp.net',
+        ]);
+
+        $conversation = Conversation::create([
+            'business_id' => $business->id,
+            'customer_id' => $customer->id,
+            'status' => 'active',
+            'handling_mode' => 'ai',
+            'channel' => 'whatsapp',
+            'remote_jid' => '923005554444@s.whatsapp.net',
+        ]);
+
+        $clientMessageId = 'client_status_race_'.(string) Str::uuid();
+        $providerMessageId = 'WAMID_STATUS_RACE_'.Str::random(12);
+
+        $message = Message::create([
+            'business_id' => $business->id,
+            'conversation_id' => $conversation->id,
+            'client_message_id' => $clientMessageId,
+            'direction' => 'outbound',
+            'sender_type' => 'ai',
+            'content' => 'Concurrent delivery status update test message',
+            'status' => 'sent',
+            'whatsapp_message_id' => $providerMessageId,
+        ]);
+
+        $claim = WhatsAppOutboundClaim::create([
+            'business_id' => $business->id,
+            'connection_id' => (string) $connection->id,
+            'client_message_id' => $clientMessageId,
+            'provider_message_id' => $providerMessageId,
+            'status' => 'sent',
+            'attempts' => 1,
+        ]);
+
+        // Worker 1: Ingest delivered event
+        $payloadDelivered = [
+            'action' => 'gateway_event',
+            'event' => [
+                'event_id' => 'evt_pg_delivered_'.(string) Str::uuid(),
+                'event_type' => 'message.status',
+                'session_id' => $connection->session_id,
+                'payload' => [
+                    'whatsapp_message_id' => $providerMessageId,
+                    'client_message_id' => $clientMessageId,
+                    'status' => 'delivered',
+                    'timestamp' => 1729191000,
+                ],
+            ],
+        ];
+
+        // Worker 2: Ingest read event
+        $payloadRead = [
+            'action' => 'gateway_event',
+            'event' => [
+                'event_id' => 'evt_pg_read_'.(string) Str::uuid(),
+                'event_type' => 'message.status',
+                'session_id' => $connection->session_id,
+                'payload' => [
+                    'whatsapp_message_id' => $providerMessageId,
+                    'client_message_id' => $clientMessageId,
+                    'status' => 'read',
+                    'timestamp' => 1729191050,
+                ],
+            ],
+        ];
+
+        $results = $this->runWorkers([$payloadDelivered, $payloadRead]);
+
+        $this->assertCount(2, $results);
+        $this->assertTrue($results[0]['ok'], 'Worker 1 error: '.($results[0]['error'] ?? ''));
+        $this->assertTrue($results[1]['ok'], 'Worker 2 error: '.($results[1]['error'] ?? ''));
+
+        // Verify Message reached 'read' status and did NOT regress to 'delivered'
+        $message->refresh();
+        $this->assertSame('read', $message->status, 'Message must reach terminal read status under parallel worker race');
+        $this->assertNotNull($message->read_at);
+        $this->assertSame(1729191050, $message->read_at->timestamp);
+
+        // Verify WhatsAppOutboundClaim reached 'read'
+        $claim->refresh();
+        $this->assertSame('read', $claim->status, 'Outbound claim must reach read status');
+    }
+
     private function runWorkers(array $payloads): array
     {
         $barrier = 'barrier_outbound_'.(string) Str::uuid();
