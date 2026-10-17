@@ -14,6 +14,7 @@ import { logger } from './logger';
 import { WebhookDispatcher } from './webhook';
 import { resolveIncomingJidInfo, normalizeOutboundTarget, isDirectPersonJid, validateSessionId } from './jidUtils';
 import { MessageStatusTracker } from './messageStatusTracker';
+import { OutboundSendLedger } from './outboundLedger';
 
 export type SessionStatus =
   | 'disconnected'
@@ -48,6 +49,7 @@ export class SessionManager {
   private statusTracker = new MessageStatusTracker();
   private sessionQueues = new Map<string, Promise<void>>();
   private presences = new Map<string, { presence: string; lastSeen?: number | null; updatedAt?: number }>();
+  private outboundLedger: OutboundSendLedger;
 
   constructor(sessionsDir: string, dispatcher: WebhookDispatcher) {
     this.sessionsDir = path.resolve(sessionsDir);
@@ -56,6 +58,7 @@ export class SessionManager {
     if (!fs.existsSync(this.sessionsDir)) {
       fs.mkdirSync(this.sessionsDir, { recursive: true });
     }
+    this.outboundLedger = new OutboundSendLedger(this.sessionsDir);
   }
 
   private async safeDispatch(eventType: string, sessionId: string, payload: any): Promise<void> {
@@ -102,8 +105,9 @@ export class SessionManager {
     const sessionPath = path.join(this.sessionsDir, sessionId);
     const { state, saveCreds } = await useMultiFileAuthState(sessionPath);
 
-    // Load tracked outbound messages from disk for this session
+    // Load tracked outbound messages and outbound ledger from disk for this session
     this.statusTracker.loadTrackedMessagesFromDisk(sessionId, this.sessionsDir);
+    await this.outboundLedger.load(sessionId);
 
     logger.info({ sessionId }, 'Starting Baileys socket');
 
@@ -388,6 +392,7 @@ export class SessionManager {
             status: evaluation.normalizedStatus,
           });
           this.statusTracker.saveTrackedMessagesToDisk(sessionId, this.sessionsDir);
+          await this.outboundLedger.reconcileStatus(sessionId, update.key.id, evaluation.normalizedStatus as any);
         }
       }
     });
@@ -479,6 +484,39 @@ export class SessionManager {
 
     const jid = normalizeOutboundTarget(target);
 
+    // 1. Pre-send claim: serialize concurrent sends and check for existing completion
+    if (clientMessageId) {
+      const claimResult = await this.outboundLedger.claim(sessionId, clientMessageId, target, content);
+      if (!claimResult.granted) {
+        if (claimResult.status === 'sent' || claimResult.status === 'delivered' || claimResult.status === 'read') {
+          return {
+            success: true,
+            messageId: claimResult.providerMessageId || '',
+            targetJid: jid,
+          };
+        }
+        if (claimResult.status === 'sending') {
+          const err: any = new Error('Outbound send in progress for this client_message_id');
+          err.statusCode = 429;
+          err.retryable = false;
+          throw err;
+        }
+        if (claimResult.status === 'uncertain') {
+          const err: any = new Error('Outbound send outcome uncertain; automatic resend prohibited: ' + (claimResult.reason || ''));
+          err.statusCode = 409;
+          err.uncertain = true;
+          err.retryable = false;
+          throw err;
+        }
+        if (claimResult.status === 'failed') {
+          const err: any = new Error('Outbound send failed: ' + (claimResult.reason || ''));
+          err.statusCode = claimResult.reason === 'corrupt_journal_unreadable' ? 500 : 400;
+          err.retryable = false;
+          throw err;
+        }
+      }
+    }
+
     logger.info({ sessionId, jid, contentLength: content?.length, hasMedia: !!mediaOptions?.mediaUrl }, 'Executing outbound WhatsApp message via socket');
 
     // Await socket transmission in serialized pacing queue before acknowledging HTTP send success
@@ -513,6 +551,10 @@ export class SessionManager {
             throw new Error('Baileys socket.sendMessage did not return a valid message ID');
           }
 
+          if (clientMessageId) {
+            await this.outboundLedger.markSent(sessionId, clientMessageId, realMessageId);
+          }
+
           this.statusTracker.trackOutboundMessage(sessionId, realMessageId, 'sent');
           this.statusTracker.saveTrackedMessagesToDisk(sessionId, this.sessionsDir);
 
@@ -534,13 +576,35 @@ export class SessionManager {
           });
         } catch (err: any) {
           logger.error({ sessionId, jid, err: err?.message }, 'Failed to transmit outbound message via socket');
-          await this.safeDispatch('message.failed', sessionId, {
-            client_message_id: clientMessageId,
-            to_phone: target,
-            target_jid: jid,
-            status: 'failed',
-            error: err?.message || 'Socket transmission failed',
-          });
+          if (clientMessageId) {
+            const isAmbiguous = /timeout|timed out|socket closed|connection closed|econnreset|etimedout|epipe/i.test(err?.message || '');
+            if (isAmbiguous) {
+              await this.outboundLedger.markUncertain(sessionId, clientMessageId, err?.message || 'Ambiguous socket error');
+              await this.safeDispatch('message.uncertain', sessionId, {
+                client_message_id: clientMessageId,
+                to_phone: target,
+                target_jid: jid,
+                status: 'uncertain',
+                error: err?.message || 'Ambiguous socket error',
+              });
+            } else {
+              await this.outboundLedger.markFailed(sessionId, clientMessageId, err?.message || 'Socket transmission failed');
+              await this.safeDispatch('message.failed', sessionId, {
+                client_message_id: clientMessageId,
+                to_phone: target,
+                target_jid: jid,
+                status: 'failed',
+                error: err?.message || 'Socket transmission failed',
+              });
+            }
+          } else {
+            await this.safeDispatch('message.failed', sessionId, {
+              to_phone: target,
+              target_jid: jid,
+              status: 'failed',
+              error: err?.message || 'Socket transmission failed',
+            });
+          }
           reject(err);
         }
       });

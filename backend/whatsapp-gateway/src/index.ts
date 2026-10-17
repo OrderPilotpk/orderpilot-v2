@@ -122,7 +122,12 @@ app.post('/internal/sessions/:sessionId/messages', async (req: Request, res: Res
     res.json({ data: result });
   } catch (err: any) {
     logger.error({ sessionId, target, err: err?.message }, 'Outbound message sending failed');
-    res.status(500).json({ error: err?.message || 'Failed to send WhatsApp message' });
+    const statusCode = err.statusCode || 500;
+    res.status(statusCode).json({
+      error: err?.message || 'Failed to send WhatsApp message',
+      uncertain: !!err.uncertain,
+      retryable: err.retryable !== undefined ? err.retryable : (statusCode >= 500 && statusCode !== 504),
+    });
   }
 });
 

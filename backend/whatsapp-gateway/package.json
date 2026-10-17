@@ -7,7 +7,7 @@
     "build": "tsc",
     "start": "node dist/index.js",
     "dev": "ts-node-dev --respawn --transpile-only src/index.ts",
-    "test": "ts-node test/jidUtils.test.ts && ts-node test/messageStatusTracker.test.ts && ts-node test/hardening.test.ts && ts-node test/profilePresence.test.ts"
+    "test": "ts-node test/jidUtils.test.ts && ts-node test/messageStatusTracker.test.ts && ts-node test/hardening.test.ts && ts-node test/profilePresence.test.ts && ts-node test/outboundLedger.test.ts"
   },
   "dependencies": {
     "@whiskeysockets/baileys": "^6.7.13",

@@ -195,6 +195,10 @@ class GatewayEventProcessor
                         $this->handleMessageSentReconciliation($businessId, $payload);
                         break;
 
+                    case 'message.uncertain':
+                        $this->handleMessageUncertain($businessId, $payload);
+                        break;
+
                     case 'message.failed':
                         $this->handleMessageFailed($businessId, $payload);
                         break;
@@ -608,14 +612,35 @@ class GatewayEventProcessor
             if ($whatsappMessageId && $message->whatsapp_message_id !== $whatsappMessageId) {
                 $updates['whatsapp_message_id'] = $whatsappMessageId;
             }
-            // Monotonic: advance 'queued' to 'sent' (never downgrade 'delivered' or 'read')
-            if ($message->status === 'queued') {
+            // Monotonic: advance 'queued' or 'uncertain' to 'sent' (never downgrade 'delivered' or 'read')
+            if (in_array($message->status, ['queued', 'uncertain'])) {
                 $updates['status'] = 'sent';
             }
             if (! empty($updates)) {
                 $message->update($updates);
                 event(new MessageCreated($message));
             }
+        }
+
+        // Reconcile WhatsAppOutboundClaim if present
+        $claim = null;
+        if ($clientMessageId) {
+            $claim = \App\Models\WhatsAppOutboundClaim::where('business_id', $businessId)
+                ->where('client_message_id', $clientMessageId)
+                ->first();
+        }
+        if (! $claim && $whatsappMessageId) {
+            $claim = \App\Models\WhatsAppOutboundClaim::where('business_id', $businessId)
+                ->where('provider_message_id', $whatsappMessageId)
+                ->first();
+        }
+
+        if ($claim && $claim->status !== 'sent') {
+            $claimUpdates = ['status' => 'sent', 'lease_until' => null];
+            if ($whatsappMessageId && ! $claim->provider_message_id) {
+                $claimUpdates['provider_message_id'] = $whatsappMessageId;
+            }
+            $claim->update($claimUpdates);
         }
     }
 
@@ -636,9 +661,63 @@ class GatewayEventProcessor
                 ->first();
         }
 
-        if ($message && ! in_array($message->status, ['delivered', 'read'])) {
+        // Monotonic: NEVER downgrade sent, delivered, read, or uncertain to failed!
+        if ($message && ! in_array($message->status, ['sent', 'delivered', 'read', 'uncertain'])) {
             $message->update(['status' => 'failed']);
             event(new MessageCreated($message));
+        }
+
+        $claim = null;
+        if ($clientMessageId) {
+            $claim = \App\Models\WhatsAppOutboundClaim::where('business_id', $businessId)
+                ->where('client_message_id', $clientMessageId)
+                ->first();
+        }
+        // Monotonic: NEVER downgrade sent, delivered, read, or uncertain to failed!
+        if ($claim && ! in_array($claim->status, ['sent', 'delivered', 'read', 'uncertain'])) {
+            $claim->update([
+                'status' => 'failed',
+                'last_error' => $payload['error'] ?? 'gateway_reported_failure',
+                'lease_until' => null,
+            ]);
+        }
+    }
+
+    private function handleMessageUncertain(string $businessId, array $payload): void
+    {
+        $whatsappMessageId = $payload['whatsapp_message_id'] ?? null;
+        $clientMessageId = $payload['client_message_id'] ?? null;
+
+        $message = null;
+        if ($clientMessageId) {
+            $message = Message::where('business_id', $businessId)
+                ->where('client_message_id', $clientMessageId)
+                ->first();
+        }
+        if (! $message && $whatsappMessageId) {
+            $message = Message::where('business_id', $businessId)
+                ->where('whatsapp_message_id', $whatsappMessageId)
+                ->first();
+        }
+
+        // Monotonic: only transition queued or sending to uncertain (never downgrade sent, delivered, read)
+        if ($message && in_array($message->status, ['queued', 'sending'])) {
+            $message->update(['status' => 'uncertain']);
+            event(new MessageCreated($message));
+        }
+
+        $claim = null;
+        if ($clientMessageId) {
+            $claim = \App\Models\WhatsAppOutboundClaim::where('business_id', $businessId)
+                ->where('client_message_id', $clientMessageId)
+                ->first();
+        }
+        if ($claim && in_array($claim->status, ['pending', 'sending'])) {
+            $claim->update([
+                'status' => 'uncertain',
+                'last_error' => $payload['error'] ?? 'gateway_reported_uncertainty',
+                'lease_until' => null,
+            ]);
         }
     }
 
@@ -676,6 +755,26 @@ class GatewayEventProcessor
             return true;
         }
 
+        // Terminal or near-terminal states
+        if ($currentStatus === 'read') {
+            return true;
+        }
+
+        // Delivered cannot downgrade
+        if ($currentStatus === 'delivered' && in_array($newStatus, ['sent', 'queued', 'uncertain', 'failed'])) {
+            return true;
+        }
+
+        // Sent cannot downgrade
+        if ($currentStatus === 'sent' && in_array($newStatus, ['queued', 'uncertain', 'failed'])) {
+            return true;
+        }
+
+        // Uncertain cannot downgrade to queued or failed
+        if ($currentStatus === 'uncertain' && in_array($newStatus, ['queued', 'failed'])) {
+            return true;
+        }
+
         $ranks = [
             'queued' => 0,
             'sent' => 1,
@@ -683,21 +782,6 @@ class GatewayEventProcessor
             'read' => 3,
             'failed' => 4,
         ];
-
-        // Read is terminal success; cannot downgrade to delivered, sent, or queued
-        if ($currentStatus === 'read') {
-            return true;
-        }
-
-        // Delivered cannot downgrade to sent or queued
-        if ($currentStatus === 'delivered' && in_array($newStatus, ['sent', 'queued', 'failed'])) {
-            return true;
-        }
-
-        // Sent cannot downgrade to queued
-        if ($currentStatus === 'sent' && $newStatus === 'queued') {
-            return true;
-        }
 
         $currentRank = $ranks[$currentStatus] ?? 0;
         $newRank = $ranks[$newStatus] ?? 0;
