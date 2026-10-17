@@ -100,6 +100,25 @@ class NativeChatbotEngine implements ChatbotEngine
             $historyQuery->where('created_at', '>=', $sessionStart);
         }
 
+        // A newly ingested later customer turn may already be stored while this
+        // turn is running. Never let it enter this turn's model context. Legacy
+        // rows predate sequencing, so retain their timestamp boundary.
+        if ($incomingMessage->turn_sequence !== null) {
+            $historyQuery->where(function ($query) use ($incomingMessage) {
+                $query->where('direction', '!=', 'inbound')
+                    ->orWhere(function ($inbound) use ($incomingMessage) {
+                        $inbound->where('direction', 'inbound')
+                            ->where(function ($sequenced) use ($incomingMessage) {
+                                $sequenced->where('turn_sequence', '<', $incomingMessage->turn_sequence)
+                                    ->orWhere(function ($legacy) use ($incomingMessage) {
+                                        $legacy->whereNull('turn_sequence')
+                                            ->where('created_at', '<', $incomingMessage->created_at);
+                                    });
+                            });
+                    });
+            });
+        }
+
         $recentMessages = $historyQuery
             ->latest('created_at')
             ->limit(10)

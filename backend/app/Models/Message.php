@@ -24,6 +24,7 @@ class Message extends Model
         'content',
         'message_type',
         'status',
+        'turn_sequence',
         'metadata',
         'deleted_by',
         'created_at',
@@ -33,6 +34,7 @@ class Message extends Model
     {
         return [
             'metadata' => 'array',
+            'turn_sequence' => 'integer',
         ];
     }
 

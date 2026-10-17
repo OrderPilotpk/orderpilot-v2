@@ -37,6 +37,8 @@ use Illuminate\Queue\InteractsWithQueue;
 use Illuminate\Queue\SerializesModels;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Contracts\Cache\LockTimeoutException;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 
@@ -49,23 +51,49 @@ class ProcessConversationMessage implements ShouldQueue
         public string $messageId
     ) {}
 
+    // Must outlive the database queue retry window. A slow provider call may
+    // legitimately take several minutes; expiring this lease sooner lets the
+    // same turn be claimed a second time.
+    private const TURN_LEASE_SECONDS = 600;
+
     public function handle(ChatbotEngine $engine): void
     {
         $lockKey = "lock:conversation:{$this->conversationId}";
+        $turnClaim = null;
+        $completedNormally = false;
 
         // Use atomic lock to serialize messages per conversation
-        Cache::lock($lockKey, 120)->block(30, function () use ($engine) {
-            $conversation = Conversation::with(['business', 'customer'])->find($this->conversationId);
-            $message = Message::find($this->messageId);
+        try {
+            Cache::lock($lockKey, self::TURN_LEASE_SECONDS)->block(30, function () use ($engine, &$turnClaim) {
+                $conversation = Conversation::with(['business', 'customer'])->find($this->conversationId);
+                $message = Message::find($this->messageId);
 
-            if (! $conversation || ! $message) {
-                Log::warning('ProcessConversationMessage aborted: Conversation or message not found', [
-                    'conversation_id' => $this->conversationId,
-                    'message_id' => $this->messageId,
-                ]);
+                if (! $conversation || ! $message) {
+                    Log::warning('ProcessConversationMessage aborted: Conversation or message not found', [
+                        'conversation_id' => $this->conversationId,
+                        'message_id' => $this->messageId,
+                    ]);
 
-                return;
-            }
+                    return;
+                }
+
+                $turnClaim = $this->claimInboundTurn($conversation, $message);
+                if (($turnClaim['state'] ?? null) === 'defer') {
+                    // A database queue release consumes an attempt each time it is
+                    // reserved. Under FIFO contention that can exhaust --tries
+                    // before this inbound message is ever processed. Schedule a
+                    // new queue record for the same durable message identity
+                    // instead; claimInboundTurn still fences duplicates.
+                    $this->deferTurn($turnClaim['expected_sequence'] ?? null);
+
+                    return;
+                }
+
+                if (($turnClaim['state'] ?? null) === 'already_processed') {
+                    Log::info("ProcessConversationMessage: duplicate completed turn skipped for message {$message->id}.");
+
+                    return;
+                }
 
             // 1. Check AI mode & Blocked state
             if ($conversation->isBlocked() || $conversation->blocked_at !== null) {
@@ -1002,7 +1030,30 @@ class ProcessConversationMessage implements ShouldQueue
                     }
                 }
             }
-        });
+            });
+            $completedNormally = true;
+        } catch (LockTimeoutException $e) {
+            // Another worker owns this conversation turn. This is normal under
+            // concurrent queue workers, not a customer-visible job failure.
+            // Under FIFO ordering, schedule a fresh queue job with delay rather
+            // than releasing this record: release increments attempts on the
+            // database driver and used to turn normal lock contention into a
+            // MaxAttemptsExceededException.
+            Log::info("ProcessConversationMessage: conversation lock busy; deferring {$this->messageId}.", [
+                'conversation_id' => $this->conversationId,
+            ]);
+            $this->deferTurn();
+
+            return;
+        } catch (\Throwable $e) {
+            $this->releaseInboundTurnClaim($turnClaim);
+
+            throw $e;
+        } finally {
+            if ($completedNormally) {
+                $this->completeInboundTurnClaim($turnClaim);
+            }
+        }
     }
 
     /**
@@ -1174,8 +1225,117 @@ class ProcessConversationMessage implements ShouldQueue
         }
     }
 
+    private function deferTurn(?int $expectedSequence = null): void
+    {
+        // A worker can die after claiming turn N, leaving later jobs unable to
+        // make progress after the durable lease expires. When a later job sees
+        // that gap, put the oldest missing turn back on the queue as well. The
+        // claim token fences any duplicate recovery dispatches.
+        if ($expectedSequence !== null) {
+            $currentSequence = Message::query()->whereKey($this->messageId)->value('turn_sequence');
+            if ($currentSequence !== null && $expectedSequence < (int) $currentSequence) {
+                $missingMessageId = Message::query()
+                    ->where('conversation_id', $this->conversationId)
+                    ->where('direction', 'inbound')
+                    ->where('turn_sequence', $expectedSequence)
+                    ->value('id');
+
+                if ($missingMessageId !== null) {
+                    static::dispatch($this->conversationId, (string) $missingMessageId);
+                }
+            }
+        }
+
+        static::dispatch($this->conversationId, $this->messageId)
+            ->delay(now()->addSeconds(5));
+    }
+
+    /**
+     * Claim only the next durable inbound turn. Legacy messages without a
+     * sequence retain their previous behavior until the history migration path
+     * can safely classify them.
+     *
+     * @return array{state: string, sequence?: int, token?: string}|null
+     */
+    private function claimInboundTurn(Conversation $conversation, Message $message): ?array
+    {
+        if ($message->direction !== 'inbound' || $message->turn_sequence === null) {
+            return null;
+        }
+
+        return DB::transaction(function () use ($conversation, $message): array {
+            $locked = Conversation::query()->whereKey($conversation->id)->lockForUpdate()->firstOrFail();
+            $sequence = (int) $message->turn_sequence;
+            $lastProcessed = (int) $locked->last_processed_inbound_sequence;
+
+            if ($sequence <= $lastProcessed) {
+                return ['state' => 'already_processed'];
+            }
+
+            if ($sequence !== $lastProcessed + 1) {
+                return ['state' => 'defer', 'expected_sequence' => $lastProcessed + 1];
+            }
+
+            if ($locked->processing_inbound_sequence === $sequence && $locked->inbound_turn_lease_until?->isFuture()) {
+                return ['state' => 'defer'];
+            }
+
+            $token = (string) Str::uuid();
+            $locked->update([
+                'processing_inbound_sequence' => $sequence,
+                'inbound_turn_claim_token' => $token,
+                'inbound_turn_lease_until' => now()->addSeconds(self::TURN_LEASE_SECONDS),
+            ]);
+
+            return ['state' => 'claimed', 'sequence' => $sequence, 'token' => $token];
+        });
+    }
+
+    /** @param array{state: string, sequence?: int, token?: string}|null $claim */
+    private function completeInboundTurnClaim(?array $claim): void
+    {
+        if (($claim['state'] ?? null) !== 'claimed') {
+            return;
+        }
+
+        Conversation::query()
+            ->whereKey($this->conversationId)
+            ->where('processing_inbound_sequence', $claim['sequence'])
+            ->where('inbound_turn_claim_token', $claim['token'])
+            ->update([
+                'last_processed_inbound_sequence' => $claim['sequence'],
+                'processing_inbound_sequence' => null,
+                'inbound_turn_claim_token' => null,
+                'inbound_turn_lease_until' => null,
+            ]);
+    }
+
+    /** @param array{state: string, sequence?: int, token?: string}|null $claim */
+    private function releaseInboundTurnClaim(?array $claim): void
+    {
+        if (($claim['state'] ?? null) !== 'claimed') {
+            return;
+        }
+
+        Conversation::query()
+            ->whereKey($this->conversationId)
+            ->where('processing_inbound_sequence', $claim['sequence'])
+            ->where('inbound_turn_claim_token', $claim['token'])
+            ->update([
+                'processing_inbound_sequence' => null,
+                'inbound_turn_claim_token' => null,
+                'inbound_turn_lease_until' => null,
+            ]);
+    }
+
     private function isStaleTurn(Conversation $conversation, Message $message): bool
     {
+        if ($message->turn_sequence !== null) {
+            return (int) Conversation::query()
+                ->whereKey($conversation->id)
+                ->value('last_processed_inbound_sequence') >= (int) $message->turn_sequence;
+        }
+
         return Message::where('conversation_id', $conversation->id)
             ->where('direction', 'inbound')
             ->where('id', '!=', $message->id)

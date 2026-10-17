@@ -333,6 +333,12 @@ class GatewayEventProcessor
             $customer->update($updates);
         }
 
+        // Serializing on the durable customer row makes conversation creation
+        // deterministic for concurrent gateway events from the same contact.
+        // It also provides the parent lock that protects turn sequence
+        // assignment below without relying on arrival timestamps.
+        $customer = Customer::query()->whereKey($customer->id)->lockForUpdate()->firstOrFail();
+
         // 3. Resolve or Create Conversation
         $conversation = Conversation::where('business_id', $businessId)
             ->where(function ($q) use ($customer, $remoteJid) {
@@ -456,6 +462,13 @@ class GatewayEventProcessor
             }
         }
 
+        $turnSequence = null;
+        if (! $isOutbound) {
+            $lockedConversation = Conversation::query()->whereKey($conversation->id)->lockForUpdate()->firstOrFail();
+            $turnSequence = (int) $lockedConversation->next_inbound_sequence;
+            $lockedConversation->increment('next_inbound_sequence');
+        }
+
         // 4. Create Message
         $message = Message::create([
             'business_id' => $businessId,
@@ -467,6 +480,7 @@ class GatewayEventProcessor
             'content' => $displayContent,
             'message_type' => $messageType,
             'status' => $isOutbound ? 'sent' : 'received',
+            'turn_sequence' => $turnSequence,
             'metadata' => $metadata,
         ]);
 
