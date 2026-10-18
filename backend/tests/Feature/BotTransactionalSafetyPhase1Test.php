@@ -1947,6 +1947,12 @@ class BotTransactionalSafetyPhase1Test extends TestCase
     public function test_deterministic_payment_dispatch_failure_leaves_confirmation_unauthorized(): void
     {
         $this->createActiveCartWithItem();
+        \App\Models\WhatsAppConnection::create([
+            'business_id' => $this->business->id,
+            'transport' => 'baileys',
+            'status' => 'connected',
+            'phone_number' => '923001234567',
+        ]);
         // Configure conversation without valid recipient targets and not in test mode
         $this->conversation->update([
             'channel' => 'whatsapp',
