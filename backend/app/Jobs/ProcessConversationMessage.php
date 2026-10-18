@@ -15,6 +15,8 @@ use App\Domain\AI\Services\OrderConfirmationGuard;
 use App\Domain\AI\Tools\AddToCartTool;
 use App\Domain\AI\Tools\CreateOrderTool;
 use App\Domain\AI\Tools\GetCartTool;
+use App\Domain\Chatbot\Services\ConversationTurnClaimManager;
+use App\Domain\Chatbot\Services\ConversationTurnPreflightValidator;
 use App\Domain\CommercialBilling\CommercialOrderIntakeGuard;
 use App\Domain\Restaurant\Services\MenuFlyerService;
 use App\Domain\Restaurant\Services\PaymentMethodResolver;
@@ -102,128 +104,19 @@ class ProcessConversationMessage implements ShouldQueue
                     return;
                 }
 
-            // 1. Check AI mode & Blocked state
-            if ($conversation->isBlocked() || $conversation->blocked_at !== null) {
-                Log::info("Skipping AI: Conversation {$conversation->id} is blocked.");
+            // Preflight eligibility checks (F14 refactored)
+            $preflightValidator = app(ConversationTurnPreflightValidator::class);
+            $preflight = $preflightValidator->validate($conversation, $message);
+            if ($preflight->shouldSkip()) {
+                return;
+            }
+            if ($preflight->isAlertAndFallback()) {
+                $this->sendDeterministicReply($conversation, $preflight->fallbackReply, $preflight->metadata);
 
                 return;
             }
 
-            if ($conversation->handling_mode !== 'ai') {
-                Log::info("Skipping AI: Conversation {$conversation->id} is in '{$conversation->handling_mode}' mode.");
-
-                return;
-            }
-
-            // 2. Check Business Active & AI enabled
-            if (! $conversation->business || ! $conversation->business->is_active) {
-                Log::info("Skipping AI: Business {$conversation->business_id} is suspended or inactive.");
-
-                return;
-            }
-
-            // 3. Check WhatsApp connection state for non-test conversations
-            $connection = null;
-            if (! $conversation->isTest()) {
-                $targetConnectionId = $message->metadata['connection_id']
-                    ?? $conversation->metadata['connection_id']
-                    ?? null;
-
-                if ($targetConnectionId) {
-                    $connection = WhatsAppConnection::where('business_id', $conversation->business_id)->find($targetConnectionId);
-                    if (! $connection) {
-                        Log::warning("Skipping AI: Target WhatsApp connection {$targetConnectionId} not found for business {$conversation->business_id}.");
-
-                        return;
-                    }
-                } else {
-                    $connections = WhatsAppConnection::where('business_id', $conversation->business_id)->get();
-                    if ($connections->isEmpty()) {
-                        Log::info("Skipping AI: No WhatsApp connection found for business {$conversation->business_id}.");
-
-                        return;
-                    }
-                    if ($connections->count() === 1) {
-                        $connection = $connections->first();
-                    } else {
-                        Log::warning("Skipping AI: Ambiguous connection ownership for business {$conversation->business_id} with {$connections->count()} connections and no target connection_id.");
-
-                        return;
-                    }
-                }
-
-                if ($connection->status !== 'connected') {
-                    Log::info("Skipping AI: WhatsApp connection {$connection->id} for business {$conversation->business_id} is not connected (status: {$connection->status}).");
-
-                    return;
-                }
-
-                if (empty($conversation->metadata['connection_id'])) {
-                    $convMeta = $conversation->metadata ?? [];
-                    $convMeta['connection_id'] = (string) $connection->id;
-                    $conversation->update(['metadata' => $convMeta]);
-                }
-            }
-
-            if (! $conversation->business->isAiEnabled()) {
-                Log::warning("ProcessConversationMessage: Business {$conversation->business_id} has AI disabled/unconfigured. Setting needs_attention and sending fallback.");
-                $conversation->update(['ai_status' => 'needs_attention']);
-
-                $existingAlert = Message::where('conversation_id', $conversation->id)
-                    ->where('sender_type', 'system')
-                    ->where('metadata->is_system_alert', true)
-                    ->where('created_at', '>=', now()->subMinutes(15))
-                    ->exists();
-
-                if (! $existingAlert) {
-                    $systemAlertMsg = Message::create([
-                        'business_id' => $conversation->business_id,
-                        'conversation_id' => $conversation->id,
-                        'client_message_id' => (string) Str::uuid(),
-                        'direction' => 'outbound',
-                        'sender_type' => 'system',
-                        'content' => '⚠️ SYSTEM ALERT: AI is disabled or unconfigured for this business. Action required by store owner!',
-                        'status' => 'sent',
-                        'metadata' => [
-                            'sender_name' => 'System Alert',
-                            'is_system_alert' => true,
-                            'error_type' => 'ai_disabled',
-                            'source_message_id' => (string) $message->id,
-                        ],
-                    ]);
-                    event(new MessageCreated($systemAlertMsg));
-                }
-                event(new ConversationUpdated($conversation));
-
-                $this->sendDeterministicReply($conversation, 'Maazrat, hamara automated system is waqt unavailable hai. Hamari team jald aap se rabta karegi. 🙏', [
-                    'error_type' => 'ai_disabled',
-                    'source_message_id' => (string) $message->id,
-                    'reply_to_message_id' => (string) $message->id,
-                ]);
-
-                return;
-            }
-
-            // 4. Prevent duplicate AI run or duplicate reply for this message
-            $existingRun = AiRun::where('conversation_id', $conversation->id)
-                ->where('message_id', $message->id)
-                ->where('status', 'completed')
-                ->first();
-
-            $alreadyAnswered = Message::where('conversation_id', $conversation->id)
-                ->where('direction', 'outbound')
-                ->whereIn('sender_type', ['ai', 'agent'])
-                ->where(function ($q) use ($message) {
-                    $q->where('metadata->source_message_id', (string) $message->id)
-                        ->orWhere('metadata->reply_to_message_id', (string) $message->id);
-                })
-                ->exists();
-
-            if ($existingRun || $alreadyAnswered) {
-                Log::info("Duplicate AI run/reply skipped for message: {$message->id}");
-
-                return;
-            }
+            $connection = $preflight->connection;
 
             // 4. Deterministic reset interceptor (/reset, /clear, reset, clear, start over, new order, etc.)
             $sessionManager = app(ConversationSessionManager::class);
@@ -1292,197 +1185,37 @@ class ProcessConversationMessage implements ShouldQueue
 
     private function deferTurn(?int $expectedSequence = null): void
     {
-        // A worker can die after claiming turn N, leaving later jobs unable to
-        // make progress after the durable lease expires. When a later job sees
-        // that gap, put the oldest missing turn back on the queue as well. The
-        // claim token fences any duplicate recovery dispatches.
-        if ($expectedSequence !== null) {
-            $currentSequence = Message::query()->whereKey($this->messageId)->value('turn_sequence');
-            if ($currentSequence !== null && $expectedSequence < (int) $currentSequence) {
-                $missingMessageId = Message::query()
-                    ->where('conversation_id', $this->conversationId)
-                    ->where('direction', 'inbound')
-                    ->where('turn_sequence', $expectedSequence)
-                    ->value('id');
-
-                if ($missingMessageId !== null) {
-                    static::dispatch($this->conversationId, (string) $missingMessageId);
-                }
-            }
-        }
-
-        static::dispatch($this->conversationId, $this->messageId, $this->deferCount + 1)
-            ->delay(now()->addSeconds(5));
+        app(ConversationTurnClaimManager::class)->deferTurn($this->conversationId, $this->messageId, $this->deferCount, $expectedSequence);
     }
 
     /**
-     * Claim only the next durable inbound turn. Legacy messages without a
-     * sequence retain their previous behavior until the history migration path
-     * can safely classify them.
-     *
-     * @return array{state: string, sequence?: int, token?: string}|null
+     * @return array{state: string, sequence?: int, token?: string, expected_sequence?: int}|null
      */
     private function claimInboundTurn(Conversation $conversation, Message $message): ?array
     {
-        if ($message->direction !== 'inbound' || $message->turn_sequence === null) {
-            return null;
-        }
-
-        return DB::transaction(function () use ($conversation, $message): array {
-            $locked = Conversation::query()->whereKey($conversation->id)->lockForUpdate()->firstOrFail();
-            $sequence = (int) $message->turn_sequence;
-            $lastProcessed = (int) $locked->last_processed_inbound_sequence;
-
-            if ($sequence <= $lastProcessed) {
-                return ['state' => 'already_processed'];
-            }
-
-            if ($sequence !== $lastProcessed + 1) {
-                $expectedSequence = $lastProcessed + 1;
-
-                if ($this->deferCount >= self::MAX_DEFER_COUNT) {
-                    Log::warning("ProcessConversationMessage: stalled sequence detected after {$this->deferCount} deferrals. Skipping sequence {$expectedSequence} to unblock turn {$sequence} for conversation {$conversation->id}.", [
-                        'conversation_id' => $conversation->id,
-                        'stalled_sequence' => $expectedSequence,
-                        'current_sequence' => $sequence,
-                    ]);
-
-                    $stalledTurns = $locked->metadata['stalled_turns'] ?? [];
-                    $stalledTurns[] = [
-                        'sequence' => $expectedSequence,
-                        'skipped_at' => now()->toIso8601String(),
-                        'reason' => 'max_deferrals_exceeded',
-                        'unblocked_by_sequence' => $sequence,
-                    ];
-                    $locked->metadata = array_merge($locked->metadata ?? [], ['stalled_turns' => $stalledTurns]);
-                    $locked->last_processed_inbound_sequence = $expectedSequence;
-                    $locked->processing_inbound_sequence = null;
-                    $locked->inbound_turn_claim_token = null;
-                    $locked->inbound_turn_lease_until = null;
-                    $locked->save();
-
-                    if ($sequence === $expectedSequence + 1) {
-                        $token = (string) Str::uuid();
-                        $locked->update([
-                            'processing_inbound_sequence' => $sequence,
-                            'inbound_turn_claim_token' => $token,
-                            'inbound_turn_lease_until' => now()->addSeconds(self::TURN_LEASE_SECONDS),
-                        ]);
-
-                        return ['state' => 'claimed', 'sequence' => $sequence, 'token' => $token];
-                    }
-
-                    return ['state' => 'defer', 'expected_sequence' => $expectedSequence + 1];
-                }
-
-                return ['state' => 'defer', 'expected_sequence' => $expectedSequence];
-            }
-
-            if ($locked->processing_inbound_sequence === $sequence && $locked->inbound_turn_lease_until?->isFuture()) {
-                return ['state' => 'defer'];
-            }
-
-            $token = (string) Str::uuid();
-            $locked->update([
-                'processing_inbound_sequence' => $sequence,
-                'inbound_turn_claim_token' => $token,
-                'inbound_turn_lease_until' => now()->addSeconds(self::TURN_LEASE_SECONDS),
-            ]);
-
-            return ['state' => 'claimed', 'sequence' => $sequence, 'token' => $token];
-        });
+        return app(ConversationTurnClaimManager::class)->claimInboundTurn($conversation, $message, $this->deferCount);
     }
 
     /** @param array{state: string, sequence?: int, token?: string}|null $claim */
     private function completeInboundTurnClaim(?array $claim): void
     {
-        if (($claim['state'] ?? null) !== 'claimed') {
-            return;
-        }
-
-        Conversation::query()
-            ->whereKey($this->conversationId)
-            ->where('processing_inbound_sequence', $claim['sequence'])
-            ->where('inbound_turn_claim_token', $claim['token'])
-            ->update([
-                'last_processed_inbound_sequence' => $claim['sequence'],
-                'processing_inbound_sequence' => null,
-                'inbound_turn_claim_token' => null,
-                'inbound_turn_lease_until' => null,
-            ]);
+        app(ConversationTurnClaimManager::class)->completeInboundTurnClaim($this->conversationId, $claim);
     }
 
     /** @param array{state: string, sequence?: int, token?: string}|null $claim */
     private function releaseInboundTurnClaim(?array $claim): void
     {
-        if (($claim['state'] ?? null) !== 'claimed') {
-            return;
-        }
-
-        Conversation::query()
-            ->whereKey($this->conversationId)
-            ->where('processing_inbound_sequence', $claim['sequence'])
-            ->where('inbound_turn_claim_token', $claim['token'])
-            ->update([
-                'processing_inbound_sequence' => null,
-                'inbound_turn_claim_token' => null,
-                'inbound_turn_lease_until' => null,
-            ]);
+        app(ConversationTurnClaimManager::class)->releaseInboundTurnClaim($this->conversationId, $claim);
     }
 
     public function failed(?\Throwable $exception): void
     {
-        Log::error("ProcessConversationMessage permanently failed for message {$this->messageId} in conversation {$this->conversationId}", [
-            'exception' => $exception?->getMessage(),
-        ]);
-
-        try {
-            DB::transaction(function () use ($exception) {
-                $conversation = Conversation::whereKey($this->conversationId)->lockForUpdate()->first();
-                $message = Message::find($this->messageId);
-                if ($conversation && $message && $message->turn_sequence !== null) {
-                    $seq = (int) $message->turn_sequence;
-                    if ($seq > (int) $conversation->last_processed_inbound_sequence) {
-                        $failedTurns = $conversation->metadata['failed_turns'] ?? [];
-                        $failedTurns[] = [
-                            'sequence' => $seq,
-                            'message_id' => $message->id,
-                            'failed_at' => now()->toIso8601String(),
-                            'error' => $exception?->getMessage(),
-                        ];
-                        $conversation->metadata = array_merge($conversation->metadata ?? [], ['failed_turns' => $failedTurns]);
-                        $conversation->last_processed_inbound_sequence = $seq;
-                        $conversation->processing_inbound_sequence = null;
-                        $conversation->inbound_turn_claim_token = null;
-                        $conversation->inbound_turn_lease_until = null;
-                        $conversation->save();
-                    }
-                }
-            });
-        } catch (\Throwable $e) {
-            Log::error('Failed to cleanup stalled turn state in ProcessConversationMessage::failed: ' . $e->getMessage());
-        }
+        app(ConversationTurnClaimManager::class)->failInboundTurnClaim($this->conversationId, $this->messageId, $exception);
     }
 
     private function isStaleTurn(Conversation $conversation, Message $message): bool
     {
-        if ($message->turn_sequence !== null) {
-            return (int) Conversation::query()
-                ->whereKey($conversation->id)
-                ->value('last_processed_inbound_sequence') >= (int) $message->turn_sequence;
-        }
-
-        return Message::where('conversation_id', $conversation->id)
-            ->where('direction', 'inbound')
-            ->where('id', '!=', $message->id)
-            ->where(function ($q) use ($message) {
-                $q->where('created_at', '>', $message->created_at)
-                    ->orWhere(function ($q2) use ($message) {
-                        $q2->where('created_at', '=', $message->created_at)
-                            ->where('id', '>', $message->id);
-                    });
-            })
-            ->exists();
+        return app(ConversationTurnClaimManager::class)->isStaleTurn($conversation, $message);
     }
 
     private function isMutationResponse(?array $result = null, array $context = []): bool
