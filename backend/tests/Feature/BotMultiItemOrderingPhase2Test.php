@@ -950,6 +950,7 @@ class BotMultiItemOrderingPhase2Test extends TestCase
             'content' => 'Krdo',
             'message_type' => 'text',
             'status' => 'received',
+            'created_at' => now()->addSeconds(2),
         ]);
         $job = new ProcessConversationMessage($this->conversation->id, $confirmation->id);
         $job->handle($this->app->make(NativeChatbotEngine::class));

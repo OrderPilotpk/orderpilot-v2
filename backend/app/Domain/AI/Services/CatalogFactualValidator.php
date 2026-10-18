@@ -2167,7 +2167,7 @@ class CatalogFactualValidator
                 .'|cart\s*mein\s*(?:add|daal|shamil)\s*(?:kar|ho\s*ga|di[yae]*)'
                 .'|item\s*(?:add|shamil)\s*ho\s*ga[yae]+'
                 // English patterns
-                .'|\b(?:added|included|noted)\s+(?:to|in)\s+(?:your\s+|the\s+)?cart\b'
+                .'|\b(?:added|included|noted)\s+(?:.+?\s+)?(?:to|in)\s+(?:your\s+|the\s+)?cart\b'
                 .'|\b(?:has|have)\s+been\s+added\b'
                 // Urdu / Sindhi scripts
                 .'|کارٹ\s*میں\s*(?:شامل|ڈال)'
