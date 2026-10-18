@@ -17,10 +17,21 @@ export const TAG_LENGTH = 16; // 128-bit authentication tag standard for AES-GCM
 
 /**
  * Derives a deterministic 32-byte (256-bit) AES-GCM encryption key from a secret string.
+ *
+ * KEY MANAGEMENT & ROTATION LIMITATIONS:
+ * 1. Key Derivation: The 256-bit key is derived deterministically from GATEWAY_SESSION_SECRET
+ *    (falling back to GATEWAY_SECRET) via SHA-256. Minimum length of 16 characters is strictly enforced.
+ * 2. Key Rotation: Rotating the gateway secret without re-encrypting existing on-disk session files
+ *    will cause decryption to fail closed (throwing an authentication error), protecting credentials
+ *    against unauthorized or mismatched key usage.
+ * 3. Safe Rotation Procedure: To rotate secrets, use `migratePlaintextSessionFolder` or a migration
+ *    pass decrypting with the old secret and re-encrypting with the new secret before startup.
+ * 4. Backup Policy: Backups of `./sessions` are encrypted at rest with AES-256-GCM. To restore a backup,
+ *    the matching GATEWAY_SESSION_SECRET must be provided.
  */
 export function deriveEncryptionKey(secret: string): Buffer {
-  if (!secret || typeof secret !== 'string' || secret.trim().length === 0) {
-    throw new Error('Secret is required to derive an encryption key for Baileys auth persistence');
+  if (!secret || typeof secret !== 'string' || secret.trim().length < 16) {
+    throw new Error('Secret must be at least 16 characters to provide sufficient entropy for Baileys auth encryption');
   }
   return crypto.createHash('sha256').update(secret, 'utf8').digest();
 }

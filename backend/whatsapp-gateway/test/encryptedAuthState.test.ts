@@ -29,8 +29,13 @@ async function runTests() {
 
     assert.throws(
       () => deriveEncryptionKey(''),
-      /Secret is required/,
+      /Secret must be at least 16 characters/,
       'Must reject empty secret'
+    );
+    assert.throws(
+      () => deriveEncryptionKey('short-key-123'),
+      /Secret must be at least 16 characters/,
+      'Must reject secret with insufficient entropy (< 16 chars)'
     );
     console.log('✓ 1. Key derivation is deterministic and validates input');
 
