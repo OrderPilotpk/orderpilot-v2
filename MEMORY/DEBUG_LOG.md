@@ -1,5 +1,29 @@
 # Verbatim Error & Failed Attempt Drawer (DEBUG_LOG)
 
+### [2026-10-18] Entry ID: WHATSAPP-ROADMAP-INTEGRATION-REHEARSAL-001 | Component: @w-backend / @w-ai / @w-whatsapp / @w-rehearsal
+- **Task**: Final integration rehearsal and release-readiness verification merging complete WhatsApp Improvement Roadmap (`integration/whatsapp-roadmap-complete` at `448e52b`) with original branch P0 AI staged improvements (`ea8638a`).
+- **Symptom & Root Cause**:
+  1. *Factual Validator False Positive on Dish Name in Cart Reply*: `CatalogFactualValidator::claimsCartAddition` used `\b(?:added|included|noted)\s+(?:to|in)\s+(?:your\s+|the\s+)?cart\b`, requiring `added to cart` consecutively and failing on natural replies like `Added <Dish Name> to your cart`.
+  2. *Strict Confirmation Ordering in Multi-Item Replay Test*: In `BotMultiItemOrderingPhase2Test::test_continuous_multi_item_delivery_checkout_creates_one_order_on_confirmation_replay`, `$confirmation` message defaulted `created_at` to `now()`, colliding in SQLite with `$promptIssuedAt = now()` in the same second. `OrderConfirmationGuard::authorize()` strictly requires `$messageCreatedAt->gt($promptIssuedAt)`.
+  3. *Preflight WhatsApp Connection Check on Non-Test Conversation*: In `BotTransactionalSafetyPhase1Test::test_deterministic_payment_dispatch_failure_leaves_confirmation_unauthorized`, test explicitly set `'is_test' => false` to verify dispatch failure without valid recipient targets, but lacked a connected `WhatsAppConnection` record for the business, causing `ConversationTurnPreflightValidator` to skip turn processing before dispatch.
+  4. *OpenSpec Capability Spec Placeholders*: Specs `catalog-item-resolution`, `conversation-quality-evaluation`, and `session-reconnection` retained auto-generated placeholder `## Purpose` strings from archival.
+- **Authoritative Fix**:
+  1. *Factual Validator Pattern Expansion*: Updated `claimsCartAddition` pattern to `\b(?:added|included|noted)\s+(?:.+?\s+)?(?:to|in)\s+(?:your\s+|the\s+)?cart\b`, correctly matching intermediate item names (`[SUCCESS]`).
+  2. *Strict Timestamp Sequencing in Test*: Added `'created_at' => now()->addSeconds(2)` to confirmation message creation in `BotMultiItemOrderingPhase2Test.php` (`[SUCCESS]`).
+  3. *Connected WhatsApp Connection in Safety Test*: Created a connected `WhatsAppConnection` record for the business in `test_deterministic_payment_dispatch_failure_leaves_confirmation_unauthorized` so `ConversationTurnPreflightValidator` permits the turn to reach dispatch where failure occurs (`[SUCCESS]`).
+  4. *OpenSpec Specs Purpose Update*: Added descriptive, authoritative capability purpose definitions; all 13 specs pass strict validation (`[SUCCESS]`).
+- **Validation [PASS]**:
+  1. `BotMultiItemOrderingPhase2Test`: 18/18 passed (127 assertions).
+  2. Inbound/Outbound Idempotency & WhatsApp Features: 80/80 passed (367 assertions).
+  3. Conversation Turn & Catalog Regression Suites: 57/57 passed (280 assertions).
+  4. Transactional Safety & Staging Suites: 63/63 passed (352 assertions).
+  5. Node Gateway Suites (`npm test`): 7/7 suites passed; TypeScript build clean (`npm run build`).
+  6. Frontend Production Build (`npm run build`): Vite build passed with 0 errors.
+  7. OpenSpec Strict Validation: 13/13 specs passed, 1/1 changes passed (`--strict`).
+  8. Database Migrations: 68/68 migrations applied cleanly on clean database.
+  9. Original Workspace Preservation: `fix/bot-reliability-p0-transport` HEAD, index (3 staged files), and working directory completely untouched.
+- **Status**: SUCCESS / FIXED, VERIFIED, AND REHEARSED CLEANLY.
+
 ### [2026-10-10] Entry ID: DELIVERY-PROVENANCE-SAVED-ADDRESS-FIX-005 | Component: @w-backend / @w-ai / @w-security / @w-restaurant
 - **Task**: Fix saved-address checkout provenance defect in `OrderConfirmationGuard::prepare()` where payment selection messages ("JazzCash", "COD") overwritten the verified address-selection `source_message_id` ("purana address use kar lo") and align `persistWorkflowAddress` test call parameters.
 - **Root Cause & Fix**:
