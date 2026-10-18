@@ -1,7 +1,7 @@
 # session-reconnection Specification
 
 ## Purpose
-TBD - created by archiving change bound-baileys-session-reconnect. Update Purpose after archive.
+Provide bounded, safe reconnection management for WhatsApp gateway sessions with exponential backoff, generation fencing, single-timer ownership, and explicit retry limits to prevent reconnect loops and socket exhaustion.
 
 ## Requirements
 

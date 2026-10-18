@@ -1,7 +1,7 @@
 # catalog-item-resolution Specification
 
 ## Purpose
-TBD - created by archiving change rank-catalog-item-resolution. Update Purpose after archive.
+Provide deterministic, multi-factor scoring and ranking for catalog item resolution, disambiguating customer search queries with stable tie-breaking and proactive clarification triggers.
 
 ## Requirements
 

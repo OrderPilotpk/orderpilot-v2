@@ -1,7 +1,7 @@
 # conversation-quality-evaluation Specification
 
 ## Purpose
-TBD - created by archiving change evaluate-restaurant-conversation-quality. Update Purpose after archive.
+Evaluate and measure AI conversational quality across Pakistani restaurant ordering dialogues, ensuring calibrated confidence scoring, structured factual provenance, and non-hallucinatory customer responses.
 
 ## Requirements
 
