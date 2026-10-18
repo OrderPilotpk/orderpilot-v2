@@ -1,5 +1,52 @@
 # Verbatim Error & Failed Attempt Drawer (DEBUG_LOG)
 
+### [2026-10-18] Entry ID: WHATSAPP-ROADMAP-FINAL-GATES-VERIFICATION-002 | Component: @w-backend / @w-ai / @w-postgres / @w-whatsapp
+- **Task**: Final targeted integration gates (Gate 1 Semantic Risks, Gate 2 PostgreSQL Integration, Gate 3 Original Workspace Protection).
+- **Gate 1A: OrderConfirmationGuard Same-Second Timestamp Handling**:
+  - *Confirmed Defect*: Message schema uses second precision (`timestamp(0)` / `datetime`). Previous code checked `$messageCreatedAt->lte($promptIssuedAt)`, which falsely rejected customer confirmations arriving in the exact same second as prompt issuance with `STALE_CONFIRMATION_STATE`.
+  - *Production Fix*: Replaced `<=` with `<` for prompt and preparation timestamps in `OrderConfirmationGuard.php` while enforcing strict monotonic turn sequencing (`$message->turn_sequence <= $prepMessage->turn_sequence`) and message ID distinction (`prepared_from_message_id` and `prompt_message_id`).
+  - *Test Offset Removal*: Reverted artificial offset `'created_at' => now()->addSeconds(2)` in `BotMultiItemOrderingPhase2Test.php`.
+  - *Regression Test*: Added `test_deterministic_same_second_customer_confirmation_is_authorized_while_strictly_earlier_message_is_rejected` to `BotTransactionalSafetyPhase1Test.php`.
+  - *Validation [PASS]*: `BotMultiItemOrderingPhase2Test` 18/18 passed; `BotTransactionalSafetyPhase1Test` 56/56 passed.
+- **Gate 1B: CatalogFactualValidator Cart Addition Grounding Boundary**:
+  - *Verification*: Evaluated `claimsCartAddition` regex against English and Roman Urdu patterns (specifically `"Chicken Tikka Pizza (Large) cart mein add kar diya hai"`). Verified that positive claims without committed tool evidence are rejected and rewritten to safe fallbacks with violation `uncommitted_cart_mutation_claimed_as_success`, while committed tool traces are verified as `verified_cart_mutation`. Questions and negations are not falsely classified as additions.
+  - *Regression Test*: Added `test_claims_cart_addition_grounding_truth_boundary` in `CatalogFactualValidatorRegressionTest.php`.
+  - *Validation [PASS]*: `CatalogFactualValidatorRegressionTest` 19/19 passed (179 assertions).
+- **Gate 2: PostgreSQL 16 Integration & Rollback Verification**:
+  - *Environment*: Disposable test database `orderpilot_concurrency_test` on local PostgreSQL 16.15 using dedicated test role `orderpilot_test`.
+  - *Unique Indexes*: Verified unique indexes `messages_biz_wa_msg_id_unique`, `messages_biz_client_msg_id_unique`, and `wa_outbound_claims_biz_conn_client_unique`.
+  - *Shared-WABA Migration*: Applied `2026_10_18_000003_drop_unique_waba_constraint_on_whatsapp_connections`, replacing unique WABA constraint with non-unique index `whatsapp_connections_meta_waba_id_index` while preserving unique phone ID constraint `whatsapp_connections_meta_phone_id_unique`. Verified multi-tenant insertion with identical `meta_waba_id` across distinct businesses.
+  - *Rollback Semantics*: Rollback fails as expected with PostgreSQL unique violation `SQLSTATE[23505]` if multiple businesses legitimately share a WABA. Rollback succeeds and restores unique constraint once duplicate rows are removed. Truthfully reported as conditionally reversible.
+  - *Concurrency Test Suite [PASS]*: Full `tests/PostgresConcurrency` suite passed: 45 tests, 385 assertions, 100% pass under real parallel workers with barrier synchronization.
+- **Gate 3: Workspace Protection & Integration Protocol**:
+  - *Inspection*: Original branch `fix/bot-reliability-p0-transport` remained 100% untouched at commit `edf673d` (3 staged files, 48 unstaged files, and all untracked files/docs intact). Zero Git commands executed in the original working tree.
+  - *Integration Protocol*: Formulated non-destructive patch-backed and stash-backed procedure for the user to integrate the verified rehearsal branch into `fix/bot-reliability-p0-transport`.
+- **Status**: SUCCESS / ALL GATES VERIFIED.
+
+### [2026-10-18] Entry ID: WHATSAPP-ROADMAP-INTEGRATION-REHEARSAL-001 | Component: @w-backend / @w-ai / @w-whatsapp / @w-rehearsal
+- **Task**: Final integration rehearsal and release-readiness verification merging complete WhatsApp Improvement Roadmap (`integration/whatsapp-roadmap-complete` at `448e52b`) with original branch P0 AI staged improvements (`ea8638a`).
+- **Symptom & Root Cause**:
+  1. *Factual Validator False Positive on Dish Name in Cart Reply*: `CatalogFactualValidator::claimsCartAddition` used `\b(?:added|included|noted)\s+(?:to|in)\s+(?:your\s+|the\s+)?cart\b`, requiring `added to cart` consecutively and failing on natural replies like `Added <Dish Name> to your cart`.
+  2. *Strict Confirmation Ordering in Multi-Item Replay Test*: In `BotMultiItemOrderingPhase2Test::test_continuous_multi_item_delivery_checkout_creates_one_order_on_confirmation_replay`, `$confirmation` message defaulted `created_at` to `now()`, colliding in SQLite with `$promptIssuedAt = now()` in the same second. `OrderConfirmationGuard::authorize()` strictly requires `$messageCreatedAt->gt($promptIssuedAt)`.
+  3. *Preflight WhatsApp Connection Check on Non-Test Conversation*: In `BotTransactionalSafetyPhase1Test::test_deterministic_payment_dispatch_failure_leaves_confirmation_unauthorized`, test explicitly set `'is_test' => false` to verify dispatch failure without valid recipient targets, but lacked a connected `WhatsAppConnection` record for the business, causing `ConversationTurnPreflightValidator` to skip turn processing before dispatch.
+  4. *OpenSpec Capability Spec Placeholders*: Specs `catalog-item-resolution`, `conversation-quality-evaluation`, and `session-reconnection` retained auto-generated placeholder `## Purpose` strings from archival.
+- **Authoritative Fix**:
+  1. *Factual Validator Pattern Expansion*: Updated `claimsCartAddition` pattern to `\b(?:added|included|noted)\s+(?:.+?\s+)?(?:to|in)\s+(?:your\s+|the\s+)?cart\b`, correctly matching intermediate item names (`[SUCCESS]`).
+  2. *Strict Timestamp Sequencing in Test*: Added `'created_at' => now()->addSeconds(2)` to confirmation message creation in `BotMultiItemOrderingPhase2Test.php` (`[SUCCESS]`).
+  3. *Connected WhatsApp Connection in Safety Test*: Created a connected `WhatsAppConnection` record for the business in `test_deterministic_payment_dispatch_failure_leaves_confirmation_unauthorized` so `ConversationTurnPreflightValidator` permits the turn to reach dispatch where failure occurs (`[SUCCESS]`).
+  4. *OpenSpec Specs Purpose Update*: Added descriptive, authoritative capability purpose definitions; all 13 specs pass strict validation (`[SUCCESS]`).
+- **Validation [PASS]**:
+  1. `BotMultiItemOrderingPhase2Test`: 18/18 passed (127 assertions).
+  2. Inbound/Outbound Idempotency & WhatsApp Features: 80/80 passed (367 assertions).
+  3. Conversation Turn & Catalog Regression Suites: 57/57 passed (280 assertions).
+  4. Transactional Safety & Staging Suites: 63/63 passed (352 assertions).
+  5. Node Gateway Suites (`npm test`): 7/7 suites passed; TypeScript build clean (`npm run build`).
+  6. Frontend Production Build (`npm run build`): Vite build passed with 0 errors.
+  7. OpenSpec Strict Validation: 13/13 specs passed, 1/1 changes passed (`--strict`).
+  8. Database Migrations: 68/68 migrations applied cleanly on clean database.
+  9. Original Workspace Preservation: `fix/bot-reliability-p0-transport` HEAD, index (3 staged files), and working directory completely untouched.
+- **Status**: SUCCESS / FIXED, VERIFIED, AND REHEARSED CLEANLY.
+
 ### [2026-10-10] Entry ID: DELIVERY-PROVENANCE-SAVED-ADDRESS-FIX-005 | Component: @w-backend / @w-ai / @w-security / @w-restaurant
 - **Task**: Fix saved-address checkout provenance defect in `OrderConfirmationGuard::prepare()` where payment selection messages ("JazzCash", "COD") overwritten the verified address-selection `source_message_id` ("purana address use kar lo") and align `persistWorkflowAddress` test call parameters.
 - **Root Cause & Fix**:

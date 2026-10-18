@@ -33,12 +33,21 @@ class Conversation extends Model
         'cleared_at',
         'cleared_by',
         'metadata',
+        'next_inbound_sequence',
+        'last_processed_inbound_sequence',
+        'processing_inbound_sequence',
+        'inbound_turn_claim_token',
+        'inbound_turn_lease_until',
     ];
 
     protected function casts(): array
     {
         return [
             'unread_count' => 'integer',
+            'next_inbound_sequence' => 'integer',
+            'last_processed_inbound_sequence' => 'integer',
+            'processing_inbound_sequence' => 'integer',
+            'inbound_turn_lease_until' => 'datetime',
             'last_message_at' => 'datetime',
             'pinned_at' => 'datetime',
             'archived_at' => 'datetime',

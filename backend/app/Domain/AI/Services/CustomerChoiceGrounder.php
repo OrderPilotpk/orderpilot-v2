@@ -2465,6 +2465,20 @@ class CustomerChoiceGrounder
 
             $compositeScore = ($queryCoverage * 60.0) + ($itemCoverage * 25.0) + ($totalTokenScore * 10.0);
 
+            // Variant keyword matching boost
+            if ($item->relationLoaded('variants') || isset($item->variants)) {
+                foreach ($item->variants as $variant) {
+                    if ($variant->is_available === false) {
+                        continue;
+                    }
+                    $vName = mb_strtolower(trim($variant->name));
+                    if ($vName !== '' && (str_contains($cleanPhrase, $vName) || str_contains($filteredPhrase, $vName))) {
+                        $compositeScore += 15.0;
+                        break;
+                    }
+                }
+            }
+
             if ($compositeScore >= 45.0 && ($queryCoverage >= 0.60 || count($queryTokens) === 1)) {
                 $scoredCandidates[] = [
                     'item' => $item,

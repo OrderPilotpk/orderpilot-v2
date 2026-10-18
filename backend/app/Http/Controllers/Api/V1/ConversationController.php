@@ -214,15 +214,24 @@ class ConversationController extends Controller
 
     public function showMedia(Request $request, string $id, string $messageId): BinaryFileResponse|JsonResponse
     {
-        if (! auth('sanctum')->check() && ($request->has('token') || $request->has('api_token'))) {
-            $tokenStr = $request->query('token') ?? $request->query('api_token');
-            $token = \Laravel\Sanctum\PersonalAccessToken::findToken($tokenStr);
-            if ($token && $token->tokenable) {
-                auth()->setUser($token->tokenable);
-            }
+        // F13 Security: Disallow passing reusable bearer tokens in URL query strings
+        if ($request->has('token') || $request->has('api_token')) {
+            return ApiResponse::error(
+                'BEARER_TOKEN_IN_URL_REJECTED',
+                'Passing bearer credentials via URL query parameters is rejected for security. Use standard Authorization headers or session authentication.',
+                401
+            );
+        }
+
+        if (! auth('sanctum')->check() && ! $request->hasValidSignature()) {
+            return ApiResponse::error('UNAUTHENTICATED', 'Authentication required.', 401);
         }
 
         $business = CurrentBusinessResolver::get();
+        if (! $business) {
+            return ApiResponse::error('BUSINESS_NOT_FOUND', 'Active business context required.', 403);
+        }
+
         $conversation = Conversation::where('business_id', $business->id)->findOrFail($id);
         $message = Message::where('conversation_id', $conversation->id)
             ->where('business_id', $business->id)
@@ -233,6 +242,11 @@ class ConversationController extends Controller
             return ApiResponse::error('MEDIA_NOT_FOUND', 'Media not found for this message.', 404);
         }
 
+        // Directory traversal protection
+        if (str_contains($mediaPath, '..') || str_starts_with($mediaPath, '/') || str_starts_with($mediaPath, '\\')) {
+            return ApiResponse::error('INVALID_MEDIA_PATH', 'Invalid media file path.', 400);
+        }
+
         // Support both private storage and legacy public paths safely
         $filePath = null;
         $candidatePaths = [
@@ -241,9 +255,11 @@ class ConversationController extends Controller
             storage_path("app/public/{$mediaPath}"),
         ];
 
+        $appStorage = realpath(storage_path('app'));
         foreach ($candidatePaths as $candidate) {
-            if (file_exists($candidate) && is_file($candidate)) {
-                $filePath = $candidate;
+            $real = realpath($candidate);
+            if ($real && is_file($real) && $appStorage && str_starts_with($real, $appStorage)) {
+                $filePath = $real;
                 break;
             }
         }

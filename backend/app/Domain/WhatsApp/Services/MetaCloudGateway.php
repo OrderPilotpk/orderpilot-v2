@@ -66,101 +66,156 @@ class MetaCloudGateway implements WhatsAppGateway
 
     public function disconnect(WhatsAppConnection $connection): bool
     {
-        $token = $connection->meta_access_token;
-        if (empty($token) || str_starts_with((string)$token, 'meta_access_token_')) {
-            $token = env('META_SYSTEM_USER_TOKEN');
-        }
-
-        // 1. Unsubscribe App from WABA (Removes app integration on business.facebook.com)
-        if (!empty($connection->meta_waba_id) && !empty($token)) {
-            try {
-                $unsubWaba = Http::timeout(10)
-                    ->withToken($token)
-                    ->delete("https://graph.facebook.com/{$this->graphApiVersion}/{$connection->meta_waba_id}/subscribed_apps");
-
-                Log::info('Meta Cloud API unsubscribed WABA on disconnect', [
-                    'waba_id' => $connection->meta_waba_id,
-                    'status' => $unsubWaba->status(),
-                    'body' => $unsubWaba->json(),
-                ]);
-            } catch (\Throwable $e) {
-                Log::warning('Meta Cloud API WABA unsubscribe exception on disconnect', [
-                    'waba_id' => $connection->meta_waba_id,
-                    'error' => $e->getMessage(),
-                ]);
-            }
-        }
-
-        // 2. Unsubscribe App from Phone Number
-        if (!empty($connection->meta_phone_number_id) && !empty($token)) {
-            try {
-                $unsubPhone = Http::timeout(10)
-                    ->withToken($token)
-                    ->delete("https://graph.facebook.com/{$this->graphApiVersion}/{$connection->meta_phone_number_id}/subscribed_apps");
-
-                Log::info('Meta Cloud API unsubscribed phone on disconnect', [
-                    'phone_number_id' => $connection->meta_phone_number_id,
-                    'status' => $unsubPhone->status(),
-                    'body' => $unsubPhone->json(),
-                ]);
-            } catch (\Throwable $e) {
-                Log::warning('Meta Cloud API phone unsubscribe exception on disconnect', [
-                    'phone_number_id' => $connection->meta_phone_number_id,
-                    'error' => $e->getMessage(),
-                ]);
-            }
-        }
-
-        // 3. Deregister Phone Number from Meta Cloud API infrastructure
-        if (!empty($connection->meta_phone_number_id) && !empty($token)) {
-            try {
-                $deregRes = Http::timeout(10)
-                    ->withToken($token)
-                    ->post("https://graph.facebook.com/{$this->graphApiVersion}/{$connection->meta_phone_number_id}/deregister");
-
-                Log::info('Meta Cloud API deregister attempt on disconnect', [
-                    'phone_number_id' => $connection->meta_phone_number_id,
-                    'status' => $deregRes->status(),
-                    'body' => $deregRes->json(),
-                ]);
-            } catch (\Throwable $e) {
-                Log::warning('Meta Cloud API deregister exception on disconnect', [
-                    'phone_number_id' => $connection->meta_phone_number_id,
-                    'error' => $e->getMessage(),
-                ]);
-            }
-        }
-
-        // 4. Revoke App Permissions & Token on Meta Business Account (business.facebook.com)
-        if (!empty($connection->meta_access_token) && !str_starts_with((string)$connection->meta_access_token, 'meta_access_token_')) {
-            try {
-                $revokeRes = Http::timeout(10)
-                    ->withToken($connection->meta_access_token)
-                    ->delete("https://graph.facebook.com/{$this->graphApiVersion}/me/permissions");
-
-                Log::info('Meta Cloud API revoke access token on disconnect', [
-                    'status' => $revokeRes->status(),
-                    'body' => $revokeRes->json(),
-                ]);
-            } catch (\Throwable $e) {
-                Log::warning('Meta Cloud API revoke access token exception on disconnect', [
-                    'error' => $e->getMessage(),
-                ]);
-            }
-        }
-
         $connection->update([
             'status' => 'disconnected',
             'coex_status' => 'disconnected',
-            'display_phone_number' => null,
-            'phone_number_id' => null,
-            'meta_waba_id' => null,
-            'meta_phone_number_id' => null,
-            'meta_access_token' => null,
             'disconnected_at' => now(),
+            'last_error' => null,
         ]);
 
         return true;
+    }
+
+    /**
+     * Explicitly unsubscribe Meta Cloud phone number webhook.
+     *
+     * Note: Meta's published WhatsApp Graph API reference documents DELETE /{WABA-ID}/subscribed_apps
+     * at the WABA level; there is no documented or supported DELETE /{phone_number_id}/subscribed_apps
+     * endpoint for individual phone numbers. Automatic WABA-level unsubscription is strictly prohibited
+     * because it would destructively unsubscribe webhooks for all other phone numbers and apps sharing the WABA.
+     *
+     * Therefore, phone-level webhook unsubscription is disabled with a truthful unsupported response
+     * and zero provider HTTP calls.
+     */
+    public function unsubscribePhoneWebhook(WhatsAppConnection $connection): array
+    {
+        Log::warning('Meta Cloud API does not support phone-level webhook unsubscription. Automatic WABA-level unsubscription blocked to protect shared WABA setups.', [
+            'connection_id' => $connection->id,
+            'phone_number_id' => $connection->meta_phone_number_id,
+        ]);
+
+        return [
+            'success' => false,
+            'status_code' => 422,
+            'error' => 'Meta Cloud API does not support phone-level webhook unsubscription. Webhooks are managed at the WABA level, and automatic WABA-level unsubscription is disabled to protect shared WABA accounts.',
+            'unsupported' => true,
+        ];
+    }
+
+    /**
+     * Explicitly deregister phone number from Meta Cloud API infrastructure.
+     */
+    public function deregisterPhoneNumber(WhatsAppConnection $connection): array
+    {
+        $token = $connection->meta_access_token;
+        if (empty($token) || str_starts_with((string) $token, 'meta_access_token_')) {
+            $token = config('services.meta.system_user_token') ?: env('META_SYSTEM_USER_TOKEN');
+        }
+
+        if (empty($connection->meta_phone_number_id) || empty($token)) {
+            return [
+                'success' => false,
+                'status_code' => 422,
+                'error' => 'Missing meta_phone_number_id or valid access token.',
+            ];
+        }
+
+        try {
+            $response = Http::timeout(10)
+                ->withToken($token)
+                ->post("https://graph.facebook.com/{$this->graphApiVersion}/{$connection->meta_phone_number_id}/deregister");
+
+            if ($response->successful()) {
+                Log::info('Meta Cloud API deregistered phone number', [
+                    'connection_id' => $connection->id,
+                    'phone_number_id' => $connection->meta_phone_number_id,
+                    'status' => $response->status(),
+                ]);
+
+                return [
+                    'success' => true,
+                    'status_code' => $response->status(),
+                    'data' => $response->json(),
+                ];
+            }
+
+            Log::warning('Meta Cloud API phone deregistration failed', [
+                'connection_id' => $connection->id,
+                'phone_number_id' => $connection->meta_phone_number_id,
+                'status' => $response->status(),
+                'response' => $response->json(),
+            ]);
+
+            return [
+                'success' => false,
+                'status_code' => $response->status(),
+                'error' => $response->json('error.message') ?? 'Provider failed to deregister phone number.',
+                'raw' => $response->json(),
+            ];
+        } catch (\Throwable $e) {
+            Log::error('Meta Cloud API phone deregistration exception', [
+                'connection_id' => $connection->id,
+                'error' => $e->getMessage(),
+            ]);
+
+            return [
+                'success' => false,
+                'status_code' => 500,
+                'error' => 'Provider request timed out or network error: ' . $e->getMessage(),
+            ];
+        }
+    }
+
+    /**
+     * Explicitly revoke Meta access token permissions on Meta Business Account.
+     */
+    public function revokeAccessToken(WhatsAppConnection $connection): array
+    {
+        $token = $connection->meta_access_token;
+
+        // 1. Guard against unconfigured or mock tokens
+        if (empty($token) || str_starts_with((string) $token, 'meta_access_token_') || str_starts_with((string) $token, 'mock_')) {
+            Log::warning('Attempted to revoke unconfigured or mock Meta access token', [
+                'connection_id' => $connection->id,
+            ]);
+
+            return [
+                'success' => false,
+                'status_code' => 422,
+                'error_code' => 'META_REVOKE_UNSUPPORTED',
+                'error' => 'Cannot revoke unconfigured or mock access token.',
+            ];
+        }
+
+        // 2. Guard against revoking platform system user token
+        $systemToken = config('services.meta.system_user_token') ?: env('META_SYSTEM_USER_TOKEN');
+        if (! empty($systemToken) && $token === $systemToken) {
+            Log::warning('Attempted to revoke protected platform system user token', [
+                'connection_id' => $connection->id,
+            ]);
+
+            return [
+                'success' => false,
+                'status_code' => 422,
+                'error_code' => 'META_REVOKE_FAILED',
+                'error' => 'Cannot revoke platform system user token. System token is protected.',
+            ];
+        }
+
+        // 3. Destructive token revocation via DELETE /me/permissions is disabled:
+        // Neither token prefix (e.g. EAA) nor absence of duplicates in local DB
+        // proves actual merchant-exclusive token ownership. Fails closed with 0 external HTTP calls.
+        Log::warning('Meta token revocation requested but disabled: verified token ownership and supported revocation semantics are unavailable', [
+            'connection_id' => $connection->id,
+            'business_id' => $connection->business_id,
+        ]);
+
+        return [
+            'success' => false,
+            'status_code' => 422,
+            'error_code' => 'META_REVOKE_UNSUPPORTED',
+            'error' => 'Destructive Meta token revocation is disabled. Verified merchant-exclusive token ownership and safe revocation semantics are not currently supported.',
+        ];
     }
 
     public function reconnect(WhatsAppConnection $connection): array
@@ -242,10 +297,29 @@ class MetaCloudGateway implements WhatsAppGateway
                 'response' => $response->json(),
             ]);
 
+            $statusCode = $response->status();
+            $isUncertain = in_array($statusCode, [409, 500, 502, 503, 504]);
+
             return [
                 'success' => false,
+                'status_code' => $statusCode,
                 'error' => $response->json('error.message') ?? 'Failed to send Meta Cloud message',
                 'details' => $response->json('error'),
+                'uncertain' => $isUncertain,
+                'retryable' => (bool) in_array($statusCode, [429]),
+            ];
+        } catch (\Illuminate\Http\Client\ConnectionException $e) {
+            Log::error('Meta Cloud API sendMessage timeout/connection exception', [
+                'connection_id' => $connection->id,
+                'error' => $e->getMessage(),
+            ]);
+
+            return [
+                'success' => false,
+                'status_code' => 504,
+                'error' => 'Meta Cloud timeout: '.$e->getMessage(),
+                'uncertain' => true,
+                'retryable' => false,
             ];
         } catch (\Throwable $e) {
             Log::error('Meta Cloud API sendMessage exception', [
@@ -253,9 +327,14 @@ class MetaCloudGateway implements WhatsAppGateway
                 'error' => $e->getMessage(),
             ]);
 
+            $isTimeout = str_contains(strtolower($e->getMessage()), 'timed out') || str_contains(strtolower($e->getMessage()), 'timeout');
+
             return [
                 'success' => false,
+                'status_code' => $isTimeout ? 504 : 500,
                 'error' => $e->getMessage(),
+                'uncertain' => $isTimeout,
+                'retryable' => false,
             ];
         }
     }
@@ -286,7 +365,7 @@ class MetaCloudGateway implements WhatsAppGateway
 
         try {
             // Step 1: Request media URL from Meta Graph API
-            $urlRes = Http::timeout(10)
+            $urlRes = Http::timeout(5)
                 ->withToken($token)
                 ->get("https://graph.facebook.com/{$this->graphApiVersion}/{$mediaId}");
 
@@ -311,7 +390,7 @@ class MetaCloudGateway implements WhatsAppGateway
             }
 
             // Step 2: Download raw binary media bytes from Meta CDN
-            $fileRes = Http::timeout(20)
+            $fileRes = Http::timeout(8)
                 ->withToken($token)
                 ->get($downloadUrl);
 
@@ -326,6 +405,15 @@ class MetaCloudGateway implements WhatsAppGateway
             $binaryContent = $fileRes->body();
             if (empty($binaryContent)) {
                 Log::error('Meta Cloud API downloadMedia returned empty binary content', ['media_id' => $mediaId]);
+                return null;
+            }
+
+            $maxBinarySize = 25 * 1024 * 1024;
+            if (strlen($binaryContent) > $maxBinarySize) {
+                Log::warning('Meta Cloud API downloadMedia binary exceeded max allowed size', [
+                    'media_id' => $mediaId,
+                    'size' => strlen($binaryContent),
+                ]);
                 return null;
             }
 

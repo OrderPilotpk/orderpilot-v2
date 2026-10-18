@@ -21,6 +21,10 @@ export class WebhookDispatcher {
   private isProcessingOutbox = false;
   private retryTimers = new Map<string, NodeJS.Timeout>();
   private sweepTimer?: NodeJS.Timeout;
+  private durabilityLossCount = 0;
+  private lastWriteError?: string;
+  private isOutboxHealthy = true;
+  private static readonly MAX_INLINE_MEDIA_BYTES = 256 * 1024; // 256 KB
 
   constructor(webhookUrl: string, secret: string, outboxDir = './sessions/.outbox') {
     this.webhookUrl = webhookUrl;
@@ -31,6 +35,8 @@ export class WebhookDispatcher {
       try {
         fs.mkdirSync(this.outboxDir, { recursive: true });
       } catch (err: any) {
+        this.isOutboxHealthy = false;
+        this.lastWriteError = err?.message || String(err);
         logger.error({ err: err?.message, dir: this.outboxDir }, 'Failed to create outbox directory');
       }
     }
@@ -40,18 +46,93 @@ export class WebhookDispatcher {
     return this.outboxDir;
   }
 
+  getOutboxHealth(): {
+    healthy: boolean;
+    outboxDir: string;
+    pendingCount: number;
+    durabilityLossCount: number;
+    lastWriteError?: string;
+  } {
+    let pendingCount = 0;
+    try {
+      if (fs.existsSync(this.outboxDir)) {
+        pendingCount = fs.readdirSync(this.outboxDir).filter((f) => f.endsWith('.json') && !f.includes('.tmp_')).length;
+      }
+    } catch {}
+
+    return {
+      healthy: this.isOutboxHealthy && this.durabilityLossCount === 0,
+      outboxDir: this.outboxDir,
+      pendingCount,
+      durabilityLossCount: this.durabilityLossCount,
+      lastWriteError: this.lastWriteError,
+    };
+  }
+
   private getEventFilePath(eventId: string): string {
     return path.join(this.outboxDir, `${eventId}.json`);
   }
 
-  private saveEventToOutbox(event: GatewayEvent): void {
+  private boundEventForOutbox(event: GatewayEvent): GatewayEvent {
+    if (!event.payload || typeof event.payload !== 'object') {
+      return event;
+    }
+
+    let payloadClone: any;
     try {
+      payloadClone = JSON.parse(JSON.stringify(event.payload));
+    } catch {
+      return event;
+    }
+
+    const boundValue = (val: any): any => {
+      if (typeof val === 'string') {
+        if (val.length > WebhookDispatcher.MAX_INLINE_MEDIA_BYTES) {
+          return val.substring(0, WebhookDispatcher.MAX_INLINE_MEDIA_BYTES) + '... [truncated_for_outbox_durability]';
+        }
+        return val;
+      }
+      if (Array.isArray(val)) {
+        return val.map(boundValue);
+      }
+      if (val && typeof val === 'object') {
+        for (const k of Object.keys(val)) {
+          val[k] = boundValue(val[k]);
+        }
+      }
+      return val;
+    };
+
+    boundValue(payloadClone);
+
+    return {
+      ...event,
+      payload: payloadClone,
+    };
+  }
+
+  saveEventToOutbox(event: GatewayEvent): { persisted: boolean; error?: string } {
+    try {
+      if (!fs.existsSync(this.outboxDir)) {
+        fs.mkdirSync(this.outboxDir, { recursive: true });
+      }
       const filePath = this.getEventFilePath(event.event_id);
       const tmpPath = `${filePath}.tmp_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
-      fs.writeFileSync(tmpPath, JSON.stringify(event, null, 2), 'utf-8');
+      const boundedEvent = this.boundEventForOutbox(event);
+      fs.writeFileSync(tmpPath, JSON.stringify(boundedEvent, null, 2), 'utf-8');
       fs.renameSync(tmpPath, filePath);
+      this.isOutboxHealthy = true;
+      return { persisted: true };
     } catch (err: any) {
-      logger.error({ eventId: event.event_id, err: err?.message }, 'Failed to write event to durable outbox');
+      const errorMsg = err?.message || String(err);
+      this.durabilityLossCount++;
+      this.lastWriteError = errorMsg;
+      this.isOutboxHealthy = false;
+      logger.error(
+        { eventId: event.event_id, err: errorMsg, durabilityLossCount: this.durabilityLossCount },
+        'CRITICAL: Failed to write event to durable outbox - persistence durability compromised'
+      );
+      return { persisted: false, error: errorMsg };
     }
   }
 
@@ -99,8 +180,21 @@ export class WebhookDispatcher {
       const now = Date.now();
 
       for (const file of files) {
-        if (!file.endsWith('.json') || file.includes('.tmp_')) continue;
         const filePath = path.join(this.outboxDir, file);
+
+        // Prune stale temporary files (> 5 minutes old)
+        if (file.includes('.tmp_')) {
+          try {
+            const stats = fs.statSync(filePath);
+            if (now - stats.mtimeMs > 300000) {
+              fs.unlinkSync(filePath);
+              logger.debug({ file }, 'Cleaned up stale outbox temporary file');
+            }
+          } catch {}
+          continue;
+        }
+
+        if (!file.endsWith('.json')) continue;
 
         try {
           const raw = fs.readFileSync(filePath, 'utf-8');
@@ -132,7 +226,11 @@ export class WebhookDispatcher {
     }
   }
 
-  async dispatch(eventType: string, sessionId: string, payload: any): Promise<{ unknownSession?: boolean; success?: boolean; eventId: string }> {
+  async dispatch(
+    eventType: string,
+    sessionId: string,
+    payload: any
+  ): Promise<{ unknownSession?: boolean; success?: boolean; eventId: string; persisted: boolean; persistenceError?: string }> {
     const eventId = `evt_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`;
     const event: GatewayEvent = {
       event_id: eventId,
@@ -145,11 +243,16 @@ export class WebhookDispatcher {
     };
 
     // 1. Durably save to outbox before HTTP attempt
-    this.saveEventToOutbox(event);
+    const persistResult = this.saveEventToOutbox(event);
 
     // 2. Attempt delivery to Laravel
     const result = await this.deliverEvent(event);
-    return { ...result, eventId };
+    return {
+      ...result,
+      eventId,
+      persisted: persistResult.persisted,
+      persistenceError: persistResult.error,
+    };
   }
 
   private async deliverEvent(event: GatewayEvent): Promise<{ unknownSession?: boolean; success?: boolean }> {
@@ -187,7 +290,13 @@ export class WebhookDispatcher {
       );
 
       // Durably save updated retry count and next_attempt_at
-      this.saveEventToOutbox(event);
+      const persistUpdate = this.saveEventToOutbox(event);
+      if (!persistUpdate.persisted) {
+        logger.warn(
+          { eventId: event.event_id, err: persistUpdate.error },
+          'Failed to update retry state in durable outbox, relying on in-memory timer'
+        );
+      }
 
       // Schedule in-memory retry timer for rapid recovery
       this.scheduleRetry(event, delayMs);

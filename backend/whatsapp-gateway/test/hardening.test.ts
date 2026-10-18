@@ -136,6 +136,74 @@ async function runTests() {
     console.log('✓ [Point 4 C & D] Backend recovery delivered exact same event_id and unlinked file upon 2xx ACK');
 
     dispatcherAfterRestart.cleanup();
+
+    // =========================================================================
+    // 4. Observable Disk Write Failure & Durability Loss Signaling (F06)
+    // =========================================================================
+    // Use an unwritable / invalid outbox directory path
+    const unwritableDir = path.resolve(__dirname, '../non_existent_drive_or_bad_path/invalid_outbox_\0_null');
+    const unwritableDispatcher = new WebhookDispatcher(webhookUrl, 'test-secret', unwritableDir);
+    const failPersistResult = await unwritableDispatcher.dispatch('message.received', 'sess_test_1', { text: 'Test' });
+
+    assert.strictEqual(failPersistResult.persisted, false, 'Dispatch must report persisted: false when disk write fails');
+    assert.ok(failPersistResult.persistenceError, 'persistenceError must capture error description');
+
+    const degradedHealth = unwritableDispatcher.getOutboxHealth();
+    assert.strictEqual(degradedHealth.healthy, false, 'Outbox health must be marked degraded after durability loss');
+    assert.strictEqual(degradedHealth.durabilityLossCount, 1, 'durabilityLossCount must record failure');
+    unwritableDispatcher.cleanup();
+    console.log('✓ [F06 - Point 1] Disk write failure is observable and signals durability loss');
+
+    // =========================================================================
+    // 5. Payload Bounding Against Disk Quota Exhaustion (F06)
+    // =========================================================================
+    serverShouldFail = true;
+    const boundedDispatcher = new WebhookDispatcher(webhookUrl, 'test-secret', testOutboxDir);
+    const hugeMediaBase64 = 'A'.repeat(500 * 1024); // 500 KB base64
+    const boundedResult = await boundedDispatcher.dispatch('message.received', 'sess_test_1', {
+      whatsapp_message_id: 'wamid_huge_123',
+      from_phone: '923001234567',
+      audio: {
+        mimetype: 'audio/ogg',
+        base64: hugeMediaBase64,
+      },
+    });
+
+    assert.strictEqual(boundedResult.persisted, true, 'Bounded event persisted to disk');
+    const outboxFiles = fs.readdirSync(testOutboxDir).filter((f) => f.endsWith('.json') && !f.includes('.tmp_'));
+    assert.ok(outboxFiles.length >= 1, 'Event file exists in outbox');
+
+    const savedEventContent = fs.readFileSync(path.join(testOutboxDir, outboxFiles[0]), 'utf-8');
+    const parsedSavedEvent = JSON.parse(savedEventContent);
+    assert.strictEqual(parsedSavedEvent.payload.whatsapp_message_id, 'wamid_huge_123', 'Envelope metadata preserved');
+    assert.strictEqual(parsedSavedEvent.payload.audio.mimetype, 'audio/ogg', 'Media mimetype preserved');
+    assert.ok(parsedSavedEvent.payload.audio.base64.length < 300 * 1024, 'Base64 string was bounded below 300KB');
+    assert.ok(parsedSavedEvent.payload.audio.base64.includes('[truncated_for_outbox_durability]'), 'Carries truncation indicator');
+    console.log('✓ [F06 - Point 2] Oversized payload bounded and truncated for outbox persistence');
+
+    // =========================================================================
+    // 6. Stale Temporary File Garbage Collection (F06)
+    // =========================================================================
+    const staleTmpFile = path.join(testOutboxDir, 'evt_stale_abandoned.tmp_123456789_abcd');
+    fs.writeFileSync(staleTmpFile, 'abandoned temp file content', 'utf-8');
+    // Set modification time to 10 minutes ago
+    const tenMinutesAgo = new Date(Date.now() - 600000);
+    fs.utimesSync(staleTmpFile, tenMinutesAgo, tenMinutesAgo);
+
+    assert.ok(fs.existsSync(staleTmpFile), 'Stale temp file created');
+    await boundedDispatcher.sweepOutbox();
+    assert.strictEqual(fs.existsSync(staleTmpFile), false, 'Stale temp file pruned during outbox sweep');
+    console.log('✓ [F06 - Point 3] Abandoned stale .tmp_* files pruned during outbox sweep');
+
+    // =========================================================================
+    // 7. Outbox Health Telemetry & Status Reporting (F06)
+    // =========================================================================
+    const health = boundedDispatcher.getOutboxHealth();
+    assert.strictEqual(typeof health.healthy, 'boolean', 'Health status is boolean');
+    assert.strictEqual(typeof health.pendingCount, 'number', 'Pending count is number');
+    assert.strictEqual(health.durabilityLossCount, 0, 'Zero durability loss on healthy outbox');
+    boundedDispatcher.cleanup();
+    console.log('✓ [F06 - Point 4] Outbox health reporting verified');
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
     if (fs.existsSync(testOutboxDir)) {

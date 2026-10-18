@@ -25,7 +25,11 @@ assert.strictEqual(isBackwardTransition('delivered', 'sent'), true, 'delivered -
 assert.strictEqual(isBackwardTransition('sent', 'sent'), true, 'sent -> sent is a no-op / duplicate');
 assert.strictEqual(isBackwardTransition('sent', 'delivered'), false, 'sent -> delivered is valid progression');
 assert.strictEqual(isBackwardTransition('delivered', 'read'), false, 'delivered -> read is valid progression');
-console.log('✓ isBackwardTransition enforces forward-only status progression');
+assert.strictEqual(isBackwardTransition('failed', 'delivered'), false, 'failed -> delivered is valid forward recovery');
+assert.strictEqual(isBackwardTransition('failed', 'read'), false, 'failed -> read is valid forward recovery');
+assert.strictEqual(isBackwardTransition('failed', 'sent'), false, 'failed -> sent is valid forward recovery');
+assert.strictEqual(isBackwardTransition('failed', 'failed'), true, 'failed -> failed is a no-op / duplicate');
+console.log('✓ isBackwardTransition enforces forward-only status progression and forward recovery');
 
 // 3. Test Tracker with duplicate sent status emitted once
 const tracker = new MessageStatusTracker();
@@ -80,6 +84,28 @@ const resReadToDelivered = tracker.evaluateUpdate(
 );
 assert.strictEqual(resReadToDelivered.shouldDispatch, false, 'read -> delivered must be ignored');
 console.log('✓ read -> delivered ignored');
+
+// 5b. Test tracker recovery: message marked failed by socket error, then receives delivery ACK & read ACK
+const trackerRecover = new MessageStatusTracker();
+const recoverMsgId = 'msg_failed_then_delivered';
+trackerRecover.trackOutboundMessage(sessionId, recoverMsgId, 'failed');
+
+const resRecoverDelivered = trackerRecover.evaluateUpdate(
+  sessionId,
+  { id: recoverMsgId, fromMe: true, remoteJid: '923001234567@s.whatsapp.net' },
+  3 // DELIVERY_ACK
+);
+assert.strictEqual(resRecoverDelivered.shouldDispatch, true, 'Delivery ACK must recover failed message');
+assert.strictEqual(resRecoverDelivered.normalizedStatus, 'delivered');
+
+const resRecoverRead = trackerRecover.evaluateUpdate(
+  sessionId,
+  { id: recoverMsgId, fromMe: true, remoteJid: '923001234567@s.whatsapp.net' },
+  4 // READ
+);
+assert.strictEqual(resRecoverRead.shouldDispatch, true, 'Read ACK must advance delivered message');
+assert.strictEqual(resRecoverRead.normalizedStatus, 'read');
+console.log('✓ tracker recovers failed message upon authoritative delivered and read ACKs');
 
 // 6. Inbound/customer receipt does not create status callback
 const inboundMsgId = 'msg_inbound_from_customer';

@@ -255,8 +255,6 @@ class AgentRuntime
             $intent = 'catalog_query';
         }
 
-        $confidence = ! empty($usedTools) ? 0.98 : 0.90;
-
         $sanitizedReply = \App\Domain\AI\Services\AiResponseSanitizer::sanitize($finalReply) ?? '';
 
         $echoRes = $this->qualityGuard->removeQuestionEcho($sanitizedReply, $incomingText);
@@ -358,11 +356,40 @@ class AgentRuntime
         $factualValidationStatus = $validationRes['status'];
         $factualViolations = $validationRes['violations'];
 
+        // Calibrated confidence and explicit provenance (Stage 2B / F15)
+        $isFactualViolation = in_array($factualValidationStatus, ['rejected', 'unsupported_facts'], true) || ! empty($factualViolations);
+        $isFactualRepaired = in_array($factualValidationStatus, ['repaired', 'claims_repaired'], true);
+        $isBypassedNonMenu = $factualValidationStatus === 'bypassed_non_menu';
+
+        $calibratedConfidence = match (true) {
+            $handoffRequired => 0.20,
+            $isFactualViolation => 0.35,
+            $isFactualRepaired => 0.75,
+            $qualityFailureReason !== null => 0.65,
+            ! empty($usedTools) => 0.95,
+            $isBypassedNonMenu => 0.88,
+            default => 0.85,
+        };
+
+        $provenance = [
+            'confidence_type' => 'heuristic_calibrated',
+            'grounded' => ! $isFactualViolation && (! empty($usedTools) || $isBypassedNonMenu),
+            'tool_count' => count($usedTools),
+            'factual_validation_status' => $factualValidationStatus,
+            'factual_violations_count' => count($factualViolations),
+            'quality_repair_attempted' => $qualityRepairAttempted,
+            'quality_repair_succeeded' => $qualityRepairSucceeded,
+            'language_degraded' => $qualityFailureReason !== null,
+            'clarification_requested' => str_contains($finalReply, '?') || str_contains($finalReply, 'specify') || str_contains($finalReply, 'bata'),
+        ];
+
         return [
             'reply' => trim($finalReply),
             'used_tools' => array_values(array_unique($usedTools)),
             'intent' => $intent,
-            'confidence' => $confidence,
+            'confidence' => $calibratedConfidence,
+            'confidence_type' => 'heuristic_calibrated',
+            'provenance' => $provenance,
             'handoff_required' => $handoffRequired,
             'provider' => $lastProvider ?? 'unknown',
             'model' => $lastModel ?? $this->client->getModel(),

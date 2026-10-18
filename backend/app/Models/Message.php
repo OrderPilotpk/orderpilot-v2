@@ -24,6 +24,7 @@ class Message extends Model
         'content',
         'message_type',
         'status',
+        'turn_sequence',
         'metadata',
         'deleted_by',
         'created_at',
@@ -33,6 +34,7 @@ class Message extends Model
     {
         return [
             'metadata' => 'array',
+            'turn_sequence' => 'integer',
         ];
     }
 
@@ -44,5 +46,19 @@ class Message extends Model
     public function getMediaPathAttribute(): ?string
     {
         return $this->metadata['media_path'] ?? null;
+    }
+
+    public function getDeliveredAtAttribute(): ?\Carbon\Carbon
+    {
+        return isset($this->metadata['delivered_at'])
+            ? \Carbon\Carbon::parse($this->metadata['delivered_at'])
+            : null;
+    }
+
+    public function getReadAtAttribute(): ?\Carbon\Carbon
+    {
+        return isset($this->metadata['read_at'])
+            ? \Carbon\Carbon::parse($this->metadata['read_at'])
+            : null;
     }
 }

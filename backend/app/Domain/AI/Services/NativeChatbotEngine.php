@@ -100,6 +100,25 @@ class NativeChatbotEngine implements ChatbotEngine
             $historyQuery->where('created_at', '>=', $sessionStart);
         }
 
+        // A newly ingested later customer turn may already be stored while this
+        // turn is running. Never let it enter this turn's model context. Legacy
+        // rows predate sequencing, so retain their timestamp boundary.
+        if ($incomingMessage->turn_sequence !== null) {
+            $historyQuery->where(function ($query) use ($incomingMessage) {
+                $query->where('direction', '!=', 'inbound')
+                    ->orWhere(function ($inbound) use ($incomingMessage) {
+                        $inbound->where('direction', 'inbound')
+                            ->where(function ($sequenced) use ($incomingMessage) {
+                                $sequenced->where('turn_sequence', '<', $incomingMessage->turn_sequence)
+                                    ->orWhere(function ($legacy) use ($incomingMessage) {
+                                        $legacy->whereNull('turn_sequence')
+                                            ->where('created_at', '<', $incomingMessage->created_at);
+                                    });
+                            });
+                    });
+            });
+        }
+
         $recentMessages = $historyQuery
             ->latest('created_at')
             ->limit(10)
@@ -117,9 +136,28 @@ class NativeChatbotEngine implements ChatbotEngine
             ?? $incomingMessage->metadata['file_path']
             ?? null;
 
+        $resolvedVoicePath = null;
+        if (! empty($voiceFilePath)) {
+            if (file_exists($voiceFilePath)) {
+                $resolvedVoicePath = $voiceFilePath;
+            } else {
+                $candidates = [
+                    storage_path("app/private/{$voiceFilePath}"),
+                    storage_path("app/{$voiceFilePath}"),
+                    storage_path("app/public/{$voiceFilePath}"),
+                ];
+                foreach ($candidates as $candidate) {
+                    if (file_exists($candidate)) {
+                        $resolvedVoicePath = $candidate;
+                        break;
+                    }
+                }
+            }
+        }
+
         $isVoice = $incomingMessage->message_type === 'audio'
             || ! empty($audioBase64)
-            || (! empty($voiceFilePath) && file_exists($voiceFilePath));
+            || (! empty($resolvedVoicePath) && file_exists($resolvedVoicePath));
 
         $inputModality = $isVoice ? 'voice' : 'text';
 
@@ -161,9 +199,9 @@ class NativeChatbotEngine implements ChatbotEngine
             $options
         );
 
-        if (empty($audioBase64) && ! empty($voiceFilePath) && file_exists($voiceFilePath) && $business->hasFeature('voice_ordering')) {
+        if (empty($audioBase64) && ! empty($resolvedVoicePath) && file_exists($resolvedVoicePath) && $business->hasFeature('voice_ordering')) {
             try {
-                $audioBase64 = base64_encode(file_get_contents($voiceFilePath));
+                $audioBase64 = base64_encode(file_get_contents($resolvedVoicePath));
             } catch (\Throwable $e) {
                 Log::warning('Failed to read voice file contents for AI runtime: '.$e->getMessage());
             }
