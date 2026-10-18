@@ -1,7 +1,15 @@
+import { useEffect } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { conversationsApi } from '../api/conversations.api';
 import { useWorkspaceStore } from '../store/workspace.store';
 import { ConversationFilter } from '../types';
+
+const isDocumentHidden = () => typeof document !== 'undefined' && document.visibilityState === 'hidden';
+
+export const getAdaptivePollingInterval = (baseIntervalMs: number, pollingEnabled?: boolean): number | false => {
+  if (!pollingEnabled) return false;
+  return isDocumentHidden() ? false : baseIntervalMs;
+};
 
 export function useInbox(options: {
   enabled?: boolean;
@@ -15,6 +23,18 @@ export function useInbox(options: {
   const businessId = currentWorkspace?.id || 'default';
   const filter = options.filter || 'all';
 
+  // F12: Immediate catch-up refetch when tab returns to visible state
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible' && options.polling) {
+        queryClient.invalidateQueries({ queryKey: ['conversations', businessId] });
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    return () => document.removeEventListener('visibilitychange', handleVisibilityChange);
+  }, [businessId, options.polling, queryClient]);
+
   const conversationsQuery = useQuery({
     queryKey: ['conversations', businessId, filter, options.page || 1, options.search || ''],
     queryFn: () =>
@@ -24,7 +44,9 @@ export function useInbox(options: {
         filter: options.filter,
       }),
     enabled: options.enabled ?? true,
-    refetchInterval: options.polling ? 5000 : false,
+    refetchInterval: () => getAdaptivePollingInterval(5000, options.polling),
+    refetchIntervalInBackground: false,
+    refetchOnWindowFocus: true,
   });
 
   const sendMessageMutation = useMutation({
@@ -205,7 +227,9 @@ export function useConversationMessages(
       });
     },
     enabled: Boolean(conversationId) && (options.enabled ?? true),
-    refetchInterval: options.polling ? 4000 : false,
+    refetchInterval: () => getAdaptivePollingInterval(4000, options.polling),
+    refetchIntervalInBackground: false,
+    refetchOnWindowFocus: true,
   });
 }
 
@@ -220,7 +244,9 @@ export function useActiveOrder(conversationId: string | null, options: { enabled
       return conversationsApi.getActiveOrder(conversationId);
     },
     enabled: Boolean(conversationId) && (options.enabled ?? true),
-    refetchInterval: options.polling ? 8000 : false,
+    refetchInterval: () => getAdaptivePollingInterval(8000, options.polling),
+    refetchIntervalInBackground: false,
+    refetchOnWindowFocus: true,
   });
 }
 
@@ -235,7 +261,9 @@ export function usePresence(conversationId: string | null, options: { enabled?: 
       return conversationsApi.getPresence(conversationId);
     },
     enabled: Boolean(conversationId) && (options.enabled ?? true),
-    refetchInterval: options.polling ? 10000 : false,
+    refetchInterval: () => getAdaptivePollingInterval(10000, options.polling),
+    refetchIntervalInBackground: false,
+    refetchOnWindowFocus: true,
   });
 }
 

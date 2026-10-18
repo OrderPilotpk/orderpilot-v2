@@ -589,7 +589,7 @@ class WhatsAppInboxHardeningTest extends TestCase
                 'from_phone' => '+923008889900',
                 'content' => 'Here is my receipt',
                 'message_type' => 'image',
-                'image_base64' => base64_encode('fake_image_bytes'),
+                'image_base64' => base64_encode("\xFF\xD8\xFF\xE0fake_image_bytes"),
                 'mime_type' => 'image/jpeg',
             ],
         ]);

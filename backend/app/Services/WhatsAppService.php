@@ -108,9 +108,32 @@ class WhatsAppService
         return $res;
     }
 
-    public function disconnect(Business $business): bool
+    public function resolveTargetConnection(Business $business, ?string $connectionId = null): ?WhatsAppConnection
     {
-        $connection = $this->getConnection($business);
+        if ($connectionId) {
+            return WhatsAppConnection::where('business_id', $business->id)->find($connectionId);
+        }
+
+        $connections = WhatsAppConnection::where('business_id', $business->id)->get();
+        if ($connections->count() === 1) {
+            return $connections->first();
+        }
+
+        if ($connections->isEmpty()) {
+            return $this->getConnection($business);
+        }
+
+        Log::warning("Ambiguous WhatsApp connection target for business {$business->id}: multiple connections exist without specified connection_id");
+
+        return null;
+    }
+
+    public function disconnect(Business $business, ?string $connectionId = null): bool
+    {
+        $connection = $this->resolveTargetConnection($business, $connectionId);
+        if (! $connection) {
+            return false;
+        }
 
         try {
             $this->gateway->disconnect($connection);
@@ -118,18 +141,52 @@ class WhatsAppService
             Log::warning('WhatsApp gateway disconnect call failed', ['error' => $e->getMessage()]);
         }
 
+        if ($connection->isMetaCloud()) {
+            $connection->update([
+                'status' => 'disconnected',
+                'coex_status' => 'disconnected',
+                'disconnected_at' => now(),
+                'last_error' => null,
+            ]);
+        } else {
+            $connection->update([
+                'status' => 'disconnected',
+                'qr_code' => null,
+                'disconnected_at' => now(),
+                'last_error' => null,
+            ]);
+        }
+
+        event(new WhatsAppConnectionUpdated($connection));
+
+        return true;
+    }
+
+    public function pause(Business $business, ?string $connectionId = null): bool
+    {
+        $connection = $this->resolveTargetConnection($business, $connectionId);
+        if (! $connection || $connection->status !== 'connected') {
+            return false;
+        }
+
         $connection->update([
-            'status' => 'disconnected',
-            'display_phone_number' => null,
-            'phone_number_id' => null,
-            'meta_waba_id' => null,
-            'meta_phone_number_id' => null,
-            'meta_access_token' => null,
-            'coex_enabled' => false,
-            'coex_status' => null,
-            'qr_code' => null,
-            'disconnected_at' => now(),
-            'last_error' => null,
+            'status' => 'paused',
+        ]);
+
+        event(new WhatsAppConnectionUpdated($connection));
+
+        return true;
+    }
+
+    public function resume(Business $business, ?string $connectionId = null): bool
+    {
+        $connection = $this->resolveTargetConnection($business, $connectionId);
+        if (! $connection || $connection->status !== 'paused') {
+            return false;
+        }
+
+        $connection->update([
+            'status' => 'connected',
         ]);
 
         event(new WhatsAppConnectionUpdated($connection));

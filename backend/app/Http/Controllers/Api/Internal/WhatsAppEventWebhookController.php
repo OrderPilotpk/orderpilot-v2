@@ -29,6 +29,7 @@ class WhatsAppEventWebhookController extends Controller
             'event_id' => 'required|string',
             'event_type' => 'required|string',
             'session_id' => 'required|string',
+            'connection_id' => 'nullable|string',
             'occurred_at' => 'nullable|string',
             'payload' => 'present|array',
         ]);

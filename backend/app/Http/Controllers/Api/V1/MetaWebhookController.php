@@ -104,17 +104,31 @@ class MetaWebhookController extends Controller
 
                 $accountEvent = $value['event'] ?? $value['event_type'] ?? null;
                 if ($accountEvent === 'PARTNER_APP_UNINSTALLED' || $accountEvent === 'PARTNER_REMOVED') {
-                    Log::info("Meta account uninstalled/removed event received for WABA: {$wabaId}");
-                    $unsubConn = WhatsAppConnection::where(function ($q) use ($phoneNumberId, $wabaId) {
-                        if ($phoneNumberId) {
-                            $q->where('meta_phone_number_id', $phoneNumberId);
-                        }
-                        if ($wabaId) {
-                            $q->orWhere('meta_waba_id', $wabaId);
-                        }
-                    })->first();
+                    Log::info("Meta account uninstalled/removed event received for WABA: {$wabaId}, phone: {$phoneNumberId}");
+                    $unsubConns = collect();
 
-                    if ($unsubConn) {
+                    if ($phoneNumberId) {
+                        $query = WhatsAppConnection::where('meta_phone_number_id', $phoneNumberId);
+                        if ($wabaId) {
+                            $query->where(function ($q) use ($wabaId) {
+                                $q->whereNull('meta_waba_id')->orWhere('meta_waba_id', $wabaId);
+                            });
+                        }
+                        $unsubConns = $query->get();
+                    } elseif ($wabaId) {
+                        $matching = WhatsAppConnection::where('meta_waba_id', $wabaId)->get();
+                        if ($matching->count() === 1) {
+                            $unsubConns = $matching;
+                        } else {
+                            Log::warning("Ambiguous shared-WABA uninstall event ignored to prevent wiping arbitrary connections", [
+                                'waba_id' => $wabaId,
+                                'matching_connections_count' => $matching->count(),
+                            ]);
+                            continue;
+                        }
+                    }
+
+                    foreach ($unsubConns as $unsubConn) {
                         $unsubConn->update([
                             'status' => 'disconnected',
                             'coex_status' => 'disconnected',
@@ -130,23 +144,48 @@ class MetaWebhookController extends Controller
                     continue;
                 }
 
-                // Resolve active WhatsApp Connection by phone_number_id or waba_id
+                // Resolve active WhatsApp Connection: prefer exact phone_number_id matching,
+                // verify WABA consistency when present, and fail closed for ambiguous WABA-only events
                 $connection = null;
-                if ($phoneNumberId || $wabaId) {
-                    $connection = WhatsAppConnection::where(function ($q) use ($phoneNumberId, $wabaId) {
-                        if ($phoneNumberId) {
-                            $q->where('meta_phone_number_id', $phoneNumberId);
-                        }
-                        if ($wabaId) {
-                            $q->orWhere('meta_waba_id', $wabaId);
-                        }
-                    })
-                    ->where('transport', 'meta_cloud')
-                    ->where('status', '!=', 'disconnected')
-                    ->first();
+                if ($phoneNumberId) {
+                    $query = WhatsAppConnection::where('meta_phone_number_id', $phoneNumberId)
+                        ->where('transport', 'meta_cloud')
+                        ->where('status', '!=', 'disconnected');
+
+                    if ($wabaId) {
+                        $query->where(function ($q) use ($wabaId) {
+                            $q->whereNull('meta_waba_id')->orWhere('meta_waba_id', $wabaId);
+                        });
+                    }
+
+                    $matching = $query->get();
+                    if ($matching->count() === 1) {
+                        $connection = $matching->first();
+                    } elseif ($matching->count() > 1) {
+                        Log::warning("Ambiguous Meta webhook: multiple active connections match phone_number_id {$phoneNumberId}", [
+                            'phone_number_id' => $phoneNumberId,
+                            'waba_id' => $wabaId,
+                        ]);
+                        continue;
+                    }
+                } elseif ($wabaId) {
+                    // Ambiguous WABA-only event: fail closed if shared across multiple connections
+                    $wabaConnections = WhatsAppConnection::where('meta_waba_id', $wabaId)
+                        ->where('transport', 'meta_cloud')
+                        ->where('status', '!=', 'disconnected')
+                        ->get();
+
+                    if ($wabaConnections->count() === 1) {
+                        $connection = $wabaConnections->first();
+                    } else {
+                        Log::warning("Ambiguous WABA-only Meta webhook ignored: found {$wabaConnections->count()} matching connections for WABA {$wabaId}", [
+                            'waba_id' => $wabaId,
+                        ]);
+                        continue;
+                    }
                 }
 
-                if (!$connection) {
+                if (! $connection) {
                     Log::info("Meta webhook ignored for unlinked or disconnected phone_number_id: {$phoneNumberId} / waba_id: {$wabaId}");
                     continue;
                 }
@@ -177,7 +216,7 @@ class MetaWebhookController extends Controller
                     }
 
                     $updateData = [
-                        'status' => 'connected',
+                        'status' => ($connection->status === 'paused') ? 'paused' : 'connected',
                         'coex_status' => 'linked',
                         'coex_enabled' => true,
                         'connected_at' => $connection->connected_at ?? now(),
@@ -225,44 +264,71 @@ class MetaWebhookController extends Controller
                             $token = env('META_SYSTEM_USER_TOKEN');
                         }
 
+                        $mediaStatus = null;
+                        $resolvedMediaId = null;
+
                         if ($msgType === 'audio' || $msgType === 'voice') {
                             $mediaId = $msg['audio']['id'] ?? $msg['voice']['id'] ?? null;
+                            $resolvedMediaId = $mediaId;
                             $mimeType = $msg['audio']['mime_type'] ?? $msg['voice']['mime_type'] ?? 'audio/ogg';
 
                             if ($mediaId) {
-                                $downloaded = $this->metaCloudGateway->downloadMedia($mediaId, $token);
+                                try {
+                                    $downloaded = $this->metaCloudGateway->downloadMedia($mediaId, $token);
+                                } catch (\Throwable $e) {
+                                    Log::warning('Meta webhook audio download exception', ['media_id' => $mediaId, 'error' => $e->getMessage()]);
+                                    $downloaded = null;
+                                }
                                 if ($downloaded) {
                                     $audioPayload = [
                                         'base64' => $downloaded['base64'],
                                         'mimeType' => $downloaded['mimeType'] ?? $mimeType,
                                         'seconds' => 0,
                                     ];
+                                } else {
+                                    $mediaStatus = 'download_failed';
                                 }
                             }
                         } elseif ($msgType === 'image') {
                             $mediaId = $msg['image']['id'] ?? null;
+                            $resolvedMediaId = $mediaId;
                             $mimeType = $msg['image']['mime_type'] ?? 'image/jpeg';
 
                             if ($mediaId) {
-                                $downloaded = $this->metaCloudGateway->downloadMedia($mediaId, $token);
+                                try {
+                                    $downloaded = $this->metaCloudGateway->downloadMedia($mediaId, $token);
+                                } catch (\Throwable $e) {
+                                    Log::warning('Meta webhook image download exception', ['media_id' => $mediaId, 'error' => $e->getMessage()]);
+                                    $downloaded = null;
+                                }
                                 if ($downloaded) {
                                     $imagePayload = [
                                         'base64' => $downloaded['base64'],
                                         'mimeType' => $downloaded['mimeType'] ?? $mimeType,
                                     ];
+                                } else {
+                                    $mediaStatus = 'download_failed';
                                 }
                             }
                         } elseif ($msgType === 'document') {
                             $mediaId = $msg['document']['id'] ?? null;
+                            $resolvedMediaId = $mediaId;
                             $mimeType = $msg['document']['mime_type'] ?? 'application/pdf';
 
                             if ($mediaId) {
-                                $downloaded = $this->metaCloudGateway->downloadMedia($mediaId, $token);
+                                try {
+                                    $downloaded = $this->metaCloudGateway->downloadMedia($mediaId, $token);
+                                } catch (\Throwable $e) {
+                                    Log::warning('Meta webhook document download exception', ['media_id' => $mediaId, 'error' => $e->getMessage()]);
+                                    $downloaded = null;
+                                }
                                 if ($downloaded) {
                                     $documentPayload = [
                                         'base64' => $downloaded['base64'],
                                         'mimeType' => $downloaded['mimeType'] ?? $mimeType,
                                     ];
+                                } else {
+                                    $mediaStatus = 'download_failed';
                                 }
                             }
                         }
@@ -270,8 +336,10 @@ class MetaWebhookController extends Controller
                         $canonicalEvent = [
                             'event_id' => $msg['id'],
                             'event_type' => 'message.received',
-                            'session_id' => $connection->session_id ?? $connection->business_id,
+                            'connection_id' => (string) $connection->id,
+                            'session_id' => $connection->session_id ?? (string) $connection->id,
                             'payload' => [
+                                'connection_id' => (string) $connection->id,
                                 'whatsapp_message_id' => $msg['id'],
                                 'from_phone' => "+{$fromWaId}",
                                 'remote_jid' => "{$fromWaId}@s.whatsapp.net",
@@ -280,6 +348,8 @@ class MetaWebhookController extends Controller
                                 'push_name' => $pushName,
                                 'message_type' => $msgType,
                                 'media_url' => $msg[$msgType]['link'] ?? null,
+                                'media_id' => $resolvedMediaId,
+                                'media_status' => $mediaStatus,
                                 'audio' => $audioPayload,
                                 'image' => $imagePayload,
                                 'document' => $documentPayload,
@@ -309,8 +379,10 @@ class MetaWebhookController extends Controller
                         $canonicalEvent = [
                             'event_id' => $echo['id'],
                             'event_type' => 'message.received',
-                            'session_id' => $connection->session_id ?? $connection->business_id,
+                            'connection_id' => (string) $connection->id,
+                            'session_id' => $connection->session_id ?? (string) $connection->id,
                             'payload' => [
+                                'connection_id' => (string) $connection->id,
                                 'whatsapp_message_id' => $echo['id'],
                                 'from_phone' => "+{$toPhone}",
                                 'to_phone' => "+{$toPhone}",
@@ -337,11 +409,17 @@ class MetaWebhookController extends Controller
                         $canonicalEvent = [
                             'event_id' => $statusUpdate['id'] . '_' . ($statusUpdate['status'] ?? 'status'),
                             'event_type' => 'message.status',
-                            'session_id' => $connection->session_id ?? $connection->business_id,
+                            'connection_id' => (string) $connection->id,
+                            'session_id' => $connection->session_id ?? (string) $connection->id,
                             'payload' => [
+                                'connection_id' => (string) $connection->id,
                                 'whatsapp_message_id' => $statusUpdate['id'],
                                 'status' => $statusUpdate['status'],
                                 'recipient_id' => $statusUpdate['recipient_id'] ?? null,
+                                'timestamp' => isset($statusUpdate['timestamp']) ? (int) $statusUpdate['timestamp'] : null,
+                                'errors' => $statusUpdate['errors'] ?? null,
+                                'error_code' => isset($statusUpdate['errors'][0]['code']) ? (int) $statusUpdate['errors'][0]['code'] : null,
+                                'error' => isset($statusUpdate['errors'][0]['message']) ? $statusUpdate['errors'][0]['message'] : ($statusUpdate['errors'][0]['title'] ?? null),
                                 'raw' => $statusUpdate,
                             ],
                         ];

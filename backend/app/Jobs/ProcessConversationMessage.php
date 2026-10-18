@@ -15,6 +15,8 @@ use App\Domain\AI\Services\OrderConfirmationGuard;
 use App\Domain\AI\Tools\AddToCartTool;
 use App\Domain\AI\Tools\CreateOrderTool;
 use App\Domain\AI\Tools\GetCartTool;
+use App\Domain\Chatbot\Services\ConversationTurnClaimManager;
+use App\Domain\Chatbot\Services\ConversationTurnPreflightValidator;
 use App\Domain\CommercialBilling\CommercialOrderIntakeGuard;
 use App\Domain\Restaurant\Services\MenuFlyerService;
 use App\Domain\Restaurant\Services\PaymentMethodResolver;
@@ -27,6 +29,7 @@ use App\Models\Conversation;
 use App\Models\MenuItem;
 use App\Models\Message;
 use App\Models\RestaurantOrder;
+use App\Models\WhatsAppConnection;
 use App\Services\BusinessPaymentMethodService;
 use App\Services\PaymentReceiptStorageService;
 use App\Services\SensitiveDataRedactor;
@@ -37,6 +40,8 @@ use Illuminate\Queue\InteractsWithQueue;
 use Illuminate\Queue\SerializesModels;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Contracts\Cache\LockTimeoutException;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 
@@ -44,108 +49,74 @@ class ProcessConversationMessage implements ShouldQueue
 {
     use Dispatchable, InteractsWithQueue, Queueable, SerializesModels;
 
+    public int $tries = 3;
+    public int $timeout = 180;
+    public const MAX_DEFER_COUNT = 5;
+
     public function __construct(
         public string $conversationId,
-        public string $messageId
+        public string $messageId,
+        public int $deferCount = 0
     ) {}
+
+    // Must outlive the database queue retry window. A slow provider call may
+    // legitimately take several minutes; expiring this lease sooner lets the
+    // same turn be claimed a second time.
+    private const TURN_LEASE_SECONDS = 300;
 
     public function handle(ChatbotEngine $engine): void
     {
         $lockKey = "lock:conversation:{$this->conversationId}";
+        $turnClaim = null;
+        $completedNormally = false;
 
         // Use atomic lock to serialize messages per conversation
-        Cache::lock($lockKey, 120)->block(30, function () use ($engine) {
-            $conversation = Conversation::with(['business', 'customer'])->find($this->conversationId);
-            $message = Message::find($this->messageId);
+        try {
+            Cache::lock($lockKey, self::TURN_LEASE_SECONDS)->block(30, function () use ($engine, &$turnClaim) {
+                $conversation = Conversation::with(['business', 'customer'])->find($this->conversationId);
+                $message = Message::find($this->messageId);
 
-            if (! $conversation || ! $message) {
-                Log::warning('ProcessConversationMessage aborted: Conversation or message not found', [
-                    'conversation_id' => $this->conversationId,
-                    'message_id' => $this->messageId,
-                ]);
-
-                return;
-            }
-
-            // 1. Check AI mode & Blocked state
-            if ($conversation->isBlocked() || $conversation->blocked_at !== null) {
-                Log::info("Skipping AI: Conversation {$conversation->id} is blocked.");
-
-                return;
-            }
-
-            if ($conversation->handling_mode !== 'ai') {
-                Log::info("Skipping AI: Conversation {$conversation->id} is in '{$conversation->handling_mode}' mode.");
-
-                return;
-            }
-
-            // 2. Check Business Active & AI enabled
-            if (! $conversation->business || ! $conversation->business->is_active) {
-                Log::info("Skipping AI: Business {$conversation->business_id} is suspended or inactive.");
-
-                return;
-            }
-
-            if (! $conversation->business->isAiEnabled()) {
-                Log::warning("ProcessConversationMessage: Business {$conversation->business_id} has AI disabled/unconfigured. Setting needs_attention and sending fallback.");
-                $conversation->update(['ai_status' => 'needs_attention']);
-
-                $existingAlert = Message::where('conversation_id', $conversation->id)
-                    ->where('sender_type', 'system')
-                    ->where('metadata->is_system_alert', true)
-                    ->where('created_at', '>=', now()->subMinutes(15))
-                    ->exists();
-
-                if (! $existingAlert) {
-                    $systemAlertMsg = Message::create([
-                        'business_id' => $conversation->business_id,
-                        'conversation_id' => $conversation->id,
-                        'client_message_id' => (string) Str::uuid(),
-                        'direction' => 'outbound',
-                        'sender_type' => 'system',
-                        'content' => '⚠️ SYSTEM ALERT: AI is disabled or unconfigured for this business. Action required by store owner!',
-                        'status' => 'sent',
-                        'metadata' => [
-                            'sender_name' => 'System Alert',
-                            'is_system_alert' => true,
-                            'error_type' => 'ai_disabled',
-                            'source_message_id' => (string) $message->id,
-                        ],
+                if (! $conversation || ! $message) {
+                    Log::warning('ProcessConversationMessage aborted: Conversation or message not found', [
+                        'conversation_id' => $this->conversationId,
+                        'message_id' => $this->messageId,
                     ]);
-                    event(new MessageCreated($systemAlertMsg));
+
+                    return;
                 }
-                event(new ConversationUpdated($conversation));
 
-                $this->sendDeterministicReply($conversation, 'Maazrat, hamara automated system is waqt unavailable hai. Hamari team jald aap se rabta karegi. 🙏', [
-                    'error_type' => 'ai_disabled',
-                    'source_message_id' => (string) $message->id,
-                    'reply_to_message_id' => (string) $message->id,
-                ]);
+                $turnClaim = $this->claimInboundTurn($conversation, $message);
+                $conversation->refresh();
+                if (($turnClaim['state'] ?? null) === 'defer') {
+                    // A database queue release consumes an attempt each time it is
+                    // reserved. Under FIFO contention that can exhaust --tries
+                    // before this inbound message is ever processed. Schedule a
+                    // new queue record for the same durable message identity
+                    // instead; claimInboundTurn still fences duplicates.
+                    $this->deferTurn($turnClaim['expected_sequence'] ?? null);
+
+                    return;
+                }
+
+                if (($turnClaim['state'] ?? null) === 'already_processed') {
+                    Log::info("ProcessConversationMessage: duplicate completed turn skipped for message {$message->id}.");
+
+                    return;
+                }
+
+            // Preflight eligibility checks (F14 refactored)
+            $preflightValidator = app(ConversationTurnPreflightValidator::class);
+            $preflight = $preflightValidator->validate($conversation, $message);
+            if ($preflight->shouldSkip()) {
+                return;
+            }
+            if ($preflight->isAlertAndFallback()) {
+                $this->sendDeterministicReply($conversation, $preflight->fallbackReply, $preflight->metadata);
 
                 return;
             }
 
-            // 4. Prevent duplicate AI run or duplicate reply for this message
-            $existingRun = AiRun::where('conversation_id', $conversation->id)
-                ->where('message_id', $message->id)
-                ->where('status', 'completed')
-                ->first();
-
-            $alreadyAnswered = Message::where('conversation_id', $conversation->id)
-                ->where('direction', 'outbound')
-                ->whereIn('sender_type', ['ai', 'agent'])
-                ->where(function ($q) use ($message) {
-                    $q->where('metadata->source_message_id', (string) $message->id)
-                        ->orWhere('metadata->reply_to_message_id', (string) $message->id);
-                })
-                ->exists();
-
-            if ($existingRun || $alreadyAnswered) {
-                Log::info("Duplicate AI run/reply skipped for message: {$message->id}");
-
-                return;
-            }
+            $connection = $preflight->connection;
 
             // 4. Deterministic reset interceptor (/reset, /clear, reset, clear, start over, new order, etc.)
             $sessionManager = app(ConversationSessionManager::class);
@@ -875,6 +846,8 @@ class ProcessConversationMessage implements ShouldQueue
                 );
             } else {
                 // Save and dispatch standard Outbound AI Text Message
+                $connectionIdStr = $connection ? (string) $connection->id : ($conversation->metadata['connection_id'] ?? null);
+
                 $aiMessage = Message::create([
                     'business_id' => $conversation->business_id,
                     'conversation_id' => $conversation->id,
@@ -886,6 +859,7 @@ class ProcessConversationMessage implements ShouldQueue
                     'metadata' => [
                         'source_message_id' => (string) $message->id,
                         'reply_to_message_id' => (string) $message->id,
+                        'connection_id' => $connectionIdStr,
                         'request_id' => $result['request_id'] ?? null,
                         'intent' => $result['intent'] ?? null,
                         'confidence' => $result['confidence'] ?? null,
@@ -924,6 +898,7 @@ class ProcessConversationMessage implements ShouldQueue
                                 [
                                     'client_message_id' => $clientMessageId,
                                     'to_jid' => (string) $target,
+                                    'connection_id' => $connectionIdStr,
                                 ]
                             );
                         } catch (\Throwable $e) {
@@ -965,6 +940,7 @@ class ProcessConversationMessage implements ShouldQueue
                     'status' => $conversation->isTest() ? 'sent' : 'queued',
                     'metadata' => [
                         'flyer_id' => $flyer['id'] ?? null,
+                        'connection_id' => $connectionIdStr,
                         'storage_disk' => $flyer['storage_disk'] ?? $flyerService->getDefaultDisk(),
                         'file_path' => $flyer['file_path'] ?? null,
                         'mime_type' => $flyer['mime_type'] ?? 'image/jpeg',
@@ -993,6 +969,7 @@ class ProcessConversationMessage implements ShouldQueue
                             [
                                 'client_message_id' => $mediaClientMsgId,
                                 'to_jid' => (string) $target,
+                                'connection_id' => $connectionIdStr,
                                 'media_url' => $freshMediaUrl,
                                 'media_type' => $logicalMediaType,
                                 'mime_type' => $flyer['mime_type'] ?? 'image/jpeg',
@@ -1002,7 +979,30 @@ class ProcessConversationMessage implements ShouldQueue
                     }
                 }
             }
-        });
+            });
+            $completedNormally = true;
+        } catch (LockTimeoutException $e) {
+            // Another worker owns this conversation turn. This is normal under
+            // concurrent queue workers, not a customer-visible job failure.
+            // Under FIFO ordering, schedule a fresh queue job with delay rather
+            // than releasing this record: release increments attempts on the
+            // database driver and used to turn normal lock contention into a
+            // MaxAttemptsExceededException.
+            Log::info("ProcessConversationMessage: conversation lock busy; deferring {$this->messageId}.", [
+                'conversation_id' => $this->conversationId,
+            ]);
+            $this->deferTurn();
+
+            return;
+        } catch (\Throwable $e) {
+            $this->releaseInboundTurnClaim($turnClaim);
+
+            throw $e;
+        } finally {
+            if ($completedNormally) {
+                $this->completeInboundTurnClaim($turnClaim);
+            }
+        }
     }
 
     /**
@@ -1033,10 +1033,12 @@ class ProcessConversationMessage implements ShouldQueue
             throw new InvalidArgumentException('Confirmation snapshot belongs to another business or conversation.');
         }
 
+        $connId = $conversation->metadata['connection_id'] ?? null;
         $clientId = $clientMessageId ?: (string) Str::uuid();
         $metadata = array_merge($extraMetadata, [
             'checkout_summary_snapshot_id' => $snapshotId,
             'is_checkout_summary' => true,
+            'connection_id' => $connId,
         ]);
 
         $aiMessage = Message::create([
@@ -1077,6 +1079,7 @@ class ProcessConversationMessage implements ShouldQueue
                         [
                             'client_message_id' => $clientId,
                             'to_jid' => (string) $target,
+                            'connection_id' => $connId,
                         ]
                     );
                     $promptIssuanceDispatched = true;
@@ -1125,6 +1128,11 @@ class ProcessConversationMessage implements ShouldQueue
             return;
         }
 
+        $connId = $metadata['connection_id'] ?? $conversation->metadata['connection_id'] ?? null;
+        if ($connId && empty($metadata['connection_id'])) {
+            $metadata['connection_id'] = $connId;
+        }
+
         $clientMessageId = (string) Str::uuid();
         $aiMessage = Message::create([
             'business_id' => $conversation->business_id,
@@ -1156,6 +1164,7 @@ class ProcessConversationMessage implements ShouldQueue
                     SendWhatsAppMessage::dispatch($conversation->business_id, (string) $target, $replyText, [
                         'client_message_id' => $clientMessageId,
                         'to_jid' => (string) $target,
+                        'connection_id' => $connId,
                     ]);
                 } catch (\Throwable $e) {
                     Log::error("ProcessConversationMessage: WhatsApp dispatch failed for conversation {$conversation->id}: {$e->getMessage()}");
@@ -1174,19 +1183,39 @@ class ProcessConversationMessage implements ShouldQueue
         }
     }
 
+    private function deferTurn(?int $expectedSequence = null): void
+    {
+        app(ConversationTurnClaimManager::class)->deferTurn($this->conversationId, $this->messageId, $this->deferCount, $expectedSequence);
+    }
+
+    /**
+     * @return array{state: string, sequence?: int, token?: string, expected_sequence?: int}|null
+     */
+    private function claimInboundTurn(Conversation $conversation, Message $message): ?array
+    {
+        return app(ConversationTurnClaimManager::class)->claimInboundTurn($conversation, $message, $this->deferCount);
+    }
+
+    /** @param array{state: string, sequence?: int, token?: string}|null $claim */
+    private function completeInboundTurnClaim(?array $claim): void
+    {
+        app(ConversationTurnClaimManager::class)->completeInboundTurnClaim($this->conversationId, $claim);
+    }
+
+    /** @param array{state: string, sequence?: int, token?: string}|null $claim */
+    private function releaseInboundTurnClaim(?array $claim): void
+    {
+        app(ConversationTurnClaimManager::class)->releaseInboundTurnClaim($this->conversationId, $claim);
+    }
+
+    public function failed(?\Throwable $exception): void
+    {
+        app(ConversationTurnClaimManager::class)->failInboundTurnClaim($this->conversationId, $this->messageId, $exception);
+    }
+
     private function isStaleTurn(Conversation $conversation, Message $message): bool
     {
-        return Message::where('conversation_id', $conversation->id)
-            ->where('direction', 'inbound')
-            ->where('id', '!=', $message->id)
-            ->where(function ($q) use ($message) {
-                $q->where('created_at', '>', $message->created_at)
-                    ->orWhere(function ($q2) use ($message) {
-                        $q2->where('created_at', '=', $message->created_at)
-                            ->where('id', '>', $message->id);
-                    });
-            })
-            ->exists();
+        return app(ConversationTurnClaimManager::class)->isStaleTurn($conversation, $message);
     }
 
     private function isMutationResponse(?array $result = null, array $context = []): bool
