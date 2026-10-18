@@ -15,6 +15,7 @@ import { WebhookDispatcher } from './webhook';
 import { resolveIncomingJidInfo, normalizeOutboundTarget, isDirectPersonJid, validateSessionId } from './jidUtils';
 import { MessageStatusTracker } from './messageStatusTracker';
 import { OutboundSendLedger } from './outboundLedger';
+import { ReconnectController } from './reconnectController';
 
 export type SessionStatus =
   | 'disconnected'
@@ -37,6 +38,7 @@ export interface SessionInfo {
 export class SessionManager {
   private sessions = new Map<string, {
     socket: WASocket;
+    generation: number;
     status: SessionStatus;
     phone: string | null;
     qr: string | null;
@@ -51,17 +53,29 @@ export class SessionManager {
   private presences = new Map<string, { presence: string; lastSeen?: number | null; updatedAt?: number }>();
   private outboundLedger: OutboundSendLedger;
   private sessionSecret: string;
+  private reconnectController: ReconnectController;
 
-  constructor(sessionsDir: string, dispatcher: WebhookDispatcher, sessionSecret?: string) {
+  constructor(
+    sessionsDir: string,
+    dispatcher: WebhookDispatcher,
+    sessionSecret?: string,
+    reconnectController?: ReconnectController
+  ) {
     this.sessionsDir = path.resolve(sessionsDir);
     this.dispatcher = dispatcher;
     this.sessionSecret = sessionSecret || process.env.GATEWAY_SESSION_SECRET || process.env.GATEWAY_SECRET || 'orderpilot-default-gateway-secret';
+    this.reconnectController = reconnectController || new ReconnectController();
 
     if (!fs.existsSync(this.sessionsDir)) {
       fs.mkdirSync(this.sessionsDir, { recursive: true });
     }
     this.outboundLedger = new OutboundSendLedger(this.sessionsDir);
   }
+
+  getReconnectController(): ReconnectController {
+    return this.reconnectController;
+  }
+
 
   private async safeDispatch(eventType: string, sessionId: string, payload: any): Promise<void> {
     const res = await this.dispatcher.dispatch(eventType, sessionId, payload);
@@ -107,14 +121,33 @@ export class SessionManager {
       return this.getSessionInfo(sessionId)!;
     }
 
+    if (existing?.socket) {
+      try {
+        existing.socket.end(new Error('Superseded by new session socket generation'));
+      } catch {}
+    }
+
+    const generation = this.reconnectController.nextGeneration(sessionId);
+
     const sessionPath = path.join(this.sessionsDir, sessionId);
     const { state, saveCreds } = await useEncryptedMultiFileAuthState(sessionPath, this.sessionSecret);
+
+    if (this.reconnectController.isTerminated(sessionId) || this.reconnectController.getGeneration(sessionId) !== generation) {
+      return {
+        sessionId,
+        status: 'disconnected',
+        phone: null,
+        qr: null,
+        lastError: 'Session terminated or superseded during initialization',
+        connectedAt: null,
+      };
+    }
 
     // Load tracked outbound messages and outbound ledger from disk for this session
     this.statusTracker.loadTrackedMessagesFromDisk(sessionId, this.sessionsDir);
     await this.outboundLedger.load(sessionId);
 
-    logger.info({ sessionId }, 'Starting Baileys socket');
+    logger.info({ sessionId, generation }, 'Starting Baileys socket');
 
     const socket = makeWASocket({
       auth: state,
@@ -127,6 +160,7 @@ export class SessionManager {
 
     const sessionRecord = {
       socket,
+      generation,
       status: 'connecting' as SessionStatus,
       phone: null as string | null,
       qr: null as string | null,
@@ -136,9 +170,20 @@ export class SessionManager {
 
     this.sessions.set(sessionId, sessionRecord);
 
-    socket.ev.on('creds.update', saveCreds);
+    socket.ev.on('creds.update', (creds) => {
+      if (this.reconnectController.getGeneration(sessionId) !== generation) return;
+      saveCreds();
+    });
 
     socket.ev.on('connection.update', async (update) => {
+      if (this.reconnectController.getGeneration(sessionId) !== generation) {
+        logger.debug(
+          { sessionId, generation, activeGen: this.reconnectController.getGeneration(sessionId) },
+          'Ignoring connection.update from stale socket generation'
+        );
+        return;
+      }
+
       const { connection, lastDisconnect, qr } = update;
 
       if (qr) {
@@ -159,9 +204,10 @@ export class SessionManager {
         const statusCode = (lastDisconnect?.error as Boom)?.output?.statusCode;
         const shouldReconnect = statusCode !== DisconnectReason.loggedOut;
 
-        logger.warn({ sessionId, statusCode, shouldReconnect }, 'Connection closed');
+        logger.warn({ sessionId, statusCode, shouldReconnect, generation }, 'Connection closed');
 
         if (statusCode === DisconnectReason.loggedOut) {
+          this.reconnectController.terminate(sessionId);
           sessionRecord.status = 'logged_out';
           sessionRecord.qr = null;
           sessionRecord.phone = null;
@@ -173,24 +219,45 @@ export class SessionManager {
           this.sessions.delete(sessionId);
         } else {
           sessionRecord.status = 'reconnecting';
-          await this.safeDispatch('connection.reconnecting', sessionId, {
-            statusCode,
+          const scheduleResult = this.reconnectController.scheduleReconnect(sessionId, async (targetGen) => {
+            logger.info({ sessionId, generation: targetGen }, 'Executing bounded auto-reconnect attempt');
+            try {
+              await this.createSession(sessionId);
+            } catch (err: any) {
+              logger.warn({ sessionId, err: err?.message }, 'Failed auto-reconnect attempt');
+            }
           });
-          // Auto reconnect after short delay
-          setTimeout(() => {
-            this.createSession(sessionId).catch(() => {});
-          }, 3000);
+
+          if (scheduleResult.maxRetriesExceeded) {
+            sessionRecord.status = 'failed';
+            sessionRecord.lastError = `Max reconnect attempts (${this.reconnectController.getMaxRetries()}) exceeded`;
+            logger.error({ sessionId, retryCount: scheduleResult.retryCount }, 'Session exceeded maximum reconnect attempts');
+            await this.safeDispatch('connection.failed', sessionId, {
+              reason: 'max_retries_exceeded',
+              retryCount: scheduleResult.retryCount,
+              statusCode,
+              lastError: sessionRecord.lastError,
+            });
+          } else if (scheduleResult.scheduled) {
+            await this.safeDispatch('connection.reconnecting', sessionId, {
+              statusCode,
+              retryCount: scheduleResult.retryCount,
+              delayMs: scheduleResult.delayMs,
+            });
+          }
         }
       } else if (connection === 'open') {
         const userJid = socket.user?.id || '';
         const phone = userJid.split(':')[0] || userJid.split('@')[0];
 
+        this.reconnectController.reset(sessionId);
         sessionRecord.status = 'connected';
         sessionRecord.phone = phone;
         sessionRecord.qr = null;
+        sessionRecord.lastError = null;
         sessionRecord.connectedAt = new Date().toISOString();
 
-        logger.info({ sessionId, phone }, 'WhatsApp socket connection established');
+        logger.info({ sessionId, phone, generation }, 'WhatsApp socket connection established');
 
         try {
           await socket.sendPresenceUpdate('available');
@@ -209,6 +276,8 @@ export class SessionManager {
 
     // Inbound Messages Listener
     socket.ev.on('messages.upsert', async (m) => {
+      if (this.reconnectController.getGeneration(sessionId) !== generation) return;
+
       logger.info({ sessionId, type: m.type, count: m.messages?.length }, 'Baileys messages.upsert received');
 
       for (const msg of m.messages) {
@@ -374,6 +443,8 @@ export class SessionManager {
 
     // Message Status Updates (Delivered, Read, Failed)
     socket.ev.on('messages.update', async (updates) => {
+      if (this.reconnectController.getGeneration(sessionId) !== generation) return;
+
       for (const update of updates) {
         const evaluation = this.statusTracker.evaluateUpdate(
           sessionId,
@@ -404,6 +475,8 @@ export class SessionManager {
 
     // Presence Updates Listener
     socket.ev.on('presence.update', async (update) => {
+      if (this.reconnectController.getGeneration(sessionId) !== generation) return;
+
       try {
         if (update?.id && update?.presences) {
           const remoteJid = update.id;
@@ -445,17 +518,23 @@ export class SessionManager {
 
   async reconnectSession(sessionId: string): Promise<SessionInfo> {
     validateSessionId(sessionId, this.sessionsDir);
+    // Explicit manual reconnect: cancel any pending auto-reconnect and terminate old socket
+    this.reconnectController.cancel(sessionId);
     const s = this.sessions.get(sessionId);
     if (s?.socket) {
       try {
         s.socket.end(new Error('Manual reconnect'));
       } catch {}
     }
+    this.sessions.delete(sessionId);
+    this.reconnectController.reset(sessionId);
     return this.createSession(sessionId);
   }
 
   async deleteSession(sessionId: string): Promise<boolean> {
     validateSessionId(sessionId, this.sessionsDir);
+    // Cancel timers and fence future attempts
+    this.reconnectController.terminate(sessionId);
     const s = this.sessions.get(sessionId);
     if (s?.socket) {
       try {
@@ -472,6 +551,7 @@ export class SessionManager {
     this.sessions.delete(sessionId);
     return true;
   }
+
 
   async sendMessage(
     sessionId: string,

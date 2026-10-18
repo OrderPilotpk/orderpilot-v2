@@ -1,0 +1,21 @@
+# Tasks: Bounded Baileys Session Reconnection
+
+- [x] 1. Implement `ReconnectController` in `backend/whatsapp-gateway/src/reconnectController.ts`
+  - [x] 1.1 Support generation tracking and monotonic generation increments per session
+  - [x] 1.2 Implement timer cancellation and termination tracking
+  - [x] 1.3 Implement exponential backoff calculation with configurable base, factor, max delay, and randomized jitter
+  - [x] 1.4 Implement bounded retry attempts and failure thresholds
+  - [x] 1.5 Implement counter resets on successful connection
+- [x] 2. Integrate `ReconnectController` into `SessionManager` in `backend/whatsapp-gateway/src/sessionManager.ts`
+  - [x] 2.1 Attach generation IDs to session records and active socket listeners
+  - [x] 2.2 Gate `connection.update`, `messages.upsert`, and socket callbacks with generation checks
+  - [x] 2.3 Cancel pending timers on manual reconnect and delete
+  - [x] 2.4 Schedule backoff reconnects on connection close and dispatch `connection.failed` on max retries
+  - [x] 2.5 Reset retry state on `connection === 'open'`
+- [x] 3. Create unit and integration regression tests in `backend/whatsapp-gateway/test/reconnectController.test.ts`
+  - [x] 3.1 Test exponential backoff calculation and jitter bounds
+  - [x] 3.2 Test generation fencing and stale event discard
+  - [x] 3.3 Test cancellation on manual reconnect and session termination
+  - [x] 3.4 Test max retry exhaustion and `connection.failed` state transition
+- [x] 4. Run full gateway test suite and verify build
+- [x] 5. Strictly validate and archive OpenSpec change
