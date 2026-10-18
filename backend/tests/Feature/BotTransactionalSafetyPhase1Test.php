@@ -1567,6 +1567,61 @@ class BotTransactionalSafetyPhase1Test extends TestCase
     }
 
     /**
+     * Deterministic regression: A legitimate customer confirmation received in the same second as prompt issuance
+     * is authorized, while strictly earlier messages, preparation message replay, or prompt message impersonation are rejected.
+     */
+    public function test_deterministic_same_second_customer_confirmation_is_authorized_while_strictly_earlier_message_is_rejected(): void
+    {
+        $cart = $this->createActiveCartWithItem();
+        $guard = app(OrderConfirmationGuard::class);
+
+        $frozenSecond = now()->startOfSecond();
+        $prepMsg = $this->createCustomerMessage('Order now', null, null, 'inbound', 'customer', $frozenSecond);
+        $prepMsg->update(['turn_sequence' => 1]);
+
+        $canonicalParams = [
+            'fulfillment_type' => 'delivery',
+            'delivery_address' => 'House 42, Block B, Qasimabad',
+            'delivery_address_source' => 'current_customer_text',
+            'payment_method' => 'cod',
+            'notes' => null,
+        ];
+        $snapshot = $guard->prepare($this->conversation, $cart, $canonicalParams, (string) $prepMsg->id);
+
+        $summaryMsg = $this->createCustomerMessage('Order summary: 1x Biryani. Total: Rs 500. Confirm please?', null, null, 'outbound', 'system', $frozenSecond);
+        $summaryMsg->update([
+            'status' => 'queued',
+            'metadata' => [
+                'is_checkout_summary' => true,
+                'checkout_summary_snapshot_id' => $snapshot['snapshot_id'],
+            ],
+        ]);
+        $guard->markPromptIssued($this->conversation, (string) $summaryMsg->id, $snapshot['snapshot_id'], $frozenSecond);
+
+        // Subcase 1: Strictly earlier message (1 second before frozenSecond) fails authorization
+        $earlierMsg = $this->createCustomerMessage('yes confirm', null, null, 'inbound', 'customer', $frozenSecond->copy()->subSecond());
+        $earlierMsg->update(['turn_sequence' => 0]);
+        $this->assertFalse($guard->authorize($this->conversation, (string) $earlierMsg->id, $cart, $canonicalParams));
+
+        // Subcase 2: Preparation message replay in the same second fails authorization
+        $this->assertFalse($guard->authorize($this->conversation, (string) $prepMsg->id, $cart, $canonicalParams));
+
+        // Subcase 3: Prompt outbound message itself fails authorization
+        $this->assertFalse($guard->authorize($this->conversation, (string) $summaryMsg->id, $cart, $canonicalParams));
+
+        // Subcase 4: Legitimate customer confirmation in the EXACT SAME SECOND is authorized
+        $sameSecondConfirm = $this->createCustomerMessage('haan confirm kar do', null, null, 'inbound', 'customer', $frozenSecond);
+        $sameSecondConfirm->update(['turn_sequence' => 2]);
+        $authorized = $guard->authorize($this->conversation, (string) $sameSecondConfirm->id, $cart, $canonicalParams);
+        $this->assertTrue($authorized);
+
+        // Verification: assertAuthorizedForOrder succeeds with same-second confirmation
+        $authorizedSnapshot = $guard->assertAuthorizedForOrder($this->conversation, $cart, $canonicalParams);
+        $this->assertTrue($authorizedSnapshot['authorized']);
+        $this->assertSame((string) $sameSecondConfirm->id, $authorizedSnapshot['confirmed_by_message_id']);
+    }
+
+    /**
      * FIX 1 Integration — A replacement summary invalidates confirmation against the older snapshot.
      */
     public function test_replacement_summary_invalidates_confirmation_against_older_snapshot(): void

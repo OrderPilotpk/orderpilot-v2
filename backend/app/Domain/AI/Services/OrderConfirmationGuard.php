@@ -504,19 +504,24 @@ class OrderConfirmationGuard
             $prepMessage = Message::find($pending['prepared_from_message_id']);
             if ($prepMessage) {
                 $prepCreatedAt = Carbon::parse($prepMessage->created_at);
-                if ($messageCreatedAt->lte($prepCreatedAt)) {
+                if ($messageCreatedAt->lt($prepCreatedAt)) {
                     return false;
+                }
+                if ($message->turn_sequence !== null && $prepMessage->turn_sequence !== null) {
+                    if ($message->turn_sequence <= $prepMessage->turn_sequence) {
+                        return false;
+                    }
                 }
             }
         }
 
         $preparedAt = Carbon::parse($pending['created_at']);
-        if ($messageCreatedAt->lte($preparedAt)) {
+        if ($messageCreatedAt->lt($preparedAt)) {
             return false;
         }
 
         $promptIssuedAt = Carbon::parse($pending['prompt_issued_at']);
-        if ($messageCreatedAt->lte($promptIssuedAt)) {
+        if ($messageCreatedAt->lt($promptIssuedAt)) {
             return false;
         }
 
@@ -529,7 +534,7 @@ class OrderConfirmationGuard
                 if ((string) $message->id === (string) $promptMsg->id) {
                     return false;
                 }
-                if ($messageCreatedAt->lte(Carbon::parse($promptMsg->created_at))) {
+                if ($messageCreatedAt->lt(Carbon::parse($promptMsg->created_at))) {
                     return false;
                 }
             }
@@ -788,16 +793,21 @@ class OrderConfirmationGuard
 
         if (! empty($pending['prepared_from_message_id'])) {
             $prepMessage = Message::find($pending['prepared_from_message_id']);
-            if ($prepMessage && $messageCreatedAt->lte(Carbon::parse($prepMessage->created_at))) {
-                throw new InvalidArgumentException('STALE_FINAL_CONFIRMATION: Confirmation message was created before checkout preparation message.');
+            if ($prepMessage) {
+                if ($messageCreatedAt->lt(Carbon::parse($prepMessage->created_at))) {
+                    throw new InvalidArgumentException('STALE_FINAL_CONFIRMATION: Confirmation message was created before checkout preparation message.');
+                }
+                if ($message->turn_sequence !== null && $prepMessage->turn_sequence !== null && $message->turn_sequence <= $prepMessage->turn_sequence) {
+                    throw new InvalidArgumentException('STALE_FINAL_CONFIRMATION: Confirmation message turn sequence is not after preparation message.');
+                }
             }
         }
 
-        if ($messageCreatedAt->lte(Carbon::parse($pending['created_at']))) {
+        if ($messageCreatedAt->lt(Carbon::parse($pending['created_at']))) {
             throw new InvalidArgumentException('STALE_FINAL_CONFIRMATION: Confirmation message was created before checkout snapshot was prepared.');
         }
 
-        if ($messageCreatedAt->lte(Carbon::parse($pending['prompt_issued_at']))) {
+        if ($messageCreatedAt->lt(Carbon::parse($pending['prompt_issued_at']))) {
             throw new InvalidArgumentException('STALE_FINAL_CONFIRMATION: Confirmation message was created before summary prompt was issued.');
         }
 
@@ -810,7 +820,7 @@ class OrderConfirmationGuard
                 if ((string) $message->id === (string) $promptMsg->id) {
                     throw new InvalidArgumentException('STALE_FINAL_CONFIRMATION: Confirmation message cannot be the prompt message.');
                 }
-                if ($messageCreatedAt->lte(Carbon::parse($promptMsg->created_at))) {
+                if ($messageCreatedAt->lt(Carbon::parse($promptMsg->created_at))) {
                     throw new InvalidArgumentException('STALE_FINAL_CONFIRMATION: Confirmation message was created before prompt message.');
                 }
             }

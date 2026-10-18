@@ -986,5 +986,109 @@ class CatalogFactualValidatorRegressionTest extends TestCase
         $this->assertSame('repaired', $resB2['status']);
         $this->assertContains('false_availability:Extra Cheese', $resB2['violations']);
     }
+
+    /**
+     * Gate 1B Regression: Verify claimsCartAddition regex across English and Roman Urdu patterns,
+     * including 'Chicken Tikka Pizza (Large) cart mein add kar diya hai', ensuring positive matches
+     * are strictly backed by authoritative cart tool evidence and fabricated cart additions are rejected.
+     */
+    public function test_claims_cart_addition_grounding_truth_boundary(): void
+    {
+        $context = [
+            'business_id' => (string) $this->business->id,
+            'target_language' => 'romanUrdu',
+        ];
+
+        $tikkaPizza = MenuItem::create([
+            'business_id' => $this->business->id,
+            'category_id' => $this->category->id,
+            'name' => 'Chicken Tikka Pizza',
+            'aliases' => ['Tikka Pizza'],
+            'price' => 1000,
+            'is_available' => true,
+        ]);
+        $largeVariant = MenuItemVariant::create([
+            'business_id' => $this->business->id,
+            'item_id' => $tikkaPizza->id,
+            'name' => 'Large',
+            'price_override' => 1250,
+            'is_available' => true,
+        ]);
+
+        $successfulTrace = [[
+            'tool' => 'Add_To_Cart',
+            'result' => [
+                'success' => true,
+                'added_item' => [
+                    'id' => (string) $tikkaPizza->id,
+                    'name' => 'Chicken Tikka Pizza',
+                    'variant' => 'Large',
+                    'quantity' => 1,
+                    'price' => 1250,
+                ],
+                'subtotal' => 1250,
+                'total' => 1250,
+            ],
+        ]];
+
+        $failedTrace = [[
+            'tool' => 'Add_To_Cart',
+            'result' => [
+                'success' => false,
+                'error' => 'ITEM_UNAVAILABLE',
+                'message' => 'Menu item is currently sold out.',
+            ],
+        ]];
+
+        // Case 1: Exact report example - "Chicken Tikka Pizza (Large) cart mein add kar diya hai."
+        $exactReportReply = 'Chicken Tikka Pizza (Large) cart mein add kar diya hai. Total: Rs 1,250.';
+
+        // 1A: Fabricated / uncommitted addition claim without tool trace must be REJECTED
+        $resFabricated = $this->validator->validate($exactReportReply, '1 large chicken tikka pizza', $context, []);
+        $this->assertFalse($resFabricated['is_valid'], 'Uncommitted cart addition claim must be rejected');
+        $this->assertSame('repaired', $resFabricated['status']);
+        $this->assertContains('uncommitted_cart_mutation_claimed_as_success', $resFabricated['violations']);
+
+        // 1B: Addition claim with failed tool trace must be REJECTED
+        $resFailed = $this->validator->validate($exactReportReply, '1 large chicken tikka pizza', $context, $failedTrace);
+        $this->assertFalse($resFailed['is_valid'], 'Cart addition claim with failed tool trace must be rejected');
+        $this->assertSame('repaired', $resFailed['status']);
+        $this->assertContains('uncommitted_cart_mutation_claimed_as_success', $resFailed['violations']);
+
+        // 1C: Addition claim backed by authoritative successful committed tool trace must PASS
+        $resCommitted = $this->validator->validate($exactReportReply, '1 large chicken tikka pizza', $context, $successfulTrace);
+        $this->assertTrue($resCommitted['is_valid'], 'Authoritative committed cart addition must pass');
+        $this->assertSame('verified_cart_mutation', $resCommitted['status']);
+
+        // Case 2: English pattern - "Added Chicken Tikka Pizza to your cart."
+        $englishReply = 'Added Chicken Tikka Pizza to your cart.';
+        $englishContext = ['business_id' => (string) $this->business->id, 'target_language' => 'english'];
+        $resEnglishFabricated = $this->validator->validate($englishReply, 'add tikka pizza', $englishContext, []);
+        $this->assertFalse($resEnglishFabricated['is_valid']);
+        $this->assertContains('uncommitted_cart_mutation_claimed_as_success', $resEnglishFabricated['violations']);
+
+        $resEnglishCommitted = $this->validator->validate($englishReply, 'add tikka pizza', $englishContext, $successfulTrace);
+        $this->assertTrue($resEnglishCommitted['is_valid']);
+
+        // Case 3: Roman Urdu pattern - "Chicken Tikka Pizza cart mein add kar diya hai."
+        $romanReply = 'Chicken Tikka Pizza cart mein add kar diya hai.';
+        $resRomanFabricated = $this->validator->validate($romanReply, '1 tikka pizza', $context, []);
+        $this->assertFalse($resRomanFabricated['is_valid']);
+
+        $resRomanCommitted = $this->validator->validate($romanReply, '1 tikka pizza', $context, $successfulTrace);
+        $this->assertTrue($resRomanCommitted['is_valid']);
+        $this->assertSame('verified_cart_mutation', $resRomanCommitted['status']);
+
+        // Case 4: Confirmation question - "Kya main Chicken Tikka Pizza cart mein add kar doon?"
+        // Must NOT be treated as a completed cart addition claim
+        $questionReply = 'Kya main Chicken Tikka Pizza cart mein add kar doon?';
+        $resQuestion = $this->validator->validate($questionReply, '1 chicken tikka pizza', $context, []);
+        $this->assertNotContains('uncommitted_cart_mutation_claimed_as_success', $resQuestion['violations'] ?? []);
+
+        // Case 5: Failure notification / negation - "Chicken Tikka Pizza cart mein add nahi ho saka."
+        $negationReply = 'Chicken Tikka Pizza cart mein add nahi ho saka.';
+        $resNegation = $this->validator->validate($negationReply, '1 chicken tikka pizza', $context, []);
+        $this->assertNotContains('uncommitted_cart_mutation_claimed_as_success', $resNegation['violations'] ?? []);
+    }
 }
 
