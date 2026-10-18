@@ -7,6 +7,7 @@ use App\Http\Controllers\Controller;
 use App\Services\WhatsAppService;
 use App\Support\ApiResponse;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
 
 class WhatsAppConnectionController extends Controller
 {
@@ -28,32 +29,32 @@ class WhatsAppConnectionController extends Controller
         // If Baileys is disabled, suppress Baileys QR code and pending statuses
         if (! $baileysEnabled) {
             $qrCode = null;
-            if ($conn->transport === 'baileys' && $status !== 'connected') {
+            if ($conn->transport === 'baileys' && ! in_array($status, ['connected', 'paused'])) {
                 $status = 'disconnected';
             }
         }
 
-        if (! $metaEnabled && $conn->transport === 'meta_cloud' && $status !== 'connected') {
+        if (! $metaEnabled && $conn->transport === 'meta_cloud' && ! in_array($status, ['connected', 'paused'])) {
             $status = 'disconnected';
         }
 
-        if (! $baileysEnabled && ! $metaEnabled && $status !== 'connected') {
+        if (! $baileysEnabled && ! $metaEnabled && ! in_array($status, ['connected', 'paused'])) {
             $status = 'disconnected';
             $qrCode = null;
         }
 
-        $isConnected = ($status === 'connected');
+        $isActive = in_array($status, ['connected', 'paused']);
 
         return ApiResponse::success([
             'status' => $status,
             'transport' => $conn->transport ?? 'baileys',
-            'coex_enabled' => $isConnected ? (bool) $conn->coex_enabled : false,
-            'coex_status' => $isConnected ? $conn->coex_status : null,
-            'meta_waba_id' => $isConnected ? $conn->meta_waba_id : null,
-            'meta_phone_number_id' => $isConnected ? $conn->meta_phone_number_id : null,
-            'phone' => $isConnected ? ($conn->display_phone_number ?? ($conn->transport === 'baileys' ? $conn->phone_number_id : null)) : null,
-            'display_phone_number' => $isConnected ? $conn->display_phone_number : null,
-            'phone_number_id' => $isConnected ? ($conn->phone_number_id ?? $conn->meta_phone_number_id) : null,
+            'coex_enabled' => $isActive ? (bool) $conn->coex_enabled : false,
+            'coex_status' => $isActive ? $conn->coex_status : null,
+            'meta_waba_id' => $isActive ? $conn->meta_waba_id : null,
+            'meta_phone_number_id' => $isActive ? $conn->meta_phone_number_id : null,
+            'phone' => $isActive ? ($conn->display_phone_number ?? ($conn->transport === 'baileys' ? $conn->phone_number_id : null)) : null,
+            'display_phone_number' => $isActive ? $conn->display_phone_number : null,
+            'phone_number_id' => $isActive ? ($conn->phone_number_id ?? $conn->meta_phone_number_id) : null,
             'connected_at' => $conn->connected_at?->toISOString() ?? $conn->last_connected_at?->toISOString(),
             'last_seen_at' => $conn->last_seen_at?->toISOString(),
             'last_error' => $conn->last_error,
@@ -105,15 +106,42 @@ class WhatsAppConnectionController extends Controller
         return ApiResponse::success($result);
     }
 
-    public function disconnect(): JsonResponse
+    public function disconnect(Request $request): JsonResponse
     {
         $business = CurrentBusinessResolver::get();
-        $success = $this->whatsAppService->disconnect($business);
+        $connectionId = $request->input('connection_id');
+        $success = $this->whatsAppService->disconnect($business, $connectionId);
 
         if (! $success) {
-            return ApiResponse::error('DISCONNECT_FAILED', 'Failed to disconnect WhatsApp gateway session.', 500);
+            return ApiResponse::error('DISCONNECT_FAILED', 'Failed to disconnect WhatsApp gateway session or ambiguous connection.', 400);
         }
 
         return ApiResponse::success(['message' => 'WhatsApp disconnected successfully.']);
+    }
+
+    public function pause(Request $request): JsonResponse
+    {
+        $business = CurrentBusinessResolver::get();
+        $connectionId = $request->input('connection_id');
+        $success = $this->whatsAppService->pause($business, $connectionId);
+
+        if (! $success) {
+            return ApiResponse::error('PAUSE_FAILED', 'Cannot pause WhatsApp connection that is not connected or ambiguous connection.', 400);
+        }
+
+        return ApiResponse::success(['message' => 'WhatsApp connection paused successfully.']);
+    }
+
+    public function resume(Request $request): JsonResponse
+    {
+        $business = CurrentBusinessResolver::get();
+        $connectionId = $request->input('connection_id');
+        $success = $this->whatsAppService->resume($business, $connectionId);
+
+        if (! $success) {
+            return ApiResponse::error('RESUME_FAILED', 'Cannot resume WhatsApp connection that is not paused or ambiguous connection.', 400);
+        }
+
+        return ApiResponse::success(['message' => 'WhatsApp connection resumed successfully.']);
     }
 }

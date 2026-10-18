@@ -5,6 +5,8 @@ namespace Tests\Feature;
 use App\Models\Business;
 use App\Models\BusinessMember;
 use App\Models\User;
+use App\Models\WhatsAppConnection;
+use App\Services\GatewayEventProcessor;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
@@ -117,5 +119,105 @@ class WhatsAppTransportFeatureTest extends TestCase
             ]);
 
         $metaRes->assertStatus(403);
+    }
+
+    public function test_gateway_event_processor_ignores_inbound_message_when_connection_is_disconnected(): void
+    {
+        $business = Business::create([
+            'name' => 'Disconnected Resto Transport',
+            'slug' => 'disconnected-resto-transport',
+            'phone' => '+923001234567',
+            'is_active' => true,
+        ]);
+
+        $connection = WhatsAppConnection::create([
+            'business_id' => $business->id,
+            'session_id' => $business->id,
+            'transport' => 'meta_cloud',
+            'status' => 'disconnected',
+            'meta_waba_id' => 'waba_disc_111',
+            'meta_phone_number_id' => 'phone_disc_222',
+        ]);
+
+        $processor = app(GatewayEventProcessor::class);
+
+        $result = $processor->process([
+            'event_id' => 'evt_disc_msg_test_001',
+            'event_type' => 'message.received',
+            'session_id' => $connection->session_id,
+            'connection_id' => $connection->id,
+            'payload' => [
+                'whatsapp_message_id' => 'wamid.DISC_MSG_001',
+                'from_phone' => '+923009998877',
+                'remote_jid' => '923009998877@s.whatsapp.net',
+                'content' => 'Hello while disconnected',
+            ],
+        ]);
+
+        $this->assertSame('ignored', $result['status']);
+        $this->assertSame('connection_disconnected', $result['reason']);
+
+        $this->assertDatabaseMissing('messages', [
+            'business_id' => $business->id,
+            'whatsapp_message_id' => 'wamid.DISC_MSG_001',
+        ]);
+    }
+
+    public function test_pause_and_resume_endpoints_require_owner_role(): void
+    {
+        $owner = User::factory()->create(['is_superadmin' => false]);
+        $manager = User::factory()->create(['is_superadmin' => false]);
+
+        $business = Business::create([
+            'name' => 'Role Check Resto',
+            'slug' => 'role-check-resto',
+            'phone' => '+923001234567',
+            'is_active' => true,
+        ]);
+
+        BusinessMember::create([
+            'business_id' => $business->id,
+            'user_id' => $owner->id,
+            'role' => 'owner',
+            'is_active' => true,
+        ]);
+
+        BusinessMember::create([
+            'business_id' => $business->id,
+            'user_id' => $manager->id,
+            'role' => 'manager',
+            'is_active' => true,
+        ]);
+
+        WhatsAppConnection::create([
+            'business_id' => $business->id,
+            'transport' => 'meta_cloud',
+            'status' => 'connected',
+            'meta_phone_number_id' => 'phone_role_123',
+        ]);
+
+        // Manager attempting to pause must be forbidden (403)
+        $managerPause = $this->actingAs($manager)
+            ->withHeader('X-Business-ID', $business->id)
+            ->postJson('/api/v1/whatsapp/pause');
+        $managerPause->assertStatus(403);
+
+        // Owner can pause
+        $ownerPause = $this->actingAs($owner)
+            ->withHeader('X-Business-ID', $business->id)
+            ->postJson('/api/v1/whatsapp/pause');
+        $ownerPause->assertStatus(200);
+
+        // Manager attempting to resume must be forbidden (403)
+        $managerResume = $this->actingAs($manager)
+            ->withHeader('X-Business-ID', $business->id)
+            ->postJson('/api/v1/whatsapp/resume');
+        $managerResume->assertStatus(403);
+
+        // Owner can resume
+        $ownerResume = $this->actingAs($owner)
+            ->withHeader('X-Business-ID', $business->id)
+            ->postJson('/api/v1/whatsapp/resume');
+        $ownerResume->assertStatus(200);
     }
 }

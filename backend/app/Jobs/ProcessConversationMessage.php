@@ -27,6 +27,7 @@ use App\Models\Conversation;
 use App\Models\MenuItem;
 use App\Models\Message;
 use App\Models\RestaurantOrder;
+use App\Models\WhatsAppConnection;
 use App\Services\BusinessPaymentMethodService;
 use App\Services\PaymentReceiptStorageService;
 use App\Services\SensitiveDataRedactor;
@@ -113,6 +114,49 @@ class ProcessConversationMessage implements ShouldQueue
                 Log::info("Skipping AI: Business {$conversation->business_id} is suspended or inactive.");
 
                 return;
+            }
+
+            // 3. Check WhatsApp connection state for non-test conversations
+            $connection = null;
+            if (! $conversation->isTest()) {
+                $targetConnectionId = $message->metadata['connection_id']
+                    ?? $conversation->metadata['connection_id']
+                    ?? null;
+
+                if ($targetConnectionId) {
+                    $connection = WhatsAppConnection::where('business_id', $conversation->business_id)->find($targetConnectionId);
+                    if (! $connection) {
+                        Log::warning("Skipping AI: Target WhatsApp connection {$targetConnectionId} not found for business {$conversation->business_id}.");
+
+                        return;
+                    }
+                } else {
+                    $connections = WhatsAppConnection::where('business_id', $conversation->business_id)->get();
+                    if ($connections->isEmpty()) {
+                        Log::info("Skipping AI: No WhatsApp connection found for business {$conversation->business_id}.");
+
+                        return;
+                    }
+                    if ($connections->count() === 1) {
+                        $connection = $connections->first();
+                    } else {
+                        Log::warning("Skipping AI: Ambiguous connection ownership for business {$conversation->business_id} with {$connections->count()} connections and no target connection_id.");
+
+                        return;
+                    }
+                }
+
+                if ($connection->status !== 'connected') {
+                    Log::info("Skipping AI: WhatsApp connection {$connection->id} for business {$conversation->business_id} is not connected (status: {$connection->status}).");
+
+                    return;
+                }
+
+                if (empty($conversation->metadata['connection_id'])) {
+                    $convMeta = $conversation->metadata ?? [];
+                    $convMeta['connection_id'] = (string) $connection->id;
+                    $conversation->update(['metadata' => $convMeta]);
+                }
             }
 
             if (! $conversation->business->isAiEnabled()) {
@@ -903,6 +947,8 @@ class ProcessConversationMessage implements ShouldQueue
                 );
             } else {
                 // Save and dispatch standard Outbound AI Text Message
+                $connectionIdStr = $connection ? (string) $connection->id : ($conversation->metadata['connection_id'] ?? null);
+
                 $aiMessage = Message::create([
                     'business_id' => $conversation->business_id,
                     'conversation_id' => $conversation->id,
@@ -914,6 +960,7 @@ class ProcessConversationMessage implements ShouldQueue
                     'metadata' => [
                         'source_message_id' => (string) $message->id,
                         'reply_to_message_id' => (string) $message->id,
+                        'connection_id' => $connectionIdStr,
                         'request_id' => $result['request_id'] ?? null,
                         'intent' => $result['intent'] ?? null,
                         'confidence' => $result['confidence'] ?? null,
@@ -952,6 +999,7 @@ class ProcessConversationMessage implements ShouldQueue
                                 [
                                     'client_message_id' => $clientMessageId,
                                     'to_jid' => (string) $target,
+                                    'connection_id' => $connectionIdStr,
                                 ]
                             );
                         } catch (\Throwable $e) {
@@ -993,6 +1041,7 @@ class ProcessConversationMessage implements ShouldQueue
                     'status' => $conversation->isTest() ? 'sent' : 'queued',
                     'metadata' => [
                         'flyer_id' => $flyer['id'] ?? null,
+                        'connection_id' => $connectionIdStr,
                         'storage_disk' => $flyer['storage_disk'] ?? $flyerService->getDefaultDisk(),
                         'file_path' => $flyer['file_path'] ?? null,
                         'mime_type' => $flyer['mime_type'] ?? 'image/jpeg',
@@ -1021,6 +1070,7 @@ class ProcessConversationMessage implements ShouldQueue
                             [
                                 'client_message_id' => $mediaClientMsgId,
                                 'to_jid' => (string) $target,
+                                'connection_id' => $connectionIdStr,
                                 'media_url' => $freshMediaUrl,
                                 'media_type' => $logicalMediaType,
                                 'mime_type' => $flyer['mime_type'] ?? 'image/jpeg',
@@ -1084,10 +1134,12 @@ class ProcessConversationMessage implements ShouldQueue
             throw new InvalidArgumentException('Confirmation snapshot belongs to another business or conversation.');
         }
 
+        $connId = $conversation->metadata['connection_id'] ?? null;
         $clientId = $clientMessageId ?: (string) Str::uuid();
         $metadata = array_merge($extraMetadata, [
             'checkout_summary_snapshot_id' => $snapshotId,
             'is_checkout_summary' => true,
+            'connection_id' => $connId,
         ]);
 
         $aiMessage = Message::create([
@@ -1128,6 +1180,7 @@ class ProcessConversationMessage implements ShouldQueue
                         [
                             'client_message_id' => $clientId,
                             'to_jid' => (string) $target,
+                            'connection_id' => $connId,
                         ]
                     );
                     $promptIssuanceDispatched = true;
@@ -1176,6 +1229,11 @@ class ProcessConversationMessage implements ShouldQueue
             return;
         }
 
+        $connId = $metadata['connection_id'] ?? $conversation->metadata['connection_id'] ?? null;
+        if ($connId && empty($metadata['connection_id'])) {
+            $metadata['connection_id'] = $connId;
+        }
+
         $clientMessageId = (string) Str::uuid();
         $aiMessage = Message::create([
             'business_id' => $conversation->business_id,
@@ -1207,6 +1265,7 @@ class ProcessConversationMessage implements ShouldQueue
                     SendWhatsAppMessage::dispatch($conversation->business_id, (string) $target, $replyText, [
                         'client_message_id' => $clientMessageId,
                         'to_jid' => (string) $target,
+                        'connection_id' => $connId,
                     ]);
                 } catch (\Throwable $e) {
                     Log::error("ProcessConversationMessage: WhatsApp dispatch failed for conversation {$conversation->id}: {$e->getMessage()}");

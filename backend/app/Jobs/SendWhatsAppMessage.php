@@ -48,8 +48,6 @@ class SendWhatsAppMessage implements ShouldQueue
             return;
         }
 
-        $connection = WhatsAppConnection::where('business_id', $this->businessId)->first();
-
         $clientMessageId = $this->options['client_message_id'] ?? null;
         $messageModel = null;
 
@@ -57,6 +55,60 @@ class SendWhatsAppMessage implements ShouldQueue
             $messageModel = Message::where('business_id', $this->businessId)
                 ->where('client_message_id', $clientMessageId)
                 ->first();
+        }
+
+        $targetConnectionId = $this->options['connection_id']
+            ?? $messageModel?->metadata['connection_id']
+            ?? null;
+
+        if (! $targetConnectionId && $messageModel?->conversation_id) {
+            $convMeta = Conversation::where('id', $messageModel->conversation_id)->value('metadata');
+            $targetConnectionId = is_array($convMeta) ? ($convMeta['connection_id'] ?? null) : null;
+        }
+
+        if (! $targetConnectionId && $clientMessageId) {
+            $targetConnectionId = WhatsAppOutboundClaim::where('business_id', $this->businessId)
+                ->where('client_message_id', $clientMessageId)
+                ->value('connection_id');
+        }
+
+        $connection = null;
+        if ($targetConnectionId) {
+            $connection = WhatsAppConnection::where('business_id', $this->businessId)->find($targetConnectionId);
+            if (! $connection) {
+                Log::warning("SendWhatsAppMessage: Specified target connection {$targetConnectionId} not found for business {$this->businessId}.");
+                if ($messageModel && ! in_array($messageModel->status, ['delivered', 'read'])) {
+                    $messageModel->update([
+                        'status' => 'failed',
+                        'metadata' => array_merge($messageModel->metadata ?? [], [
+                            'failure_reason' => 'whatsapp_disconnected',
+                            'failed_at' => now()->toIso8601String(),
+                        ]),
+                    ]);
+                }
+
+                return;
+            }
+        } else {
+            $allConnections = WhatsAppConnection::where('business_id', $this->businessId)->get();
+            if ($allConnections->isEmpty()) {
+                $connection = null;
+            } elseif ($allConnections->count() === 1) {
+                $connection = $allConnections->first();
+            } else {
+                Log::warning("SendWhatsAppMessage: Ambiguous connection ownership for business {$this->businessId} with {$allConnections->count()} connections and no target connection_id.");
+                if ($messageModel && ! in_array($messageModel->status, ['delivered', 'read'])) {
+                    $messageModel->update([
+                        'status' => 'failed',
+                        'metadata' => array_merge($messageModel->metadata ?? [], [
+                            'failure_reason' => 'ambiguous_connection_ownership',
+                            'failed_at' => now()->toIso8601String(),
+                        ]),
+                    ]);
+                }
+
+                return;
+            }
         }
 
         // 1. Pre-send check on Message model
@@ -143,14 +195,18 @@ class SendWhatsAppMessage implements ShouldQueue
             return;
         }
 
-        $isConnected = $connection && ($connection->status === 'connected' || ($connection->isMetaCloud() && ! empty($connection->meta_phone_number_id)));
+        $isConnected = $connection && $connection->status === 'connected';
+        if ($connection && $connection->isMetaCloud()) {
+            $isConnected = $isConnected && ! empty($connection->meta_phone_number_id) && ! empty($connection->meta_access_token);
+        }
         if (! $isConnected) {
-            Log::warning("Cannot send WhatsApp message: Business {$this->businessId} connection is not connected");
+            $failureReason = ($connection && $connection->status === 'paused') ? 'whatsapp_paused' : 'whatsapp_disconnected';
+            Log::warning("Cannot send WhatsApp message: Business {$this->businessId} connection is not connected ({$failureReason})");
             if ($messageModel && ! in_array($messageModel->status, ['delivered', 'read'])) {
                 $messageModel->update([
                     'status' => 'failed',
                     'metadata' => array_merge($messageModel->metadata ?? [], [
-                        'failure_reason' => 'whatsapp_disconnected',
+                        'failure_reason' => $failureReason,
                         'failed_at' => now()->toIso8601String(),
                     ]),
                 ]);

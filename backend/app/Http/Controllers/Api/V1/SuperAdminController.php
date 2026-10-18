@@ -6,6 +6,7 @@ use App\Domain\AI\Clients\GeminiLlmClient;
 use App\Domain\AI\Runtime\BusinessAiRuntimePolicyResolver;
 use App\Domain\AI\Runtime\GlobalAiModelService;
 use App\Domain\AI\Runtime\ManagedGeminiCredentialService;
+use App\Domain\WhatsApp\Services\MetaCloudGateway;
 use App\Enums\BusinessMemberRole;
 use App\Http\Controllers\Controller;
 use App\Models\AiProviderCall;
@@ -1194,7 +1195,12 @@ class SuperAdminController extends Controller
     public function disconnectWhatsApp(string $id, WhatsAppService $whatsAppService): JsonResponse
     {
         $business = Business::findOrFail($id);
-        $whatsAppService->disconnect($business);
+        $connectionId = request()->input('connection_id');
+        $success = $whatsAppService->disconnect($business, $connectionId);
+
+        if (! $success) {
+            return ApiResponse::error('DISCONNECT_FAILED', 'Failed to disconnect WhatsApp connection or ambiguous target connection.', 400);
+        }
 
         return ApiResponse::success([
             'message' => 'WhatsApp disconnected successfully for '.$business->name,
@@ -1236,6 +1242,135 @@ class SuperAdminController extends Controller
             'message' => 'Fresh QR code generated for '.$business->name,
             'status' => $connection->status,
             'qr_code' => $connection->qr_code ?? $result['qr_code'] ?? null,
+        ]);
+    }
+
+    /**
+     * Unsubscribe Meta Cloud phone number webhook explicitly
+     */
+    public function unsubscribeMetaPhone(string $id, MetaCloudGateway $metaGateway): JsonResponse
+    {
+        $business = Business::findOrFail($id);
+        $connectionId = request()->input('connection_id');
+        $connection = null;
+        if ($connectionId) {
+            $connection = WhatsAppConnection::where('business_id', $business->id)->find($connectionId);
+        } else {
+            $metaConnections = WhatsAppConnection::where('business_id', $business->id)->where('transport', 'meta_cloud')->get();
+            if ($metaConnections->count() === 1) {
+                $connection = $metaConnections->first();
+            } elseif ($metaConnections->count() > 1) {
+                return ApiResponse::error('AMBIGUOUS_CONNECTION', 'Multiple Meta connections exist for this business. Please specify connection_id.', 400);
+            }
+        }
+
+        if (! $connection || ! $connection->isMetaCloud()) {
+            return ApiResponse::error('INVALID_CONNECTION', 'Business does not have a Meta Cloud WhatsApp connection.', 400);
+        }
+
+        $result = $metaGateway->unsubscribePhoneWebhook($connection);
+        if (! $result['success']) {
+            $errorCode = ($result['unsupported'] ?? false) ? 'META_UNSUBSCRIBE_UNSUPPORTED' : 'META_UNSUBSCRIBE_FAILED';
+
+            return ApiResponse::error(
+                $errorCode,
+                $result['error'] ?? 'Failed to unsubscribe phone webhook.',
+                $result['status_code'] ?? 502,
+                $result
+            );
+        }
+
+        return ApiResponse::success([
+            'message' => 'Meta phone webhook unsubscribed successfully.',
+            'data' => $result['data'] ?? [],
+        ]);
+    }
+
+    /**
+     * Deregister phone number from Meta Cloud API explicitly with confirmation
+     */
+    public function deregisterMetaPhone(Request $request, string $id, MetaCloudGateway $metaGateway): JsonResponse
+    {
+        $request->validate([
+            'confirm_deregister' => 'required|boolean|accepted',
+        ]);
+
+        $business = Business::findOrFail($id);
+        $connectionId = $request->input('connection_id');
+        $connection = null;
+        if ($connectionId) {
+            $connection = WhatsAppConnection::where('business_id', $business->id)->find($connectionId);
+        } else {
+            $metaConnections = WhatsAppConnection::where('business_id', $business->id)->where('transport', 'meta_cloud')->get();
+            if ($metaConnections->count() === 1) {
+                $connection = $metaConnections->first();
+            } elseif ($metaConnections->count() > 1) {
+                return ApiResponse::error('AMBIGUOUS_CONNECTION', 'Multiple Meta connections exist for this business. Please specify connection_id.', 400);
+            }
+        }
+
+        if (! $connection || ! $connection->isMetaCloud()) {
+            return ApiResponse::error('INVALID_CONNECTION', 'Business does not have a Meta Cloud WhatsApp connection.', 400);
+        }
+
+        $result = $metaGateway->deregisterPhoneNumber($connection);
+        if (! $result['success']) {
+            return ApiResponse::error(
+                'META_DEREGISTER_FAILED',
+                $result['error'] ?? 'Failed to deregister phone number.',
+                $result['status_code'] ?? 502,
+                $result
+            );
+        }
+
+        return ApiResponse::success([
+            'message' => 'Meta phone number deregistered successfully.',
+            'data' => $result['data'] ?? [],
+        ]);
+    }
+
+    /**
+     * Revoke Meta access token permissions explicitly with confirmation
+     */
+    public function revokeMetaToken(Request $request, string $id, MetaCloudGateway $metaGateway): JsonResponse
+    {
+        $request->validate([
+            'confirm_revoke' => 'required|boolean|accepted',
+        ]);
+
+        $business = Business::findOrFail($id);
+        $connectionId = $request->input('connection_id');
+        $connection = null;
+        if ($connectionId) {
+            $connection = WhatsAppConnection::where('business_id', $business->id)->find($connectionId);
+        } else {
+            $metaConnections = WhatsAppConnection::where('business_id', $business->id)->where('transport', 'meta_cloud')->get();
+            if ($metaConnections->count() === 1) {
+                $connection = $metaConnections->first();
+            } elseif ($metaConnections->count() > 1) {
+                return ApiResponse::error('AMBIGUOUS_CONNECTION', 'Multiple Meta connections exist for this business. Please specify connection_id.', 400);
+            }
+        }
+
+        if (! $connection || ! $connection->isMetaCloud()) {
+            return ApiResponse::error('INVALID_CONNECTION', 'Business does not have a Meta Cloud WhatsApp connection.', 400);
+        }
+
+        $result = $metaGateway->revokeAccessToken($connection);
+        if (! $result['success']) {
+            $errorCode = $result['error_code'] ?? 'META_REVOKE_FAILED';
+
+            return ApiResponse::error(
+                $errorCode,
+                $result['error'] ?? 'Failed to revoke Meta access token.',
+                $result['status_code'] ?? 502,
+                $result
+            );
+        }
+
+        return ApiResponse::success([
+            'message' => 'Meta access token revoked successfully.',
+            'data' => $result['data'] ?? [],
         ]);
     }
 

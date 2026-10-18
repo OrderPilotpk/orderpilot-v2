@@ -65,6 +65,12 @@ class GatewayEventProcessor
             return ['status' => 'ignored', 'reason' => 'feature_disabled'];
         }
 
+        if ($connection->status === 'disconnected' && $eventType === 'message.received') {
+            Log::info("Gateway event ignored for disconnected connection {$connection->id}: {$eventType}");
+
+            return ['status' => 'ignored', 'reason' => 'connection_disconnected'];
+        }
+
         // 3. Event Idempotency Check by durable event_id
         $existingEvent = WhatsAppGatewayEvent::where('business_id', $businessId)
             ->where(function ($q) use ($eventId) {
@@ -467,12 +473,20 @@ class GatewayEventProcessor
                 'status' => 'open',
                 'handling_mode' => 'ai',
                 'unread_count' => 0,
+                'metadata' => [
+                    'connection_id' => (string) $connection->id,
+                ],
             ]);
         } else {
+            $convMeta = $conversation->metadata ?? [];
+            if (empty($convMeta['connection_id'])) {
+                $convMeta['connection_id'] = (string) $connection->id;
+            }
             $conversation->update([
                 'customer_id' => $customer->id,
                 'remote_jid' => $remoteJid ?: $conversation->remote_jid,
                 'canonical_reply_jid' => $canonicalReplyJid ?: $conversation->canonical_reply_jid,
+                'metadata' => $convMeta,
             ]);
         }
 
@@ -482,6 +496,7 @@ class GatewayEventProcessor
             'canonical_reply_jid' => $canonicalReplyJid,
             'alternate_pn_jid' => $alternatePnJid,
             'raw_timestamp' => $payload['timestamp'] ?? null,
+            'connection_id' => (string) $connection->id,
         ];
 
         if ($isOutbound) {
@@ -650,8 +665,8 @@ class GatewayEventProcessor
         event(new MessageCreated($message));
         event(new ConversationUpdated($conversation));
 
-        // 7. Dispatch AI Orchestration if enabled (NEVER for outbound echo messages or blocked conversations)
-        if (! $isOutbound && ! $conversation->isBlocked() && $conversation->handling_mode === 'ai' && $conversation->business?->is_active && $conversation->business->isAiEnabled()) {
+        // 7. Dispatch AI Orchestration if enabled (NEVER for outbound echo messages, blocked conversations, or paused/disconnected connections)
+        if (! $isOutbound && $connection->status === 'connected' && ! $conversation->isBlocked() && $conversation->handling_mode === 'ai' && $conversation->business?->is_active && $conversation->business->isAiEnabled()) {
             DB::afterCommit(function () use ($conversation, $message): void {
                 ProcessConversationMessage::dispatch($conversation->id, $message->id);
             });

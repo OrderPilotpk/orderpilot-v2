@@ -3,7 +3,7 @@ import { apiClient } from './http';
 export interface WhatsAppConnectionData {
   id?: string;
   sessionId?: string;
-  status: 'disconnected' | 'connecting' | 'qr_ready' | 'connected' | 'reconnecting' | 'logged_out' | 'failed';
+  status: 'disconnected' | 'connecting' | 'qr_ready' | 'connected' | 'reconnecting' | 'logged_out' | 'failed' | 'paused';
   transport?: 'baileys' | 'meta_cloud';
   coexEnabled?: boolean;
   coexStatus?: string | null;
@@ -105,6 +105,16 @@ export const whatsappApi = {
 
   switchToBaileys: async (): Promise<boolean> => {
     await apiClient<ApiResponse<any>>('/whatsapp/switch-baileys', { method: 'POST' });
+    return true;
+  },
+
+  pause: async (): Promise<boolean> => {
+    await apiClient<ApiResponse<any>>('/whatsapp/pause', { method: 'POST' });
+    return true;
+  },
+
+  resume: async (): Promise<boolean> => {
+    await apiClient<ApiResponse<any>>('/whatsapp/resume', { method: 'POST' });
     return true;
   },
 

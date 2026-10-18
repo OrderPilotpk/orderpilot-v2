@@ -105,6 +105,9 @@ Route::prefix('v1')->group(function () {
             Route::post('businesses/{id}/whatsapp/disconnect', [SuperAdminController::class, 'disconnectWhatsApp']);
             Route::post('businesses/{id}/whatsapp/reconnect', [SuperAdminController::class, 'reconnectWhatsApp']);
             Route::post('businesses/{id}/whatsapp/generate-qr', [SuperAdminController::class, 'generateQrWhatsApp']);
+            Route::post('businesses/{id}/whatsapp/meta/unsubscribe-phone', [SuperAdminController::class, 'unsubscribeMetaPhone']);
+            Route::post('businesses/{id}/whatsapp/meta/deregister', [SuperAdminController::class, 'deregisterMetaPhone']);
+            Route::post('businesses/{id}/whatsapp/meta/revoke-token', [SuperAdminController::class, 'revokeMetaToken']);
             Route::get('system-health', [SuperAdminController::class, 'systemHealth']);
             Route::get('gateway-sessions', [SuperAdminController::class, 'gatewaySessions']);
             Route::get('ai-usage', [SuperAdminController::class, 'aiUsageStats']);
@@ -262,6 +265,8 @@ Route::prefix('v1')->group(function () {
                     Route::get('connection/qr', [WhatsAppConnectionController::class, 'qr']);
                     Route::post('reconnect', [WhatsAppConnectionController::class, 'reconnect']);
                     Route::delete('connection', [WhatsAppConnectionController::class, 'disconnect']);
+                    Route::post('pause', [WhatsAppConnectionController::class, 'pause']);
+                    Route::post('resume', [WhatsAppConnectionController::class, 'resume']);
                     Route::post('meta-connect', [MetaConnectController::class, 'connect']);
                     Route::post('switch-baileys', [MetaConnectController::class, 'switchToBaileys']);
                 });
