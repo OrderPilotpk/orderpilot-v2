@@ -47,15 +47,20 @@ class ProcessConversationMessage implements ShouldQueue
 {
     use Dispatchable, InteractsWithQueue, Queueable, SerializesModels;
 
+    public int $tries = 3;
+    public int $timeout = 180;
+    public const MAX_DEFER_COUNT = 5;
+
     public function __construct(
         public string $conversationId,
-        public string $messageId
+        public string $messageId,
+        public int $deferCount = 0
     ) {}
 
     // Must outlive the database queue retry window. A slow provider call may
     // legitimately take several minutes; expiring this lease sooner lets the
     // same turn be claimed a second time.
-    private const TURN_LEASE_SECONDS = 600;
+    private const TURN_LEASE_SECONDS = 300;
 
     public function handle(ChatbotEngine $engine): void
     {
@@ -79,6 +84,7 @@ class ProcessConversationMessage implements ShouldQueue
                 }
 
                 $turnClaim = $this->claimInboundTurn($conversation, $message);
+                $conversation->refresh();
                 if (($turnClaim['state'] ?? null) === 'defer') {
                     // A database queue release consumes an attempt each time it is
                     // reserved. Under FIFO contention that can exhaust --tries
@@ -1305,7 +1311,7 @@ class ProcessConversationMessage implements ShouldQueue
             }
         }
 
-        static::dispatch($this->conversationId, $this->messageId)
+        static::dispatch($this->conversationId, $this->messageId, $this->deferCount + 1)
             ->delay(now()->addSeconds(5));
     }
 
@@ -1332,7 +1338,44 @@ class ProcessConversationMessage implements ShouldQueue
             }
 
             if ($sequence !== $lastProcessed + 1) {
-                return ['state' => 'defer', 'expected_sequence' => $lastProcessed + 1];
+                $expectedSequence = $lastProcessed + 1;
+
+                if ($this->deferCount >= self::MAX_DEFER_COUNT) {
+                    Log::warning("ProcessConversationMessage: stalled sequence detected after {$this->deferCount} deferrals. Skipping sequence {$expectedSequence} to unblock turn {$sequence} for conversation {$conversation->id}.", [
+                        'conversation_id' => $conversation->id,
+                        'stalled_sequence' => $expectedSequence,
+                        'current_sequence' => $sequence,
+                    ]);
+
+                    $stalledTurns = $locked->metadata['stalled_turns'] ?? [];
+                    $stalledTurns[] = [
+                        'sequence' => $expectedSequence,
+                        'skipped_at' => now()->toIso8601String(),
+                        'reason' => 'max_deferrals_exceeded',
+                        'unblocked_by_sequence' => $sequence,
+                    ];
+                    $locked->metadata = array_merge($locked->metadata ?? [], ['stalled_turns' => $stalledTurns]);
+                    $locked->last_processed_inbound_sequence = $expectedSequence;
+                    $locked->processing_inbound_sequence = null;
+                    $locked->inbound_turn_claim_token = null;
+                    $locked->inbound_turn_lease_until = null;
+                    $locked->save();
+
+                    if ($sequence === $expectedSequence + 1) {
+                        $token = (string) Str::uuid();
+                        $locked->update([
+                            'processing_inbound_sequence' => $sequence,
+                            'inbound_turn_claim_token' => $token,
+                            'inbound_turn_lease_until' => now()->addSeconds(self::TURN_LEASE_SECONDS),
+                        ]);
+
+                        return ['state' => 'claimed', 'sequence' => $sequence, 'token' => $token];
+                    }
+
+                    return ['state' => 'defer', 'expected_sequence' => $expectedSequence + 1];
+                }
+
+                return ['state' => 'defer', 'expected_sequence' => $expectedSequence];
             }
 
             if ($locked->processing_inbound_sequence === $sequence && $locked->inbound_turn_lease_until?->isFuture()) {
@@ -1385,6 +1428,40 @@ class ProcessConversationMessage implements ShouldQueue
                 'inbound_turn_claim_token' => null,
                 'inbound_turn_lease_until' => null,
             ]);
+    }
+
+    public function failed(?\Throwable $exception): void
+    {
+        Log::error("ProcessConversationMessage permanently failed for message {$this->messageId} in conversation {$this->conversationId}", [
+            'exception' => $exception?->getMessage(),
+        ]);
+
+        try {
+            DB::transaction(function () use ($exception) {
+                $conversation = Conversation::whereKey($this->conversationId)->lockForUpdate()->first();
+                $message = Message::find($this->messageId);
+                if ($conversation && $message && $message->turn_sequence !== null) {
+                    $seq = (int) $message->turn_sequence;
+                    if ($seq > (int) $conversation->last_processed_inbound_sequence) {
+                        $failedTurns = $conversation->metadata['failed_turns'] ?? [];
+                        $failedTurns[] = [
+                            'sequence' => $seq,
+                            'message_id' => $message->id,
+                            'failed_at' => now()->toIso8601String(),
+                            'error' => $exception?->getMessage(),
+                        ];
+                        $conversation->metadata = array_merge($conversation->metadata ?? [], ['failed_turns' => $failedTurns]);
+                        $conversation->last_processed_inbound_sequence = $seq;
+                        $conversation->processing_inbound_sequence = null;
+                        $conversation->inbound_turn_claim_token = null;
+                        $conversation->inbound_turn_lease_until = null;
+                        $conversation->save();
+                    }
+                }
+            });
+        } catch (\Throwable $e) {
+            Log::error('Failed to cleanup stalled turn state in ProcessConversationMessage::failed: ' . $e->getMessage());
+        }
     }
 
     private function isStaleTurn(Conversation $conversation, Message $message): bool

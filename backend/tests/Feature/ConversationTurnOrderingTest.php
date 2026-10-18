@@ -124,4 +124,124 @@ class ConversationTurnOrderingTest extends TestCase
                 && $job->delay !== null;
         });
     }
+
+    public function test_stalled_sequence_gap_is_skipped_and_audited_after_max_deferrals(): void
+    {
+        $business = Business::create([
+            'name' => 'Gap Recovery Cafe',
+            'slug' => 'gap-recovery-cafe',
+            'type' => 'restaurant',
+            'metadata' => [
+                'ai_active' => true,
+                'feature_overrides' => [
+                    'ai_bot' => ['enabled' => true],
+                ],
+            ],
+        ]);
+        $customer = Customer::create(['business_id' => $business->id, 'name' => 'Tariq', 'phone' => '+923001234572']);
+        \App\Models\WhatsAppConnection::create([
+            'business_id' => $business->id,
+            'session_id' => 'gap-session',
+            'status' => 'connected',
+            'phone_number_id' => '923001234572',
+        ]);
+
+        $conversation = Conversation::create([
+            'business_id' => $business->id,
+            'customer_id' => $customer->id,
+            'handling_mode' => 'ai',
+            'status' => 'open',
+            'last_processed_inbound_sequence' => 0,
+        ]);
+
+        // Sequence 1 is permanently missing. Message 2 arrives with deferCount at MAX_DEFER_COUNT
+        $turn2 = Message::create([
+            'business_id' => $business->id,
+            'conversation_id' => $conversation->id,
+            'direction' => 'inbound',
+            'sender_type' => 'customer',
+            'content' => 'turn 2 after missing turn 1',
+            'status' => 'received',
+            'turn_sequence' => 2,
+        ]);
+
+        $mockEngine = $this->createMock(\App\Domain\AI\Contracts\ChatbotEngine::class);
+        $mockEngine->expects($this->once())
+            ->method('respond')
+            ->willReturn(['success' => true, 'reply' => 'Turn 2 processed successfully.']);
+
+        $job = new ProcessConversationMessage($conversation->id, $turn2->id, ProcessConversationMessage::MAX_DEFER_COUNT);
+        $job->handle($mockEngine);
+
+        $fresh = $conversation->fresh();
+        // Turn 1 was skipped, turn 2 was claimed and completed normally
+        $this->assertEquals(2, $fresh->last_processed_inbound_sequence);
+        $this->assertNull($fresh->processing_inbound_sequence);
+
+        // Verify audit log of stalled turn
+        $stalledTurns = $fresh->metadata['stalled_turns'] ?? [];
+        $this->assertNotEmpty($stalledTurns);
+        $this->assertEquals(1, $stalledTurns[0]['sequence']);
+        $this->assertEquals('max_deferrals_exceeded', $stalledTurns[0]['reason']);
+        $this->assertEquals(2, $stalledTurns[0]['unblocked_by_sequence']);
+    }
+
+    public function test_permanently_failed_job_releases_claim_and_advances_sequence_cursor(): void
+    {
+        $business = Business::create(['name' => 'Failed Job Cafe', 'slug' => 'failed-job-cafe', 'type' => 'restaurant']);
+        $customer = Customer::create(['business_id' => $business->id, 'name' => 'Zain', 'phone' => '+923001234573']);
+        $conversation = Conversation::create([
+            'business_id' => $business->id,
+            'customer_id' => $customer->id,
+            'handling_mode' => 'ai',
+            'status' => 'open',
+            'last_processed_inbound_sequence' => 1,
+            'processing_inbound_sequence' => 2,
+            'inbound_turn_claim_token' => 'active-token-999',
+            'inbound_turn_lease_until' => now()->addMinutes(5),
+        ]);
+
+        $failingTurn = Message::create([
+            'business_id' => $business->id,
+            'conversation_id' => $conversation->id,
+            'direction' => 'inbound',
+            'sender_type' => 'customer',
+            'content' => 'fatal poisoned message',
+            'status' => 'received',
+            'turn_sequence' => 2,
+        ]);
+
+        $job = new ProcessConversationMessage($conversation->id, $failingTurn->id);
+        $job->failed(new \RuntimeException('Fatal unrecoverable LLM crash'));
+
+        $fresh = $conversation->fresh();
+        // Cursor must have advanced to 2 so subsequent turns (turn 3) are not blocked
+        $this->assertEquals(2, $fresh->last_processed_inbound_sequence);
+        $this->assertNull($fresh->processing_inbound_sequence);
+        $this->assertNull($fresh->inbound_turn_claim_token);
+        $this->assertNull($fresh->inbound_turn_lease_until);
+
+        $failedTurns = $fresh->metadata['failed_turns'] ?? [];
+        $this->assertNotEmpty($failedTurns);
+        $this->assertEquals(2, $failedTurns[0]['sequence']);
+        $this->assertStringContainsString('Fatal unrecoverable LLM crash', $failedTurns[0]['error']);
+    }
+
+    public function test_job_timeout_and_queue_retry_after_hierarchy(): void
+    {
+        $job = new ProcessConversationMessage('conv-test', 'msg-test');
+
+        $this->assertEquals(3, $job->tries);
+        $this->assertEquals(180, $job->timeout);
+
+        $dbRetryAfter = config('queue.connections.database.retry_after');
+        $redisRetryAfter = config('queue.connections.redis.retry_after');
+
+        $this->assertEquals(240, $dbRetryAfter);
+        $this->assertEquals(240, $redisRetryAfter);
+
+        // Crucial invariant: job timeout MUST be strictly less than retry_after
+        $this->assertLessThan($dbRetryAfter, $job->timeout);
+        $this->assertLessThan($redisRetryAfter, $job->timeout);
+    }
 }
