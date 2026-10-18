@@ -63,6 +63,9 @@ export class SessionManager {
 
   private async safeDispatch(eventType: string, sessionId: string, payload: any): Promise<void> {
     const res = await this.dispatcher.dispatch(eventType, sessionId, payload);
+    if (!res?.persisted) {
+      logger.warn({ sessionId, eventType, eventId: res?.eventId, err: res?.persistenceError }, 'Event dispatched with durability loss (outbox disk write failed)');
+    }
     if (res?.unknownSession) {
       logger.warn({ sessionId }, 'Laravel backend reported unknown_session. Auto-deleting session from disk');
       await this.deleteSession(sessionId);
