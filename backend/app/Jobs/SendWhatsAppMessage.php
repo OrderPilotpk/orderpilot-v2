@@ -263,6 +263,17 @@ class SendWhatsAppMessage implements ShouldQueue
 
                             return ['action' => 'skip', 'reason' => 'lease_expired_uncertain', 'claim' => $existingClaim];
                         }
+
+                        if ($existingClaim->status === 'pending_retry') {
+                            // Definitive pre-send failure: safely resume send under existing claim
+                            $existingClaim->update([
+                                'status' => 'sending',
+                                'lease_until' => now()->addSeconds(30),
+                                'attempts' => $existingClaim->attempts + 1,
+                            ]);
+
+                            return ['action' => 'proceed', 'claim' => $existingClaim];
+                        }
                     }
 
                     // Grant new claim in sending state using a nested savepoint to isolate constraint races on PostgreSQL
@@ -318,8 +329,9 @@ class SendWhatsAppMessage implements ShouldQueue
 
             $claimModel = $claimResult['claim'] ?? null;
             $isSuccess = ! empty($result['success']);
-            $statusCode = $result['status_code'] ?? ($isSuccess ? 200 : 500);
-            $isUncertain = ! empty($result['uncertain']) || in_array($statusCode, [409, 502, 503, 504]);
+            $statusCode = (int) ($result['status_code'] ?? ($isSuccess ? 200 : 500));
+            $isDefinitivePreSend = ! empty($result['definitive_pre_send']) && ! empty($result['retryable']);
+            $isUncertain = ! $isDefinitivePreSend && (! empty($result['uncertain']) || in_array($statusCode, [408, 409, 429, 500, 502, 503, 504], true));
 
             if ($isSuccess) {
                 $canonicalMessageId = $result['message_id'] ?? $result['messageId'] ?? $messageModel?->whatsapp_message_id;
@@ -374,26 +386,62 @@ class SendWhatsAppMessage implements ShouldQueue
                         }
                     });
                 }
+            } elseif ($isDefinitivePreSend) {
+                $error = (string) ($result['error'] ?? 'definitive_pre_send_failure');
+                if ($claimModel) {
+                    // Transition claim to pending_retry; NEVER delete the claim!
+                    WhatsAppOutboundClaim::whereKey($claimModel->id)
+                        ->whereNotIn('status', ['sent', 'delivered', 'read', 'uncertain'])
+                        ->update([
+                            'status' => 'pending_retry',
+                            'last_error' => $error,
+                            'lease_until' => null,
+                        ]);
+                }
+                if ($messageModel) {
+                    DB::transaction(function () use ($messageModel, $error) {
+                        $freshMessage = Message::whereKey($messageModel->id)->lockForUpdate()->first();
+                        if ($freshMessage && ! in_array($freshMessage->status, ['delivered', 'read'])) {
+                            $freshMessage->update([
+                                'status' => 'queued',
+                                'metadata' => array_merge($freshMessage->metadata ?? [], [
+                                    'failure_reason' => 'gateway_send_retryable_failure',
+                                    'gateway_error' => $error,
+                                    'failed_at' => now()->toIso8601String(),
+                                ]),
+                            ]);
+                        }
+                    });
+                }
+
+                if ($this->job instanceof \Illuminate\Queue\Jobs\SyncJob) {
+                    \Illuminate\Support\Facades\Log::warning("SendWhatsAppMessage: Retryable definitive pre-send failure on sync queue; leaving message queued.");
+
+                    return;
+                }
+
+                throw new \RuntimeException("Retryable WhatsApp gateway failure (definitive pre-send): {$error}");
             } else {
+                $error = (string) ($result['error'] ?? 'unknown_gateway_error');
                 if ($claimModel) {
                     // Atomic conditional update: NEVER downgrade if sent, delivered, read, or uncertain
                     WhatsAppOutboundClaim::whereKey($claimModel->id)
                         ->whereNotIn('status', ['sent', 'delivered', 'read', 'uncertain'])
                         ->update([
                             'status' => 'failed',
-                            'last_error' => $result['error'] ?? 'gateway_send_failed',
+                            'last_error' => $error,
                             'lease_until' => null,
                         ]);
                 }
                 if ($messageModel) {
-                    DB::transaction(function () use ($messageModel, $result) {
+                    DB::transaction(function () use ($messageModel, $error) {
                         $freshMessage = Message::whereKey($messageModel->id)->lockForUpdate()->first();
                         if ($freshMessage && ! in_array($freshMessage->status, ['sent', 'delivered', 'read', 'uncertain'])) {
                             $freshMessage->update([
                                 'status' => 'failed',
                                 'metadata' => array_merge($freshMessage->metadata ?? [], [
                                     'failure_reason' => 'gateway_send_failed',
-                                    'gateway_error' => $result['error'] ?? 'unknown_gateway_error',
+                                    'gateway_error' => $error,
                                     'failed_at' => now()->toIso8601String(),
                                 ]),
                             ]);

@@ -123,24 +123,30 @@ class BaileysWhatsAppGateway implements WhatsAppGateway
             }
 
             $statusCode = $response->status();
-            $isUncertain = (bool) ($response->json('uncertain') ?? in_array($statusCode, [409, 502, 503, 504]));
+            $isUncertain = (bool) ($response->json('uncertain') ?? in_array($statusCode, [408, 409, 429, 500, 502, 503, 504], true));
 
             return [
                 'success' => false,
                 'status_code' => $statusCode,
                 'error' => $response->json('error') ?? 'Failed to send message',
                 'uncertain' => $isUncertain,
-                'retryable' => (bool) ($response->json('retryable') ?? false),
+                'retryable' => ! $isUncertain && (bool) ($response->json('retryable') ?? false),
+                'definitive_pre_send' => ! $isUncertain && (bool) ($response->json('definitive_pre_send') ?? false),
             ];
         } catch (\Illuminate\Http\Client\ConnectionException $e) {
             Log::error('Baileys sendMessage timeout/connection exception', ['error' => $e->getMessage()]);
 
+            $isDefiniteConnectionRefused = (str_contains(strtolower($e->getMessage()), 'connection refused') || str_contains(strtolower($e->getMessage()), 'failed to connect to'))
+                && ! str_contains(strtolower($e->getMessage()), 'timed out')
+                && ! str_contains(strtolower($e->getMessage()), 'timeout');
+
             return [
                 'success' => false,
-                'status_code' => 504,
-                'error' => 'Gateway request timeout: '.$e->getMessage(),
-                'uncertain' => true,
-                'retryable' => false,
+                'status_code' => $isDefiniteConnectionRefused ? 503 : 504,
+                'error' => 'Gateway request exception: '.$e->getMessage(),
+                'uncertain' => ! $isDefiniteConnectionRefused,
+                'retryable' => $isDefiniteConnectionRefused,
+                'definitive_pre_send' => $isDefiniteConnectionRefused,
             ];
         } catch (\Throwable $e) {
             Log::error('Baileys sendMessage exception', ['error' => $e->getMessage()]);
@@ -151,8 +157,9 @@ class BaileysWhatsAppGateway implements WhatsAppGateway
                 'success' => false,
                 'status_code' => $isTimeout ? 504 : 500,
                 'error' => 'Gateway unavailable: '.$e->getMessage(),
-                'uncertain' => $isTimeout,
+                'uncertain' => true,
                 'retryable' => false,
+                'definitive_pre_send' => false,
             ];
         }
     }

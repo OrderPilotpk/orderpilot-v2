@@ -524,6 +524,44 @@ class BotOrchestrationReliabilityPhase3Test extends TestCase
         $this->assertEquals('whatsapp_disconnected', $freshMsg->metadata['failure_reason'] ?? null);
     }
 
+    public function test_retryable_gateway_failure_preserves_the_original_outbound_message(): void
+    {
+        $outbound = Message::create([
+            'business_id' => $this->business->id,
+            'conversation_id' => $this->conversation->id,
+            'client_message_id' => 'client-msg-retryable-1',
+            'direction' => 'outbound',
+            'sender_type' => 'ai',
+            'content' => 'Retry me',
+            'status' => 'queued',
+            'metadata' => [],
+        ]);
+
+        $gateway = $this->createMock(WhatsAppGateway::class);
+        $gateway->expects($this->once())->method('sendMessage')->willReturn([
+            'success' => false,
+            'retryable' => true,
+            'definitive_pre_send' => true,
+            'error' => 'temporary upstream outage',
+        ]);
+
+        $job = new SendWhatsAppMessage($this->business->id, $this->customer->whatsapp_jid, $outbound->content, [
+            'client_message_id' => $outbound->client_message_id,
+        ]);
+
+        try {
+            $job->handle($gateway);
+            $this->fail('A retryable gateway result must release the existing queued job for retry.');
+        } catch (\RuntimeException $exception) {
+            $this->assertStringContainsString('Retryable WhatsApp gateway failure', $exception->getMessage());
+        }
+
+        $outbound->refresh();
+        $this->assertSame('queued', $outbound->status);
+        $this->assertSame('gateway_send_retryable_failure', $outbound->metadata['failure_reason']);
+        $this->assertSame(1, Message::where('client_message_id', 'client-msg-retryable-1')->count());
+    }
+
     /**
      * Scenario 10: Complete Handoff Lifecycle:
      * - Switches handling_mode to human.

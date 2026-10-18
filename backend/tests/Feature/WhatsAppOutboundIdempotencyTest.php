@@ -1501,4 +1501,382 @@ class WhatsAppOutboundIdempotencyTest extends TestCase
         $this->assertSame(['status' => 'processed'], $result);
         $this->assertSame('delivered', $legacyMessage->fresh()->status);
     }
+
+    /** Gate A Regression 1: HTTP 408 Request Timeout marks claim uncertain and blocks resend */
+    public function test_gate_a_http_408_request_timeout_marks_claim_uncertain_and_blocks_resend(): void
+    {
+        $message = Message::create([
+            'business_id' => $this->business->id,
+            'conversation_id' => $this->conversation->id,
+            'client_message_id' => 'client_gate_a_408',
+            'direction' => 'outbound',
+            'sender_type' => 'ai',
+            'content' => 'Gate A 408 Test',
+            'status' => 'queued',
+        ]);
+
+        $mockGateway1 = $this->createMock(WhatsAppGateway::class);
+        $mockGateway1->expects($this->once())
+            ->method('sendMessage')
+            ->willReturn([
+                'success' => false,
+                'status_code' => 408,
+                'error' => 'Request Timeout',
+            ]);
+
+        $job1 = new SendWhatsAppMessage(
+            $this->business->id,
+            $this->customer->whatsapp_jid,
+            $message->content,
+            ['client_message_id' => $message->client_message_id]
+        );
+        $job1->handle($mockGateway1);
+
+        $claim = WhatsAppOutboundClaim::where('client_message_id', 'client_gate_a_408')->first();
+        $this->assertNotNull($claim);
+        $this->assertSame('uncertain', $claim->status);
+        $this->assertSame('uncertain', $message->fresh()->status);
+
+        // Subsequent queue attempt must NOT resend
+        $mockGateway2 = $this->createMock(WhatsAppGateway::class);
+        $mockGateway2->expects($this->never())->method('sendMessage');
+
+        $job2 = new SendWhatsAppMessage(
+            $this->business->id,
+            $this->customer->whatsapp_jid,
+            $message->content,
+            ['client_message_id' => $message->client_message_id]
+        );
+        $job2->handle($mockGateway2);
+
+        $this->assertSame('uncertain', $claim->fresh()->status);
+        $this->assertSame('uncertain', $message->fresh()->status);
+    }
+
+    /** Gate A Regression 2: HTTP 429 Too Many Requests marks claim uncertain and blocks resend */
+    public function test_gate_a_http_429_too_many_requests_marks_claim_uncertain_and_blocks_resend(): void
+    {
+        $message = Message::create([
+            'business_id' => $this->business->id,
+            'conversation_id' => $this->conversation->id,
+            'client_message_id' => 'client_gate_a_429',
+            'direction' => 'outbound',
+            'sender_type' => 'ai',
+            'content' => 'Gate A 429 Test',
+            'status' => 'queued',
+        ]);
+
+        $mockGateway1 = $this->createMock(WhatsAppGateway::class);
+        $mockGateway1->expects($this->once())
+            ->method('sendMessage')
+            ->willReturn([
+                'success' => false,
+                'status_code' => 429,
+                'error' => 'Outbound send in progress for this client_message_id',
+            ]);
+
+        $job1 = new SendWhatsAppMessage(
+            $this->business->id,
+            $this->customer->whatsapp_jid,
+            $message->content,
+            ['client_message_id' => $message->client_message_id]
+        );
+        $job1->handle($mockGateway1);
+
+        $claim = WhatsAppOutboundClaim::where('client_message_id', 'client_gate_a_429')->first();
+        $this->assertNotNull($claim);
+        $this->assertSame('uncertain', $claim->status);
+        $this->assertSame('uncertain', $message->fresh()->status);
+
+        // Subsequent attempt must NOT resend
+        $mockGateway2 = $this->createMock(WhatsAppGateway::class);
+        $mockGateway2->expects($this->never())->method('sendMessage');
+
+        $job2 = new SendWhatsAppMessage(
+            $this->business->id,
+            $this->customer->whatsapp_jid,
+            $message->content,
+            ['client_message_id' => $message->client_message_id]
+        );
+        $job2->handle($mockGateway2);
+
+        $this->assertSame('uncertain', $claim->fresh()->status);
+        $this->assertSame('uncertain', $message->fresh()->status);
+    }
+
+    /** Gate A Regression 3: HTTP 500 Internal Server Error marks claim uncertain and blocks resend */
+    public function test_gate_a_http_500_internal_error_marks_claim_uncertain_and_blocks_resend(): void
+    {
+        $message = Message::create([
+            'business_id' => $this->business->id,
+            'conversation_id' => $this->conversation->id,
+            'client_message_id' => 'client_gate_a_500',
+            'direction' => 'outbound',
+            'sender_type' => 'ai',
+            'content' => 'Gate A 500 Test',
+            'status' => 'queued',
+        ]);
+
+        $mockGateway1 = $this->createMock(WhatsAppGateway::class);
+        $mockGateway1->expects($this->once())
+            ->method('sendMessage')
+            ->willReturn([
+                'success' => false,
+                'status_code' => 500,
+                'error' => 'Internal gateway crash after dispatch',
+            ]);
+
+        $job1 = new SendWhatsAppMessage(
+            $this->business->id,
+            $this->customer->whatsapp_jid,
+            $message->content,
+            ['client_message_id' => $message->client_message_id]
+        );
+        $job1->handle($mockGateway1);
+
+        $claim = WhatsAppOutboundClaim::where('client_message_id', 'client_gate_a_500')->first();
+        $this->assertNotNull($claim);
+        $this->assertSame('uncertain', $claim->status);
+        $this->assertSame('uncertain', $message->fresh()->status);
+
+        // Subsequent attempt must NOT resend
+        $mockGateway2 = $this->createMock(WhatsAppGateway::class);
+        $mockGateway2->expects($this->never())->method('sendMessage');
+
+        $job2 = new SendWhatsAppMessage(
+            $this->business->id,
+            $this->customer->whatsapp_jid,
+            $message->content,
+            ['client_message_id' => $message->client_message_id]
+        );
+        $job2->handle($mockGateway2);
+
+        $this->assertSame('uncertain', $claim->fresh()->status);
+        $this->assertSame('uncertain', $message->fresh()->status);
+    }
+
+    /** Gate A Regression 4: HTTP 504 Gateway Timeout preserves claim and blocks resend */
+    public function test_gate_a_http_504_gateway_timeout_preserves_claim_and_blocks_resend(): void
+    {
+        $message = Message::create([
+            'business_id' => $this->business->id,
+            'conversation_id' => $this->conversation->id,
+            'client_message_id' => 'client_gate_a_504',
+            'direction' => 'outbound',
+            'sender_type' => 'ai',
+            'content' => 'Gate A 504 Test',
+            'status' => 'queued',
+        ]);
+
+        $mockGateway1 = $this->createMock(WhatsAppGateway::class);
+        $mockGateway1->expects($this->once())
+            ->method('sendMessage')
+            ->willReturn([
+                'success' => false,
+                'status_code' => 504,
+                'error' => 'Upstream gateway socket timed out',
+                'uncertain' => true,
+            ]);
+
+        $job1 = new SendWhatsAppMessage(
+            $this->business->id,
+            $this->customer->whatsapp_jid,
+            $message->content,
+            ['client_message_id' => $message->client_message_id]
+        );
+        $job1->handle($mockGateway1);
+
+        $claim = WhatsAppOutboundClaim::where('client_message_id', 'client_gate_a_504')->first();
+        $this->assertNotNull($claim);
+        $this->assertSame('uncertain', $claim->status);
+        $this->assertSame('uncertain', $message->fresh()->status);
+
+        // Claim must NOT be deleted and queue retry must never invoke gateway
+        $mockGateway2 = $this->createMock(WhatsAppGateway::class);
+        $mockGateway2->expects($this->never())->method('sendMessage');
+
+        $job2 = new SendWhatsAppMessage(
+            $this->business->id,
+            $this->customer->whatsapp_jid,
+            $message->content,
+            ['client_message_id' => $message->client_message_id]
+        );
+        $job2->handle($mockGateway2);
+
+        $this->assertSame('uncertain', $claim->fresh()->status);
+        $this->assertSame('uncertain', $message->fresh()->status);
+    }
+
+    /** Gate A Regression 5: Lost ACK connection exception marks claim uncertain and blocks resend */
+    public function test_gate_a_lost_ack_connection_exception_marks_claim_uncertain_and_blocks_resend(): void
+    {
+        $message = Message::create([
+            'business_id' => $this->business->id,
+            'conversation_id' => $this->conversation->id,
+            'client_message_id' => 'client_gate_a_lost_ack',
+            'direction' => 'outbound',
+            'sender_type' => 'ai',
+            'content' => 'Gate A Lost ACK Test',
+            'status' => 'queued',
+        ]);
+
+        $mockGateway1 = $this->createMock(WhatsAppGateway::class);
+        $mockGateway1->expects($this->once())
+            ->method('sendMessage')
+            ->willReturn([
+                'success' => false,
+                'status_code' => 504,
+                'error' => 'cURL error 28: Operation timed out after 10000 milliseconds with 0 bytes received',
+                'uncertain' => true,
+            ]);
+
+        $job1 = new SendWhatsAppMessage(
+            $this->business->id,
+            $this->customer->whatsapp_jid,
+            $message->content,
+            ['client_message_id' => $message->client_message_id]
+        );
+        $job1->handle($mockGateway1);
+
+        $claim = WhatsAppOutboundClaim::where('client_message_id', 'client_gate_a_lost_ack')->first();
+        $this->assertNotNull($claim);
+        $this->assertSame('uncertain', $claim->status);
+        $this->assertSame('uncertain', $message->fresh()->status);
+
+        // Subsequent attempt must NOT resend
+        $mockGateway2 = $this->createMock(WhatsAppGateway::class);
+        $mockGateway2->expects($this->never())->method('sendMessage');
+
+        $job2 = new SendWhatsAppMessage(
+            $this->business->id,
+            $this->customer->whatsapp_jid,
+            $message->content,
+            ['client_message_id' => $message->client_message_id]
+        );
+        $job2->handle($mockGateway2);
+
+        $this->assertSame('uncertain', $claim->fresh()->status);
+        $this->assertSame('uncertain', $message->fresh()->status);
+    }
+
+    /** Gate A Regression 6: Definitive pre-send failure updates claim to pending_retry without deletion and retries */
+    public function test_gate_a_definite_pre_send_failure_updates_claim_to_pending_retry_without_deletion(): void
+    {
+        $message = Message::create([
+            'business_id' => $this->business->id,
+            'conversation_id' => $this->conversation->id,
+            'client_message_id' => 'client_gate_a_pre_send_retry',
+            'direction' => 'outbound',
+            'sender_type' => 'ai',
+            'content' => 'Gate A Pre Send Retry Test',
+            'status' => 'queued',
+        ]);
+
+        $mockGateway1 = $this->createMock(WhatsAppGateway::class);
+        $mockGateway1->expects($this->once())
+            ->method('sendMessage')
+            ->willReturn([
+                'success' => false,
+                'status_code' => 503,
+                'error' => 'Connection refused: local gateway process not reachable',
+                'retryable' => true,
+                'definitive_pre_send' => true,
+                'uncertain' => false,
+            ]);
+
+        $job1 = new SendWhatsAppMessage(
+            $this->business->id,
+            $this->customer->whatsapp_jid,
+            $message->content,
+            ['client_message_id' => $message->client_message_id]
+        );
+
+        $caughtException = false;
+        try {
+            $job1->handle($mockGateway1);
+        } catch (\RuntimeException $e) {
+            $caughtException = true;
+            $this->assertStringContainsString('definitive pre-send', $e->getMessage());
+        }
+
+        $this->assertTrue($caughtException);
+
+        // Claim must NOT be deleted; it transitions to pending_retry
+        $claim = WhatsAppOutboundClaim::where('client_message_id', 'client_gate_a_pre_send_retry')->first();
+        $this->assertNotNull($claim);
+        $this->assertSame('pending_retry', $claim->status);
+        $this->assertSame(1, $claim->attempts);
+        $this->assertSame('queued', $message->fresh()->status);
+
+        // Second queue attempt re-claims the existing claim and succeeds
+        $mockGateway2 = $this->createMock(WhatsAppGateway::class);
+        $mockGateway2->expects($this->once())
+            ->method('sendMessage')
+            ->willReturn([
+                'success' => true,
+                'message_id' => 'WAMID_PRE_SEND_RETRY_OK_789',
+            ]);
+
+        $job2 = new SendWhatsAppMessage(
+            $this->business->id,
+            $this->customer->whatsapp_jid,
+            $message->content,
+            ['client_message_id' => $message->client_message_id]
+        );
+        $job2->handle($mockGateway2);
+
+        $claim->refresh();
+        $this->assertSame('sent', $claim->status);
+        $this->assertSame('WAMID_PRE_SEND_RETRY_OK_789', $claim->provider_message_id);
+        $this->assertSame(2, $claim->attempts);
+        $this->assertSame('sent', $message->fresh()->status);
+    }
+
+    /** Gate A Regression 7: Duplicate queue execution never double-sends to gateway */
+    public function test_gate_a_duplicate_queue_execution_never_double_sends_to_gateway(): void
+    {
+        $message = Message::create([
+            'business_id' => $this->business->id,
+            'conversation_id' => $this->conversation->id,
+            'client_message_id' => 'client_gate_a_dup_queue',
+            'direction' => 'outbound',
+            'sender_type' => 'ai',
+            'content' => 'Gate A Duplicate Queue Test',
+            'status' => 'queued',
+        ]);
+
+        // First attempt succeeds
+        $mockGateway1 = $this->createMock(WhatsAppGateway::class);
+        $mockGateway1->expects($this->once())
+            ->method('sendMessage')
+            ->willReturn([
+                'success' => true,
+                'message_id' => 'WAMID_DUP_QUEUE_101',
+            ]);
+
+        $job1 = new SendWhatsAppMessage(
+            $this->business->id,
+            $this->customer->whatsapp_jid,
+            $message->content,
+            ['client_message_id' => $message->client_message_id]
+        );
+        $job1->handle($mockGateway1);
+
+        $this->assertSame('sent', $message->fresh()->status);
+
+        // Duplicate queue execution runs for identical client_message_id
+        $mockGateway2 = $this->createMock(WhatsAppGateway::class);
+        $mockGateway2->expects($this->never())->method('sendMessage');
+
+        $job2 = new SendWhatsAppMessage(
+            $this->business->id,
+            $this->customer->whatsapp_jid,
+            $message->content,
+            ['client_message_id' => $message->client_message_id]
+        );
+        $job2->handle($mockGateway2);
+
+        $this->assertSame('sent', $message->fresh()->status);
+        $this->assertSame(1, WhatsAppOutboundClaim::where('client_message_id', 'client_gate_a_dup_queue')->count());
+    }
 }

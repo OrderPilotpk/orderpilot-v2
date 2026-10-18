@@ -298,7 +298,7 @@ class MetaCloudGateway implements WhatsAppGateway
             ]);
 
             $statusCode = $response->status();
-            $isUncertain = in_array($statusCode, [409, 500, 502, 503, 504]);
+            $isUncertain = in_array($statusCode, [408, 409, 500, 502, 503, 504], true);
 
             return [
                 'success' => false,
@@ -306,7 +306,8 @@ class MetaCloudGateway implements WhatsAppGateway
                 'error' => $response->json('error.message') ?? 'Failed to send Meta Cloud message',
                 'details' => $response->json('error'),
                 'uncertain' => $isUncertain,
-                'retryable' => (bool) in_array($statusCode, [429]),
+                'retryable' => false,
+                'definitive_pre_send' => false,
             ];
         } catch (\Illuminate\Http\Client\ConnectionException $e) {
             Log::error('Meta Cloud API sendMessage timeout/connection exception', [

@@ -19,6 +19,7 @@
     </source>
     <php>
         <env name="APP_ENV" value="testing"/>
+        <env name="APP_KEY" value="base64:s2Yv78Z9w0a2+eF3l4w5g6h7i8j9k0l1m2n3o4p5q6r="/>
         <env name="APP_MAINTENANCE_DRIVER" value="file"/>
         <env name="BCRYPT_ROUNDS" value="4"/>
         <env name="CACHE_STORE" value="array"/>
@@ -28,9 +29,10 @@
         <env name="PULSE_ENABLED" value="false"/>
         <env name="QUEUE_CONNECTION" value="sync"/>
         <env name="SESSION_DRIVER" value="array"/>
-        <env name="TELESCOPE_ENABLED" value="false"/>
         <env name="INTERNAL_API_SECRET" value="testing_internal_secret_key_64_bits_secure"/>
         <env name="GATEWAY_SECRET" value="testing_gateway_secret_key_12345"/>
+        <env name="DB_QUEUE_RETRY_AFTER" value="240" force="true"/>
+        <env name="REDIS_QUEUE_RETRY_AFTER" value="240" force="true"/>
         <env name="GEMINI_API_KEY" value=""/>
         <env name="AI_TEST_SEMANTIC_FALLBACK" value="true"/>
     </php>

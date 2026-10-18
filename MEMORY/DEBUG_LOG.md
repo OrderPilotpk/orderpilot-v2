@@ -1,5 +1,33 @@
 # Verbatim Error & Failed Attempt Drawer (DEBUG_LOG)
 
+### [2026-10-18] Entry ID: GATE-A-OUTBOUND-DUPLICATE-SEND-SAFETY-001 | Component: @w-backend / @w-whatsapp / @w-gateway
+- **Task**: Gate A Outbound Duplicate-Send Safety (P0) Resolution and Workspace Reconciliation Integrity.
+- **Symptom & Root Cause**:
+  1. *Ambiguous HTTP Status Re-transmission Risk*: The post-merge implementation in unstaged WIP classified HTTP 408, 425, 429, and 5xx as retryable, requeuing messages and releasing claims. However, HTTP 408 (Request Timeout), HTTP 429 (Concurrent Send / Rate Limiting), and HTTP 500/502/503/504 (Server/Gateway timeout or socket write completion before crash) have UNKNOWN provider acceptance status. Automatically retrying on these codes causes duplicate customer messages on WhatsApp.
+  2. *Anti-Pattern of Claim Deletion*: Deleting `WhatsAppOutboundClaim` on errors removed the database-level uniqueness lock, allowing concurrent queue workers to obtain new claims and transmit duplicate messages to the provider.
+- **Authoritative Fix**:
+  1. *Gateway Status Classification*:
+     - `BaileysWhatsAppGateway`: Explicitly classified `[408, 409, 429, 500, 502, 503, 504]` as `uncertain: true, retryable: false`. In `ConnectionException`, isolated genuine TCP `connection refused` / `failed to connect to` (without timeout wording) as `definitive_pre_send: true, retryable: true, uncertain: false`. Timeouts and read drops remain `uncertain: true, retryable: false`.
+     - `MetaCloudGateway`: Conservative unknown-acceptance classification for `[408, 409, 500, 502, 503, 504]` as `uncertain: true, retryable: false, definitive_pre_send: false`.
+  2. *SendWhatsAppMessage Invariant Enforcement*:
+     - Completely eliminated `WhatsAppOutboundClaim::delete()`.
+     - Ambiguous/uncertain responses (`isUncertain = true`) transition claim to `'uncertain'` and message to `'uncertain'`; zero queue retries are scheduled.
+     - Proven definitive pre-send failures (`isDefinitivePreSend = true && retryable = true`) transition claim to `'pending_retry'` and message to `'queued'`, preserving the claim row and monotonic attempts counter.
+     - Claim acquisition (`claimResult`) natively handles existing claims in `'pending_retry'`: atomically transitions status back to `'sending'`, grants fresh 30-second lease, increments `attempts = attempts + 1`, and returns `action = proceed`.
+     - Synchronous queue jobs (`SyncJob`) gracefully log and return without crashing HTTP API callers; asynchronous queue workers throw `RuntimeException` for exponential backoff retry.
+- **Validation [PASS]**:
+  - `WhatsAppOutboundIdempotencyTest`: 34/34 passed (188 assertions), including 7 new dedicated Gate A regression tests:
+    1. `test_gate_a_http_408_request_timeout_marks_claim_uncertain_and_blocks_resend`
+    2. `test_gate_a_http_429_too_many_requests_marks_claim_uncertain_and_blocks_resend`
+    3. `test_gate_a_http_500_internal_error_marks_claim_uncertain_and_blocks_resend`
+    4. `test_gate_a_http_504_gateway_timeout_preserves_claim_and_blocks_resend`
+    5. `test_gate_a_lost_ack_connection_exception_marks_claim_uncertain_and_blocks_resend`
+    6. `test_gate_a_definite_pre_send_failure_updates_claim_to_pending_retry_without_deletion`
+    7. `test_gate_a_duplicate_queue_execution_never_double_sends_to_gateway`
+  - Targeted feature test suites: 145/145 passed (718 assertions).
+  - Node WhatsApp Gateway: 51/51 tests passed across 7 suites (`npm test`).
+- **Status**: SUCCESS / FIXED AND VERIFIED.
+
 ### [2026-10-18] Entry ID: WHATSAPP-ROADMAP-FINAL-GATES-VERIFICATION-002 | Component: @w-backend / @w-ai / @w-postgres / @w-whatsapp
 - **Task**: Final targeted integration gates (Gate 1 Semantic Risks, Gate 2 PostgreSQL Integration, Gate 3 Original Workspace Protection).
 - **Gate 1A: OrderConfirmationGuard Same-Second Timestamp Handling**:
@@ -46,6 +74,252 @@
   8. Database Migrations: 68/68 migrations applied cleanly on clean database.
   9. Original Workspace Preservation: `fix/bot-reliability-p0-transport` HEAD, index (3 staged files), and working directory completely untouched.
 - **Status**: SUCCESS / FIXED, VERIFIED, AND REHEARSED CLEANLY.
+
+### [2026-10-18] Entry ID: WHATSAPP-AUTH-SECURITY-001 | Component: @w-baileys / @w-gateway / @w-security
+- **Task**: Implement Stage 1C / F05 `secure-baileys-auth-persistence`: application-layer authenticated encryption (AES-256-GCM) at rest for Baileys auth state with non-destructive legacy plaintext migration.
+- **Symptom & Root Cause**:
+  1. *Plaintext Auth State at Rest*: Baileys `useMultiFileAuthState` wrote sensitive cryptographic keys (`creds.json`, `app-state-sync-key-*.json`, `pre-key-*.json`, `sender-key-*.json`, `session-*.json`) in unencrypted plaintext JSON on disk, exposing live session credentials and private keys in host filesystem backups or local storage (Audit Finding F05).
+  2. *Destructive Migration Risk*: In naive encryption wrappers or default Baileys error handling, any decryption failure returns `null` causing Baileys to call `initAuthCreds()`, silently wiping active credentials and disconnecting sessions.
+- **Authoritative Fix**:
+  1. *Authenticated Encryption (AES-256-GCM)*: Implemented `useEncryptedMultiFileAuthState` in `backend/whatsapp-gateway/src/encryptedAuthState.ts` using AES-256-GCM with distinct 12-byte IV and 16-byte authentication tag per file and authenticated prefix `OPENC1:`.
+  2. *Deterministic Key Derivation*: Derived 256-bit encryption key deterministically via SHA-256 from `GATEWAY_SESSION_SECRET` or fallback `GATEWAY_SECRET`.
+  3. *Non-Destructive Legacy Migration*: On read, transparently parses unencrypted JSON files without throwing errors; on write, automatically upgrades files to encrypted persistence on disk.
+  4. *Fail-Closed Tamper Protection & Crash-Resistant Atomic Writes*: Validates authentication tags and hex lengths on decryption, failing closed without wiping or modifying on-disk files on tampering/corrupt tag. Writes all files via temporary file (`.${file}.tmp_${ts}_${rand}`) and atomic rename.
+  5. *Test Verification*: Added 7 test suites in `backend/whatsapp-gateway/test/encryptedAuthState.test.ts` (all passed). Full gateway test suite (6/6 suites passed) and Laravel suites (61 tests / 289 assertions passed).
+  6. *OpenSpec Synchronization & Checkpoint*: Created OpenSpec change `secure-baileys-auth-persistence`, validated strictly, archived to `openspec/changes/archive/2026-10-18-secure-baileys-auth-persistence/`, and synchronized canonical spec `openspec/specs/baileys-auth-security/spec.md`. Created Git checkpoint commit `97f7802` on branch `checkpoint/secure-baileys-auth-persistence` in isolated worktree.
+- **Validation [PASS]**:
+  1. Node Gateway Test Suite (`npm test`): 6/6 sub-suites passed (JID/LID, status tracker, hardening, profile/presence, outbound ledger, encrypted auth state). `npm run build` compiled clean.
+  2. Laravel Feature Suites: `MetaCloudGatewayTest` (30/30 passed), `WhatsAppTransportFeatureTest` (4/4 passed), `WhatsAppOutboundIdempotencyTest` (27/27 passed).
+  3. OpenSpec Strict Validation: `openspec validate --specs --strict` (6/6 passed), `openspec validate --changes --strict` (1/1 passed).
+  4. Git Whitespace Check: `git diff --check` and `git diff --cached --check` clean with 0 warnings/errors.
+  5. Active Branch Preservation: `fix/bot-reliability-p0-transport` HEAD, index (3 staged files), and working tree 100% untouched.
+- **Status**: SUCCESS / FIXED, VERIFIED, ARCHIVED AND CHECKPOINTED.
+
+### [2026-10-17] Entry ID: WHATSAPP-DELIVERY-STATUS-002 | Component: @w-backend / @w-whatsapp / @w-meta / @w-baileys
+- **Task**: Post-checkpoint hardening patch for WhatsApp delivery status reconciliation (F03): eliminate free-form error text downgrades in `hasDefinitiveProviderRejection()` and enforce fail-closed connection ownership in multi-connection businesses while preserving single-connection legacy compatibility and exact Meta webhook connection resolution.
+- **Symptom & Root Cause**:
+  1. *Free-Form Error Rejection Downgrade*: `GatewayEventProcessor::hasDefinitiveProviderRejection()` used a negative regex pattern over `$payload['error']`, causing any free-form string not explicitly matching timeout keywords (such as `"Gateway unavailable"` or `"Connection refused"`) to return `true` and permit `sent -> failed` status downgrades.
+  2. *Unverified Multi-Connection Status Mutation*: `verifyConnectionOwnership()` concluded with `return true` when no ownership evidence (claims or metadata) was found. In multi-connection setups under the same business, Connection B could mutate unverified messages originally dispatched by Connection A. Furthermore, `MetaWebhookController` canonical events omitted explicit `connection_id` and defaulted `session_id` to `business_id` when `session_id` was null, leading to ambiguous first-match connection resolution.
+- **Authoritative Fix**:
+  1. *Deterministic Provider Failure Verification*: Refactored `hasDefinitiveProviderRejection()` to require strict deterministic provider evidence: structured Meta `errors` arrays, numeric `error_code`, `provider_error_code`, or raw proto status 0 (`raw_status` or `raw.status`). Free-form error text without numeric error codes returns `false`, preventing invalid `sent -> failed` downgrades (`[SUCCESS]`).
+  2. *Multi-Connection Fail-Closed Guard & Single-Connection Legacy Compatibility*: In `verifyConnectionOwnership()`, when claim and metadata checks find no ownership evidence, the system queries `WhatsAppConnection::where('business_id', $business_id)->count()`. If `> 1`, it fails closed (`return false`, logging a warning and returning `connection_mismatch`). If `<= 1`, it returns `true` to maintain backward compatibility for legacy messages (`[SUCCESS]`).
+  3. *Exact Meta Connection Resolution*: Updated `MetaWebhookController` canonical events for inbound messages, mobile app echoes, and delivery statuses to attach explicit `connection_id` and set `session_id = $connection->session_id ?? (string) $connection->id`. Updated `GatewayEventProcessor::process()` to inspect `payload['connection_id']` alongside root `event['connection_id']`.
+  4. *Test Verification*: Added 3 new regression tests in `WhatsAppOutboundIdempotencyTest.php` (total 27 tests, 136 assertions) and 1 new integration test in `MetaCloudGatewayTest.php` (total 16 tests, 51 assertions). Verified multi-process PostgreSQL 16 concurrency suite (2/2 passed) and Node gateway test suite (5/5 passed).
+  5. *Git Checkpoint*: Committed changes as `ad246b1` on top of `78234a9` and fast-forwarded `checkpoint/reconcile-whatsapp-delivery-status`. Main branch `fix/bot-reliability-p0-transport` and its 3 staged files remained 100% untouched.
+- **Validation [PASS]**:
+  1. `WhatsAppOutboundIdempotencyTest`: 27/27 passed (136 assertions).
+  2. `MetaCloudGatewayTest`: 16/16 passed (51 assertions).
+  3. `PostgresOutboundIdempotencyConcurrencyTest`: 2/2 passed (20 assertions) on PostgreSQL 16.
+  4. Node Gateway Suite (`npm test`): 5/5 sub-suites passed. `npm run build` compiled clean.
+  5. Regression Suites: `GatewayEventIngestionTest` & `ConversationTurnOrderingTest` (16/16 passed).
+  6. OpenSpec Strict Validation: `openspec validate --specs --strict` (3/3 passed), `openspec validate --changes --strict` (1/1 passed).
+  7. Git Whitespace Check: `git diff --check` and `git diff --cached --check` clean with 0 warnings/errors.
+- **Status**: SUCCESS / FIXED, VERIFIED, FAST-FORWARDED AND PACKAGED.
+
+### [2026-10-17] Entry ID: WHATSAPP-DELIVERY-STATUS-001 | Component: @w-backend / @w-whatsapp / @w-baileys / @w-postgresql
+- **Task**: Finalize WhatsApp delivery status reconciliation (F03): resolve source review gaps on delayed delivery timestamp handling without fabrication, cross-connection identity isolation, conflicting identifier rejection, and authoritative provider failure evidence guards.
+- **Symptom & Root Cause**:
+  1. *Delayed Delivery Timestamp Rejection & Fabrication*: `GatewayEventProcessor::process()` pre-check rejected `read -> delivered` as backward before `handleMessageStatusUpdate()` could record late provider `delivered_at`. Furthermore, `read` event handling fabricated `delivered_at` using `read_at`.
+  2. *Cross-Connection Identity Mutation & Identifier Conflicts*: Status updates were resolved across connections by business ID without verifying connection ownership, enabling connection B to mutate messages or claims dispatched by connection A. Mismatched `whatsapp_message_id` and `client_message_id` payloads were not validated for mutual consistency.
+  3. *Unverified Sent -> Failed Downgrades*: `isBackwardStatusTransition('sent', 'failed')` unconditionally accepted `failed` status without requiring definitive provider-origin rejection evidence, allowing local socket timeouts or unverified payloads to downgrade `sent` dispatches to `failed`.
+- **Authoritative Fix**:
+  1. *Late Delivery Timestamp Persistence Without Fabrication*: In `GatewayEventProcessor.php`, `process()` permits late `delivered` events with timestamps to pass pre-check when message is `read`. `handleMessageStatusUpdate()` persists `delivered_at` into metadata inside the row-locked transaction while retaining `status = 'read'`. Removed timestamp fabrication on `read` events.
+  2. *Connection Ownership & Conflicting Identifier Guards*: Implemented `verifyConnectionOwnership()` checking outbound claims, message metadata, and conversation connection ownership, rejecting mismatched events with `connection_mismatch`. Added mutual consistency validation rejecting conflicting ID pairs with `conflicting_identifiers`. Scoped claim reconciliation strictly to the verified `connection_id`.
+  3. *Authoritative Provider Rejection Guards*: Added `hasDefinitiveProviderRejection()` requiring verified provider error payloads (Meta error codes/arrays or non-timeout provider error descriptions). Local transport timeouts (`ETIMEDOUT`, socket drops) or unverified payloads return `backward_or_identical_status` and cannot downgrade `sent`, `delivered`, or `read`.
+  4. *Test Suite Expansion & Concurrency Verification*: Expanded `WhatsAppOutboundIdempotencyTest.php` with 4 new regression tests (tests 21-24, total 24 tests, 115 assertions). Verified multi-process PostgreSQL 16 concurrency harness (2/2 passed) and Node gateway test suite (5/5 passed).
+  5. *OpenSpec Synchronization & Archival*: Synchronized delta spec to canonical `openspec/specs/whatsapp-outbound-idempotency/spec.md`, archived change as `2026-10-17-reconcile-whatsapp-delivery-status`.
+  6. *Isolated Checkpoint Commit*: Created commit `78234a9` on branch `checkpoint/reconcile-whatsapp-delivery-status` on top of F02 baseline `e36640b`.
+- **Validation [PASS]**:
+  1. `WhatsAppOutboundIdempotencyTest`: 24/24 passed (115 assertions).
+  2. `PostgresOutboundIdempotencyConcurrencyTest`: 2/2 passed (20 assertions) on PostgreSQL 16.
+  3. Node Gateway Tests (`npm test`): 5/5 sub-suites passed. `npm run build` compiled clean.
+  4. Regression Suites: `GatewayEventIngestionTest`, `ConversationTurnOrderingTest`, `MetaCloudGatewayTest` (31/31 passed), `PostgresInboundIdempotencyConcurrencyTest` (1/1 passed).
+  5. OpenSpec Strict Validation: `openspec validate --specs --strict` (3/3 passed).
+  6. Git Whitespace Check: `git diff --check` and `git diff --cached --check` clean with 0 warnings/errors.
+  7. Active Branch Preservation: `fix/bot-reliability-p0-transport` HEAD, index (3 staged files), and working tree 100% untouched.
+- **Status**: SUCCESS / FIXED, VERIFIED, ARCHIVED AND CHECKPOINTED.
+
+
+### [2026-10-17] Entry ID: WHATSAPP-OUTBOUND-IDEMPOTENCY-004 | Component: @w-backend / @w-whatsapp / @w-baileys / @w-postgresql
+- **Task**: Finalize outbound WhatsApp idempotency (F02) release hardening: enforce monotonic terminal completion in ledger helper methods (`markSent`, `markUncertain`, `markFailed`), prevent stale Eloquent overwrite on concurrent webhook reconciliation via atomic DB queries, ensure full compound identity `(business_id, connection_id, client_message_id)` in claim lookups/recovery with rethrow on unmatched constraint violations, archive OpenSpec change, and create isolated Git checkpoint.
+- **Symptom & Root Cause**:
+  1. *OutboundSendLedger Monotonic Guards*: While `claim()` and `reconcileStatus()` guarded completed statuses, `markUncertain()` and `markFailed()` unconditionally overwrote entries, allowing late transport error callbacks to overwrite `sent`, `delivered`, or `read`. Additionally, `markSent()` could downgrade `delivered` or `read` back to `sent`.
+  2. *Stale Eloquent Overwrite on Webhook Race*: In `SendWhatsAppMessage.php`, when gateway dispatch returned uncertain or failed, in-memory `$claimModel` and `$messageModel` were updated directly without verifying current database state. If an interleaved webhook reconciled the message/claim to `sent` during gateway dispatch, the late error response blindly overwrote the row back to `uncertain` or `failed`.
+  3. *Compound Identity Consistency*: In `SendWhatsAppMessage.php`, claim lookups only filtered by `business_id` and `client_message_id`, omitting `connection_id`. On constraint violation, an unmatched race silently returned `skip` with a null claim instead of rethrowing the unhandled exception.
+- **Authoritative Fix**:
+  1. *Ledger Monotonic Completion*: In `outboundLedger.ts`, `markSent()` skips status changes if already `delivered` or `read` (preserving missing `providerMessageId`); `markUncertain()` and `markFailed()` immediately return if status is `sent`, `delivered`, `read`, or `uncertain`. Added 4 test cases in `outboundLedger.test.ts`.
+  2. *Atomic Conditional DB Updates*: In `SendWhatsAppMessage.php`, claim updates use conditional queries (`whereNotIn('status', ['sent', 'delivered', 'read'])`); message updates lock the row in a transaction and update status only if current database status is not already `sent`, `delivered`, or `read`.
+  3. *Strict Compound Identity & Rethrow*: Claim lookups and race recovery now include `where('connection_id', $connectionId)`. In catch block, if `$racedClaim` is null, `$e` is immediately rethrown.
+  4. *OpenSpec Synchronization & Archival*: Synchronized delta spec to `openspec/specs/whatsapp-outbound-idempotency/spec.md`, archived change as `2026-10-17-make-whatsapp-outbound-idempotent`.
+  5. *Isolated Checkpoint Commit*: Created commit `e36640bf23858916bfd55942f48d49bcdd5b8e3e` with parent `6e6dc711` on branch `checkpoint/make-whatsapp-outbound-idempotent` in `.worktrees/integration-candidate`.
+- **Validation [PASS]**:
+  1. `WhatsAppOutboundIdempotencyTest`: 15/15 passed (64 assertions), covering concurrent webhook race, unmatched constraint rethrow, and connection isolation.
+  2. `PostgresOutboundIdempotencyConcurrencyTest`: 1/1 passed (11 assertions) on PostgreSQL 16 multi-process CLI harness.
+  3. Node Gateway Tests (`npm test`): 5/5 sub-suites passed (8/8 ledger tests passed). `npm run build` compiled clean.
+  4. Regression Suites: `GatewayEventIngestionTest` (12/12 passed), `ConversationTurnOrderingTest` & `MetaCloudGatewayTest` (19/19 passed).
+  5. OpenSpec Strict Validation: `openspec validate --specs --strict` (3/3 passed), `openspec validate --changes --strict` (1/1 passed).
+  6. Git Whitespace Check: `git diff --check` and `git diff --cached --check` clean with 0 warnings/errors.
+  7. Active Branch Preservation: `fix/bot-reliability-p0-transport` HEAD, index (3 staged files), and working tree 100% untouched.
+- **Status**: SUCCESS / FIXED, VERIFIED, ARCHIVED AND CHECKPOINTED.
+- **Task**: Resolve release-blocking defects in outbound WhatsApp idempotency (F02) identified during independent ZIP code review: completed-status replay, journal corruption fail-closed protection, ambiguous error event dispatch, PostgreSQL 16 savepoint transaction abort isolation (`25P02`), and supplementary `Cache::lock` acquisition.
+- **Symptom & Root Cause**:
+  1. *Baileys Completed-Status Replay*: `outboundLedger.ts` only treated `status === 'sent'` as completed. When message status was updated to `delivered` or `read` by provider webhooks, repeated `claim()` calls fell through the conditional check and granted duplicate socket sends.
+  2. *Corrupt Journal Wipe*: `outboundLedger.load()` caught JSON read/parse errors and silently swallowed them, leaving the in-memory map empty. A subsequent `claim()` created a fresh entry and overwrote the corrupted file on disk, erasing forensic data and granting duplicate sends.
+  3. *Ambiguous Socket Error Reconciliation*: In `sessionManager.ts`, ambiguous socket errors (timeouts, drops) recorded `uncertain` in the ledger but unconditionally dispatched `message.failed` webhook. In `GatewayEventProcessor.php`, `handleMessageFailed` downgraded `sent` and `uncertain` messages to `failed`.
+  4. *PostgreSQL 16 Transaction Abort (`25P02`)*: In `SendWhatsAppMessage.php`, concurrent workers racing on `WhatsAppOutboundClaim::create()` inside `DB::transaction()` aborted the entire PostgreSQL transaction block on `UniqueConstraintViolationException` because no nested savepoint was used, preventing the worker from querying the existing claim.
+  5. *Supplementary `Cache::lock`*: `Cache::lock(...)` was instantiated but never acquired via `->get()`.
+- **Authoritative Fix**:
+  1. *Completed-Status Replay Immunity*: `outboundLedger.ts` recognizes `sent`, `delivered`, and `read` as completed non-resendable states in `claim()`, returning `{ granted: false, status: existing.status, providerMessageId }`. `reconcileStatus()` enforces monotonic progression, ignoring downgrades to `uncertain` or `failed`.
+  2. *Corrupt Journal Fail-Closed Protection*: `OutboundSendLedger` tracks `corruptedSessions`. On read/JSON parse error, `load()` marks session corrupt. `claim()` fails closed (`granted: false, status: 'failed', reason: 'corrupt_journal_unreadable'`), and `saveSync()` refuses to overwrite or erase the on-disk file until validly repaired.
+  3. *Ambiguous Error Event & Monotonic Guard*: `sessionManager.ts` dispatches `message.uncertain` for ambiguous errors. `GatewayEventProcessor` implements `handleMessageUncertain()` and guards `handleMessageFailed()` so that messages/claims in `sent`, `delivered`, `read`, or `uncertain` are NEVER downgraded to `failed`.
+  4. *PostgreSQL 16 Nested Savepoint Isolation*: In `SendWhatsAppMessage.php`, claim insertion is wrapped in an inner `DB::transaction(function() { WhatsAppOutboundClaim::create(...); })` savepoint catching specifically `UniqueConstraintViolationException`. The savepoint unwinds cleanly, leaving the outer transaction healthy to lock and read the existing claim and skip duplicate dispatch.
+  5. *Explicit Cache::lock Acquisition*: Acquired via `if (! $lock->get()) { return; }` and released in `finally`.
+  6. *Multi-Process PostgreSQL 16 Test Suite*: Created `PostgresOutboundIdempotencyConcurrencyTest.php` and `outbound_idempotency_worker.php` with barrier synchronization. Verified across parallel workers that exactly 1 database claim and 1 external gateway dispatch occur in PostgreSQL 16.
+- **Validation [PASS]**:
+  1. `PostgresOutboundIdempotencyConcurrencyTest`: 5/5 consecutive runs PASSED on PostgreSQL 16 (`orderpilot_concurrency_test`) with 1 dispatch, 1 claim row, and 0 duplicate sends.
+  2. `WhatsAppOutboundIdempotencyTest`: 12/12 passed (53 assertions), covering completed status replay, corrupt journal protection, cache lock, and monotonic webhook guards.
+  3. Node Gateway Test Suite (`npm test`): 5/5 sub-suites passed, including 7 tests in `outboundLedger.test.ts`.
+  4. Regression Suites: `PostgresInboundIdempotencyConcurrencyTest` (PASS), `GatewayEventIngestionTest` (12/12 PASS), `ConversationTurnOrderingTest` (4/4 PASS), `MetaCloudGatewayTest` (15/15 PASS), `WhatsAppTransportFeatureTest` (2/2 PASS).
+  5. `openspec validate make-whatsapp-outbound-idempotent --strict`: Change is valid.
+  6. Code review ZIP packaged: `f02-outbound-idempotency-code-review.zip` (74,344 bytes).
+- **Status**: SUCCESS / FIXED AND VERIFIED.
+- **Task**: Implement outbound WhatsApp message idempotency (F02) for OpenSpec change `make-whatsapp-outbound-idempotent`: eliminate duplicate message sends when Laravel queue workers retry after ambiguous provider timeouts, network drops, or gateway crashes.
+- **Symptom & Baseline Reproduction**:
+  1. *Empirical Baseline Failure*: `WhatsAppOutboundIdempotencyTest` confirmed that retrying `SendWhatsAppMessage` after a gateway timeout (HTTP 504 / connection drop) blindly re-invoked `$gateway->sendMessage()`, even when the previous attempt had reached the provider socket or was pending reconciliation.
+  2. *Gateway In-Process Race*: In Node.js Baileys gateway, concurrent HTTP requests with identical `clientMessageId` raced before asynchronous disk file I/O completed, invoking `socket.sendMessage()` multiple times.
+- **Authoritative Fix**:
+  1. *Durable Database-Backed Dispatch Claim*: Created migration `2026_10_18_000002_create_whatsapp_outbound_claims_table.php` with compound unique constraint on `(business_id, connection_id, client_message_id)`. `SendWhatsAppMessage` acquires this claim in `sending` state with a 30s lease via `DB::transaction()` with `lockForUpdate()`.
+  2. *Monotonic State Machine (`pending` -> `sending` -> `sent` | `uncertain` | `failed`)*: Ambiguous timeouts (504, 502, 503, connection drops) transition claims and `Message` to `uncertain`. Automatic blind resend is strictly prohibited when `status === 'uncertain'` or when a lease expires without acknowledgment.
+  3. *In-Process Synchronous Mutex & Crash Recovery in Baileys Gateway*: Implemented `OutboundSendLedger` with synchronous `claimLocks` map to serialize concurrent claims before async file writes, atomic on-disk journal (`outbound_ledger.json`), and startup crash recovery mapping unacknowledged `sending` attempts to `uncertain`.
+  4. *Interleaved Webhook Reconciliation*: `GatewayEventProcessor::handleMessageSentReconciliation()` reconciles both `Message` and `WhatsAppOutboundClaim` from `uncertain` to `sent` with provider message ID upon receiving `message.sent` webhooks.
+- **Validation [PASS]**:
+  1. `WhatsAppOutboundIdempotencyTest`: 9/9 passed (37 assertions), covering pre-send skip, DB claim transitions, concurrent worker serialization, ambiguous timeout classification, webhook reconciliation, human takeover suppression, cross-business isolation, and expired lease recovery.
+  2. Node Gateway Test Suite (`npm test`): 5/5 sub-suites passed, including `outboundLedger.test.ts` (claim serialization, crash recovery, and cached provider message ID).
+  3. F01 Regression: `GatewayEventIngestionTest` 12/12 passed (49 assertions).
+  4. Turn Sequencing Regression: `ConversationTurnOrderingTest` 4/4 passed (9 assertions).
+  5. WhatsApp Transport Suites: `MetaCloudGatewayTest` (15/15 passed), `WhatsAppTransportFeatureTest` (2/2 passed).
+  6. `openspec validate make-whatsapp-outbound-idempotent --strict`: Change is valid.
+- **Status**: SUCCESS / FIXED AND VERIFIED.
+
+### [2026-10-17] Entry ID: WHATSAPP-INBOUND-IDEMPOTENCY-001 | Component: @w-backend / @w-whatsapp / @w-db / @w-postgresql
+- **Task**: Implement inbound WhatsApp message idempotency (F01) for OpenSpec change `fix-whatsapp-inbound-idempotency`: eliminate duplicate message persistence and concurrent AI turn dispatch for redelivered provider message IDs.
+- **Symptom & Baseline Reproduction**:
+  1. *Empirical Baseline Failure*: Multi-process PostgreSQL 16 test harness (`PostgresInboundIdempotencyConcurrencyTest.php`) proved that when two gateway events with distinct `event_id`s but identical `whatsapp_message_id` were processed concurrently by parallel PHP CLI workers, both passed the pre-lock check (`Message::where(...)->first() === null`), serialized through customer row locks, incremented `next_inbound_sequence` consecutively (1 and 2), and inserted 2 distinct message rows in PostgreSQL.
+  2. *Verbatim Baseline Error*:
+     ```text
+     1) Tests\PostgresConcurrency\PostgresInboundIdempotencyConcurrencyTest::test_concurrent_inbound_messages_with_same_wamid_under_parallel_workers
+     INBOUND IDEMPOTENCY RACE DETECTED: Expected exactly 1 message, but found 2 duplicate rows in PostgreSQL.
+     Failed asserting that 2 is identical to 1.
+     ```
+- **Authoritative Fix**:
+  1. *In-Lock Fast Suppression*: Added `Message::withTrashed()->where('business_id', $businessId)->where('whatsapp_message_id', $whatsappMessageId)->first()` immediately after customer `lockForUpdate()`. Serialized workers detect already-inserted messages and halt before conversation locking, sequence increment, or queue dispatch.
+  2. *Nested Savepoint Transaction Boundary*: Wrapped both `increment('next_inbound_sequence')` and `Message::create()` in `DB::transaction(function() { ... })`. On `UniqueConstraintViolationException`, the nested savepoint rolls back the sequence increment and message insert, leaving the outer event transaction clean. Suppressed duplicates bypass `DB::afterCommit` (no AI job queued) and return HTTP 200 `{ status: 'processed' }`.
+  3. *Additive Compound Database Unique Constraint*: Migration `2026_10_18_000001_add_unique_constraint_to_whatsapp_message_id_on_messages.php` replaces non-unique `messages_biz_wa_msg_id_idx` with compound unique constraint `messages_biz_wa_msg_id_unique` on `(business_id, whatsapp_message_id)`. Non-destructive pre-flight audit validates zero duplicate groups before DDL. Reversible in `down()`.
+- **Validation [PASS]**:
+  1. `PostgresInboundIdempotencyConcurrencyTest`: 10/10 consecutive runs PASSED on PostgreSQL 16 (`orderpilot_concurrency_test`) with 1 message row, 1 turn sequence, and zero duplicate side effects.
+  2. `GatewayEventIngestionTest`: 15/15 passed (65 assertions), covering sequential duplicate suppression, soft-delete replay suppression, cross-tenant isolation, SMB echo deduplication, and nullable outbound IDs.
+  3. `ConversationTurnOrderingTest`: 4/4 passed.
+  4. WhatsApp Feature Suites: 30/30 passed (`WhatsAppConnectionTest`, `WhatsAppInboxHardeningTest`, `WhatsAppLidAndJidRoutingTest`, `WhatsAppTransportFeatureTest`).
+  5. `MetaCloudGatewayTest`: 15/15 passed.
+  6. `openspec validate fix-whatsapp-inbound-idempotency --strict`: Change is valid.
+- **Status**: SUCCESS / FIXED AND VERIFIED.
+
+### [2026-10-17] Entry ID: CATALOG-GROUNDING-CROSS-SENTENCE-005 | Component: @w-backend / @w-ai / @w-catalog
+- **Task**: Address same-item cross-sentence negation shielding and single-sentence multi-item clause scoping in `CatalogFactualValidator.php` for change `enforce-catalog-factual-grounding`: ensure contradictory claims cannot evade validation and isolate add-on availability/pricing across items within the same sentence.
+- **Symptom & Root Cause**:
+  1. *Same-Item Cross-Sentence Negation Shielding*: In `CatalogFactualValidator.php` lines 1087–1095, `$isAoNegated` was evaluated against `$entitySpanContext` (the combined text of all spans matching that entity). For contradictory replies (e.g. "Zinger Burger with Extra Cheese available hai. Zinger Burger Extra Cheese available nahi hai."), Sentence 2's negative statement shielded Sentence 1's affirmative false claim, allowing the reply to incorrectly return `status = 'verified'` without violations.
+  2. *Single-Sentence Multi-Item Add-on Contamination*: When multiple entities were mentioned within a single sentence (e.g. "Zinger Burger with Extra Cheese available hai aur Fajita Pizza with Extra Cheese available nahi hai."), evaluating the entire `$currentSpan` caused Fajita Pizza's negation to contaminate Zinger Burger (triggering false `false_unavailability:Extra Cheese`), or Zinger Burger's availability to shield Fajita Pizza.
+- **Authoritative Fix**:
+  1. *Direct Clause Scoping (`$entityClause`)*: When a span mentions multiple catalog entities, segment the span text by entity mention boundaries and interim clause predicates. If an entity is followed by an interim predicate (`available`, `khatam`, `nahi`, `with`, `price`), bound its clause to that boundary; if multiple entities share a compound subject without interim predicates, preserve the shared sentence predicate.
+  2. *Local Add-On Negation & Availability Evaluation*: In line 1087, evaluate add-on mentions and their negation strictly within `$entityClause`. A negative statement in a later or separate sentence cannot shield an explicit affirmative claim of availability for a disabled add-on in a different sentence.
+  3. *Isolated Pricing & Quantity Resolution*: Scoped dish pricing extraction, variant matching, and quantity extraction to `$entityClause`, preventing cross-item price and variant collision within multi-item sentences.
+  4. *Preserved Contextual Truthful Declines*: Preserved reply-wide negation inspection in Block B and Check C for customer-inquiry add-on exclusions across sentences (e.g. Sentence 1 declines add-on, Sentence 2 quotes base price).
+- **Validation [PASS]**:
+  1. `php -l app/Domain/AI/Services/CatalogFactualValidator.php` clean.
+  2. `CatalogFactualValidatorRegressionTest`: 18 passed (163 assertions), 0 failures (100% PASS).
+     - Test 1.18 verifies both same-item cross-sentence contradiction rejection and single-sentence multi-item add-on clause scoping.
+  3. `BotLocalKnowledgeExecutionTest`: 33 passed (196 assertions), 0 failures (100% PASS).
+  4. `tests/Unit/AI/`: 96 passed (562 assertions), 0 failures (100% PASS).
+  5. `BotCartFactualIntegrityP0Test`: 33 passed, exactly 1 pre-existing baseline failure at line 2440 isolated.
+  6. `openspec validate enforce-catalog-factual-grounding --strict`: Change is valid.
+  7. Code review ZIP packaged: `catalog-grounding-code-review.zip` (65,616 bytes).
+- **Status**: SUCCESS / FIXED AND VERIFIED.
+
+### [2026-10-16] Entry ID: CATALOG-GROUNDING-ADDON-SCOPING-004 | Component: @w-backend / @w-ai / @w-catalog
+- **Task**: Fix release-blocking scoping defect in standalone add-on availability validation and negation checking in `CatalogFactualValidator.php` for change `enforce-catalog-factual-grounding`: scope add-on availability and negation to parent menu items, prevent cross-item false availability/negation shielding, and request clarification when standalone add-on inquiries encounter catalog disagreement.
+- **Symptom & Root Cause**:
+  1. *Unscoped Cross-Catalog Scanning*: Lines 1372–1398 scanned all menu items in the catalog for every span, even spans tied to an identifiable parent entity. When Zinger Burger had Extra Cheese available but Fajita Pizza had Extra Cheese disabled, valid positive claims on Zinger Burger were falsely flagged as `false_availability:Extra Cheese` and overwritten.
+  2. *Indiscriminate Reply-Wide Negation*: Negation was evaluated against `$replyText` globally, allowing a negative statement about one item (e.g. "Pizza par Extra Cheese nahi hai") to shield a contradictory false availability claim on a different item (e.g. "Burger with Extra Cheese available hai").
+  3. *Unresolved Standalone Inquiries Disagreement*: For standalone add-on inquiries lacking parent item context, if catalog items disagreed on availability, universal availability or unavailability was arbitrarily asserted instead of requesting clarification.
+  4. *Add-On False Classification as Absent Dishes*: In Check B and fictional dish detection, add-on names were checked only against menu items/deals, falsely classifying catalog add-ons as non-existent dishes (`unsupported_item`).
+- **Authoritative Fix**:
+  1. *Entity-Scoped Claim Context (`$entitySpanContext`)*: For each entity, strictly exclude spans that explicitly mention any other catalog entity. Spans without any catalog entity (unattached statements) remain attached to the turn's active inquiry entity.
+  2. *Add-on Availability Scoped by Parent Entity*: In lines 996–1019, evaluate add-ons strictly against `$entity['add_ons']` within `$entitySpanContext`. Distinguish identical add-on names on different dishes (e.g. Extra Cheese on Burger vs. Pizza).
+  3. *Isolated Standalone Add-on Evaluation*: The cross-catalog standalone check executes ONLY when a span does not belong to any parent entity and inquiry context is unattached. When catalog items disagree on an add-on's availability, emit `addon_clarification_required:{$aoName}` and prompt the customer to specify which item they want the add-on for.
+  4. *Add-on Catalog Recognition*: In Check B (`$isAddOn`) and fictional dish extraction (`$isKnownEntity`), recognized configured catalog add-ons so that add-ons are never classified as non-existent food dishes.
+- **Validation [PASS]**:
+  - `php -l` clean on `CatalogFactualValidator.php`.
+  - `CatalogFactualValidatorRegressionTest`: 17 passed (154 assertions), 0 failures (100% PASS).
+  - `BotLocalKnowledgeExecutionTest`: 33 passed (196 assertions), 0 failures (100% PASS).
+  - `tests/Unit/AI/`: 96 passed (562 assertions), 0 failures (100% PASS).
+  - `BotCartFactualIntegrityP0Test`: 33 passed, 1 pre-existing baseline failure at line 2440 isolated.
+- **Status**: SUCCESS / FIXED AND VERIFIED.
+
+### [2026-10-16] Entry ID: CATALOG-GROUNDING-ADDON-AVAILABILITY-003 | Component: @w-backend / @w-ai / @w-catalog
+- **Task**: Enforce add-on availability integrity in `CatalogFactualValidator.php` for change `enforce-catalog-factual-grounding`: ensure disabled add-ons (`is_available = false`) cannot be claimed available or quoted in add-on-inclusive prices via text or tool traces, while preserving truthful negative responses.
+- **Symptom & Root Cause**:
+  1. *Add-on Availability Blind Spot*: `CatalogFactualValidator::buildEvidence()` loaded menu item add-ons without carrying `is_available` (`'is_available' => (bool) $a->is_available` was missing), so add-on availability could not be verified from database evidence.
+  2. *Unchecked Availability Claims*: When an add-on was resolved from text matching, companion phrases, or tool traces, `empty($ao['is_available'])` was not enforced, allowing disabled add-ons to be quoted in unit and multi-quantity line prices.
+  3. *Cross-Span Negation Blind Spot*: When the AI truthfully stated that an add-on was unavailable across sentence boundaries (e.g. Span 1: "Maazrat, Extra Cheese is waqt available nahi hai." / Span 2: "Zinger Burger PKR 550 ka hai."), Block B and Block C evaluated Span 2 against customer inquiry context (`inquiryContext['addon'] = 'Extra Cheese'`) without checking whether the AI reply negated the add-on in `$replyText`. This falsely emitted `false_availability:Extra Cheese` and forced an erroneous repair.
+- **Authoritative Fix**:
+  1. *Authoritative Evidence Mapping*: In `buildEvidence()`, mapped `'is_available' => (bool) $a->is_available`.
+  2. *Availability Enforcement across Resolution Paths*: In Step 6, enforced that disabled add-ons (`is_available = false`) resolved via tool traces (Block A), inquiry context (Block B), text matching (Block C), or standalone catalog checks emit `false_availability:{$aoName}` and block `verified` status unless truthfully negated.
+  3. *Reply-Wide Truthful Negation Recognition*: In Block B, Block C, companion phrase evaluation, and standalone checks, inspected the complete `$replyText` for truthful negation patterns (`unavailable|sold out|khatam|dastiyab nahi|available nahi|nah?i hai|without|ke baghair`). Truthful declines of unavailable add-ons are preserved as `status = 'verified'` without violations or unwanted repairs.
+  4. *Clean Regex Delimiter Subpatterns*: Defined `$aoPattern` as an un-delimited subpattern to prevent PHP `preg_match()` delimiter escape errors when interpolating into compound negation regexes.
+- **Validation [PASS]**:
+  - `php -l` clean on `CatalogFactualValidator.php`.
+  - `CatalogFactualValidatorRegressionTest`: 16 passed (137 assertions), 0 failures (100% PASS).
+  - `BotLocalKnowledgeExecutionTest`: 33 passed (196 assertions), 0 failures (100% PASS).
+  - `tests/Unit/AI/`: 96 passed (562 assertions), 0 failures (100% PASS).
+  - `BotCartFactualIntegrityP0Test`: 33 passed, 1 pre-existing baseline failure at line 2440 isolated.
+- **Status**: SUCCESS / FIXED AND VERIFIED.
+
+### [2026-10-16] Entry ID: CATALOG-GROUNDING-ADDON-INTEGRITY-002 | Component: @w-backend / @w-ai / @w-catalog
+- **Task**: Complete add-on integrity corrections in `CatalogFactualValidator.php` for change `enforce-catalog-factual-grounding`: (1) multiple explicitly selected add-ons in inquiry context, (2) `AddToCartTool` trace schema compliance (`added_item.add_ons` string arrays resolved to DB records), (3) duplicate evidence deduplication, (4) wrong-item add-on contamination prevention, and (5) scoping Step 3 cart mutation enforcement to active cart claims.
+- **Symptom & Root Cause**:
+  1. *Multiple add-ons*: Inquiry context `"Cheese aur Jalapeno"` was matched as a single string; loop found `Extra Cheese` and broke early, leaving `Jalapeno` unresolved and under-quoting the total as PKR 1,700 instead of 1,860.
+  2. *Tool-result contract*: `AddToCartTool` returns `added_item.add_ons` as string arrays (`['Extra Cheese', 'Jalapeno']`), not price-bearing objects. Step 6 did not resolve strings against canonical database records, yielding null/zero add-on prices.
+  3. *Step 3 Interception & Cross-item Contamination*: Step 3 unconditionally returned `verified_cart_mutation` whenever ANY cart tool trace was present, even when the reply was an informational price inquiry or about a completely different item. Furthermore, unscoped iteration over `$toolTraces` allowed add-ons from unrelated items (e.g. Pizza Dip Sauce) to contaminate Burger calculations.
+- **Authoritative Fix**:
+  1. *Conjunction splitting*: Split `$inquiryContext['addon']` by delimiters (`aur`, `and`, `+`, `&`, `,`, `،`), resolving each token against `$entity['add_ons']`. If any token is unconfigured, flag `pricing_clarification_required`.
+  2. *Canonical trace resolution*: Extract string names from `added_item.add_ons` and resolve against canonical database records for `$entity`.
+  3. *Strict trace scoping & Deduplication*: Enforce `traceItemId === entityId` (or matching normalized name). Key resolved add-ons by canonical ID/name in `$selectedAddOns[$aoKey]` to prevent double-counting across customer text and tool traces.
+  4. *Guarded Step 3 Cart Mutation*: Guard Step 3 with `$claimsCartMutation` (`claimsCartAddition`, `claimsCartRemoval`, `claimsCartQuantityUpdate`) so non-mutation replies evaluate via Step 6 catalog grounding. In Step 3, resolve canonical add-on prices and line totals ($authQty \times (\text{unit price} + \text{addon cost})$) to prevent false mismatches.
+- **Validation [PASS]**:
+  - `php -l` clean on `CatalogFactualValidator.php`.
+  - `CatalogFactualValidatorRegressionTest`: 15 passed (124 assertions), 0 failures (100% PASS).
+  - `BotLocalKnowledgeExecutionTest`: 33 passed (196 assertions), 0 failures (100% PASS).
+  - `tests/Unit/AI/`: 96 passed (562 assertions), 0 failures (100% PASS).
+  - `BotCartFactualIntegrityP0Test`: 33 passed, 1 pre-existing baseline failure at line 2440 isolated.
+- **Status**: SUCCESS / FIXED AND VERIFIED.
+
+### [2026-10-16] Entry ID: CATALOG-GROUNDING-PRICING-DEFECTS-001 | Component: @w-backend / @w-ai / @w-catalog
+- **Task**: Fix final two pricing defects in `CatalogFactualValidator.php` for change `enforce-catalog-factual-grounding`: (1) zero base price with configured variants passing ungrounded prices as verified, and (2) add-on-inclusive quantity totals being miscalculated as $N \times \text{base price}$ rather than $N \times (\text{unit price} + \text{add-on cost})$.
+- **Symptom & Root Cause**:
+  1. *Zero base price with variants*: When `$canonicalBasePrice <= 0` and variants exist, but `$matchedVariant === null` (unresolved variant), `$expectedUnitPrice` was set to 0. `if ($expectedUnitPrice <= 0 && empty($variants))` evaluated to `false` because `$variants` was not empty. The code fell through to `else` with `$expectedPrice = 0`, and line `if (! $priceValid && $expectedPrice > 0)` did not trigger. Result: Hallucinated price (e.g. PKR 600) passed with zero violations as `status = 'verified'`.
+  2. *Add-on-inclusive quantity totals*: `normalizeDishQuery()` did not parse companion/add-on clauses (`<addon> ke sath` or `with <addon>`), causing `"Zinger Cheese ke sath"` to fail item lookup or be flagged as fictional dish. Furthermore, the pricing loop calculated `$expectedTotal = $quantity * $expectedUnitPrice` without resolving explicit add-ons or adding `$unitAddonCost`. Under-quoted prices (e.g. 1500 instead of 1700) were falsely accepted, and correct add-on totals (1700) were falsely rejected.
+- **Authoritative Fix**:
+  1. *Fail-closed zero base price*: Updated check to `if ($expectedUnitPrice <= 0 || $hasUnresolvedAddon)` to immediately emit `pricing_clarification_required:{$entityName}` whenever an authoritative unit price cannot be determined.
+  2. *Add-on extraction and resolution*: Updated `normalizeDishQuery(raw, ?CatalogEvidence $evidence)` to check catalog evidence, extract companion phrases (`ke sath`, `with`, `plus`), and bind the add-on name. In the pricing loop, resolved explicit add-on selections from inquiry context, reply span, or tool traces against `$entity['add_ons']`. Computed authoritative multi-quantity totals as $N \times (\text{unit price} + \text{unit add-on cost})$. Enforced that unconfigured add-ons trigger `pricing_clarification_required`. Preserved that menus offering an add-on never automatically infer that add-on without explicit customer request.
+  3. *Fictional dish guard refinement*: In fictional dish extraction, looked up the normalized candidate base name against catalog items so that genuine items with companion clauses (`"Zinger with Pineapple"`) are recognized as known entities requiring pricing clarification rather than treated as invented dish names.
+- **Validation [PASS]**:
+  - `php -l` clean on all modified files.
+  - `CatalogFactualValidatorRegressionTest`: 11 passed (97 assertions), 0 failures (100% PASS).
+  - `BotLocalKnowledgeExecutionTest`: 33 passed (196 assertions), 0 failures (100% PASS).
+  - `tests/Unit/AI/`: 96 passed (562 assertions), 0 failures (100% PASS).
+  - `BotCartFactualIntegrityP0Test`: 33 passed, 1 pre-existing baseline failure at line 2440 isolated.
+  - Review ZIP packaged: `catalog-grounding-code-review.zip` (50,082 bytes).
+- **Status**: SUCCESS / FIXED AND VERIFIED.
 
 ### [2026-10-10] Entry ID: DELIVERY-PROVENANCE-SAVED-ADDRESS-FIX-005 | Component: @w-backend / @w-ai / @w-security / @w-restaurant
 - **Task**: Fix saved-address checkout provenance defect in `OrderConfirmationGuard::prepare()` where payment selection messages ("JazzCash", "COD") overwritten the verified address-selection `source_message_id` ("purana address use kar lo") and align `persistWorkflowAddress` test call parameters.
