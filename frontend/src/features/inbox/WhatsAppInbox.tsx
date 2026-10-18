@@ -68,16 +68,12 @@ import { ChatMessage, Conversation, ConversationFilter, MessageStatus } from '..
 
 const resolveMediaUrl = (url?: string | null): string => {
   if (!url) return '';
-  if (url.startsWith('http://') || url.startsWith('https://') || url.startsWith('data:')) {
+  if (url.startsWith('http://') || url.startsWith('https://') || url.startsWith('data:') || url.startsWith('blob:')) {
     return url;
   }
   const apiBase = (import.meta as any).env?.VITE_API_URL || '';
   const origin = apiBase.startsWith('http') ? new URL(apiBase).origin : '';
-  const token = localStorage.getItem('orderpilot_token');
   const fullUrl = `${origin}${url.startsWith('/') ? url : `/${url}`}`;
-  if (token && !fullUrl.includes('token=')) {
-    return `${fullUrl}${fullUrl.includes('?') ? '&' : '?'}token=${encodeURIComponent(token)}`;
-  }
   return fullUrl;
 };
 
@@ -173,6 +169,9 @@ export function WhatsAppInbox() {
   const [extraMessages, setExtraMessages] = useState<ChatMessage[]>([]);
   const [highlightedMessageId, setHighlightedMessageId] = useState<string | null>(null);
   const [isViewingHistoryContext, setIsViewingHistoryContext] = useState(false);
+  const [olderHistoryPage, setOlderHistoryPage] = useState(1);
+  const [hasMoreOlderMessages, setHasMoreOlderMessages] = useState(true);
+  const [isLoadingOlderMessages, setIsLoadingOlderMessages] = useState(false);
 
   // Message selection mode for bulk delete
   const [isSelectionMode, setIsSelectionMode] = useState(false);
@@ -347,6 +346,57 @@ export function WhatsAppInbox() {
       });
     } catch (err: any) {
       toast.error(err.message || 'Failed to load message context');
+    }
+  };
+
+  // Reset pagination state when switching active conversation
+  useEffect(() => {
+    setOlderHistoryPage(1);
+    setHasMoreOlderMessages(true);
+    setIsLoadingOlderMessages(false);
+  }, [activeConvId]);
+
+  // F16: Handle incremental older message pagination
+  const handleLoadEarlierMessages = async () => {
+    if (!activeConv?.id || isLoadingOlderMessages || !hasMoreOlderMessages) return;
+    setIsLoadingOlderMessages(true);
+    try {
+      const nextPage = olderHistoryPage + 1;
+      const older = await conversationsApi.getConversationMessages(activeConv.id, {
+        page: nextPage,
+        per_page: 50,
+      });
+
+      if (!older || older.length === 0) {
+        setHasMoreOlderMessages(false);
+      } else {
+        const container = messagesContainerRef.current;
+        const prevScrollHeight = container ? container.scrollHeight : 0;
+        const prevScrollTop = container ? container.scrollTop : 0;
+
+        setExtraMessages((prev) => {
+          const map = new Map<string, ChatMessage>();
+          older.forEach((m) => map.set(m.id, m));
+          prev.forEach((m) => map.set(m.id, m));
+          return Array.from(map.values());
+        });
+
+        setOlderHistoryPage(nextPage);
+        if (older.length < 50) {
+          setHasMoreOlderMessages(false);
+        }
+
+        requestAnimationFrame(() => {
+          if (container) {
+            const newScrollHeight = container.scrollHeight;
+            container.scrollTop = prevScrollTop + (newScrollHeight - prevScrollHeight);
+          }
+        });
+      }
+    } catch (err: any) {
+      toast.error(err.message || 'Failed to load earlier messages');
+    } finally {
+      setIsLoadingOlderMessages(false);
     }
   };
 
@@ -1493,6 +1543,31 @@ export function WhatsAppInbox() {
               ref={messagesContainerRef}
               className="flex-1 overflow-y-auto p-4 space-y-3"
             >
+              {/* Earlier Messages Pagination Trigger */}
+              {activeConv && sortedMessages.length > 0 && (
+                <div className="py-2 flex justify-center">
+                  {hasMoreOlderMessages ? (
+                    <button
+                      type="button"
+                      onClick={handleLoadEarlierMessages}
+                      disabled={isLoadingOlderMessages}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-1 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-medium transition-colors shadow-2xs border border-slate-200/80 cursor-pointer disabled:opacity-60"
+                    >
+                      {isLoadingOlderMessages ? (
+                        <>
+                          <Clock className="w-3.5 h-3.5 animate-spin text-slate-500" />
+                          <span>Loading earlier messages...</span>
+                        </>
+                      ) : (
+                        <span>Load earlier messages</span>
+                      )}
+                    </button>
+                  ) : sortedMessages.length >= 50 ? (
+                    <span className="text-[11px] text-slate-400 italic">Beginning of conversation history</span>
+                  ) : null}
+                </div>
+              )}
+
               {sortedMessages.length === 0 ? (
                 <div className="h-full flex flex-col items-center justify-center text-center p-8 space-y-2 text-slate-400">
                   <MessageSquare className="w-8 h-8 text-slate-300" />
@@ -1601,7 +1676,7 @@ export function WhatsAppInbox() {
                     (msg.content &&
                       (msg.content.startsWith('http') || msg.content.startsWith('/storage/')) &&
                       /\.(jpeg|jpg|gif|png|webp)($|\?)/i.test(msg.content));
-                  const mediaSrc = msg.mediaUrl || msg.content;
+                  const mediaSrc = resolveMediaUrl(msg.mediaUrl || msg.content);
 
                   return (
                     <div
