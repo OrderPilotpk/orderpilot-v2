@@ -593,6 +593,9 @@ class CustomerChoiceGrounder
         ])->values()->all();
 
         $metadata = $conversation->metadata ?? [];
+        $previousPending = $metadata['pending_clarification'] ?? null;
+        $previousPlan = $metadata['pending_order_plan'] ?? null;
+        $createdAt = now()->toIso8601String();
         $metadata['pending_clarification'] = [
             'type' => 'variant_selection',
             'menu_item_id' => (string) $menuItem->id,
@@ -600,41 +603,55 @@ class CustomerChoiceGrounder
             'quantity' => max($quantity, 1),
             'options' => $options,
             'special_instructions' => $instructions,
-            'created_at' => now()->toIso8601String(),
+            'created_at' => $createdAt,
         ];
 
         if ($customerText !== null) {
-            $plan = [];
-            $items = MenuItem::where('business_id', $conversation->business_id)
-                ->where('is_available', true)
-                ->with('variants')
-                ->get();
+            $isAdvancingItemClarification = is_array($previousPending)
+                && ($previousPending['type'] ?? null) === 'item_selection'
+                && in_array((string) $menuItem->id, $previousPending['candidate_item_ids'] ?? [], true)
+                && is_array($previousPlan)
+                && ($previousPlan['parent_clarification_created_at'] ?? null) === ($previousPending['created_at'] ?? null);
 
-            foreach ($items as $candidate) {
-                $name = mb_strtolower((string) $candidate->name);
-                $aliases = collect($candidate->aliases ?? [])->map(fn ($alias) => mb_strtolower((string) $alias))->all();
-                $mentioned = str_contains(mb_strtolower($customerText), $name)
-                    || collect($aliases)->contains(fn ($alias) => $alias !== '' && str_contains(mb_strtolower($customerText), $alias));
-
-                if (! $mentioned) {
-                    continue;
-                }
-
-                $candidateQuantity = $this->extractGroundedQuantityFromText($customerText, $candidate->name) ?? 1;
+            if ($isAdvancingItemClarification) {
+                $plan = $previousPlan['intents'] ?? [];
                 $plan[] = [
-                    'menu_item_id' => (string) $candidate->id,
-                    'item_name' => (string) $candidate->name,
-                    'quantity' => max(1, (int) $candidateQuantity),
-                    'state' => (string) $candidate->id === (string) $menuItem->id ? 'awaiting_variant' : 'pending',
-                    'requires_variant' => $candidate->variants->filter(fn ($variant) => $variant->is_available !== false)->count() > 1,
+                    'menu_item_id' => (string) $menuItem->id,
+                    'item_name' => (string) $menuItem->name,
+                    'quantity' => max(1, $quantity),
+                    'state' => 'awaiting_variant',
+                    'requires_variant' => true,
                 ];
-            }
-
-            if (count($plan) > 1) {
                 $metadata['pending_order_plan'] = [
-                    'created_at' => now()->toIso8601String(),
+                    'created_at' => $previousPlan['created_at'],
                     'intents' => $plan,
                 ];
+            } else {
+                $plan = [];
+                $parsedSegments = $this->parseMultiItemOrder($conversation->business_id, $customerText, $conversation)['segments'] ?? [];
+
+                foreach ($parsedSegments as $segment) {
+                    $candidate = $segment['item'] ?? null;
+                    if (! $candidate instanceof MenuItem || ! in_array($segment['status'] ?? null, ['resolved', 'variant_required'], true)) {
+                        continue;
+                    }
+
+                    $candidateQuantity = $segment['quantity'] ?? 1;
+                    $plan[] = [
+                        'menu_item_id' => (string) $candidate->id,
+                        'item_name' => (string) $candidate->name,
+                        'quantity' => max(1, (int) $candidateQuantity),
+                        'state' => (string) $candidate->id === (string) $menuItem->id ? 'awaiting_variant' : 'pending',
+                        'requires_variant' => $candidate->variants->filter(fn ($variant) => $variant->is_available !== false)->count() > 1,
+                    ];
+                }
+
+                if (count($plan) > 1) {
+                    $metadata['pending_order_plan'] = [
+                        'created_at' => $createdAt,
+                        'intents' => $plan,
+                    ];
+                }
             }
         }
 
@@ -714,7 +731,8 @@ class CustomerChoiceGrounder
     public function storePendingItemClarification(
         Conversation $conversation,
         $candidateItems,
-        int $quantity
+        int $quantity,
+        array $parsedSegments = []
     ): void {
         $candidateList = collect($candidateItems)->map(fn ($item) => [
             'id' => (string) $item->id,
@@ -722,14 +740,39 @@ class CustomerChoiceGrounder
         ])->values()->all();
 
         $metadata = $conversation->metadata ?? [];
+        $createdAt = now()->toIso8601String();
         $metadata['pending_clarification'] = [
             'type' => 'item_selection',
             'candidate_item_ids' => array_column($candidateList, 'id'),
             'candidate_item_names' => array_column($candidateList, 'name'),
             'candidates' => $candidateList,
             'quantity' => max(1, $quantity),
-            'created_at' => now()->toIso8601String(),
+            'created_at' => $createdAt,
         ];
+
+        $siblingIntents = [];
+        foreach ($parsedSegments as $segment) {
+            $item = $segment['item'] ?? null;
+            if (! $item instanceof MenuItem || ($segment['status'] ?? null) !== 'resolved') {
+                continue;
+            }
+
+            $siblingIntents[] = [
+                'menu_item_id' => (string) $item->id,
+                'item_name' => (string) $item->name,
+                'quantity' => max(1, (int) ($segment['quantity'] ?? 1)),
+                'state' => 'pending',
+                'requires_variant' => $item->variants->filter(fn ($variant) => $variant->is_available !== false)->count() > 1,
+            ];
+        }
+
+        if ($siblingIntents !== []) {
+            $metadata['pending_order_plan'] = [
+                'created_at' => $createdAt,
+                'parent_clarification_created_at' => $createdAt,
+                'intents' => $siblingIntents,
+            ];
+        }
 
         $conversation->metadata = $metadata;
         $conversation->save();
@@ -879,10 +922,6 @@ class CustomerChoiceGrounder
                 $matchedItem = $matchingCandidates[0];
                 $anchors = array_filter(array_merge([$matchedItem->name], $matchedItem->aliases ?? [], $this->getUniqueTokensForEntity($matchedItem->name, [])));
                 $finalQty = $this->extractGenericRequestQuantityFromText($customerText, $anchors, $preservedQty);
-
-                if ($conversation) {
-                    $this->clearPendingClarification($conversation);
-                }
 
                 return [
                     'status' => 'resolved',
@@ -1730,10 +1769,17 @@ class CustomerChoiceGrounder
      */
     public function recordGreeting(Conversation $conversation): void
     {
-        $metadata = $conversation->metadata ?? [];
+        $fresh = Conversation::find($conversation->id);
+        if (! $fresh) {
+            return;
+        }
+
+        $metadata = $fresh->metadata ?? [];
         $metadata['greeted_at'] = now()->toIso8601String();
+        $fresh->metadata = $metadata;
+        $fresh->save();
+
         $conversation->metadata = $metadata;
-        $conversation->save();
     }
 
     public const WORD_NUMBER_MAP = [

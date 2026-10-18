@@ -167,7 +167,12 @@ class AddToCartTool implements AiToolInterface
                     ])->values()->all();
 
                     if ($conversation) {
-                        $this->grounder->storePendingItemClarification($conversation, $batchPlan['candidate_items'] ?? [], $proposedQuantity);
+                        $this->grounder->storePendingItemClarification(
+                            $conversation,
+                            $batchPlan['candidate_items'] ?? [],
+                            $proposedQuantity,
+                            $batchPlan['segments'] ?? []
+                        );
                     }
 
                     return [
