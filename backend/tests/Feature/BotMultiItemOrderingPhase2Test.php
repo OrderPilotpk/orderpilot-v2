@@ -9,10 +9,12 @@ use App\Domain\AI\Runtime\AgentRuntime;
 use App\Domain\AI\Services\CatalogFactualValidator;
 use App\Domain\AI\Services\CustomerChoiceGrounder;
 use App\Domain\AI\Services\NativeChatbotEngine;
+use App\Domain\AI\Services\OrderConfirmationGuard;
 use App\Domain\AI\Tools\AddToCartTool;
 use App\Domain\AI\Tools\AiToolRegistry;
 use App\Domain\AI\Tools\BrowseCatalogTool;
 use App\Domain\AI\Tools\SearchCatalogTool;
+use App\Domain\AI\Tools\SetDeliveryAddressTool;
 use App\Domain\Restaurant\Services\CatalogSearchService;
 use App\Domain\Restaurant\Services\RestaurantCartService;
 use App\Domain\WhatsApp\Contracts\WhatsAppGateway;
@@ -29,6 +31,7 @@ use App\Models\MenuItem;
 use App\Models\MenuItemAddOn;
 use App\Models\MenuItemVariant;
 use App\Models\Message;
+use App\Models\RestaurantOrder;
 use App\Models\WhatsAppConnection;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
@@ -683,6 +686,286 @@ class BotMultiItemOrderingPhase2Test extends TestCase
         $this->assertStringNotContainsString('Planned but incorrect name', $reply->content);
         $this->assertStringContainsString('1,780', $reply->content);
         $this->assertNotNull($variant);
+    }
+
+    /**
+     * A fuzzy-grounded sibling must survive when the first requested item needs
+     * a variant clarification. The pending plan is later replayed from this
+     * server-created state after the customer chooses that variant.
+     */
+    public function test_variant_clarification_preserves_fuzzy_grounded_sibling_and_quantity(): void
+    {
+        Queue::fake([SendWhatsAppMessage::class]);
+
+        $variantItem = MenuItem::create([
+            'business_id' => $this->business->id,
+            'category_id' => $this->tikkaPizza->category_id,
+            'name' => 'Variant Candidate',
+            'price' => 100,
+            'is_available' => true,
+        ]);
+        $siblingItem = MenuItem::create([
+            'business_id' => $this->business->id,
+            'category_id' => $this->tikkaPizza->category_id,
+            'name' => 'Fuzzy Sibling',
+            'price' => 200,
+            'is_available' => true,
+        ]);
+        MenuItemVariant::create([
+            'business_id' => $this->business->id,
+            'item_id' => $variantItem->id,
+            'name' => 'Regular',
+            'price_override' => 100,
+        ]);
+        $selectedVariant = MenuItemVariant::create([
+            'business_id' => $this->business->id,
+            'item_id' => $variantItem->id,
+            'name' => 'Large',
+            'price_override' => 150,
+        ]);
+
+        $incomingMessage = Message::create([
+            'business_id' => $this->business->id,
+            'conversation_id' => $this->conversation->id,
+            'direction' => 'inbound',
+            'sender_type' => 'customer',
+            'content' => '2 variant candidate krdo aur do fuzzy siblin',
+            'message_type' => 'text',
+            'status' => 'received',
+        ]);
+
+        $result = $this->app->make(AddToCartTool::class)->execute(
+            ['item_id' => (string) $variantItem->id, 'quantity' => 2],
+            [
+                'business_id' => (string) $this->business->id,
+                'conversation_id' => (string) $this->conversation->id,
+                'incoming_text' => $incomingMessage->content,
+                'incoming_message_id' => (string) $incomingMessage->id,
+            ]
+        );
+
+        $this->assertFalse($result['success']);
+        $this->assertSame('VARIANT_SELECTION_REQUIRED', $result['error']);
+
+        $plan = $this->conversation->fresh()->metadata['pending_order_plan'] ?? [];
+        $sibling = collect($plan['intents'] ?? [])->firstWhere('menu_item_id', (string) $siblingItem->id);
+
+        $this->assertNotNull($sibling);
+        $this->assertSame(2, $sibling['quantity']);
+        $this->assertFalse($sibling['requires_variant']);
+
+        $variantMessage = Message::create([
+            'business_id' => $this->business->id,
+            'conversation_id' => $this->conversation->id,
+            'direction' => 'inbound',
+            'sender_type' => 'customer',
+            'content' => 'large',
+            'message_type' => 'text',
+            'status' => 'received',
+        ]);
+
+        (new ProcessConversationMessage($this->conversation->id, $variantMessage->id))
+            ->handle($this->app->make(NativeChatbotEngine::class));
+
+        $cart = Cart::where('business_id', $this->business->id)
+            ->where('conversation_id', $this->conversation->id)
+            ->where('status', 'active')
+            ->with('items')
+            ->firstOrFail();
+        $this->assertSame(2, $cart->items->firstWhere('menu_item_id', $variantItem->id)->quantity);
+        $this->assertSame(2, $cart->items->firstWhere('menu_item_id', $siblingItem->id)->quantity);
+        $expectedSubtotal = (2 * (float) $selectedVariant->price_override) + (2 * (float) $siblingItem->price);
+        $this->assertSame($expectedSubtotal, (float) $cart->subtotal);
+        $expectedTotal = $expectedSubtotal + (float) data_get($this->business->fresh()->metadata, 'delivery_fee', 0);
+        $this->assertSame($expectedTotal, (float) $cart->total);
+
+        $reply = Message::where('conversation_id', $this->conversation->id)
+            ->where('metadata->intent', 'variant_clarification_resolved')
+            ->latest('id')
+            ->firstOrFail();
+        $this->assertStringContainsString('Fuzzy Sibling', $reply->content);
+        $this->assertStringContainsString((string) (int) $expectedTotal, $reply->content);
+    }
+
+    public function test_continuous_multi_item_delivery_checkout_creates_one_order_on_confirmation_replay(): void
+    {
+        Queue::fake([SendWhatsAppMessage::class]);
+
+        $this->tikkaPizza->update(['aliases' => ['chicken tikka']]);
+        $this->zingerFillet->update(['aliases' => ['zingar']]);
+        MenuItemVariant::create([
+            'business_id' => $this->business->id,
+            'item_id' => $this->tikkaPizza->id,
+            'name' => 'Regular',
+            'price_override' => $this->tikkaPizza->price,
+        ]);
+        $selectedVariant = MenuItemVariant::create([
+            'business_id' => $this->business->id,
+            'item_id' => $this->tikkaPizza->id,
+            'name' => 'Large',
+            'price_override' => $this->tikkaPizza->price + 250,
+        ]);
+
+        $address = (string) $this->customer->delivery_address;
+        $conversationLlm = new class($this->tikkaPizza->id, $address) implements AiLlmClient
+        {
+            private int $step = 0;
+
+            public function __construct(
+                private readonly string $itemId,
+                private readonly string $address
+            ) {}
+
+            public function generateContent(array $messages, array $tools = [], ?string $systemInstruction = null, ?\App\Domain\AI\Metering\AiProviderCallContext $meteringContext = null): AiLlmResponse
+            {
+                $this->step++;
+
+                return match ($this->step) {
+                    1, 3 => new AiLlmResponse(null, [new AiToolCallDTO('Add_To_Cart', [
+                        'item_id' => $this->itemId,
+                        'quantity' => 2,
+                    ], 'add_'.$this->step)]),
+                    2 => new AiLlmResponse('Aap item select kar dein.', []),
+                    4 => new AiLlmResponse('Aap size select kar dein.', []),
+                    5 => new AiLlmResponse(null, [new AiToolCallDTO('Create_Order', [
+                        'fulfillment_type' => 'delivery',
+                        'delivery_address' => $this->address,
+                        'payment_method' => 'cod',
+                    ], 'checkout_call')]),
+                    default => new AiLlmResponse('Aap ka order summary tayyar hai. Kya main confirm kar doon?', []),
+                };
+            }
+
+            public function getModel(): string
+            {
+                return 'test-continuous-conversation-llm';
+            }
+        };
+        $this->app->instance(AiLlmClient::class, $conversationLlm);
+
+        $request = Message::create([
+            'business_id' => $this->business->id,
+            'conversation_id' => $this->conversation->id,
+            'direction' => 'inbound',
+            'sender_type' => 'customer',
+            'content' => '2 chicken tikka krdo aur do zingar',
+            'message_type' => 'text',
+            'status' => 'received',
+        ]);
+        (new ProcessConversationMessage($this->conversation->id, $request->id))
+            ->handle($this->app->make(NativeChatbotEngine::class));
+        $initialPending = $this->app->make(CustomerChoiceGrounder::class)
+            ->getPendingClarification($this->conversation->fresh());
+        $this->assertNotNull($initialPending);
+        $this->assertSame('item_selection', $initialPending['type']);
+        $initialPlan = $this->conversation->fresh()->metadata['pending_order_plan'] ?? [];
+        $this->assertNotNull(collect($initialPlan['intents'] ?? [])->firstWhere('menu_item_id', (string) $this->zingerFillet->id));
+
+        $itemChoice = Message::create([
+            'business_id' => $this->business->id,
+            'conversation_id' => $this->conversation->id,
+            'direction' => 'inbound',
+            'sender_type' => 'customer',
+            'content' => $this->tikkaPizza->name,
+            'message_type' => 'text',
+            'status' => 'received',
+        ]);
+        (new ProcessConversationMessage($this->conversation->id, $itemChoice->id))
+            ->handle($this->app->make(NativeChatbotEngine::class));
+        $variantPending = $this->app->make(CustomerChoiceGrounder::class)
+            ->getPendingClarification($this->conversation->fresh());
+        $this->assertSame('variant_selection', $variantPending['type']);
+
+        $variantChoice = Message::create([
+            'business_id' => $this->business->id,
+            'conversation_id' => $this->conversation->id,
+            'direction' => 'inbound',
+            'sender_type' => 'customer',
+            'content' => 'large',
+            'message_type' => 'text',
+            'status' => 'received',
+        ]);
+        (new ProcessConversationMessage($this->conversation->id, $variantChoice->id))
+            ->handle($this->app->make(NativeChatbotEngine::class));
+
+        $cart = Cart::where('business_id', $this->business->id)
+            ->where('conversation_id', $this->conversation->id)
+            ->where('status', 'active')
+            ->with('items')
+            ->firstOrFail();
+        $this->assertSame(2, $cart->items->firstWhere('menu_item_id', $this->tikkaPizza->id)->quantity);
+        $this->assertSame(2, $cart->items->firstWhere('menu_item_id', $this->zingerFillet->id)->quantity);
+        $expectedSubtotal = (2 * (float) $selectedVariant->price_override) + (2 * (float) $this->zingerFillet->price);
+        $this->assertSame($expectedSubtotal, (float) $cart->subtotal);
+        $expectedDeliveryFee = (float) data_get($this->business->fresh()->metadata, 'delivery_fee', 0);
+        $this->assertSame($expectedDeliveryFee, (float) $cart->delivery_fee);
+        $this->assertSame($expectedSubtotal + $expectedDeliveryFee, (float) $cart->total);
+
+        $addressMessage = Message::create([
+            'business_id' => $this->business->id,
+            'conversation_id' => $this->conversation->id,
+            'direction' => 'inbound',
+            'sender_type' => 'customer',
+            'content' => "Mera delivery address {$address} hai",
+            'message_type' => 'text',
+            'status' => 'received',
+        ]);
+        $addressResult = $this->app->make(SetDeliveryAddressTool::class)->execute(
+            ['delivery_address' => $address],
+            [
+                'business_id' => (string) $this->business->id,
+                'conversation_id' => (string) $this->conversation->id,
+                'incoming_text' => $addressMessage->content,
+                'incoming_message_id' => (string) $addressMessage->id,
+            ]
+        );
+        $this->assertTrue($addressResult['success']);
+
+        $checkoutMessage = Message::create([
+            'business_id' => $this->business->id,
+            'conversation_id' => $this->conversation->id,
+            'direction' => 'inbound',
+            'sender_type' => 'customer',
+            'content' => 'delivery aur cash on delivery',
+            'message_type' => 'text',
+            'status' => 'received',
+        ]);
+        (new ProcessConversationMessage($this->conversation->id, $checkoutMessage->id))
+            ->handle($this->app->make(NativeChatbotEngine::class));
+
+        $pending = $this->app->make(OrderConfirmationGuard::class)->getPending($this->conversation->fresh());
+        $this->assertSame(OrderConfirmationGuard::STATE_AWAITING, $pending['state']);
+        $this->assertSame('delivery', $pending['fulfillment_type']);
+        $this->assertSame($address, $pending['delivery_address']);
+        $this->assertSame('cod', $pending['payment_method']);
+        $this->assertSame((float) $cart->fresh()->subtotal, (float) $pending['subtotal']);
+        $this->assertSame((float) $cart->fresh()->delivery_fee, (float) $pending['delivery_fee']);
+        $this->assertSame((float) $cart->fresh()->total, (float) $pending['total']);
+
+        $confirmation = Message::create([
+            'business_id' => $this->business->id,
+            'conversation_id' => $this->conversation->id,
+            'direction' => 'inbound',
+            'sender_type' => 'customer',
+            'content' => 'Krdo',
+            'message_type' => 'text',
+            'status' => 'received',
+        ]);
+        $job = new ProcessConversationMessage($this->conversation->id, $confirmation->id);
+        $job->handle($this->app->make(NativeChatbotEngine::class));
+
+        $this->assertSame(1, RestaurantOrder::where('business_id', $this->business->id)->where('conversation_id', $this->conversation->id)->count());
+        $order = RestaurantOrder::where('business_id', $this->business->id)
+            ->where('conversation_id', $this->conversation->id)
+            ->with('items')
+            ->sole();
+        $this->assertSame(2, $order->items->firstWhere('menu_item_id', $this->tikkaPizza->id)->quantity);
+        $this->assertSame(2, $order->items->firstWhere('menu_item_id', $this->zingerFillet->id)->quantity);
+        $this->assertSame('cod', $order->payment_method);
+        $this->assertSame((float) $cart->fresh()->total, (float) $order->total);
+
+        $job->handle($this->app->make(NativeChatbotEngine::class));
+        $this->assertSame(1, RestaurantOrder::where('conversation_id', $this->conversation->id)->count());
     }
 
     public function test_new_single_item_variant_selection_does_not_replay_consumed_multi_item_plan(): void
