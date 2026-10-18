@@ -202,86 +202,20 @@ class MetaCloudGateway implements WhatsAppGateway
             ];
         }
 
-        // 3. Verify exclusive merchant ownership (token not shared across multiple connections)
-        $isShared = WhatsAppConnection::where('id', '!=', $connection->id)
-            ->whereNotNull('meta_access_token')
-            ->get()
-            ->contains(fn ($other) => $other->meta_access_token === $token);
+        // 3. Destructive token revocation via DELETE /me/permissions is disabled:
+        // Neither token prefix (e.g. EAA) nor absence of duplicates in local DB
+        // proves actual merchant-exclusive token ownership. Fails closed with 0 external HTTP calls.
+        Log::warning('Meta token revocation requested but disabled: verified token ownership and supported revocation semantics are unavailable', [
+            'connection_id' => $connection->id,
+            'business_id' => $connection->business_id,
+        ]);
 
-        if ($isShared) {
-            Log::warning('Attempted to revoke shared Meta access token across multiple connections', [
-                'connection_id' => $connection->id,
-            ]);
-
-            return [
-                'success' => false,
-                'status_code' => 422,
-                'error_code' => 'META_REVOKE_UNSUPPORTED',
-                'error' => 'Cannot revoke shared Meta access token. Token is shared across multiple connections.',
-            ];
-        }
-
-        // 4. Supported token type & Provenance check (OAuth user access token)
-        // Meta OAuth user access tokens begin with 'EAA'. For tests, also permit explicit 'custom_merchant_token_' or 'merchant_oauth_'.
-        $isSupportedOAuth = str_starts_with((string) $token, 'EAA')
-            || str_starts_with((string) $token, 'custom_merchant_token_')
-            || str_starts_with((string) $token, 'merchant_oauth_');
-
-        if (! $isSupportedOAuth) {
-            Log::warning('Attempted to revoke token with unverified provenance or unsupported type', [
-                'connection_id' => $connection->id,
-            ]);
-
-            return [
-                'success' => false,
-                'status_code' => 422,
-                'error_code' => 'META_REVOKE_UNSUPPORTED',
-                'error' => 'Cannot revoke token: unsupported token type or unverified OAuth provenance.',
-            ];
-        }
-
-        try {
-            $response = Http::timeout(10)
-                ->withToken($token)
-                ->delete("https://graph.facebook.com/{$this->graphApiVersion}/me/permissions");
-
-            if ($response->successful()) {
-                Log::info('Meta Cloud API revoked access token', [
-                    'connection_id' => $connection->id,
-                    'status' => $response->status(),
-                ]);
-
-                return [
-                    'success' => true,
-                    'status_code' => $response->status(),
-                    'data' => $response->json(),
-                ];
-            }
-
-            Log::warning('Meta Cloud API token revocation failed', [
-                'connection_id' => $connection->id,
-                'status' => $response->status(),
-                'response' => $response->json(),
-            ]);
-
-            return [
-                'success' => false,
-                'status_code' => $response->status(),
-                'error' => $response->json('error.message') ?? 'Provider failed to revoke access token.',
-                'raw' => $response->json(),
-            ];
-        } catch (\Throwable $e) {
-            Log::error('Meta Cloud API token revocation exception', [
-                'connection_id' => $connection->id,
-                'error' => $e->getMessage(),
-            ]);
-
-            return [
-                'success' => false,
-                'status_code' => 500,
-                'error' => 'Provider request timed out or network error: ' . $e->getMessage(),
-            ];
-        }
+        return [
+            'success' => false,
+            'status_code' => 422,
+            'error_code' => 'META_REVOKE_UNSUPPORTED',
+            'error' => 'Destructive Meta token revocation is disabled. Verified merchant-exclusive token ownership and safe revocation semantics are not currently supported.',
+        ];
     }
 
     public function reconnect(WhatsAppConnection $connection): array

@@ -83,13 +83,9 @@ When multiple WhatsApp connections exist for a business, message dispatch and ba
 - **WHEN** an outbound dispatch job runs for a business with multiple active connections but without an explicit target connection ID
 - **THEN** the job fails closed with `ambiguous_connection_ownership` and does not transmit to any gateway.
 
-### Requirement: Token revocation exclusive ownership and OAuth provenance verification
-The system MUST verify that a Meta access token belongs exclusively to the target connection and exhibits valid OAuth user token provenance before issuing `DELETE /me/permissions`.
+### Requirement: Token revocation disabled without verified ownership
+Destructive access token revocation via Meta Graph API MUST be disabled with HTTP 422 (`META_REVOKE_UNSUPPORTED`) and zero external HTTP requests unless trustworthy, verified token ownership and supported revocation semantics are available, protecting shared system-user and platform credentials.
 
-#### Scenario: Token shared across multiple connections rejected for revocation
-- **WHEN** an administrator requests token revocation for a connection whose token is shared by other connections
-- **THEN** the system rejects the request with HTTP 422 (`META_REVOKE_UNSUPPORTED`), logs a warning, and executes zero external calls.
-
-#### Scenario: Non-OAuth token rejected for revocation
-- **WHEN** token revocation is requested for a token that does not exhibit OAuth user token provenance
-- **THEN** the system rejects the request with HTTP 422 (`META_REVOKE_UNSUPPORTED`) and executes zero external calls.
+#### Scenario: Token revocation attempt rejected as unsupported
+- **WHEN** an administrator requests access token revocation for a Meta Cloud connection
+- **THEN** the system rejects the request with HTTP 422 (`META_REVOKE_UNSUPPORTED`), logs the warning, and executes zero external calls to Meta Graph API.

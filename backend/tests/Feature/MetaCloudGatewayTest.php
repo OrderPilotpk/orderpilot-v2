@@ -1128,22 +1128,17 @@ class MetaCloudGatewayTest extends TestCase
         $this->assertStringContainsString('protected', $sysRes->json('error.message'));
         Http::assertNothingSent();
 
-        // 3. Revoke custom merchant token succeeds
+        // 3. Attempting to revoke merchant token fails closed with 422 META_REVOKE_UNSUPPORTED and makes 0 HTTP calls
         $connection->update(['meta_access_token' => 'custom_merchant_token_456']);
-        Http::fake([
-            'https://graph.facebook.com/*/me/permissions' => Http::response(['success' => true], 200),
-        ]);
-
         $succRes = $this->actingAs($superAdmin)
             ->postJson("/api/v1/superadmin/businesses/{$business->id}/whatsapp/meta/revoke-token", [
                 'confirm_revoke' => true,
             ]);
 
-        $succRes->assertStatus(200);
-        $succRes->assertJsonPath('data.message', 'Meta access token revoked successfully.');
-        Http::assertSent(function ($request) {
-            return str_contains($request->url(), '/me/permissions') && $request->method() === 'DELETE';
-        });
+        $succRes->assertStatus(422);
+        $succRes->assertJsonPath('error.code', 'META_REVOKE_UNSUPPORTED');
+        $this->assertStringContainsString('disabled', $succRes->json('error.message'));
+        Http::assertNothingSent();
     }
 
     public function test_superadmin_clean_disconnect_is_local_only(): void
@@ -1525,7 +1520,7 @@ class MetaCloudGatewayTest extends TestCase
 
         Http::fake();
 
-        // 1. Unsupported token provenance / type fails with 422 META_REVOKE_UNSUPPORTED with 0 HTTP calls
+        // 1. Destructive token revocation fails closed with 422 META_REVOKE_UNSUPPORTED with 0 HTTP calls
         $unsupportedRes = $this->actingAs($superAdmin)
             ->postJson("/api/v1/superadmin/businesses/{$biz1->id}/whatsapp/meta/revoke-token", [
                 'confirm_revoke' => true,
@@ -1533,50 +1528,20 @@ class MetaCloudGatewayTest extends TestCase
 
         $unsupportedRes->assertStatus(422);
         $unsupportedRes->assertJsonPath('error.code', 'META_REVOKE_UNSUPPORTED');
-        $this->assertStringContainsString('unsupported token type or unverified OAuth provenance', $unsupportedRes->json('error.message'));
+        $this->assertStringContainsString('disabled', $unsupportedRes->json('error.message'));
         Http::assertNothingSent();
 
-        // 2. Token shared across two connections fails with 422 META_REVOKE_UNSUPPORTED with 0 HTTP calls
-        $biz2 = Business::create([
-            'name' => 'Revoke Provenance Resto 2',
-            'slug' => 'revoke-prov-resto-2',
-            'phone' => '+923008888882',
-        ]);
-        $sharedToken = 'EAAB_shared_merchant_token_across_conns_123';
-        $conn1->update(['meta_access_token' => $sharedToken]);
-        $conn2 = WhatsAppConnection::create([
-            'business_id' => $biz2->id,
-            'transport' => 'meta_cloud',
-            'status' => 'connected',
-            'meta_phone_number_id' => 'phone_prov_2',
-            'meta_access_token' => $sharedToken,
-        ]);
+        // 2. Even with an EAA-prefixed token, revocation is disabled without verified ownership proof
+        $conn1->update(['meta_access_token' => 'EAAB_merchant_token_123']);
 
-        $sharedRes = $this->actingAs($superAdmin)
+        $eaaRes = $this->actingAs($superAdmin)
             ->postJson("/api/v1/superadmin/businesses/{$biz1->id}/whatsapp/meta/revoke-token", [
                 'confirm_revoke' => true,
             ]);
 
-        $sharedRes->assertStatus(422);
-        $sharedRes->assertJsonPath('error.code', 'META_REVOKE_UNSUPPORTED');
-        $this->assertStringContainsString('shared across multiple connections', $sharedRes->json('error.message'));
+        $eaaRes->assertStatus(422);
+        $eaaRes->assertJsonPath('error.code', 'META_REVOKE_UNSUPPORTED');
+        $this->assertStringContainsString('disabled', $eaaRes->json('error.message'));
         Http::assertNothingSent();
-
-        // 3. Exclusive valid token starting with EAAB succeeds
-        $conn2->update(['meta_access_token' => 'EAAC_different_token_456']);
-        Http::fake([
-            'https://graph.facebook.com/*/me/permissions' => Http::response(['success' => true], 200),
-        ]);
-
-        $succRes = $this->actingAs($superAdmin)
-            ->postJson("/api/v1/superadmin/businesses/{$biz1->id}/whatsapp/meta/revoke-token", [
-                'confirm_revoke' => true,
-            ]);
-
-        $succRes->assertStatus(200);
-        $succRes->assertJsonPath('data.message', 'Meta access token revoked successfully.');
-        Http::assertSent(function ($request) {
-            return str_contains($request->url(), '/me/permissions') && $request->method() === 'DELETE';
-        });
     }
 }
