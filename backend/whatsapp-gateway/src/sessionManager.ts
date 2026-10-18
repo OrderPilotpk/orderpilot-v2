@@ -1,11 +1,11 @@
 import makeWASocket, {
   DisconnectReason,
-  useMultiFileAuthState,
   WASocket,
   Browsers,
   proto,
   downloadMediaMessage,
 } from '@whiskeysockets/baileys';
+import { useEncryptedMultiFileAuthState } from './encryptedAuthState';
 import QRCode from 'qrcode';
 import fs from 'fs';
 import path from 'path';
@@ -50,10 +50,12 @@ export class SessionManager {
   private sessionQueues = new Map<string, Promise<void>>();
   private presences = new Map<string, { presence: string; lastSeen?: number | null; updatedAt?: number }>();
   private outboundLedger: OutboundSendLedger;
+  private sessionSecret: string;
 
-  constructor(sessionsDir: string, dispatcher: WebhookDispatcher) {
+  constructor(sessionsDir: string, dispatcher: WebhookDispatcher, sessionSecret?: string) {
     this.sessionsDir = path.resolve(sessionsDir);
     this.dispatcher = dispatcher;
+    this.sessionSecret = sessionSecret || process.env.GATEWAY_SESSION_SECRET || process.env.GATEWAY_SECRET || 'orderpilot-default-gateway-secret';
 
     if (!fs.existsSync(this.sessionsDir)) {
       fs.mkdirSync(this.sessionsDir, { recursive: true });
@@ -106,7 +108,7 @@ export class SessionManager {
     }
 
     const sessionPath = path.join(this.sessionsDir, sessionId);
-    const { state, saveCreds } = await useMultiFileAuthState(sessionPath);
+    const { state, saveCreds } = await useEncryptedMultiFileAuthState(sessionPath, this.sessionSecret);
 
     // Load tracked outbound messages and outbound ledger from disk for this session
     this.statusTracker.loadTrackedMessagesFromDisk(sessionId, this.sessionsDir);

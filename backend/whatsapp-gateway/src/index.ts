@@ -9,6 +9,7 @@ dotenv.config();
 
 const port = Number(process.env.PORT) || 3001;
 const secret = process.env.GATEWAY_SECRET || '';
+const sessionSecret = process.env.GATEWAY_SESSION_SECRET || secret;
 const webhookUrl = process.env.LARAVEL_WEBHOOK_URL || 'http://localhost:8000/api/internal/v1/whatsapp/events';
 const sessionsDir = process.env.SESSIONS_DIR || './sessions';
 
@@ -18,7 +19,7 @@ if (!secret) {
 }
 
 const dispatcher = new WebhookDispatcher(webhookUrl, secret);
-const sessionManager = new SessionManager(sessionsDir, dispatcher);
+const sessionManager = new SessionManager(sessionsDir, dispatcher, sessionSecret);
 
 const app = express();
 // Gateway is strictly backend-to-backend internal microservice; open CORS is disabled
@@ -45,6 +46,7 @@ app.get('/internal/health', (_req: Request, res: Response) => {
   res.json({
     status: 'healthy',
     gateway_secret_configured: !!secret,
+    session_encryption_enabled: true,
     timestamp: new Date().toISOString(),
     service: 'orderpilot-whatsapp-gateway',
   });
