@@ -53,12 +53,19 @@ class SearchCatalogTool implements AiToolInterface
 
         $items = $this->catalogService->search($businessId, $query, $category, 10);
         $addOns = $this->catalogService->searchAddOns($businessId, $query, 10);
+        $ambiguity = $this->catalogService->detectAmbiguity($items, $query);
 
         $result = [
             'query' => $query,
             'count' => count($items) + count($addOns),
             'items' => $items,
         ];
+
+        if ($ambiguity['is_ambiguous']) {
+            $result['is_ambiguous'] = true;
+            $result['ambiguous_candidates'] = $ambiguity['candidates'];
+            $result['clarification_prompt'] = $ambiguity['prompt'];
+        }
 
         if (!empty($addOns)) {
             $result['matching_add_ons'] = $addOns;

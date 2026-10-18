@@ -56,44 +56,65 @@ class CatalogSearchService
             });
         }
 
-        $results = $itemsQuery->limit($limit)->get();
+        // Fetch candidate matches from database up to 50
+        $sqlCandidates = $itemsQuery->limit(50)->get();
 
-        // If SQL search yielded 0 or very few results on a non-empty query, perform fuzzy candidate matching on business items
-        if ($results->count() < $limit && ! empty($cleanQuery)) {
-            $allItems = MenuItem::where('business_id', $businessId)
+        // If candidates < 50 and query is non-empty, also consider other business items for candidate matching
+        if ($sqlCandidates->count() < 50 && ! empty($cleanQuery)) {
+            $existingIds = $sqlCandidates->pluck('id')->all();
+            $otherItems = MenuItem::where('business_id', $businessId)
+                ->whereNotIn('id', $existingIds)
                 ->with(['category', 'variants', 'addOns'])
                 ->get();
-
-            $existingIds = $results->pluck('id')->all();
-            $fuzzyCandidates = [];
-
-            foreach ($allItems as $item) {
-                if (in_array($item->id, $existingIds, true)) {
-                    continue;
-                }
-
-                $score = $this->calculateItemMatchScore($item, $cleanQuery, $normalizedTokens);
-                if ($score >= 40) {
-                    $fuzzyCandidates[] = ['item' => $item, 'score' => $score];
-                }
-            }
-
-            usort($fuzzyCandidates, fn ($a, $b) => $b['score'] <=> $a['score']);
-
-            foreach ($fuzzyCandidates as $fc) {
-                if ($results->count() >= $limit) {
-                    break;
-                }
-                $results->push($fc['item']);
-            }
+            $candidates = $sqlCandidates->concat($otherItems);
+        } else {
+            $candidates = $sqlCandidates;
         }
 
-        return $results->map(function (MenuItem $item) {
+        // Score and deterministically sort all candidate items
+        $scored = $candidates->map(function (MenuItem $item) use ($cleanQuery, $normalizedTokens) {
+            $score = ! empty($cleanQuery)
+                ? $this->calculateItemMatchScore($item, $cleanQuery, $normalizedTokens)
+                : ($item->is_available ? 50.0 : 0.0);
+
+            return [
+                'item' => $item,
+                'score' => $score,
+            ];
+        })->filter(fn ($c) => empty($cleanQuery) || $c['score'] > 0);
+
+        $sorted = $scored->sort(function ($a, $b) {
+            // 1. Match score DESC
+            if ($b['score'] !== $a['score']) {
+                return $b['score'] <=> $a['score'];
+            }
+            // 2. Availability DESC (available first)
+            $availA = $a['item']->is_available ? 1 : 0;
+            $availB = $b['item']->is_available ? 1 : 0;
+            if ($availB !== $availA) {
+                return $availB <=> $availA;
+            }
+            // 3. Name ASC (alphabetical)
+            $nameCmp = strcmp((string) $a['item']->name, (string) $b['item']->name);
+            if ($nameCmp !== 0) {
+                return $nameCmp;
+            }
+            // 4. UUID / ID ASC (stable tie-breaker)
+            return strcmp((string) $a['item']->id, (string) $b['item']->id);
+        })->values();
+
+        $results = $sorted->slice(0, $limit);
+
+        return $results->map(function (array $c) {
+            /** @var MenuItem $item */
+            $item = $c['item'];
+
             return [
                 'id' => (string) $item->id,
                 'name' => (string) $item->name,
                 'description' => (string) ($item->description ?? ''),
                 'price' => (float) $item->price,
+                'match_score' => (float) $c['score'],
                 'category' => $item->category?->name ?? 'General',
                 'is_available' => (bool) $item->is_available,
                 'aliases' => $item->aliases ?? [],
@@ -116,6 +137,7 @@ class CatalogSearchService
             ];
         })->values()->all();
     }
+
 
     /**
      * Expand common Roman Urdu and English transliterations/typos for catalog search.
@@ -163,40 +185,165 @@ class CatalogSearchService
     }
 
     /**
-     * Compute a fuzzy matching score between a menu item and search query.
+     * Compute a deterministic matching score between a menu item and search query.
      */
-    private function calculateItemMatchScore(MenuItem $item, string $query, array $tokens): float
+    public function calculateItemMatchScore(MenuItem $item, string $query, array $tokens): float
     {
+        $cleanQuery = mb_strtolower(trim($query));
         $nameLower = mb_strtolower(trim($item->name));
-        $itemTokens = array_filter(preg_split('/\s+/', $nameLower), fn ($w) => mb_strlen($w) >= 2);
         $aliases = array_map(fn ($a) => mb_strtolower(trim($a)), $item->aliases ?? []);
 
+        // 1. Exact full name match
+        if ($cleanQuery === $nameLower) {
+            return 110.0;
+        }
+
+        // 2. Exact alias match
+        if (in_array($cleanQuery, $aliases, true)) {
+            return 95.0;
+        }
+
+        // 3. Substring containment
         $score = 0.0;
-        foreach ($tokens as $token) {
-            if (str_contains($nameLower, $token)) {
-                $score += 30.0;
+        if (str_contains($nameLower, $cleanQuery)) {
+            $score += 90.0;
+        } elseif (str_contains($cleanQuery, $nameLower)) {
+            $score += 85.0;
+        }
+
+        foreach ($aliases as $alias) {
+            if ($alias === '') {
                 continue;
             }
-            foreach ($aliases as $alias) {
-                if (str_contains($alias, $token)) {
-                    $score += 25.0;
-                    break;
-                }
+            if (str_contains($alias, $cleanQuery) || str_contains($cleanQuery, $alias)) {
+                $score = max($score, 80.0);
+                break;
             }
-            foreach ($itemTokens as $it) {
-                $len = max(mb_strlen($token), mb_strlen($it));
-                if ($len >= 4 && levenshtein($token, $it) <= 1) {
+        }
+
+        // 4. Variant match boost
+        if ($item->relationLoaded('variants') || isset($item->variants)) {
+            foreach ($item->variants as $v) {
+                if ($v->is_available === false) {
+                    continue;
+                }
+                $vName = mb_strtolower(trim($v->name));
+                if ($vName !== '' && str_contains($cleanQuery, $vName)) {
                     $score += 20.0;
-                    break;
-                } elseif ($len >= 6 && levenshtein($token, $it) <= 2) {
-                    $score += 15.0;
                     break;
                 }
             }
         }
 
-        return $score;
+        // 5. Category match boost
+        $categoryName = $item->relationLoaded('category') && $item->category ? mb_strtolower(trim($item->category->name)) : '';
+        if ($categoryName !== '' && (str_contains($cleanQuery, $categoryName) || str_contains($categoryName, $cleanQuery))) {
+            $score += 15.0;
+        }
+
+        // 6. Token-level matching
+        $itemTokens = array_filter(preg_split('/\s+/', $nameLower), fn ($w) => mb_strlen($w) >= 2);
+        $matchedTokenCount = 0;
+        foreach ($tokens as $token) {
+            if (str_contains($nameLower, $token)) {
+                $score += 15.0;
+                $matchedTokenCount++;
+                continue;
+            }
+            $aliasMatched = false;
+            foreach ($aliases as $alias) {
+                if (str_contains($alias, $token)) {
+                    $score += 12.0;
+                    $matchedTokenCount++;
+                    $aliasMatched = true;
+                    break;
+                }
+            }
+            if ($aliasMatched) {
+                continue;
+            }
+
+            foreach ($itemTokens as $it) {
+                $len = max(mb_strlen($token), mb_strlen($it));
+                if ($len >= 4 && levenshtein($token, $it) <= 1) {
+                    $score += 10.0;
+                    $matchedTokenCount++;
+                    break;
+                } elseif ($len >= 6 && levenshtein($token, $it) <= 2) {
+                    $score += 7.0;
+                    $matchedTokenCount++;
+                    break;
+                }
+            }
+
+            // Description match
+            if (! empty($item->description) && str_contains(mb_strtolower($item->description), $token)) {
+                $score += 5.0;
+            }
+        }
+
+        // Query token coverage bonus
+        if (! empty($tokens)) {
+            $coverage = $matchedTokenCount / count($tokens);
+            if ($coverage >= 0.99) {
+                $score += 20.0;
+            } elseif ($coverage >= 0.5) {
+                $score += 10.0;
+            }
+        }
+
+        return round($score, 2);
     }
+
+    /**
+     * Detect if a search result set is ambiguous (multiple close candidates without a dominant winner).
+     *
+     * @param array<int, array<string, mixed>> $scoredItems
+     * @return array{is_ambiguous: bool, candidates: array<int, string>, prompt: ?string}
+     */
+    public function detectAmbiguity(array $scoredItems, string $query): array
+    {
+        if (count($scoredItems) < 2) {
+            return ['is_ambiguous' => false, 'candidates' => [], 'prompt' => null];
+        }
+
+        $top = $scoredItems[0];
+        $second = $scoredItems[1];
+
+        $topScore = (float) ($top['match_score'] ?? 0);
+        $secondScore = (float) ($second['match_score'] ?? 0);
+
+        // If top item has an exact full match (>= 100), not ambiguous
+        if ($topScore >= 100.0 && ($topScore - $secondScore) >= 15.0) {
+            return ['is_ambiguous' => false, 'candidates' => [], 'prompt' => null];
+        }
+
+        // If top score >= 40 and margin between top and second is under 15 points
+        if ($topScore >= 40.0 && ($topScore - $secondScore) < 15.0) {
+            $ambiguousItems = array_slice(
+                array_filter($scoredItems, fn ($i) => ($topScore - ((float) ($i['match_score'] ?? 0))) <= 15.0),
+                0,
+                4
+            );
+            $names = array_values(array_unique(array_map(fn ($i) => (string) $i['name'], $ambiguousItems)));
+            if (count($names) > 1) {
+                $prompt = sprintf(
+                    "Multiple items match '%s' (%s). Please specify which one you'd like.",
+                    $query,
+                    implode(', ', $names)
+                );
+
+                return [
+                    'is_ambiguous' => true,
+                    'candidates' => $names,
+                    'prompt' => $prompt,
+                ];
+            }
+        }
+
+        return ['is_ambiguous' => false, 'candidates' => [], 'prompt' => null];
+    }
+
 
     /**
      * Search configured restaurant add-ons by name and identify their parent menu item.
