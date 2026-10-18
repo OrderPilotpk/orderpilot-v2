@@ -365,7 +365,7 @@ class MetaCloudGateway implements WhatsAppGateway
 
         try {
             // Step 1: Request media URL from Meta Graph API
-            $urlRes = Http::timeout(10)
+            $urlRes = Http::timeout(5)
                 ->withToken($token)
                 ->get("https://graph.facebook.com/{$this->graphApiVersion}/{$mediaId}");
 
@@ -390,7 +390,7 @@ class MetaCloudGateway implements WhatsAppGateway
             }
 
             // Step 2: Download raw binary media bytes from Meta CDN
-            $fileRes = Http::timeout(20)
+            $fileRes = Http::timeout(8)
                 ->withToken($token)
                 ->get($downloadUrl);
 
@@ -405,6 +405,15 @@ class MetaCloudGateway implements WhatsAppGateway
             $binaryContent = $fileRes->body();
             if (empty($binaryContent)) {
                 Log::error('Meta Cloud API downloadMedia returned empty binary content', ['media_id' => $mediaId]);
+                return null;
+            }
+
+            $maxBinarySize = 25 * 1024 * 1024;
+            if (strlen($binaryContent) > $maxBinarySize) {
+                Log::warning('Meta Cloud API downloadMedia binary exceeded max allowed size', [
+                    'media_id' => $mediaId,
+                    'size' => strlen($binaryContent),
+                ]);
                 return null;
             }
 

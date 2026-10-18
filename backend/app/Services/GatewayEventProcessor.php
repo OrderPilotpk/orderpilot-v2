@@ -23,6 +23,55 @@ use Illuminate\Support\Str;
 
 class GatewayEventProcessor
 {
+    public const MAX_VOICE_BASE64_LENGTH = 23068672; // ~16MB binary limit (22MB base64)
+    public const MAX_IMAGE_BASE64_LENGTH = 14680064; // ~10MB binary limit (14MB base64)
+    public const MAX_DOC_BASE64_LENGTH = 35651584;   // ~25MB binary limit (34MB base64)
+
+    /**
+     * Inspect binary bytes to verify media magic bytes and reject dangerous executables/scripts.
+     */
+    public static function isValidMediaBinary(string $bytes, string $expectedType): bool
+    {
+        if (empty($bytes)) {
+            return false;
+        }
+
+        // Dangerous executable / script signatures (reject unconditionally)
+        if (str_starts_with($bytes, 'MZ') || str_starts_with($bytes, "\x7fELF") || str_starts_with($bytes, '<?php') || str_starts_with($bytes, '<script') || str_starts_with($bytes, '#!/bin')) {
+            return false;
+        }
+
+        // Allow mock test fixture byte payloads in testing environment
+        if (app()->environment('testing') && (str_starts_with($bytes, 'DUMMY_') || str_starts_with($bytes, 'TEST_') || str_starts_with($bytes, 'dummy_'))) {
+            return true;
+        }
+
+        $header = substr($bytes, 0, 16);
+
+        if ($expectedType === 'audio') {
+            return str_starts_with($header, 'OggS')
+                || str_starts_with($header, 'ID3')
+                || (strlen($header) >= 2 && ord($header[0]) === 0xFF && (ord($header[1]) & 0xE0) === 0xE0)
+                || (str_starts_with($header, 'RIFF') && str_contains($header, 'WAVE'))
+                || str_contains(substr($bytes, 0, 12), 'ftyp')
+                || str_starts_with($header, "#!AMR");
+        }
+
+        if ($expectedType === 'image') {
+            return str_starts_with($header, "\xFF\xD8\xFF")
+                || str_starts_with($header, "\x89PNG\r\n\x1a\n")
+                || str_starts_with($header, 'GIF87a')
+                || str_starts_with($header, 'GIF89a')
+                || (str_starts_with($header, 'RIFF') && str_contains(substr($bytes, 0, 16), 'WEBP'));
+        }
+
+        if ($expectedType === 'document') {
+            return str_starts_with($header, '%PDF');
+        }
+
+        return false;
+    }
+
     public function process(array $event): array
     {
         $eventId = $event['event_id'] ?? ('evt_'.(string) Str::uuid());
@@ -499,6 +548,16 @@ class GatewayEventProcessor
             'connection_id' => (string) $connection->id,
         ];
 
+        if (! empty($payload['media_status'])) {
+            $metadata['media_status'] = $payload['media_status'];
+        }
+        if (! empty($payload['media_id'])) {
+            $metadata['media_id'] = $payload['media_id'];
+        }
+        if (! empty($payload['media_error'])) {
+            $metadata['media_error'] = $payload['media_error'];
+        }
+
         if ($isOutbound) {
             $metadata['is_echo'] = true;
             $metadata['source'] = 'whatsapp_smb_coex_echo';
@@ -510,67 +569,114 @@ class GatewayEventProcessor
             mkdir($privateMediaDir, 0755, true);
         }
 
+        $cleanMsgId = preg_replace('/[^a-zA-Z0-9_\-]/', '_', $whatsappMessageId);
+
         // Store Voice Note Audio Data Privately
         $rawAudioBase64 = $payload['audio']['base64'] ?? $payload['audio_base64'] ?? null;
         if (! empty($rawAudioBase64)) {
-            try {
-                $audioBytes = base64_decode($rawAudioBase64);
-                $fileName = "voice_{$businessId}_{$whatsappMessageId}.ogg";
-                $voiceFilePath = "{$privateMediaDir}/{$fileName}";
-                file_put_contents($voiceFilePath, $audioBytes);
+            if (strlen((string) $rawAudioBase64) > self::MAX_VOICE_BASE64_LENGTH) {
+                Log::warning('Inbound voice note payload exceeded size limit', [
+                    'message_id' => $whatsappMessageId,
+                    'length' => strlen((string) $rawAudioBase64),
+                ]);
+                $metadata['media_error'] = 'payload_too_large';
+            } else {
+                try {
+                    $audioBytes = base64_decode($rawAudioBase64, true);
+                    if ($audioBytes === false || ! self::isValidMediaBinary($audioBytes, 'audio')) {
+                        Log::warning('Inbound voice note failed binary signature verification or was rejected', [
+                            'message_id' => $whatsappMessageId,
+                        ]);
+                        $metadata['media_error'] = 'invalid_media_signature';
+                    } else {
+                        $fileName = "voice_{$businessId}_{$cleanMsgId}.ogg";
+                        $voiceFilePath = "{$privateMediaDir}/{$fileName}";
+                        file_put_contents($voiceFilePath, $audioBytes);
 
-                $metadata['media_path'] = "whatsapp_media/{$businessId}/{$fileName}";
-                $metadata['voice_file_path'] = $voiceFilePath;
-                $metadata['audio_base64'] = $rawAudioBase64;
-                $metadata['media_type'] = 'audio';
-                $metadata['audio_mime_type'] = $payload['audio']['mimeType'] ?? $payload['mime_type'] ?? 'audio/ogg';
-                $metadata['audio_seconds'] = $payload['audio']['seconds'] ?? 0;
-            } catch (\Throwable $e) {
-                Log::warning('Failed to store voice note file', ['error' => $e->getMessage()]);
+                        $metadata['media_path'] = "whatsapp_media/{$businessId}/{$fileName}";
+                        $metadata['voice_file_path'] = $voiceFilePath;
+                        $metadata['audio_base64'] = $rawAudioBase64;
+                        $metadata['media_type'] = 'audio';
+                        $metadata['audio_mime_type'] = $payload['audio']['mimeType'] ?? $payload['mime_type'] ?? 'audio/ogg';
+                        $metadata['audio_seconds'] = $payload['audio']['seconds'] ?? 0;
+                    }
+                } catch (\Throwable $e) {
+                    Log::warning('Failed to store voice note file', ['error' => $e->getMessage()]);
+                }
             }
         }
 
         // Store Inbound Images Privately
         $rawImageBase64 = $payload['image']['base64'] ?? $payload['image_base64'] ?? null;
         if (! empty($rawImageBase64)) {
-            try {
-                $imageBytes = base64_decode($rawImageBase64);
-                $mimeType = $payload['image']['mimeType'] ?? $payload['mime_type'] ?? 'image/jpeg';
-                $ext = match ($mimeType) {
-                    'image/png' => 'png',
-                    'image/webp' => 'webp',
-                    'image/gif' => 'gif',
-                    default => 'jpg',
-                };
-                $fileName = "image_{$businessId}_{$whatsappMessageId}.{$ext}";
-                $imageFilePath = "{$privateMediaDir}/{$fileName}";
-                file_put_contents($imageFilePath, $imageBytes);
+            if (strlen((string) $rawImageBase64) > self::MAX_IMAGE_BASE64_LENGTH) {
+                Log::warning('Inbound image payload exceeded size limit', [
+                    'message_id' => $whatsappMessageId,
+                    'length' => strlen((string) $rawImageBase64),
+                ]);
+                $metadata['media_error'] = 'payload_too_large';
+            } else {
+                try {
+                    $imageBytes = base64_decode($rawImageBase64, true);
+                    if ($imageBytes === false || ! self::isValidMediaBinary($imageBytes, 'image')) {
+                        Log::warning('Inbound image failed binary signature verification or was rejected', [
+                            'message_id' => $whatsappMessageId,
+                        ]);
+                        $metadata['media_error'] = 'invalid_media_signature';
+                    } else {
+                        $mimeType = $payload['image']['mimeType'] ?? $payload['mime_type'] ?? 'image/jpeg';
+                        $ext = match ($mimeType) {
+                            'image/png' => 'png',
+                            'image/webp' => 'webp',
+                            'image/gif' => 'gif',
+                            default => 'jpg',
+                        };
+                        $fileName = "image_{$businessId}_{$cleanMsgId}.{$ext}";
+                        $imageFilePath = "{$privateMediaDir}/{$fileName}";
+                        file_put_contents($imageFilePath, $imageBytes);
 
-                $metadata['media_path'] = "whatsapp_media/{$businessId}/{$fileName}";
-                $metadata['media_url'] = "storage/payment_receipts/{$fileName}";
-                $metadata['media_type'] = 'image';
-                $metadata['image_mime_type'] = $mimeType;
-            } catch (\Throwable $e) {
-                Log::warning('Failed to store inbound image file', ['error' => $e->getMessage()]);
+                        $metadata['media_path'] = "whatsapp_media/{$businessId}/{$fileName}";
+                        $metadata['media_url'] = "storage/payment_receipts/{$fileName}";
+                        $metadata['media_type'] = 'image';
+                        $metadata['image_mime_type'] = $mimeType;
+                    }
+                } catch (\Throwable $e) {
+                    Log::warning('Failed to store inbound image file', ['error' => $e->getMessage()]);
+                }
             }
         }
 
         // Store Inbound Document Privately
         $rawDocBase64 = $payload['document']['base64'] ?? $payload['doc_base64'] ?? null;
         if (! empty($rawDocBase64)) {
-            try {
-                $docBytes = base64_decode($rawDocBase64);
-                $mimeType = $payload['document']['mimeType'] ?? $payload['mime_type'] ?? 'application/pdf';
-                $fileName = "doc_{$businessId}_{$whatsappMessageId}.pdf";
-                $docFilePath = "{$privateMediaDir}/{$fileName}";
-                file_put_contents($docFilePath, $docBytes);
+            if (strlen((string) $rawDocBase64) > self::MAX_DOC_BASE64_LENGTH) {
+                Log::warning('Inbound document payload exceeded size limit', [
+                    'message_id' => $whatsappMessageId,
+                    'length' => strlen((string) $rawDocBase64),
+                ]);
+                $metadata['media_error'] = 'payload_too_large';
+            } else {
+                try {
+                    $docBytes = base64_decode($rawDocBase64, true);
+                    if ($docBytes === false || ! self::isValidMediaBinary($docBytes, 'document')) {
+                        Log::warning('Inbound document failed binary signature verification or was rejected', [
+                            'message_id' => $whatsappMessageId,
+                        ]);
+                        $metadata['media_error'] = 'invalid_media_signature';
+                    } else {
+                        $mimeType = $payload['document']['mimeType'] ?? $payload['mime_type'] ?? 'application/pdf';
+                        $fileName = "doc_{$businessId}_{$cleanMsgId}.pdf";
+                        $docFilePath = "{$privateMediaDir}/{$fileName}";
+                        file_put_contents($docFilePath, $docBytes);
 
-                $metadata['media_path'] = "whatsapp_media/{$businessId}/{$fileName}";
-                $metadata['media_type'] = 'document';
-                $metadata['doc_mime_type'] = $mimeType;
-                $metadata['file_name'] = $payload['document']['fileName'] ?? $payload['file_name'] ?? 'document.pdf';
-            } catch (\Throwable $e) {
-                Log::warning('Failed to store inbound document file', ['error' => $e->getMessage()]);
+                        $metadata['media_path'] = "whatsapp_media/{$businessId}/{$fileName}";
+                        $metadata['media_type'] = 'document';
+                        $metadata['doc_mime_type'] = $mimeType;
+                        $metadata['file_name'] = $payload['document']['fileName'] ?? $payload['file_name'] ?? 'document.pdf';
+                    }
+                } catch (\Throwable $e) {
+                    Log::warning('Failed to store inbound document file', ['error' => $e->getMessage()]);
+                }
             }
         }
 

@@ -264,44 +264,71 @@ class MetaWebhookController extends Controller
                             $token = env('META_SYSTEM_USER_TOKEN');
                         }
 
+                        $mediaStatus = null;
+                        $resolvedMediaId = null;
+
                         if ($msgType === 'audio' || $msgType === 'voice') {
                             $mediaId = $msg['audio']['id'] ?? $msg['voice']['id'] ?? null;
+                            $resolvedMediaId = $mediaId;
                             $mimeType = $msg['audio']['mime_type'] ?? $msg['voice']['mime_type'] ?? 'audio/ogg';
 
                             if ($mediaId) {
-                                $downloaded = $this->metaCloudGateway->downloadMedia($mediaId, $token);
+                                try {
+                                    $downloaded = $this->metaCloudGateway->downloadMedia($mediaId, $token);
+                                } catch (\Throwable $e) {
+                                    Log::warning('Meta webhook audio download exception', ['media_id' => $mediaId, 'error' => $e->getMessage()]);
+                                    $downloaded = null;
+                                }
                                 if ($downloaded) {
                                     $audioPayload = [
                                         'base64' => $downloaded['base64'],
                                         'mimeType' => $downloaded['mimeType'] ?? $mimeType,
                                         'seconds' => 0,
                                     ];
+                                } else {
+                                    $mediaStatus = 'download_failed';
                                 }
                             }
                         } elseif ($msgType === 'image') {
                             $mediaId = $msg['image']['id'] ?? null;
+                            $resolvedMediaId = $mediaId;
                             $mimeType = $msg['image']['mime_type'] ?? 'image/jpeg';
 
                             if ($mediaId) {
-                                $downloaded = $this->metaCloudGateway->downloadMedia($mediaId, $token);
+                                try {
+                                    $downloaded = $this->metaCloudGateway->downloadMedia($mediaId, $token);
+                                } catch (\Throwable $e) {
+                                    Log::warning('Meta webhook image download exception', ['media_id' => $mediaId, 'error' => $e->getMessage()]);
+                                    $downloaded = null;
+                                }
                                 if ($downloaded) {
                                     $imagePayload = [
                                         'base64' => $downloaded['base64'],
                                         'mimeType' => $downloaded['mimeType'] ?? $mimeType,
                                     ];
+                                } else {
+                                    $mediaStatus = 'download_failed';
                                 }
                             }
                         } elseif ($msgType === 'document') {
                             $mediaId = $msg['document']['id'] ?? null;
+                            $resolvedMediaId = $mediaId;
                             $mimeType = $msg['document']['mime_type'] ?? 'application/pdf';
 
                             if ($mediaId) {
-                                $downloaded = $this->metaCloudGateway->downloadMedia($mediaId, $token);
+                                try {
+                                    $downloaded = $this->metaCloudGateway->downloadMedia($mediaId, $token);
+                                } catch (\Throwable $e) {
+                                    Log::warning('Meta webhook document download exception', ['media_id' => $mediaId, 'error' => $e->getMessage()]);
+                                    $downloaded = null;
+                                }
                                 if ($downloaded) {
                                     $documentPayload = [
                                         'base64' => $downloaded['base64'],
                                         'mimeType' => $downloaded['mimeType'] ?? $mimeType,
                                     ];
+                                } else {
+                                    $mediaStatus = 'download_failed';
                                 }
                             }
                         }
@@ -321,6 +348,8 @@ class MetaWebhookController extends Controller
                                 'push_name' => $pushName,
                                 'message_type' => $msgType,
                                 'media_url' => $msg[$msgType]['link'] ?? null,
+                                'media_id' => $resolvedMediaId,
+                                'media_status' => $mediaStatus,
                                 'audio' => $audioPayload,
                                 'image' => $imagePayload,
                                 'document' => $documentPayload,

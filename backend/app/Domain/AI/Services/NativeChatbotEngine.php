@@ -136,9 +136,28 @@ class NativeChatbotEngine implements ChatbotEngine
             ?? $incomingMessage->metadata['file_path']
             ?? null;
 
+        $resolvedVoicePath = null;
+        if (! empty($voiceFilePath)) {
+            if (file_exists($voiceFilePath)) {
+                $resolvedVoicePath = $voiceFilePath;
+            } else {
+                $candidates = [
+                    storage_path("app/private/{$voiceFilePath}"),
+                    storage_path("app/{$voiceFilePath}"),
+                    storage_path("app/public/{$voiceFilePath}"),
+                ];
+                foreach ($candidates as $candidate) {
+                    if (file_exists($candidate)) {
+                        $resolvedVoicePath = $candidate;
+                        break;
+                    }
+                }
+            }
+        }
+
         $isVoice = $incomingMessage->message_type === 'audio'
             || ! empty($audioBase64)
-            || (! empty($voiceFilePath) && file_exists($voiceFilePath));
+            || (! empty($resolvedVoicePath) && file_exists($resolvedVoicePath));
 
         $inputModality = $isVoice ? 'voice' : 'text';
 
@@ -180,9 +199,9 @@ class NativeChatbotEngine implements ChatbotEngine
             $options
         );
 
-        if (empty($audioBase64) && ! empty($voiceFilePath) && file_exists($voiceFilePath) && $business->hasFeature('voice_ordering')) {
+        if (empty($audioBase64) && ! empty($resolvedVoicePath) && file_exists($resolvedVoicePath) && $business->hasFeature('voice_ordering')) {
             try {
-                $audioBase64 = base64_encode(file_get_contents($voiceFilePath));
+                $audioBase64 = base64_encode(file_get_contents($resolvedVoicePath));
             } catch (\Throwable $e) {
                 Log::warning('Failed to read voice file contents for AI runtime: '.$e->getMessage());
             }
