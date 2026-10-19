@@ -20,12 +20,19 @@ class WhatsAppGatewayEvent extends Model
         'gateway_message_id',
         'payload',
         'status',
+        'attempts',
+        'lease_until',
+        'claim_token',
+        'processed_at',
+        'last_error',
     ];
 
     protected function casts(): array
     {
         return [
             'payload' => 'array',
+            'lease_until' => 'datetime',
+            'processed_at' => 'datetime',
         ];
     }
 }

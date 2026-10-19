@@ -243,7 +243,8 @@ class RestaurantTransactionalAiToolsTest extends TestCase
         ], $context);
 
         $this->assertArrayHasKey('error', $res);
-        $this->assertStringContainsString('Special Pizza', $res['error']);
+        $this->assertSame('ITEM_UNAVAILABLE', $res['error']);
+        $this->assertStringContainsString('Special Pizza', $res['message']);
     }
 
     public function test_add_to_cart_rejects_foreign_tenant_item(): void
@@ -310,6 +311,45 @@ class RestaurantTransactionalAiToolsTest extends TestCase
         $this->assertEquals(0, $deleteRes['items_count']);
         $this->assertEquals(0, $deleteRes['subtotal']);
         $this->assertEquals(120, $deleteRes['total']);
+    }
+
+    public function test_removal_uses_bot_decision_with_customer_text_evidence_not_keyword_override(): void
+    {
+        $context = [
+            'business_id' => $this->restaurantA->id,
+            'conversation_id' => $this->convA1->id,
+            'trusted_programmatic_context' => true,
+        ];
+        $added = $this->addToCartTool->execute(['item_id' => $this->zinger->id, 'quantity' => 1], $context);
+        $cartItemId = $added['items'][0]['cart_item_id'];
+
+        $updateContext = array_merge($context, ['incoming_text' => 'Zinger ko remove nahi karna, quantity 3 kar do']);
+        $updated = $this->updateQuantityTool->execute([
+            'cart_item_id' => $cartItemId,
+            'quantity' => 3,
+        ], $updateContext);
+        $this->assertTrue($updated['success']);
+        $this->assertSame(3, $updated['updated_item']['new_quantity']);
+
+        $zeroWithoutEvidence = $this->updateQuantityTool->execute([
+            'cart_item_id' => $cartItemId,
+            'quantity' => 0,
+        ], $updateContext);
+        $this->assertSame('QUANTITY_GROUNDING_FAILED', $zeroWithoutEvidence['error']);
+
+        $rejected = $this->removeFromCartTool->execute([
+            'cart_item_id' => $cartItemId,
+            'removal_evidence' => 'please delete Zinger',
+        ], $updateContext);
+        $this->assertSame('CUSTOMER_REMOVAL_EVIDENCE_REQUIRED', $rejected['error']);
+
+        $removalContext = array_merge($context, ['incoming_text' => 'Zinger is order se nikaal dein']);
+        $removed = $this->removeFromCartTool->execute([
+            'cart_item_id' => $cartItemId,
+            'removal_evidence' => 'Zinger is order se nikaal dein',
+        ], $removalContext);
+        $this->assertTrue($removed['success']);
+        $this->assertSame(0, $removed['items_count']);
     }
 
     public function test_create_order_from_cart_creates_order_and_converts_cart(): void
@@ -397,6 +437,7 @@ class RestaurantTransactionalAiToolsTest extends TestCase
 
         // Place order
         $orderRes = $this->createOrderTool->execute([
+            'checkout_action' => 'confirm',
             'delivery_address' => 'Street 5, Phase 2, Qasimabad',
             'payment_method' => 'cod',
             'notes' => 'Call before arriving',
@@ -508,6 +549,7 @@ class RestaurantTransactionalAiToolsTest extends TestCase
 
         // First call
         $firstCall = $this->createOrderTool->execute([
+            'checkout_action' => 'confirm',
             'delivery_address' => 'Street 5, Phase 2, Qasimabad',
             'payment_method' => 'cod',
         ], $contextConfirm);
@@ -518,6 +560,7 @@ class RestaurantTransactionalAiToolsTest extends TestCase
 
         // Second call with same message context (e.g. retry)
         $secondCall = $this->createOrderTool->execute([
+            'checkout_action' => 'confirm',
             'delivery_address' => 'Street 5, Phase 2, Qasimabad',
             'payment_method' => 'cod',
         ], $contextConfirm);
@@ -716,7 +759,14 @@ class RestaurantTransactionalAiToolsTest extends TestCase
             'incoming_message_id' => (string) $msg2->id,
             'incoming_text' => $msg2->content,
         ];
-        $res2 = $this->addToCartTool->execute([], $context2);
+        $res2 = $this->addToCartTool->execute([
+            'item_id' => (string) $biryani->id,
+            'batch_items' => [
+                ['item_id' => (string) $biryani->id, 'quantity' => 2],
+                ['item_id' => (string) $tikkaPizza->id, 'quantity' => 2],
+                ['item_id' => (string) $zingerFilet->id, 'quantity' => 1],
+            ],
+        ], $context2);
         $this->assertArrayNotHasKey('error', $res2);
         $this->assertEquals(3, $res2['items_count']);
         $this->assertEquals(3950, $res2['subtotal']);
@@ -747,7 +797,14 @@ class RestaurantTransactionalAiToolsTest extends TestCase
             'incoming_message_id' => (string) $msg3->id,
             'incoming_text' => $msg3->content,
         ];
-        $res3 = $this->addToCartTool->execute([], $context3);
+        $batchArgs3 = [
+            'item_id' => (string) $this->zinger->id,
+            'batch_items' => [
+                ['item_id' => (string) $this->zinger->id, 'quantity' => 1],
+                ['item_id' => (string) $fries->id, 'quantity' => 2],
+            ],
+        ];
+        $res3 = $this->addToCartTool->execute($batchArgs3, $context3);
         $this->assertArrayNotHasKey('error', $res3);
         $this->assertEquals(2, $res3['items_count']);
         $cart3Items = collect($res3['items'])->keyBy('name');
@@ -884,7 +941,7 @@ class RestaurantTransactionalAiToolsTest extends TestCase
         $this->assertTrue(! $cart5 || $cart5->items->isEmpty(), 'Cart must not undergo partial mutation when second item is ambiguous');
 
         // Scenario 6: Retry same inbound message -> no duplicated cart items (idempotency)
-        $res3Retry = $this->addToCartTool->execute([], $context3);
+        $res3Retry = $this->addToCartTool->execute($batchArgs3, $context3);
         $this->assertTrue($res3Retry['success']);
         $this->assertTrue($res3Retry['idempotent_replay'] ?? false);
         $this->assertEquals(2, $res3Retry['items_count']);

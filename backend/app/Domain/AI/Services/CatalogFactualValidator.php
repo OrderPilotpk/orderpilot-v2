@@ -75,6 +75,47 @@ class CatalogFactualValidator
             ];
         }
 
+        // A receipt upload only requests staff verification. Never let the bot
+        // turn that tool result into a claim that payment was already verified.
+        foreach ($toolTraces as $trace) {
+            if (strtolower(str_replace('_', '', (string) ($trace['tool'] ?? ''))) !== 'submitpaymentreceipt') {
+                continue;
+            }
+            $receipt = $trace['result'] ?? [];
+            if (empty($receipt['success'])) {
+                break;
+            }
+            $persistedReceipt = RestaurantOrder::query()
+                ->where('business_id', $businessId)
+                ->where('order_number', (string) ($receipt['order_number'] ?? ''))
+                ->where('payment_status', 'verification_pending')
+                ->whereNotNull('payment_receipt_path')
+                ->exists();
+            $claimsVerified = (bool) preg_match('/\b(?:verified|confirmed|paid|settled)\b|\b(?:payment|paisa|paise|adaigi)\b.{0,35}\b(?:ho gayi|ho gaya|mil gayi|receive ho gayi)\b|(?:ادائیگی|رقم).{0,35}(?:تصدیق ہو گئی|موصول ہو گئی)/iu', $replyText);
+            if (! $persistedReceipt || $claimsVerified) {
+                $safeReply = ! $persistedReceipt
+                    ? match (strtolower($targetLanguage)) {
+                        CustomerLanguageResolver::LANG_ENGLISH => 'Unable to confirm receipt submission. Please contact the team.',
+                        default => 'Receipt submit hone ki tasdeeq nahi ho saki. Barah-e-karam team se rabta karein.',
+                    }
+                    : match (strtolower($targetLanguage)) {
+                        CustomerLanguageResolver::LANG_ENGLISH => 'Receipt received. Our team will verify the payment; it is not verified yet.',
+                        CustomerLanguageResolver::LANG_URDU => 'رسید موصول ہو گئی ہے۔ ادائیگی کی تصدیق ابھی ہماری ٹیم کرے گی۔',
+                        CustomerLanguageResolver::LANG_SINDHI => 'رسيد ملي وئي آهي۔ ادائيگي جي تصديق اڃا اسان جي ٽيم ڪندي۔',
+                        default => 'Receipt mil gayi hai. Payment ki verification abhi team karegi.',
+                    };
+
+                return [
+                    'is_valid' => false,
+                    'reply' => $safeReply,
+                    'status' => 'repaired',
+                    'violations' => ['receipt_payment_not_verified'],
+                    'evidence_summary' => ['payment_status' => 'verification_pending'],
+                ];
+            }
+            break;
+        }
+
         // 2. Transactional order creation enforcement: enforce authoritative tool contract
         foreach ($toolTraces as $trace) {
             $tool = strtolower(str_replace('_', '', (string) ($trace['tool'] ?? '')));
@@ -87,26 +128,16 @@ class CatalogFactualValidator
                     $subtotal = isset($res['subtotal']) ? (float) $res['subtotal'] : 0.0;
                     $deliveryFee = isset($res['delivery_fee']) ? (float) $res['delivery_fee'] : 0.0;
                     $total = isset($res['total']) ? (float) $res['total'] : 0.0;
-                    $pm = strtoupper((string) ($res['payment_method'] ?? 'COD'));
-                    $formattedSubtotal = number_format($subtotal, 0);
-                    $formattedDelivery = number_format($deliveryFee, 0);
                     $formattedTotal = number_format($total, 0);
 
                     // Premature confirmation check: model must NOT claim order is already placed/confirmed
                     $falselyConfirmsOrder = $this->claimsOrderCreation($replyText);
 
                     if ($falselyConfirmsOrder) {
-                        $safeConfirmReply = match (strtolower($targetLanguage)) {
-                            CustomerLanguageResolver::LANG_ENGLISH => "Order summary: Subtotal PKR {$formattedSubtotal} + Delivery PKR {$formattedDelivery} = Total PKR {$formattedTotal} ({$pm}). Would you like to confirm this order?",
-                            CustomerLanguageResolver::LANG_URDU => "آرڈر کا خلاصہ: ذیلی رقم {$formattedSubtotal} روپے + ڈیلیوری {$formattedDelivery} روپے = کل رقم {$formattedTotal} روپے ({$pm})۔ کیا آپ آرڈر کنفرم کرنا چاہتے ہیں؟",
-                            CustomerLanguageResolver::LANG_SINDHI => "آرڊر جو خلاصو: رقم {$formattedSubtotal} رپيا + ڊليوري {$formattedDelivery} رپيا = ڪل رقم {$formattedTotal} رپيا ({$pm}). ڇا توهان آرڊر ڪنفرم ڪرڻ چاهيو ٿا؟",
-                            default => "Aap ka order summary: Subtotal PKR {$formattedSubtotal} + Delivery PKR {$formattedDelivery} = Total PKR {$formattedTotal} ({$pm}). Kya main aap ka order confirm kar doon?",
-                        };
-
                         return [
                             'is_valid' => false,
-                            'reply' => $safeConfirmReply,
-                            'status' => 'repaired',
+                            'reply' => '',
+                            'status' => 'premature_confirmation_rejected',
                             'violations' => ['premature_order_confirmation_before_explicit_consent'],
                             'evidence_summary' => [
                                 'subtotal' => $subtotal,
@@ -119,10 +150,10 @@ class CatalogFactualValidator
 
                     // Candidate reply correctly asks for confirmation: ensure totals match snapshot
                     $repairedPrompt = $replyText;
-                    if ($formattedTotal !== '0' && preg_match('/\b(?:total|bill|total bill)?\s*(?:is|hai|:)?\s*\b(?:PKR|Rs\.?)\s*(\d[\d,]*)/iu', $repairedPrompt, $mTot)) {
+                    if ($formattedTotal !== '0' && preg_match('/\b(?:total(?: bill)?|bill)\s*(?:is|hai|:)?\s*(?:PKR|Rs\.?)\s*(\d[\d,]*)/iu', $repairedPrompt, $mTot)) {
                         $claimedTot = (float) str_replace(',', '', $mTot[1]);
                         if ($claimedTot !== $total && $claimedTot > 0) {
-                            $repairedPrompt = (string) preg_replace('/(\b(?:PKR|Rs\.?)\s*)[\d,]+/iu', '${1}'.$formattedTotal, $repairedPrompt, 1);
+                            $repairedPrompt = (string) preg_replace('/(\b(?:total(?: bill)?|bill)\s*(?:is|hai|:)?\s*(?:PKR|Rs\.?)\s*)[\d,]+/iu', '${1}'.$formattedTotal, $repairedPrompt, 1);
                         }
                     }
 
@@ -356,8 +387,11 @@ class CatalogFactualValidator
         if ($claimsCartMutation) {
             foreach ($toolTraces as $trace) {
                 $tool = strtolower(str_replace('_', '', (string) ($trace['tool'] ?? '')));
-                if (in_array($tool, ['addtocart', 'adddealtocart', 'updatequantity', 'removefromcart'], true)) {
+                if (in_array($tool, ['addtocart', 'adddealtocart', 'updatequantity', 'removefromcart', 'resolveitemproposal'], true)) {
                     $res = $trace['result'] ?? [];
+                    if ($tool === 'resolveitemproposal' && ($res['decision'] ?? null) !== 'accept') {
+                        continue;
+                    }
                     if (! empty($res['success'])) {
                         $authAddedItemName = (string) ($res['added_item']['name'] ?? $res['deal_name'] ?? $res['item_name'] ?? $res['updated_item']['name'] ?? $res['removed_item']['name'] ?? '');
                         $authVariant = (string) ($res['added_item']['variant'] ?? '');
@@ -568,7 +602,7 @@ class CatalogFactualValidator
             }
         }
 
-        // 3.1 Propose_Item enforcement: ensure proposal question strictly matches authorized pending proposal
+        // 3.1 Check proposal facts without dictating the bot's wording.
         foreach ($toolTraces as $trace) {
             $tool = strtolower(str_replace('_', '', (string) ($trace['tool'] ?? '')));
             if ($tool === 'proposeitem') {
@@ -577,21 +611,37 @@ class CatalogFactualValidator
                     $authItemName = (string) ($res['item_name'] ?? '');
                     $authVariantName = (string) ($res['variant_name'] ?? '');
                     $authQty = (int) ($res['quantity'] ?? 1);
-                    $authQuestion = (string) ($res['proposal_question'] ?? '');
-
-                    $isOverridden = trim($replyText) !== trim($authQuestion);
+                    $mentionedQuantities = [];
+                    preg_match_all('/\b\d+\b/u', $replyText, $numberMatches);
+                    foreach ($numberMatches[0] ?? [] as $number) {
+                        $mentionedQuantities[] = (int) $number;
+                    }
+                    $wrongQuantity = count(array_diff($mentionedQuantities, [$authQty])) > 0;
+                    $wrongVariant = false;
+                    if ($authVariantName !== '') {
+                        $item = MenuItem::where('business_id', $businessId)
+                            ->with('variants')
+                            ->find($res['item_id'] ?? null);
+                        foreach ($item?->variants ?? [] as $otherVariant) {
+                            if ((string) $otherVariant->name !== $authVariantName
+                                && mb_stripos($replyText, (string) $otherVariant->name) !== false) {
+                                $wrongVariant = true;
+                                break;
+                            }
+                        }
+                    }
+                    $hasMismatch = $wrongQuantity || $wrongVariant || trim($replyText) === '';
 
                     return [
-                        'is_valid' => ! $isOverridden,
-                        'reply' => $authQuestion,
-                        'status' => $isOverridden ? 'repaired' : 'authoritative_proposal',
-                        'violations' => $isOverridden ? ['proposal_overridden_with_authoritative_question'] : [],
+                        'is_valid' => ! $hasMismatch,
+                        'reply' => $hasMismatch ? '' : $replyText,
+                        'status' => $hasMismatch ? 'proposal_facts_mismatch' : 'proposal_facts_verified',
+                        'violations' => $hasMismatch ? ['proposal_facts_mismatch'] : [],
                         'evidence_summary' => [
                             'item_id' => $res['item_id'] ?? null,
                             'item_name' => $authItemName,
                             'variant_name' => $authVariantName,
                             'quantity' => $authQty,
-                            'proposal_question' => $authQuestion,
                         ],
                     ];
                 } elseif (empty($res['success'])) {
@@ -690,8 +740,11 @@ class CatalogFactualValidator
 
             foreach ($toolTraces as $trace) {
                 $tool = strtolower(str_replace('_', '', (string) ($trace['tool'] ?? '')));
-                if (in_array($tool, ['addtocart', 'adddealtocart', 'updatequantity', 'removefromcart'], true)) {
+                if (in_array($tool, ['addtocart', 'adddealtocart', 'updatequantity', 'removefromcart', 'resolveitemproposal'], true)) {
                     $res = $trace['result'] ?? [];
+                    if ($tool === 'resolveitemproposal' && ($res['decision'] ?? null) !== 'accept') {
+                        continue;
+                    }
                     if (! empty($res['success'])) {
                         $hasCommittedCartMutation = true;
                         break;
@@ -1561,7 +1614,22 @@ class CatalogFactualValidator
                                 $normalizedCand = $this->normalizeDishQuery($candClean, $evidence);
                                 $found = $evidence->findItem($candClean) ?? $evidence->findDeal($candClean)
                                     ?? $evidence->findItem($normalizedCand['base_name']) ?? $evidence->findDeal($normalizedCand['base_name']);
-                                if ($found === null && ! in_array(strtolower($candClean), array_map('strtolower', $evidence->categories), true)) {
+                                $candCleanNorm = trim((string) preg_replace('/\s+/', ' ', (string) preg_replace('/[^\p{L}\p{N}]+/u', ' ', strtolower($candClean))));
+                                $isKnownCategory = in_array(strtolower($candClean), array_map('strtolower', $evidence->categories), true);
+                                if (! $isKnownCategory && $candCleanNorm !== '') {
+                                    foreach ($evidence->categories as $cat) {
+                                        $catNorm = trim((string) preg_replace('/\s+/', ' ', (string) preg_replace('/[^\p{L}\p{N}]+/u', ' ', strtolower($cat))));
+                                        if ($catNorm !== '' && (
+                                            str_contains($candCleanNorm, $catNorm)
+                                            || str_contains($catNorm, $candCleanNorm)
+                                            || rtrim($candCleanNorm, 's') === rtrim($catNorm, 's')
+                                        )) {
+                                            $isKnownCategory = true;
+                                            break;
+                                        }
+                                    }
+                                }
+                                if ($found === null && ! $isKnownCategory) {
                                     $isKnownEntity = false;
                                     foreach ($allEntities as $ent) {
                                         if (stripos((string) $ent['name'], $candClean) !== false
@@ -2088,6 +2156,7 @@ class CatalogFactualValidator
             'drama', 'refund', 'cancel', 'cancellation', 'wapas', 'fraud', 'scam', 'bakwas', 'fazool', 'shikayat', 'complaint', 'issue', 'problem', 'masla',
             'service', 'store', 'restaurant', 'shop', 'branch', 'rider', 'delivery', 'pickup', 'address', 'total', 'bill', 'receipt', 'subtotal',
             'timing', 'charges', 'fee', 'status', 'call', 'number', 'manager', 'owner', 'rating', 'review', 'discount', 'coupon', 'voucher', 'code',
+            'menu', 'card', 'list', 'item', 'items', 'dish', 'dishes', 'category', 'categories', 'bro', 'bhaiya',
             // Amenities & Facilities
             'wifi', 'wi-fi', 'internet', 'parking', 'valet', 'washroom', 'restroom', 'bathroom', 'toilet', 'ac', 'hall', 'seating', 'reservation',
             // Dietary, Health & Generic Category
@@ -2257,11 +2326,6 @@ class CatalogFactualValidator
      */
     public function claimsCartAddition(string $replyText): bool
     {
-        // If the reply as a whole is asking for size/variant/flavor clarification, it is prompting the customer rather than claiming a completed cart mutation.
-        if (str_contains($replyText, '?') && preg_match('/\b(?:size|variant|flavor|flavour|konsa|konsi|chahiye|select|intikhab)\b/iu', $replyText)) {
-            return false;
-        }
-
         $clauseDelimiters = '/(?:[.!?\n;,\x{060C}\x{061B}]+|\b(?:lekin|magar|however|but|yet|per|par|aur|and|though|although)\b|لیکن|مگر|اور)/iu';
         $segments = preg_split($clauseDelimiters, $replyText, -1, PREG_SPLIT_NO_EMPTY);
         if (empty($segments)) {

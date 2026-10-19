@@ -83,6 +83,23 @@ class SetDeliveryAddressTool implements AiToolInterface
             $groundedAddress = $grounding['address'];
             $source = $grounding['source'];
 
+            // Check actual configured delivery areas before saving address
+            $quote = app(\App\Services\DeliveryZoneService::class)->quote($business, $groundedAddress);
+            if (! ($quote['is_eligible'] ?? false)) {
+                $candidateZones = $quote['candidate_zones'] ?? [];
+                if (empty($candidateZones) && ! empty($business->metadata['delivery_zones'])) {
+                    $candidateZones = array_column($business->metadata['delivery_zones'], 'name');
+                }
+                $zonesMsg = ! empty($candidateZones) ? ' Hamari delivery sirf in areas mein dastiyab hai: ' . implode(', ', $candidateZones) . '.' : '';
+
+                return [
+                    'success' => false,
+                    'error' => 'OUT_OF_DELIVERY_ZONE',
+                    'message' => 'Maazrat, yeh address hamare delivery area se bahar hai.' . $zonesMsg,
+                    'delivery_quote' => $quote,
+                ];
+            }
+
             if ($cart->customer && in_array($source, [DeliveryAddressGrounder::SOURCE_CUSTOMER_TEXT, DeliveryAddressGrounder::SOURCE_SAVED_CONFIRMED], true)) {
                 $cart->customer->update(['delivery_address' => $groundedAddress]);
             }
@@ -93,7 +110,9 @@ class SetDeliveryAddressTool implements AiToolInterface
                     $groundedAddress,
                     $source,
                     (string) $cart->id,
-                    $context['incoming_message_id'] ?? null
+                    $grounding['source_message_id'] ?? ($context['incoming_message_id'] ?? null),
+                    $grounding['original_source'] ?? null,
+                    $grounding['source_text'] ?? $customerText
                 );
             }
 

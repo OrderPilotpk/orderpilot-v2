@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Domain\AI\Contracts\ChatbotEngine;
 use App\Domain\AI\Services\CatalogFactualValidator;
 use App\Domain\AI\Services\ConversationSessionManager;
 use App\Domain\AI\Services\CustomerChoiceGrounder;
@@ -190,77 +191,6 @@ class RealCustomerWhatsAppFailureRegressionTest extends TestCase
         $this->addressGrounder = app(DeliveryAddressGrounder::class);
         $this->choiceGrounder = app(CustomerChoiceGrounder::class);
         $this->validator = app(CatalogFactualValidator::class);
-    }
-
-    /**
-     * Test 1: Menu questions ("is menu ki sbse achi dish konsi h?") must NOT be intercepted as static menu requests.
-     */
-    public function test_menu_question_is_not_intercepted_by_static_menu_flyer(): void
-    {
-        $message = Message::create([
-            'business_id' => $this->business->id,
-            'conversation_id' => $this->conversation->id,
-            'sender_type' => 'customer',
-            'direction' => 'inbound',
-            'content' => 'is menu ki sbse achi dish konsi h?',
-            'status' => 'received',
-        ]);
-
-        $job = new ProcessConversationMessage($this->conversation->id, $message->id);
-        $reflection = new \ReflectionClass($job);
-        $method = $reflection->getMethod('isExplicitMenuRequest');
-        $method->setAccessible(true);
-
-        $result = $method->invoke($job, $message, $message->content);
-        $this->assertFalse($result, 'Menu recommendation question should not be intercepted as a static menu request');
-    }
-
-    /**
-     * Test 2: Item count question ("menu me kitne item hein?") must NOT be intercepted as static menu requests.
-     */
-    public function test_menu_item_count_question_is_not_intercepted_by_static_menu_flyer(): void
-    {
-        $message = Message::create([
-            'business_id' => $this->business->id,
-            'conversation_id' => $this->conversation->id,
-            'sender_type' => 'customer',
-            'direction' => 'inbound',
-            'content' => 'menu me kitne item hein?',
-            'status' => 'received',
-        ]);
-
-        $job = new ProcessConversationMessage($this->conversation->id, $message->id);
-        $reflection = new \ReflectionClass($job);
-        $method = $reflection->getMethod('isExplicitMenuRequest');
-        $method->setAccessible(true);
-
-        $result = $method->invoke($job, $message, $message->content);
-        $this->assertFalse($result, 'Item count question should not be intercepted as a static menu request');
-    }
-
-    /**
-     * Test 3: Explicit menu request ("menu", "send menu", "rate list") MUST be identified as explicit menu request.
-     */
-    public function test_explicit_menu_commands_are_recognized(): void
-    {
-        $job = new ProcessConversationMessage($this->conversation->id, 'dummy');
-        $reflection = new \ReflectionClass($job);
-        $method = $reflection->getMethod('isExplicitMenuRequest');
-        $method->setAccessible(true);
-
-        foreach (['menu', 'send menu', 'rate list', 'flyer', 'show menu'] as $cmd) {
-            $msg = Message::create([
-                'business_id' => $this->business->id,
-                'conversation_id' => $this->conversation->id,
-                'sender_type' => 'customer',
-                'direction' => 'inbound',
-                'content' => $cmd,
-                'status' => 'received',
-            ]);
-
-            $result = $method->invoke($job, $msg, $cmd);
-            $this->assertTrue($result, "Command '{$cmd}' should be recognized as explicit menu request");
-        }
     }
 
     /**
@@ -488,6 +418,7 @@ class RealCustomerWhatsAppFailureRegressionTest extends TestCase
 
         $createOrderTool = app(CreateOrderTool::class);
         $res = $createOrderTool->execute([
+            'checkout_action' => 'confirm',
             'fulfillment_type' => 'delivery',
             'delivery_address' => 'hosue 45/c unit 8',
             'payment_method' => 'cod',
@@ -691,6 +622,7 @@ class RealCustomerWhatsAppFailureRegressionTest extends TestCase
 
         $tool = app(CreateOrderTool::class);
         $res1 = $tool->execute([
+            'checkout_action' => 'confirm',
             'fulfillment_type' => 'delivery',
             'delivery_address' => 'hosue 45/c unit 8',
             'payment_method' => 'cod',
@@ -705,6 +637,7 @@ class RealCustomerWhatsAppFailureRegressionTest extends TestCase
 
         // Replay with identical message
         $res2 = $tool->execute([
+            'checkout_action' => 'confirm',
             'fulfillment_type' => 'delivery',
             'delivery_address' => 'hosue 45/c unit 8',
             'payment_method' => 'cod',
@@ -769,39 +702,32 @@ class RealCustomerWhatsAppFailureRegressionTest extends TestCase
     }
 
     /**
-     * Test 15: Cart read query formatting provides distinct DB-backed unit prices, variants, subtotal, and total.
+     * Cart facts are supplied by the tool; the bot owns the wording of its reply.
      */
-    public function test_cart_read_formatting_contains_distinct_unit_prices_subtotal_and_total(): void
+    public function test_get_cart_supplies_distinct_unit_prices_subtotal_and_total(): void
     {
         $cart = $this->cartService->getOrCreateCart($this->business->id, $this->conversation->id);
         $this->cartService->addItem($cart, (string) $this->pizza->id, 3, (string) $this->pizzaLarge->id);
         $this->cartService->addItem($cart, (string) $this->biryani->id, 2);
         $cart->refresh();
 
-        $inboundMsg = Message::create([
+        $result = app(GetCartTool::class)->execute([], [
             'business_id' => $this->business->id,
             'conversation_id' => $this->conversation->id,
-            'sender_type' => 'customer',
-            'direction' => 'inbound',
-            'content' => 'cart me kya h?',
-            'status' => 'received',
         ]);
 
-        $job = new ProcessConversationMessage($this->conversation->id, $inboundMsg->id);
-        app()->call([$job, 'handle']);
-
-        $reply = Message::where('conversation_id', $this->conversation->id)
-            ->where('direction', 'outbound')
-            ->latest('id')
-            ->first();
-
-        $this->assertNotNull($reply);
-        $content = $reply->content;
-        $this->assertStringContainsString('3x Fajita Pizza (Large) @ Rs 1,350 = Rs 4,050', $content);
-        $this->assertStringContainsString('2x Chicken Biryani @ Rs 380 = Rs 760', $content);
-        $this->assertStringContainsString('Subtotal: Rs 4,810', $content);
-        $this->assertStringContainsString('Delivery Fee: Rs 150', $content);
-        $this->assertStringContainsString('Total: Rs 4,960', $content);
+        $pizza = collect($result['items'])->firstWhere('menu_item_id', $this->pizza->id);
+        $biryani = collect($result['items'])->firstWhere('menu_item_id', $this->biryani->id);
+        $this->assertSame('Large', $pizza['variant']);
+        $this->assertSame(3, $pizza['quantity']);
+        $this->assertSame(1350.0, $pizza['unit_price']);
+        $this->assertSame(4050.0, $pizza['line_total']);
+        $this->assertSame(2, $biryani['quantity']);
+        $this->assertSame(380.0, $biryani['unit_price']);
+        $this->assertSame(760.0, $biryani['line_total']);
+        $this->assertSame(4810.0, $result['subtotal']);
+        $this->assertSame(150.0, $result['delivery_fee']);
+        $this->assertSame(4960.0, $result['total']);
     }
 
     /**
@@ -862,10 +788,16 @@ class RealCustomerWhatsAppFailureRegressionTest extends TestCase
     }
 
     /**
-     * Test 17: Repeated greeting in active session returns natural follow-up without duplicate brand intro.
+     * Greetings are routed to the conversational engine on every turn.
      */
-    public function test_repeated_greeting_suppresses_duplicate_brand_intro(): void
+    public function test_repeated_greeting_reaches_chatbot_engine(): void
     {
+        $engine = $this->createMock(ChatbotEngine::class);
+        $engine->expects($this->exactly(2))->method('respond')
+            ->willReturnOnConsecutiveCalls(
+                ['success' => true, 'reply' => 'Hello from Arab Cuisine! How can I help?', 'intent' => 'greeting', 'used_tools' => [], 'tool_traces' => []],
+                ['success' => true, 'reply' => 'Hello again! How can I help?', 'intent' => 'greeting', 'used_tools' => [], 'tool_traces' => []],
+            );
         $msg1 = Message::create([
             'business_id' => $this->business->id,
             'conversation_id' => $this->conversation->id,
@@ -876,7 +808,7 @@ class RealCustomerWhatsAppFailureRegressionTest extends TestCase
         ]);
 
         $job1 = new ProcessConversationMessage($this->conversation->id, $msg1->id);
-        app()->call([$job1, 'handle']);
+        $job1->handle($engine);
 
         $reply1 = Message::where('conversation_id', $this->conversation->id)
             ->where('direction', 'outbound')
@@ -884,7 +816,7 @@ class RealCustomerWhatsAppFailureRegressionTest extends TestCase
             ->first();
 
         $this->assertNotNull($reply1);
-        $this->assertStringContainsString('Arab Cuisine se khidmat mein hazir hain', $reply1->content);
+        $this->assertSame('Hello from Arab Cuisine! How can I help?', $reply1->content);
 
         // Second greeting in same session
         $msg2 = Message::create([
@@ -895,9 +827,11 @@ class RealCustomerWhatsAppFailureRegressionTest extends TestCase
             'content' => 'Hello',
             'status' => 'received',
         ]);
+        $msg2->created_at = $msg1->created_at->copy()->addSecond();
+        $msg2->saveQuietly();
 
         $job2 = new ProcessConversationMessage($this->conversation->id, $msg2->id);
-        app()->call([$job2, 'handle']);
+        $job2->handle($engine);
 
         $reply2 = Message::where('conversation_id', $this->conversation->id)
             ->where('direction', 'outbound')
@@ -905,53 +839,24 @@ class RealCustomerWhatsAppFailureRegressionTest extends TestCase
             ->first();
 
         $this->assertNotNull($reply2);
-        $this->assertStringContainsString('Ji kahiye, main aap ki kya madad kar sakta hoon?', $reply2->content);
-        $this->assertStringNotContainsString('Arab Cuisine se khidmat mein hazir hain', $reply2->content);
+        $this->assertSame('Hello again! How can I help?', $reply2->content);
     }
 
     /**
-     * Test 18: Customer typo /reste and cart-specific reset commands trigger deterministic session reset.
+     * Test 18: Slash commands remain deterministic; natural-language reset goes to the bot.
      */
-    public function test_reste_typo_and_cart_clear_trigger_reset(): void
+    public function test_slash_reset_commands_only(): void
     {
         $this->assertTrue(ConversationSessionManager::isResetCommand('/reste'));
-        $this->assertTrue(ConversationSessionManager::isResetCommand('reste'));
-        $this->assertTrue(ConversationSessionManager::isResetCommand('reset cart'));
-        $this->assertTrue(ConversationSessionManager::isResetCommand('clear cart'));
+        $this->assertFalse(ConversationSessionManager::isResetCommand('reste'));
+        $this->assertFalse(ConversationSessionManager::isResetCommand('reset cart'));
+        $this->assertFalse(ConversationSessionManager::isResetCommand('clear cart'));
         $this->assertTrue(ConversationSessionManager::isResetCommand('/resetcart'));
         $this->assertTrue(ConversationSessionManager::isResetCommand('/clearcart'));
 
         // Substrings must still NOT trigger reset
         $this->assertFalse(ConversationSessionManager::isResetCommand('prestigious'));
         $this->assertFalse(ConversationSessionManager::isResetCommand('resetting now'));
-    }
-
-    /**
-     * Test 19: Menu flyer media is suppressed during item addition or non-menu turns.
-     */
-    public function test_menu_flyer_media_suppressed_when_item_added(): void
-    {
-        $msg = Message::create([
-            'business_id' => $this->business->id,
-            'conversation_id' => $this->conversation->id,
-            'sender_type' => 'customer',
-            'direction' => 'inbound',
-            'content' => '2 chicken biryani add krdo',
-            'status' => 'received',
-        ]);
-
-        $job = new ProcessConversationMessage($this->conversation->id, $msg->id);
-        $reflection = new \ReflectionClass($job);
-
-        // Verify that hasCartMutationIntent correctly identifies addition intent
-        $mutationMethod = $reflection->getMethod('hasCartMutationIntent');
-        $mutationMethod->setAccessible(true);
-        $this->assertTrue($mutationMethod->invoke($job, '2 chicken biryani add krdo'));
-
-        // Verify that isExplicitMenuRequest returns false for item addition
-        $menuMethod = $reflection->getMethod('isExplicitMenuRequest');
-        $menuMethod->setAccessible(true);
-        $this->assertFalse($menuMethod->invoke($job, $msg, '2 chicken biryani add krdo'));
     }
 
     /**
@@ -988,10 +893,6 @@ class RealCustomerWhatsAppFailureRegressionTest extends TestCase
 
         $job = new ProcessConversationMessage($this->conversation->id, $inboundMsg->id);
         $reflection = new \ReflectionClass($job);
-        $menuMethod = $reflection->getMethod('isExplicitMenuRequest');
-        $menuMethod->setAccessible(true);
-        $this->assertTrue($menuMethod->invoke($job, $inboundMsg, 'menu'));
-
         $flyerMethod = $reflection->getMethod('dispatchFlyerMedia');
         $flyerMethod->setAccessible(true);
         $flyers = $this->business->metadata['menu_flyer_images'];
@@ -1013,6 +914,52 @@ class RealCustomerWhatsAppFailureRegressionTest extends TestCase
                 ! empty($job->options['media_url']) &&
                 $job->options['media_type'] === 'image';
         });
+    }
+
+    public function test_menu_media_follows_tool_decision_instead_of_message_keywords(): void
+    {
+        Queue::fake([SendWhatsAppMessage::class]);
+        $flyer = [
+            'id' => 'flyer-1',
+            'name' => 'menu.jpg',
+            'file_path' => 'flyers/menu.jpg',
+            'mime_type' => 'image/jpeg',
+            'storage_disk' => 'public',
+            'url' => 'http://127.0.0.1:8000/storage/flyers/menu.jpg',
+        ];
+        $engine = $this->createMock(ChatbotEngine::class);
+        $engine->expects($this->exactly(2))->method('respond')
+            ->willReturnOnConsecutiveCalls(
+                ['success' => true, 'reply' => 'Here are the options.', 'intent' => 'catalog_query', 'used_tools' => ['Browse_Catalog'], 'tool_traces' => [[
+                    'tool' => 'Browse_Catalog',
+                    'args' => ['send_menu_flyers' => true],
+                    'result' => ['has_flyer_images' => true, 'flyer_images' => [$flyer]],
+                ]]],
+                ['success' => true, 'reply' => 'I recommend the biryani.', 'intent' => 'catalog_query', 'used_tools' => ['Browse_Catalog'], 'tool_traces' => [[
+                    'tool' => 'Browse_Catalog',
+                    'args' => ['send_menu_flyers' => false],
+                    'result' => ['has_flyer_images' => true, 'flyer_images' => [$flyer]],
+                ]]],
+            );
+
+        foreach (['Please show me the full selection', 'menu me kya recommend karenge?'] as $text) {
+            $message = Message::create([
+                'business_id' => $this->business->id,
+                'conversation_id' => $this->conversation->id,
+                'sender_type' => 'customer',
+                'direction' => 'inbound',
+                'content' => $text,
+                'status' => 'received',
+            ]);
+            (new ProcessConversationMessage($this->conversation->id, $message->id))->handle($engine);
+        }
+
+        $media = Message::where('conversation_id', $this->conversation->id)
+            ->where('direction', 'outbound')
+            ->where('message_type', 'image')
+            ->get();
+        $this->assertCount(1, $media);
+        $this->assertSame('flyer-1', $media->first()->metadata['flyer_id']);
     }
 
     /**
@@ -1138,6 +1085,7 @@ class RealCustomerWhatsAppFailureRegressionTest extends TestCase
 
         $tool = app(CreateOrderTool::class);
         $res = $tool->execute([
+            'checkout_action' => 'confirm',
             'fulfillment_type' => 'delivery',
             'delivery_address' => 'hosue 45/c unit 8',
             'payment_method' => 'cod',
@@ -1160,5 +1108,392 @@ class RealCustomerWhatsAppFailureRegressionTest extends TestCase
         $this->assertEquals(910.0, (float) $order->total);
         $this->assertSame('hosue 45/c unit 8', $order->delivery_address);
         $this->assertSame('cod', $order->payment_method);
+    }
+
+    /**
+     * Test 23: Complete 16-unit order with variant clarification, address grounding,
+     * colloquial Urdu confirmation ("han krdo"), and replay idempotency protection.
+     */
+    public function test_16_unit_multi_item_order_with_variant_clarification_and_colloquial_confirmation(): void
+    {
+        // 1. Setup Arab Cuisine menu items
+        $zinger = MenuItem::create([
+            'business_id' => $this->business->id,
+            'category_id' => $this->category->id,
+            'name' => 'Double Zinger Burger',
+            'price' => 950.0,
+            'is_available' => true,
+        ]);
+
+        $crispyZinger = MenuItem::create([
+            'business_id' => $this->business->id,
+            'category_id' => $this->category->id,
+            'name' => 'Crispy Zinger Fillet',
+            'price' => 750.0,
+            'is_available' => true,
+        ]);
+
+        $beefBurger = MenuItem::create([
+            'business_id' => $this->business->id,
+            'category_id' => $this->category->id,
+            'name' => 'Gourmet Beef Burger',
+            'price' => 850.0,
+            'is_available' => true,
+        ]);
+
+        $tikkaPizza = MenuItem::create([
+            'business_id' => $this->business->id,
+            'category_id' => $this->category->id,
+            'name' => 'Chicken Tikka Pizza',
+            'price' => 550.0,
+            'is_available' => true,
+        ]);
+
+        $pizzaS = MenuItemVariant::create([
+            'business_id' => $this->business->id,
+            'item_id' => $tikkaPizza->id,
+            'name' => 'Small',
+            'price_override' => 850.0,
+            'is_available' => true,
+        ]);
+
+        $pizzaM = MenuItemVariant::create([
+            'business_id' => $this->business->id,
+            'item_id' => $tikkaPizza->id,
+            'name' => 'Medium',
+            'price_override' => 1050.0,
+            'is_available' => true,
+        ]);
+
+        $pizzaL = MenuItemVariant::create([
+            'business_id' => $this->business->id,
+            'item_id' => $tikkaPizza->id,
+            'name' => 'Large',
+            'price_override' => 1250.0,
+            'is_available' => true,
+        ]);
+
+        $cheesyFries = MenuItem::create([
+            'business_id' => $this->business->id,
+            'category_id' => $this->category->id,
+            'name' => 'Cheesy Loaded Fries',
+            'price' => 490.0,
+            'is_available' => true,
+        ]);
+
+        $masalaFries = MenuItem::create([
+            'business_id' => $this->business->id,
+            'category_id' => $this->category->id,
+            'name' => 'Masala Fries',
+            'price' => 250.0,
+            'is_available' => true,
+            'metadata' => ['aliases' => ['fries']],
+        ]);
+
+        $malaiBoti = MenuItem::create([
+            'business_id' => $this->business->id,
+            'category_id' => $this->category->id,
+            'name' => 'Chicken Malai Boti',
+            'price' => 790.0,
+            'is_available' => true,
+        ]);
+
+        $shake = MenuItem::create([
+            'business_id' => $this->business->id,
+            'category_id' => $this->category->id,
+            'name' => 'Chocolate Shake',
+            'price' => 450.0,
+            'is_available' => true,
+        ]);
+
+        $orderText = '2 zinger burger 3 beef burger 3 tikka pizza 2 cheesy fries 1 malai boti or 5 logo k liye chocolate shake krod';
+
+        // TURN 1: Inbound 16-unit order
+        $msg1 = Message::create([
+            'business_id' => $this->business->id,
+            'conversation_id' => $this->conversation->id,
+            'direction' => 'inbound',
+            'sender_type' => 'customer',
+            'content' => $orderText,
+            'status' => 'received',
+        ]);
+
+        $addToCartTool = app(AddToCartTool::class);
+        $turn1Res = $addToCartTool->execute([], [
+            'business_id' => $this->business->id,
+            'conversation_id' => $this->conversation->id,
+            'incoming_text' => $orderText,
+            'incoming_message_id' => (string) $msg1->id,
+        ]);
+
+        $this->assertFalse($turn1Res['success']);
+        $this->assertTrue($turn1Res['clarification_required'] ?? false);
+        $this->assertSame('VARIANT_SELECTION_REQUIRED', $turn1Res['error'] ?? null);
+        $this->assertSame('Chicken Tikka Pizza', $turn1Res['item_name'] ?? null);
+        $this->assertSame(3, $turn1Res['quantity'] ?? null);
+
+        $this->conversation->refresh();
+        $pending = $this->conversation->metadata['pending_clarification'] ?? [];
+        $this->assertSame('variant_selection', $pending['type'] ?? null);
+        $this->assertSame((string) $tikkaPizza->id, $pending['menu_item_id'] ?? null);
+
+        $plan = $this->conversation->metadata['pending_order_plan'] ?? [];
+        $this->assertNotEmpty($plan['intents'] ?? []);
+        $intents = collect($plan['intents']);
+        $this->assertCount(6, $intents);
+        $this->assertTrue($intents->contains(fn ($i) => ($i['item_name'] ?? '') === 'Double Zinger Burger' && ($i['quantity'] ?? 0) === 2));
+        $this->assertTrue($intents->contains(fn ($i) => ($i['item_name'] ?? '') === 'Gourmet Beef Burger' && ($i['quantity'] ?? 0) === 3));
+        $this->assertTrue($intents->contains(fn ($i) => ($i['item_name'] ?? '') === 'Cheesy Loaded Fries' && ($i['quantity'] ?? 0) === 2));
+        $this->assertTrue($intents->contains(fn ($i) => ($i['item_name'] ?? '') === 'Chicken Malai Boti' && ($i['quantity'] ?? 0) === 1));
+        $this->assertTrue($intents->contains(fn ($i) => ($i['item_name'] ?? '') === 'Chocolate Shake' && ($i['quantity'] ?? 0) === 5));
+
+        // TURN 2: Customer specifies variant "large"
+        $msg2 = Message::create([
+            'business_id' => $this->business->id,
+            'conversation_id' => $this->conversation->id,
+            'direction' => 'inbound',
+            'sender_type' => 'customer',
+            'content' => 'large',
+            'status' => 'received',
+        ]);
+
+        Queue::fake([SendWhatsAppMessage::class]);
+        $job2 = new ProcessConversationMessage($this->conversation->id, $msg2->id);
+        $job2->handle(
+            app(\App\Domain\AI\Services\NativeChatbotEngine::class),
+            app(\App\Domain\AI\Services\ConversationSessionManager::class),
+            app(OrderConfirmationGuard::class),
+            app(CustomerChoiceGrounder::class),
+            app(CatalogFactualValidator::class)
+        );
+
+        $cart = $this->cartService->getOrCreateCart($this->business->id, $this->conversation->id);
+        $cart->refresh();
+        $this->assertCount(6, $cart->items);
+        $totalUnits = $cart->items->sum('quantity');
+        $this->assertSame(16, $totalUnits, 'Cart must contain exactly 16 units across 6 items');
+        $this->assertEquals(12220.0, (float) $cart->subtotal);
+
+        // TURN 3: Customer provides address
+        $msg3 = Message::create([
+            'business_id' => $this->business->id,
+            'conversation_id' => $this->conversation->id,
+            'direction' => 'inbound',
+            'sender_type' => 'customer',
+            'content' => 'house 678/c unit 5 latifabad',
+            'status' => 'received',
+        ]);
+
+        $this->addressGrounder->persistWorkflowAddress(
+            $this->conversation,
+            'house 678/c unit 5 latifabad',
+            DeliveryAddressGrounder::SOURCE_CUSTOMER_TEXT,
+            (string) $cart->id,
+            (string) $msg3->id
+        );
+        $this->conversation->refresh();
+
+        // TURN 4: Order checkout preparation via CreateOrderTool
+        $msg4 = Message::create([
+            'business_id' => $this->business->id,
+            'conversation_id' => $this->conversation->id,
+            'direction' => 'inbound',
+            'sender_type' => 'customer',
+            'content' => 'g cod',
+            'status' => 'received',
+        ]);
+
+        $orderTool = app(CreateOrderTool::class);
+        $prepRes = $orderTool->execute([
+            'fulfillment_type' => 'delivery',
+            'payment_method' => 'cod',
+            'delivery_address' => 'house 678/c unit 5 latifabad',
+        ], [
+            'business_id' => $this->business->id,
+            'conversation_id' => $this->conversation->id,
+            'incoming_text' => 'g cod',
+            'incoming_message_id' => (string) $msg4->id,
+        ]);
+
+        $this->assertFalse($prepRes['success']);
+        $this->assertTrue($prepRes['confirmation_required'] ?? false);
+        $this->assertSame('FINAL_CONFIRMATION_REQUIRED', $prepRes['error'] ?? null);
+        $this->assertEquals(12220.0, (float) $prepRes['subtotal']);
+        $this->assertEquals(150.0, (float) $prepRes['delivery_fee']);
+        $this->assertEquals(12370.0, (float) $prepRes['total']);
+
+        $outboundMsg = Message::create([
+            'business_id' => $this->business->id,
+            'conversation_id' => $this->conversation->id,
+            'direction' => 'outbound',
+            'sender_type' => 'system',
+            'content' => $prepRes['prompt'] ?? 'Checkout summary',
+            'message_type' => 'text',
+            'status' => 'delivered',
+            'metadata' => [
+                'checkout_summary_snapshot_id' => $prepRes['snapshot_id'] ?? null,
+            ],
+        ]);
+
+        $this->confirmationGuard->markPromptIssued(
+            $this->conversation,
+            (string) $outboundMsg->id,
+            $prepRes['snapshot_id']
+        );
+        $this->conversation->refresh();
+
+        // TURN 5: Customer confirms with colloquial confirmation ("han krdo")
+        $msg5 = Message::create([
+            'business_id' => $this->business->id,
+            'conversation_id' => $this->conversation->id,
+            'direction' => 'inbound',
+            'sender_type' => 'customer',
+            'content' => 'han krdo',
+            'status' => 'received',
+            'created_at' => Carbon::now()->addSeconds(1),
+        ]);
+
+        $confirmRes = $orderTool->execute([
+            'checkout_action' => 'confirm',
+            'fulfillment_type' => 'delivery',
+            'payment_method' => 'cod',
+            'delivery_address' => 'house 678/c unit 5 latifabad',
+        ], [
+            'business_id' => $this->business->id,
+            'conversation_id' => $this->conversation->id,
+            'incoming_text' => 'han krdo',
+            'incoming_message_id' => (string) $msg5->id,
+        ]);
+
+        $this->assertTrue($confirmRes['success'] ?? false, 'Order confirmation must succeed. Error: '.json_encode($confirmRes));
+        $this->assertNotNull($confirmRes['order_number'] ?? null);
+        $this->assertEquals(12370.0, (float) $confirmRes['total']);
+        $this->assertSame(6, $confirmRes['items_count']);
+
+        $orders = RestaurantOrder::where('business_id', $this->business->id)->with('items')->get();
+        // Since test setUp may have had previous orders or not, check latest
+        $placedOrder = $orders->last();
+        $this->assertNotNull($placedOrder);
+        $this->assertSame(16, (int) $placedOrder->items->sum('quantity'), 'Placed order must have exactly 16 units');
+        $this->assertEquals(12220.0, (float) $placedOrder->subtotal);
+        $this->assertEquals(150.0, (float) $placedOrder->delivery_fee);
+        $this->assertEquals(12370.0, (float) $placedOrder->total);
+
+        // TURN 6: Replay confirmation ("han kro") must not create a duplicate order
+        $initialOrderCount = $orders->count();
+        $msg6 = Message::create([
+            'business_id' => $this->business->id,
+            'conversation_id' => $this->conversation->id,
+            'direction' => 'inbound',
+            'sender_type' => 'customer',
+            'content' => 'han kro',
+            'status' => 'received',
+            'created_at' => Carbon::now()->addSeconds(2),
+        ]);
+
+        $replayRes = $orderTool->execute([
+            'fulfillment_type' => 'delivery',
+            'payment_method' => 'cod',
+            'delivery_address' => 'house 678/c unit 5 latifabad',
+        ], [
+            'business_id' => $this->business->id,
+            'conversation_id' => $this->conversation->id,
+            'incoming_text' => 'han kro',
+            'incoming_message_id' => (string) $msg6->id,
+        ]);
+
+        $ordersAfterReplay = RestaurantOrder::where('business_id', $this->business->id)->count();
+        $this->assertSame($initialOrderCount, $ordersAfterReplay, 'Order count must remain unchanged after duplicate confirmation');
+    }
+
+    /**
+     * Test 24: CatalogFactualValidator rejects false cart addition claims even when closing sentence is a question.
+     */
+    public function test_catalog_factual_validator_rejects_hallucinated_add_to_cart_even_with_polite_closing_question(): void
+    {
+        $context = [
+            'business_id' => (string) $this->business->id,
+            'conversation_id' => (string) $this->conversation->id,
+            'target_language' => 'roman_urdu',
+        ];
+
+        $reply = 'Aap ke cart me 3 Large Chicken Tikka Pizza add kar diye hain. Total 16 items cart me hain. Kya aap ko kuch aur bhi chahiye?';
+        $claimsAddition = $this->validator->claimsCartAddition($reply);
+        $this->assertTrue($claimsAddition, 'Cart addition statement should be recognized even when reply ends with a polite closing question');
+
+        $toolTraces = [
+            [
+                'tool' => 'Add_To_Cart',
+                'result' => [
+                    'success' => false,
+                    'clarification_required' => true,
+                    'error' => 'VARIANT_SELECTION_REQUIRED',
+                    'message' => 'Chicken Tikka Pizza has multiple sizes/variants (Small, Medium, Large).',
+                ],
+            ],
+        ];
+
+        $validation = $this->validator->validate($reply, '3 tikka pizza add krdo', $context, $toolTraces);
+        $this->assertFalse($validation['is_valid'], 'Validator must reject false cart addition claim when tool returned clarification_required');
+        $this->assertContains('uncommitted_cart_mutation_claimed_as_success', $validation['violations']);
+        $this->assertStringContainsString('Chicken Tikka Pizza', $validation['reply']);
+        $this->assertStringContainsString('sizes/variants', $validation['reply']);
+    }
+
+    /**
+     * Test 25: OrderConfirmationGuard accepts colloquial affirmations ("kro", "han kro", "confirm kr order", "g krdo").
+     */
+    public function test_order_confirmation_guard_accepts_colloquial_affirmations_and_compound_phrases(): void
+    {
+        $colloquialAffirmations = [
+            'kro',
+            'han kro',
+            'haan kro',
+            'confirm kro',
+            'confirm kr order',
+            'order confirm kro',
+            'confirm kr do',
+            'g krdo',
+            'g kardo',
+            'g kro',
+            'ji krdo',
+            'bhai msla kia h.... confirm kr order',
+            'han bilkul confirm krdo',
+        ];
+
+        foreach ($colloquialAffirmations as $phrase) {
+            $this->assertTrue(
+                $this->confirmationGuard->isExplicitConfirmation($phrase),
+                "Phrase '{$phrase}' should be recognized as explicit confirmation"
+            );
+        }
+    }
+
+    /**
+     * Test 26: Cheesy fries cleanly resolves to Cheesy Loaded Fries without false ambiguity against Masala Fries.
+     */
+    public function test_cheesy_fries_resolves_to_cheesy_loaded_fries_without_masala_fries_ambiguity(): void
+    {
+        $cheesy = MenuItem::create([
+            'business_id' => $this->business->id,
+            'category_id' => $this->category->id,
+            'name' => 'Cheesy Loaded Fries',
+            'price' => 490.0,
+            'is_available' => true,
+        ]);
+
+        $masala = MenuItem::create([
+            'business_id' => $this->business->id,
+            'category_id' => $this->category->id,
+            'name' => 'Masala Fries',
+            'price' => 250.0,
+            'is_available' => true,
+            'metadata' => ['aliases' => ['fries']],
+        ]);
+
+        $items = MenuItem::where('business_id', $this->business->id)->get();
+        $result = $this->choiceGrounder->matchPhraseToMenuItems($items, 'cheesy fries');
+        $this->assertSame('resolved', $result['status'], 'Cheesy fries should resolve unambiguously');
+        $this->assertSame((string) $cheesy->id, (string) $result['item']->id);
     }
 }

@@ -21,7 +21,7 @@ class UpdateQuantityTool implements AiToolInterface
 
     public function getDescription(): string
     {
-        return 'Update the quantity of an item in the active cart. Set quantity to 0 to remove.';
+        return 'Update the quantity of an item in the active cart. Set quantity to 0 only when the customer clearly requests removal; then provide removal_evidence quoted exactly from their message.';
     }
 
     public function getParameters(): array
@@ -36,6 +36,10 @@ class UpdateQuantityTool implements AiToolInterface
                 'quantity' => [
                     'type' => 'INTEGER',
                     'description' => 'New target quantity (0 removes the item).',
+                ],
+                'removal_evidence' => [
+                    'type' => 'STRING',
+                    'description' => 'For quantity 0, an exact span of the current customer message expressing their removal request.',
                 ],
             ],
             'required' => ['cart_item_id', 'quantity'],
@@ -98,12 +102,38 @@ class UpdateQuantityTool implements AiToolInterface
         $customerText = $context['incoming_text'] ?? null;
         $proposedQuantity = (int) ($args['quantity'] ?? 1);
 
+        if ($customerText !== null && $cart->items->count() > 1) {
+            $cleanText = mb_strtolower(trim($customerText));
+            $targetName = mb_strtolower(trim((string) $cartItem->item_name_snapshot));
+            $targetTokens = array_filter(preg_split('/\s+/', $targetName), fn ($w) => mb_strlen($w) >= 3);
+
+            $isTargetMentioned = str_contains($cleanText, $targetName);
+            if (! $isTargetMentioned) {
+                foreach ($targetTokens as $token) {
+                    if (preg_match('/\b'.preg_quote($token, '/').'\b/iu', $cleanText)) {
+                        $isTargetMentioned = true;
+                        break;
+                    }
+                }
+            }
+
+            if (! $isTargetMentioned) {
+                return [
+                    'success' => false,
+                    'clarification_required' => true,
+                    'error' => 'ITEM_CLARIFICATION_REQUIRED',
+                    'message' => 'Multiple items are in your cart. Please specify which item you would like to update.',
+                ];
+            }
+        }
+
         try {
             $quantity = $this->grounder->resolveGroundedUpdateQuantity(
                 $customerText,
                 $cartItem->item_name_snapshot,
                 $proposedQuantity,
-                $cartItem->quantity
+                $cartItem->quantity,
+                isset($args['removal_evidence']) ? (string) $args['removal_evidence'] : null
             );
         } catch (\InvalidArgumentException $e) {
             return [

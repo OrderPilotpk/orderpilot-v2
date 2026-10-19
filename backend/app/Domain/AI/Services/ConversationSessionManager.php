@@ -14,8 +14,8 @@ class ConversationSessionManager
     public const RESET_ACKNOWLEDGEMENT = 'Theek hai, naya order shuru karte hain. Kya mangwana chahenge?';
 
     /**
-     * Check if text is an exact normalized reset command.
-     * Substring matches are strictly prohibited.
+     * Only explicit slash commands bypass the bot. Natural-language reset
+     * requests are interpreted by the bot through Reset_Session.
      */
     public static function isResetCommand(?string $text): bool
     {
@@ -24,8 +24,6 @@ class ConversationSessionManager
         }
 
         $raw = mb_strtolower(trim($text));
-        $stripped = trim($raw, " \t\n\r\0\x0B.!?,;:/\\-");
-
         $exactCommands = [
             '/reset',
             '/reste',
@@ -35,45 +33,13 @@ class ConversationSessionManager
             '/clear',
             '/clearcart',
             '/clear_cart',
-            'reset',
-            'reste',
-            'reset chat',
-            'reset cart',
-            'clear',
-            'clear chat',
-            'clear cart',
-            'start over',
-            'new order',
-            'fresh order',
         ];
 
-        if (in_array($raw, $exactCommands, true)) {
-            return true;
-        }
-
-        $normalizedCommands = [
-            'reset',
-            'reste',
-            'reset-chat',
-            'reset chat',
-            'resetcart',
-            'reset_cart',
-            'reset cart',
-            'clear',
-            'clear chat',
-            'clearcart',
-            'clear_cart',
-            'clear cart',
-            'start over',
-            'new order',
-            'fresh order',
-        ];
-
-        return in_array($stripped, $normalizedCommands, true);
+        return in_array($raw, $exactCommands, true);
     }
 
     /**
-     * Handle an explicit reset command.
+     * Apply an explicitly requested session reset, from a slash command or bot tool.
      * Abandon stale cart, clear pending clarification and session markers,
      * while preserving customer profile, order history, and human takeover mode.
      *

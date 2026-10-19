@@ -1257,6 +1257,48 @@ class RestaurantTransactionTruthTest extends TestCase
         $this->assertEquals(0, RestaurantOrder::where('conversation_id', $this->conversation->id)->count());
     }
 
+    public function test_case_m1a_diagnostic_reset_and_proposal_leave_persisted_state_untouched(): void
+    {
+        $item = MenuItem::create([
+            'business_id' => $this->business->id,
+            'category_id' => $this->category->id,
+            'name' => 'Diagnostic Burger',
+            'price' => 500,
+            'is_available' => true,
+        ]);
+        $beforeMetadata = [
+            'ai_session_started_at' => now()->subHour()->toIso8601String(),
+            'pending_clarification' => ['type' => 'item_proposal', 'menu_item_id' => (string) $item->id],
+        ];
+        $this->conversation->update(['metadata' => $beforeMetadata]);
+
+        $diagnosticReset = \App\Models\Message::create([
+            'business_id' => $this->business->id,
+            'conversation_id' => $this->conversation->id,
+            'direction' => 'inbound',
+            'sender_type' => 'customer',
+            'content' => 'reset',
+            'status' => 'received',
+            'metadata' => ['is_diagnostic' => true, 'diagnostic_read_only' => true],
+        ]);
+        $result = app(\App\Domain\AI\Services\NativeChatbotEngine::class)
+            ->respond($this->conversation, $diagnosticReset, ['diagnostic_read_only' => true]);
+
+        $this->assertTrue($result['diagnostic_read_only'] ?? false);
+        $this->assertSame($beforeMetadata, $this->conversation->fresh()->metadata);
+
+        $proposal = app(\App\Domain\AI\Tools\ProposeItemTool::class)->execute([
+            'item_id' => (string) $item->id,
+        ], [
+            'business_id' => (string) $this->business->id,
+            'conversation_id' => (string) $this->conversation->id,
+            'diagnostic_read_only' => true,
+        ]);
+        $this->assertFalse($proposal['success']);
+        $this->assertSame('MUTATION_DISABLED_IN_DIAGNOSTIC_MODE', $proposal['error']);
+        $this->assertSame($beforeMetadata, $this->conversation->fresh()->metadata);
+    }
+
     /**
      * TEST CASE M2: Isolated diagnostic mode leaves fresh conversation greeted_at null.
      */
@@ -3070,5 +3112,3 @@ class RestaurantTransactionTruthTest extends TestCase
         $this->assertContains('Spicy Mayo Dip', $addonNames);
     }
 }
-
-

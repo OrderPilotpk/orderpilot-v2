@@ -21,7 +21,7 @@ class RemoveFromCartTool implements AiToolInterface
 
     public function getDescription(): string
     {
-        return 'Remove an item completely from the active cart.';
+        return 'Remove an item completely from the active cart only when the customer clearly requests it. Cite the exact customer message span in removal_evidence.';
     }
 
     public function getParameters(): array
@@ -32,6 +32,10 @@ class RemoveFromCartTool implements AiToolInterface
                 'cart_item_id' => [
                     'type' => 'STRING',
                     'description' => 'The authoritative cart_item_id (CartItem UUID) from Get_Cart or Add_To_Cart. Must NOT be the menu_item_id.',
+                ],
+                'removal_evidence' => [
+                    'type' => 'STRING',
+                    'description' => 'An exact span of the current customer message expressing their removal request.',
                 ],
             ],
             'required' => ['cart_item_id'],
@@ -74,10 +78,10 @@ class RemoveFromCartTool implements AiToolInterface
 
         $customerText = $context['incoming_text'] ?? null;
 
-        if ($customerText !== null && ! $this->grounder->hasCustomerRemovalIntent($customerText)) {
+        if ($customerText !== null && ! $this->grounder->hasCustomerTextEvidence($customerText, isset($args['removal_evidence']) ? (string) $args['removal_evidence'] : null)) {
             return [
-                'error' => 'CUSTOMER_REMOVAL_INTENT_REQUIRED',
-                'message' => 'Cannot remove item without explicit customer removal request.',
+                'error' => 'CUSTOMER_REMOVAL_EVIDENCE_REQUIRED',
+                'message' => 'Cite the exact customer text authorizing removal.',
             ];
         }
 

@@ -27,6 +27,10 @@ class GatewayEventProcessor
     public const MAX_IMAGE_BASE64_LENGTH = 14680064; // ~10MB binary limit (14MB base64)
     public const MAX_DOC_BASE64_LENGTH = 35651584;   // ~25MB binary limit (34MB base64)
 
+    private const MAX_EVENT_ATTEMPTS = 3;
+
+    private const EVENT_LEASE_SECONDS = 180;
+
     /**
      * Inspect binary bytes to verify media magic bytes and reject dangerous executables/scripts.
      */
@@ -119,21 +123,6 @@ class GatewayEventProcessor
 
             return ['status' => 'ignored', 'reason' => 'connection_disconnected'];
         }
-
-        // 3. Event Idempotency Check by durable event_id
-        $existingEvent = WhatsAppGatewayEvent::where('business_id', $businessId)
-            ->where(function ($q) use ($eventId) {
-                $q->where('event_id', $eventId)
-                    ->orWhere('gateway_message_id', $eventId);
-            })
-            ->first();
-
-        if ($existingEvent) {
-            Log::info("Duplicate gateway event ignored: {$eventId}");
-
-            return ['status' => 'duplicate_ignored'];
-        }
-
         // 4. Non-person JID rejection at ingestion source for message events
         if ($eventType === 'message.received') {
             $remoteJid = $payload['remote_jid'] ?? $payload['from_jid'] ?? $payload['sender_jid'] ?? $payload['raw']['key']['remoteJid'] ?? null;
@@ -244,24 +233,20 @@ class GatewayEventProcessor
         // 6. Sanitize payload before audit storage (No raw Base64 or QR image data URLs stored in DB)
         $sanitizedPayload = $this->sanitizePayload($payload);
 
-        try {
-            $audit = WhatsAppGatewayEvent::create([
-                'business_id' => $businessId,
-                'event_id' => $eventId,
-                'event_type' => $eventType,
-                'gateway_message_id' => $eventId,
-                'payload' => $sanitizedPayload,
-                'status' => 'processing',
-            ]);
-        } catch (UniqueConstraintViolationException|QueryException $e) {
-            // Concurrent duplicate event caught by DB constraint
-            Log::info("Concurrent duplicate gateway event caught: {$eventId}");
+        $audit = $this->claimEvent($businessId, $eventId, $eventType, $sanitizedPayload);
+        if (! $audit) {
+            Log::info("Duplicate or terminal gateway event ignored: {$eventId}");
 
             return ['status' => 'duplicate_ignored'];
         }
 
+        $claimToken = (string) $audit->claim_token;
         try {
-            DB::transaction(function () use ($eventType, $connection, $payload, $businessId) {
+            DB::transaction(function () use ($audit, $claimToken, $eventType, $connection, $payload, $businessId) {
+                $ownedAudit = WhatsAppGatewayEvent::query()->whereKey($audit->id)->lockForUpdate()->first();
+                if (! $ownedAudit || $ownedAudit->status !== 'processing' || ! hash_equals((string) $ownedAudit->claim_token, $claimToken)) {
+                    throw new \RuntimeException('Gateway event claim was superseded before processing began.');
+                }
                 switch ($eventType) {
                     case 'connection.qr':
                         $connection->update([
@@ -337,13 +322,59 @@ class GatewayEventProcessor
                 }
             });
 
-            $audit->update(['status' => 'processed']);
+            WhatsAppGatewayEvent::whereKey($audit->id)->where('claim_token', $claimToken)->update(['status' => 'processed', 'lease_until' => null, 'processed_at' => now(), 'last_error' => null]);
 
             return ['status' => 'processed'];
         } catch (\Throwable $e) {
-            $audit->update(['status' => 'failed']);
+            WhatsAppGatewayEvent::whereKey($audit->id)->where('claim_token', $claimToken)->update(['status' => 'failed', 'lease_until' => null, 'last_error' => mb_substr($e->getMessage(), 0, 2000)]);
             Log::error('Error processing gateway event', ['event_id' => $eventId, 'error' => $e->getMessage()]);
             throw $e;
+        }
+    }
+
+    private function claimEvent(string $businessId, string $eventId, string $eventType, array $payload): ?WhatsAppGatewayEvent
+    {
+        $leaseUntil = now()->addSeconds(self::EVENT_LEASE_SECONDS);
+        $claimToken = (string) Str::uuid();
+
+        try {
+            return WhatsAppGatewayEvent::create([
+                'business_id' => $businessId,
+                'event_id' => $eventId,
+                'event_type' => $eventType,
+                'gateway_message_id' => $eventId,
+                'payload' => $payload,
+                'status' => 'processing',
+                'attempts' => 1,
+                'lease_until' => $leaseUntil,
+                'claim_token' => $claimToken,
+            ]);
+        } catch (UniqueConstraintViolationException|QueryException) {
+            $now = now();
+            $claimed = WhatsAppGatewayEvent::query()
+                ->where('business_id', $businessId)
+                ->where('event_id', $eventId)
+                ->where('attempts', '<', self::MAX_EVENT_ATTEMPTS)
+                ->where(function ($query) use ($now) {
+                    $query->where('status', 'failed')
+                        ->orWhere(function ($stuck) use ($now) {
+                            $stuck->where('status', 'processing')->where('lease_until', '<=', $now);
+                        });
+                })
+                ->update([
+                    'status' => 'processing',
+                    'attempts' => DB::raw('attempts + 1'),
+                    'lease_until' => $leaseUntil,
+                    'claim_token' => $claimToken,
+                    'last_error' => null,
+                    'updated_at' => $now,
+                ]);
+
+            if ($claimed !== 1) {
+                return null;
+            }
+
+            return WhatsAppGatewayEvent::where('business_id', $businessId)->where('event_id', $eventId)->first();
         }
     }
 

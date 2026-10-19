@@ -161,7 +161,7 @@ export function PlatformSettingsPage() {
     (m: AiModel) =>
       m.provider === 'gemini' &&
       m.status === 'active' &&
-      (m.approval_status === 'approved' || m.approval_status === undefined) &&
+      (m.approval_status === 'approved' || m.approval_status === undefined || m.approval_status === null) &&
       (m.runtime_compatible ?? true) &&
       (m.business_selectable ?? m.enabled_for_businesses) &&
       !m.fallback_only &&

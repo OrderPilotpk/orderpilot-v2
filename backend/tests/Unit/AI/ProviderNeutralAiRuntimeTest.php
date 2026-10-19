@@ -387,6 +387,29 @@ class ProviderNeutralAiRuntimeTest extends TestCase
         });
     }
 
+    public function test_image_serialization_uses_gemini_inline_data(): void
+    {
+        $business = Business::create(['name' => 'Test Image Biz', 'slug' => 'test-image-'.uniqid(), 'phone' => '+923001234578', 'currency' => 'PKR']);
+        Http::fake(['generativelanguage.googleapis.com/*' => Http::response([
+            'candidates' => [['content' => ['parts' => [['text' => 'Image inspected']]]]],
+        ], 200)]);
+
+        $client = new GeminiLlmClient('testing_key_123');
+        $context = new AiProviderCallContext($business->id, null, null, 'managed', 1, null, 'gemini-3.6-flash');
+        $client->generateContent([AiMessage::user([
+            AiMessagePart::image('image/png', base64_encode('image bytes')),
+            AiMessagePart::text('Inspect this image'),
+        ])], [], null, $context);
+
+        Http::assertSent(function ($request) {
+            $parts = json_decode($request->body(), true)['contents'][0]['parts'] ?? [];
+
+            return ($parts[0]['inlineData']['mimeType'] ?? null) === 'image/png'
+                && ($parts[0]['inlineData']['data'] ?? null) === base64_encode('image bytes')
+                && ($parts[1]['text'] ?? null) === 'Inspect this image';
+        });
+    }
+
     /** Test 1: Gemini thoughtSignature round-trip preservation. */
     public function test_thought_signature_round_trip_preservation(): void
     {

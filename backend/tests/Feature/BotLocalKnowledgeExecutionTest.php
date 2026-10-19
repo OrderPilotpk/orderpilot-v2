@@ -1051,12 +1051,9 @@ class BotLocalKnowledgeExecutionTest extends TestCase
         $prematureRes = $validator->validate($prematureReply, 'Mera order kar dein', ['business_id' => (string) $business->id, 'target_language' => 'romanUrdu'], $toolTraces);
 
         $this->assertFalse($prematureRes['is_valid']);
-        $this->assertSame('repaired', $prematureRes['status']);
+        $this->assertSame('premature_confirmation_rejected', $prematureRes['status']);
         $this->assertContains('premature_order_confirmation_before_explicit_consent', $prematureRes['violations']);
-        $this->assertStringContainsString('Subtotal PKR 1,000', $prematureRes['reply']);
-        $this->assertStringContainsString('Delivery PKR 150', $prematureRes['reply']);
-        $this->assertStringContainsString('Total PKR 1,150', $prematureRes['reply']);
-        $this->assertStringContainsString('Kya main aap ka order confirm kar doon?', $prematureRes['reply']);
+        $this->assertSame('', $prematureRes['reply']);
 
         // 2. Legitimate prompt: Model properly asks for explicit customer confirmation
         $validPrompt = 'Aap ka order summary: Subtotal PKR 1,000 aur Delivery PKR 150 mila kar Total PKR 1,150 hai. Kya main aap ka order confirm kar doon?';
@@ -1352,6 +1349,56 @@ class BotLocalKnowledgeExecutionTest extends TestCase
         $this->assertTrue($res2['is_valid']);
         $this->assertSame('verified_transactional', $res2['status']);
         $this->assertSame([], $res2['violations']);
+
+        // 3. Valid server-generated JazzCash confirmation with slash wording and authoritative account details
+        $business->update([
+            'metadata' => [
+                'payment_settings' => [
+                    'jazzcash' => [
+                        'enabled' => true,
+                        'account_title' => 'Crispy Crust',
+                        'account_number' => '03001234567',
+                    ],
+                ],
+            ],
+        ]);
+        $jazzResult = [
+            'success' => true,
+            'order_id' => '0192e2b3-7649-7230-9b43-ef8912345679',
+            'order_number' => 'OP-2049',
+            'subtotal' => 600,
+            'delivery_fee' => 120,
+            'total' => 720,
+            'payment_method' => 'jazzcash',
+            'payment_status' => 'awaiting_receipt',
+            'requires_receipt' => true,
+        ];
+        $jazzTraces = [['tool' => 'Create_Order', 'result' => $jazzResult]];
+
+        $validJazzReply = "Order OP-2049 note ho gaya hai! Total: 720 PKR.\n\n"
+            ."JazzCash Account Details:\nAccount Title: Crispy Crust\nAccount Number: 03001234567\n\n"
+            ."Payment ke baad receipt/screenshot bhej dein.\n"
+            .'Payment verify hone ke baad order confirm hoga.';
+        $res3 = $validator->validate($validJazzReply, 'Krdo', ['business_id' => (string) $business->id, 'target_language' => 'romanUrdu'], $jazzTraces);
+
+        $this->assertTrue($res3['is_valid']);
+        $this->assertSame('verified_transactional', $res3['status']);
+        $this->assertSame([], $res3['violations']);
+        $this->assertStringContainsString('Crispy Crust', $res3['reply']);
+        $this->assertStringContainsString('03001234567', $res3['reply']);
+
+        // 4. Fabricated account number rejected / repaired to authoritative
+        $fakeAccReply = "Order OP-2049 note ho gaya hai! Total: 720 PKR.\n\n"
+            ."JazzCash Account Details:\nAccount Title: Crispy Crust\nAccount Number: 03999999999\n\n"
+            ."Payment ke baad receipt/screenshot bhej dein.\n"
+            .'Payment verify hone ke baad order confirm hoga.';
+        $res4 = $validator->validate($fakeAccReply, 'Krdo', ['business_id' => (string) $business->id, 'target_language' => 'romanUrdu'], $jazzTraces);
+
+        $this->assertFalse($res4['is_valid']);
+        $this->assertSame('repaired', $res4['status']);
+        $this->assertContains('fabricated_payment_account_number', $res4['violations']);
+        $this->assertStringContainsString('03001234567', $res4['reply']);
+        $this->assertStringNotContainsString('03999999999', $res4['reply']);
     }
 }
 

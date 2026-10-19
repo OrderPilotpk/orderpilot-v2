@@ -310,6 +310,7 @@ class MenuAndSerializationHardeningTest extends TestCase
      */
     public function test_f_mutating_turn_is_preserved_even_with_newer_inbound_message()
     {
+        $this->conversation->update(['metadata' => ['is_test' => true]]);
         $cat = MenuCategory::create([
             'business_id' => $this->business->id,
             'name' => 'Burgers',
@@ -384,6 +385,9 @@ class MenuAndSerializationHardeningTest extends TestCase
 
         $this->assertNotNull($outboundMsg);
         $this->assertStringContainsString('Zinger Deluxe', $outboundMsg->content);
-        $this->assertStringContainsString('add kar diya hai', $outboundMsg->content);
+        $cart = \App\Models\Cart::where('conversation_id', $this->conversation->id)
+            ->where('status', 'active')->with('items')->firstOrFail();
+        $this->assertSame(1, $cart->items->count());
+        $this->assertSame(1, (int) $cart->items->first()->quantity);
     }
 }

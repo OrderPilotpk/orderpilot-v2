@@ -151,7 +151,7 @@ class PromptArchitectureTest extends TestCase
 
         $this->assertStringContainsString('RESTAURANT SPECIFIC OPERATIONAL CAPABILITIES & RULES', $instructions);
         $this->assertStringContainsString('RESTAURANT SIZES, VARIANTS, ADD-ONS & FULFILLMENT GROUNDING', $instructions);
-        $this->assertStringContainsString('Delivery karwani hai ya pickup karenge', $instructions);
+        $this->assertStringContainsString('NEVER silently choose either', $instructions);
         $this->assertStringContainsString('available_add_ons', $instructions);
         $this->assertStringNotContainsString('extra cheese', strtolower($instructions));
     }

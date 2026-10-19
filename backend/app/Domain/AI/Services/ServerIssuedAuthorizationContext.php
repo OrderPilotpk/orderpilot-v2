@@ -17,6 +17,8 @@ final class ServerIssuedAuthorizationContext
 {
     public const OP_DELIVERY_PROVENANCE = 'delivery_address_provenance';
     public const OP_SYSTEM_ORDER = 'system_order_creation';
+    public const OP_CART_REPLY = 'authoritative_cart_reply';
+    public const OP_ITEM_PROPOSAL_ACCEPT = 'item_proposal_accept';
 
     private function __construct(
         public readonly string $businessId,

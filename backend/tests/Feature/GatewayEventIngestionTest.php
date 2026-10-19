@@ -10,7 +10,9 @@ use App\Models\Message;
 use App\Models\User;
 use App\Models\WhatsAppConnection;
 use App\Jobs\ProcessConversationMessage;
+use App\Models\WhatsAppGatewayEvent;
 use App\Services\GatewayEventProcessor;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
@@ -100,6 +102,7 @@ class GatewayEventIngestionTest extends TestCase
             'content' => 'Hello, I want to see the menu.',
             'direction' => 'inbound',
             'status' => 'received',
+            'turn_sequence' => 1,
         ]);
     }
 
@@ -132,6 +135,7 @@ class GatewayEventIngestionTest extends TestCase
 
         // Verify message was only inserted once
         $this->assertEquals(1, Message::where('whatsapp_message_id', 'wamid_dup_999')->count());
+        $this->assertSame(2, (int) Conversation::firstOrFail()->next_inbound_sequence);
     }
 
     public function test_duplicate_whatsapp_message_id_is_ignored_even_with_different_event_id(): void
@@ -175,6 +179,181 @@ class GatewayEventIngestionTest extends TestCase
 
         // Should still only have 1 message in database
         $this->assertEquals(1, Message::where('whatsapp_message_id', 'wamid_same_unique_id')->count());
+    }
+
+    public function test_failed_gateway_event_is_reclaimed_without_duplicate_message(): void
+    {
+        WhatsAppGatewayEvent::create([
+            'business_id' => $this->business->id,
+            'event_id' => 'evt_failed_replay_1',
+            'gateway_message_id' => 'evt_failed_replay_1',
+            'event_type' => 'message.received',
+            'payload' => [],
+            'status' => 'failed',
+            'attempts' => 1,
+            'last_error' => 'temporary database failure',
+        ]);
+
+        $result = app(GatewayEventProcessor::class)->process([
+            'event_id' => 'evt_failed_replay_1',
+            'event_type' => 'message.received',
+            'session_id' => $this->business->id,
+            'payload' => [
+                'whatsapp_message_id' => 'wamid_failed_replay_1',
+                'from_phone' => '+923001234567',
+                'content' => 'retry this inbound message',
+            ],
+        ]);
+
+        $this->assertSame('processed', $result['status']);
+        $this->assertSame(1, Message::where('whatsapp_message_id', 'wamid_failed_replay_1')->count());
+        $this->assertDatabaseHas('whatsapp_gateway_events', [
+            'event_id' => 'evt_failed_replay_1',
+            'status' => 'processed',
+            'attempts' => 2,
+        ]);
+    }
+
+    public function test_processed_or_exhausted_gateway_event_remains_deduplicated(): void
+    {
+        foreach ([['evt_processed_1', 'processed', 1], ['evt_exhausted_1', 'failed', 3]] as [$eventId, $status, $attempts]) {
+            WhatsAppGatewayEvent::create([
+                'business_id' => $this->business->id,
+                'event_id' => $eventId,
+                'gateway_message_id' => $eventId,
+                'event_type' => 'message.received',
+                'payload' => [],
+                'status' => $status,
+                'attempts' => $attempts,
+            ]);
+
+            $result = app(GatewayEventProcessor::class)->process([
+                'event_id' => $eventId,
+                'event_type' => 'message.received',
+                'session_id' => $this->business->id,
+                'payload' => [
+                    'whatsapp_message_id' => "wamid_{$eventId}",
+                    'from_phone' => '+923001234567',
+                    'content' => 'must not be inserted',
+                ],
+            ]);
+
+            $this->assertSame('duplicate_ignored', $result['status']);
+            $this->assertSame(0, Message::where('whatsapp_message_id', "wamid_{$eventId}")->count());
+        }
+    }
+
+    public function test_expired_processing_lease_is_reclaimed_once_with_a_new_claim_token(): void
+    {
+        $event = WhatsAppGatewayEvent::create([
+            'business_id' => $this->business->id,
+            'event_id' => 'evt_expired_lease_1',
+            'gateway_message_id' => 'evt_expired_lease_1',
+            'event_type' => 'message.received',
+            'payload' => [],
+            'status' => 'processing',
+            'attempts' => 1,
+            'claim_token' => (string) \Illuminate\Support\Str::uuid(),
+            'lease_until' => now()->subSecond(),
+        ]);
+
+        $result = app(GatewayEventProcessor::class)->process([
+            'event_id' => $event->event_id,
+            'event_type' => 'message.received',
+            'session_id' => $this->business->id,
+            'payload' => [
+                'whatsapp_message_id' => 'wamid_expired_lease_1',
+                'from_phone' => '+923001234567',
+                'content' => 'lease recovery',
+            ],
+        ]);
+
+        $this->assertSame('processed', $result['status']);
+        $this->assertSame(1, Message::where('whatsapp_message_id', 'wamid_expired_lease_1')->count());
+        $this->assertSame(2, $event->fresh()->attempts);
+        $this->assertSame('processed', $event->fresh()->status);
+    }
+
+    public function test_inbound_job_is_not_dispatched_when_outer_transaction_rolls_back(): void
+    {
+        Queue::fake([ProcessConversationMessage::class]);
+        $customer = Customer::create([
+            'business_id' => $this->business->id,
+            'name' => 'Rollback Customer',
+            'phone' => '+923001234567',
+        ]);
+        $conversation = Conversation::create([
+            'business_id' => $this->business->id,
+            'customer_id' => $customer->id,
+            'channel' => 'whatsapp',
+            'status' => 'open',
+            'handling_mode' => 'ai',
+        ]);
+        DB::beginTransaction();
+
+        try {
+            $result = app(GatewayEventProcessor::class)->process([
+                'event_id' => 'evt_rollback_after_commit_1',
+                'event_type' => 'message.received',
+                'session_id' => $this->business->id,
+                'payload' => [
+                    'whatsapp_message_id' => 'wamid_rollback_after_commit_1',
+                    'from_phone' => '+923001234567',
+                    'content' => 'do not dispatch before commit',
+                ],
+            ]);
+
+            $this->assertSame('processed', $result['status']);
+            Queue::assertNothingPushed();
+        } finally {
+            DB::rollBack();
+        }
+
+        Queue::assertNothingPushed();
+        $this->assertDatabaseMissing('messages', ['whatsapp_message_id' => 'wamid_rollback_after_commit_1']);
+        $this->assertSame(1, (int) $conversation->fresh()->next_inbound_sequence);
+    }
+
+    public function test_legacy_unsequenced_messages_remain_intact_when_new_turns_are_sequenced(): void
+    {
+        $customer = Customer::create([
+            'business_id' => $this->business->id,
+            'name' => 'Legacy Customer',
+            'phone' => '+923009876543',
+        ]);
+        $conversation = Conversation::create([
+            'business_id' => $this->business->id,
+            'customer_id' => $customer->id,
+            'channel' => 'whatsapp',
+            'status' => 'open',
+            'handling_mode' => 'ai',
+        ]);
+        $legacy = Message::create([
+            'business_id' => $this->business->id,
+            'conversation_id' => $conversation->id,
+            'whatsapp_message_id' => 'wamid_legacy_unsequenced_1',
+            'direction' => 'inbound',
+            'sender_type' => 'customer',
+            'content' => 'legacy content',
+            'status' => 'received',
+        ]);
+
+        $result = app(GatewayEventProcessor::class)->process([
+            'event_id' => 'evt_legacy_sequence_1',
+            'event_type' => 'message.received',
+            'session_id' => $this->business->id,
+            'payload' => [
+                'whatsapp_message_id' => 'wamid_legacy_sequence_1',
+                'from_phone' => '+923009876543',
+                'content' => 'new content',
+            ],
+        ]);
+
+        $this->assertSame('processed', $result['status']);
+        $this->assertNull($legacy->fresh()->turn_sequence);
+        $this->assertSame('legacy content', $legacy->fresh()->content);
+        $this->assertSame(1, (int) Message::where('whatsapp_message_id', 'wamid_legacy_sequence_1')->value('turn_sequence'));
+        $this->assertSame(2, (int) $conversation->fresh()->next_inbound_sequence);
     }
 
     public function test_existing_customer_and_conversation_reused(): void
@@ -222,6 +401,7 @@ class GatewayEventIngestionTest extends TestCase
         $conversation->refresh();
         $this->assertEquals('Second message from known customer', $conversation->last_message_preview);
     }
+
     public function test_sequential_duplicate_inbound_message_is_cleanly_suppressed(): void
     {
         Queue::fake([ProcessConversationMessage::class]);
@@ -518,46 +698,5 @@ class GatewayEventIngestionTest extends TestCase
         $this->assertDatabaseMissing('messages', [
             'whatsapp_message_id' => 'wamid_unrelated_fail_999',
         ]);
-    }
-    public function test_legacy_unsequenced_messages_remain_intact_when_new_turns_are_sequenced(): void
-    {
-        $customer = Customer::create([
-            'business_id' => $this->business->id,
-            'name' => 'Legacy Customer',
-            'phone' => '+923009876543',
-        ]);
-        $conversation = Conversation::create([
-            'business_id' => $this->business->id,
-            'customer_id' => $customer->id,
-            'channel' => 'whatsapp',
-            'status' => 'open',
-            'handling_mode' => 'ai',
-        ]);
-        $legacy = Message::create([
-            'business_id' => $this->business->id,
-            'conversation_id' => $conversation->id,
-            'whatsapp_message_id' => 'wamid_legacy_unsequenced_1',
-            'direction' => 'inbound',
-            'sender_type' => 'customer',
-            'content' => 'legacy content',
-            'status' => 'received',
-        ]);
-
-        $result = app(GatewayEventProcessor::class)->process([
-            'event_id' => 'evt_legacy_sequence_1',
-            'event_type' => 'message.received',
-            'session_id' => $this->business->id,
-            'payload' => [
-                'whatsapp_message_id' => 'wamid_legacy_sequence_1',
-                'from_phone' => '+923009876543',
-                'content' => 'new content',
-            ],
-        ]);
-
-        $this->assertSame('processed', $result['status']);
-        $this->assertNull($legacy->fresh()->turn_sequence);
-        $this->assertSame('legacy content', $legacy->fresh()->content);
-        $this->assertSame(1, (int) Message::where('whatsapp_message_id', 'wamid_legacy_sequence_1')->value('turn_sequence'));
-        $this->assertSame(2, (int) $conversation->fresh()->next_inbound_sequence);
     }
 }

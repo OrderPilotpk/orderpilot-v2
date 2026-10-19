@@ -39,6 +39,11 @@ return [
                 : env('DB_DATABASE', database_path('database.sqlite')),
             'prefix' => '',
             'foreign_key_constraints' => env('DB_FOREIGN_KEYS', true),
+            // Local SQLite permits only one writer. Wait for an active queue
+            // transaction instead of immediately failing a message job.
+            'options' => extension_loaded('pdo_sqlite') ? [
+                PDO::ATTR_TIMEOUT => (int) env('DB_SQLITE_BUSY_TIMEOUT', 10),
+            ] : [],
         ],
 
         'mysql' => [

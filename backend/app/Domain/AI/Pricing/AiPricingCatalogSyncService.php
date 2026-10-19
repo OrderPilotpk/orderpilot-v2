@@ -32,6 +32,13 @@ class AiPricingCatalogSyncService
                     $updates = [
                         'display_name' => $modelData['display_name'],
                         'tier' => $modelData['tier'],
+                        'approval_status' => $modelData['approval_status'],
+                        'is_preview' => $modelData['is_preview'],
+                        'is_internal' => $modelData['is_internal'],
+                        'fallback_only' => $modelData['fallback_only'],
+                        'runtime_compatible' => $modelData['runtime_compatible'],
+                        'business_selectable' => $modelData['business_selectable'],
+                        'enabled_for_businesses' => $modelData['enabled_for_businesses'],
                         'metadata' => $metadata,
                     ];
                     $changed = false;

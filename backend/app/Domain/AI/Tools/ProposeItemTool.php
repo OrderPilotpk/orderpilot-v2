@@ -4,7 +4,6 @@ namespace App\Domain\AI\Tools;
 
 use App\Domain\AI\Services\CustomerChoiceGrounder;
 use App\Domain\AI\Services\OrderConfirmationGuard;
-use App\Models\Business;
 use App\Models\Conversation;
 use App\Models\MenuItem;
 use App\Models\Message;
@@ -130,97 +129,66 @@ class ProposeItemTool implements AiToolInterface
             }
         }
 
-        // 5. Verify customer explicit order intent & requested quantity from recent customer context
-        $incomingText = $context['incoming_text'] ?? null;
-        $customerMessages = Message::where('conversation_id', $conversationId)
-            ->where('direction', 'inbound')
-            // A proposal must be grounded in the same 60-minute context window as the AI runtime.
-            ->where('created_at', '>=', now()->subMinutes(60))
-            ->latest('created_at')
-            ->take(8)
-            ->pluck('content')
-            ->all();
-
-        if ($incomingText !== null && ! in_array($incomingText, $customerMessages, true)) {
-            array_unshift($customerMessages, $incomingText);
+        // The model decides whether a proposal is appropriate. Laravel only binds
+        // the proposed catalog item to the current customer turn and constrains
+        // quantity; this is not an authorization to mutate the cart.
+        $incomingMessageId = (string) ($context['incoming_message_id'] ?? '');
+        $sourceMessage = $incomingMessageId !== ''
+            ? Message::where('business_id', $businessId)
+                ->where('conversation_id', $conversationId)
+                ->where('direction', 'inbound')
+                ->find($incomingMessageId)
+            : null;
+        if (! $sourceMessage && $incomingMessageId === '' && trim((string) ($context['incoming_text'] ?? '')) !== '') {
+            $sourceMessage = Message::where('business_id', $businessId)
+                ->where('conversation_id', $conversationId)
+                ->where('direction', 'inbound')
+                ->where('content', (string) $context['incoming_text'])
+                ->latest('created_at')
+                ->first();
         }
-
-        // Verify that at least one recent customer message matches the item and expresses order intent
-        $matchingMessage = null;
-        $extractedQuantity = null;
-
-        foreach ($customerMessages as $text) {
-            $clean = mb_strtolower(trim($text));
-
-            // 1. Check for cancellation / rejection in this message
-            if ($this->isCancellationOrRejection($clean)) {
-                if ($this->cancellationAppliesToItem($clean, $targetItem)) {
-                    // Latest relevant customer intent for this item is a cancellation!
-                    // Clear any matching obsolete item_proposal without wiping unrelated pending state (e.g. variant_selection)
-                    $this->clearPendingProposalIfMatches($conversation, $targetItem, true);
-
-                    return [
-                        'success' => false,
-                        'error' => 'CUSTOMER_INTENT_UNGROUNDED',
-                        'message' => "Customer recently cancelled or rejected '{$targetItem->name}'. Proposals cannot be made for cancelled items.",
-                    ];
-                }
-                // Cancellation was for a different item; continue checking older messages for $targetItem
-                continue;
-            }
-
-            // 2. Guard: Informational queries cannot authorize a proposal
-            if ($this->grounder->isInformationalQuery($clean)) {
-                continue;
-            }
-
-            // 3. Check for positive order intent (do not infer authorization merely from item keyword)
-            $hasPositiveIntent = $this->grounder->containsExplicitItemOrderIntent($clean)
-                || preg_match('/\b(?:kahan\s*ga[ye]|bhi\s*the|shamil\s*the)\b/iu', $clean);
-
-            if (! $hasPositiveIntent || $this->grounder->isSegmentNegated($clean)) {
-                continue;
-            }
-
-            // 4. Check if this positive message references $targetItem
-            if ($this->isMessageRelevantToItem($clean, $targetItem)) {
-                $nameTokens = array_values(array_filter(preg_split('/[\s\-_,\.\/]+/u', mb_strtolower(trim($targetItem->name))), fn ($t) => mb_strlen($t) >= 3));
-                $matchingMessage = $text;
-                $variantNames = array_filter([$variant?->name, 'large', 'medium', 'small', 'regular', 'family', 'jumbo']);
-                $variantCombos = [];
-                foreach ($variantNames as $vn) {
-                    $variantCombos[] = "{$vn} {$targetItem->name}";
-                    foreach ($nameTokens as $tok) {
-                        $variantCombos[] = "{$vn} {$tok}";
-                    }
-                }
-                $anchors = array_filter(array_merge($variantCombos, [$targetItem->name], $targetItem->aliases ?? [], $nameTokens));
-                $extractedQuantity = $this->grounder->extractGenericRequestQuantityFromText($text, $anchors, null);
-                break; // Found newest valid positive request; stop
-            }
-        }
-
-        if ($matchingMessage === null) {
-            $this->clearPendingProposalIfMatches($conversation, $targetItem, false);
-
+        if (! $sourceMessage || $sourceMessage->created_at->lt(now()->subMinutes(60))) {
             return [
                 'success' => false,
-                'error' => 'CUSTOMER_INTENT_UNGROUNDED',
-                'message' => "Customer has not recently requested '{$targetItem->name}'. Proposals must be anchored in recent customer requests.",
+                'error' => 'CUSTOMER_TURN_REQUIRED',
+                'message' => 'A current customer turn is required for a proposal.',
             ];
         }
 
-        $proposedQuantity = max(1, (int) ($args['quantity'] ?? 1));
-        $verifiedQuantity = $extractedQuantity !== null ? max(1, $extractedQuantity) : $proposedQuantity;
+        $pendingChoice = $this->grounder->peekPendingClarification($conversation);
+        if (in_array($pendingChoice['type'] ?? null, ['variant_selection', 'item_selection'], true)
+            && ($pendingChoice['_validity'] ?? null) === 'active') {
+            return [
+                'success' => false,
+                'error' => 'ACTIVE_CLARIFICATION_CONFLICT',
+                'message' => 'Resolve the active menu choice before proposing another item.',
+            ];
+        }
 
-        // 6. Persist structured pending item proposal in conversation metadata
-        $this->grounder->storePendingItemProposal($conversation, $targetItem, $verifiedQuantity, $variant?->id);
+        $nameTokens = array_values(array_filter(
+            preg_split('/[\s\-_,\.\/]+/u', mb_strtolower(trim($targetItem->name))),
+            fn ($token) => mb_strlen($token) >= 3
+        ));
+        $variantAnchors = [];
+        if ($variant) {
+            $variantAnchors[] = $variant->name.' '.$targetItem->name;
+            foreach ($nameTokens as $token) {
+                $variantAnchors[] = $variant->name.' '.$token;
+            }
+        }
+        $anchors = array_filter(array_merge($variantAnchors, [$targetItem->name], (array) ($targetItem->aliases ?? []), $nameTokens));
+        $explicitQuantity = $this->grounder->extractGenericRequestQuantityFromText(
+            (string) $sourceMessage->content,
+            $anchors,
+            null
+        );
+        $verifiedQuantity = $explicitQuantity !== null ? max(1, $explicitQuantity) : 1;
+
+        // Persist structured pending item proposal in conversation metadata.
+        $this->grounder->storePendingItemProposal($conversation, $targetItem, $verifiedQuantity, $variant?->id, (string) $sourceMessage->id);
         $persistedProposal = $conversation->fresh()->metadata['pending_clarification'] ?? null;
 
         $variantName = $variant?->name;
-        $itemDesc = $variantName ? "{$targetItem->name} ({$variantName})" : $targetItem->name;
-        $qtyText = $verifiedQuantity > 1 ? "{$verifiedQuantity}x " : '';
-        $question = "Kya main {$qtyText}{$itemDesc} aap ke order mein shamil kar doon?";
 
         return [
             'success' => true,
@@ -230,8 +198,7 @@ class ProposeItemTool implements AiToolInterface
             'variant_id' => $variant ? (string) $variant->id : null,
             'variant_name' => $variantName,
             'quantity' => $verifiedQuantity,
-            'proposal_question' => $question,
-            'guidance' => "Proposal stored for {$qtyText}{$itemDesc}. Ask customer: '{$question}'",
+            'cart_unchanged' => true,
             'action_receipt' => [
                 'result' => 'proposal_stored',
                 'persisted' => is_array($persistedProposal)
@@ -239,105 +206,5 @@ class ProposeItemTool implements AiToolInterface
                     && (string) ($persistedProposal['menu_item_id'] ?? '') === (string) $targetItem->id,
             ],
         ];
-    }
-
-    /**
-     * Clear pending clarification ONLY if it is an item_proposal matching the target item or being cancelled.
-     * Preserves unrelated pending clarifications (e.g. variant_selection, item_selection).
-     */
-    protected function clearPendingProposalIfMatches(Conversation $conversation, MenuItem $targetItem, bool $isCancellation = false): void
-    {
-        $pending = $this->grounder->peekPendingClarification($conversation);
-        if (! is_array($pending) || ($pending['type'] ?? '') !== 'item_proposal') {
-            return;
-        }
-
-        if ($isCancellation || (string) ($pending['menu_item_id'] ?? '') === (string) $targetItem->id) {
-            $this->grounder->clearPendingClarification($conversation);
-        }
-    }
-
-    /**
-     * Check if text expresses cancellation or rejection intent.
-     */
-    protected function isCancellationOrRejection(string $cleanText): bool
-    {
-        if ($this->grounder->hasCustomerRemovalIntent($cleanText)) {
-            return true;
-        }
-
-        return (bool) preg_match('/\b(?:cancel|hata\s*(?:do|dein|dijiye|o)?|nikal\s*(?:do|dein|dijiye|o)?|khatam|mat\s*(?:bhejo|kardo|krdo|kar\s*do|banao)|nahi\s*(?:chahiye|chahye|lena|karna|krna|mangwaya|rakhna)|nhi\s*(?:chahiye|chahye|lena|karna|krna|mangwaya|rakhna)|drop|remove|delete)\b/iu', $cleanText);
-    }
-
-    /**
-     * Determine if a cancellation message applies to the target item specifically, or is an unconditioned general cancellation.
-     */
-    protected function cancellationAppliesToItem(string $cleanText, MenuItem $item): bool
-    {
-        // 1. If it mentions the target item (by name, alias, or token), it definitely applies
-        if ($this->isMessageRelevantToItem($cleanText, $item)) {
-            return true;
-        }
-
-        // 2. If it mentions a different specific category or food item, it does NOT apply to this item
-        $itemNameLower = mb_strtolower(trim($item->name));
-        $isPizza = str_contains($itemNameLower, 'pizza');
-        $isBurger = str_contains($itemNameLower, 'burger');
-
-        if ($isBurger && str_contains($cleanText, 'pizza')) {
-            return false;
-        }
-        if ($isPizza && preg_match('/\b(?:burger|burgers|sandwich|wrap|roll)\b/iu', $cleanText)) {
-            return false;
-        }
-        if (preg_match('/\b(?:biryani|deal|fries|drink|pepsi|coke|sauce|rice)\b/iu', $cleanText)) {
-            return false;
-        }
-
-        // 3. Otherwise, it is an unconditioned general cancellation (e.g. "cancel kar do", "nahi bhai cancel kardo")
-        return true;
-    }
-
-    /**
-     * Check if a message references the target menu item.
-     */
-    protected function isMessageRelevantToItem(string $cleanText, MenuItem $item): bool
-    {
-        $itemNameLower = mb_strtolower(trim($item->name));
-        if (str_contains($cleanText, $itemNameLower)) {
-            return true;
-        }
-
-        if (! empty($item->aliases) && is_array($item->aliases)) {
-            foreach ($item->aliases as $alias) {
-                $aliasLower = mb_strtolower(trim($alias));
-                if ($aliasLower !== '' && str_contains($cleanText, $aliasLower)) {
-                    return true;
-                }
-            }
-        }
-
-        // Exclude cross-category false positive matches
-        $isPizza = str_contains($itemNameLower, 'pizza');
-        $isBurger = str_contains($itemNameLower, 'burger');
-        if ($isPizza && preg_match('/\b(?:burger|burgers|sandwich|wrap|roll)\b/iu', $cleanText) && ! str_contains($cleanText, 'pizza')) {
-            return false;
-        }
-        if ($isBurger && str_contains($cleanText, 'pizza') && ! preg_match('/\b(?:burger|burgers)\b/iu', $cleanText)) {
-            return false;
-        }
-
-        $nameTokens = array_values(array_filter(
-            preg_split('/[\s\-_,\.\/]+/u', $itemNameLower),
-            fn ($t) => mb_strlen($t) >= 3
-        ));
-
-        foreach ($nameTokens as $tok) {
-            if (preg_match('/(?:\b|_|^|[^a-zA-Z0-9])'.preg_quote($tok, '/').'(?:\b|_|$|[^a-zA-Z0-9])/iu', $cleanText)) {
-                return true;
-            }
-        }
-
-        return false;
     }
 }

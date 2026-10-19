@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Domain\AI\Profiles\AiProfileResolver;
 use App\Domain\AI\Runtime\AgentRuntime;
+use App\Domain\AI\Services\ConversationSessionManager;
 use App\Domain\AI\Services\NativeChatbotEngine;
 use App\Domain\AI\Tools\BusinessInfoTool;
 use App\Enums\BusinessType;
@@ -339,5 +340,135 @@ class BusinessOperatingHoursCanonicalTest extends TestCase
         $this->assertNotNull($capturedSystemPrompt);
         $this->assertStringContainsString('Operating Status Right Now: CLOSED', $capturedSystemPrompt);
         $this->assertStringContainsString('Closed Today', $capturedSystemPrompt);
+    }
+
+    /**
+     * Test saving opening 09:00 and next-day closing 03:00 via WorkspaceService,
+     * verifying database persistence, workspace reload representation,
+     * and overnight open/closed calculation at 11:00 PM and 2:00 AM.
+     */
+    public function test_profile_opening_closing_time_save_and_overnight_open_closed_calculation(): void
+    {
+        $user = \App\Models\User::create([
+            'name' => 'Owner',
+            'email' => 'owner_'.\Illuminate\Support\Str::random(6).'@orderpilot.test',
+            'password' => bcrypt('secret123'),
+        ]);
+
+        $business = Business::create([
+            'name' => 'Late Night Diner',
+            'slug' => 'late-night-diner-'.\Illuminate\Support\Str::random(6),
+            'type' => 'restaurant',
+            'phone' => '+923001234567',
+            'currency' => 'PKR',
+            'timezone' => 'Asia/Karachi',
+        ]);
+
+        \App\Models\BusinessMember::create([
+            'business_id' => $business->id,
+            'user_id' => $user->id,
+            'role' => 'owner',
+            'is_active' => true,
+        ]);
+        \App\Domain\MultiTenancy\CurrentBusinessResolver::set($business);
+
+        $workspaceService = app(\App\Services\WorkspaceService::class);
+
+        // 1. Save opening time 09:00 and next-day closing 03:00
+        $updatedBiz = $workspaceService->updateWorkspace($business, [
+            'opening_time' => '09:00',
+            'closing_time' => '03:00',
+        ]);
+
+        // 2. Assert persisted values in database (BusinessHour for days 0-6)
+        $hours = $updatedBiz->hours()->orderBy('day_of_week')->get();
+        $this->assertCount(7, $hours);
+        foreach ($hours as $h) {
+            $this->assertEquals('09:00:00', $h->open_time);
+            $this->assertEquals('03:00:00', $h->close_time);
+            $this->assertFalse((bool) $h->is_closed);
+        }
+
+        // 3. Assert getCurrentWorkspace representation returns 9:00 AM and 3:00 AM
+        $workspaceData = $workspaceService->getCurrentWorkspace($user);
+        $this->assertEquals('9:00 AM', $workspaceData['opening_time']);
+        $this->assertEquals('3:00 AM', $workspaceData['closing_time']);
+
+        // 4. Assert restaurant open/closed calculation:
+        // Case A: 11:00 PM (23:00) -> OPEN
+        $at11pm = Carbon::parse('2026-10-15 23:00:00', 'Asia/Karachi');
+        $statusAt11pm = $this->service->resolve($updatedBiz, $at11pm);
+        $this->assertTrue($statusAt11pm['is_open'], 'Restaurant must be OPEN at 11:00 PM');
+        $this->assertEquals('OPEN', $statusAt11pm['status']);
+
+        // Overnight carryover from Thursday applies on Friday until (but not including) 03:00.
+        foreach ([
+            '2026-10-16 01:27:00' => true,
+            '2026-10-16 02:59:00' => true,
+            '2026-10-16 03:00:00' => false,
+            '2026-10-16 08:59:00' => false,
+        ] as $time => $expectedOpen) {
+            $status = $this->service->resolve($updatedBiz, Carbon::parse($time, 'Asia/Karachi'));
+            $this->assertSame($expectedOpen, $status['is_open'], "Unexpected status at {$time} Asia/Karachi");
+        }
+
+        $customer = \App\Models\Customer::create([
+            'business_id' => $updatedBiz->id,
+            'name' => 'Late-night customer',
+            'phone' => '+923001112233',
+        ]);
+        $conversation = \App\Models\Conversation::create([
+            'business_id' => $updatedBiz->id,
+            'customer_id' => $customer->id,
+            'status' => 'active',
+            'ai_status' => 'bot_active',
+        ]);
+        $clearMessage = \App\Models\Message::create([
+            'business_id' => $updatedBiz->id,
+            'conversation_id' => $conversation->id,
+            'client_message_id' => 'msg_clear_status_invariant',
+            'direction' => 'inbound',
+            'sender_type' => 'customer',
+            'content' => 'Clear',
+            'status' => 'received',
+        ]);
+
+        $at127 = Carbon::parse('2026-10-16 01:27:00', 'Asia/Karachi');
+        $beforeClear = $this->service->resolve($updatedBiz, $at127);
+        app(ConversationSessionManager::class)->handleResetCommand($conversation, $clearMessage);
+        $afterClear = $this->service->resolve($updatedBiz, $at127);
+        $this->assertSame($beforeClear['is_open'], $afterClear['is_open']);
+    }
+
+    public function test_ai_context_and_proposals_use_an_absolute_sixty_minute_window_without_mutating_cart_or_history(): void
+    {
+        $business = Business::create([
+            'name' => 'Context Cafe', 'slug' => 'context-cafe', 'type' => 'restaurant',
+            'phone' => '+923001234568', 'currency' => 'PKR', 'timezone' => 'Asia/Karachi',
+        ]);
+        $customer = \App\Models\Customer::create(['business_id' => $business->id, 'name' => 'Ali', 'phone' => '+923001122336']);
+        $conversation = \App\Models\Conversation::create(['business_id' => $business->id, 'customer_id' => $customer->id, 'status' => 'active', 'ai_status' => 'bot_active', 'metadata' => ['ai_session_started_at' => now()->subMinutes(59)->toIso8601String()]]);
+        $recent = \App\Models\Message::create(['business_id' => $business->id, 'conversation_id' => $conversation->id, 'client_message_id' => 'context-59', 'direction' => 'inbound', 'sender_type' => 'customer', 'content' => 'include at 59', 'status' => 'received', 'created_at' => now()->subMinutes(59), 'updated_at' => now()->subMinutes(59)]);
+        $old = \App\Models\Message::create(['business_id' => $business->id, 'conversation_id' => $conversation->id, 'client_message_id' => 'context-61', 'direction' => 'inbound', 'sender_type' => 'customer', 'content' => '2 Context Burger', 'status' => 'received', 'created_at' => now()->subMinutes(61), 'updated_at' => now()->subMinutes(61)]);
+        $incoming = \App\Models\Message::create(['business_id' => $business->id, 'conversation_id' => $conversation->id, 'client_message_id' => 'context-now', 'direction' => 'inbound', 'sender_type' => 'customer', 'content' => 'menu?', 'status' => 'received']);
+        $cart = \App\Models\Cart::create(['business_id' => $business->id, 'conversation_id' => $conversation->id, 'customer_id' => $customer->id, 'cart_type' => 'restaurant', 'status' => 'active', 'subtotal' => 0, 'delivery_fee' => 0, 'discount' => 0, 'total' => 0, 'version' => 1]);
+        $capturedHistory = [];
+        $runtime = $this->createMock(AgentRuntime::class);
+        $runtime->method('run')->willReturnCallback(function ($instruction, $messages) use (&$capturedHistory) {
+            $capturedHistory = $messages;
+            return ['success' => true, 'reply' => 'Menu available hai.', 'handoff_required' => false, 'intent' => 'general_query', 'confidence' => 1, 'used_tools' => [], 'tool_traces' => []];
+        });
+        (new NativeChatbotEngine($runtime, app(AiProfileResolver::class), $this->service))->respond($conversation, $incoming);
+        $historyText = collect($capturedHistory)->pluck('text')->all();
+        $this->assertContains('include at 59', $historyText);
+        $this->assertNotContains('2 Context Burger', $historyText);
+        $this->assertDatabaseHas('messages', ['id' => $old->id]);
+        $this->assertSame('active', $cart->fresh()->status);
+
+        $category = \App\Models\MenuCategory::create(['business_id' => $business->id, 'name' => 'Burgers']);
+        $item = \App\Models\MenuItem::create(['business_id' => $business->id, 'category_id' => $category->id, 'name' => 'Context Burger', 'price' => 500, 'is_available' => true]);
+        $proposal = app(\App\Domain\AI\Tools\ProposeItemTool::class)->execute(['item_id' => (string) $item->id], ['business_id' => $business->id, 'conversation_id' => $conversation->id, 'incoming_text' => 'price kya hai?']);
+        $this->assertFalse($proposal['success']);
+        $this->assertSame('CUSTOMER_INTENT_UNGROUNDED', $proposal['error']);
     }
 }

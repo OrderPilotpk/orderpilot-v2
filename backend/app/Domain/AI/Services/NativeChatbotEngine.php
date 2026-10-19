@@ -46,8 +46,20 @@ class NativeChatbotEngine implements ChatbotEngine
             || ! empty($incomingMessage->metadata['is_diagnostic'])
             || ! empty($incomingMessage->metadata['diagnostic_read_only']);
 
-        // 0. Intercept deterministic session reset commands before LLM execution
+        // 0. Explicit slash control commands bypass the LLM; natural-language resets use Reset_Session.
         if ($this->sessionManager->isResetCommand($incomingMessage->content)) {
+            if ($isDiagnosticReadOnly) {
+                return [
+                    'success' => true,
+                    'reply' => 'Diagnostic read-only mode: the reset command was not applied.',
+                    'intent' => 'reset_session',
+                    'confidence' => 1.0,
+                    'used_tools' => [],
+                    'tool_traces' => [],
+                    'diagnostic_read_only' => true,
+                ];
+            }
+
             return $this->sessionManager->handleResetCommand($conversation, $incomingMessage);
         }
 
@@ -70,6 +82,16 @@ class NativeChatbotEngine implements ChatbotEngine
         $profile = $this->profileResolver->resolve($business);
         $profileTools = $profile->getAllowedTools($business);
         $allowedTools = $this->capabilitiesResolver->filterAllowedTools($business, $profileTools);
+        $postMutation = is_array($options['authoritative_post_mutation'] ?? null)
+            ? $options['authoritative_post_mutation'] : null;
+        $replyAuthority = $postMutation['authorization_context'] ?? null;
+        if ($postMutation !== null && ! ($replyAuthority instanceof ServerIssuedAuthorizationContext
+            && $replyAuthority->verify($businessId, (string) $conversation->id, ServerIssuedAuthorizationContext::OP_CART_REPLY))) {
+            $postMutation = null;
+        }
+        if ($postMutation !== null) {
+            $allowedTools = [];
+        }
 
         if ($isDiagnosticReadOnly) {
             // Strip all mutating tools in diagnostic mode
@@ -79,7 +101,12 @@ class NativeChatbotEngine implements ChatbotEngine
                 'Update_Quantity',
                 'Update_Cart_Addons',
                 'Remove_From_Cart',
+                'Reset_Session',
+                'Set_Customer_Name',
+                'Submit_Payment_Receipt',
+                'Propose_Item',
                 'Create_Order',
+                'Decline_Order',
             ];
             $allowedTools = array_values(array_filter($allowedTools, fn ($t) => ! in_array($t, $mutatingTools, true)));
         }
@@ -91,6 +118,8 @@ class NativeChatbotEngine implements ChatbotEngine
         $sessionStart = $this->sessionManager->getSessionStartedAt($conversation);
         $historyQuery = $conversation->messages()
             ->where('id', '!=', $incomingMessage->id)
+            // Context age is an absolute database timestamp boundary, independent of business timezone.
+            ->where('created_at', '>=', now()->subMinutes(60))
             ->where(function ($q) {
                 $q->whereNull('metadata->is_diagnostic')
                     ->orWhere('metadata->is_diagnostic', false);
@@ -132,7 +161,7 @@ class NativeChatbotEngine implements ChatbotEngine
         $audioBase64 = $incomingMessage->metadata['audio_base64'] ?? null;
         $audioMimeType = $incomingMessage->metadata['audio_mime_type'] ?? 'audio/ogg';
         $voiceFilePath = $incomingMessage->metadata['voice_file_path']
-            ?? $incomingMessage->metadata['media_path']
+            ?? (in_array($incomingMessage->message_type, ['audio', 'voice'], true) ? ($incomingMessage->metadata['media_path'] ?? null) : null)
             ?? $incomingMessage->metadata['file_path']
             ?? null;
 
@@ -155,9 +184,13 @@ class NativeChatbotEngine implements ChatbotEngine
             }
         }
 
-        $isVoice = $incomingMessage->message_type === 'audio'
+        $isVoice = in_array($incomingMessage->message_type, ['audio', 'voice'], true)
             || ! empty($audioBase64)
-            || (! empty($resolvedVoicePath) && file_exists($resolvedVoicePath));
+            || (! empty($resolvedVoicePath) && file_exists($resolvedVoicePath) && ($incomingMessage->metadata['media_type'] ?? null) === 'audio');
+
+        $image = $incomingMessage->message_type === 'image' || ($incomingMessage->metadata['media_type'] ?? null) === 'image'
+            ? $this->loadInboundImage($incomingMessage, $businessId)
+            : null;
 
         $inputModality = $isVoice ? 'voice' : 'text';
 
@@ -198,8 +231,22 @@ class NativeChatbotEngine implements ChatbotEngine
             $allowedTools,
             $options
         );
+        if ($postMutation !== null) {
+            $systemInstruction .= "\n\nThis customer turn's cart action has ALREADY been completed by the server. "
+                .'Do not call tools or perform another action. Reply in your own words using only these authoritative facts. '
+                .'Mention every persisted item, the current cart total, and ask for the unresolved choice if one exists. '
+                .'Never claim an uncommitted item was added. Facts: '
+                .json_encode($postMutation['facts'] ?? [], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        }
+        if ($incomingMessage->message_type === 'image' || ($incomingMessage->metadata['media_type'] ?? null) === 'image') {
+            $systemInstruction .= $image !== null
+                ? "\n\nThe customer's current image is attached. Inspect it before deciding whether it is a payment receipt. An image alone does not verify payment."
+                : "\n\nThe customer sent an image, but visual content is unavailable. Do not infer it is a receipt or claim to have inspected it; ask for clarification or a smaller supported image.";
+        } elseif ($incomingMessage->message_type === 'document') {
+            $systemInstruction .= "\n\nThe customer sent a document, but its contents are not visible. Treat it as a payment receipt only if the customer explicitly identifies it as one in their message; otherwise ask what it contains.";
+        }
 
-        if (empty($audioBase64) && ! empty($resolvedVoicePath) && file_exists($resolvedVoicePath) && $business->hasFeature('voice_ordering')) {
+        if ($isVoice && empty($audioBase64) && ! empty($resolvedVoicePath) && file_exists($resolvedVoicePath) && $business->hasFeature('voice_ordering')) {
             try {
                 $audioBase64 = base64_encode(file_get_contents($resolvedVoicePath));
             } catch (\Throwable $e) {
@@ -218,10 +265,14 @@ class NativeChatbotEngine implements ChatbotEngine
             'incoming_message_id' => (string) $incomingMessage->id,
             'audio_base64' => $audioBase64,
             'audio_mime_type' => $audioMimeType,
+            'image_base64' => $image['base64'] ?? null,
+            'image_mime_type' => $image['mime_type'] ?? null,
+            'input_media_type' => $incomingMessage->message_type,
             'input_modality' => $inputModality,
             'diagnostic_read_only' => $isDiagnosticReadOnly,
             'trusted_programmatic_context' => ! empty($options['trusted_programmatic_context']) && $options['trusted_programmatic_context'] === true,
             'target_language' => $targetLanguage,
+            'preexecuted_tool_traces' => $postMutation['tool_traces'] ?? [],
         ];
 
         $startTime = microtime(true);
@@ -329,6 +380,7 @@ class NativeChatbotEngine implements ChatbotEngine
                 'quality_degraded' => (bool) ($result['quality_degraded'] ?? false),
                 'factual_validation_status' => $result['factual_validation_status'] ?? null,
                 'factual_violations' => $result['factual_violations'] ?? [],
+                'checkout_summary_ready' => $result['checkout_summary_ready'] ?? null,
             ];
 
         } catch (\Throwable $e) {
@@ -395,17 +447,53 @@ class NativeChatbotEngine implements ChatbotEngine
         return $this->operatingHoursService->resolve($business);
     }
 
+    /** @return array{base64: string, mime_type: string}|null */
+    private function loadInboundImage(Message $message, string $businessId): ?array
+    {
+        $relative = str_replace('\\', '/', (string) ($message->metadata['media_path'] ?? ''));
+        if ($relative === '' || str_contains($relative, '..')) {
+            return null;
+        }
+
+        if (str_starts_with($relative, "whatsapp_media/{$businessId}/")) {
+            $candidate = storage_path('app/private/'.$relative);
+        } elseif (str_starts_with($relative, "private/payment_receipts/receipt_{$businessId}_")) {
+            $candidate = storage_path('app/'.$relative);
+        } else {
+            return null;
+        }
+
+        $privateRoot = realpath(storage_path('app/private'));
+        $resolved = realpath($candidate);
+        if ($privateRoot === false || $resolved === false
+            || ! str_starts_with($resolved, $privateRoot.DIRECTORY_SEPARATOR)
+            || ! is_file($resolved) || filesize($resolved) > 3_500_000) {
+            return null;
+        }
+
+        $bytes = file_get_contents($resolved);
+        if ($bytes === false || $bytes === '') {
+            return null;
+        }
+        $mime = app(\App\Services\PaymentReceiptStorageService::class)->detectMimeFromSignature($bytes);
+        if (! in_array($mime, ['image/jpeg', 'image/png', 'image/webp', 'image/gif'], true)) {
+            return null;
+        }
+
+        return ['base64' => base64_encode($bytes), 'mime_type' => $mime];
+    }
+
     private function sanitizeMessageForAiHistory(Message $m): array
     {
         $role = in_array($m->sender_type, ['customer', 'client'], true) ? 'customer' : 'assistant';
         $type = strtolower((string) $m->message_type);
 
         if ($type === 'image') {
-            return ['role' => $role, 'text' => '[Menu flyer image sent to customer]'];
+            return ['role' => $role, 'text' => $role === 'customer' ? '[Customer sent an image]' : '[Menu flyer image sent to customer]'];
         }
 
         if ($type === 'document') {
-            return ['role' => $role, 'text' => '[Menu flyer document sent to customer]'];
+            return ['role' => $role, 'text' => $role === 'customer' ? '[Customer sent a document]' : '[Menu flyer document sent to customer]'];
         }
 
         if ($type === 'audio') {

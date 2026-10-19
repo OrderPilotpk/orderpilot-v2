@@ -39,11 +39,13 @@ class OrderConfirmationGuard
         'order confirm kar do',
         'order confirm kardo',
         'order confirm krdo',
+        'order confirm kr do',
         'confirm kar dein',
         'confirm kardein',
         'confirm kar do',
         'confirm kardo',
         'confirm krdo',
+        'confirm kr do',
         'bilkul confirm',
         'bilkul confirm kardo',
         'bilkul confirm krdo',
@@ -72,20 +74,39 @@ class OrderConfirmationGuard
         'kar do',
         'kardo',
         'krdo',
+        'kr do',
+        'kro',
+        'kar kro',
         'sahi hai',
         'han krdo',
         'haan krdo',
         'han kardo',
         'haan kardo',
+        'han kro',
+        'haan kro',
+        'g krdo',
+        'g kardo',
+        'g kro',
+        'ji krdo',
+        'jee krdo',
+        'ji kardo',
+        'jee kardo',
+        'ji kro',
+        'jee kro',
         'ji confirm krdo',
         'ji confirm kardo',
         'ji confirm',
         'han confirm',
         'haan confirm',
+        'confirm kr order',
+        'confirm kar order',
+        'order confirm kro',
+        'confirm kro',
         'bilkul',
         'ji bilkul',
         'bilkul krdo',
         'bilkul kardo',
+        'bilkul kro',
         'sahi hai krdo',
         'theek hai krdo',
         'bhai krdo',
@@ -93,6 +114,8 @@ class OrderConfirmationGuard
         'haan ji',
         'ji haan',
         'ji han',
+        'ye',
+        'yup',
     ];
 
     /**
@@ -204,6 +227,7 @@ class OrderConfirmationGuard
         $conv = $conversation->fresh() ?? $conversation;
         $metadata = $conv->metadata ?? [];
         $metadata['pending_order_confirmation'] = $snapshot;
+        unset($metadata['pending_clarification']);
 
         if ($fulfillmentType === 'delivery' && ! empty($deliveryAddress) && ! empty($deliveryAddressSource)) {
             $existingState = $metadata['delivery_address_state'] ?? [];
@@ -465,6 +489,26 @@ class OrderConfirmationGuard
             }
         }
 
+        // Check if any sub-clause in original raw text is an explicit confirmation (e.g. "bhai msla kia h.... confirm kr order")
+        $clauses = array_filter(preg_split('/(?:[.!?\n;,\x{060C}\x{061B}]+|\.{2,})/u', $text));
+        if (count($clauses) > 1) {
+            foreach ($clauses as $clause) {
+                $clauseNorm = $this->normalizeText($clause);
+                if ($clauseNorm !== '' && $clauseNorm !== $normalized && $this->isExplicitConfirmation($clauseNorm)) {
+                    return true;
+                }
+            }
+        }
+
+        // Check if text ends with a distinct, explicit multi-word confirmation command
+        foreach (self::CONFIRMATION_ALLOWLIST as $allowed) {
+            if (str_contains($allowed, 'confirm') || str_contains($allowed, 'place')) {
+                if (str_ends_with($normalized, ' '.$allowed) || str_ends_with($withoutHonorifics, ' '.$allowed)) {
+                    return true;
+                }
+            }
+        }
+
         return false;
     }
 
@@ -478,7 +522,7 @@ class OrderConfirmationGuard
             return true;
         }
 
-        return in_array($this->normalizeText($text), ['g', 'g yes'], true);
+        return in_array($this->normalizeText($text), ['g', 'g yes', 'g krdo', 'g kardo', 'g kro', 'ye', 'yup'], true);
     }
 
     /**
@@ -522,18 +566,23 @@ class OrderConfirmationGuard
         Conversation $conversation,
         ?string $confirmedByMessageId,
         Cart $cart,
-        array $currentParams = []
+        array $currentParams = [],
+        bool $semanticToolDecision = false
     ): bool {
         $pending = $this->getPending($conversation);
         if (! $pending || ($pending['state'] ?? '') !== self::STATE_AWAITING) {
             return false;
         }
 
-        // A pending item/variant clarification strictly blocks earlier confirmation from creating an order
+        // A pending item/variant clarification strictly blocks confirmation only if created after the confirmation was prepared
         $grounder = app(CustomerChoiceGrounder::class);
         $pendingClarification = $grounder->peekPendingClarification($conversation);
         if ($pendingClarification && (! empty($pendingClarification['is_valid']) || ($pendingClarification['_validity'] ?? '') === 'active')) {
-            return false;
+            $clarificationCreatedAt = ! empty($pendingClarification['created_at']) ? Carbon::parse($pendingClarification['created_at']) : null;
+            $snapshotCreatedAt = ! empty($pending['created_at']) ? Carbon::parse($pending['created_at']) : null;
+            if ($clarificationCreatedAt && $snapshotCreatedAt && $clarificationCreatedAt->greaterThan($snapshotCreatedAt)) {
+                return false;
+            }
         }
 
         // Fail closed: confirmation cannot succeed before customer-facing summary is issued
@@ -617,7 +666,7 @@ class OrderConfirmationGuard
         }
 
         // 5. Verify affirmative content
-        if (! $this->isExplicitFinalConfirmation((string) $message->content)) {
+        if (! $semanticToolDecision && ! $this->isExplicitFinalConfirmation((string) $message->content)) {
             return false;
         }
 
@@ -726,6 +775,7 @@ class OrderConfirmationGuard
         $pending['state'] = self::STATE_AUTHORIZED;
         $pending['authorized'] = true;
         $pending['confirmed_by_message_id'] = (string) $message->id;
+        $pending['consent_source'] = $semanticToolDecision ? 'model_tool_decision' : 'legacy_phrase_match';
         $pending['confirmed_at'] = now()->toIso8601String();
 
         $conv = $conversation->fresh() ?? $conversation;
@@ -751,7 +801,11 @@ class OrderConfirmationGuard
         $grounder = app(CustomerChoiceGrounder::class);
         $pendingClarification = $grounder->peekPendingClarification($conversation);
         if ($pendingClarification && (! empty($pendingClarification['is_valid']) || ($pendingClarification['_validity'] ?? '') === 'active')) {
-            throw new InvalidArgumentException('PENDING_CLARIFICATION_ACTIVE: Cannot confirm order while item or variant clarification is pending.');
+            $clarificationCreatedAt = ! empty($pendingClarification['created_at']) ? Carbon::parse($pendingClarification['created_at']) : null;
+            $snapshotCreatedAt = ! empty($pending['created_at']) ? Carbon::parse($pending['created_at']) : null;
+            if ($clarificationCreatedAt && $snapshotCreatedAt && $clarificationCreatedAt->greaterThan($snapshotCreatedAt)) {
+                throw new InvalidArgumentException('PENDING_CLARIFICATION_ACTIVE: Cannot confirm order while item or variant clarification is pending.');
+            }
         }
 
         if ((string) ($pending['business_id'] ?? '') !== (string) $conversation->business_id ||
@@ -920,7 +974,8 @@ class OrderConfirmationGuard
             throw new InvalidArgumentException('STALE_FINAL_CONFIRMATION: Cannot prove causality in same-second scenario without prompt message ID.');
         }
 
-        if (! $this->isExplicitFinalConfirmation((string) $message->content)) {
+        if (($pending['consent_source'] ?? null) !== 'model_tool_decision'
+            && ! $this->isExplicitFinalConfirmation((string) $message->content)) {
             throw new InvalidArgumentException('STALE_FINAL_CONFIRMATION: Confirmation message does not contain affirmative consent.');
         }
 
@@ -938,10 +993,61 @@ class OrderConfirmationGuard
     }
 
     /**
+     * Discard a pending checkout only for a later, genuine customer turn.
+     * The conversational decision comes from the tool call, not text matching.
+     */
+    public function decline(Conversation $conversation, ?string $messageId): bool
+    {
+        $pending = $this->getPending($conversation);
+        if (! $pending || ($pending['state'] ?? '') !== self::STATE_AWAITING
+            || empty($pending['prompt_issued']) || empty($pending['prompt_issued_at'])
+            || empty($messageId)) {
+            return false;
+        }
+
+        $message = Message::find($messageId);
+        if (! $message || ! $this->isValidCustomerMessage($message, $conversation)
+            || (string) ($pending['prepared_from_message_id'] ?? '') === (string) $message->id) {
+            return false;
+        }
+
+        $promptMessage = ! empty($pending['prompt_message_id'])
+            ? Message::find($pending['prompt_message_id'])
+            : null;
+        if (! $promptMessage || ! in_array($promptMessage->status, ['sent', 'queued', 'delivered', 'read'], true)) {
+            return false;
+        }
+
+        $messageCreatedAt = Carbon::parse($message->created_at);
+        $promptCreatedAt = Carbon::parse($promptMessage->created_at);
+        if ($messageCreatedAt->lt($promptCreatedAt)
+            || ($messageCreatedAt->isSameSecond($promptCreatedAt)
+                && ! $this->isPersistedStrictlyAfter($message, $promptMessage))) {
+            return false;
+        }
+
+        $this->clear($conversation);
+
+        return true;
+    }
+
+    /**
      * Safely format confirmation required response array for tool returns / LLM (without token).
      */
     public function formatConfirmationRequiredResponse(array $pending): array
     {
+        $cart = ! empty($pending['cart_id'])
+            ? Cart::with('items')->find($pending['cart_id'])
+            : null;
+        $items = $cart?->items->map(fn ($item) => [
+            'name' => (string) $item->item_name_snapshot,
+            'variant' => $item->variant_name_snapshot,
+            'quantity' => (int) $item->quantity,
+            'unit_price' => (float) $item->unit_price,
+            'line_total' => (float) $item->line_total,
+            'add_ons' => $item->add_ons_snapshot ?? [],
+        ])->values()->all() ?? [];
+
         return [
             'success' => false,
             'error' => 'FINAL_CONFIRMATION_REQUIRED',
@@ -955,7 +1061,8 @@ class OrderConfirmationGuard
             'delivery_address' => $pending['delivery_address'] ?? null,
             'delivery_address_source' => $pending['delivery_address_source'] ?? null,
             'payment_method' => $pending['payment_method'] ?? 'cod',
-            'message' => 'FINAL CONFIRMATION REQUIRED: Please show the customer their complete order summary (subtotal, delivery fee, payment method, delivery address if applicable, total) and ask for explicit confirmation (e.g. "Kya main aap ka order confirm kar doon?") before calling Create_Order.',
+            'items' => $items,
+            'message' => 'FINAL CONFIRMATION REQUIRED: Present the verified summary facts and ask for explicit customer consent in your own words before calling Create_Order again.',
         ];
     }
 

@@ -320,6 +320,20 @@ class BedrockRuntimeTest extends TestCase
         Http::assertSentCount(2);
     }
 
+    public function test_image_serialization_uses_bedrock_image_block(): void
+    {
+        $client = new BedrockLlmClient;
+        $translate = new \ReflectionMethod($client, 'translateMessagesToBedrockConverse');
+        $messages = $translate->invoke($client, [AiMessage::user([
+            AiMessagePart::image('image/jpeg', base64_encode('image bytes')),
+            AiMessagePart::text('Inspect this image'),
+        ])]);
+
+        $this->assertSame('jpeg', $messages[0]['content'][0]['image']['format']);
+        $this->assertSame('image bytes', $messages[0]['content'][0]['image']['source']['bytes']);
+        $this->assertSame('Inspect this image', $messages[0]['content'][1]['text']);
+    }
+
     /** Test end-to-end: Managed Audio uses transitionalVoiceModel (Gemini) and NEVER receives Bedrock model ID. */
     public function test_end_to_end_managed_voice_never_contains_bedrock_model_id(): void
     {

@@ -81,3 +81,16 @@ entities.json
 # Playwright Test Outputs
 **/test-results/
 **/playwright-report/
+
+# Scratch & Debug Dumps
+*.diff
+*.patch
+*.zip
+*.log
+backend/*.log
+backend/extracted_*.log
+backend/*_dump.txt
+backend/dump_*.php
+backend/check_*.php
+backend/inspect_*.php
+backend/trace_*.php

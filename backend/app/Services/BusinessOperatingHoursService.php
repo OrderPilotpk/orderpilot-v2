@@ -87,7 +87,7 @@ class BusinessOperatingHoursService
                 // Check today's interval starting today
                 if ($openHourMin < $closeHourMin) {
                     // Same day daytime interval e.g. 09:00 -> 22:00
-                    if ($currentHourMin >= $openHourMin && $currentHourMin <= $closeHourMin) {
+                    if ($currentHourMin >= $openHourMin && $currentHourMin < $closeHourMin) {
                         $isOpen = true;
                         $activeSourceDay = $dayName;
                     }
@@ -118,7 +118,7 @@ class BusinessOperatingHoursService
                         $yOpenH = date('H:i', $yOpenTs);
                         $yCloseH = date('H:i', $yCloseTs);
 
-                        if ($yOpenH > $yCloseH && $currentHourMin <= $yCloseH) {
+                        if ($yOpenH > $yCloseH && $currentHourMin < $yCloseH) {
                             $isOpen = true;
                             $activeSourceDay = $daysMap[$yesterdayDay] ?? 'Yesterday';
                         }
@@ -177,9 +177,9 @@ class BusinessOperatingHoursService
 
             $isOpen = false;
             if ($openHourMin < $closeHourMin) {
-                $isOpen = ($currentHourMin >= $openHourMin && $currentHourMin <= $closeHourMin);
+                $isOpen = ($currentHourMin >= $openHourMin && $currentHourMin < $closeHourMin);
             } elseif ($openHourMin > $closeHourMin) {
-                $isOpen = ($currentHourMin >= $openHourMin || $currentHourMin <= $closeHourMin);
+                $isOpen = ($currentHourMin >= $openHourMin || $currentHourMin < $closeHourMin);
             } else {
                 $isOpen = true;
             }

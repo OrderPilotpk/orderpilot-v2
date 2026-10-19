@@ -10,20 +10,12 @@ use App\Domain\AI\Runtime\BusinessApiRuntimeNotEnabledException;
 use App\Domain\AI\Services\CatalogFactualValidator;
 use App\Domain\AI\Services\ConversationSessionManager;
 use App\Domain\AI\Services\CustomerChoiceGrounder;
-use App\Domain\AI\Services\DeliveryAddressGrounder;
 use App\Domain\AI\Services\OrderConfirmationGuard;
+use App\Domain\AI\Services\ServerIssuedAuthorizationContext;
 use App\Domain\AI\Tools\AddToCartTool;
-use App\Domain\AI\Tools\BrowseCatalogTool;
-use App\Domain\AI\Tools\CreateOrderTool;
-use App\Domain\AI\Tools\GetCartTool;
-use App\Domain\AI\Tools\SetDeliveryAddressTool;
-use App\Domain\Knowledge\Services\FaqSearchService;
 use App\Domain\Chatbot\Services\ConversationTurnClaimManager;
 use App\Domain\Chatbot\Services\ConversationTurnPreflightValidator;
-use App\Domain\CommercialBilling\CommercialOrderIntakeGuard;
 use App\Domain\Restaurant\Services\MenuFlyerService;
-use App\Domain\Restaurant\Services\PaymentMethodResolver;
-use App\Domain\Restaurant\Services\RestaurantCartService;
 use App\Events\ConversationUpdated;
 use App\Events\MessageCreated;
 use App\Models\AiRun;
@@ -31,10 +23,7 @@ use App\Models\Cart;
 use App\Models\Conversation;
 use App\Models\MenuItem;
 use App\Models\Message;
-use App\Models\RestaurantOrder;
 use App\Models\WhatsAppConnection;
-use App\Services\BusinessPaymentMethodService;
-use App\Services\PaymentReceiptStorageService;
 use App\Services\SensitiveDataRedactor;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Cache\LockTimeoutException;
@@ -47,6 +36,7 @@ use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
+use InvalidArgumentException;
 
 class ProcessConversationMessage implements ShouldQueue
 {
@@ -121,7 +111,7 @@ class ProcessConversationMessage implements ShouldQueue
 
             $connection = $preflight->connection;
 
-            // 4. Deterministic reset interceptor (/reset, /clear, reset, clear, start over, new order, etc.)
+            // 4. Explicit slash control commands bypass the bot; natural-language resets use Reset_Session.
             $sessionManager = app(ConversationSessionManager::class);
             if ($sessionManager->isResetCommand($message->content)) {
                 $resetResult = $sessionManager->handleResetCommand($conversation, $message);
@@ -152,52 +142,6 @@ class ProcessConversationMessage implements ShouldQueue
             $conversation->refresh();
             $conversation->loadMissing(['business', 'customer']);
 
-            if ($this->isGreetingOnly($message, $trimmedContent)) {
-                $grounder = app(CustomerChoiceGrounder::class);
-                $isAlreadyGreeted = $grounder->isAlreadyGreeted($conversation);
-                $grounder->recordGreeting($conversation);
-
-                if ($isAlreadyGreeted) {
-                    $replyText = 'Ji kahiye, main aap ki kya madad kar sakta hoon?';
-                } else {
-                    $englishGreeting = (bool) preg_match('/^\s*(?:hello|hi|hey)\s*[!.,?]*\s*$/iu', $trimmedContent);
-                    $replyText = ($englishGreeting ? 'Hello! ' : 'Walaikum Assalam! ')
-                        .($conversation->business?->name ?? 'Restaurant').' se khidmat mein hazir hain. Kya mangwana chahenge?';
-                }
-
-                $this->sendDeterministicReply($conversation, $replyText, [
-                    'intent' => 'greeting',
-                    'is_deterministic' => true,
-                    'is_repeated_greeting' => $isAlreadyGreeted,
-                    'source_message_id' => (string) $message->id,
-                    'reply_to_message_id' => (string) $message->id,
-                ]);
-
-                return;
-            }
-
-            // A menu request must produce real WhatsApp media, not an LLM-generated
-            // storage URL.  This also makes a new menu request work after Clear.
-            if ($this->isExplicitMenuRequest($message, $trimmedContent)) {
-                $catalog = app(BrowseCatalogTool::class)->execute([], [
-                    'business_id' => (string) $conversation->business_id,
-                ]);
-                $flyers = $catalog['flyer_images'] ?? [];
-
-                if (! empty($flyers)) {
-                    $this->sendDeterministicReply($conversation, 'Yeh raha hamara menu! 📜 Kya main aap ke liye kuch order note karoon?', [
-                        'intent' => 'menu_request',
-                        'is_deterministic' => true,
-                        'source_message_id' => (string) $message->id,
-                        'reply_to_message_id' => (string) $message->id,
-                    ]);
-                    $this->dispatchFlyerMedia($conversation, $flyers, (string) $message->id);
-
-                    return;
-                }
-            }
-
-            $this->captureExplicitCustomerName($conversation, $message, $trimmedContent);
             $cart = Cart::where('business_id', $conversation->business_id)
                 ->where('conversation_id', $conversation->id)
                 ->where('status', 'active')
@@ -205,215 +149,7 @@ class ProcessConversationMessage implements ShouldQueue
                 ->first();
 
             $grounder = app(CustomerChoiceGrounder::class);
-            $addressGrounder = app(DeliveryAddressGrounder::class);
             $confirmationGuard = app(OrderConfirmationGuard::class);
-
-            // A business-authored FAQ is already a grounded answer. Return it
-            // directly for a clearly informational turn so an LLM cannot ignore
-            // it or replace it with general-world knowledge. Operational facts
-            // stay on their structured tool paths because they must be live.
-            // A pending cart choice always wins over FAQ retrieval.  For example,
-            // "Cheesy Loaded Fries" is a valid FAQ phrase but, after the bot
-            // asked which fries the customer wants, it is a cart selection.
-            $hasActiveClarification = $grounder->peekPendingClarification($conversation) !== null;
-            $faqAnswer = $hasActiveClarification ? null : $this->groundedFaqAnswer($conversation, $trimmedContent);
-            if ($faqAnswer !== null) {
-                $this->sendDeterministicReply($conversation, $faqAnswer['answer'], [
-                    'intent' => 'knowledge_faq',
-                    'is_deterministic' => true,
-                    'knowledge_faq_id' => $faqAnswer['id'],
-                    'knowledge_score' => $faqAnswer['score'],
-                    'source_message_id' => (string) $message->id,
-                    'reply_to_message_id' => (string) $message->id,
-                ]);
-
-                return;
-            }
-
-            // 4.1 Deterministic Final-Confirmation Interceptor
-            $pendingConfirmation = $confirmationGuard->getPending($conversation);
-            $activeClarification = $grounder->peekPendingClarification($conversation);
-            if ($pendingConfirmation && ($pendingConfirmation['state'] ?? '') === OrderConfirmationGuard::STATE_AWAITING && (! $activeClarification || empty($activeClarification['is_valid']))) {
-                if ($confirmationGuard->isExplicitRejection($trimmedContent)) {
-                    $confirmationGuard->clear($conversation);
-                    $replyText = 'Aap ka order confirm nahi kiya gaya. Aap ki cart mehfooz hai, aap items edit ya naya order place kar sakte hain.';
-                    $this->sendDeterministicReply($conversation, $replyText, [
-                        'intent' => 'order_confirmation_rejected',
-                        'is_deterministic' => true,
-                        'source_message_id' => (string) $message->id,
-                        'reply_to_message_id' => (string) $message->id,
-                    ]);
-
-                    return;
-                }
-
-                if ($confirmationGuard->isExplicitFinalConfirmation($trimmedContent)) {
-                    $orderResult = app(CreateOrderTool::class)->execute([], [
-                        'business_id' => $conversation->business_id,
-                        'conversation_id' => $conversation->id,
-                        'incoming_message_id' => $message->id,
-                        'incoming_text' => $message->content,
-                    ]);
-                    $validator = app(CatalogFactualValidator::class);
-                    $toolTraces = [[
-                        'tool' => 'Create_Order',
-                        'result' => $orderResult,
-                    ]];
-                    $validationContext = [
-                        'business_id' => (string) $conversation->business_id,
-                        'conversation_id' => (string) $conversation->id,
-                    ];
-                    $verifiedOrder = ! empty($orderResult['success'])
-                        ? $validator->verifyPersistedOrder((string) $conversation->business_id, (string) $conversation->id, $orderResult)
-                        : null;
-
-                    if (! $verifiedOrder) {
-                        $validation = $validator->validate(
-                            'Is waqt order confirm nahi ho saka. Barah-e-karam dobara koshish karein.',
-                            $trimmedContent,
-                            $validationContext,
-                            $toolTraces
-                        );
-
-                        $this->sendDeterministicReply($conversation, $validation['reply'], [
-                            'intent' => 'order_creation_failed',
-                            'is_deterministic' => true,
-                            'factual_validation_status' => $validation['status'],
-                            'source_message_id' => (string) $message->id,
-                            'reply_to_message_id' => (string) $message->id,
-                        ]);
-
-                        return;
-                    }
-
-                    $canonicalMethod = (string) $verifiedOrder->payment_method;
-                    $orderNumber = (string) $verifiedOrder->order_number;
-                    $totalAmount = number_format((float) $verifiedOrder->total, 0);
-
-                    if (in_array($canonicalMethod, ['easypaisa', 'jazzcash', 'bank_transfer'], true)) {
-                        $paymentService = app(BusinessPaymentMethodService::class);
-                        $paymentResolution = $paymentService->resolve($conversation->business);
-                        $methodConfig = collect($paymentResolution['methods'])->firstWhere('code', $canonicalMethod);
-                        $accTitle = $methodConfig['account_title'] ?? '';
-                        $accNumber = $methodConfig['account_number'] ?? '';
-                        $bankName = $methodConfig['bank_name'] ?? '';
-                        $iban = $methodConfig['iban'] ?? '';
-
-                        $methodDetails = match ($canonicalMethod) {
-                            'easypaisa' => "EasyPaisa Account Details:\nAccount Title: {$accTitle}\nAccount Number: {$accNumber}",
-                            'jazzcash' => "JazzCash Account Details:\nAccount Title: {$accTitle}\nAccount Number: {$accNumber}",
-                            'bank_transfer' => "Bank Transfer Details:\nBank: {$bankName}\nAccount Title: {$accTitle}\nAccount Number: {$accNumber}".($iban ? "\nIBAN: {$iban}" : ''),
-                        };
-
-                        $replyText = "Order {$orderNumber} note ho gaya hai! Total: {$totalAmount} PKR.\n\n"
-                            ."{$methodDetails}\n\n"
-                            ."Payment ke baad receipt/screenshot bhej dein.\n"
-                            .'Payment verify hone ke baad order confirm hoga.';
-                    } else {
-                        $replyText = "Order {$orderNumber} receive ho gaya hai! ✅\n"
-                            ."Total Bill: {$totalAmount} PKR (Cash on Delivery).\n"
-                            .'Hamari team jald tayyari shuru karegi. Shukriya!';
-                    }
-
-                    $validation = $validator->validate($replyText, $trimmedContent, $validationContext, $toolTraces);
-
-                    $this->sendDeterministicReply($conversation, $validation['reply'], [
-                        'intent' => 'order_created',
-                        'source_message_id' => (string) $message->id,
-                        'reply_to_message_id' => (string) $message->id,
-                        'payment_method' => $canonicalMethod,
-                        'order_id' => (string) $verifiedOrder->id,
-                        'order_number' => $orderNumber,
-                        'total' => (float) $verifiedOrder->total,
-                        'is_deterministic' => true,
-                        'factual_validation_status' => $validation['status'],
-                    ]);
-
-                    return;
-                }
-            }
-
-            // 4.2 Cart read query interceptor
-            if (preg_match('/(?:^|\b)(?:cart|basket)\s*(?:dikha|bata|show|check|dekhna|dikhayein|me\s*(?:kya|kia|what)|mein\s*(?:kya|kia|what))|(?:total|bill)\s*(?:dikha|bata|show|check)/iu', $trimmedContent)) {
-                $cartTool = app(GetCartTool::class);
-                $cartResult = $cartTool->execute([], [
-                    'business_id' => $conversation->business_id,
-                    'conversation_id' => $conversation->id,
-                ]);
-                if (! empty($cartResult['is_empty'])) {
-                    $replyText = 'Aap ki cart abhi khali hai.';
-                } else {
-                    $itemsText = collect($cartResult['items'] ?? [])->map(function ($item) {
-                        $name = $item['name'] ?? 'Item';
-                        $variant = ! empty($item['variant']) ? " ({$item['variant']})" : '';
-                        $qty = (int) ($item['quantity'] ?? 1);
-                        $unitPrice = (float) ($item['unit_price'] ?? 0);
-                        $lineTotal = (float) ($item['line_total'] ?? 0);
-                        $line = "{$qty}x {$name}{$variant} @ Rs ".number_format($unitPrice, 0).' = Rs '.number_format($lineTotal, 0);
-
-                        if (! empty($item['add_ons']) && is_array($item['add_ons'])) {
-                            foreach ($item['add_ons'] as $addOn) {
-                                $line .= "\n   + ".(is_string($addOn) ? $addOn : ($addOn['name'] ?? 'Add-on'));
-                            }
-                        }
-
-                        return $line;
-                    })->implode("\n");
-
-                    $subtotal = (float) ($cartResult['subtotal'] ?? 0);
-                    $deliveryFee = $cartResult['delivery_fee'] !== null ? (float) $cartResult['delivery_fee'] : null;
-                    $total = (float) ($cartResult['total'] ?? $subtotal);
-
-                    $replyText = "Aap ki cart:\n{$itemsText}\n\nSubtotal: Rs ".number_format($subtotal, 0);
-                    if ($deliveryFee !== null) {
-                        $replyText .= "\nDelivery Fee: Rs ".number_format($deliveryFee, 0);
-                    }
-                    $replyText .= "\nTotal: Rs ".number_format($total, 0).'.';
-                }
-
-                if ($this->isStaleTurn($conversation, $message)) {
-                    Log::info("ProcessConversationMessage: Suppressing stale deterministic cart read reply for conversation {$conversation->id}.");
-
-                    return;
-                }
-
-                $this->sendDeterministicReply($conversation, $replyText, [
-                    'intent' => 'cart_read',
-                    'is_deterministic' => true,
-                    'cart_version' => $cartResult['version'] ?? 0,
-                    'total' => (float) ($cartResult['total'] ?? 0),
-                    'source_message_id' => (string) $message->id,
-                    'reply_to_message_id' => (string) $message->id,
-                ]);
-
-                return;
-            }
-
-            // An address is neither a menu request nor a cart mutation. Persist
-            // it through its dedicated tool and tell the customer the one real
-            // next checkout step, instead of letting the model turn it into an
-            // item-add failure.
-            if ($cart && $cart->items->isNotEmpty() && $this->looksLikeDeliveryAddress($trimmedContent)) {
-                $addressResult = app(SetDeliveryAddressTool::class)->execute([
-                    'delivery_address' => $trimmedContent,
-                ], [
-                    'business_id' => (string) $conversation->business_id,
-                    'conversation_id' => (string) $conversation->id,
-                    'incoming_message_id' => (string) $message->id,
-                    'incoming_text' => $message->content,
-                ]);
-
-                if (! empty($addressResult['success'])) {
-                    $this->sendDeterministicReply($conversation, 'Aap ka delivery address save ho gaya hai. Delivery order ke liye payment method bata dein, misal ke taur par Cash on Delivery.', [
-                        'intent' => 'delivery_address_saved',
-                        'is_deterministic' => true,
-                        'source_message_id' => (string) $message->id,
-                        'reply_to_message_id' => (string) $message->id,
-                    ]);
-
-                    return;
-                }
-            }
 
             // 4.3 Variant Selection Interceptor
             $pendingVariant = $grounder->getPendingClarification($conversation);
@@ -440,144 +176,37 @@ class ProcessConversationMessage implements ShouldQueue
                     ]);
 
                     if (! empty($mutation['success'])) {
-                        $grounder->clearPendingClarification($conversation);
-
-                        $convFresh = $conversation->fresh();
-                        $meta = $convFresh->metadata ?? [];
+                        $conversation = $conversation->fresh();
+                        $meta = $conversation->metadata ?? [];
                         if (isset($meta['pending_order_confirmation'])) {
                             $meta['pending_order_confirmation']['state'] = 'stale';
-                            $convFresh->update(['metadata' => $meta]);
-                            $conversation->metadata = $meta;
+                            $conversation->update(['metadata' => $meta]);
                         }
 
+                        $siblingAdded = $mutation['sibling_items_added'] ?? [];
+                        $nextVariantItem = $mutation['next_variant_item'] ?? null;
+                        $unresolvedAmbiguous = $mutation['unresolved_ambiguous'] ?? null;
+
                         $autoAddedNames = [];
-                        $receiptMutation = $mutation;
                         $mutationTraces = [[
                             'tool' => 'Add_To_Cart',
                             'result' => $mutation,
                         ]];
-                        $plan = $conversation->fresh()->metadata['pending_order_plan'] ?? null;
-                        $planCreatedAt = null;
-                        if (is_array($plan) && ! empty($plan['created_at'])) {
-                            try {
-                                $planCreatedAt = Carbon::parse($plan['created_at']);
-                            } catch (\Throwable) {
-                                $planCreatedAt = null;
-                            }
-                        }
-                        $isActivePlan = $planCreatedAt?->greaterThanOrEqualTo(now()->subMinutes(CustomerChoiceGrounder::PENDING_CLARIFICATION_TTL_MINUTES)) ?? false;
-                        $planIntents = $plan['intents'] ?? [];
-                        $isPlanForResolvedVariant = $isActivePlan && collect($planIntents)->contains(
-                            fn ($intent) => ($intent['state'] ?? '') === 'awaiting_variant'
-                                && (string) ($intent['menu_item_id'] ?? '') === (string) $pendingItem->id
-                        );
-                        if ($isPlanForResolvedVariant) {
-                            $remainingIntents = [];
-                            $unresolvedAmbiguous = null;
-
-                            foreach ($planIntents as $intent) {
-                                if (($intent['state'] ?? '') === 'ambiguous') {
-                                    $remainingIntents[] = $intent;
-                                    if ($unresolvedAmbiguous === null) {
-                                        $unresolvedAmbiguous = $intent;
-                                    }
-                                    continue;
-                                }
-
-                                // A single customer turn can contain more than one item
-                                // needing a variant. Keep every *other* unresolved variant
-                                // in the durable plan; the next one is promoted below.
-                                if (($intent['state'] ?? '') === 'awaiting_variant' || ! empty($intent['requires_variant'])) {
-                                    if ((string) ($intent['menu_item_id'] ?? '') !== (string) $pendingItem->id) {
-                                        $remainingIntents[] = $intent;
-                                    }
-                                    continue;
-                                }
-
-                                if (($intent['state'] ?? '') !== 'pending') {
-                                    continue;
-                                }
-
-                                $siblingItemId = (string) ($intent['menu_item_id'] ?? '');
-                                $siblingQuantity = (int) ($intent['quantity'] ?? 0);
-                                $siblingItem = Str::isUuid($siblingItemId)
-                                    ? MenuItem::where('business_id', $conversation->business_id)
-                                        ->whereKey($siblingItemId)
-                                        ->where('is_available', true)
-                                        ->first()
-                                    : null;
-
-                                if (! $siblingItem || $siblingQuantity < 1) {
-                                    continue;
-                                }
-
-                                $siblingMutation = app(AddToCartTool::class)->execute([
-                                    'item_id' => (string) $siblingItem->id,
-                                    'quantity' => $siblingQuantity,
-                                ], [
-                                    'business_id' => $conversation->business_id,
-                                    'conversation_id' => $conversation->id,
-                                    'trusted_programmatic_context' => true,
-                                ]);
-
-                                if (! empty($siblingMutation['success'])) {
-                                    $siblingName = (string) ($siblingMutation['added_item']['name'] ?? '');
-                                    if ($siblingName !== '') {
-                                        $autoAddedNames[] = ($siblingQuantity > 1 ? "{$siblingQuantity}x " : '').$siblingName;
-                                    }
-                                    $receiptMutation = $siblingMutation;
-                                    $mutationTraces[] = [
-                                        'tool' => 'Add_To_Cart',
-                                        'result' => $siblingMutation,
-                                    ];
-                                }
-                            }
-
-                            $freshConversation = $conversation->fresh();
-                            $metadata = $freshConversation->metadata ?? [];
-                            if (! empty($remainingIntents)) {
-                                $metadata['pending_order_plan'] = [
-                                    'created_at' => $plan['created_at'] ?? now()->toIso8601String(),
-                                    'intents' => $remainingIntents,
-                                ];
-                            } else {
-                                unset($metadata['pending_order_plan']);
-                            }
-                            $freshConversation->metadata = $metadata;
-                            $freshConversation->save();
-                            $conversation->metadata = $metadata;
-
-                            if ($unresolvedAmbiguous !== null) {
-                                $candidateItems = $unresolvedAmbiguous['candidate_items'] ?? [];
-                                $candidateIds = array_column($candidateItems, 'id');
-                                $candidateModels = MenuItem::where('business_id', $conversation->business_id)
-                                    ->whereIn('id', $candidateIds)
-                                    ->get();
-                                $grounder->storePendingItemClarification(
-                                    $conversation,
-                                    $candidateModels,
-                                    (int) ($unresolvedAmbiguous['quantity'] ?? 1)
-                                );
-                            } else {
-                                $nextVariantIntent = collect($remainingIntents)->first(
-                                    fn ($intent) => ($intent['state'] ?? '') === 'awaiting_variant'
-                                        || ! empty($intent['requires_variant'])
-                                );
-                                if (is_array($nextVariantIntent) && Str::isUuid((string) ($nextVariantIntent['menu_item_id'] ?? ''))) {
-                                    $nextVariantItem = MenuItem::where('business_id', $conversation->business_id)
-                                        ->whereKey($nextVariantIntent['menu_item_id'])
-                                        ->where('is_available', true)
-                                        ->with('variants')
-                                        ->first();
-                                    if ($nextVariantItem) {
-                                        $grounder->storePendingVariantClarification(
-                                            $conversation,
-                                            $nextVariantItem,
-                                            max(1, (int) ($nextVariantIntent['quantity'] ?? 1))
-                                        );
-                                    }
-                                }
-                            }
+                        foreach ($siblingAdded as $sib) {
+                            $sibQty = (int) ($sib['quantity'] ?? 1);
+                            $autoAddedNames[] = ($sibQty > 1 ? "{$sibQty}x " : '').$sib['name'];
+                            $mutationTraces[] = [
+                                'tool' => 'Add_To_Cart',
+                                'result' => [
+                                    'success' => true,
+                                    'added_item' => [
+                                        'name' => $sib['name'],
+                                        'quantity' => $sibQty,
+                                        'unit_price' => (float) ($sib['unit_price'] ?? 0),
+                                    ],
+                                    'total' => (float) ($mutation['total'] ?? 0),
+                                ],
+                            ];
                         }
 
                         $addedQty = (int) ($pendingVariant['quantity'] ?? 1);
@@ -587,13 +216,13 @@ class ProcessConversationMessage implements ShouldQueue
                         $firstAddedText = "{$qtyPrefix}{$itemName} ({$variantName})";
                         $allAdded = array_merge([$firstAddedText], $autoAddedNames);
                         $addedListText = implode(', ', $allAdded);
-                        $totalFormatted = number_format((float) ($receiptMutation['total'] ?? 0), 0);
+                        $totalFormatted = number_format((float) ($mutation['total'] ?? 0), 0);
 
                         $ambiguousPrompt = '';
-                        if (isset($unresolvedAmbiguous) && $unresolvedAmbiguous !== null) {
+                        if ($unresolvedAmbiguous !== null) {
                             $candNames = collect($unresolvedAmbiguous['candidate_items'] ?? [])->pluck('name')->implode(' ya ');
                             $ambiguousPrompt = " Barah-e-karam {$unresolvedAmbiguous['item_name']} ke liye batayein: {$candNames} mein se kaun sa item?";
-                        } elseif (isset($nextVariantItem) && $nextVariantItem) {
+                        } elseif ($nextVariantItem) {
                             $variantNames = $nextVariantItem->variants
                                 ->filter(fn ($variant) => $variant->is_available !== false)
                                 ->pluck('name')
@@ -606,7 +235,20 @@ class ProcessConversationMessage implements ShouldQueue
                             'business_id' => (string) $conversation->business_id,
                             'conversation_id' => (string) $conversation->id,
                         ], array_reverse($mutationTraces));
-                        $this->sendDeterministicReply($conversation, $validation['reply'], [
+                        $botReply = $this->composeGroundedMutationReply(
+                            $engine,
+                            $conversation,
+                            $message,
+                            $mutationTraces,
+                            (float) ($mutation['total'] ?? 0),
+                            $unresolvedAmbiguous !== null
+                                ? ['item' => (string) ($unresolvedAmbiguous['item_name'] ?? ''), 'options' => collect($unresolvedAmbiguous['candidate_items'] ?? [])->pluck('name')->all()]
+                                : ($nextVariantItem
+                                    ? ['item' => $nextVariantItem->name, 'options' => $nextVariantItem->variants->filter(fn ($variant) => $variant->is_available !== false)->pluck('name')->all()]
+                                    : null),
+                            $validation['reply']
+                        );
+                        $this->sendDeterministicReply($conversation, $botReply, [
                             'intent' => 'variant_clarification_resolved',
                             'is_deterministic' => true,
                             'factual_validation_status' => $validation['status'],
@@ -616,8 +258,8 @@ class ProcessConversationMessage implements ShouldQueue
                                 'action' => 'add_to_cart',
                                 'item_id' => $mutation['added_item']['menu_item_id'] ?? $pendingItem->id,
                                 'variant_id' => $resolvedVariant['variant']->id,
-                                'cart_version' => $receiptMutation['version'] ?? null,
-                                'total' => (float) ($receiptMutation['total'] ?? 0),
+                                'cart_version' => $mutation['version'] ?? null,
+                                'total' => (float) ($mutation['total'] ?? 0),
                             ],
                         ]);
 
@@ -658,90 +300,36 @@ class ProcessConversationMessage implements ShouldQueue
                     ]);
 
                     if (! empty($mutation['success'])) {
-                        $grounder->clearPendingClarification($conversation);
-                        $freshConversation = $conversation->fresh();
-                        $metadata = $freshConversation->metadata ?? [];
-                        $plan = $metadata['pending_order_plan'] ?? null;
-                        $createdAt = is_array($plan) && ! empty($plan['created_at']) ? Carbon::parse($plan['created_at']) : null;
-                        $activePlan = $createdAt?->greaterThanOrEqualTo(now()->subMinutes(CustomerChoiceGrounder::PENDING_CLARIFICATION_TTL_MINUTES)) ?? false;
+                        $conversation = $conversation->fresh();
+
+                        $siblingAdded = $mutation['sibling_items_added'] ?? [];
+                        $nextVariantItem = $mutation['next_variant_item'] ?? null;
+                        $unresolvedAmbiguous = $mutation['unresolved_ambiguous'] ?? null;
+
                         $additionalNames = [];
-                        $receiptMutation = $mutation;
+                        $mutationTraces = [['tool' => 'Add_To_Cart', 'result' => $mutation]];
 
-                        // Complete only the already-grounded sibling intents once the
-                        // customer resolves the ambiguous item.  This is trusted
-                        // programmatic execution of the original customer sentence.
-                        if ($activePlan) {
-                            $remainingIntents = [];
-                            foreach ($plan['intents'] ?? [] as $intent) {
-                                if (in_array($intent['state'] ?? '', ['awaiting_variant', 'ambiguous'], true) || ! empty($intent['requires_variant'])) {
-                                    $remainingIntents[] = $intent;
-                                    continue;
-                                }
-                                if (($intent['state'] ?? '') !== 'pending') {
-                                    continue;
-                                }
-                                $siblingId = (string) ($intent['menu_item_id'] ?? '');
-                                $siblingQty = max(1, (int) ($intent['quantity'] ?? 1));
-                                $sibling = Str::isUuid($siblingId)
-                                    ? MenuItem::where('business_id', $conversation->business_id)->whereKey($siblingId)->where('is_available', true)->first()
-                                    : null;
-                                if (! $sibling) {
-                                    continue;
-                                }
-                                $siblingMutation = app(AddToCartTool::class)->execute([
-                                    'item_id' => (string) $sibling->id,
-                                    'quantity' => $siblingQty,
-                                ], [
-                                    'business_id' => $conversation->business_id,
-                                    'conversation_id' => $conversation->id,
-                                    'trusted_programmatic_context' => true,
-                                ]);
-                                if (! empty($siblingMutation['success'])) {
-                                    $additionalNames[] = ($siblingQty > 1 ? "{$siblingQty}x " : '').($siblingMutation['added_item']['name'] ?? $sibling->name);
-                                    $receiptMutation = $siblingMutation;
-                                }
-                            }
-                            if ($remainingIntents !== []) {
-                                $metadata['pending_order_plan'] = [
-                                    'created_at' => $plan['created_at'] ?? now()->toIso8601String(),
-                                    'intents' => $remainingIntents,
-                                ];
-                            } else {
-                                unset($metadata['pending_order_plan']);
-                            }
-                        }
-                        $freshConversation->update(['metadata' => $metadata]);
-                        $conversation->metadata = $metadata;
-
-                        // Continue a multi-item request deterministically: after an
-                        // ambiguous item is selected, ask only for the next unresolved
-                        // variant instead of handing the sentence back to the LLM.
-                        $nextVariantItem = null;
-                        if ($activePlan && $remainingIntents !== []) {
-                            $nextVariantIntent = collect($remainingIntents)->first(
-                                fn ($intent) => ($intent['state'] ?? '') === 'awaiting_variant'
-                                    || ! empty($intent['requires_variant'])
-                            );
-                            if (is_array($nextVariantIntent) && Str::isUuid((string) ($nextVariantIntent['menu_item_id'] ?? ''))) {
-                                $nextVariantItem = MenuItem::where('business_id', $conversation->business_id)
-                                    ->whereKey($nextVariantIntent['menu_item_id'])
-                                    ->where('is_available', true)
-                                    ->with('variants')
-                                    ->first();
-                                if ($nextVariantItem) {
-                                    $grounder->storePendingVariantClarification(
-                                        $conversation,
-                                        $nextVariantItem,
-                                        max(1, (int) ($nextVariantIntent['quantity'] ?? 1))
-                                    );
-                                }
-                            }
+                        foreach ($siblingAdded as $sib) {
+                            $sibQty = (int) ($sib['quantity'] ?? 1);
+                            $additionalNames[] = ($sibQty > 1 ? "{$sibQty}x " : '').$sib['name'];
+                            $mutationTraces[] = [
+                                'tool' => 'Add_To_Cart',
+                                'result' => [
+                                    'success' => true,
+                                    'added_item' => [
+                                        'name' => $sib['name'],
+                                        'quantity' => $sibQty,
+                                        'unit_price' => (float) ($sib['unit_price'] ?? 0),
+                                    ],
+                                    'total' => (float) ($mutation['total'] ?? 0),
+                                ],
+                            ];
                         }
 
                         $replyText = ($selectedQuantity > 1 ? "{$selectedQuantity}x " : '')
                             .($mutation['added_item']['name'] ?? $selectedItem->name)
                             .(empty($additionalNames) ? '' : ', '.implode(', ', $additionalNames))
-                            .' cart mein add kar diye hain. Total: Rs '.number_format((float) ($receiptMutation['total'] ?? 0), 0).'.';
+                            .' cart mein add kar diye hain. Total: Rs '.number_format((float) ($mutation['total'] ?? 0), 0).'.';
                         if ($nextVariantItem) {
                             $variantNames = $nextVariantItem->variants
                                 ->filter(fn ($variant) => $variant->is_available !== false)
@@ -752,8 +340,19 @@ class ProcessConversationMessage implements ShouldQueue
                         $validation = app(CatalogFactualValidator::class)->validate($replyText, $trimmedContent, [
                             'business_id' => (string) $conversation->business_id,
                             'conversation_id' => (string) $conversation->id,
-                        ], [['tool' => 'Add_To_Cart', 'result' => $mutation]]);
-                        $this->sendDeterministicReply($conversation, $validation['reply'], [
+                        ], $mutationTraces);
+                        $botReply = $this->composeGroundedMutationReply(
+                            $engine,
+                            $conversation,
+                            $message,
+                            $mutationTraces,
+                            (float) ($mutation['total'] ?? 0),
+                            $nextVariantItem
+                                ? ['item' => $nextVariantItem->name, 'options' => $nextVariantItem->variants->filter(fn ($variant) => $variant->is_available !== false)->pluck('name')->all()]
+                                : null,
+                            $validation['reply']
+                        );
+                        $this->sendDeterministicReply($conversation, $botReply, [
                             'intent' => 'item_clarification_resolved',
                             'is_deterministic' => true,
                             'source_message_id' => (string) $message->id,
@@ -765,331 +364,6 @@ class ProcessConversationMessage implements ShouldQueue
                 }
             }
 
-            // 4.4 Item Proposal Interceptor (e.g. Bot proposed item addition; handles "Han kro" or "Nahi")
-            $pendingProposal = $grounder->getPendingClarification($conversation);
-            if (($pendingProposal['type'] ?? null) === 'item_proposal' && ! empty($pendingProposal['menu_item_id'])) {
-                $pendingItem = MenuItem::where('business_id', $conversation->business_id)
-                    ->whereKey($pendingProposal['menu_item_id'])
-                    ->with('variants')
-                    ->first();
-
-                $isAffirmative = $confirmationGuard->isExplicitConfirmation($trimmedContent)
-                    || (bool) preg_match('/^(?:han\s*kro|haan\s*kro|han\s*kardo|haan\s*kardo|kar\s*do|kardo|krdo|kr\s*do|shamil\s*kar\s*do|add\s*kar\s*do|add\s*kardo|add\s*krdo|han\s*bhai|haan\s*bhai|yes|han|haan|jee|ji)\b/iu', $trimmedContent);
-
-                $isNegative = $confirmationGuard->isExplicitRejection($trimmedContent)
-                    || (bool) preg_match('/^(?:nahi|nahin|nhi|na|no|mat\s*karo|mat\s*kro|rehne\s*do|reh\s*ne\s*do|nahi\s*chahiye|cancel)\b/iu', $trimmedContent);
-
-                if ($isNegative) {
-                    $grounder->clearPendingClarification($conversation);
-                    $replyText = 'Ji theek hai, item add nahi kiya gaya. Kya aap kuch aur order karna chahenge?';
-                    $this->sendDeterministicReply($conversation, $replyText, [
-                        'intent' => 'item_proposal_rejected',
-                        'is_deterministic' => true,
-                        'source_message_id' => (string) $message->id,
-                        'reply_to_message_id' => (string) $message->id,
-                    ]);
-
-                    return;
-                }
-
-                if ($isAffirmative && $pendingItem) {
-                    $propQty = (int) ($pendingProposal['quantity'] ?? 1);
-                    $propVariantId = ! empty($pendingProposal['variant_id']) ? (string) $pendingProposal['variant_id'] : null;
-
-                    $mutation = app(AddToCartTool::class)->execute([
-                        'item_id' => (string) $pendingItem->id,
-                        'quantity' => $propQty,
-                        'variant_id' => $propVariantId,
-                    ], [
-                        'business_id' => $conversation->business_id,
-                        'conversation_id' => $conversation->id,
-                        'incoming_text' => $message->content,
-                        'incoming_message_id' => (string) $message->id,
-                        'trusted_programmatic_context' => true,
-                    ]);
-
-                    if (! empty($mutation['success'])) {
-                        $grounder->clearPendingClarification($conversation);
-
-                        $convFresh = $conversation->fresh();
-                        $meta = $convFresh->metadata ?? [];
-                        if (isset($meta['pending_order_confirmation'])) {
-                            $meta['pending_order_confirmation']['state'] = 'stale';
-                            $convFresh->update(['metadata' => $meta]);
-                            $conversation->metadata = $meta;
-                        }
-
-                        $variantName = $pendingProposal['variant_name'] ?? null;
-                        if (! $variantName && $propVariantId) {
-                            $variantName = $pendingItem->variants->firstWhere('id', $propVariantId)?->name;
-                        }
-
-                        $itemDesc = $variantName ? "{$pendingItem->name} ({$variantName})" : $pendingItem->name;
-                        $qtyText = $propQty > 1 ? "{$propQty}x " : '';
-                        $total = (float) ($mutation['total'] ?? 0);
-                        $replyText = "{$qtyText}{$itemDesc} aap ke cart mein add kar diya hai! Total: Rs ".number_format($total, 0).'.';
-
-                        $validation = app(CatalogFactualValidator::class)->validate($replyText, $trimmedContent, [
-                            'business_id' => (string) $conversation->business_id,
-                            'conversation_id' => (string) $conversation->id,
-                        ], [
-                            [
-                                'tool' => 'Add_To_Cart',
-                                'result' => $mutation,
-                            ],
-                        ]);
-
-                        $this->sendDeterministicReply($conversation, $validation['reply'], [
-                            'intent' => 'item_proposal_accepted',
-                            'is_deterministic' => true,
-                            'factual_validation_status' => $validation['status'],
-                            'source_message_id' => (string) $message->id,
-                            'reply_to_message_id' => (string) $message->id,
-                            'receipt' => [
-                                'action' => 'add_to_cart',
-                                'item_id' => (string) $pendingItem->id,
-                                'variant_id' => $propVariantId,
-                                'cart_version' => $mutation['version'] ?? null,
-                                'total' => $total,
-                            ],
-                        ]);
-
-                        return;
-                    }
-                }
-
-                if (! $isAffirmative && ! $isNegative) {
-                    $grounder->clearPendingClarification($conversation);
-                }
-            }
-
-            // 5. Deterministic Payment Selection Interceptor (Prepares Final Confirmation, DOES NOT PLACE ORDER)
-            $pendingClarification = $conversation->metadata['pending_clarification'] ?? null;
-            $isAwaitingPaymentMethod = is_array($pendingClarification)
-                && ($pendingClarification['type'] ?? null) === 'payment_selection';
-
-            if ($isAwaitingPaymentMethod && $cart && $cart->items->isNotEmpty()) {
-                if ($conversation->business && app(CommercialOrderIntakeGuard::class)->isRestricted($conversation->business)) {
-                    $this->sendDeterministicReply($conversation, 'New online orders are temporarily unavailable for this restaurant. Please contact the restaurant directly.', [
-                        'intent' => 'ordering_temporarily_unavailable',
-                        'is_deterministic' => true,
-                    ]);
-
-                    return;
-                }
-
-                $canonicalMethod = PaymentMethodResolver::resolve($trimmedContent);
-                $paymentService = app(BusinessPaymentMethodService::class);
-                $paymentResolution = $paymentService->resolve($conversation->business);
-                $methodConfig = $canonicalMethod === null
-                    ? null
-                    : collect($paymentResolution['methods'])->firstWhere('code', $canonicalMethod);
-
-                if ($methodConfig === null) {
-                    $availableMethods = collect($paymentResolution['methods'])
-                        ->pluck('name')
-                        ->filter()
-                        ->values()
-                        ->implode(', ');
-                    $replyText = $availableMethods !== ''
-                        ? "Barah-e-karam available payment method select karein: {$availableMethods}."
-                        : 'Is waqt koi payment method configured nahi hai. Barah-e-karam restaurant staff se rabta karein.';
-                    $this->sendDeterministicReply($conversation, $replyText, [
-                        'intent' => 'payment_method_selection_required',
-                        'is_deterministic' => true,
-                    ]);
-
-                    return;
-                }
-
-                if ($canonicalMethod !== null) {
-                    // Resolve canonical fulfillment mode: preserve selected mode, DO NOT force delivery
-                    $groundedFulfillment = $grounder->resolveGroundedFulfillment($trimmedContent, $conversation, $conversation->business, null);
-                    if (! $groundedFulfillment) {
-                        $replyText = 'Barah-e-karam batayein ke aap delivery karwana chahte hain ya khud pickup karenge?';
-                        $this->sendDeterministicReply($conversation, $replyText, [
-                            'intent' => 'fulfillment_selection_required',
-                            'error' => 'FULFILLMENT_SELECTION_REQUIRED',
-                            'is_deterministic' => true,
-                        ]);
-
-                        return;
-                    }
-
-                    $fulfillmentType = $groundedFulfillment['fulfillment_type'];
-
-                    $deliveryAddress = null;
-                    $deliveryAddressSource = null;
-
-                    if ($fulfillmentType === 'delivery') {
-                        $grounding = $addressGrounder->ground($conversation, $cart->customer, null, $trimmedContent, false, $cart);
-                        if (! $grounding['grounded']) {
-                            $replyText = 'Barah-e-karam apna delivery address bata dein taake order tayyar kiya ja sake.';
-                            $this->sendDeterministicReply($conversation, $replyText, [
-                                'intent' => 'delivery_address_required',
-                                'is_deterministic' => true,
-                            ]);
-
-                            return;
-                        }
-                        $deliveryAddress = $grounding['address'];
-                        $deliveryAddressSource = $grounding['source'];
-                    } else {
-                        $fulfillmentType = 'pickup';
-                        $deliveryAddress = 'Pickup / Counter';
-                        $deliveryAddressSource = null;
-                    }
-
-                    // Calculate authoritative checkout summary
-                    $cartService = app(RestaurantCartService::class);
-                    if ($fulfillmentType === 'delivery' && ! empty($deliveryAddress)) {
-                        $cart = $cartService->recalculateTotals($cart, $deliveryAddress);
-                    }
-
-                    $subtotal = (float) $cart->subtotal;
-                    $deliveryFee = $fulfillmentType === 'pickup' ? 0.00 : (float) $cart->delivery_fee;
-                    $discount = (float) $cart->discount;
-                    $total = $fulfillmentType === 'pickup'
-                        ? max(0.00, round($subtotal - $discount, 2))
-                        : (float) $cart->total;
-
-                    // Prepare final confirmation guard state (Does NOT place order yet)
-                    $snapshot = $confirmationGuard->prepare($conversation, $cart, [
-                        'subtotal' => $subtotal,
-                        'delivery_fee' => $deliveryFee,
-                        'discount' => $discount,
-                        'total' => $total,
-                        'fulfillment_type' => $fulfillmentType,
-                        'delivery_address' => $deliveryAddress,
-                        'delivery_address_source' => $deliveryAddressSource,
-                        'payment_method' => $canonicalMethod,
-                    ], $message->id);
-
-                    $methodName = $methodConfig['name'] ?? strtoupper($canonicalMethod);
-                    $locationLine = $fulfillmentType === 'delivery'
-                        ? "Delivery Address: {$deliveryAddress}\nDelivery Fee: PKR {$deliveryFee}"
-                        : 'Fulfillment: Self-Pickup / Counter';
-
-                    $replyText = "Order Summary:\n"
-                        ."Subtotal: PKR {$subtotal}\n"
-                        ."{$locationLine}\n"
-                        ."Payment Method: {$methodName}\n"
-                        ."Total Bill: PKR {$total}\n\n"
-                        .'Kya main aap ka order confirm kar doon?';
-
-                    $this->dispatchCheckoutSummaryPrompt($conversation, $replyText, (string) $snapshot['snapshot_id'], [
-                        'intent' => 'final_confirmation_required',
-                        'is_deterministic' => true,
-                        'pending_confirmation' => $confirmationGuard->sanitizeSnapshotForExposure($snapshot),
-                    ]);
-
-                    $grounder->clearPendingClarification($conversation);
-
-                    return;
-                }
-            }
-
-            // 6. Payment Receipt Interceptor for manual payments (Only intercept images & documents)
-            $isAudioOrVoice = (
-                $message->message_type === 'audio' ||
-                $message->message_type === 'voice' ||
-                ($message->metadata['media_type'] ?? null) === 'audio' ||
-                ! empty($message->metadata['audio_base64']) ||
-                ! empty($message->metadata['voice_file_path']) ||
-                str_starts_with((string) $message->content, '🎤')
-            );
-
-            $isMediaMessage = ! $isAudioOrVoice && (
-                $message->message_type === 'image' ||
-                $message->message_type === 'document' ||
-                ! empty($message->metadata['image_base64']) ||
-                ! empty($message->metadata['doc_base64']) ||
-                ! empty($message->metadata['media_path'])
-            );
-
-            if ($isMediaMessage) {
-                $manualPaymentMethods = ['jazzcash', 'easypaisa', 'bank_transfer', 'online', 'bank'];
-                $cutoff = now()->subHours(48);
-
-                // 1. Prefer current conversation order
-                $pendingOrder = RestaurantOrder::where('business_id', $conversation->business_id)
-                    ->where('conversation_id', $conversation->id)
-                    ->whereIn('payment_method', $manualPaymentMethods)
-                    ->whereIn('payment_status', ['awaiting_receipt', 'rejected', 'pending'])
-                    ->where('status', '!=', 'cancelled')
-                    ->where('created_at', '>=', $cutoff)
-                    ->latest()
-                    ->first();
-
-                // 2. Fallback to customer's unique eligible order
-                if (! $pendingOrder && ! $conversation->isTest() && $conversation->customer_id) {
-                    $eligibleOrders = RestaurantOrder::where('business_id', $conversation->business_id)
-                        ->where('customer_id', $conversation->customer_id)
-                        ->whereIn('payment_method', $manualPaymentMethods)
-                        ->whereIn('payment_status', ['awaiting_receipt', 'rejected', 'pending'])
-                        ->where('status', '!=', 'cancelled')
-                        ->where('created_at', '>=', $cutoff)
-                        ->latest()
-                        ->get();
-
-                    if ($eligibleOrders->count() === 1) {
-                        $pendingOrder = $eligibleOrders->first();
-                    } elseif ($eligibleOrders->count() > 1) {
-                        $orderNumbers = $eligibleOrders->pluck('order_number')->implode(', ');
-                        $replyText = "Aapke paas multiple pending orders hain ({$orderNumbers}). Barah-e-karam batayein yeh receipt kis order number ke liye hai?";
-                        $this->sendDeterministicReply($conversation, $replyText, [
-                            'action' => 'receipt_order_disambiguation',
-                            'eligible_order_numbers' => $eligibleOrders->pluck('order_number')->all(),
-                            'is_deterministic' => true,
-                        ]);
-
-                        return;
-                    }
-                }
-
-                if ($pendingOrder) {
-                    $receiptPath = $message->metadata['media_path'] ?? null;
-                    if (! $receiptPath && ! empty($message->metadata['image_base64'])) {
-                        $storage = app(PaymentReceiptStorageService::class);
-                        $receiptPath = $storage->storeBase64($message->metadata['image_base64'], $conversation->business_id, $pendingOrder->id);
-                    }
-
-                    $pendingOrder->update([
-                        'payment_receipt_path' => $receiptPath,
-                        'payment_status' => 'verification_pending',
-                        'payment_rejection_reason' => null,
-                        'payment_rejected_at' => null,
-                    ]);
-
-                    $conversation->update([
-                        'ai_status' => 'awaiting_payment_verification',
-                        'last_message_preview' => 'Receipt receive ho gayi hai. Payment verification pending hai.',
-                        'last_message_at' => now(),
-                    ]);
-
-                    $replyText = 'Receipt receive ho gayi hai. Payment verification pending hai.';
-                    $this->sendDeterministicReply($conversation, $replyText, [
-                        'intent' => 'payment_verification_required',
-                        'notification_title' => 'Payment Verification Required',
-                        'order_id' => $pendingOrder->id,
-                        'order_number' => $pendingOrder->order_number,
-                        'customer' => $conversation->customer?->name ?? 'Customer',
-                        'total' => (float) $pendingOrder->total,
-                        'receipt_available' => true,
-                        'is_deterministic' => true,
-                    ]);
-
-                    return;
-                } else {
-                    $replyText = 'Image receive ho gayi hai, lekin is waqt aap ka koi pending order record nahi hai. Naya order place karne ke liye items batayein.';
-                    $this->sendDeterministicReply($conversation, $replyText, [
-                        'intent' => 'no_pending_order_for_receipt',
-                        'is_deterministic' => true,
-                    ]);
-
-                    return;
-                }
-            }
 
             // 7. Call Chatbot Engine
             $result = $engine->respond($conversation, $message);
@@ -1228,12 +502,12 @@ class ProcessConversationMessage implements ShouldQueue
             if (! empty($result['tool_traces'])) {
                 foreach ($result['tool_traces'] as $trace) {
                     $toolName = strtolower(str_replace('_', '', (string) ($trace['tool'] ?? '')));
-                    if (in_array($toolName, ['addtocart', 'adddealtocart', 'updatecartaddons', 'updatequantity', 'removecartitem', 'setdeliveryaddress', 'createorder'], true)) {
+                    if (in_array($toolName, ['addtocart', 'adddealtocart', 'updatecartaddons', 'updatequantity', 'removecartitem', 'setdeliveryaddress', 'createorder', 'declineorder'], true)) {
                         $hasCartMutation = true;
                     }
                     if ($toolName === 'browsecatalog') {
                         $resData = $trace['result'] ?? [];
-                        if (! empty($resData['has_flyer_images']) && ! empty($resData['flyer_images'])) {
+                        if (! empty($trace['args']['send_menu_flyers']) && ! empty($resData['has_flyer_images']) && ! empty($resData['flyer_images'])) {
                             $flyerImages = $resData['flyer_images'];
                         }
                     } elseif ($toolName === 'createorder') {
@@ -1245,10 +519,9 @@ class ProcessConversationMessage implements ShouldQueue
                 }
             }
 
-            // Suppress automatic menu flyer media dispatch during item addition/mutation turns,
-            // or when customer did not explicitly ask to see the menu flyer (e.g. asking recommendations/counts).
-            $explicitMenuAsked = (bool) preg_match('/\b(?:menu|flyer|catalog|catalogue|rate\s*list|price\s*list)\b/iu', $trimmedContent);
-            if ($hasCartMutation || ! $explicitMenuAsked) {
+            // Media is a separate customer-visible action. The model must request
+            // it through the catalog tool; mutations never send flyer media.
+            if ($hasCartMutation) {
                 $flyerImages = [];
             }
 
@@ -1288,7 +561,7 @@ class ProcessConversationMessage implements ShouldQueue
             $clientMessageId = (string) Str::uuid();
 
             // Dedicated final-summary issuance path vs normal AI reply
-            if ($checkoutConfirmationTrace !== null) {
+            if ($checkoutConfirmationTrace !== null && ! empty($result['checkout_summary_ready'])) {
                 $extraMeta = [
                     'source_message_id' => (string) $message->id,
                     'reply_to_message_id' => (string) $message->id,
@@ -1479,7 +752,7 @@ class ProcessConversationMessage implements ShouldQueue
 
     /**
      * Dispatch an authoritative final checkout summary outbound message and record prompt issuance.
-     * Common to both LLM Create_Order confirmation and deterministic payment selection interceptor.
+     * Issued only after the bot calls Create_Order to prepare the server snapshot.
      */
     private function dispatchCheckoutSummaryPrompt(
         Conversation $conversation,
@@ -1505,54 +778,33 @@ class ProcessConversationMessage implements ShouldQueue
             throw new InvalidArgumentException('Confirmation snapshot belongs to another business or conversation.');
         }
 
-        // Authoritative summary generation entirely from cart and pending checkout snapshot.
-        // Never rely on fragile regex correction of arbitrary LLM-generated prices.
-        $cartId = $pending['cart_id'] ?? null;
-        $cart = $cartId ? Cart::with('items')->find($cartId) : null;
-
-        $itemsSummary = '';
-        if ($cart && $cart->items->isNotEmpty()) {
-            $itemsLines = [];
-            foreach ($cart->items as $item) {
-                $variantStr = ! empty($item->variant_name_snapshot) ? " ({$item->variant_name_snapshot})" : '';
-                $unitPrice = number_format((float) $item->unit_price, 0);
-                $lineTotal = number_format((float) $item->line_total, 0);
-                $line = "{$item->quantity}x {$item->item_name_snapshot}{$variantStr} @ Rs {$unitPrice} = Rs {$lineTotal}";
-
-                if (! empty($item->add_ons_snapshot) && is_array($item->add_ons_snapshot)) {
-                    foreach ($item->add_ons_snapshot as $addOn) {
-                        $aoName = is_array($addOn) ? ($addOn['name'] ?? 'Add-on') : (string) $addOn;
-                        $aoPrice = is_array($addOn) && isset($addOn['price']) ? ' (+Rs '.number_format((float) $addOn['price'], 0).')' : '';
-                        $line .= "\n   + {$aoName}{$aoPrice}";
-                    }
+        $facts = $confirmationGuard->formatConfirmationRequiredResponse($pending);
+        $missing = app(\App\Domain\AI\Services\CheckoutSummaryFacts::class)->missing($replyText, $facts);
+        if ($missing !== []) {
+            // Canonicalize summary from authoritative pending snapshot facts
+            $lines = ["Order Summary:"];
+            foreach ($facts['items'] ?? [] as $it) {
+                $itemLine = ($it['quantity'] ?? 1) . 'x ' . ($it['name'] ?? '');
+                if (! empty($it['variant'])) {
+                    $itemLine .= ' (' . $it['variant'] . ')';
                 }
-                $itemsLines[] = $line;
+                if (! empty($it['unit_price']) && ! empty($it['line_total'])) {
+                    $itemLine .= ' @ Rs ' . number_format((float) $it['unit_price'], 0) . ' = Rs ' . number_format((float) $it['line_total'], 0);
+                }
+                $lines[] = $itemLine;
             }
-            $itemsSummary = implode("\n", $itemsLines)."\n\n";
-        }
-
-        $subtotal = number_format((float) ($pending['subtotal'] ?? 0), 0);
-        $deliveryFee = number_format((float) ($pending['delivery_fee'] ?? 0), 0);
-        $total = number_format((float) ($pending['total'] ?? 0), 0);
-        $fulfillment = ($pending['fulfillment_type'] ?? 'delivery') === 'pickup' ? 'Self-Pickup / Counter' : 'Delivery';
-        $payment = strtoupper((string) ($pending['payment_method'] ?? 'COD'));
-
-        $replyText = "Order Summary:\n"
-            .$itemsSummary
-            ."Subtotal: Rs {$subtotal}\n";
-
-        if (($pending['fulfillment_type'] ?? 'delivery') !== 'pickup') {
-            $replyText .= "Delivery Fee: Rs {$deliveryFee}\n";
-            if (! empty($pending['delivery_address'])) {
-                $replyText .= "Delivery Address: {$pending['delivery_address']}\n";
+            $lines[] = "Subtotal: Rs " . number_format((float) ($facts['subtotal'] ?? 0), 0);
+            if (($facts['fulfillment_type'] ?? 'delivery') === 'delivery') {
+                $lines[] = "Delivery Fee: Rs " . number_format((float) ($facts['delivery_fee'] ?? 0), 0);
+                if (! empty($facts['delivery_address'])) {
+                    $lines[] = "Delivery Address: " . $facts['delivery_address'];
+                }
             }
-        } else {
-            $replyText .= "Fulfillment: {$fulfillment}\n";
+            $lines[] = "Payment Method: " . strtoupper((string) ($facts['payment_method'] ?? 'COD'));
+            $lines[] = "Total Bill: Rs " . number_format((float) ($facts['total'] ?? 0), 0);
+            $lines[] = "Kya main aap ka order confirm kar doon?";
+            $replyText = implode("\n", $lines);
         }
-
-        $replyText .= "Payment Method: {$payment}\n"
-            ."Total Bill: Rs {$total}\n\n"
-            ."Kya main aap ka order confirm kar doon?";
 
         $clientId = $clientMessageId ?: (string) Str::uuid();
         $metadata = array_merge($extraMetadata, [
@@ -1636,11 +888,99 @@ class ProcessConversationMessage implements ShouldQueue
         return $aiMessage;
     }
 
+    /**
+     * The cart mutation is authoritative; only its customer-facing wording is delegated to the bot.
+     * An operational fallback is retained if the model is unavailable or omits verified facts.
+     */
+    private function composeGroundedMutationReply(
+        ChatbotEngine $engine,
+        Conversation $conversation,
+        Message $message,
+        array $toolTraces,
+        float $cartTotal,
+        ?array $nextChoice,
+        string $fallback
+    ): string {
+        $items = [];
+        foreach ($toolTraces as $trace) {
+            $added = $trace['result']['added_item'] ?? null;
+            if (is_array($added) && ! empty($added['name'])) {
+                $items[] = [
+                    'name' => (string) $added['name'],
+                    'variant' => (string) ($added['variant'] ?? ''),
+                    'quantity' => (int) ($added['quantity'] ?? 1),
+                ];
+            }
+        }
+        if ($items === []) {
+            return $fallback;
+        }
+
+        try {
+            $result = $engine->respond($conversation->fresh(['business', 'customer']), $message, [
+                'authoritative_post_mutation' => [
+                    'authorization_context' => ServerIssuedAuthorizationContext::issue(
+                        (string) $conversation->business_id,
+                        (string) $conversation->id,
+                        ServerIssuedAuthorizationContext::OP_CART_REPLY
+                    ),
+                    'facts' => [
+                        'persisted_items' => $items,
+                        'cart_total' => $cartTotal,
+                        'next_choice' => $nextChoice,
+                    ],
+                    'tool_traces' => $toolTraces,
+                ],
+            ]);
+            $reply = trim((string) ($result['reply'] ?? ''));
+            if (empty($result['success']) || ! empty($result['handoff_required'])
+                || ! empty($result['factual_violations']) || $reply === '') {
+                return $fallback;
+            }
+            foreach ($items as $item) {
+                if (mb_stripos($reply, $item['name']) === false
+                    || ($item['variant'] !== '' && mb_stripos($reply, $item['variant']) === false)) {
+                    return $fallback;
+                }
+            }
+            $expectedTotal = round($cartTotal, 2);
+            preg_match_all('/(?:\b(?:PKR|Rs\.?)\s*([\d,]+(?:\.\d{1,2})?)|([\d,]+(?:\.\d{1,2})?)\s*(?:PKR|Rs\.?))/iu', $reply, $amountMatches, PREG_SET_ORDER);
+            $hasTotal = false;
+            foreach ($amountMatches as $match) {
+                $amount = (float) str_replace(',', '', ($match[1] ?? '') !== '' ? $match[1] : ($match[2] ?? '0'));
+                if (round($amount, 2) === $expectedTotal) {
+                    $hasTotal = true;
+                    break;
+                }
+            }
+            if (! $hasTotal) {
+                return $fallback;
+            }
+            if ($nextChoice !== null) {
+                if (mb_stripos($reply, (string) ($nextChoice['item'] ?? '')) === false || ! str_contains($reply, '?')) {
+                    return $fallback;
+                }
+                foreach ($nextChoice['options'] ?? [] as $option) {
+                    if (mb_stripos($reply, (string) $option) === false) {
+                        return $fallback;
+                    }
+                }
+            }
+
+            return $reply;
+        } catch (\Throwable $e) {
+            Log::warning('Grounded cart reply generation failed: '.SensitiveDataRedactor::redact($e->getMessage()));
+
+            return $fallback;
+        }
+    }
+
     private function sendDeterministicReply(Conversation $conversation, string $replyText, array $metadata = []): void
     {
         $freshConversation = Conversation::find($conversation->id);
-        $isHandoffAck = ! empty($metadata['is_handoff_acknowledgement']);
-        if (! $freshConversation || $freshConversation->isBlocked() || ($freshConversation->handling_mode !== 'ai' && ! $isHandoffAck)) {
+        $isOperationalAck = ! empty($metadata['is_handoff_acknowledgement'])
+            || in_array($metadata['error_type'] ?? null, ['ai_failure', 'quota_exceeded'], true);
+        if (! $freshConversation || $freshConversation->isBlocked() || ($freshConversation->handling_mode !== 'ai' && ! $isOperationalAck)) {
             Log::info("ProcessConversationMessage: Outgoing deterministic AI response suppressed because conversation {$conversation->id} switched to '{$freshConversation?->handling_mode}' or was blocked.");
 
             return;
@@ -1652,6 +992,7 @@ class ProcessConversationMessage implements ShouldQueue
         if ($sourceMessageId) {
             $alreadyReplied = Message::where('conversation_id', $conversation->id)
                 ->where('direction', 'outbound')
+                ->where('sender_type', 'ai')
                 ->where('metadata->source_message_id', (string) $sourceMessageId)
                 ->exists();
 
@@ -1745,115 +1086,6 @@ class ProcessConversationMessage implements ShouldQueue
         return app(ConversationTurnClaimManager::class)->isStaleTurn($conversation, $message);
     }
 
-    /**
-     * Return only a high-confidence, business-authored FAQ answer for a
-     * non-transactional question.  This deliberately excludes facts that can
-     * change during the day, which remain authoritative only through their
-     * dedicated structured tools.
-     *
-     * @return array{id: string, answer: string, score: float}|null
-     */
-    private function groundedFaqAnswer(Conversation $conversation, string $text): ?array
-    {
-        if ($text === '' || $this->hasCartMutationIntent($text)) {
-            return null;
-        }
-
-        if (preg_match('/\b(?:price|rate|cost|kitne|kitnay|timing|hours?|open|close|delivery|fee|charges?|payment|cash|cod|easypaisa|jazzcash|bank)\b/iu', $text)) {
-            return null;
-        }
-
-        $result = app(FaqSearchService::class)->search((string) $conversation->business_id, $text, 1)[0] ?? null;
-        if (! is_array($result) || (float) ($result['score'] ?? 0) < 0.80) {
-            return null;
-        }
-
-        $content = (string) ($result['content'] ?? '');
-        $answer = trim((string) preg_replace('/^Q:\s*.*?\R+A:\s*/su', '', $content));
-        if ($answer === '') {
-            return null;
-        }
-
-        return [
-            'id' => (string) ($result['id'] ?? ''),
-            'answer' => $answer,
-            'score' => (float) $result['score'],
-        ];
-    }
-
-    /**
-     * Persist an explicitly supplied customer name for the current conversation.
-     * This deliberately accepts only clear self-identification phrases so ordinary
-     * ordering text cannot overwrite the customer record.
-     */
-    private function captureExplicitCustomerName(Conversation $conversation, Message $message, string $text): void
-    {
-        if ($message->direction !== 'inbound' || ! in_array($message->sender_type, ['customer', 'client'], true) || ! $conversation->customer) {
-            return;
-        }
-
-        if (! preg_match('/\b(?:mera\s+naam\s+|my\s+name\s+is\s+|i\s+am\s+)([\p{L}][\p{L}\'\-]{1,40})\b/iu', $text, $matches)) {
-            return;
-        }
-
-        $name = trim($matches[1]);
-        if ($name !== '') {
-            $conversation->customer->update(['name' => $name]);
-        }
-    }
-
-    /**
-     * Keep a bare Roman-Urdu greeting deterministic and in the customer's
-     * language.  Any greeting that also carries a request remains available to
-     * the normal intent/tool path.
-     */
-    private function isGreetingOnly(Message $message, string $text): bool
-    {
-        if ($message->direction !== 'inbound' || ! in_array($message->sender_type, ['customer', 'client'], true)) {
-            return false;
-        }
-
-        return (bool) preg_match('/^\s*(?:ass?alam(?:\s*o\s*alaikum)?|salam|aoa|hello|hi|hey)\s*[!.,?]*\s*$/iu', $text);
-    }
-
-    private function isExplicitMenuRequest(Message $message, string $text): bool
-    {
-        if ($message->direction !== 'inbound' || ! in_array($message->sender_type, ['customer', 'client'], true)) {
-            return false;
-        }
-
-        if (! preg_match('/\b(?:menu|flyer|catalog|catalogue|rate\s*list|price\s*list)\b/iu', $text)) {
-            return false;
-        }
-
-        // Do not intercept questions, inquiries, counts, or recommendation requests about the menu.
-        // These belong to the AI catalog search tools so the customer gets a meaningful answer.
-        if (preg_match('/\b(?:achi|achhi|achha|best|top|famous|special|recommend|kitn[aeio]|how many|which|kons[aei]|kya kya|kya hai|hai kya|kon kon|options)\b/iu', $text)) {
-            return false;
-        }
-
-        // This shortcut is intentionally browse-only. A mixed request must reach
-        // the normal engine, which can both browse and apply the grounded cart
-        // mutation. Returning a flyer here would silently discard the order.
-        return ! $this->hasCartMutationIntent($text);
-    }
-
-    private function hasCartMutationIntent(string $text): bool
-    {
-        return (bool) preg_match(
-            '/\b(?:add|order|buy|include|remove|delete|cancel|checkout|confirm|place\s+(?:an?\s+)?order|kr\s*do|kar\s*do|lag[aā]\s*do|hata\s*do|nikal\s*do|mangw[aā]\s*do)\b|\b\d+\s*(?:x\b|[\p{L}])/iu',
-            $text
-        );
-    }
-
-    private function looksLikeDeliveryAddress(string $text): bool
-    {
-        return (bool) preg_match(
-            '/\b(?:house|home|flat|apartment|apt\.?|street|st\.?|road|rd\.?|lane|block|sector|unit|phase|near|mohalla|gali|latifabad|gulshan|city|town)\b|\b\d{1,5}\s*\/\s*[a-z]\b/iu',
-            $text
-        );
-    }
-
     private function isMutationResponse(?array $result = null, array $context = []): bool
     {
         if (! empty($context['is_mutation'])) {
@@ -1870,7 +1102,12 @@ class ProcessConversationMessage implements ShouldQueue
             'Update_Quantity',
             'Update_Cart_Addons',
             'Remove_From_Cart',
+            'Reset_Session',
+            'Set_Customer_Name',
+            'Submit_Payment_Receipt',
             'Create_Order',
+            'Decline_Order',
+            'Resolve_Item_Proposal',
         ];
 
         $usedTools = $result['used_tools'] ?? [];

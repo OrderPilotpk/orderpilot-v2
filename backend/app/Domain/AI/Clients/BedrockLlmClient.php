@@ -266,6 +266,19 @@ class BedrockLlmClient implements AiLlmClient
                 if ($part instanceof AiMessagePart) {
                     if ($part->type === 'text' && $part->text !== null) {
                         $contentBlocks[] = ['text' => $part->text];
+                    } elseif ($part->type === 'image' && $part->base64Data !== null) {
+                        $format = match ($part->mimeType) {
+                            'image/jpeg' => 'jpeg',
+                            'image/png' => 'png',
+                            'image/webp' => 'webp',
+                            'image/gif' => 'gif',
+                            default => throw new \InvalidArgumentException('Unsupported image MIME type for Bedrock.'),
+                        };
+                        $bytes = base64_decode($part->base64Data, true);
+                        if ($bytes === false || $bytes === '') {
+                            throw new \InvalidArgumentException('Invalid image data for Bedrock.');
+                        }
+                        $contentBlocks[] = ['image' => ['format' => $format, 'source' => ['bytes' => $bytes]]];
                     } elseif ($part->type === 'tool_call' && $part->toolName !== null) {
                         $toolUseId = isset($part->toolCallId) ? trim((string) $part->toolCallId) : '';
                         if ($toolUseId === '') {

@@ -209,16 +209,13 @@ class ConversationTurnClaimManager
                 ->value('last_processed_inbound_sequence') >= (int) $message->turn_sequence;
         }
 
+        // Legacy turns have no durable arrival sequence. Random UUID order is
+        // not evidence of which equal-timestamp message arrived later, so only
+        // a strictly newer timestamp can supersede this turn.
         return Message::where('conversation_id', $conversation->id)
             ->where('direction', 'inbound')
             ->where('id', '!=', $message->id)
-            ->where(function ($q) use ($message) {
-                $q->where('created_at', '>', $message->created_at)
-                    ->orWhere(function ($q2) use ($message) {
-                        $q2->where('created_at', '=', $message->created_at)
-                            ->where('id', '>', $message->id);
-                    });
-            })
+            ->where('created_at', '>', $message->created_at)
             ->exists();
     }
 }

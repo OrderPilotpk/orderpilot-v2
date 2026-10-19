@@ -68,3 +68,31 @@ export function format12HourTime(timeStr?: string | null): string {
   }
   return trimmed;
 }
+
+/**
+ * Convert any time string (e.g. "9:00 AM", "10:00 PM", "09:00:00", "3:00 AM", "03:00") into 24-hour "HH:mm" for HTML5 <input type="time">.
+ */
+export function to24HourTime(timeStr?: string | null): string {
+  if (!timeStr) return '';
+  const trimmed = timeStr.trim();
+  if (!trimmed) return '';
+
+  const match12 = trimmed.match(/^(\d{1,2}):(\d{2})(?::\d{2})?\s*(am|pm)$/i);
+  if (match12) {
+    let h = parseInt(match12[1], 10);
+    const m = match12[2];
+    const isPm = match12[3].toLowerCase() === 'pm';
+    if (isPm && h < 12) h += 12;
+    if (!isPm && h === 12) h = 0;
+    return `${String(h).padStart(2, '0')}:${m}`;
+  }
+
+  const match24 = trimmed.match(/^(\d{1,2}):(\d{2})/);
+  if (match24) {
+    const h = parseInt(match24[1], 10);
+    const m = match24[2];
+    return `${String(h).padStart(2, '0')}:${m}`;
+  }
+
+  return '';
+}

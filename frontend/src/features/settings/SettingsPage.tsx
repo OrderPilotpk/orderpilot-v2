@@ -58,7 +58,7 @@ import {
 } from '../../lib/tableOrderingState';
 import { MAX_CONFIGURED_TABLES } from '../../lib/tableOrderingLimits';
 import { KitchenDisplaysSection } from './KitchenDisplaysSection';
-import { format12HourTime } from '../../lib/utils';
+import { format12HourTime, to24HourTime } from '../../lib/utils';
 import { soundAlertService } from '../../services/soundAlert.service';
 import { BillingUsageSettings } from './components/BillingUsageSettings';
 import { StorefrontCustomDomainSection } from './StorefrontCustomDomainSection';
@@ -439,8 +439,8 @@ export function SettingsPage() {
     setArea(src?.area || srcWorkspace.area);
     setCity(src?.city || srcWorkspace.city);
     setDescription(src?.description !== undefined ? src.description : (srcWorkspace.description || ''));
-    setOpeningTime(src?.openingTime !== undefined ? (src.openingTime || '') : (srcWorkspace.openingTime || ''));
-    setClosingTime(src?.closingTime !== undefined ? (src.closingTime || '') : (srcWorkspace.closingTime || ''));
+    setOpeningTime(src?.openingTime !== undefined ? (to24HourTime(src.openingTime) || '') : (to24HourTime(srcWorkspace.openingTime) || ''));
+    setClosingTime(src?.closingTime !== undefined ? (to24HourTime(src.closingTime) || '') : (to24HourTime(srcWorkspace.closingTime) || ''));
     setDeliveryFee(src?.deliveryFee !== undefined ? src.deliveryFee : (srcWorkspace.deliveryFee ?? null));
     setMinOrder(src?.minOrder !== undefined ? src.minOrder : (srcWorkspace.minOrder ?? null));
     setPrepTimeMinutes(src?.prepTimeMinutes !== undefined ? Number(src.prepTimeMinutes) : (srcWorkspace.prepTimeMinutes ?? 20));

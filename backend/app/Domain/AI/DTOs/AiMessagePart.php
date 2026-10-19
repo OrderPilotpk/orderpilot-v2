@@ -5,7 +5,7 @@ namespace App\Domain\AI\DTOs;
 class AiMessagePart
 {
     /**
-     * @param string $type 'text' | 'audio' | 'tool_call' | 'tool_result'
+     * @param string $type 'text' | 'audio' | 'image' | 'tool_call' | 'tool_result'
      * @param string|null $text
      * @param string|null $mimeType
      * @param string|null $base64Data
@@ -35,6 +35,11 @@ class AiMessagePart
     public static function audio(string $mimeType, string $base64Data, ?array $providerMetadata = null): self
     {
         return new self(type: 'audio', mimeType: $mimeType, base64Data: $base64Data, providerMetadata: $providerMetadata);
+    }
+
+    public static function image(string $mimeType, string $base64Data): self
+    {
+        return new self(type: 'image', mimeType: $mimeType, base64Data: $base64Data);
     }
 
     /**

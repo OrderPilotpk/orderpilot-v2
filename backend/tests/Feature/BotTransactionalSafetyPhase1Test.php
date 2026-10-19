@@ -8,6 +8,7 @@ use App\Domain\AI\Services\DeliveryAddressGrounder;
 use App\Domain\AI\Services\OrderConfirmationGuard;
 use App\Domain\AI\Services\ServerIssuedAuthorizationContext;
 use App\Domain\AI\Tools\CreateOrderTool;
+use App\Domain\AI\Tools\GetCartTool;
 use App\Domain\AI\Tools\SetDeliveryAddressTool;
 use App\Domain\Restaurant\Services\RestaurantCartService;
 use App\Domain\Restaurant\Services\RestaurantOrderService;
@@ -28,6 +29,7 @@ use Illuminate\Support\Str;
 use InvalidArgumentException;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
+use Tests\Support\CheckoutSummaryFixture;
 
 class BotTransactionalSafetyPhase1Test extends TestCase
 {
@@ -184,6 +186,74 @@ class BotTransactionalSafetyPhase1Test extends TestCase
         };
     }
 
+    private function semanticConfirmationEngine(): ChatbotEngine
+    {
+        return new class implements ChatbotEngine
+        {
+            public function respond(Conversation $conversation, Message $message, array $options = []): array
+            {
+                $args = ['checkout_action' => 'confirm'];
+                $result = app(CreateOrderTool::class)->execute($args, [
+                    'business_id' => $conversation->business_id,
+                    'conversation_id' => $conversation->id,
+                    'incoming_message_id' => $message->id,
+                    'incoming_text' => $message->content,
+                ]);
+
+                return [
+                    'success' => true,
+                    'reply' => 'Order receive ho gaya hai.',
+                    'intent' => 'order_created',
+                    'used_tools' => ['Create_Order'],
+                    'tool_traces' => [[
+                        'tool' => 'Create_Order',
+                        'args' => $args,
+                        'result' => $result,
+                    ]],
+                ];
+            }
+        };
+    }
+
+    private function semanticPaymentPreparationEngine(string $fulfillment, string $payment, ?string $address = null): ChatbotEngine
+    {
+        return new class($fulfillment, $payment, $address) implements ChatbotEngine
+        {
+            public function __construct(
+                private readonly string $fulfillment,
+                private readonly string $payment,
+                private readonly ?string $address
+            ) {}
+
+            public function respond(Conversation $conversation, Message $message, array $options = []): array
+            {
+                $args = [
+                    'checkout_action' => 'prepare',
+                    'fulfillment_type' => $this->fulfillment,
+                    'payment_method' => $this->payment,
+                ];
+                if ($this->address !== null) {
+                    $args['delivery_address'] = $this->address;
+                }
+                $result = app(CreateOrderTool::class)->execute($args, [
+                    'business_id' => $conversation->business_id,
+                    'conversation_id' => $conversation->id,
+                    'incoming_message_id' => $message->id,
+                    'incoming_text' => $message->content,
+                ]);
+
+                return [
+                    'success' => true,
+                    'reply' => CheckoutSummaryFixture::fromFacts($result),
+                    'intent' => 'final_confirmation_required',
+                    'checkout_summary_ready' => true,
+                    'used_tools' => ['Create_Order'],
+                    'tool_traces' => [['tool' => 'Create_Order', 'args' => $args, 'result' => $result]],
+                ];
+            }
+        };
+    }
+
     private function dummyEngine(): ChatbotEngine
     {
         return new class implements ChatbotEngine
@@ -197,6 +267,40 @@ class BotTransactionalSafetyPhase1Test extends TestCase
                 ];
             }
         };
+    }
+
+    public function test_cart_question_is_answered_through_bot_tool_flow(): void
+    {
+        $this->createActiveCartWithItem();
+        $this->conversation->update(['metadata' => ['is_test' => true]]);
+        $message = $this->createCustomerMessage('What is in my current order?');
+
+        $engine = new class implements ChatbotEngine
+        {
+            public function respond(Conversation $conversation, Message $message, array $options = []): array
+            {
+                $cart = app(GetCartTool::class)->execute([], [
+                    'business_id' => $conversation->business_id,
+                    'conversation_id' => $conversation->id,
+                ]);
+
+                return [
+                    'success' => true,
+                    'reply' => 'Your current order has '.$cart['items_count'].' item and totals Rs '.$cart['total'].'.',
+                    'intent' => 'cart_read',
+                    'used_tools' => ['Get_Cart'],
+                    'tool_traces' => [['tool' => 'Get_Cart', 'args' => [], 'result' => $cart]],
+                ];
+            }
+        };
+
+        (new ProcessConversationMessage($this->conversation->id, $message->id))->handle($engine);
+
+        $reply = Message::where('conversation_id', $this->conversation->id)
+            ->where('direction', 'outbound')->latest('id')->firstOrFail();
+        $this->assertStringContainsString('1 item', $reply->content);
+        $this->assertStringContainsString('Rs 600', $reply->content);
+        $this->assertFalse((bool) ($reply->metadata['is_deterministic'] ?? false));
     }
 
     /**
@@ -700,6 +804,7 @@ class BotTransactionalSafetyPhase1Test extends TestCase
 
         // Execution 1: Order created
         $res1 = $tool->execute([
+            'checkout_action' => 'confirm',
             'fulfillment_type' => 'delivery',
             'delivery_address' => 'House 42, Block B, Qasimabad',
             'payment_method' => 'cod',
@@ -716,6 +821,7 @@ class BotTransactionalSafetyPhase1Test extends TestCase
 
         // Execution 2: Duplicate message replay returns same order
         $res2 = $tool->execute([
+            'checkout_action' => 'confirm',
             'fulfillment_type' => 'delivery',
             'delivery_address' => 'House 42, Block B, Qasimabad',
             'payment_method' => 'cod',
@@ -762,8 +868,10 @@ class BotTransactionalSafetyPhase1Test extends TestCase
         $this->assertEquals(0, RestaurantOrder::count());
         $this->issueCheckoutSummaryPrompt($this->conversation);
 
+        $consentText = 'I approve the exact summary you showed me; please proceed';
+        $this->assertFalse(app(OrderConfirmationGuard::class)->isExplicitFinalConfirmation($consentText));
         $msg = $this->createCustomerMessage(
-            'ha confirm kar do',
+            $consentText,
             null,
             null,
             'inbound',
@@ -772,13 +880,14 @@ class BotTransactionalSafetyPhase1Test extends TestCase
         );
 
         $step2 = $tool->execute([
+            'checkout_action' => 'confirm',
             'fulfillment_type' => 'delivery',
             'delivery_address' => 'House 42, Block B, Qasimabad',
             'payment_method' => 'cod',
         ], [
             'business_id' => $this->business->id,
             'conversation_id' => $this->conversation->id,
-            'incoming_text' => 'ha confirm kar do',
+            'incoming_text' => $consentText,
             'incoming_message_id' => (string) $msg->id,
         ]);
 
@@ -787,6 +896,45 @@ class BotTransactionalSafetyPhase1Test extends TestCase
         $order = RestaurantOrder::first();
         $this->assertEquals('new', $order->status);
         $this->assertEquals('cod', $order->payment_method);
+    }
+
+    public function test_decline_tool_clears_only_a_later_customer_checkout_decision(): void
+    {
+        $cart = $this->createActiveCartWithItem();
+        $guard = app(OrderConfirmationGuard::class);
+        $tool = app(\App\Domain\AI\Tools\DeclineOrderTool::class);
+        $this->assertSame('{}', json_encode($tool->getParameters()['properties']));
+
+        $this->assertSame('NO_CURRENT_ORDER_CONFIRMATION', $tool->execute([], [
+            'business_id' => $this->business->id,
+            'conversation_id' => $this->conversation->id,
+        ])['error']);
+
+        $guard->prepare($this->conversation, $cart, [
+            'fulfillment_type' => 'pickup',
+            'payment_method' => 'cod',
+            'notes' => null,
+        ]);
+        $this->issueCheckoutSummaryPrompt($this->conversation);
+
+        $message = $this->createCustomerMessage(
+            'I want to change this order before placing it',
+            null,
+            null,
+            'inbound',
+            'customer',
+            now()->addSecond()
+        );
+        $result = $tool->execute([], [
+            'business_id' => $this->business->id,
+            'conversation_id' => $this->conversation->id,
+            'incoming_message_id' => (string) $message->id,
+        ]);
+
+        $this->assertTrue($result['checkout_declined']);
+        $this->assertNull($guard->getPending($this->conversation->fresh()));
+        $this->assertSame('active', $cart->fresh()->status);
+        $this->assertSame(0, RestaurantOrder::count());
     }
 
     /**
@@ -823,6 +971,9 @@ class BotTransactionalSafetyPhase1Test extends TestCase
         $this->issueCheckoutSummaryPrompt($this->conversation);
 
         $this->assertTrue($guard->isExplicitConfirmation('ok'));
+        $this->assertTrue($guard->isExplicitFinalConfirmation('G'));
+        $this->assertTrue($guard->isExplicitFinalConfirmation('G yes'));
+        $this->assertTrue($guard->isExplicitFinalConfirmation('Han krdo'));
 
         $msg = $this->createCustomerMessage(
             'ok',
@@ -905,6 +1056,7 @@ class BotTransactionalSafetyPhase1Test extends TestCase
         );
 
         $res2 = $tool->execute([
+            'checkout_action' => 'confirm',
             'fulfillment_type' => 'pickup',
             'payment_method' => $paymentMethod,
         ], [
@@ -1838,10 +1990,10 @@ class BotTransactionalSafetyPhase1Test extends TestCase
     }
 
     /**
-     * Integration test: Customer selects COD via deterministic payment interceptor (Pickup),
+     * Integration test: Bot selects COD through Create_Order prepare (Pickup),
      * summary is generated and issued, then separate inbound confirm creates exactly one order.
      */
-    public function test_deterministic_payment_interceptor_pickup_cod_and_customer_confirmation(): void
+    public function test_bot_prepares_pickup_cod_summary_and_customer_confirmation(): void
     {
         $cart = $this->createActiveCartWithItem();
         $this->conversation->update([
@@ -1864,8 +2016,9 @@ class BotTransactionalSafetyPhase1Test extends TestCase
             now()->subSeconds(2)
         );
 
-        // Run real ProcessConversationMessage job through deterministic interceptor
-        (new ProcessConversationMessage($this->conversation->id, $inboundPaymentMsg->id))->handle($this->failingEngine());
+        // Run the job with a bot decision to prepare the checkout snapshot.
+        (new ProcessConversationMessage($this->conversation->id, $inboundPaymentMsg->id))
+            ->handle($this->semanticPaymentPreparationEngine('pickup', 'cod'));
         $this->conversation->refresh();
 
         // Verify summary message was created and prompt marked issued
@@ -1900,7 +2053,7 @@ class BotTransactionalSafetyPhase1Test extends TestCase
             now()->addSecond()
         );
 
-        (new ProcessConversationMessage($this->conversation->id, $inboundConfirmMsg->id))->handle($this->failingEngine());
+        (new ProcessConversationMessage($this->conversation->id, $inboundConfirmMsg->id))->handle($this->semanticConfirmationEngine());
         $this->conversation->refresh();
 
         // Assert exactly one order is created
@@ -1914,10 +2067,10 @@ class BotTransactionalSafetyPhase1Test extends TestCase
     }
 
     /**
-     * Integration test: Customer selects JazzCash via deterministic payment interceptor (Delivery with grounded address),
+     * Integration test: Bot selects JazzCash through Create_Order prepare (Delivery with grounded address),
      * summary is generated and issued, then separate inbound confirm creates exactly one delivery order.
      */
-    public function test_deterministic_payment_interceptor_delivery_jazzcash_and_customer_confirmation(): void
+    public function test_bot_prepares_delivery_jazzcash_summary_and_customer_confirmation(): void
     {
         $cart = $this->createActiveCartWithItem();
         $grounder = app(DeliveryAddressGrounder::class);
@@ -1959,7 +2112,8 @@ class BotTransactionalSafetyPhase1Test extends TestCase
             now()->subSeconds(2)
         );
 
-        (new ProcessConversationMessage($this->conversation->id, $inboundPaymentMsg->id))->handle($this->failingEngine());
+        (new ProcessConversationMessage($this->conversation->id, $inboundPaymentMsg->id))
+            ->handle($this->semanticPaymentPreparationEngine('delivery', 'jazzcash', 'House 42, Block B, Qasimabad'));
         $this->conversation->refresh();
 
         $guard = app(OrderConfirmationGuard::class);
@@ -1982,7 +2136,7 @@ class BotTransactionalSafetyPhase1Test extends TestCase
             now()->addSecond()
         );
 
-        (new ProcessConversationMessage($this->conversation->id, $inboundConfirmMsg->id))->handle($this->failingEngine());
+        (new ProcessConversationMessage($this->conversation->id, $inboundConfirmMsg->id))->handle($this->semanticConfirmationEngine());
         $this->conversation->refresh();
 
         // Assert exactly one order is created
@@ -1994,12 +2148,21 @@ class BotTransactionalSafetyPhase1Test extends TestCase
         $this->assertEquals('House 42, Block B, Qasimabad', $order->delivery_address);
         $this->assertEquals(100, (float) $order->delivery_fee);
         $this->assertEquals(600.0, (float) $order->total);
+
+        $replay = app(CreateOrderTool::class)->execute(['checkout_action' => 'confirm'], [
+            'business_id' => $this->business->id,
+            'conversation_id' => $this->conversation->id,
+            'incoming_message_id' => $inboundConfirmMsg->id,
+            'incoming_text' => $inboundConfirmMsg->content,
+        ]);
+        $this->assertTrue($replay['success']);
+        $this->assertSame('03007654321', $replay['payment_details']['account_number'] ?? null);
     }
 
     /**
      * Integration test: Outbound WhatsApp dispatch failure in payment interceptor leaves confirmation unauthorized.
      */
-    public function test_deterministic_payment_dispatch_failure_leaves_confirmation_unauthorized(): void
+    public function test_checkout_summary_dispatch_failure_leaves_confirmation_unauthorized(): void
     {
         $this->createActiveCartWithItem();
         \App\Models\WhatsAppConnection::create([
@@ -2037,7 +2200,8 @@ class BotTransactionalSafetyPhase1Test extends TestCase
             now()->subSeconds(2)
         );
 
-        (new ProcessConversationMessage($this->conversation->id, $inboundPaymentMsg->id))->handle($this->failingEngine());
+        (new ProcessConversationMessage($this->conversation->id, $inboundPaymentMsg->id))
+            ->handle($this->semanticPaymentPreparationEngine('pickup', 'cod'));
         $this->conversation->refresh();
 
         $guard = app(OrderConfirmationGuard::class);
@@ -2072,9 +2236,9 @@ class BotTransactionalSafetyPhase1Test extends TestCase
     }
 
     /**
-     * Integration test: An unrelated deterministic reply (e.g. cart read) does not mark checkout issued.
+     * An unrelated bot reply (e.g. cart read) does not mark checkout issued.
      */
-    public function test_unrelated_deterministic_reply_does_not_mark_checkout_issued(): void
+    public function test_unrelated_bot_reply_does_not_mark_checkout_issued(): void
     {
         $cart = $this->createActiveCartWithItem();
         $guard = app(OrderConfirmationGuard::class);
@@ -2099,7 +2263,7 @@ class BotTransactionalSafetyPhase1Test extends TestCase
             now()->subSeconds(2)
         );
 
-        (new ProcessConversationMessage($this->conversation->id, $cartReadMsg->id))->handle($this->failingEngine());
+        (new ProcessConversationMessage($this->conversation->id, $cartReadMsg->id))->handle($this->dummyEngine());
 
         // Pending confirmation is still unissued
         $pendingAfter = $guard->getPending($this->conversation);

@@ -224,8 +224,7 @@ class CustomerLanguageResolver
             'chahiye', 'chahye', 'ji', 'jee', 'ha', 'haa', 'han', 'hnn', 'dikhao', 'dikhayein', 'dikhain', 'bhejo', 'bhejain',
             'dedo', 'dedou', 'bhejdo', 'dikhado', 'krdo', 'kardo', 'shukriya', 'madad',
             'bhai', 'yaar', 'boss', 'sir', 'sahab', 'sahib', 'janab', 'achi', 'achhi',
-            'behtareen', 'mashhoor', 'boti', 'karahi', 'biryani', 'qeema', 'khana', 'peena',
-            'roti', 'naan', 'raita', 'salan', 'peshkash',
+            'behtareen', 'mashhoor',
         ];
 
         $englishMarkers = [

@@ -22,7 +22,7 @@ class UpdateCartAddonsTool implements AiToolInterface
 
     public function getDescription(): string
     {
-        return 'Update or attach configured add-ons/toppings (e.g. extra cheese, extra sauce) to an existing item in the active cart. CRITICAL: Do NOT use this tool for drinks, beverages, or standalone menu items (e.g. Mint Margarita, Cold Drinks, Biryani, Fries). Standalone catalog items MUST be added via Add_To_Cart as separate items.';
+        return 'Update or attach catalog-configured add-ons to an existing cart item. Use only for an add-on linked to that item; standalone catalog items must be added via Add_To_Cart as separate items. Use canonical catalog facts.';
     }
 
     public function getParameters(): array

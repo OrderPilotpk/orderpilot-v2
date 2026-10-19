@@ -17,7 +17,7 @@ class BrowseCatalogTool implements AiToolInterface
 
     public function getDescription(): string
     {
-        return 'Browse the restaurant menu, catalog, or available offerings when the customer asks for the menu, what is available, deals, or general offerings in any language or phrasing (e.g. "menu", "deals", "kya hai", "show catalog"). Do not use for specific item search terms.';
+        return 'Browse available menu items and deals. Set send_menu_flyers to true only when the customer asks to receive or see the full menu or flyer. Leave it false for recommendations, availability questions, counts, or ordering actions.';
     }
 
     public function getParameters(): array
@@ -28,6 +28,10 @@ class BrowseCatalogTool implements AiToolInterface
                 'category' => [
                     'type' => 'STRING',
                     'description' => 'Optional category filter if customer asks for a specific section. Leave empty to browse whole menu. Use only canonical name/ID returned by Search_Catalog/Get_Cart.',
+                ],
+                'send_menu_flyers' => [
+                    'type' => 'BOOLEAN',
+                    'description' => 'Whether the customer explicitly requested the menu flyers as WhatsApp media. Use false for informational browsing and recommendations.',
                 ],
             ],
         ];

@@ -130,7 +130,7 @@ class PresignedUrlLeakingHardeningTest extends TestCase
                             [
                                 'functionCall' => [
                                     'name' => 'Browse_Catalog',
-                                    'args' => (object) [],
+                                    'args' => ['send_menu_flyers' => true],
                                 ],
                             ],
                         ],
@@ -296,7 +296,7 @@ class PresignedUrlLeakingHardeningTest extends TestCase
                                     [
                                         'functionCall' => [
                                             'name' => 'Browse_Catalog',
-                                            'args' => (object) [],
+                                            'args' => ['send_menu_flyers' => true],
                                         ],
                                     ],
                                 ],

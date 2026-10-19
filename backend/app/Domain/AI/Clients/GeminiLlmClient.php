@@ -417,10 +417,10 @@ class GeminiLlmClient implements AiLlmClient
                             }
                         }
                         $parts[] = $textPart;
-                    } elseif ($part->type === 'audio' && $part->base64Data !== null) {
+                    } elseif (in_array($part->type, ['audio', 'image'], true) && $part->base64Data !== null) {
                         $parts[] = [
                             'inlineData' => [
-                                'mimeType' => $part->mimeType ?? 'audio/ogg',
+                                'mimeType' => $part->mimeType ?? 'application/octet-stream',
                                 'data' => $part->base64Data,
                             ],
                         ];

@@ -6,6 +6,7 @@ use App\Domain\AI\Services\ConversationSessionManager;
 use App\Domain\AI\Services\ConversationStateSnapshotService;
 use App\Domain\AI\Services\CustomerChoiceGrounder;
 use App\Domain\AI\Services\NativeChatbotEngine;
+use App\Domain\AI\Tools\ResetSessionTool;
 use App\Domain\Restaurant\Services\RestaurantCartService;
 use App\Models\Business;
 use App\Models\Cart;
@@ -373,6 +374,10 @@ class ConversationSessionExpiryAndResetTest extends TestCase
         $this->conversation->update([
             'metadata' => [
                 'pending_clarification' => ['type' => 'variant_selection'],
+                'pending_order_plan' => ['intents' => [['state' => 'pending']]],
+                'pending_order_confirmation' => ['state' => 'awaiting_final_confirmation'],
+                'delivery_address_state' => ['address' => 'Old address'],
+                'payment_method' => 'cod',
                 'greeted_at' => now()->subHours(2)->toIso8601String(),
             ],
         ]);
@@ -391,6 +396,10 @@ class ConversationSessionExpiryAndResetTest extends TestCase
         $this->assertEquals('reset_session', $result['intent']);
         $this->assertEquals('abandoned', $cart->fresh()->status);
         $this->assertNull($this->conversation->fresh()->metadata['pending_clarification'] ?? null);
+        $this->assertNull($this->conversation->fresh()->metadata['pending_order_plan'] ?? null);
+        $this->assertNull($this->conversation->fresh()->metadata['pending_order_confirmation'] ?? null);
+        $this->assertNull($this->conversation->fresh()->metadata['delivery_address_state'] ?? null);
+        $this->assertNull($this->conversation->fresh()->metadata['payment_method'] ?? null);
         $this->assertNull($this->conversation->fresh()->metadata['greeted_at'] ?? null);
         $this->assertNotNull($this->conversation->fresh()->metadata['ai_session_started_at'] ?? null);
     }
@@ -419,11 +428,9 @@ class ConversationSessionExpiryAndResetTest extends TestCase
     }
 
     /**
-     * S8 — Exact "clear":
-     * Customer sends "clear" without slash.
-     * Expected: Triggers reset identically.
+     * S8 — Natural-language clear goes through the bot-selected reset tool.
      */
-    public function test_s8_exact_plain_clear_triggers_reset(): void
+    public function test_s8_plain_clear_reset_requires_bot_tool(): void
     {
         $cart = $this->cartService->getOrCreateCart($this->business->id, $this->conversation->id);
         $this->cartService->addItem($cart, $this->burger->id, 1);
@@ -436,10 +443,39 @@ class ConversationSessionExpiryAndResetTest extends TestCase
             'content' => 'clear',
         ]);
 
-        $result = $this->engine->respond($this->conversation, $msg);
+        $this->assertFalse(ConversationSessionManager::isResetCommand($msg->content));
+        $result = app(ResetSessionTool::class)->execute(['reset_evidence' => 'clear'], [
+            'business_id' => $this->business->id,
+            'conversation_id' => $this->conversation->id,
+            'incoming_message_id' => $msg->id,
+            'incoming_text' => $msg->content,
+        ]);
 
-        $this->assertEquals(ConversationSessionManager::RESET_ACKNOWLEDGEMENT, $result['reply']);
+        $this->assertTrue($result['success']);
         $this->assertEquals('abandoned', $cart->fresh()->status);
+    }
+
+    public function test_reset_tool_rejects_fabricated_evidence_and_diagnostic_mutation(): void
+    {
+        $cart = $this->cartService->getOrCreateCart($this->business->id, $this->conversation->id);
+        $this->cartService->addItem($cart, $this->burger->id, 1);
+        $msg = Message::create([
+            'business_id' => $this->business->id,
+            'conversation_id' => $this->conversation->id,
+            'direction' => 'inbound',
+            'sender_type' => 'customer',
+            'content' => 'Aaj ka menu batao',
+        ]);
+        $context = [
+            'business_id' => $this->business->id,
+            'conversation_id' => $this->conversation->id,
+            'incoming_message_id' => $msg->id,
+            'incoming_text' => $msg->content,
+        ];
+        $tool = app(ResetSessionTool::class);
+        $this->assertSame('CUSTOMER_RESET_EVIDENCE_REQUIRED', $tool->execute(['reset_evidence' => 'start over'], $context)['error']);
+        $this->assertSame('MUTATION_DISABLED_IN_DIAGNOSTIC_MODE', $tool->execute(['reset_evidence' => $msg->content], $context + ['diagnostic_read_only' => true])['error']);
+        $this->assertSame('active', $cart->fresh()->status);
     }
 
     /**

@@ -1,6 +1,7 @@
 import { Workspace, BusinessSettings } from '../types';
 import { apiClient } from './http';
 import { mockSettings } from '../mocks/mockData';
+import { to24HourTime } from '../lib/utils';
 
 interface ApiResponse<T> {
   data: T;
@@ -39,8 +40,8 @@ function mapWorkspace(d: any): Workspace {
     whatsappPhone: d.whatsapp_phone || d.phone || '',
     email: d.email || '',
     description: d.description || '',
-    openingTime: d.opening_time || null,
-    closingTime: d.closing_time || null,
+    openingTime: to24HourTime(d.opening_time) || null,
+    closingTime: to24HourTime(d.closing_time) || null,
     hours: d.hours || [],
     whatsappConnected: d.whatsapp_status === 'connected',
     currency: d.currency || '',

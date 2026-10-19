@@ -60,6 +60,29 @@ class DeliveryZoneService
             ];
         }
 
+        // 0. Check for explicit cross-city mismatch when business has a configured city
+        $businessCity = mb_strtolower(trim((string) ($business->city ?? $metadata['city'] ?? '')));
+        $majorCities = ['karachi', 'lahore', 'islamabad', 'rawalpindi', 'faisalabad', 'multan', 'peshawar', 'quetta', 'sialkot', 'gujranwala', 'hyderabad'];
+        if (! empty($businessCity) && ! empty($trimmedArea)) {
+            $lowerArea = mb_strtolower($trimmedArea);
+            foreach ($majorCities as $city) {
+                if ($city !== $businessCity && preg_match('/\b'.preg_quote($city, '/').'\b/iu', $lowerArea)) {
+                    return [
+                        'status' => 'no_zone_match',
+                        'is_eligible' => false,
+                        'fee' => null,
+                        'matched_zone_id' => null,
+                        'matched_zone_name' => null,
+                        'min_order' => $globalMinOrder,
+                        'requires_clarification' => false,
+                        'is_coordinates' => false,
+                        'candidate_zones' => [],
+                        'reason' => 'OUT_OF_CITY: Delivery is only available in '.ucfirst($businessCity).'. We do not deliver to '.ucfirst($city).'.',
+                    ];
+                }
+            }
+        }
+
         // 1. Check for coordinates / location pin payloads
         if (! empty($trimmedArea) && $this->isCoordinatesOrPin($trimmedArea)) {
             return [

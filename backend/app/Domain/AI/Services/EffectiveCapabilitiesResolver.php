@@ -6,6 +6,8 @@ use App\Domain\AI\Tools\AddDealToCartTool;
 use App\Domain\AI\Tools\AddToCartTool;
 use App\Domain\AI\Tools\BrowseCatalogTool;
 use App\Domain\AI\Tools\CreateOrderTool;
+use App\Domain\AI\Tools\DeclineOrderTool;
+use App\Domain\AI\Tools\ResolveItemProposalTool;
 use App\Domain\AI\Tools\RemoveFromCartTool;
 use App\Domain\AI\Tools\SearchCatalogTool;
 use App\Domain\AI\Tools\SetDeliveryAddressTool;
@@ -44,12 +46,15 @@ class EffectiveCapabilitiesResolver
     public const CAPABILITY_TOOL_MAPPING = [
         'order_placement' => [
             'Create_Order' => CreateOrderTool::class,
+            'Decline_Order' => DeclineOrderTool::class,
             'Add_To_Cart' => AddToCartTool::class,
             'Add_Deal_To_Cart' => AddDealToCartTool::class,
             'Update_Quantity' => UpdateQuantityTool::class,
             'Update_Cart_Addons' => UpdateCartAddonsTool::class,
             'Set_Delivery_Address' => SetDeliveryAddressTool::class,
             'Remove_From_Cart' => RemoveFromCartTool::class,
+            'Propose_Item' => \App\Domain\AI\Tools\ProposeItemTool::class,
+            'Resolve_Item_Proposal' => ResolveItemProposalTool::class,
         ],
         'catalog_sync' => [
             'Search_Catalog' => SearchCatalogTool::class,

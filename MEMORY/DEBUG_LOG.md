@@ -1,5 +1,82 @@
 # Verbatim Error & Failed Attempt Drawer (DEBUG_LOG)
 
+### [2026-10-20] Entry ID: BOT-CONVERSATIONAL-HIJACK-AND-HANDOFF-FIX-001 | Component: @w-backend / @w-ai / @w-runtime / @w-validator / @w-orchestration
+- **Task**: Eliminate robot-like template hijacking on menu inquiries ("Aap hamari Gourmet Beef Burger...") and premature human handoff aborting checkout ("Aap ki request staff ko forward kar di hai...") when customer provides delivery address.
+- **Symptom & Failure Analysis**:
+  1. *Menu Hijacking Loop*: Customer asked "ye menu h?" or "bro menu do". Bot repeatedly replied with the exact hardcoded phrase: `"Aap hamari Gourmet Beef Burger (PKR 850) ya Crispy Zinger Fillet (PKR 690) try kar sakte hain. Yeh available hai!"`.
+     - Root Cause: In `CatalogFactualValidator.php:1548`, `$dishExtractionPatterns` extracted markdown bullet points (`*Burgers:*`, `*Pizzas:*`) and words like "menu", "bro", "variety" as candidate dish names. Because structural words were missing from `$disqualifyingTokens`, and plural categories did not match DB singular category strings, the validator flagged them as `unsupported_item` / `$fictionalDishes`. Line 1706 then forcefully wiped the AI's natural reply and substituted the canned recommendation sentence.
+  2. *Checkout Summary Human Handoff Abort*: When customer provided delivery address (`"house 675/c unit 10"`), the bot called `CreateOrderTool(checkout_action: 'prepare')`. `CheckoutSummaryFacts::missing` checked the LLM's Urdu summary. When subtle phrasing differences occurred, `AgentRuntime.php:433` set `$handoffRequired = true` and `ProcessConversationMessage.php:611` sent `"Aap ki request staff ko forward kar di hai. Hamari team jald aap se rabta karegi. 🙏"`, switching the conversation to human mode and destroying the checkout.
+  3. *Robotic Narration in Intent Clarifications*: Bot said `"main Chicken Tikka aur Zinger Burger ko 2-2 ki tadad mein add karne ki koshish kar raha hoon"` instead of speaking concisely and naturally.
+- **Root Causes & Production Fixes**:
+  1. *AgentRuntime Canonical Summary Assembly*: In `AgentRuntime.php:428-435`, replaced `$handoffRequired = true` with `formatAuthoritativeSummary($facts)`. When tool facts are present, the system canonicalizes the verified summary directly from authoritative DB facts in the customer's language. Handoff is NOT triggered, leaving the conversation active for customer confirmation (`[SUCCESS]`).
+  2. *CatalogFactualValidator Category & Structural Grounding*:
+     - Added structural tokens (`menu`, `card`, `list`, `item`, `items`, `dish`, `dishes`, `category`, `categories`, `bro`, `bhaiya`) to `$disqualifyingTokens`.
+     - Enhanced category matching with normalized, substring, and plural/singular matching (`$isKnownCategory`), preventing genuine menu categories from ever being flagged as fictional dishes (`[SUCCESS]`).
+  3. *RestaurantAiProfile Natural Tone Hardening*: Instructed AI waiter in Section 1 to speak directly and concisely like a courteous Pakistani waiter and explicitly forbade mechanical filler like "koshish kar raha hoon" or "system process kar raha hai" (`[SUCCESS]`).
+- **Validation [PASS]**:
+  - `BotLocalKnowledgeExecutionTest`: 33/33 passed (100% PASS).
+  - `PromptArchitectureTest`: 12/12 passed (100% PASS).
+  - `ConversationalEndToEndAcceptanceTest`: 29/29 passed (100% PASS).
+  - `BotV2CompleteE2EAcceptanceTest`: 1/1 passed (100% PASS).
+  - Combined suite: 102/102 passed (612 assertions, 100% PASS).
+- **Status**: SUCCESS / FIXED AT ROOT CAUSE, HARDCODED HIJACKING AND ABORT HANDOFF ELIMINATED.
+- **Task**: Root-cause decoupling of rigid PHP shortcuts and regex interceptors into NativeChatbotEngine (LLM intent & natural wording) while preserving Laravel financial invariants and zero-hallucination guarantees.
+- **Symptom & Failure Analysis**:
+  1. *Stale In-Memory Overwrite in Variant Distribution Path (`AddToCartTool::execute`)*: Calling `$this->grounder->clearPendingClarification($conversation)` outside the transaction with a stale in-memory `$conversation` instance overwrote promoted clarifications and restored stale 6-item pending order plans to the database, causing sibling items to be re-added on subsequent turns (17 items expected, 29 persisted).
+  2. *Plan Resumption Gate Failure on Clarified Item Selection (`AddToCartTool::resumePendingOrderPlan`)*: `isPlanForCommittedItem` required `$committedItem` to be present in `$planIntents`. However, when an ambiguous item was resolved from an `item_selection` clarification, the committed item was the clarified entity itself (not an intent in the sibling plan). The plan was aborted, causing `pending_clarification` to become null and failing `test_item_choice_advances_the_saved_multi_item_plan_to_the_next_variant`.
+  3. *Premature Plan Metadata Overwrite in `resumePendingOrderPlan`*: Updating `$metadata['pending_order_plan']` in local scope without immediately calling `$lockedConv->metadata = $metadata; $lockedConv->save();` allowed subsequent clarification stores to read and save the old, untrimmed 6-item plan.
+- **Root Causes & Production Fixes**:
+  1. *AddToCartTool Variant Distribution Post-Transaction Refresh*: Replaced `$this->grounder->clearPendingClarification($conversation)` with `$conversation->refresh();` and conditionally attached `addon_target_allocation` only if `$hasAmbiguousAddons` is true (`[SUCCESS]`).
+  2. *Immediate Persistence in `resumePendingOrderPlan`*: Saved `$lockedConv->metadata = $metadata; $lockedConv->save();` immediately after computing `$remainingIntents`, before any clarification promotion routines run (`[SUCCESS]`).
+  3. *Parent Clarification Recognition in `isPlanForCommittedItem`*: Passed `$priorClarification` into `resumePendingOrderPlan`. Checked if `$committedItem` matches `$priorClarification['menu_item_id']` or is in `$priorClarification['candidate_item_ids']`, allowing clarified selections to seamlessly resume the pending sibling order plan (`[SUCCESS]`).
+  4. *Language-Aware Fallbacks and AI Profile Instruction Hardening*: Updated `AgentRuntime::formatFallbackMutationReply` across English, Urdu, Sindhi, and Roman Urdu. Strengthened Section 7 in `RestaurantAiProfile.php` to strictly prohibit `Add_To_Cart` calls on informational menu questions during pending clarifications.
+- **Validation [PASS]**:
+  - `BotCartFactualIntegrityP0Test`: 37/37 passed (232 assertions, 100% PASS).
+  - `BotMultiItemOrderingPhase2Test`: 26/26 passed (169 assertions, 100% PASS).
+  - `BotTransactionalSafetyPhase1Test`: 58/58 passed (255 assertions, 100% PASS).
+  - `RealCustomerWhatsAppFailureRegressionTest`: 23/23 passed (151 assertions, 100% PASS).
+  - `CatalogFactualValidatorRegressionTest` & `WhatsAppOutboundIdempotencyTest`: 53/53 passed (367 assertions, 100% PASS).
+  - Total across regression suites: 197 tests, 1,174 assertions, 100% PASS.
+- **Status**: SUCCESS / ALL TARGET GAPS CLOSED, ROOT-CAUSE TESTED, AND VERIFIED.
+
+### [2026-10-19] Entry ID: P0-LIVE-ORDER-CORRUPTION-16UNITS-001 | Component: @w-backend / @w-ai / @w-grounder / @w-cart / @w-confirmation
+- **Task**: P0 Live Order Corruption and Checkout Failure on **Arab Cuisine** (`business_id: 9185ceb9-b0f0-476b-b351-3dd9c59f83a0`).
+- **Verbatim Customer Request**: `"2 zinger burger 3 beef burger 3 tikka pizza 2 cheesy fries 1 malai boti or 5 logo k liye chocolate shake krod"` (16 units across 6 items requested).
+- **Symptom & Failure Analysis**:
+  1. *Dropped Items & Unit Mismatch*: Customer requested 16 units; cart persisted only 12 units (0 Zinger Burgers, 1 Pizza instead of 3).
+  2. *False Ambiguities*:
+     - `"cheesy fries"` falsely flagged as ambiguous with *Masala Fries* (which had alias `"fries"`).
+     - `"2 zinger burger"` falsely flagged as ambiguous with *Crispy Zinger Fillet* and *Gourmet Beef Burger*.
+  3. *Hallucinated Cart Addition Claims*: Bot claimed it added 3 Large Pizzas and all 16 items were in the cart when `Add_To_Cart` had returned `clarification_required` (`VARIANT_SELECTION_REQUIRED`).
+  4. *Infinite Confirmation Loop*: Checkout confirmation repeatedly failed with `PENDING_CLARIFICATION_ACTIVE` or expired/regenerated summaries because colloquial affirmations (`"han kro"`, `"kro"`, `"g krdo"`, `"confirm kr order"`) were missing from `CONFIRMATION_ALLOWLIST`, and obsolete `pending_clarification` state was not unset when preparing the checkout snapshot.
+- **Root Causes & Production Fixes**:
+  1. *Substring & Alias Scoring Bug (`CustomerChoiceGrounder::matchPhraseToMenuItems`)*:
+     - Root Cause: `str_contains($cleanPhrase, $alias)` awarded score 95.0 and `queryCoverage = 1.0` to partial 1-word aliases (e.g. `"fries"` matching `"cheesy fries"`), artificially creating candidate collisions with score delta < 15.0.
+     - Fix: Partial alias matches now require `queryCoverage >= 0.99` for exact alias score; otherwise they fall through to token-level scoring (e.g. 50% coverage).
+     - Added Pakistani stop words: `'krod'`, `'logo k liye'`, `'logon k liye'`, `'ke liye'`, `'k liye'`, `'liye'`, `'logo'`, `'logon'`, `'bandon'`, `'bande'`, etc.
+  2. *Disambiguation In Pending Clarification (`CustomerChoiceGrounder::resolveGroundedMenuItem`)*:
+     - Added unique distinguishing token matching (e.g. `"cheesy"` uniquely selects *Cheesy Loaded Fries*).
+     - Added alias conflict check: an alias match cannot resolve if another matching item's name contains that alias.
+  3. *Cart Fallback for Variant Grounding (`CustomerChoiceGrounder::resolveGroundedVariant`)*:
+     - When customer re-refers to an item already in their active cart without specifying a size, it grounds to the existing active cart variant.
+  4. *Factual Validator Early Return Bypass (`CatalogFactualValidator::claimsCartAddition`)*:
+     - Root Cause: Line 2261 had an early return `if (str_contains($replyText, '?') && preg_match('/...chahiye.../')) return false;` which allowed Gemini's false addition claims to bypass validation entirely if the reply ended with a polite closing question (e.g. `"ya kuch aur bhi chahiye?"`).
+     - Fix: Removed premature early return. Clause splitting now analyzes the declarative addition clause independently of closing questions, cleanly flagging uncommitted mutations.
+  5. *Order Confirmation Guard Colloquial Allowlist & Clarification Lifecycle (`OrderConfirmationGuard`)*:
+     - Expanded `CONFIRMATION_ALLOWLIST` with colloquial Pakistani phrases: `'kro'`, `'han kro'`, `'haan kro'`, `'confirm kro'`, `'confirm kr order'`, `'order confirm kro'`, `'confirm kr do'`, `'g krdo'`, `'g kardo'`, `'g kro'`, `'ji krdo'`, `'jee krdo'`, etc.
+     - Added raw-text clause splitting to `isExplicitConfirmation` (e.g. `"bhai msla kia h.... confirm kr order"`).
+     - In `prepare()`: Automatically unsets `$metadata['pending_clarification']` on snapshot preparation.
+     - In `authorize()` and `assertAuthorizedForOrder()`: Enforced that `PENDING_CLARIFICATION_ACTIVE` only blocks confirmation if the clarification was created *after* the snapshot's `created_at`.
+- **Validation [PASS]**:
+  - `RealCustomerWhatsAppFailureRegressionTest`: 26/26 passed (154 assertions).
+  - `BotTransactionalSafetyPhase1Test`: 56/56 passed (243 assertions).
+  - `CatalogFactualValidatorRegressionTest`: 19/19 passed (179 assertions).
+  - `BotMultiItemOrderingPhase2Test`: 27/27 passed (166 assertions).
+  - `WhatsAppOutboundIdempotencyTest`: 34/34 passed (188 assertions).
+  - Total: 162 passed (930 assertions, 100% PASS).
+  - End-to-end multi-turn simulation verified: Turn 1 creates pending plan for 13 units and prompts variant selection for 3 pizzas; Turn 2 customer specifies `"large"` -> all 16 units committed into cart (Rs 12,370); Turn 3 address grounded; Turn 4 checkout summary issued; Turn 5 customer confirms `"han krdo"` -> exactly 1 `RestaurantOrder` created with 16 units; Turn 6 customer replays `"han kro"` -> rejected with `CART_IS_EMPTY`, order count remains exactly 1.
+- **Status**: SUCCESS / ALL GAPS CLOSED AND REGRESSION PROTECTED.
+
 ### [2026-10-19] Entry ID: QUICK-PRE-LIVE-SAFETY-CHECK-001 | Component: @w-backend / @w-ai / @w-whatsapp
 - **Task**: Quick Pre-Live Safety Check on commit `d6bf7bf` before user-controlled real WhatsApp testing.
 - **Verification Outcomes**:

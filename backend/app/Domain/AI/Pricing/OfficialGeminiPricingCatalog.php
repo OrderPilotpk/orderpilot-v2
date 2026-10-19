@@ -98,6 +98,11 @@ class OfficialGeminiPricingCatalog
             default => throw new \LogicException("No official pricing definition exists for [{$modelId}]."),
         };
 
+        $isInternal = ($model['runtime_role'] ?? '') === 'internal_embeddings';
+        $fallbackOnly = ! $ownerSelectable && ! $isInternal;
+        $runtimeCompatible = ! $isInternal;
+        $businessSelectable = $ownerSelectable && $runtimeCompatible;
+
         return [
             'model' => [
                 'provider' => AiModel::PROVIDER_GEMINI,
@@ -105,6 +110,12 @@ class OfficialGeminiPricingCatalog
                 'display_name' => $model['display_name'],
                 'tier' => $model['tier'],
                 'status' => AiModel::STATUS_ACTIVE,
+                'approval_status' => AiModel::APPROVAL_APPROVED,
+                'is_preview' => false,
+                'is_internal' => $isInternal,
+                'fallback_only' => $fallbackOnly,
+                'runtime_compatible' => $runtimeCompatible,
+                'business_selectable' => $businessSelectable,
                 'enabled_for_businesses' => $ownerSelectable,
                 'is_default' => $model['is_default'],
                 'capabilities' => $model['capabilities'] ?? ['text', 'image', 'video', 'function_calling'],

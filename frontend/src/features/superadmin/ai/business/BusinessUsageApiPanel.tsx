@@ -71,9 +71,11 @@ export function BusinessUsageApiPanel({
   const updateProviderMutation = useMutation({
     mutationFn: () => {
       const mode = providerMode ?? (usageQuery.data!.ai.provider.provider_mode as 'managed' | 'business_api');
+      const saved = usageQuery.data!.ai.provider.selected_model;
+      const isSavedEligible = !saved || (modelsQuery.data ?? []).some((m) => m.id === saved.id && m.approval_status === 'approved' && (m.business_selectable ?? m.enabled_for_businesses));
       const modelId =
         selectedModelId === undefined
-          ? usageQuery.data!.ai.provider.selected_model?.id ?? null
+          ? (isSavedEligible ? saved?.id ?? null : null)
           : selectedModelId;
 
       return adminAiApi.updateProvider(businessId, {
@@ -163,7 +165,7 @@ export function BusinessUsageApiPanel({
     (m: AiModel) =>
       m.provider === 'gemini' &&
       m.status === 'active' &&
-      (m.approval_status === 'approved' || m.approval_status === undefined) &&
+      (m.approval_status === 'approved' || m.approval_status === undefined || m.approval_status === null) &&
       (m.runtime_compatible ?? true) &&
       (m.business_selectable ?? m.enabled_for_businesses) &&
       !m.fallback_only &&
@@ -172,16 +174,18 @@ export function BusinessUsageApiPanel({
 
   const globalDefaultModel = models.find((m) => m.is_default);
 
+  const savedModel = provider.selected_model;
+  const isSavedModelEligible = !savedModel || eligibleModels.some((m) => m.id === savedModel.id);
+  const isSavedOverrideUnavailable = Boolean(savedModel && !isSavedModelEligible);
+
   const activeMode = providerMode ?? (provider.provider_mode as 'managed' | 'business_api');
   const activeModelId =
     selectedModelId === undefined ? provider.selected_model?.id ?? '' : selectedModelId ?? '';
-
 
   const isOverride = Boolean(activeModelId);
 
   const isUsableCredential = provider.credential.configured && provider.credential.status !== 'invalid' && provider.credential.status !== 'revoked';
   const isSavedModeBYOK = provider.provider_mode === 'business_api';
-
 
   return (
     <div className="space-y-6">
@@ -217,6 +221,15 @@ export function BusinessUsageApiPanel({
           </div>
         </div>
 
+        {isSavedOverrideUnavailable && selectedModelId === undefined && (
+          <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800">
+            <AlertCircle className="mb-1 h-4 w-4 text-amber-600 inline mr-1.5" />
+            <strong>Stored model override is unavailable:</strong> The previously saved model override (
+            <em>{savedModel?.display_name ?? 'Unknown'}</em>) is not approved or eligible for business runtime.
+            Saving runtime policy will reset to Inherit Global Default unless you select another eligible model.
+          </div>
+        )}
+
         <div className="grid gap-4 md:grid-cols-2 text-xs">
           {/* Provider Mode Selection */}
           <div className="space-y-1.5">
@@ -229,13 +242,13 @@ export function BusinessUsageApiPanel({
               onChange={(e) => setProviderMode(e.target.value as 'managed' | 'business_api')}
               className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs text-slate-900 focus:border-[#16A34A] focus:outline-none"
             >
-              <option value="managed">Managed by OrderPilot (Platform Gemini Key)</option>
-              <option value="business_api">BYOK / Business API Key (Customer Owned)</option>
+              <option value="managed">Managed by OrderPilot (AWS Bedrock Nova)</option>
+              <option value="business_api">BYOK / Business API Key (Customer Owned Gemini)</option>
             </select>
             <p className="text-[11px] text-slate-400">
               {activeMode === 'managed'
-                ? 'Uses OrderPilot-managed Google Gemini credential injected from AWS Secrets Manager.'
-                : 'Uses this business’s custom Gemini API key. Requires a valid API key configured below.'}
+                ? 'Uses OrderPilot-managed AWS Bedrock infrastructure (Amazon Nova). Platform credentials are managed in AWS Secrets Manager.'
+                : 'Uses this business’s custom Google Gemini API key. Requires a valid API key configured below.'}
             </p>
           </div>
 
@@ -247,12 +260,17 @@ export function BusinessUsageApiPanel({
             <select
               id="ai-model-select"
               value={activeModelId}
-              onChange={(e) => setSelectedModelId(e.target.value || null)}
+              onChange={(e) => setSelectedModelId(e.target.value ? e.target.value : null)}
               className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs text-slate-900 focus:border-[#16A34A] focus:outline-none"
             >
               <option value="">
                 Inherit Global Default ({globalDefaultModel?.display_name ?? 'Default'})
               </option>
+              {isSavedOverrideUnavailable && (
+                <option value={savedModel?.id} disabled>
+                  ⚠️ Unavailable Saved Override: {savedModel?.display_name}
+                </option>
+              )}
               {eligibleModels.map((m) => (
                 <option key={m.id} value={m.id}>
                   {m.display_name} ({m.provider_model_id})
@@ -261,7 +279,11 @@ export function BusinessUsageApiPanel({
             </select>
             <p className="text-[11px] text-slate-400">
               {isOverride ? (
-                <span className="text-amber-700 font-medium">● Explicit business override active</span>
+                isSavedOverrideUnavailable && selectedModelId === undefined ? (
+                  <span className="text-amber-700 font-medium">⚠️ Stale override stored ({savedModel?.display_name}) — will reset to global default on save</span>
+                ) : (
+                  <span className="text-amber-700 font-medium">● Explicit business override active</span>
+                )
               ) : (
                 <span className="text-emerald-700 font-medium">
                   ● Inheriting platform global default ({globalDefaultModel?.display_name ?? 'Active'})
@@ -315,7 +337,7 @@ export function BusinessUsageApiPanel({
             <h3 className="text-sm font-bold text-slate-900">Provider Credential Status</h3>
             <p className="text-xs text-slate-500">
               {activeMode === 'managed'
-                ? 'Platform-managed credential configuration.'
+                ? 'Platform-managed AWS Bedrock infrastructure.'
                 : 'Customer-provided Gemini API key (BYOK).'}
             </p>
           </div>
@@ -325,13 +347,13 @@ export function BusinessUsageApiPanel({
           <div className="rounded-xl border border-slate-200 bg-slate-50/60 p-4 text-xs space-y-2">
             <div className="flex items-center gap-2">
               <ShieldCheck className="h-4.5 w-4.5 text-[#16A34A]" />
-              <span className="font-bold text-slate-900">Managed Platform Credential</span>
+              <span className="font-bold text-slate-900">Managed Platform Infrastructure</span>
               <Badge className="bg-emerald-100 text-emerald-800 text-[10px] font-semibold py-0 px-2">
-                AWS Secrets Manager
+                AWS Bedrock Nova
               </Badge>
             </div>
             <p className="text-slate-500 leading-relaxed text-[11px]">
-              This business routes AI requests through OrderPilot’s managed infrastructure. Provider API keys are never stored in the database or exposed to tenant workspaces.
+              This business routes managed AI requests through OrderPilot’s AWS Bedrock infrastructure. Platform credentials are never stored in the database or exposed to tenant workspaces.
             </p>
           </div>
         )}

@@ -33,7 +33,7 @@ class CreateOrderTool implements AiToolInterface
 
     public function getDescription(): string
     {
-        return 'Prepare or place customer order from active cart. The first call prepares the final order confirmation summary. Once customer explicitly confirms, Create_Order creates the order in "new" status.';
+        return 'Prepare the authoritative order summary or place an already prepared order. Use checkout_action=confirm only when the current customer message clearly confirms the displayed final summary. Otherwise use prepare.';
     }
 
     public function getParameters(): array
@@ -41,6 +41,11 @@ class CreateOrderTool implements AiToolInterface
         return [
             'type' => 'OBJECT',
             'properties' => [
+                'checkout_action' => [
+                    'type' => 'STRING',
+                    'enum' => ['prepare', 'confirm'],
+                    'description' => 'Set confirm only for an explicit customer decision to place the pending order after receiving its final summary. Default to prepare.',
+                ],
                 'fulfillment_type' => [
                     'type' => 'STRING',
                     'description' => 'Fulfillment mode (REQUIRED): "delivery" or "pickup". Customer must explicitly choose when both are supported.',
@@ -58,12 +63,17 @@ class CreateOrderTool implements AiToolInterface
                     'description' => 'Optional customer delivery notes (e.g. call upon arrival, gate code).',
                 ],
             ],
-            'required' => ['payment_method'],
+            // A confirmation resumes the server snapshot and needs no reconstructed fields.
+            'required' => [],
         ];
     }
 
     public function execute(array $args, array $context): array
     {
+        $checkoutAction = (string) ($args['checkout_action'] ?? (! empty($args['confirmed_by_message_id']) ? 'confirm' : 'prepare'));
+        if (! in_array($checkoutAction, ['prepare', 'confirm'], true)) {
+            return ['error' => 'INVALID_CHECKOUT_ACTION'];
+        }
         $businessId = $context['business_id'] ?? null;
         $conversationId = $context['conversation_id'] ?? null;
 
@@ -121,7 +131,9 @@ class CreateOrderTool implements AiToolInterface
             if ($existingOrder) {
                 return array_merge([
                     'success' => true,
-                ], $this->orderService->formatForAi($existingOrder, true));
+                ], $this->orderService->formatForAi($existingOrder, true), [
+                    'payment_details' => $this->paymentDetails($business, (string) $existingOrder->payment_method),
+                ]);
             }
         }
 
@@ -141,10 +153,16 @@ class CreateOrderTool implements AiToolInterface
 
         $customerText = $context['incoming_text'] ?? null;
         $pendingConfirmation = $this->confirmationGuard->getPending($cart->conversation);
-        $isAwaitingExplicitConfirmation = $pendingConfirmation
-            && ($pendingConfirmation['state'] ?? '') === OrderConfirmationGuard::STATE_AWAITING
-            && ! empty($customerText)
-            && $this->confirmationGuard->isExplicitConfirmation($customerText);
+        $isAwaitingExplicitConfirmation = $checkoutAction === 'confirm'
+            && $pendingConfirmation
+            && ($pendingConfirmation['state'] ?? '') === OrderConfirmationGuard::STATE_AWAITING;
+
+        if ($checkoutAction === 'confirm' && ! $isAwaitingExplicitConfirmation) {
+            return [
+                'error' => 'STALE_CONFIRMATION_STATE',
+                'message' => 'A current customer-facing order summary is required before the order can be placed.',
+            ];
+        }
 
         // An explicit confirmation must resume only the persisted server-side checkout snapshot.
         // Do not trust or require reconstructed tool arguments for that confirmation turn.
@@ -177,6 +195,28 @@ class CreateOrderTool implements AiToolInterface
             $proposedAddress = $isAwaitingExplicitConfirmation
                 ? ($pendingConfirmation['delivery_address'] ?? null)
                 : ($args['delivery_address'] ?? null);
+            if (empty($proposedAddress)) {
+                $proposedAddress = $cart->customer?->delivery_address
+                    ?: ($cart->conversation?->metadata['delivery_address_state']['address'] ?? null)
+                    ?: ($cart->conversation?->metadata['pending_order_confirmation']['delivery_address'] ?? null);
+            }
+            if (empty($proposedAddress)) {
+                $recentInbound = $cart->conversation?->messages()
+                    ->where('direction', 'inbound')
+                    ->where('sender_type', 'customer')
+                    ->orderByDesc('id')
+                    ->take(5)
+                    ->get();
+                if ($recentInbound) {
+                    foreach ($recentInbound as $prevMsg) {
+                        $txt = (string) $prevMsg->content;
+                        if (preg_match('/(?:^|[^\w])(?:address|deliver|delivery)?\s*:?\s*([A-Za-z0-9\s,\/\-\.]{10,100}?(?:Hyderabad|Latifabad|Qasimabad|Saddar|Auto Bhan|Unit \d+)[A-Za-z0-9\s,\/\-\.]*)/iu', $txt, $m)) {
+                            $proposedAddress = trim($m[1] ?: $m[0]);
+                            break;
+                        }
+                    }
+                }
+            }
             $grounding = $this->addressGrounder->ground(
                 $cart->conversation,
                 $cart->customer,
@@ -195,6 +235,9 @@ class CreateOrderTool implements AiToolInterface
 
             $deliveryAddress = $grounding['address'];
             $deliveryAddressSource = $grounding['source'];
+            $sourceMsgId = $grounding['source_message_id'] ?? $incomingMessageId;
+            $origSource = $grounding['original_source'] ?? null;
+            $sourceText = $grounding['source_text'] ?? $customerText;
 
             // Persist grounded workflow address for current conversation lifecycle
             $this->addressGrounder->persistWorkflowAddress(
@@ -202,9 +245,9 @@ class CreateOrderTool implements AiToolInterface
                 $deliveryAddress,
                 $deliveryAddressSource,
                 (string) $cart->id,
-                $incomingMessageId,
-                null,
-                $customerText
+                $sourceMsgId,
+                $origSource,
+                $sourceText
             );
         } else {
             $deliveryAddress = 'Pickup / Counter';
@@ -238,8 +281,8 @@ class CreateOrderTool implements AiToolInterface
                 $isGrounded = false;
                 if ($serverAuthContext !== null) {
                     $isGrounded = true;
-                } elseif (! empty($customerText)) {
-                    $isGrounded = $this->grounder->isPaymentMethodGrounded($canonicalPaymentMethod, $customerText);
+                } else {
+                    $isGrounded = $this->grounder->isPaymentMethodGrounded($canonicalPaymentMethod, $customerText, $cart->conversation);
                 }
 
                 if (! $isGrounded && $pendingConfirmation && ($pendingConfirmation['payment_method'] ?? null) === $canonicalPaymentMethod) {
@@ -261,12 +304,29 @@ class CreateOrderTool implements AiToolInterface
 
         // Recalculate cart totals for delivery
         if ($fulfillmentType === 'delivery' && ! empty($deliveryAddress)) {
+            if ($business) {
+                $deliveryQuote = app(\App\Services\DeliveryZoneService::class)->quote($business, $deliveryAddress);
+                if (! ($deliveryQuote['is_eligible'] ?? false)) {
+                    $candidateZones = $deliveryQuote['candidate_zones'] ?? [];
+                    if (empty($candidateZones) && ! empty($business->metadata['delivery_zones'])) {
+                        $candidateZones = array_column($business->metadata['delivery_zones'], 'name');
+                    }
+                    $zonesMsg = ! empty($candidateZones) ? ' Hamari delivery sirf in areas mein dastiyab hai: ' . implode(', ', $candidateZones) . '.' : '';
+
+                    return [
+                        'error' => 'OUT_OF_DELIVERY_ZONE',
+                        'message' => 'Delivery is not available to this address.' . $zonesMsg,
+                        'delivery_quote' => $deliveryQuote,
+                    ];
+                }
+            }
+
             $cart = $this->cartService->recalculateTotals($cart, $deliveryAddress);
         }
 
         // 4. Server-Enforced Final Order Confirmation Guard Check
         $pendingConfirmation = $this->confirmationGuard->getPending($cart->conversation);
-        $customerIsConfirming = ! empty($customerText) && $this->confirmationGuard->isExplicitConfirmation($customerText);
+        $customerIsConfirming = $checkoutAction === 'confirm';
 
         // Check if customer current message is explicit confirmation
         if ($pendingConfirmation && ($pendingConfirmation['state'] ?? '') === OrderConfirmationGuard::STATE_AWAITING && $customerIsConfirming) {
@@ -280,7 +340,8 @@ class CreateOrderTool implements AiToolInterface
                     'delivery_address_source' => $pendingConfirmation['delivery_address_source'] ?? $deliveryAddressSource,
                     'payment_method' => $canonicalPaymentMethod,
                     'notes' => $notes,
-                ]
+                ],
+                true
             );
             $pendingConfirmation = $this->confirmationGuard->getPending($cart->conversation);
         }
@@ -349,7 +410,9 @@ class CreateOrderTool implements AiToolInterface
 
             return array_merge([
                 'success' => true,
-            ], $orderData);
+            ], $orderData, [
+                'payment_details' => $this->paymentDetails($business, $canonicalPaymentMethod),
+            ]);
         } catch (CommercialOrderRestrictedException $e) {
             return [
                 'error' => CommercialOrderRestrictedException::ERROR_CODE,
@@ -360,5 +423,16 @@ class CreateOrderTool implements AiToolInterface
                 'error' => $e->getMessage(),
             ];
         }
+    }
+
+    private function paymentDetails(?Business $business, string $method): ?array
+    {
+        if (! $business || $method === 'cod') {
+            return null;
+        }
+
+        $enabled = (new BusinessPaymentMethodService)->getEnabledMethods($business);
+
+        return collect($enabled)->firstWhere('code', $method);
     }
 }

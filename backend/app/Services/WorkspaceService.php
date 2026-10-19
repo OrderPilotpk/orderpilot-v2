@@ -311,6 +311,44 @@ class WorkspaceService
 
         $business->update(['metadata' => $updatedMeta]);
 
+        if (array_key_exists('opening_time', $data) || array_key_exists('closing_time', $data)) {
+            $rawOpen = $data['opening_time'] ?? null;
+            $rawClose = $data['closing_time'] ?? null;
+
+            $normOpen = $rawOpen ? date('H:i:00', strtotime($rawOpen)) : null;
+            $normClose = $rawClose ? date('H:i:00', strtotime($rawClose)) : null;
+
+            $existingHours = $business->hours()->get();
+            if ($existingHours->isNotEmpty()) {
+                foreach ($existingHours as $hour) {
+                    $updates = [];
+                    if ($normOpen !== null) {
+                        $updates['open_time'] = $normOpen;
+                    }
+                    if ($normClose !== null) {
+                        $updates['close_time'] = $normClose;
+                    }
+                    if (! empty($updates)) {
+                        $hour->update($updates);
+                    }
+                }
+            } else {
+                for ($day = 0; $day <= 6; $day++) {
+                    BusinessHour::updateOrCreate(
+                        [
+                            'business_id' => $business->id,
+                            'day_of_week' => $day,
+                        ],
+                        [
+                            'open_time' => $normOpen ?? '09:00:00',
+                            'close_time' => $normClose ?? '22:00:00',
+                            'is_closed' => false,
+                        ]
+                    );
+                }
+            }
+        }
+
         if (isset($data['hours']) && is_array($data['hours'])) {
             foreach ($data['hours'] as $hourData) {
                 BusinessHour::updateOrCreate(
