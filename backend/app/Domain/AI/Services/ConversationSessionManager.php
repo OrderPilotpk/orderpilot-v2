@@ -11,7 +11,7 @@ use Illuminate\Support\Facades\Log;
 
 class ConversationSessionManager
 {
-    public const RESET_ACKNOWLEDGEMENT = 'Done. Aap ka current order session clear ho gaya hai. Naya order start kar sakte hain.';
+    public const RESET_ACKNOWLEDGEMENT = 'Theek hai, naya order shuru karte hain. Kya mangwana chahenge?';
 
     /**
      * Check if text is an exact normalized reset command.
@@ -28,12 +28,20 @@ class ConversationSessionManager
 
         $exactCommands = [
             '/reset',
+            '/reste',
             '/reset-chat',
+            '/resetcart',
+            '/reset_cart',
             '/clear',
+            '/clearcart',
+            '/clear_cart',
             'reset',
+            'reste',
             'reset chat',
+            'reset cart',
             'clear',
             'clear chat',
+            'clear cart',
             'start over',
             'new order',
             'fresh order',
@@ -45,10 +53,17 @@ class ConversationSessionManager
 
         $normalizedCommands = [
             'reset',
+            'reste',
             'reset-chat',
             'reset chat',
+            'resetcart',
+            'reset_cart',
+            'reset cart',
             'clear',
             'clear chat',
+            'clearcart',
+            'clear_cart',
+            'clear cart',
             'start over',
             'new order',
             'fresh order',
@@ -198,9 +213,13 @@ class ConversationSessionManager
         $metadata['ai_context_reset_at'] = $iso;
 
         unset($metadata['pending_clarification']);
+        unset($metadata['pending_order_plan']);
+        unset($metadata['pending_order_confirmation']);
         unset($metadata['greeted_at']);
         unset($metadata['fulfillment_type']);
         unset($metadata['delivery_address']);
+        unset($metadata['delivery_address_state']);
+        unset($metadata['payment_method']);
 
         $conversation->metadata = $metadata;
         $conversation->save();

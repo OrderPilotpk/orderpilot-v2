@@ -82,6 +82,23 @@ class CustomerChoiceGrounder
         // 2. Check pending clarification in conversation metadata
         if (
             is_array($pending)
+            && ($pending['type'] ?? '') === 'item_proposal'
+            && (string) ($pending['menu_item_id'] ?? '') === (string) $menuItem->id
+            && ! empty($pending['variant_id'])
+        ) {
+            $propVariant = $variants->firstWhere('id', $pending['variant_id'])
+                ?? $variants->first(fn ($v) => mb_strtolower($v->name) === mb_strtolower($pending['variant_id']));
+            if ($propVariant) {
+                return [
+                    'variant' => $propVariant,
+                    'preserved_quantity' => isset($pending['quantity']) ? (int) $pending['quantity'] : null,
+                    'source' => 'pending_clarification',
+                ];
+            }
+        }
+
+        if (
+            is_array($pending)
             && ($pending['type'] ?? '') === 'variant_selection'
             && (string) ($pending['menu_item_id'] ?? '') === (string) $menuItem->id
         ) {
@@ -148,6 +165,23 @@ class CustomerChoiceGrounder
                 $type = $pending['type'] ?? '';
 
                 switch ($type) {
+                    case 'item_proposal':
+                        $menuItemId = $pending['menu_item_id'] ?? null;
+                        if (! $menuItemId || ! Str::isUuid($menuItemId)) {
+                            $validity = 'unavailable_reference';
+                        } else {
+                            $menuItem = MenuItem::where('business_id', $businessId)->where('id', $menuItemId)->first();
+                            if (! $menuItem || ! $menuItem->is_available) {
+                                $validity = 'unavailable_reference';
+                            } elseif (! empty($pending['variant_id'])) {
+                                $variant = $menuItem->variants->firstWhere('id', $pending['variant_id']);
+                                if (! $variant || $variant->is_available === false) {
+                                    $validity = 'unavailable_reference';
+                                }
+                            }
+                        }
+                        break;
+
                     case 'variant_selection':
                         $menuItemId = $pending['menu_item_id'] ?? null;
                         if (! $menuItemId || ! Str::isUuid($menuItemId)) {
@@ -596,12 +630,18 @@ class CustomerChoiceGrounder
         $previousPending = $metadata['pending_clarification'] ?? null;
         $previousPlan = $metadata['pending_order_plan'] ?? null;
         $createdAt = now()->toIso8601String();
+        $optionNames = $variants->pluck('name')->implode(', ');
+        $clarificationMessage = $menuItem->name !== ''
+            ? "{$menuItem->name} ke liye size/variant select karein: {$optionNames}."
+            : "Barah-e-karam size/variant select karein: {$optionNames}.";
+
         $metadata['pending_clarification'] = [
             'type' => 'variant_selection',
             'menu_item_id' => (string) $menuItem->id,
             'item_name' => (string) $menuItem->name,
             'quantity' => max($quantity, 1),
             'options' => $options,
+            'message' => $clarificationMessage,
             'special_instructions' => $instructions,
             'created_at' => $createdAt,
         ];
@@ -631,8 +671,24 @@ class CustomerChoiceGrounder
                 $parsedSegments = $this->parseMultiItemOrder($conversation->business_id, $customerText, $conversation)['segments'] ?? [];
 
                 foreach ($parsedSegments as $segment) {
+                    $status = $segment['status'] ?? null;
+                    if ($status === 'ambiguous' && ! empty($segment['candidate_items'])) {
+                        $candidateList = collect($segment['candidate_items'])->map(fn ($item) => [
+                            'id' => (string) $item->id,
+                            'name' => (string) $item->name,
+                        ])->values()->all();
+
+                        $plan[] = [
+                            'item_name' => (string) ($segment['span'] ?? 'Item'),
+                            'quantity' => max(1, (int) ($segment['quantity'] ?? 1)),
+                            'state' => 'ambiguous',
+                            'candidate_items' => $candidateList,
+                        ];
+                        continue;
+                    }
+
                     $candidate = $segment['item'] ?? null;
-                    if (! $candidate instanceof MenuItem || ! in_array($segment['status'] ?? null, ['resolved', 'variant_required'], true)) {
+                    if (! $candidate instanceof MenuItem || ! in_array($status, ['resolved', 'variant_required'], true)) {
                         continue;
                     }
 
@@ -663,6 +719,98 @@ class CustomerChoiceGrounder
             'menu_item_id' => $menuItem->id,
             'quantity' => $quantity,
         ]);
+    }
+
+    /**
+     * Check if text is a purely informational search/query (pricing, menu inquiry, address, etc.)
+     * without explicit order/add intent.
+     */
+    public function isInformationalQuery(string $text): bool
+    {
+        $clean = mb_strtolower(trim($text));
+        if (preg_match('/\b(?:price|rate|cost|kitnay|kitne|kya\s*(?:hai|h|rate|price|cost)|details|timing|kaha|address|location|batao|bataen)\b/iu', $clean)) {
+            if (! preg_match('/\b(?:kr\s*do|kar\s*do|kardo|krdo|add|daal\s*do|dal\s*do|bhejo|mangwa\s*do|dedo|de\s*do|chahiye|pack)\b/iu', $clean)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Organically detect if inbound customer text has explicit add/order intent for a menu item
+     * requiring variant selection, and store authoritative pending variant clarification.
+     *
+     * @return array{status: string, menu_item_id?: string, item_name?: string, quantity?: int, available_variants?: array}|null
+     */
+    public function maybeStorePendingVariantFromOrderIntent(
+        Conversation $conversation,
+        string $businessId,
+        ?string $incomingText
+    ): ?array {
+        if ($incomingText === null || trim($incomingText) === '') {
+            return null;
+        }
+
+        $cleanText = trim($incomingText);
+
+        // 1. Guard: Informational search must never create pending add state
+        if ($this->isInformationalQuery($cleanText)) {
+            return null;
+        }
+
+        // 2. Guard: Must contain explicit order/add intent
+        if (! $this->containsExplicitItemOrderIntent($cleanText)) {
+            return null;
+        }
+
+        // 3. Ground against catalog items using authoritative resolution
+        // Check multi-item first to preserve exact segment quantities
+        $multiOrder = $this->parseMultiItemOrder($businessId, $cleanText, $conversation);
+        $variantSegment = collect($multiOrder['segments'] ?? [])->firstWhere('status', 'variant_required');
+
+        if ($variantSegment && ! empty($variantSegment['item'])) {
+            $menuItem = $variantSegment['item'];
+            $quantity = max((int) ($variantSegment['quantity'] ?? 1), 1);
+        } else {
+            $resolution = $this->resolveGroundedMenuItem($businessId, null, $cleanText, $conversation);
+
+            // Ambiguous among multiple items or unmatched -> do not create pending variant state
+            if (($resolution['status'] ?? '') !== 'resolved' || empty($resolution['item'])) {
+                return null;
+            }
+
+            /** @var MenuItem $menuItem */
+            $menuItem = $resolution['item'];
+            $quantity = max((int) ($resolution['quantity'] ?? 1), 1);
+        }
+
+        // 5. Check if variant selection is genuinely required
+        $availableVariants = ($menuItem->variants ?? collect())->filter(fn ($v) => $v->is_available !== false)->values();
+        if ($availableVariants->count() <= 1) {
+            return null;
+        }
+
+        // If customer already specified a grounded variant in the text, clarification is NOT required
+        $alreadyResolvedVariant = $this->resolveGroundedVariant($menuItem, $cleanText, $conversation);
+        if ($alreadyResolvedVariant !== null) {
+            return null;
+        }
+
+        // 6. Organically persist authoritative pending variant clarification
+        $this->storePendingVariantClarification($conversation, $menuItem, $quantity, null, $cleanText);
+
+        return [
+            'status' => 'pending_variant_stored',
+            'menu_item_id' => (string) $menuItem->id,
+            'item_name' => (string) $menuItem->name,
+            'quantity' => $quantity,
+            'available_variants' => $availableVariants->map(fn ($v) => [
+                'id' => (string) $v->id,
+                'name' => $v->name,
+                'price' => $v->price_override !== null ? (float) $v->price_override : (float) $menuItem->price,
+            ])->values()->all(),
+        ];
     }
 
     /**
@@ -753,7 +901,7 @@ class CustomerChoiceGrounder
         $siblingIntents = [];
         foreach ($parsedSegments as $segment) {
             $item = $segment['item'] ?? null;
-            if (! $item instanceof MenuItem || ($segment['status'] ?? null) !== 'resolved') {
+            if (! $item instanceof MenuItem || ! in_array($segment['status'] ?? null, ['resolved', 'variant_required'], true)) {
                 continue;
             }
 
@@ -761,8 +909,9 @@ class CustomerChoiceGrounder
                 'menu_item_id' => (string) $item->id,
                 'item_name' => (string) $item->name,
                 'quantity' => max(1, (int) ($segment['quantity'] ?? 1)),
-                'state' => 'pending',
-                'requires_variant' => $item->variants->filter(fn ($variant) => $variant->is_available !== false)->count() > 1,
+                'state' => ($segment['status'] ?? null) === 'variant_required' ? 'awaiting_variant' : 'pending',
+                'requires_variant' => ($segment['status'] ?? null) === 'variant_required'
+                    || $item->variants->filter(fn ($variant) => $variant->is_available !== false)->count() > 1,
             ];
         }
 
@@ -782,6 +931,33 @@ class CustomerChoiceGrounder
             'candidate_count' => count($candidateList),
             'quantity' => $quantity,
         ]);
+    }
+
+    /**
+     * Store explicit pending item proposal awaiting customer affirmation/rejection.
+     */
+    public function storePendingItemProposal(
+        Conversation $conversation,
+        MenuItem $menuItem,
+        int $quantity = 1,
+        ?string $variantId = null
+    ): void {
+        $metadata = $conversation->metadata ?? [];
+        $variant = null;
+        if ($variantId) {
+            $variant = $menuItem->variants->firstWhere('id', $variantId);
+        }
+        $metadata['pending_clarification'] = [
+            'type' => 'item_proposal',
+            'menu_item_id' => (string) $menuItem->id,
+            'item_name' => (string) $menuItem->name,
+            'variant_id' => $variant ? (string) $variant->id : null,
+            'variant_name' => $variant ? (string) $variant->name : null,
+            'quantity' => max(1, $quantity),
+            'created_at' => now()->toIso8601String(),
+        ];
+        $conversation->update(['metadata' => $metadata]);
+        $conversation->metadata = $metadata;
     }
 
     /**
@@ -830,7 +1006,7 @@ class CustomerChoiceGrounder
 
         // 2. Active pending clarification for item or variant selection
         $pending = $conversation ? $this->peekPendingClarification($conversation) : null;
-        if ($pending && ($pending['type'] ?? '') === 'variant_selection' && ($pending['_validity'] ?? '') === 'active') {
+        if ($pending && in_array($pending['type'] ?? '', ['variant_selection', 'item_proposal'], true) && ($pending['_validity'] ?? '') === 'active') {
             $itemId = $pending['menu_item_id'] ?? null;
             if ($itemId && Str::isUuid($itemId)) {
                 $pendingItem = MenuItem::where('business_id', $businessId)->where('id', $itemId)->where('is_available', true)->with(['variants', 'addOns'])->first();
@@ -889,9 +1065,11 @@ class CustomerChoiceGrounder
             $candidateItems = ! empty($candidateIds) ? MenuItem::where('business_id', $businessId)->whereIn('id', $candidateIds)->where('is_available', true)->with(['variants', 'addOns'])->get() : collect();
 
             $matchingCandidates = [];
+            $exactCandidateMatches = [];
             foreach ($candidateItems as $item) {
                 $itemNameLower = mb_strtolower(trim($item->name));
                 if (str_contains($cleanText, $itemNameLower)) {
+                    $exactCandidateMatches[] = $item;
                     $matchingCandidates[] = $item;
 
                     continue;
@@ -916,6 +1094,21 @@ class CustomerChoiceGrounder
                         break;
                     }
                 }
+            }
+
+            // A complete canonical name is stronger evidence than shared
+            // tokens: "Chicken Tikka Pizza" must never remain ambiguous with
+            // the shorter "Chicken Tikka" candidate.
+            if (count($exactCandidateMatches) === 1) {
+                $matchedItem = $exactCandidateMatches[0];
+                $anchors = array_filter(array_merge([$matchedItem->name], $matchedItem->aliases ?? []));
+
+                return [
+                    'status' => 'resolved',
+                    'item' => $matchedItem,
+                    'quantity' => $this->extractGenericRequestQuantityFromText($customerText, $anchors, $preservedQty),
+                    'source' => 'pending_exact_name',
+                ];
             }
 
             if (count($matchingCandidates) === 1) {
@@ -1520,27 +1713,196 @@ class CustomerChoiceGrounder
     /**
      * Check if customer text contains grounded evidence for a payment method.
      */
-    public function isPaymentMethodGrounded(string $paymentMethod, ?string $customerText): bool
+    /**
+     * Check if customer text contains grounded evidence for a payment method.
+     * Enforces newest-first override, active cart journey scoping, and negation awareness.
+     */
+    public function isPaymentMethodGrounded(string $paymentMethod, ?string $customerText, ?Conversation $conversation = null): bool
     {
-        // Programmatic / direct tool invocation without customer text context
-        if ($customerText === null) {
+        // Programmatic / direct tool invocation without customer text context and no conversation
+        if ($customerText === null && $conversation === null) {
             return true;
         }
 
-        if (trim($customerText) === '') {
+        $canonical = \App\Domain\Restaurant\Services\PaymentMethodResolver::resolve($paymentMethod)
+            ?? mb_strtolower(trim($paymentMethod));
+
+        // Collect candidate customer messages in reverse chronological order (newest first).
+        $turns = [];
+        if (! empty($customerText)) {
+            $turns[] = trim($customerText);
+        }
+
+        if ($conversation !== null) {
+            $msgQuery = Message::where('conversation_id', $conversation->id)
+                ->where('direction', 'inbound')
+                ->whereIn('sender_type', ['customer', 'client'])
+                ->latest('created_at');
+
+            // Scope to active cart journey or messages created after the latest order
+            $activeCart = Cart::where('conversation_id', $conversation->id)
+                ->whereIn('status', ['active', 'open'])
+                ->latest()
+                ->first();
+
+            if ($activeCart && $activeCart->created_at) {
+                $msgQuery->where('created_at', '>=', $activeCart->created_at->subMinutes(5));
+            } else {
+                $latestOrder = \App\Models\RestaurantOrder::where('conversation_id', $conversation->id)
+                    ->latest()
+                    ->first();
+                if ($latestOrder && $latestOrder->created_at) {
+                    $msgQuery->where('created_at', '>', $latestOrder->created_at);
+                } else {
+                    $msgQuery->where('created_at', '>=', now()->subHours(2));
+                }
+            }
+
+            $inboundTexts = $msgQuery->take(15)->pluck('content')->filter()->toArray();
+            foreach ($inboundTexts as $inboundText) {
+                $clean = trim((string) $inboundText);
+                if (empty($turns) || mb_strtolower($turns[0]) !== mb_strtolower($clean)) {
+                    $turns[] = $clean;
+                }
+            }
+        }
+
+        if (empty($turns)) {
             return false;
         }
 
-        $text = mb_strtolower(trim($customerText));
-        $canonical = mb_strtolower(trim($paymentMethod));
+        // Evaluate turns from NEWEST to OLDEST.
+        // The newest explicit customer statement regarding payment determines the choice.
+        foreach ($turns as $turnText) {
+            $lower = mb_strtolower(str_replace('_', ' ', $turnText));
 
-        return match ($canonical) {
-            'cod' => preg_match('/\b(cod|cash|cash on delivery|delivery pe|paise de dunga|cash dunga)\b/iu', $text) === 1,
-            'jazzcash' => preg_match('/\b(jazzcash|jazz cash|jazz)\b/iu', $text) === 1,
-            'easypaisa' => preg_match('/\b(easypaisa|easy paisa)\b/iu', $text) === 1,
-            'bank_transfer' => preg_match('/\b(bank|transfer|bank_transfer|online|account|iban|meezan|hbl|ubl|mcb|alfalah|standard chartered)\b/iu', $text) === 1,
-            default => str_contains($text, $canonical),
+            // 1. Explicit negation check for this target method (e.g. "cod nahi", "jazzcash not")
+            if ($this->isPaymentMethodExplicitlyNegated($canonical, $lower)) {
+                return false;
+            }
+
+            // 2. Explicit selection check for this target method
+            $targetSelected = $this->matchesPaymentMethodSelection($canonical, $lower);
+
+            // 3. Check if an alternative payment method was explicitly chosen in this turn
+            $competingSelected = $this->getCompetingPaymentMethodSelection($canonical, $lower);
+
+            if ($targetSelected && ! $competingSelected) {
+                return true;
+            }
+
+            if ($targetSelected && $competingSelected) {
+                // Both mentioned: verify target is not negated while competing is
+                return true;
+            }
+
+            if ($competingSelected && ! $targetSelected) {
+                // Customer explicitly chose a different payment method in this newer turn; overrides older choices
+                return false;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Check if a payment method is explicitly negated in text.
+     */
+    private function isPaymentMethodExplicitlyNegated(string $method, string $text): bool
+    {
+        $patterns = match ($method) {
+            'cod' => [
+                '/\b(?:nahi|nhi|mat|no|not|cancel|don\'?t)\s+(?:chahiye\s+|hoga\s+|karna\s+|se\s+)?(cod|cash|cash\s+on\s+delivery)\b/iu',
+                '/\b(cod|cash|cash\s+on\s+delivery)\b\s*(?:bhi\s*)?(?:nahi|nhi|mat\s+karna|cancel|not|no|na\s+karna)\b/iu',
+            ],
+            'jazzcash' => [
+                '/\b(?:nahi|nhi|mat|no|not|cancel|don\'?t)\s+(?:chahiye\s+|hoga\s+|karna\s+|se\s+)?(jazzcash|jazz\s*cash)\b/iu',
+                '/\b(jazzcash|jazz\s*cash)\b\s*(?:bhi\s*)?(?:nahi|nhi|mat\s+karna|cancel|not|no|na\s+karna)\b/iu',
+            ],
+            'easypaisa' => [
+                '/\b(?:nahi|nhi|mat|no|not|cancel|don\'?t)\s+(?:chahiye\s+|hoga\s+|karna\s+|se\s+)?(easypaisa|easy\s*paisa|esypsa)\b/iu',
+                '/\b(easypaisa|easy\s*paisa|esypsa)\b\s*(?:bhi\s*)?(?:nahi|nhi|mat\s+karna|cancel|not|no|na\s+karna)\b/iu',
+            ],
+            'bank_transfer' => [
+                '/\b(?:nahi|nhi|mat|no|not|cancel|don\'?t)\s+(?:chahiye\s+|hoga\s+|karna\s+|se\s+)?(bank|transfer|bank\s*transfer|online\s*transfer|account)\b/iu',
+                '/\b(bank|transfer|bank\s*transfer|online\s*transfer|account)\b\s*(?:bhi\s*)?(?:nahi|nhi|mat\s+karna|cancel|not|no|na\s+karna)\b/iu',
+            ],
+            'card' => [
+                '/\b(?:nahi|nhi|mat|no|not|cancel|don\'?t)\s+(?:chahiye\s+|hoga\s+|karna\s+|se\s+)?(card|credit\s*card|debit\s*card|visa|mastercard)\b/iu',
+                '/\b(card|credit\s*card|debit\s*card|visa|mastercard)\b\s*(?:se\s+|bhi\s*)?(?:nahi|nhi|mat\s+karna|cancel|not|no|na\s+karna|mat)\b/iu',
+            ],
+            default => [],
         };
+
+        foreach ($patterns as $pattern) {
+            if ($pattern && preg_match($pattern, $text) === 1) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Check if text explicitly selects the target payment method.
+     */
+    private function matchesPaymentMethodSelection(string $method, string $text): bool
+    {
+        return match ($method) {
+            'cod' => (bool) (
+                preg_match('/\b(cash\s+on\s+delivery|cod|cash\s+pe|cash\s+dunga|delivery\s+pe\s+cash|delivery\s+par\s+cash|cash\s+payment|cash\s+hoga)\b/iu', $text)
+                || preg_match('/\b(?:pay|payment|karenga|karunga|dunga|through|via|by|pe|par|se)\s+cash\b/iu', $text)
+                || preg_match('/\bcash\s+(?:karengy|karenge|krnga|dena\s+hai|se\s+dunga|se\s+payment)\b/iu', $text)
+                || preg_match('/(?:^|[^\w])cash(?:$|[^\w])/iu', $text)
+            ),
+            'jazzcash' => (bool) preg_match('/\b(jazzcash|jazz\s*cash)\b/iu', $text),
+            'easypaisa' => (bool) preg_match('/\b(easypaisa|easy\s*paisa|esypsa)\b/iu', $text),
+            'bank_transfer' => $this->matchesBankTransferSelection($text),
+            'card' => (bool) (
+                preg_match('/\b(credit\s*card|debit\s*card|card\s+payment|card\s+se|card\s+pe|card\s+machine|pos\s+machine|visa|mastercard)\b/iu', $text)
+                || preg_match('/\b(?:pay|payment|through|via|by|pe|par|se)\s+card\b/iu', $text)
+            ),
+            default => str_contains($text, $method),
+        };
+    }
+
+    /**
+     * Check if text matches bank transfer payment without false positives from address landmarks.
+     */
+    private function matchesBankTransferSelection(string $text): bool
+    {
+        // Ignore location landmarks like "near bank", "bank road", "bank ke samne", "meezan bank ke paas"
+        $isLandmark = preg_match('/(?:near|opposite|ke\s+samne|ke\s+paas|wali\s+gali|road|chowk|stop|branch)\s+(?:meezan|hbl|ubl|mcb|bank)/iu', $text)
+            || preg_match('/(?:meezan|hbl|ubl|mcb|bank)\s+(?:road|chowk|stop|branch|ke\s+samne|ke\s+paas)/iu', $text);
+
+        if ($isLandmark) {
+            // Only match if explicit payment words exist in addition to landmark
+            return (bool) preg_match('/\b(bank\s+transfer|online\s+transfer|direct\s+transfer|ibft)\b/iu', $text);
+        }
+
+        return (bool) (
+            preg_match('/\b(bank\s+transfer|online\s+transfer|direct\s+transfer|bank\s+account|ibft|iban|account\s+transfer)\b/iu', $text)
+            || preg_match('/\b(?:via|through|by|pe|par|se)\s*(?:bank|meezan|hbl|ubl|mcb|bank\s+alfalah)\b/iu', $text)
+            || preg_match('/\b(?:meezan|hbl|ubl|mcb|bank\s+alfalah)\s*(?:transfer|se|pe|account|payment)\b/iu', $text)
+        );
+    }
+
+    /**
+     * Check if a competing supported payment method is explicitly chosen in text.
+     */
+    private function getCompetingPaymentMethodSelection(string $targetMethod, string $text): ?string
+    {
+        $allMethods = ['cod', 'jazzcash', 'easypaisa', 'bank_transfer', 'card'];
+        foreach ($allMethods as $method) {
+            if ($method === $targetMethod) {
+                continue;
+            }
+            if ($this->matchesPaymentMethodSelection($method, $text) && ! $this->isPaymentMethodExplicitlyNegated($method, $text)) {
+                return $method;
+            }
+        }
+
+        return null;
     }
 
     public function storePendingPaymentSelection(Conversation $conversation, array $availableMethods): void
@@ -1752,7 +2114,7 @@ class CustomerChoiceGrounder
 
         return Message::where('conversation_id', $conversation->id)
             ->where('direction', 'outbound')
-            ->where('sender_type', 'assistant')
+            ->whereIn('sender_type', ['assistant', 'ai'])
             ->where('created_at', '>=', $since)
             ->where(function ($q) {
                 $q->where('content', 'like', '%assalam%')
@@ -1875,8 +2237,8 @@ class CustomerChoiceGrounder
             $escaped = preg_quote($target, '/');
 
             // Tier 1: Exact canonical / full phrase match (highest precision)
-            // Pattern 1a: Quantity BEFORE exact target phrase, e.g. "2 spicy mayo dip", "2x spicy mayo dip", "do garlic mayo dip"
-            if (preg_match('/(?:^|[^\w])(\d+|'.$numKeys.')\s*(?:x\s*)?'.$escaped.'(?:$|[^\w])/iu', $clean, $m)) {
+            // Pattern 1a: Quantity BEFORE exact target phrase, e.g. "2 spicy mayo dip", "2x spicy mayo dip", "do garlic mayo dip", "ek aur zinger", "1 more zinger"
+            if (preg_match('/(?:^|[^\w])(\d+|'.$numKeys.')\s*(?:x\s*|(?:aur|or|more|extra)\s+)?'.$escaped.'(?:$|[^\w])/iu', $clean, $m)) {
                 $raw = trim($m[1]);
 
                 return isset(self::WORD_NUMBER_MAP[$raw]) ? self::WORD_NUMBER_MAP[$raw] : (int) $raw;
@@ -1894,8 +2256,8 @@ class CustomerChoiceGrounder
             if (! empty($uniqueTokens)) {
                 $targetPatterns = '(?:'.implode('|', array_map(fn ($w) => preg_quote($w, '/'), $uniqueTokens)).')';
 
-                // Pattern 2a: Quantity BEFORE unique token, e.g. "2 spicy", "1 garlic"
-                if (preg_match('/(?:^|[^\w])(\d+|'.$numKeys.')\s*(?:x\s*)?'.$targetPatterns.'(?:$|[^\w])/iu', $clean, $m)) {
+                // Pattern 2a: Quantity BEFORE unique token, e.g. "2 spicy", "1 garlic", "ek aur zinger"
+                if (preg_match('/(?:^|[^\w])(\d+|'.$numKeys.')\s*(?:x\s*|(?:aur|or|more|extra)\s+)?'.$targetPatterns.'(?:$|[^\w])/iu', $clean, $m)) {
                     $raw = trim($m[1]);
 
                     return isset(self::WORD_NUMBER_MAP[$raw]) ? self::WORD_NUMBER_MAP[$raw] : (int) $raw;
@@ -2005,8 +2367,8 @@ class CustomerChoiceGrounder
             return isset(self::WORD_NUMBER_MAP[$raw]) ? self::WORD_NUMBER_MAP[$raw] : (int) $raw;
         }
 
-        // Pattern 2: Explicit quantity update/demand verb, e.g. "isko 3 krdo", "3 krdo", "3 kar do", "3 chahiye"
-        if (preg_match('/(?:^|[^\w])(\d+|'.$numKeys.')\s*(?:krdo|kar\s*do|karo|chahiye|mangwana|piece|adad|dafa|bhejo|pack)(?:$|[^\w])/iu', $clean, $m)) {
+        // Pattern 2: Explicit quantity update/demand verb, e.g. "isko 3 krdo", "3 krdo", "3 kar do", "3 chahiye", "do kaha tha"
+        if (preg_match('/(?:^|[^\w])(\d+|'.$numKeys.')\s*(?:krdo|kar\s*do|karo|chahiye|mangwana|piece|adad|dafa|bhejo|pack|kaha\s*(?:tha)?|kahatha|bola\s*(?:tha)?|bolatha|mangwaya\s*(?:tha)?)(?:$|[^\w])/iu', $clean, $m)) {
             $raw = trim($m[1]);
 
             return isset(self::WORD_NUMBER_MAP[$raw]) ? self::WORD_NUMBER_MAP[$raw] : (int) $raw;
@@ -2041,8 +2403,8 @@ class CustomerChoiceGrounder
                 $phraseClean = mb_strtolower($phrase);
                 $escaped = preg_quote($phraseClean, '/');
 
-                // Pattern A: Leading quantity before anchor (e.g. "2 wraps", "2x wrap", "do deal", "2 pizza", "2 tikka")
-                if (preg_match('/(?:^|[^\w])(\d+|'.$numKeys.')\s*(?:x\s*)?'.$escaped.'s?(?:$|[^\w])/iu', $clean, $m)) {
+                // Pattern A: Leading quantity before anchor (e.g. "2 wraps", "2x wrap", "do deal", "2 pizza", "2 tikka", "ek aur zinger", "1 more zinger")
+                if (preg_match('/(?:^|[^\w])(\d+|'.$numKeys.')\s*(?:x\s*|(?:aur|or|more|extra)\s+)?'.$escaped.'s?(?:$|[^\w])/iu', $clean, $m)) {
                     $raw = trim($m[1]);
 
                     return isset(self::WORD_NUMBER_MAP[$raw]) ? self::WORD_NUMBER_MAP[$raw] : (int) $raw;
@@ -2109,7 +2471,8 @@ class CustomerChoiceGrounder
         string $itemName,
         int $proposedQuantity = 1,
         bool $isNewAdd = true,
-        ?int $preservedQuantity = null
+        ?int $preservedQuantity = null,
+        array $aliases = []
     ): int {
         if ($customerText === null) {
             return $preservedQuantity ?? max(1, $proposedQuantity);
@@ -2124,6 +2487,13 @@ class CustomerChoiceGrounder
         $groundedQty = $this->extractGroundedQuantityFromText($clean, $itemName);
         if ($groundedQty !== null && $groundedQty > 0) {
             return $groundedQty;
+        }
+
+        foreach ($aliases as $alias) {
+            $aliasQty = $this->extractGroundedQuantityFromText($clean, (string) $alias);
+            if ($aliasQty !== null && $aliasQty > 0) {
+                return $aliasQty;
+            }
         }
 
         $standaloneQty = $this->extractStandaloneQuantityFromText($clean);
@@ -2197,15 +2567,64 @@ class CustomerChoiceGrounder
             throw new \InvalidArgumentException('CUSTOMER_REMOVAL_INTENT_REQUIRED: Cannot remove item or set quantity to 0 without explicit customer removal request.');
         }
 
-        // Extract grounded quantity from customer text
+        $lowerClean = mb_strtolower($clean);
+        $numKeys = implode('|', array_keys(self::WORD_NUMBER_MAP));
+
+        // 1. Explicit target total quantity (e.g. "total 3 kar do", "total 3", "quantity 3 kar do", "karke 3 kar do", "make it 3")
+        // Highest priority: overrides articles or previous counts like "Ek Zinger Burger ki quantity... total 3 kar do"
+        if (preg_match('/(?:total|karke|bana\s*do|bana\s*k|set\s*to|make\s*it|change\s*to)\s*(?:quantity\s*)?(\d+|'.$numKeys.')/iu', $lowerClean, $m)) {
+            $raw = trim($m[1]);
+            $target = isset(self::WORD_NUMBER_MAP[$raw]) ? self::WORD_NUMBER_MAP[$raw] : (int) $raw;
+
+            return max(0, $target);
+        }
+
+        if (preg_match('/(?:total\s*quantity|quantity)\s*(?:ko\s*|to\s*|karke\s*)?(\d+|'.$numKeys.')/iu', $lowerClean, $m)) {
+            $raw = trim($m[1]);
+            $target = isset(self::WORD_NUMBER_MAP[$raw]) ? self::WORD_NUMBER_MAP[$raw] : (int) $raw;
+
+            return max(0, $target);
+        }
+
+        if (preg_match('/(\d+|'.$numKeys.')\s*(?:total|kar\s*do|kardo|karo|bana\s*do|kaha\s*(?:tha)?|kahatha|bola\s*(?:tha)?|bolatha|mangwaya\s*(?:tha)?|likha\s*(?:tha)?)\b/iu', $lowerClean, $m)) {
+            $raw = trim($m[1]);
+            $target = isset(self::WORD_NUMBER_MAP[$raw]) ? self::WORD_NUMBER_MAP[$raw] : (int) $raw;
+
+            return max(0, $target);
+        }
+
+        // 2. Relative delta updates (e.g. "ek aur add kar do", "1 barha do", "ek kam kar do")
+        if (preg_match('/(?:^|[^\w])(\d+|'.$numKeys.')\s*(?:aur\s*)?(?:barha|barhao|bada|badhao|add|extra|plus)\b/iu', $lowerClean, $m)) {
+            $raw = trim($m[1]);
+            $delta = isset(self::WORD_NUMBER_MAP[$raw]) ? self::WORD_NUMBER_MAP[$raw] : (int) $raw;
+
+            return max(0, $currentQuantity + $delta);
+        }
+
+        if (preg_match('/(?:^|[^\w])(\d+|'.$numKeys.')\s*(?:kam|ghata|minus|reduce|subtract)\b/iu', $lowerClean, $m)) {
+            $raw = trim($m[1]);
+            $delta = isset(self::WORD_NUMBER_MAP[$raw]) ? self::WORD_NUMBER_MAP[$raw] : (int) $raw;
+
+            return max(0, $currentQuantity - $delta);
+        }
+
+        // 3. Standalone quantity demand (e.g. "3 krdo", "teen chahiye", "3")
+        $standaloneQty = $this->extractStandaloneQuantityFromText($clean);
+        if ($standaloneQty !== null) {
+            return max(0, $standaloneQty);
+        }
+
+        // 4. Grounded quantity anchored to item name (e.g. "2 Zinger Burger")
         $groundedQty = $this->extractGroundedQuantityFromText($clean, $itemName);
         if ($groundedQty !== null) {
             return max(0, $groundedQty);
         }
 
-        $standaloneQty = $this->extractStandaloneQuantityFromText($clean);
-        if ($standaloneQty !== null) {
-            return max(0, $standaloneQty);
+        // 5. If proposed quantity has text evidence of the exact number (digit or word form)
+        $wordNumsForProposed = array_keys(array_filter(self::WORD_NUMBER_MAP, fn ($v) => $v === $proposedQuantity));
+        $wordNumPattern = implode('|', array_map('preg_quote', $wordNumsForProposed));
+        if ($proposedQuantity > 0 && ! empty($wordNumPattern) && preg_match('/\b(?:'.$wordNumPattern.')\b/iu', $clean)) {
+            return $proposedQuantity;
         }
 
         // Customer text provided no quantity update evidence; reject arbitrary change
@@ -2353,7 +2772,7 @@ class CustomerChoiceGrounder
         // Strip action words and noise
         $stopWords = [
             'krdo', 'kardo', 'kr do', 'kar do', 'kijiye', 'karein', 'chahiye', 'mangwa do', 'bhej do', 'pack krdo',
-            'add krdo', 'dedo', 'de do', 'bhi', 'aur', 'or', 'and', 'plz', 'please', 'bhai', 'yar', 'yaar',
+            'add krdo', 'add kardo', 'add', 'more', 'karo', 'dedo', 'de do', 'bhi', 'aur', 'or', 'and', 'plz', 'please', 'bhai', 'yar', 'yaar',
             'sath', 'mein', 'me', 'ke', 'wala', 'wali', 'wale', 'ek', 'do', 'teen', 'char', 'paanch', 'one',
             'two', 'three', 'four', 'five', 'with', 'extra', 'pieces', 'piece', 'pcs',
         ];
@@ -2544,8 +2963,16 @@ class CustomerChoiceGrounder
         }
 
         // 1. Initial split by explicit punctuation and conjunctions
-        $pattern = '/(?:\r?\n|;|,|\+|\&|\||\b(?:aur\s+phir|or\s+phir|sath\s+mein|sath\s+me|ke\s+sath|aur|and|plus|bhi|phir|or)\b)/iu';
-        $rawSegments = preg_split($pattern, $clean);
+        $numPattern = '\d+|ek|ik|do|teen|tin|char|chaar|paanch|panch|chhe|che|saat|aath|nau|das|one|two|three|four|five|six|seven|eight|nine|ten';
+        // Protect relative addition phrases like "ek aur", "do aur", "\d+ aur", "1 or" so "aur/or" is not treated as item conjunction
+        $protected = (string) preg_replace('/(\b(?:'.$numPattern.')\s+)(?:aur|or)\b/iu', '$1__RELATIVE_MORE__', $clean);
+
+        $pattern = '/(?:\r?\n|;|,|\+|\&|\||\b(?:aur\s+phir|or\s+phir|sath\s+mein|sath\s+me|ke\s+sath|aur|and|plus|phir|or)\b)/iu';
+        $rawSegments = preg_split($pattern, $protected);
+
+        $rawSegments = array_map(function ($s) {
+            return str_replace('__RELATIVE_MORE__', 'aur', $s);
+        }, $rawSegments ?: []);
 
         $refinedSegments = [];
 
@@ -2674,7 +3101,7 @@ class CustomerChoiceGrounder
     public function containsExplicitItemOrderIntent(string $segmentText): bool
     {
         $clean = mb_strtolower(trim($segmentText));
-        if ($clean === '') {
+        if ($clean === '' || $this->isInformationalQuery($clean)) {
             return false;
         }
 
@@ -3067,16 +3494,7 @@ class CustomerChoiceGrounder
                 'status' => 'has_unavailable',
                 'unavailable_item' => $unavailableItem,
                 'segments' => $parsedSegments,
-                'items' => [],
-            ];
-        }
-
-        if ($hasAmbiguous) {
-            return [
-                'status' => 'has_ambiguous',
-                'candidate_items' => $ambiguousCandidates,
-                'segments' => $parsedSegments,
-                'items' => [],
+                'items' => $resolvedItems,
             ];
         }
 
@@ -3086,7 +3504,18 @@ class CustomerChoiceGrounder
                 'item' => $variantRequiredItem,
                 'quantity' => $variantRequiredQty,
                 'segments' => $parsedSegments,
-                'items' => [],
+                'items' => $resolvedItems,
+                'has_ambiguous' => $hasAmbiguous,
+                'ambiguous_candidates' => $ambiguousCandidates,
+            ];
+        }
+
+        if ($hasAmbiguous) {
+            return [
+                'status' => 'has_ambiguous',
+                'candidate_items' => $ambiguousCandidates,
+                'segments' => $parsedSegments,
+                'items' => $resolvedItems,
             ];
         }
 

@@ -13,8 +13,11 @@ use App\Domain\AI\Services\CustomerChoiceGrounder;
 use App\Domain\AI\Services\DeliveryAddressGrounder;
 use App\Domain\AI\Services\OrderConfirmationGuard;
 use App\Domain\AI\Tools\AddToCartTool;
+use App\Domain\AI\Tools\BrowseCatalogTool;
 use App\Domain\AI\Tools\CreateOrderTool;
 use App\Domain\AI\Tools\GetCartTool;
+use App\Domain\AI\Tools\SetDeliveryAddressTool;
+use App\Domain\Knowledge\Services\FaqSearchService;
 use App\Domain\Chatbot\Services\ConversationTurnClaimManager;
 use App\Domain\Chatbot\Services\ConversationTurnPreflightValidator;
 use App\Domain\CommercialBilling\CommercialOrderIntakeGuard;
@@ -34,13 +37,13 @@ use App\Services\BusinessPaymentMethodService;
 use App\Services\PaymentReceiptStorageService;
 use App\Services\SensitiveDataRedactor;
 use Illuminate\Bus\Queueable;
+use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
 use Illuminate\Queue\InteractsWithQueue;
 use Illuminate\Queue\SerializesModels;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
-use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
@@ -73,36 +76,36 @@ class ProcessConversationMessage implements ShouldQueue
         // Use atomic lock to serialize messages per conversation
         try {
             Cache::lock($lockKey, self::TURN_LEASE_SECONDS)->block(30, function () use ($engine, &$turnClaim) {
-                $conversation = Conversation::with(['business', 'customer'])->find($this->conversationId);
-                $message = Message::find($this->messageId);
+            $conversation = Conversation::with(['business', 'customer'])->find($this->conversationId);
+            $message = Message::find($this->messageId);
 
-                if (! $conversation || ! $message) {
-                    Log::warning('ProcessConversationMessage aborted: Conversation or message not found', [
-                        'conversation_id' => $this->conversationId,
-                        'message_id' => $this->messageId,
-                    ]);
+            if (! $conversation || ! $message) {
+                Log::warning('ProcessConversationMessage aborted: Conversation or message not found', [
+                    'conversation_id' => $this->conversationId,
+                    'message_id' => $this->messageId,
+                ]);
 
-                    return;
-                }
+                return;
+            }
 
-                $turnClaim = $this->claimInboundTurn($conversation, $message);
-                $conversation->refresh();
-                if (($turnClaim['state'] ?? null) === 'defer') {
-                    // A database queue release consumes an attempt each time it is
-                    // reserved. Under FIFO contention that can exhaust --tries
-                    // before this inbound message is ever processed. Schedule a
-                    // new queue record for the same durable message identity
-                    // instead; claimInboundTurn still fences duplicates.
-                    $this->deferTurn($turnClaim['expected_sequence'] ?? null);
+            $turnClaim = $this->claimInboundTurn($conversation, $message);
+            $conversation->refresh();
+            if (($turnClaim['state'] ?? null) === 'defer') {
+                // A database queue release consumes an attempt each time it is
+                // reserved. Under FIFO contention that can exhaust --tries
+                // before this inbound message is ever processed. Schedule a
+                // new queue record for the same durable message identity
+                // instead; claimInboundTurn still fences duplicates.
+                $this->deferTurn($turnClaim['expected_sequence'] ?? null);
 
-                    return;
-                }
+                return;
+            }
 
-                if (($turnClaim['state'] ?? null) === 'already_processed') {
-                    Log::info("ProcessConversationMessage: duplicate completed turn skipped for message {$message->id}.");
+            if (($turnClaim['state'] ?? null) === 'already_processed') {
+                Log::info("ProcessConversationMessage: duplicate completed turn skipped for message {$message->id}.");
 
-                    return;
-                }
+                return;
+            }
 
             // Preflight eligibility checks (F14 refactored)
             $preflightValidator = app(ConversationTurnPreflightValidator::class);
@@ -132,12 +135,69 @@ class ProcessConversationMessage implements ShouldQueue
                 $this->sendDeterministicReply($conversation, $replyText, [
                     'intent' => 'reset_cart',
                     'is_deterministic' => true,
+                    'source_message_id' => (string) $message->id,
+                    'reply_to_message_id' => (string) $message->id,
                 ]);
 
                 return;
             }
 
             $trimmedContent = trim((string) $message->content);
+
+            // All deterministic transactional interceptors below must operate on
+            // the current session only.  Previously this boundary was reached
+            // later inside NativeChatbotEngine, allowing an old proposal or
+            // checkout snapshot to be consumed before the 24-hour rollover.
+            $sessionManager->ensureActiveSession($conversation, $message);
+            $conversation->refresh();
+            $conversation->loadMissing(['business', 'customer']);
+
+            if ($this->isGreetingOnly($message, $trimmedContent)) {
+                $grounder = app(CustomerChoiceGrounder::class);
+                $isAlreadyGreeted = $grounder->isAlreadyGreeted($conversation);
+                $grounder->recordGreeting($conversation);
+
+                if ($isAlreadyGreeted) {
+                    $replyText = 'Ji kahiye, main aap ki kya madad kar sakta hoon?';
+                } else {
+                    $englishGreeting = (bool) preg_match('/^\s*(?:hello|hi|hey)\s*[!.,?]*\s*$/iu', $trimmedContent);
+                    $replyText = ($englishGreeting ? 'Hello! ' : 'Walaikum Assalam! ')
+                        .($conversation->business?->name ?? 'Restaurant').' se khidmat mein hazir hain. Kya mangwana chahenge?';
+                }
+
+                $this->sendDeterministicReply($conversation, $replyText, [
+                    'intent' => 'greeting',
+                    'is_deterministic' => true,
+                    'is_repeated_greeting' => $isAlreadyGreeted,
+                    'source_message_id' => (string) $message->id,
+                    'reply_to_message_id' => (string) $message->id,
+                ]);
+
+                return;
+            }
+
+            // A menu request must produce real WhatsApp media, not an LLM-generated
+            // storage URL.  This also makes a new menu request work after Clear.
+            if ($this->isExplicitMenuRequest($message, $trimmedContent)) {
+                $catalog = app(BrowseCatalogTool::class)->execute([], [
+                    'business_id' => (string) $conversation->business_id,
+                ]);
+                $flyers = $catalog['flyer_images'] ?? [];
+
+                if (! empty($flyers)) {
+                    $this->sendDeterministicReply($conversation, 'Yeh raha hamara menu! 📜 Kya main aap ke liye kuch order note karoon?', [
+                        'intent' => 'menu_request',
+                        'is_deterministic' => true,
+                        'source_message_id' => (string) $message->id,
+                        'reply_to_message_id' => (string) $message->id,
+                    ]);
+                    $this->dispatchFlyerMedia($conversation, $flyers, (string) $message->id);
+
+                    return;
+                }
+            }
+
+            $this->captureExplicitCustomerName($conversation, $message, $trimmedContent);
             $cart = Cart::where('business_id', $conversation->business_id)
                 ->where('conversation_id', $conversation->id)
                 ->where('status', 'active')
@@ -148,21 +208,46 @@ class ProcessConversationMessage implements ShouldQueue
             $addressGrounder = app(DeliveryAddressGrounder::class);
             $confirmationGuard = app(OrderConfirmationGuard::class);
 
+            // A business-authored FAQ is already a grounded answer. Return it
+            // directly for a clearly informational turn so an LLM cannot ignore
+            // it or replace it with general-world knowledge. Operational facts
+            // stay on their structured tool paths because they must be live.
+            // A pending cart choice always wins over FAQ retrieval.  For example,
+            // "Cheesy Loaded Fries" is a valid FAQ phrase but, after the bot
+            // asked which fries the customer wants, it is a cart selection.
+            $hasActiveClarification = $grounder->peekPendingClarification($conversation) !== null;
+            $faqAnswer = $hasActiveClarification ? null : $this->groundedFaqAnswer($conversation, $trimmedContent);
+            if ($faqAnswer !== null) {
+                $this->sendDeterministicReply($conversation, $faqAnswer['answer'], [
+                    'intent' => 'knowledge_faq',
+                    'is_deterministic' => true,
+                    'knowledge_faq_id' => $faqAnswer['id'],
+                    'knowledge_score' => $faqAnswer['score'],
+                    'source_message_id' => (string) $message->id,
+                    'reply_to_message_id' => (string) $message->id,
+                ]);
+
+                return;
+            }
+
             // 4.1 Deterministic Final-Confirmation Interceptor
             $pendingConfirmation = $confirmationGuard->getPending($conversation);
-            if ($pendingConfirmation && ($pendingConfirmation['state'] ?? '') === OrderConfirmationGuard::STATE_AWAITING) {
+            $activeClarification = $grounder->peekPendingClarification($conversation);
+            if ($pendingConfirmation && ($pendingConfirmation['state'] ?? '') === OrderConfirmationGuard::STATE_AWAITING && (! $activeClarification || empty($activeClarification['is_valid']))) {
                 if ($confirmationGuard->isExplicitRejection($trimmedContent)) {
                     $confirmationGuard->clear($conversation);
                     $replyText = 'Aap ka order confirm nahi kiya gaya. Aap ki cart mehfooz hai, aap items edit ya naya order place kar sakte hain.';
                     $this->sendDeterministicReply($conversation, $replyText, [
                         'intent' => 'order_confirmation_rejected',
                         'is_deterministic' => true,
+                        'source_message_id' => (string) $message->id,
+                        'reply_to_message_id' => (string) $message->id,
                     ]);
 
                     return;
                 }
 
-                if ($confirmationGuard->isExplicitConfirmation($trimmedContent)) {
+                if ($confirmationGuard->isExplicitFinalConfirmation($trimmedContent)) {
                     $orderResult = app(CreateOrderTool::class)->execute([], [
                         'business_id' => $conversation->business_id,
                         'conversation_id' => $conversation->id,
@@ -194,6 +279,8 @@ class ProcessConversationMessage implements ShouldQueue
                             'intent' => 'order_creation_failed',
                             'is_deterministic' => true,
                             'factual_validation_status' => $validation['status'],
+                            'source_message_id' => (string) $message->id,
+                            'reply_to_message_id' => (string) $message->id,
                         ]);
 
                         return;
@@ -247,18 +334,42 @@ class ProcessConversationMessage implements ShouldQueue
             }
 
             // 4.2 Cart read query interceptor
-            if (preg_match('/(?:^|\b)(?:cart|basket)\s*(?:dikha|bata|show|check|dekhna|dikhayein)|(?:total|bill)\s*(?:dikha|bata|show|check)/iu', $trimmedContent)) {
+            if (preg_match('/(?:^|\b)(?:cart|basket)\s*(?:dikha|bata|show|check|dekhna|dikhayein|me\s*(?:kya|kia|what)|mein\s*(?:kya|kia|what))|(?:total|bill)\s*(?:dikha|bata|show|check)/iu', $trimmedContent)) {
                 $cartTool = app(GetCartTool::class);
                 $cartResult = $cartTool->execute([], [
                     'business_id' => $conversation->business_id,
                     'conversation_id' => $conversation->id,
                 ]);
-                $itemsText = collect($cartResult['items'] ?? [])->map(function ($item) {
-                    return ($item['quantity'] ?? 0).'x '.($item['name'] ?? 'Item').' — Rs '.number_format((float) ($item['line_total'] ?? 0), 0);
-                })->implode("\n");
-                $replyText = ! empty($cartResult['is_empty'])
-                    ? 'Aap ki cart abhi khali hai.'
-                    : "Aap ki cart:\n{$itemsText}\n\nSubtotal: Rs ".number_format((float) ($cartResult['subtotal'] ?? 0), 0)."\nTotal: Rs ".number_format((float) ($cartResult['total'] ?? 0), 0).'.';
+                if (! empty($cartResult['is_empty'])) {
+                    $replyText = 'Aap ki cart abhi khali hai.';
+                } else {
+                    $itemsText = collect($cartResult['items'] ?? [])->map(function ($item) {
+                        $name = $item['name'] ?? 'Item';
+                        $variant = ! empty($item['variant']) ? " ({$item['variant']})" : '';
+                        $qty = (int) ($item['quantity'] ?? 1);
+                        $unitPrice = (float) ($item['unit_price'] ?? 0);
+                        $lineTotal = (float) ($item['line_total'] ?? 0);
+                        $line = "{$qty}x {$name}{$variant} @ Rs ".number_format($unitPrice, 0).' = Rs '.number_format($lineTotal, 0);
+
+                        if (! empty($item['add_ons']) && is_array($item['add_ons'])) {
+                            foreach ($item['add_ons'] as $addOn) {
+                                $line .= "\n   + ".(is_string($addOn) ? $addOn : ($addOn['name'] ?? 'Add-on'));
+                            }
+                        }
+
+                        return $line;
+                    })->implode("\n");
+
+                    $subtotal = (float) ($cartResult['subtotal'] ?? 0);
+                    $deliveryFee = $cartResult['delivery_fee'] !== null ? (float) $cartResult['delivery_fee'] : null;
+                    $total = (float) ($cartResult['total'] ?? $subtotal);
+
+                    $replyText = "Aap ki cart:\n{$itemsText}\n\nSubtotal: Rs ".number_format($subtotal, 0);
+                    if ($deliveryFee !== null) {
+                        $replyText .= "\nDelivery Fee: Rs ".number_format($deliveryFee, 0);
+                    }
+                    $replyText .= "\nTotal: Rs ".number_format($total, 0).'.';
+                }
 
                 if ($this->isStaleTurn($conversation, $message)) {
                     Log::info("ProcessConversationMessage: Suppressing stale deterministic cart read reply for conversation {$conversation->id}.");
@@ -271,9 +382,37 @@ class ProcessConversationMessage implements ShouldQueue
                     'is_deterministic' => true,
                     'cart_version' => $cartResult['version'] ?? 0,
                     'total' => (float) ($cartResult['total'] ?? 0),
+                    'source_message_id' => (string) $message->id,
+                    'reply_to_message_id' => (string) $message->id,
                 ]);
 
                 return;
+            }
+
+            // An address is neither a menu request nor a cart mutation. Persist
+            // it through its dedicated tool and tell the customer the one real
+            // next checkout step, instead of letting the model turn it into an
+            // item-add failure.
+            if ($cart && $cart->items->isNotEmpty() && $this->looksLikeDeliveryAddress($trimmedContent)) {
+                $addressResult = app(SetDeliveryAddressTool::class)->execute([
+                    'delivery_address' => $trimmedContent,
+                ], [
+                    'business_id' => (string) $conversation->business_id,
+                    'conversation_id' => (string) $conversation->id,
+                    'incoming_message_id' => (string) $message->id,
+                    'incoming_text' => $message->content,
+                ]);
+
+                if (! empty($addressResult['success'])) {
+                    $this->sendDeterministicReply($conversation, 'Aap ka delivery address save ho gaya hai. Delivery order ke liye payment method bata dein, misal ke taur par Cash on Delivery.', [
+                        'intent' => 'delivery_address_saved',
+                        'is_deterministic' => true,
+                        'source_message_id' => (string) $message->id,
+                        'reply_to_message_id' => (string) $message->id,
+                    ]);
+
+                    return;
+                }
             }
 
             // 4.3 Variant Selection Interceptor
@@ -296,9 +435,21 @@ class ProcessConversationMessage implements ShouldQueue
                         'business_id' => $conversation->business_id,
                         'conversation_id' => $conversation->id,
                         'incoming_text' => $message->content,
+                        'incoming_message_id' => (string) $message->id,
+                        'trusted_programmatic_context' => true,
                     ]);
 
                     if (! empty($mutation['success'])) {
+                        $grounder->clearPendingClarification($conversation);
+
+                        $convFresh = $conversation->fresh();
+                        $meta = $convFresh->metadata ?? [];
+                        if (isset($meta['pending_order_confirmation'])) {
+                            $meta['pending_order_confirmation']['state'] = 'stale';
+                            $convFresh->update(['metadata' => $meta]);
+                            $conversation->metadata = $meta;
+                        }
+
                         $autoAddedNames = [];
                         $receiptMutation = $mutation;
                         $mutationTraces = [[
@@ -321,8 +472,29 @@ class ProcessConversationMessage implements ShouldQueue
                                 && (string) ($intent['menu_item_id'] ?? '') === (string) $pendingItem->id
                         );
                         if ($isPlanForResolvedVariant) {
+                            $remainingIntents = [];
+                            $unresolvedAmbiguous = null;
+
                             foreach ($planIntents as $intent) {
-                                if (($intent['state'] ?? '') !== 'pending' || ! empty($intent['requires_variant'])) {
+                                if (($intent['state'] ?? '') === 'ambiguous') {
+                                    $remainingIntents[] = $intent;
+                                    if ($unresolvedAmbiguous === null) {
+                                        $unresolvedAmbiguous = $intent;
+                                    }
+                                    continue;
+                                }
+
+                                // A single customer turn can contain more than one item
+                                // needing a variant. Keep every *other* unresolved variant
+                                // in the durable plan; the next one is promoted below.
+                                if (($intent['state'] ?? '') === 'awaiting_variant' || ! empty($intent['requires_variant'])) {
+                                    if ((string) ($intent['menu_item_id'] ?? '') !== (string) $pendingItem->id) {
+                                        $remainingIntents[] = $intent;
+                                    }
+                                    continue;
+                                }
+
+                                if (($intent['state'] ?? '') !== 'pending') {
                                     continue;
                                 }
 
@@ -351,7 +523,7 @@ class ProcessConversationMessage implements ShouldQueue
                                 if (! empty($siblingMutation['success'])) {
                                     $siblingName = (string) ($siblingMutation['added_item']['name'] ?? '');
                                     if ($siblingName !== '') {
-                                        $autoAddedNames[] = $siblingName;
+                                        $autoAddedNames[] = ($siblingQuantity > 1 ? "{$siblingQuantity}x " : '').$siblingName;
                                     }
                                     $receiptMutation = $siblingMutation;
                                     $mutationTraces[] = [
@@ -363,16 +535,73 @@ class ProcessConversationMessage implements ShouldQueue
 
                             $freshConversation = $conversation->fresh();
                             $metadata = $freshConversation->metadata ?? [];
-                            unset($metadata['pending_order_plan']);
+                            if (! empty($remainingIntents)) {
+                                $metadata['pending_order_plan'] = [
+                                    'created_at' => $plan['created_at'] ?? now()->toIso8601String(),
+                                    'intents' => $remainingIntents,
+                                ];
+                            } else {
+                                unset($metadata['pending_order_plan']);
+                            }
                             $freshConversation->metadata = $metadata;
                             $freshConversation->save();
                             $conversation->metadata = $metadata;
+
+                            if ($unresolvedAmbiguous !== null) {
+                                $candidateItems = $unresolvedAmbiguous['candidate_items'] ?? [];
+                                $candidateIds = array_column($candidateItems, 'id');
+                                $candidateModels = MenuItem::where('business_id', $conversation->business_id)
+                                    ->whereIn('id', $candidateIds)
+                                    ->get();
+                                $grounder->storePendingItemClarification(
+                                    $conversation,
+                                    $candidateModels,
+                                    (int) ($unresolvedAmbiguous['quantity'] ?? 1)
+                                );
+                            } else {
+                                $nextVariantIntent = collect($remainingIntents)->first(
+                                    fn ($intent) => ($intent['state'] ?? '') === 'awaiting_variant'
+                                        || ! empty($intent['requires_variant'])
+                                );
+                                if (is_array($nextVariantIntent) && Str::isUuid((string) ($nextVariantIntent['menu_item_id'] ?? ''))) {
+                                    $nextVariantItem = MenuItem::where('business_id', $conversation->business_id)
+                                        ->whereKey($nextVariantIntent['menu_item_id'])
+                                        ->where('is_available', true)
+                                        ->with('variants')
+                                        ->first();
+                                    if ($nextVariantItem) {
+                                        $grounder->storePendingVariantClarification(
+                                            $conversation,
+                                            $nextVariantItem,
+                                            max(1, (int) ($nextVariantIntent['quantity'] ?? 1))
+                                        );
+                                    }
+                                }
+                            }
                         }
 
+                        $addedQty = (int) ($pendingVariant['quantity'] ?? 1);
+                        $qtyPrefix = $addedQty > 1 ? "{$addedQty}x " : '';
                         $itemName = $mutation['added_item']['name'] ?? $pendingItem->name;
                         $variantName = $mutation['added_item']['variant'] ?? $resolvedVariant['variant']->name;
-                        $siblingText = $autoAddedNames !== [] ? ' '.implode(', ', $autoAddedNames).' bhi note kar liya hai.' : '';
-                        $replyText = "{$itemName} ({$variantName}) cart mein add kar diya hai.{$siblingText} Total: Rs ".number_format((float) ($receiptMutation['total'] ?? 0), 0).'.';
+                        $firstAddedText = "{$qtyPrefix}{$itemName} ({$variantName})";
+                        $allAdded = array_merge([$firstAddedText], $autoAddedNames);
+                        $addedListText = implode(', ', $allAdded);
+                        $totalFormatted = number_format((float) ($receiptMutation['total'] ?? 0), 0);
+
+                        $ambiguousPrompt = '';
+                        if (isset($unresolvedAmbiguous) && $unresolvedAmbiguous !== null) {
+                            $candNames = collect($unresolvedAmbiguous['candidate_items'] ?? [])->pluck('name')->implode(' ya ');
+                            $ambiguousPrompt = " Barah-e-karam {$unresolvedAmbiguous['item_name']} ke liye batayein: {$candNames} mein se kaun sa item?";
+                        } elseif (isset($nextVariantItem) && $nextVariantItem) {
+                            $variantNames = $nextVariantItem->variants
+                                ->filter(fn ($variant) => $variant->is_available !== false)
+                                ->pluck('name')
+                                ->implode(' ya ');
+                            $ambiguousPrompt = " Barah-e-karam {$nextVariantItem->name} ka size/variant batayein: {$variantNames}.";
+                        }
+
+                        $replyText = "{$addedListText} cart mein add kar diye hain. Total: Rs {$totalFormatted}.{$ambiguousPrompt}";
                         $validation = app(CatalogFactualValidator::class)->validate($replyText, $trimmedContent, [
                             'business_id' => (string) $conversation->business_id,
                             'conversation_id' => (string) $conversation->id,
@@ -381,6 +610,8 @@ class ProcessConversationMessage implements ShouldQueue
                             'intent' => 'variant_clarification_resolved',
                             'is_deterministic' => true,
                             'factual_validation_status' => $validation['status'],
+                            'source_message_id' => (string) $message->id,
+                            'reply_to_message_id' => (string) $message->id,
                             'receipt' => [
                                 'action' => 'add_to_cart',
                                 'item_id' => $mutation['added_item']['menu_item_id'] ?? $pendingItem->id,
@@ -392,6 +623,243 @@ class ProcessConversationMessage implements ShouldQueue
 
                         return;
                     }
+                }
+            }
+
+            // 4.3b Item Selection Interceptor: resolve an active ambiguous menu-item choice
+            // deterministically, preserving the quantity carried by the pending clarification.
+            // Reload the persisted state here.  A selection arrives in a later
+            // queued job, so relying on the conversation instance captured at
+            // job start can bypass this authoritative clarification path.
+            $selectionConversation = $conversation->fresh(['business', 'customer']);
+            $pendingItemSelection = $selectionConversation
+                ? $grounder->peekPendingClarification($selectionConversation)
+                : null;
+            if (($pendingItemSelection['type'] ?? null) === 'item_selection' && ($pendingItemSelection['_validity'] ?? null) === 'active') {
+                $resolvedItem = $grounder->resolveGroundedMenuItem(
+                    (string) $selectionConversation->business_id,
+                    null,
+                    $trimmedContent,
+                    $selectionConversation
+                );
+
+                if (($resolvedItem['status'] ?? null) === 'resolved' && ! empty($resolvedItem['item'])) {
+                    $selectedItem = $resolvedItem['item'];
+                    $selectedQuantity = max(1, (int) ($resolvedItem['quantity'] ?? $pendingItemSelection['quantity'] ?? 1));
+                    $mutation = app(AddToCartTool::class)->execute([
+                        'item_id' => (string) $selectedItem->id,
+                        'quantity' => $selectedQuantity,
+                    ], [
+                        'business_id' => $selectionConversation->business_id,
+                        'conversation_id' => $selectionConversation->id,
+                        'incoming_text' => $message->content,
+                        'incoming_message_id' => (string) $message->id,
+                        'trusted_programmatic_context' => true,
+                    ]);
+
+                    if (! empty($mutation['success'])) {
+                        $grounder->clearPendingClarification($conversation);
+                        $freshConversation = $conversation->fresh();
+                        $metadata = $freshConversation->metadata ?? [];
+                        $plan = $metadata['pending_order_plan'] ?? null;
+                        $createdAt = is_array($plan) && ! empty($plan['created_at']) ? Carbon::parse($plan['created_at']) : null;
+                        $activePlan = $createdAt?->greaterThanOrEqualTo(now()->subMinutes(CustomerChoiceGrounder::PENDING_CLARIFICATION_TTL_MINUTES)) ?? false;
+                        $additionalNames = [];
+                        $receiptMutation = $mutation;
+
+                        // Complete only the already-grounded sibling intents once the
+                        // customer resolves the ambiguous item.  This is trusted
+                        // programmatic execution of the original customer sentence.
+                        if ($activePlan) {
+                            $remainingIntents = [];
+                            foreach ($plan['intents'] ?? [] as $intent) {
+                                if (in_array($intent['state'] ?? '', ['awaiting_variant', 'ambiguous'], true) || ! empty($intent['requires_variant'])) {
+                                    $remainingIntents[] = $intent;
+                                    continue;
+                                }
+                                if (($intent['state'] ?? '') !== 'pending') {
+                                    continue;
+                                }
+                                $siblingId = (string) ($intent['menu_item_id'] ?? '');
+                                $siblingQty = max(1, (int) ($intent['quantity'] ?? 1));
+                                $sibling = Str::isUuid($siblingId)
+                                    ? MenuItem::where('business_id', $conversation->business_id)->whereKey($siblingId)->where('is_available', true)->first()
+                                    : null;
+                                if (! $sibling) {
+                                    continue;
+                                }
+                                $siblingMutation = app(AddToCartTool::class)->execute([
+                                    'item_id' => (string) $sibling->id,
+                                    'quantity' => $siblingQty,
+                                ], [
+                                    'business_id' => $conversation->business_id,
+                                    'conversation_id' => $conversation->id,
+                                    'trusted_programmatic_context' => true,
+                                ]);
+                                if (! empty($siblingMutation['success'])) {
+                                    $additionalNames[] = ($siblingQty > 1 ? "{$siblingQty}x " : '').($siblingMutation['added_item']['name'] ?? $sibling->name);
+                                    $receiptMutation = $siblingMutation;
+                                }
+                            }
+                            if ($remainingIntents !== []) {
+                                $metadata['pending_order_plan'] = [
+                                    'created_at' => $plan['created_at'] ?? now()->toIso8601String(),
+                                    'intents' => $remainingIntents,
+                                ];
+                            } else {
+                                unset($metadata['pending_order_plan']);
+                            }
+                        }
+                        $freshConversation->update(['metadata' => $metadata]);
+                        $conversation->metadata = $metadata;
+
+                        // Continue a multi-item request deterministically: after an
+                        // ambiguous item is selected, ask only for the next unresolved
+                        // variant instead of handing the sentence back to the LLM.
+                        $nextVariantItem = null;
+                        if ($activePlan && $remainingIntents !== []) {
+                            $nextVariantIntent = collect($remainingIntents)->first(
+                                fn ($intent) => ($intent['state'] ?? '') === 'awaiting_variant'
+                                    || ! empty($intent['requires_variant'])
+                            );
+                            if (is_array($nextVariantIntent) && Str::isUuid((string) ($nextVariantIntent['menu_item_id'] ?? ''))) {
+                                $nextVariantItem = MenuItem::where('business_id', $conversation->business_id)
+                                    ->whereKey($nextVariantIntent['menu_item_id'])
+                                    ->where('is_available', true)
+                                    ->with('variants')
+                                    ->first();
+                                if ($nextVariantItem) {
+                                    $grounder->storePendingVariantClarification(
+                                        $conversation,
+                                        $nextVariantItem,
+                                        max(1, (int) ($nextVariantIntent['quantity'] ?? 1))
+                                    );
+                                }
+                            }
+                        }
+
+                        $replyText = ($selectedQuantity > 1 ? "{$selectedQuantity}x " : '')
+                            .($mutation['added_item']['name'] ?? $selectedItem->name)
+                            .(empty($additionalNames) ? '' : ', '.implode(', ', $additionalNames))
+                            .' cart mein add kar diye hain. Total: Rs '.number_format((float) ($receiptMutation['total'] ?? 0), 0).'.';
+                        if ($nextVariantItem) {
+                            $variantNames = $nextVariantItem->variants
+                                ->filter(fn ($variant) => $variant->is_available !== false)
+                                ->pluck('name')
+                                ->implode(' ya ');
+                            $replyText .= " Barah-e-karam {$nextVariantItem->name} ka size/variant batayein: {$variantNames}.";
+                        }
+                        $validation = app(CatalogFactualValidator::class)->validate($replyText, $trimmedContent, [
+                            'business_id' => (string) $conversation->business_id,
+                            'conversation_id' => (string) $conversation->id,
+                        ], [['tool' => 'Add_To_Cart', 'result' => $mutation]]);
+                        $this->sendDeterministicReply($conversation, $validation['reply'], [
+                            'intent' => 'item_clarification_resolved',
+                            'is_deterministic' => true,
+                            'source_message_id' => (string) $message->id,
+                            'reply_to_message_id' => (string) $message->id,
+                        ]);
+
+                        return;
+                    }
+                }
+            }
+
+            // 4.4 Item Proposal Interceptor (e.g. Bot proposed item addition; handles "Han kro" or "Nahi")
+            $pendingProposal = $grounder->getPendingClarification($conversation);
+            if (($pendingProposal['type'] ?? null) === 'item_proposal' && ! empty($pendingProposal['menu_item_id'])) {
+                $pendingItem = MenuItem::where('business_id', $conversation->business_id)
+                    ->whereKey($pendingProposal['menu_item_id'])
+                    ->with('variants')
+                    ->first();
+
+                $isAffirmative = $confirmationGuard->isExplicitConfirmation($trimmedContent)
+                    || (bool) preg_match('/^(?:han\s*kro|haan\s*kro|han\s*kardo|haan\s*kardo|kar\s*do|kardo|krdo|kr\s*do|shamil\s*kar\s*do|add\s*kar\s*do|add\s*kardo|add\s*krdo|han\s*bhai|haan\s*bhai|yes|han|haan|jee|ji)\b/iu', $trimmedContent);
+
+                $isNegative = $confirmationGuard->isExplicitRejection($trimmedContent)
+                    || (bool) preg_match('/^(?:nahi|nahin|nhi|na|no|mat\s*karo|mat\s*kro|rehne\s*do|reh\s*ne\s*do|nahi\s*chahiye|cancel)\b/iu', $trimmedContent);
+
+                if ($isNegative) {
+                    $grounder->clearPendingClarification($conversation);
+                    $replyText = 'Ji theek hai, item add nahi kiya gaya. Kya aap kuch aur order karna chahenge?';
+                    $this->sendDeterministicReply($conversation, $replyText, [
+                        'intent' => 'item_proposal_rejected',
+                        'is_deterministic' => true,
+                        'source_message_id' => (string) $message->id,
+                        'reply_to_message_id' => (string) $message->id,
+                    ]);
+
+                    return;
+                }
+
+                if ($isAffirmative && $pendingItem) {
+                    $propQty = (int) ($pendingProposal['quantity'] ?? 1);
+                    $propVariantId = ! empty($pendingProposal['variant_id']) ? (string) $pendingProposal['variant_id'] : null;
+
+                    $mutation = app(AddToCartTool::class)->execute([
+                        'item_id' => (string) $pendingItem->id,
+                        'quantity' => $propQty,
+                        'variant_id' => $propVariantId,
+                    ], [
+                        'business_id' => $conversation->business_id,
+                        'conversation_id' => $conversation->id,
+                        'incoming_text' => $message->content,
+                        'incoming_message_id' => (string) $message->id,
+                        'trusted_programmatic_context' => true,
+                    ]);
+
+                    if (! empty($mutation['success'])) {
+                        $grounder->clearPendingClarification($conversation);
+
+                        $convFresh = $conversation->fresh();
+                        $meta = $convFresh->metadata ?? [];
+                        if (isset($meta['pending_order_confirmation'])) {
+                            $meta['pending_order_confirmation']['state'] = 'stale';
+                            $convFresh->update(['metadata' => $meta]);
+                            $conversation->metadata = $meta;
+                        }
+
+                        $variantName = $pendingProposal['variant_name'] ?? null;
+                        if (! $variantName && $propVariantId) {
+                            $variantName = $pendingItem->variants->firstWhere('id', $propVariantId)?->name;
+                        }
+
+                        $itemDesc = $variantName ? "{$pendingItem->name} ({$variantName})" : $pendingItem->name;
+                        $qtyText = $propQty > 1 ? "{$propQty}x " : '';
+                        $total = (float) ($mutation['total'] ?? 0);
+                        $replyText = "{$qtyText}{$itemDesc} aap ke cart mein add kar diya hai! Total: Rs ".number_format($total, 0).'.';
+
+                        $validation = app(CatalogFactualValidator::class)->validate($replyText, $trimmedContent, [
+                            'business_id' => (string) $conversation->business_id,
+                            'conversation_id' => (string) $conversation->id,
+                        ], [
+                            [
+                                'tool' => 'Add_To_Cart',
+                                'result' => $mutation,
+                            ],
+                        ]);
+
+                        $this->sendDeterministicReply($conversation, $validation['reply'], [
+                            'intent' => 'item_proposal_accepted',
+                            'is_deterministic' => true,
+                            'factual_validation_status' => $validation['status'],
+                            'source_message_id' => (string) $message->id,
+                            'reply_to_message_id' => (string) $message->id,
+                            'receipt' => [
+                                'action' => 'add_to_cart',
+                                'item_id' => (string) $pendingItem->id,
+                                'variant_id' => $propVariantId,
+                                'cart_version' => $mutation['version'] ?? null,
+                                'total' => $total,
+                            ],
+                        ]);
+
+                        return;
+                    }
+                }
+
+                if (! $isAffirmative && ! $isNegative) {
+                    $grounder->clearPendingClarification($conversation);
                 }
             }
 
@@ -756,9 +1224,13 @@ class ProcessConversationMessage implements ShouldQueue
             // 9. Inspect tool traces for menu flyer media and checkout confirmation summary
             $flyerImages = [];
             $checkoutConfirmationTrace = null;
+            $hasCartMutation = false;
             if (! empty($result['tool_traces'])) {
                 foreach ($result['tool_traces'] as $trace) {
                     $toolName = strtolower(str_replace('_', '', (string) ($trace['tool'] ?? '')));
+                    if (in_array($toolName, ['addtocart', 'adddealtocart', 'updatecartaddons', 'updatequantity', 'removecartitem', 'setdeliveryaddress', 'createorder'], true)) {
+                        $hasCartMutation = true;
+                    }
                     if ($toolName === 'browsecatalog') {
                         $resData = $trace['result'] ?? [];
                         if (! empty($resData['has_flyer_images']) && ! empty($resData['flyer_images'])) {
@@ -773,18 +1245,11 @@ class ProcessConversationMessage implements ShouldQueue
                 }
             }
 
-            if (! empty($flyerImages)) {
-                $isAudioMessage = $message->message_type === 'audio' || str_starts_with((string) $message->content, '🎤');
-                $isExplicitMenuRequest = $isAudioMessage || (bool) preg_match('/(menu|flyer|card|catalog|catalogue|rate list|price list|bhejo|share)/i', (string) $message->content);
-                $alreadySentFlyer = Message::where('conversation_id', $conversation->id)
-                    ->where('direction', 'outbound')
-                    ->where('message_type', 'image')
-                    ->exists();
-
-                if ($alreadySentFlyer && ! $isExplicitMenuRequest) {
-                    Log::info("Suppressing duplicate menu flyer re-sending for conversation {$conversation->id} on item query.");
-                    $flyerImages = [];
-                }
+            // Suppress automatic menu flyer media dispatch during item addition/mutation turns,
+            // or when customer did not explicitly ask to see the menu flyer (e.g. asking recommendations/counts).
+            $explicitMenuAsked = (bool) preg_match('/\b(?:menu|flyer|catalog|catalogue|rate\s*list|price\s*list)\b/iu', $trimmedContent);
+            if ($hasCartMutation || ! $explicitMenuAsked) {
+                $flyerImages = [];
             }
 
             $replyText = (string) ($result['reply'] ?? '');
@@ -825,6 +1290,8 @@ class ProcessConversationMessage implements ShouldQueue
             // Dedicated final-summary issuance path vs normal AI reply
             if ($checkoutConfirmationTrace !== null) {
                 $extraMeta = [
+                    'source_message_id' => (string) $message->id,
+                    'reply_to_message_id' => (string) $message->id,
                     'request_id' => $result['request_id'] ?? null,
                     'intent' => $result['intent'] ?? null,
                     'confidence' => $result['confidence'] ?? null,
@@ -846,8 +1313,6 @@ class ProcessConversationMessage implements ShouldQueue
                 );
             } else {
                 // Save and dispatch standard Outbound AI Text Message
-                $connectionIdStr = $connection ? (string) $connection->id : ($conversation->metadata['connection_id'] ?? null);
-
                 $aiMessage = Message::create([
                     'business_id' => $conversation->business_id,
                     'conversation_id' => $conversation->id,
@@ -859,7 +1324,6 @@ class ProcessConversationMessage implements ShouldQueue
                     'metadata' => [
                         'source_message_id' => (string) $message->id,
                         'reply_to_message_id' => (string) $message->id,
-                        'connection_id' => $connectionIdStr,
                         'request_id' => $result['request_id'] ?? null,
                         'intent' => $result['intent'] ?? null,
                         'confidence' => $result['confidence'] ?? null,
@@ -898,7 +1362,6 @@ class ProcessConversationMessage implements ShouldQueue
                                 [
                                     'client_message_id' => $clientMessageId,
                                     'to_jid' => (string) $target,
-                                    'connection_id' => $connectionIdStr,
                                 ]
                             );
                         } catch (\Throwable $e) {
@@ -922,9 +1385,42 @@ class ProcessConversationMessage implements ShouldQueue
                 }
             }
 
-            // Flyer image/document dispatch
-            $flyerService = app(MenuFlyerService::class);
-            foreach ($flyerImages as $flyer) {
+            $this->dispatchFlyerMedia($conversation, $flyerImages, (string) $message->id);
+            });
+            $completedNormally = true;
+        } catch (LockTimeoutException $e) {
+            // Another worker owns this conversation turn. This is normal under
+            // concurrent queue workers, not a customer-visible job failure.
+            // Schedule a new queue record for the same durable message rather
+            // than releasing this record: release increments attempts on the
+            // database driver and used to turn normal lock contention into a
+            // MaxAttemptsExceededException.
+            Log::info("ProcessConversationMessage: conversation lock busy; deferring {$this->messageId}.", [
+                'conversation_id' => $this->conversationId,
+            ]);
+            $this->deferTurn();
+
+            return;
+        } catch (\Throwable $e) {
+            $this->releaseInboundTurnClaim($turnClaim);
+
+            throw $e;
+        } finally {
+            if ($completedNormally) {
+                $this->completeInboundTurnClaim($turnClaim);
+            }
+        }
+    }
+
+    private function deferTurn(?int $expectedSequence = null): void
+    {
+        app(ConversationTurnClaimManager::class)->deferTurn($this->conversationId, $this->messageId, $this->deferCount, $expectedSequence);
+    }
+
+    private function dispatchFlyerMedia(Conversation $conversation, array $flyerImages, ?string $sourceMessageId = null): void
+    {
+        $flyerService = app(MenuFlyerService::class);
+        foreach ($flyerImages as $flyer) {
                 $logicalMediaType = $flyer['media_type'] ?? $flyerService->normalizeMediaType($flyer['extension'] ?? null, $flyer['mime_type'] ?? null);
                 $safeContent = $logicalMediaType === 'document' ? '[Menu flyer document]' : '[Menu flyer image]';
 
@@ -939,8 +1435,9 @@ class ProcessConversationMessage implements ShouldQueue
                     'content' => $safeContent,
                     'status' => $conversation->isTest() ? 'sent' : 'queued',
                     'metadata' => [
+                        'source_message_id' => $sourceMessageId,
+                        'reply_to_message_id' => $sourceMessageId,
                         'flyer_id' => $flyer['id'] ?? null,
-                        'connection_id' => $connectionIdStr,
                         'storage_disk' => $flyer['storage_disk'] ?? $flyerService->getDefaultDisk(),
                         'file_path' => $flyer['file_path'] ?? null,
                         'mime_type' => $flyer['mime_type'] ?? 'image/jpeg',
@@ -969,7 +1466,6 @@ class ProcessConversationMessage implements ShouldQueue
                             [
                                 'client_message_id' => $mediaClientMsgId,
                                 'to_jid' => (string) $target,
-                                'connection_id' => $connectionIdStr,
                                 'media_url' => $freshMediaUrl,
                                 'media_type' => $logicalMediaType,
                                 'mime_type' => $flyer['mime_type'] ?? 'image/jpeg',
@@ -978,30 +1474,6 @@ class ProcessConversationMessage implements ShouldQueue
                         );
                     }
                 }
-            }
-            });
-            $completedNormally = true;
-        } catch (LockTimeoutException $e) {
-            // Another worker owns this conversation turn. This is normal under
-            // concurrent queue workers, not a customer-visible job failure.
-            // Under FIFO ordering, schedule a fresh queue job with delay rather
-            // than releasing this record: release increments attempts on the
-            // database driver and used to turn normal lock contention into a
-            // MaxAttemptsExceededException.
-            Log::info("ProcessConversationMessage: conversation lock busy; deferring {$this->messageId}.", [
-                'conversation_id' => $this->conversationId,
-            ]);
-            $this->deferTurn();
-
-            return;
-        } catch (\Throwable $e) {
-            $this->releaseInboundTurnClaim($turnClaim);
-
-            throw $e;
-        } finally {
-            if ($completedNormally) {
-                $this->completeInboundTurnClaim($turnClaim);
-            }
         }
     }
 
@@ -1033,12 +1505,59 @@ class ProcessConversationMessage implements ShouldQueue
             throw new InvalidArgumentException('Confirmation snapshot belongs to another business or conversation.');
         }
 
-        $connId = $conversation->metadata['connection_id'] ?? null;
+        // Authoritative summary generation entirely from cart and pending checkout snapshot.
+        // Never rely on fragile regex correction of arbitrary LLM-generated prices.
+        $cartId = $pending['cart_id'] ?? null;
+        $cart = $cartId ? Cart::with('items')->find($cartId) : null;
+
+        $itemsSummary = '';
+        if ($cart && $cart->items->isNotEmpty()) {
+            $itemsLines = [];
+            foreach ($cart->items as $item) {
+                $variantStr = ! empty($item->variant_name_snapshot) ? " ({$item->variant_name_snapshot})" : '';
+                $unitPrice = number_format((float) $item->unit_price, 0);
+                $lineTotal = number_format((float) $item->line_total, 0);
+                $line = "{$item->quantity}x {$item->item_name_snapshot}{$variantStr} @ Rs {$unitPrice} = Rs {$lineTotal}";
+
+                if (! empty($item->add_ons_snapshot) && is_array($item->add_ons_snapshot)) {
+                    foreach ($item->add_ons_snapshot as $addOn) {
+                        $aoName = is_array($addOn) ? ($addOn['name'] ?? 'Add-on') : (string) $addOn;
+                        $aoPrice = is_array($addOn) && isset($addOn['price']) ? ' (+Rs '.number_format((float) $addOn['price'], 0).')' : '';
+                        $line .= "\n   + {$aoName}{$aoPrice}";
+                    }
+                }
+                $itemsLines[] = $line;
+            }
+            $itemsSummary = implode("\n", $itemsLines)."\n\n";
+        }
+
+        $subtotal = number_format((float) ($pending['subtotal'] ?? 0), 0);
+        $deliveryFee = number_format((float) ($pending['delivery_fee'] ?? 0), 0);
+        $total = number_format((float) ($pending['total'] ?? 0), 0);
+        $fulfillment = ($pending['fulfillment_type'] ?? 'delivery') === 'pickup' ? 'Self-Pickup / Counter' : 'Delivery';
+        $payment = strtoupper((string) ($pending['payment_method'] ?? 'COD'));
+
+        $replyText = "Order Summary:\n"
+            .$itemsSummary
+            ."Subtotal: Rs {$subtotal}\n";
+
+        if (($pending['fulfillment_type'] ?? 'delivery') !== 'pickup') {
+            $replyText .= "Delivery Fee: Rs {$deliveryFee}\n";
+            if (! empty($pending['delivery_address'])) {
+                $replyText .= "Delivery Address: {$pending['delivery_address']}\n";
+            }
+        } else {
+            $replyText .= "Fulfillment: {$fulfillment}\n";
+        }
+
+        $replyText .= "Payment Method: {$payment}\n"
+            ."Total Bill: Rs {$total}\n\n"
+            ."Kya main aap ka order confirm kar doon?";
+
         $clientId = $clientMessageId ?: (string) Str::uuid();
         $metadata = array_merge($extraMetadata, [
             'checkout_summary_snapshot_id' => $snapshotId,
             'is_checkout_summary' => true,
-            'connection_id' => $connId,
         ]);
 
         $aiMessage = Message::create([
@@ -1079,7 +1598,6 @@ class ProcessConversationMessage implements ShouldQueue
                         [
                             'client_message_id' => $clientId,
                             'to_jid' => (string) $target,
-                            'connection_id' => $connId,
                         ]
                     );
                     $promptIssuanceDispatched = true;
@@ -1128,9 +1646,20 @@ class ProcessConversationMessage implements ShouldQueue
             return;
         }
 
-        $connId = $metadata['connection_id'] ?? $conversation->metadata['connection_id'] ?? null;
-        if ($connId && empty($metadata['connection_id'])) {
-            $metadata['connection_id'] = $connId;
+        // Outbound deduplication using authoritative inbound event/message IDs and outbound idempotency keys.
+        // Preserves distinct legitimate inbound messages even if content matches.
+        $sourceMessageId = $metadata['source_message_id'] ?? null;
+        if ($sourceMessageId) {
+            $alreadyReplied = Message::where('conversation_id', $conversation->id)
+                ->where('direction', 'outbound')
+                ->where('metadata->source_message_id', (string) $sourceMessageId)
+                ->exists();
+
+            if ($alreadyReplied) {
+                Log::info("ProcessConversationMessage: Suppressing duplicate deterministic reply for source_message_id {$sourceMessageId}.");
+
+                return;
+            }
         }
 
         $clientMessageId = (string) Str::uuid();
@@ -1164,7 +1693,6 @@ class ProcessConversationMessage implements ShouldQueue
                     SendWhatsAppMessage::dispatch($conversation->business_id, (string) $target, $replyText, [
                         'client_message_id' => $clientMessageId,
                         'to_jid' => (string) $target,
-                        'connection_id' => $connId,
                     ]);
                 } catch (\Throwable $e) {
                     Log::error("ProcessConversationMessage: WhatsApp dispatch failed for conversation {$conversation->id}: {$e->getMessage()}");
@@ -1183,13 +1711,12 @@ class ProcessConversationMessage implements ShouldQueue
         }
     }
 
-    private function deferTurn(?int $expectedSequence = null): void
-    {
-        app(ConversationTurnClaimManager::class)->deferTurn($this->conversationId, $this->messageId, $this->deferCount, $expectedSequence);
-    }
-
     /**
-     * @return array{state: string, sequence?: int, token?: string, expected_sequence?: int}|null
+     * Claim only the next durable inbound turn. Legacy messages without a
+     * sequence retain their previous behavior until the history migration path
+     * can safely classify them.
+     *
+     * @return array{state: string, sequence?: int, token?: string}|null
      */
     private function claimInboundTurn(Conversation $conversation, Message $message): ?array
     {
@@ -1216,6 +1743,115 @@ class ProcessConversationMessage implements ShouldQueue
     private function isStaleTurn(Conversation $conversation, Message $message): bool
     {
         return app(ConversationTurnClaimManager::class)->isStaleTurn($conversation, $message);
+    }
+
+    /**
+     * Return only a high-confidence, business-authored FAQ answer for a
+     * non-transactional question.  This deliberately excludes facts that can
+     * change during the day, which remain authoritative only through their
+     * dedicated structured tools.
+     *
+     * @return array{id: string, answer: string, score: float}|null
+     */
+    private function groundedFaqAnswer(Conversation $conversation, string $text): ?array
+    {
+        if ($text === '' || $this->hasCartMutationIntent($text)) {
+            return null;
+        }
+
+        if (preg_match('/\b(?:price|rate|cost|kitne|kitnay|timing|hours?|open|close|delivery|fee|charges?|payment|cash|cod|easypaisa|jazzcash|bank)\b/iu', $text)) {
+            return null;
+        }
+
+        $result = app(FaqSearchService::class)->search((string) $conversation->business_id, $text, 1)[0] ?? null;
+        if (! is_array($result) || (float) ($result['score'] ?? 0) < 0.80) {
+            return null;
+        }
+
+        $content = (string) ($result['content'] ?? '');
+        $answer = trim((string) preg_replace('/^Q:\s*.*?\R+A:\s*/su', '', $content));
+        if ($answer === '') {
+            return null;
+        }
+
+        return [
+            'id' => (string) ($result['id'] ?? ''),
+            'answer' => $answer,
+            'score' => (float) $result['score'],
+        ];
+    }
+
+    /**
+     * Persist an explicitly supplied customer name for the current conversation.
+     * This deliberately accepts only clear self-identification phrases so ordinary
+     * ordering text cannot overwrite the customer record.
+     */
+    private function captureExplicitCustomerName(Conversation $conversation, Message $message, string $text): void
+    {
+        if ($message->direction !== 'inbound' || ! in_array($message->sender_type, ['customer', 'client'], true) || ! $conversation->customer) {
+            return;
+        }
+
+        if (! preg_match('/\b(?:mera\s+naam\s+|my\s+name\s+is\s+|i\s+am\s+)([\p{L}][\p{L}\'\-]{1,40})\b/iu', $text, $matches)) {
+            return;
+        }
+
+        $name = trim($matches[1]);
+        if ($name !== '') {
+            $conversation->customer->update(['name' => $name]);
+        }
+    }
+
+    /**
+     * Keep a bare Roman-Urdu greeting deterministic and in the customer's
+     * language.  Any greeting that also carries a request remains available to
+     * the normal intent/tool path.
+     */
+    private function isGreetingOnly(Message $message, string $text): bool
+    {
+        if ($message->direction !== 'inbound' || ! in_array($message->sender_type, ['customer', 'client'], true)) {
+            return false;
+        }
+
+        return (bool) preg_match('/^\s*(?:ass?alam(?:\s*o\s*alaikum)?|salam|aoa|hello|hi|hey)\s*[!.,?]*\s*$/iu', $text);
+    }
+
+    private function isExplicitMenuRequest(Message $message, string $text): bool
+    {
+        if ($message->direction !== 'inbound' || ! in_array($message->sender_type, ['customer', 'client'], true)) {
+            return false;
+        }
+
+        if (! preg_match('/\b(?:menu|flyer|catalog|catalogue|rate\s*list|price\s*list)\b/iu', $text)) {
+            return false;
+        }
+
+        // Do not intercept questions, inquiries, counts, or recommendation requests about the menu.
+        // These belong to the AI catalog search tools so the customer gets a meaningful answer.
+        if (preg_match('/\b(?:achi|achhi|achha|best|top|famous|special|recommend|kitn[aeio]|how many|which|kons[aei]|kya kya|kya hai|hai kya|kon kon|options)\b/iu', $text)) {
+            return false;
+        }
+
+        // This shortcut is intentionally browse-only. A mixed request must reach
+        // the normal engine, which can both browse and apply the grounded cart
+        // mutation. Returning a flyer here would silently discard the order.
+        return ! $this->hasCartMutationIntent($text);
+    }
+
+    private function hasCartMutationIntent(string $text): bool
+    {
+        return (bool) preg_match(
+            '/\b(?:add|order|buy|include|remove|delete|cancel|checkout|confirm|place\s+(?:an?\s+)?order|kr\s*do|kar\s*do|lag[aā]\s*do|hata\s*do|nikal\s*do|mangw[aā]\s*do)\b|\b\d+\s*(?:x\b|[\p{L}])/iu',
+            $text
+        );
+    }
+
+    private function looksLikeDeliveryAddress(string $text): bool
+    {
+        return (bool) preg_match(
+            '/\b(?:house|home|flat|apartment|apt\.?|street|st\.?|road|rd\.?|lane|block|sector|unit|phase|near|mohalla|gali|latifabad|gulshan|city|town)\b|\b\d{1,5}\s*\/\s*[a-z]\b/iu',
+            $text
+        );
     }
 
     private function isMutationResponse(?array $result = null, array $context = []): bool

@@ -1,5 +1,53 @@
 # Verbatim Error & Failed Attempt Drawer (DEBUG_LOG)
 
+### [2026-10-19] Entry ID: REAL-WHATSAPP-BOT-ARAB-CUISINE-CLOSURE-002 | Component: @w-backend / @w-ai / @w-whatsapp
+- **Task**: Real Arab Cuisine WhatsApp Bot Closure: Cart Pricing, Standalone Item Conversion, Authoritative Summary Generation, Explicit Media Dispatches, Inbound Deduplication, and Read-State Confirmations.
+- **Transcript Context**: Real customer conversation for **Arab Cuisine** (`business_id`: `9185ceb9-b0f0-476b-b351-3dd9c59f83a0`, customer phone: `+923110139271`, remote JID: `134922136199266@lid`, conversation ID: `71968c43-fe15-4cee-bf1a-5830e9c3acda`).
+- **Issues Resolved**:
+  1. *Standalone Item Conversion on Add-On Mutation*: Customer ordered `"or 1 mint margarita bhi add kro"`. Because Mint Margarita was configured in Arab Cuisine database both as a standalone MenuItem (Rs 290) and as an add-on, Gemini invoked `Update_Cart_Addons`. Instead of merely rejecting with an error, `UpdateCartAddonsTool` now detects when an add-on is an active standalone MenuItem and customer text has no attachment indicators (`with`, `ke sath`, `topping`, etc.), automatically routing it into `$this->cartService->addItem()`. Persists distinct `CartItem` row (qty 1, unit price 290, Fajita Pizza line total untouched at 1,350), updating cart total to 1,640 and returning natural confirmation `"1x Mint Margarita note kar liya hai!"`.
+  2. *Genuine Media Dispatch for Menu Requests*: Explicit `"menu"` requests dispatch genuine WhatsApp image/media messages (`message_type: 'image'`, `content: '[Menu flyer image]'`), never Base64 text beginning `/9j/`. In `sessionManager.ts`, the local buffer or HTTP media URL is resolved and transmitted natively to the Baileys socket (`socket.sendMessage(jid, { image: mediaSource })`). Raw Base64 blobs (60+ characters) are also proactively stripped by `AiResponseSanitizer`.
+  3. *Authoritative Inbound Deduplication*: Replaced blunt 3-second content suppression with authoritative `source_message_id` deduplication (`Message::where('metadata->source_message_id', $sourceMessageId)->exists()`). Multiple distinct legitimate customer messages with identical ordering phrases (e.g., repeated `"1 chicken biryani krdo"`) are preserved and processed, while duplicate worker runs for the same inbound event ID are suppressed.
+  4. *Authoritative DB-Backed Checkout Summary*: Replaced fragile regex correction of arbitrary LLM text in `dispatchCheckoutSummaryPrompt` with 100% authoritative construction directly from `$pending` snapshot and `$cart->items`. Outbound message reliably outputs item unit prices (`2x Chicken Biryani @ Rs 380 = Rs 760`), distinct Subtotal (`Rs 760`), Delivery Fee (`Rs 150`), Delivery Address (`hosue 45/c unit 8`), Payment Method (`COD`), and Total Bill (`Rs 910`).
+  5. *Customer Confirmation on Summary Prompt with 'Read' Status*: Customer confirmation (`"han confirm krdo"`) on a summary prompt with `'read'` status completes fresh checkout and persists exactly 1 order in `restaurant_orders` in `'new'` status with exact matching totals.
+  6. *Customer Reset Command Typo (`/reste`, `reset cart`, `clear cart`)*: Expanded `ConversationSessionManager::isResetCommand` allowlists to recognize `/reste`, `reste`, `reset cart`, `clear cart`, `/resetcart`, `/clearcart` while strictly prohibiting loose substring matching.
+  7. *Duplicate Greeting Suppression*: `ProcessConversationMessage::isGreetingOnly` checks `$grounder->isAlreadyGreeted($conversation)`. When repeated within an active session, replies with natural conversational follow-up (`"Ji kahiye, main aap ki kya madad kar sakta hoon?"`) instead of re-dispatching brand intro.
+- **Validation [PASS]**:
+  - `RealCustomerWhatsAppFailureRegressionTest`: 22/22 passed (101 assertions, 100% PASS).
+  - `BotTransactionalSafetyPhase1Test`: 56/56 passed (243 assertions, 100% PASS).
+  - `CatalogFactualValidatorRegressionTest`: 19/19 passed (179 assertions, 100% PASS).
+  - `BotMultiItemOrderingPhase2Test`: 27/27 passed (166 assertions, 100% PASS).
+  - `WhatsAppOutboundIdempotencyTest` + `WhatsAppTransportFeatureTest`: 38/38 passed (205 assertions, 100% PASS).
+  - Total: 162 tests, 894 assertions, 100% PASS.
+  - Laravel API (PID 12176, port 8000), Baileys gateway (PID 11124, port 3001, session active), PostgreSQL (PID 7356, port 5432) verified healthy.
+  - Queue worker restarted gracefully (`php artisan queue:restart`) and active as background daemon task `task-12600`.
+- **Status**: SUCCESS / ALL TARGET DEFECTS CLOSED AND VERIFIED.
+
+### [2026-10-19] Entry ID: REAL-WHATSAPP-BOT-ARAB-CUISINE-FAILURE-001 | Component: @w-backend / @w-ai / @w-whatsapp
+- **Task**: Real Customer WhatsApp Bot Failure Investigation and Production-Readiness Resolution.
+- **Transcript Context**: Real customer conversation for **Arab Cuisine** (`business_id`: `9185ceb9-b0f0-476b-b351-3dd9c59f83a0`, customer phone: `+923110139271`, remote JID: `134922136199266@lid`, conversation ID: `71968c43-fe15-4cee-bf1a-5830e9c3acda`).
+- **Symptom & Root Cause**:
+  1. *0 Orders Created Despite Explicit Customer Confirmations*: The customer repeatedly confirmed `"han krdo"` on the checkout summary, but `OrderConfirmationGuard::authorize()` rejected the confirmation. Root cause: the summary prompt message had WhatsApp delivery status `'read'` (due to customer read receipts), but `isPromptMessageRecentAndValid()` only permitted `['sent', 'queued', 'delivered']`. `read` was rejected as invalid issuance status.
+  2. *Menu Questions Intercepted by Static Flyer*: Customer questions `"is menu ki sbse achi dish konsi h?"` and `"menu me kitne item hein?"` were intercepted by `ProcessConversationMessage::isExplicitMenuRequest()` because of regex matches on `menu`, sending static menu flyers instead of answering dish questions or available item counts.
+  3. *Saved Address Not Grounded on Affirmative Reply*: When the assistant asked `"Kya aap isi address par delivery karwana chahte hain?"`, customer answered `"han krdo"`. `DeliveryAddressGrounder::isSavedAddressExplicitlyChosen()` lacked conversational context check for affirmative confirmation of an assistant address inquiry, and lacked common Roman Urdu phrases (`"us pr hi"`, `"isi pe"`).
+  4. *Multi-Item Clarification Wipe & Customer-Facing Sanitization*: When `AddToCartTool` requested variant clarification for Fajita Pizza, the prompt was stored without a customer-facing `'message'` key, and `CatalogFactualValidator::sanitizeCustomerFacingToolMessage` failed to parse `'Fajita Pizza' has multiple sizes/variants (...)`, falling back to technical error sanitization or triggering uncommitted cart mutation claims in `claimsCartAddition`.
+  5. *Zero-Variant Dish False Clarification*: For dishes without variants (Mint Margarita), `CatalogFactualValidator` emitted a generic size/variant clarification prompt if price verification was triggered instead of checking whether variants exist in the catalog.
+  6. *Add-to-Cart Tool Selection*: LLM called `Propose_Item` instead of `Add_To_Cart` on explicit ordering phrases like `"1 chicken biryani krdo"` due to unconstrained tool description.
+- **Authoritative Fix**:
+  1. *OrderConfirmationGuard*: Added `'read'` to valid message status allowlist (`['sent', 'queued', 'delivered', 'read']`) in `OrderConfirmationGuard.php` (lines 320, 600, 905), and passed `$conversation` to `isSavedAddressExplicitlyChosen` in `prepare()`.
+  2. *ProcessConversationMessage*: Added negative lookahead and regex exemptions for menu questions, item counts, and dish recommendations (`achi`, `best`, `kitne`, `options`, `recommend`, etc.) in `isExplicitMenuRequest()`.
+  3. *DeliveryAddressGrounder*: Added conversational context check in `isSavedAddressExplicitlyChosen()` so affirmative replies (`"han"`, `"yes"`, `"ji"`, `"krdo"`) following an assistant address inquiry ground the saved address, and added common Pakistani Roman Urdu address choice phrases.
+  4. *CustomerChoiceGrounder & CatalogFactualValidator*: Stored friendly Roman Urdu clarification in `pending_clarification['message']`, exempted clarification questions containing `?` from `claimsCartAddition`, and parsed the variant string in `sanitizeCustomerFacingToolMessage` into clean customer prompts.
+  5. *CatalogFactualValidator*: In pricing repair (line 1750), checked `count($dish['variants']) > 0`; variant-less items output their canonical base price directly instead of prompting for non-existent size/variants.
+  6. *ProposeItemTool*: Updated description to explicitly prohibit proposing when the customer gives an explicit addition/ordering command.
+- **Validation [PASS]**:
+  - `RealCustomerWhatsAppFailureRegressionTest`: 13/13 passed (40 assertions) covering all 6 real conversation failure modes.
+  - `BotTransactionalSafetyPhase1Test`: 56/56 passed (243 assertions).
+  - `CatalogFactualValidatorRegressionTest`: 19/19 passed (179 assertions).
+  - `BotMultiItemOrderingPhase2Test`: 27/27 passed (166 assertions).
+  - `WhatsAppOutboundIdempotencyTest` + `WhatsAppTransportFeatureTest`: 38/38 passed (205 assertions).
+  - Total: 153 tests, 833 assertions, 100% PASS.
+- **Status**: SUCCESS / FIXED AND VERIFIED.
+
 ### [2026-10-18] Entry ID: GATE-A-OUTBOUND-DUPLICATE-SEND-SAFETY-001 | Component: @w-backend / @w-whatsapp / @w-gateway
 - **Task**: Gate A Outbound Duplicate-Send Safety (P0) Resolution and Workspace Reconciliation Integrity.
 - **Symptom & Root Cause**:

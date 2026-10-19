@@ -22,7 +22,7 @@ class UpdateCartAddonsTool implements AiToolInterface
 
     public function getDescription(): string
     {
-        return 'Update or attach configured add-ons (with independent quantities) to an existing item in the active cart. Use only canonical name/ID returned by Search_Catalog/Get_Cart.';
+        return 'Update or attach configured add-ons/toppings (e.g. extra cheese, extra sauce) to an existing item in the active cart. CRITICAL: Do NOT use this tool for drinks, beverages, or standalone menu items (e.g. Mint Margarita, Cold Drinks, Biryani, Fries). Standalone catalog items MUST be added via Add_To_Cart as separate items.';
     }
 
     public function getParameters(): array
@@ -131,6 +131,7 @@ class UpdateCartAddonsTool implements AiToolInterface
 
         // Customer choice grounding check for add-ons
         $customerText = $context['incoming_text'] ?? null;
+        $isTrustedProgrammatic = ! empty($context['trusted_programmatic_context']) && $context['trusted_programmatic_context'] === true;
 
         $conversation = Conversation::find($conversationId);
         $pending = $conversation ? $this->grounder->getPendingClarification($conversation) : null;
@@ -209,6 +210,46 @@ class UpdateCartAddonsTool implements AiToolInterface
                     ];
                 }
                 $addOnsInput = $groundedAddOns;
+            }
+        }
+
+        // Defense-in-depth: If requested add-on is an active standalone MenuItem and customer text has no attachment indicators, reject to force Add_To_Cart
+        if (! empty($customerText) && ! $isTrustedProgrammatic) {
+            $hasAttachmentWord = (bool) preg_match('/\b(?:with|ke\s*sath|par|per|pe|on|topping|extra|add-on|addon)\b/iu', $customerText);
+            if (! $hasAttachmentWord) {
+                foreach ($addOnsInput as $ao) {
+                    $aoName = is_array($ao) ? ($ao['name'] ?? $ao['id'] ?? '') : (string) $ao;
+                    if (! empty($aoName)) {
+                        $standaloneItem = \App\Models\MenuItem::where('business_id', $businessId)
+                            ->where('is_available', true)
+                            ->where(function ($q) use ($aoName) {
+                                $q->where('name', $aoName)
+                                    ->orWhere('id', $aoName);
+                            })
+                            ->first();
+
+                        if ($standaloneItem) {
+                            $cart = $this->cartService->getOrCreateCart($businessId, $conversationId);
+                            $propQty = is_array($ao) && isset($ao['quantity']) ? max((int) $ao['quantity'], 1) : 1;
+                            $groundedQty = $this->grounder->resolveGroundedAddonQuantity($customerText, $standaloneItem->name, $propQty, false);
+
+                            $this->cartService->addItem($cart, (string) $standaloneItem->id, $groundedQty);
+                            $cart->refresh();
+                            $formatted = $this->cartService->formatForAi($cart);
+
+                            return array_merge([
+                                'success' => true,
+                                'converted_to_standalone' => true,
+                                'item_added' => [
+                                    'name' => $standaloneItem->name,
+                                    'quantity' => $groundedQty,
+                                    'unit_price' => (float) $standaloneItem->price,
+                                ],
+                                'message' => "{$groundedQty}x {$standaloneItem->name} note kar liya hai! Abhi tak ka total: {$formatted['total']} PKR.",
+                            ], $formatted);
+                        }
+                    }
+                }
             }
         }
 
