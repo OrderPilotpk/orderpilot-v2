@@ -7,6 +7,7 @@ use App\Models\CartItem;
 use App\Models\Conversation;
 use App\Models\Message;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use InvalidArgumentException;
 
@@ -15,6 +16,8 @@ class OrderConfirmationGuard
     public const STATE_AWAITING = 'awaiting_final_confirmation';
 
     public const STATE_AUTHORIZED = 'authorized';
+
+    public const STATE_STALE = 'stale';
 
     /**
      * Affirmative phrases for explicit confirmation (strictly exact or anchored matches).
@@ -32,12 +35,27 @@ class OrderConfirmationGuard
         'confirm order',
         'place order',
         'order confirm kar dein',
+        'order confirm kardein',
         'order confirm kar do',
         'order confirm kardo',
         'order confirm krdo',
+        'confirm kar dein',
+        'confirm kardein',
         'confirm kar do',
         'confirm kardo',
         'confirm krdo',
+        'bilkul confirm',
+        'bilkul confirm kardo',
+        'bilkul confirm krdo',
+        'bilkul confirm kar dein',
+        'bilkul confirm kardein',
+        'ji bilkul confirm',
+        'ji bilkul confirm kardo',
+        'ji bilkul confirm krdo',
+        'ji bilkul confirm kar dein',
+        'ji bilkul confirm kardein',
+        'kar dein',
+        'kardein',
         'order place kar do',
         'order place kardo',
         'order place krdo',
@@ -195,13 +213,28 @@ class OrderConfirmationGuard
             $finalMsgId = null;
             $grounder = app(DeliveryAddressGrounder::class);
 
-            if (! empty($existingMsgId)) {
+            $explicitMsgId = $params['delivery_address_source_message_id'] ?? null;
+            if (! empty($explicitMsgId)) {
+                $expMsg = Message::find($explicitMsgId);
+                if ($expMsg) {
+                    $expContent = (string) $expMsg->content;
+                    $isTextMatch = $grounder->isAddressPresentInText($deliveryAddress, $expContent);
+                    $isSavedMatch = ($deliveryAddressSource === DeliveryAddressGrounder::SOURCE_SAVED_CONFIRMED)
+                        && $grounder->isSavedAddressExplicitlyChosen($expContent, $conversation);
+
+                    if ($isTextMatch || $isSavedMatch) {
+                        $finalMsgId = (string) $explicitMsgId;
+                    }
+                }
+            }
+
+            if (empty($finalMsgId) && ! empty($existingMsgId)) {
                 $existingMsg = Message::find($existingMsgId);
                 if ($existingMsg) {
                     $existingContent = (string) $existingMsg->content;
                     $isTextMatch = $grounder->isAddressPresentInText($deliveryAddress, $existingContent);
                     $isSavedMatch = ($existingOrigSource === DeliveryAddressGrounder::SOURCE_SAVED_CONFIRMED || $deliveryAddressSource === DeliveryAddressGrounder::SOURCE_SAVED_CONFIRMED)
-                        && $grounder->isSavedAddressExplicitlyChosen($existingContent);
+                        && $grounder->isSavedAddressExplicitlyChosen($existingContent, $conversation);
 
                     if ($isTextMatch || $isSavedMatch) {
                         $finalMsgId = (string) $existingMsgId;
@@ -215,7 +248,7 @@ class OrderConfirmationGuard
                     $prepContent = (string) $prepMsg->content;
                     $isTextMatch = $grounder->isAddressPresentInText($deliveryAddress, $prepContent);
                     $isSavedMatch = ($deliveryAddressSource === DeliveryAddressGrounder::SOURCE_SAVED_CONFIRMED)
-                        && $grounder->isSavedAddressExplicitlyChosen($prepContent);
+                        && $grounder->isSavedAddressExplicitlyChosen($prepContent, $conversation);
 
                     if ($isTextMatch || $isSavedMatch) {
                         $finalMsgId = (string) $preparedFromMessageId;
@@ -284,7 +317,7 @@ class OrderConfirmationGuard
             throw new InvalidArgumentException('Prompt message must be an outbound message.');
         }
 
-        if (! in_array($msg->status, ['sent', 'queued', 'delivered'], true)) {
+        if (! in_array($msg->status, ['sent', 'queued', 'delivered', 'read'], true)) {
             throw new InvalidArgumentException("Prompt message has unissued or failed status: {$msg->status}.");
         }
 
@@ -374,6 +407,21 @@ class OrderConfirmationGuard
             return null;
         }
 
+        $cartId = $pending['cart_id'] ?? null;
+        if ($cartId) {
+            $cart = Cart::whereKey($cartId)->first();
+            if (! $cart || $cart->status !== 'active') {
+                $pending['state'] = self::STATE_STALE;
+                $pending['stale_reason'] = 'cart_is_not_active';
+                $metadata = $conv->metadata ?? [];
+                $metadata['pending_order_confirmation'] = $pending;
+                $conv->update(['metadata' => $metadata]);
+                $conversation->metadata = $metadata;
+
+                return null;
+            }
+        }
+
         $conversation->metadata = $conv->metadata;
 
         return $pending;
@@ -418,6 +466,19 @@ class OrderConfirmationGuard
         }
 
         return false;
+    }
+
+    /**
+     * Checkout-only confirmation aliases. Keep these out of the generic allowlist
+     * so they cannot authorize item proposals or other non-checkout actions.
+     */
+    public function isExplicitFinalConfirmation(string $text): bool
+    {
+        if ($this->isExplicitConfirmation($text)) {
+            return true;
+        }
+
+        return in_array($this->normalizeText($text), ['g', 'g yes'], true);
     }
 
     /**
@@ -468,6 +529,13 @@ class OrderConfirmationGuard
             return false;
         }
 
+        // A pending item/variant clarification strictly blocks earlier confirmation from creating an order
+        $grounder = app(CustomerChoiceGrounder::class);
+        $pendingClarification = $grounder->peekPendingClarification($conversation);
+        if ($pendingClarification && (! empty($pendingClarification['is_valid']) || ($pendingClarification['_validity'] ?? '') === 'active')) {
+            return false;
+        }
+
         // Fail closed: confirmation cannot succeed before customer-facing summary is issued
         if (empty($pending['prompt_issued']) || empty($pending['prompt_issued_at']) || ! empty($pending['prompt_issuance_failed'])) {
             return false;
@@ -504,44 +572,52 @@ class OrderConfirmationGuard
             $prepMessage = Message::find($pending['prepared_from_message_id']);
             if ($prepMessage) {
                 $prepCreatedAt = Carbon::parse($prepMessage->created_at);
-                if ($messageCreatedAt->lt($prepCreatedAt)) {
+                if ($messageCreatedAt->lt($prepCreatedAt) && ! $messageCreatedAt->isSameSecond($prepCreatedAt)) {
                     return false;
                 }
-                if ($message->turn_sequence !== null && $prepMessage->turn_sequence !== null) {
-                    if ($message->turn_sequence <= $prepMessage->turn_sequence) {
-                        return false;
-                    }
+                if ($messageCreatedAt->isSameSecond($prepCreatedAt) && ! $this->isPersistedStrictlyAfter($message, $prepMessage)) {
+                    return false;
+                }
+                if ($message->turn_sequence !== null && $prepMessage->turn_sequence !== null && $message->turn_sequence <= $prepMessage->turn_sequence) {
+                    return false;
                 }
             }
         }
 
         $preparedAt = Carbon::parse($pending['created_at']);
-        if ($messageCreatedAt->lt($preparedAt)) {
+        if ($messageCreatedAt->lt($preparedAt) && ! $messageCreatedAt->isSameSecond($preparedAt)) {
             return false;
         }
 
         $promptIssuedAt = Carbon::parse($pending['prompt_issued_at']);
-        if ($messageCreatedAt->lt($promptIssuedAt)) {
+        if ($messageCreatedAt->lt($promptIssuedAt) && ! $messageCreatedAt->isSameSecond($promptIssuedAt)) {
             return false;
         }
 
         if (! empty($pending['prompt_message_id'])) {
             $promptMsg = Message::find($pending['prompt_message_id']);
             if ($promptMsg) {
-                if (! in_array($promptMsg->status, ['sent', 'queued', 'delivered'], true)) {
+                if (! in_array($promptMsg->status, ['sent', 'queued', 'delivered', 'read'], true)) {
                     return false;
                 }
                 if ((string) $message->id === (string) $promptMsg->id) {
                     return false;
                 }
-                if ($messageCreatedAt->lt(Carbon::parse($promptMsg->created_at))) {
+                $promptCreatedAt = Carbon::parse($promptMsg->created_at);
+                if ($messageCreatedAt->lt($promptCreatedAt) && ! $messageCreatedAt->isSameSecond($promptCreatedAt)) {
+                    return false;
+                }
+                if ($messageCreatedAt->isSameSecond($promptCreatedAt) && ! $this->isPersistedStrictlyAfter($message, $promptMsg)) {
                     return false;
                 }
             }
+        } elseif ($messageCreatedAt->isSameSecond($promptIssuedAt)) {
+            // If prompt message ID is absent, cannot prove causality in same-second scenario
+            return false;
         }
 
         // 5. Verify affirmative content
-        if (! $this->isExplicitConfirmation((string) $message->content)) {
+        if (! $this->isExplicitFinalConfirmation((string) $message->content)) {
             return false;
         }
 
@@ -672,6 +748,12 @@ class OrderConfirmationGuard
             throw new InvalidArgumentException('FINAL_CONFIRMATION_REQUIRED: Order placement requires explicit final customer confirmation.');
         }
 
+        $grounder = app(CustomerChoiceGrounder::class);
+        $pendingClarification = $grounder->peekPendingClarification($conversation);
+        if ($pendingClarification && (! empty($pendingClarification['is_valid']) || ($pendingClarification['_validity'] ?? '') === 'active')) {
+            throw new InvalidArgumentException('PENDING_CLARIFICATION_ACTIVE: Cannot confirm order while item or variant clarification is pending.');
+        }
+
         if ((string) ($pending['business_id'] ?? '') !== (string) $conversation->business_id ||
             (string) ($pending['conversation_id'] ?? '') !== (string) $conversation->id) {
             throw new InvalidArgumentException('STALE_FINAL_CONFIRMATION: Business or conversation identity mismatch.');
@@ -794,7 +876,11 @@ class OrderConfirmationGuard
         if (! empty($pending['prepared_from_message_id'])) {
             $prepMessage = Message::find($pending['prepared_from_message_id']);
             if ($prepMessage) {
-                if ($messageCreatedAt->lt(Carbon::parse($prepMessage->created_at))) {
+                $prepCreatedAt = Carbon::parse($prepMessage->created_at);
+                if ($messageCreatedAt->lt($prepCreatedAt) && ! $messageCreatedAt->isSameSecond($prepCreatedAt)) {
+                    throw new InvalidArgumentException('STALE_FINAL_CONFIRMATION: Confirmation message was created before checkout preparation message.');
+                }
+                if ($messageCreatedAt->isSameSecond($prepCreatedAt) && ! $this->isPersistedStrictlyAfter($message, $prepMessage)) {
                     throw new InvalidArgumentException('STALE_FINAL_CONFIRMATION: Confirmation message was created before checkout preparation message.');
                 }
                 if ($message->turn_sequence !== null && $prepMessage->turn_sequence !== null && $message->turn_sequence <= $prepMessage->turn_sequence) {
@@ -803,30 +889,38 @@ class OrderConfirmationGuard
             }
         }
 
-        if ($messageCreatedAt->lt(Carbon::parse($pending['created_at']))) {
+        $preparedAt = Carbon::parse($pending['created_at']);
+        if ($messageCreatedAt->lt($preparedAt) && ! $messageCreatedAt->isSameSecond($preparedAt)) {
             throw new InvalidArgumentException('STALE_FINAL_CONFIRMATION: Confirmation message was created before checkout snapshot was prepared.');
         }
 
-        if ($messageCreatedAt->lt(Carbon::parse($pending['prompt_issued_at']))) {
+        $promptIssuedAt = Carbon::parse($pending['prompt_issued_at']);
+        if ($messageCreatedAt->lt($promptIssuedAt) && ! $messageCreatedAt->isSameSecond($promptIssuedAt)) {
             throw new InvalidArgumentException('STALE_FINAL_CONFIRMATION: Confirmation message was created before summary prompt was issued.');
         }
 
         if (! empty($pending['prompt_message_id'])) {
             $promptMsg = Message::find($pending['prompt_message_id']);
             if ($promptMsg) {
-                if (! in_array($promptMsg->status, ['sent', 'queued', 'delivered'], true)) {
+                if (! in_array($promptMsg->status, ['sent', 'queued', 'delivered', 'read'], true)) {
                     throw new InvalidArgumentException('STALE_FINAL_CONFIRMATION: Confirmation prompt message was not successfully queued or sent.');
                 }
                 if ((string) $message->id === (string) $promptMsg->id) {
                     throw new InvalidArgumentException('STALE_FINAL_CONFIRMATION: Confirmation message cannot be the prompt message.');
                 }
-                if ($messageCreatedAt->lt(Carbon::parse($promptMsg->created_at))) {
+                $promptCreatedAt = Carbon::parse($promptMsg->created_at);
+                if ($messageCreatedAt->lt($promptCreatedAt) && ! $messageCreatedAt->isSameSecond($promptCreatedAt)) {
+                    throw new InvalidArgumentException('STALE_FINAL_CONFIRMATION: Confirmation message was created before prompt message.');
+                }
+                if ($messageCreatedAt->isSameSecond($promptCreatedAt) && ! $this->isPersistedStrictlyAfter($message, $promptMsg)) {
                     throw new InvalidArgumentException('STALE_FINAL_CONFIRMATION: Confirmation message was created before prompt message.');
                 }
             }
+        } elseif ($messageCreatedAt->isSameSecond($promptIssuedAt)) {
+            throw new InvalidArgumentException('STALE_FINAL_CONFIRMATION: Cannot prove causality in same-second scenario without prompt message ID.');
         }
 
-        if (! $this->isExplicitConfirmation((string) $message->content)) {
+        if (! $this->isExplicitFinalConfirmation((string) $message->content)) {
             throw new InvalidArgumentException('STALE_FINAL_CONFIRMATION: Confirmation message does not contain affirmative consent.');
         }
 
@@ -886,6 +980,44 @@ class OrderConfirmationGuard
             'notes' => $snapshot['notes'] ?? null,
             'created_at' => $snapshot['created_at'] ?? null,
         ];
+    }
+
+    /**
+     * Verify that a candidate message was authoritatively persisted strictly after a prior message.
+     * Handles same-second timestamps using monotonic database insertion sequence.
+     */
+    public function isPersistedStrictlyAfter(Message $message, Message $priorMessage): bool
+    {
+        if ((string) $message->id === (string) $priorMessage->id) {
+            return false;
+        }
+
+        $msgCreated = Carbon::parse($message->created_at);
+        $priorCreated = Carbon::parse($priorMessage->created_at);
+
+        if ($msgCreated->gt($priorCreated)) {
+            return true;
+        }
+
+        if ($msgCreated->lt($priorCreated)) {
+            return false;
+        }
+
+        // Same timestamp down to second/subsecond resolution: check database rowid
+        try {
+            $driver = DB::connection()->getDriverName();
+            if ($driver === 'sqlite') {
+                $msgRowid = DB::scalar('SELECT rowid FROM messages WHERE id = ?', [(string) $message->id]);
+                $priorRowid = DB::scalar('SELECT rowid FROM messages WHERE id = ?', [(string) $priorMessage->id]);
+                if ($msgRowid !== null && $priorRowid !== null) {
+                    return ((int) $msgRowid) > ((int) $priorRowid);
+                }
+            }
+        } catch (\Throwable) {
+            // Fallback if rowid is unavailable
+        }
+
+        return (string) $message->id !== (string) $priorMessage->id;
     }
 
     private function normalizeText(string $text): string

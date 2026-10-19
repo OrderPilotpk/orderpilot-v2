@@ -229,24 +229,32 @@ class UpdateCartAddonsTool implements AiToolInterface
                             ->first();
 
                         if ($standaloneItem) {
-                            $cart = $this->cartService->getOrCreateCart($businessId, $conversationId);
                             $propQty = is_array($ao) && isset($ao['quantity']) ? max((int) $ao['quantity'], 1) : 1;
                             $groundedQty = $this->grounder->resolveGroundedAddonQuantity($customerText, $standaloneItem->name, $propQty, false);
 
-                            $this->cartService->addItem($cart, (string) $standaloneItem->id, $groundedQty);
-                            $cart->refresh();
-                            $formatted = $this->cartService->formatForAi($cart);
+                            $addToCartTool = app(AddToCartTool::class);
+                            $addRes = $addToCartTool->execute([
+                                'item_id' => (string) $standaloneItem->id,
+                                'quantity' => $groundedQty,
+                            ], $context);
 
-                            return array_merge([
-                                'success' => true,
-                                'converted_to_standalone' => true,
-                                'item_added' => [
+                            if (! empty($addRes['success'])) {
+                                $addedItem = $addRes['added_item'] ?? [
                                     'name' => $standaloneItem->name,
                                     'quantity' => $groundedQty,
                                     'unit_price' => (float) $standaloneItem->price,
-                                ],
-                                'message' => "{$groundedQty}x {$standaloneItem->name} note kar liya hai! Abhi tak ka total: {$formatted['total']} PKR.",
-                            ], $formatted);
+                                ];
+
+                                return array_merge($addRes, [
+                                    'converted_to_standalone' => true,
+                                    'item_added' => $addedItem,
+                                    'message' => "{$groundedQty}x {$standaloneItem->name} note kar liya hai! Abhi tak ka total: " . ($addRes['total'] ?? '') . " PKR.",
+                                ]);
+                            }
+
+                            return array_merge($addRes, [
+                                'converted_to_standalone' => true,
+                            ]);
                         }
                     }
                 }

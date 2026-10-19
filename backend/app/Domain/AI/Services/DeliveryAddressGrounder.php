@@ -34,6 +34,20 @@ class DeliveryAddressGrounder
         'previous address',
         'stored address',
         'same location',
+        'isi address',
+        'isi pe',
+        'isi par',
+        'isi pr',
+        'usi par',
+        'usi pe',
+        'us par',
+        'us pr',
+        'us pr hi',
+        'us pe',
+        'us per',
+        'is par hi',
+        'isi par kar do',
+        'isi par bhej do',
     ];
 
     /**
@@ -62,13 +76,43 @@ class DeliveryAddressGrounder
             }
         }
 
+        // 1b. Ground against recent inbound customer messages in current conversation
+        if ($proposedAddress !== '') {
+            $msgQuery = $conversation->messages()
+                ->where('direction', 'inbound')
+                ->where('sender_type', 'customer')
+                ->latest('created_at');
+
+            if ($cart !== null && $cart->created_at) {
+                $msgQuery->where('created_at', '>=', $cart->created_at->subMinutes(5));
+            }
+
+            $recentMessages = $msgQuery->take(10)->get();
+
+            foreach ($recentMessages as $msg) {
+                if ($this->isAddressPresentInText($proposedAddress, (string) $msg->content)) {
+                    return [
+                        'grounded' => true,
+                        'address' => $proposedAddress,
+                        'source' => self::SOURCE_CUSTOMER_TEXT,
+                        'source_message_id' => (string) $msg->id,
+                        'source_text' => (string) $msg->content,
+                        'original_source' => self::SOURCE_CUSTOMER_TEXT,
+                        'error' => null,
+                    ];
+                }
+            }
+        }
+
         // 2. Check if customer text explicitly chose their saved DB address
         $savedDbAddress = trim((string) ($customer?->delivery_address ?? $customer?->address ?? ''));
-        if ($savedDbAddress !== '' && $this->isSavedAddressExplicitlyChosen($customerText)) {
+        if ($savedDbAddress !== '' && $this->isSavedAddressExplicitlyChosen($customerText, $conversation)) {
             return [
                 'grounded' => true,
                 'address' => $savedDbAddress,
                 'source' => self::SOURCE_SAVED_CONFIRMED,
+                'source_text' => $customerText,
+                'original_source' => self::SOURCE_SAVED_CONFIRMED,
                 'error' => null,
             ];
         }
@@ -113,6 +157,7 @@ class DeliveryAddressGrounder
                     'address' => $pending['delivery_address'],
                     'source' => $pending['delivery_address_source'] ?? self::SOURCE_WORKFLOW_PRESERVED,
                     'original_source' => $pending['delivery_address_source'] ?? null,
+                    'source_message_id' => $pending['prepared_from_message_id'] ?? null,
                 ];
             }
         }
@@ -144,6 +189,9 @@ class DeliveryAddressGrounder
                         'grounded' => true,
                         'address' => $workflowAddress,
                         'source' => self::SOURCE_WORKFLOW_PRESERVED,
+                        'source_message_id' => $workflowAddressState['source_message_id'] ?? null,
+                        'original_source' => $workflowAddressState['original_source'] ?? $workflowAddressState['source'] ?? null,
+                        'source_text' => $workflowAddressState['source_text'] ?? null,
                         'error' => null,
                     ];
                 }
@@ -161,7 +209,7 @@ class DeliveryAddressGrounder
     /**
      * Check if customer text explicitly chose a saved address.
      */
-    public function isSavedAddressExplicitlyChosen(?string $customerText): bool
+    public function isSavedAddressExplicitlyChosen(?string $customerText, ?Conversation $conversation = null): bool
     {
         if (empty($customerText)) {
             return false;
@@ -171,6 +219,21 @@ class DeliveryAddressGrounder
         foreach (self::SAVED_ADDRESS_CHOICE_PHRASES as $phrase) {
             if (str_contains($normalized, $phrase)) {
                 return true;
+            }
+        }
+
+        // Contextual confirmation: If the assistant previously asked to confirm or use the saved address,
+        // and the customer responds with an affirmative confirmation (e.g. "han krdo", "yes", "ji han").
+        if ($conversation !== null) {
+            $lastOutbound = $conversation->messages()
+                ->where('direction', 'outbound')
+                ->latest('created_at')
+                ->first();
+
+            if ($lastOutbound && preg_match('/(?:saved address|isi address|purana address|address confirm|isi par delivery)/iu', (string) $lastOutbound->content)) {
+                if (preg_match('/^(?:han|haan|hanji|ji|ji han|g han|yes|yep|yeah|ok|okay|theek hai|thk hai|thk h|krdo|kar do|confirm|bilkul|done)\b/iu', trim($customerText))) {
+                    return true;
+                }
             }
         }
 
@@ -357,12 +420,14 @@ class DeliveryAddressGrounder
             if (empty($origSource)) {
                 $origSource = $existingOrigSource;
             }
-            if ($source === self::SOURCE_WORKFLOW_PRESERVED || $source === self::SOURCE_TRUSTED_PROGRAMMATIC) {
-                if (! empty($existingMsgId)) {
-                    $finalSourceMessageId = (string) $existingMsgId;
-                }
-                if (! empty($existingSourceText) && $this->isAddressPresentInText($address, (string) $existingSourceText)) {
+            $newTextHasAddress = ! empty($sourceText) && $this->isAddressPresentInText($address, (string) $sourceText);
+            if ((! $newTextHasAddress || $source === self::SOURCE_WORKFLOW_PRESERVED || $source === self::SOURCE_TRUSTED_PROGRAMMATIC) && ! empty($existingMsgId)) {
+                $finalSourceMessageId = (string) $existingMsgId;
+                if (! empty($existingSourceText)) {
                     $finalSourceText = (string) $existingSourceText;
+                }
+                if ($source === self::SOURCE_CUSTOMER_TEXT && ! empty($existingOrigSource)) {
+                    $source = self::SOURCE_WORKFLOW_PRESERVED;
                 }
             }
         }
@@ -371,7 +436,7 @@ class DeliveryAddressGrounder
             if (empty($origSource)) {
                 $origSource = $existingOrigSource;
             }
-            if (! empty($existingMsgId)) {
+            if (! empty($existingMsgId) && empty($finalSourceMessageId)) {
                 $finalSourceMessageId = (string) $existingMsgId;
             }
         } else {

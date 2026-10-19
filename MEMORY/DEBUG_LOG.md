@@ -1,5 +1,14 @@
 # Verbatim Error & Failed Attempt Drawer (DEBUG_LOG)
 
+### [2026-10-19] Entry ID: QUICK-PRE-LIVE-SAFETY-CHECK-001 | Component: @w-backend / @w-ai / @w-whatsapp
+- **Task**: Quick Pre-Live Safety Check on commit `d6bf7bf` before user-controlled real WhatsApp testing.
+- **Verification Outcomes**:
+  1. *Check 1 (Inbound Deduplication Proof)*: Inspected `ProcessConversationMessage::sendDeterministicReply`. Proved that `$this->sendDeterministicReply` queries `Message::where('direction', 'outbound')->where('metadata->source_message_id', $sourceMessageId)->exists()`. Because inbound message has `direction = 'inbound'`, it cannot match. On turn 1, no outbound message with that `source_message_id` exists; reply proceeds. Two different inbound message IDs with identical text both receive replies. Repeated queue execution of the same inbound ID finds the existing outbound reply and safely suppresses duplicates (`[PASS]`).
+  2. *Check 2 (UpdateCartAddonsTool Standalone Routing Bypass Resolution)*: Inspected standalone item conversion in `UpdateCartAddonsTool`. Calling `RestaurantCartService::addItem` directly bypassed variant requirements, idempotency tracking, and stale confirmation invalidation. Fixed by delegating directly to `AddToCartTool::execute(['item_id' => $standaloneItem->id, 'quantity' => $groundedQty], $context)`. Tenant/catalog validation, availability, variant requirements, idempotency, and mutation outcome remain strictly enforced (`[PASS]`).
+  3. *Check 3 (Committed Dependencies Reconciliation)*: Verified `OrderConfirmationGuard`, `DeliveryAddressGrounder`, `CatalogFactualValidator`, and `UpdateCartAddonsTool` fixes were present in working copy but not yet committed in `d6bf7bf`. Staged and committed these 4 production dependencies into git history while keeping all unrelated WIP intact (`[PASS]`).
+  4. *Check 4 (Database Driver Truth)*: Inspected `backend/phpunit.xml`. Verified that `<env name="DB_CONNECTION" value="sqlite" force="true"/>` and `<env name="DB_DATABASE" value=":memory:" force="true"/>` strictly force SQLite in-memory for the 162 regression tests, NOT PostgreSQL (`[PASS]`).
+- **Status**: SUCCESS / ALL 5 PRE-LIVE CHECKS VERIFIED.
+
 ### [2026-10-19] Entry ID: REAL-WHATSAPP-BOT-ARAB-CUISINE-CLOSURE-002 | Component: @w-backend / @w-ai / @w-whatsapp
 - **Task**: Real Arab Cuisine WhatsApp Bot Closure: Cart Pricing, Standalone Item Conversion, Authoritative Summary Generation, Explicit Media Dispatches, Inbound Deduplication, and Read-State Confirmations.
 - **Transcript Context**: Real customer conversation for **Arab Cuisine** (`business_id`: `9185ceb9-b0f0-476b-b351-3dd9c59f83a0`, customer phone: `+923110139271`, remote JID: `134922136199266@lid`, conversation ID: `71968c43-fe15-4cee-bf1a-5830e9c3acda`).

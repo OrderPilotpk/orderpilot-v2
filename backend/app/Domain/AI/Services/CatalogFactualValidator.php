@@ -6,6 +6,7 @@ use App\Domain\AI\DTOs\CatalogEvidence;
 use App\Domain\CommercialBilling\CommercialOrderRestrictedException;
 use App\Domain\Restaurant\Services\MenuFlyerService;
 use App\Models\Business;
+use App\Models\Conversation;
 use App\Models\KnowledgeFaq;
 use App\Models\MenuDeal;
 use App\Models\MenuItem;
@@ -157,9 +158,24 @@ class CatalogFactualValidator
                             CustomerLanguageResolver::LANG_ENGLISH => 'Automated ordering is currently unavailable.',
                             default => 'Automated ordering is waqt dastiyab nahi hai.',
                         },
+                        'FULFILLMENT_SELECTION_REQUIRED' => match (strtolower($targetLanguage)) {
+                            CustomerLanguageResolver::LANG_ENGLISH => 'Please specify if you want delivery or pickup, and provide your delivery address.',
+                            CustomerLanguageResolver::LANG_URDU => 'براہ کرم بتائیں کہ ڈلیوری کروانی ہے یا پک اپ؟ ڈلیوری کے لیے اپنا ایڈریس بھی فراہم کریں۔',
+                            default => 'Delivery karwani hai ya pickup? Delivery ke liye barah-e-karam apna mukammal address faraham karein.',
+                        },
                         'DELIVERY_ADDRESS_NOT_GROUNDED', 'DELIVERY_ADDRESS_REQUIRED' => match (strtolower($targetLanguage)) {
                             CustomerLanguageResolver::LANG_ENGLISH => 'Please provide your complete delivery address.',
                             default => 'Barah-e-karam apna mukammal delivery address faraham karein.',
+                        },
+                        'PAYMENT_SELECTION_REQUIRED', 'PAYMENT_METHOD_REQUIRED' => match (strtolower($targetLanguage)) {
+                            CustomerLanguageResolver::LANG_ENGLISH => 'Please select a payment method to proceed.',
+                            CustomerLanguageResolver::LANG_URDU => 'براہ کرم ادائیگی کا طریقہ منتخب کریں۔',
+                            default => 'Barah-e-karam payment method muntakhib karein (Cash on Delivery ya Online).',
+                        },
+                        'OUT_OF_DELIVERY_ZONE' => match (strtolower($targetLanguage)) {
+                            CustomerLanguageResolver::LANG_ENGLISH => 'Delivery is not available to this address.',
+                            CustomerLanguageResolver::LANG_URDU => 'اس پتے پر ڈلیوری دستیاب نہیں ہے۔',
+                            default => 'Maaf kijiye ga, is address par delivery dastiyab nahi hai.',
                         },
                         'STALE_CONFIRMATION_STATE', 'ORDER_CONFIRMATION_EXPIRED', 'INVALID_CONFIRMATION_STATE' => match (strtolower($targetLanguage)) {
                             CustomerLanguageResolver::LANG_ENGLISH => 'Your order summary has expired or your cart was updated. Please review your cart before confirming.',
@@ -271,8 +287,8 @@ class CatalogFactualValidator
 
                         // Enforce payment-pending semantics when awaiting receipt
                         if ($requiresReceipt) {
-                            $falselyClaimsPaid = (bool) preg_match('/(?:payment (?:is )?(?:receive|received|verified|verify|confirm|confirmed|settled|done|ho gayi|mil gayi|kar di)|adaigi (?:ho gayi|wasool)|pese mil gaye)/iu', $repairedTx);
-                            $hasReceiptInstruction = (bool) preg_match('/(?:(?:receipt|screenshot|slip|rasid)\s*(?:bhejein|share|send|upload|de dein|faraham)|(?:bhejein|share|send|upload|provide)\s*(?:your\s*)?(?:receipt|screenshot|slip|rasid)|payment verification (?:ke liye|pending|required|is pending))/iu', $repairedTx);
+                            $falselyClaimsPaid = (bool) preg_match('/(?:payment (?:is )?(?:receive|received|verified|verify|confirm|confirmed|settled|done|ho gayi|mil gayi|kar di)(?!\s*(?:hone|ke\s*baad|pending))|adaigi (?:ho gayi|wasool)|pese mil gaye)/iu', $repairedTx);
+                            $hasReceiptInstruction = (bool) preg_match('/(?:(?:receipt|screenshot|slip|rasid)(?:[\\/\\s]+(?:receipt|screenshot|slip|rasid))*\s*(?:bhejein|bhejen|bhej\s*(?:dein|dain)|share|send|upload|de dein|faraham)|(?:bhejein|bhejen|bhej\s*(?:dein|dain)|share|send|upload|provide)\s*(?:your\s*)?(?:receipt|screenshot|slip|rasid)(?:[\\/\\s]+(?:receipt|screenshot|slip|rasid))*|payment verification (?:ke liye|pending|required|is pending))/iu', $repairedTx);
 
                             if ($falselyClaimsPaid || ! $hasReceiptInstruction) {
                                 $orderViolations[] = 'payment_receipt_verification_required';
@@ -284,6 +300,30 @@ class CatalogFactualValidator
                                 };
                             }
 
+                            // Enforce authoritative business receiving account number (never fabricate!)
+                            $bizId = (string) ($context['business_id'] ?? '');
+                            if ($bizId !== '' && preg_match('/(?:account\s*(?:number|no\.?)|acc\s*no\.?)\s*[:#]?\s*([0-9a-zA-Z\-_]+)/iu', $repairedTx, $mAcc)) {
+                                $claimedAcc = trim($mAcc[1]);
+                                $biz = Business::find($bizId);
+                                $authAccNumber = '';
+                                if ($biz) {
+                                    $paymentRes = (new BusinessPaymentMethodService)->resolve($biz);
+                                    $canonicalMethod = strtolower((string) ($persistedOrder ? $persistedOrder->payment_method : ($res['payment_method'] ?? '')));
+                                    $methodCfg = collect($paymentRes['methods'])->firstWhere('code', $canonicalMethod);
+                                    $authAccNumber = trim((string) ($methodCfg['account_number'] ?? ''));
+                                }
+                                if ($authAccNumber === '' || $claimedAcc !== $authAccNumber) {
+                                    $orderViolations[] = 'fabricated_payment_account_number';
+                                    if ($authAccNumber !== '') {
+                                        $repairedTx = (string) preg_replace('/((?:account\s*(?:number|no\.?)|acc\s*no\.?)\s*[:#]?\s*)[0-9a-zA-Z\-_]+/iu', '${1}'.$authAccNumber, $repairedTx, 1);
+                                    } else {
+                                        $repairedTx = match (strtolower($targetLanguage)) {
+                                            CustomerLanguageResolver::LANG_ENGLISH => "Order #{$displayOrderNum} received (Total: PKR {$formattedTotal} via {$paymentMethod}). Payment verification is pending — please share your payment receipt/screenshot to confirm your order.",
+                                            default => "Aap ka order #{$displayOrderNum} receive ho gaya hai (Total: PKR {$formattedTotal} via {$paymentMethod}). Payment verification pending hai — barah-e-karam confirmation ke liye payment receipt/screenshot share karein.",
+                                        };
+                                    }
+                                }
+                            }
                         }
 
                         $isOrderValid = empty($orderViolations);
@@ -528,6 +568,56 @@ class CatalogFactualValidator
             }
         }
 
+        // 3.1 Propose_Item enforcement: ensure proposal question strictly matches authorized pending proposal
+        foreach ($toolTraces as $trace) {
+            $tool = strtolower(str_replace('_', '', (string) ($trace['tool'] ?? '')));
+            if ($tool === 'proposeitem') {
+                $res = $trace['result'] ?? [];
+                if (! empty($res['success'])) {
+                    $authItemName = (string) ($res['item_name'] ?? '');
+                    $authVariantName = (string) ($res['variant_name'] ?? '');
+                    $authQty = (int) ($res['quantity'] ?? 1);
+                    $authQuestion = (string) ($res['proposal_question'] ?? '');
+
+                    $isOverridden = trim($replyText) !== trim($authQuestion);
+
+                    return [
+                        'is_valid' => ! $isOverridden,
+                        'reply' => $authQuestion,
+                        'status' => $isOverridden ? 'repaired' : 'authoritative_proposal',
+                        'violations' => $isOverridden ? ['proposal_overridden_with_authoritative_question'] : [],
+                        'evidence_summary' => [
+                            'item_id' => $res['item_id'] ?? null,
+                            'item_name' => $authItemName,
+                            'variant_name' => $authVariantName,
+                            'quantity' => $authQty,
+                            'proposal_question' => $authQuestion,
+                        ],
+                    ];
+                } elseif (empty($res['success'])) {
+                    $falselyProposesOrClaims = (bool) preg_match('/(?:shamil kar doon|add kar doon|note kar liye|cart mein add)/iu', $replyText);
+                    if ($falselyProposesOrClaims) {
+                        $safeErrMsg = match (strtolower($targetLanguage)) {
+                            CustomerLanguageResolver::LANG_ENGLISH => 'Unable to add this item to your order. Please let us know what you would like to order.',
+                            CustomerLanguageResolver::LANG_URDU => 'یہ آئٹم آرڈر میں شامل نہیں کیا جا سکتا۔ براہ کرم بتائیں کہ آپ کیا آرڈر کرنا چاہتے ہیں۔',
+                            default => 'Is waqt yeh item order mein shamil nahi kiya ja sakta. Barah-e-karam batayein ke aap kya order karna chahte hain.',
+                        };
+
+                        return [
+                            'is_valid' => false,
+                            'reply' => $safeErrMsg,
+                            'status' => 'repaired',
+                            'violations' => ['unauthorized_proposal_or_mutation_claimed'],
+                            'evidence_summary' => [
+                                'proposal_error' => $res['error'] ?? 'CUSTOMER_INTENT_UNGROUNDED',
+                            ],
+                        ];
+                    }
+                }
+            }
+        }
+
+
 
         // 2D. Global Order Truth Boundary: AI must NEVER claim an order was created / confirmed / received
         // without a successful committed order in tool traces, even if LLM never called Create_Order.
@@ -615,8 +705,24 @@ class CatalogFactualValidator
             }
 
             if (! $hasCommittedCartMutation) {
+                $conversationId = (string) ($context['conversation_id'] ?? '');
+                $pendingClarificationMsg = null;
+                if ($conversationId !== '') {
+                    $conv = Conversation::find($conversationId);
+                    $pendingClarificationMsg = $conv?->metadata['pending_clarification']['message'] ?? null;
+                    if (empty($pendingClarificationMsg) && ! empty($conv?->metadata['pending_clarification']['item_name'])) {
+                        $pItemName = $conv->metadata['pending_clarification']['item_name'];
+                        $pOpts = collect($conv->metadata['pending_clarification']['options'] ?? [])->pluck('name')->implode(', ');
+                        $pendingClarificationMsg = ! empty($pOpts)
+                            ? "Barah-e-karam {$pItemName} ka size/variant select karein: {$pOpts}."
+                            : "Barah-e-karam {$pItemName} ke liye options select karein.";
+                    }
+                }
+
                 $sanitizedCartToolFailedMsg = $this->sanitizeCustomerFacingToolMessage($cartToolFailedMessage, $targetLanguage);
-                if ($sanitizedCartToolFailedMsg !== null && $sanitizedCartToolFailedMsg !== '') {
+                if ($pendingClarificationMsg !== null && $pendingClarificationMsg !== '') {
+                    $safeReply = $pendingClarificationMsg;
+                } elseif ($sanitizedCartToolFailedMsg !== null && $sanitizedCartToolFailedMsg !== '') {
                     $safeReply = $sanitizedCartToolFailedMsg;
                 } else {
                     $safeReply = match (strtolower($targetLanguage)) {
@@ -759,23 +865,31 @@ class CatalogFactualValidator
                 'cash on delivery' => 'Cash on Delivery (COD)',
             ];
 
+            $canonicalAliasMap = [
+                'jazzcash' => 'jazzcash',
+                'easypaisa' => 'easypaisa',
+                'bank transfer' => 'bank_transfer',
+                'cod' => 'cod',
+                'cash on delivery' => 'cod',
+            ];
+
             foreach ($paymentCheckMap as $pattern => $displayName) {
                 if (preg_match('/\b'.preg_quote($pattern, '/').'\b/iu', $replyText)) {
-                    $isNegated = (bool) preg_match('/(?:nahi|not|mat|disabled|unsupported)\s*(?:accepted|supported|karta|karte)?\s*.*?'.preg_quote($pattern, '/').'/iu', $replyText)
-                        || (bool) preg_match('/'.preg_quote($pattern, '/').'.*?\b(?:accept nahi|dastiyab nahi|nahi hai|band hai|not accepted|not available)\b/iu', $replyText);
+                    $canonicalCode = $canonicalAliasMap[$pattern] ?? str_replace(' ', '_', $pattern);
+                    $isMethodEnabled = in_array($canonicalCode, $enabledCodes, true)
+                        || in_array($pattern, array_map('strtolower', $enabledNames), true);
+
+                    $isNegated = (bool) preg_match('/(?:nahi|not|mat|disabled|unsupported)\s*(?:accepted|supported|karta|karte|available|dastiyab)?\s*.*?'.preg_quote($pattern, '/').'/iu', $replyText)
+                        || (bool) preg_match('/'.preg_quote($pattern, '/').'\s+(?:available\s+|dastiyab\s+|accept\s+)?(?:nahi\b|not\b|band\b)/iu', $replyText)
+                        || (bool) preg_match('/'.preg_quote($pattern, '/').'.*?\b(?:available nahi|dastiyab nahi|accept nahi|nahi hai|band hai|not accepted|not available)\b/iu', $replyText);
 
                     if (! $isNegated) {
-                        $code = str_replace(' ', '_', $pattern);
-                        $isMethodEnabled = false;
-                        foreach ($enabledCodes as $ec) {
-                            if (str_contains($ec, $code) || str_contains($code, $ec)) {
-                                $isMethodEnabled = true;
-                                break;
-                            }
-                        }
-
                         if (! $isMethodEnabled) {
                             $violations[] = "disabled_payment_method:{$displayName}";
+                        }
+                    } else {
+                        if ($isMethodEnabled) {
+                            $violations[] = "falsely_claimed_disabled_payment_method:{$displayName}";
                         }
                     }
                 }
@@ -1527,6 +1641,14 @@ class CatalogFactualValidator
                         default => 'Payment verification bypass nahi ho sakti. Is waqt koi payment method configured nahi hai; staff aap se rabta karega.',
                     };
                 }
+            } elseif (! empty(preg_grep('/^falsely_claimed_disabled_payment_method:/', $violations))) {
+                $claimedDisabledList = array_map(fn ($v) => explode(':', $v)[1] ?? '', preg_grep('/^falsely_claimed_disabled_payment_method:/', $violations));
+                $enabledName = implode(', ', array_unique($claimedDisabledList));
+                $repairedReply = match (true) {
+                    $isEnglish => "Yes, we accept {$enabledName}. We also accept: {$enabledListText}.",
+                    $isUrdu => "جی ہاں، {$enabledName} دستیاب ہے۔ ہم {$enabledListText} بھی قبول کرتے ہیں۔",
+                    default => "Ji haan, {$enabledName} available hai. Hum {$enabledListText} accept karte hain.",
+                };
             } elseif (! empty(preg_grep('/^disabled_payment_method:/', $violations))) {
                 $disabledList = array_map(fn ($v) => explode(':', $v)[1] ?? '', preg_grep('/^disabled_payment_method:/', $violations));
                 $disabledName = implode(', ', array_unique($disabledList));
@@ -1623,12 +1745,31 @@ class CatalogFactualValidator
             } elseif (! empty(preg_grep('/^pricing_clarification_required:/', $violations))) {
                 $clarifyList = array_map(fn ($v) => explode(':', $v)[1] ?? '', preg_grep('/^pricing_clarification_required:/', $violations));
                 $clarifyName = implode(', ', array_unique($clarifyList));
-                $repairedReply = match (true) {
-                    $isEnglish => "Please specify which size or variant you would like for {$clarifyName} so we can provide the exact price.",
-                    $isUrdu => "براہ کرم {$clarifyName} کا سائز بتائیں تاکہ ہم درست قیمت بتا سکیں۔",
-                    $isSindhi => "مهرباني ڪري {$clarifyName} جي سائيز ٻڌايو ته جيئن اسان صحيح قيمت ٻڌائي سگهون.",
-                    default => "Barah-e-karam {$clarifyName} ka size/variant batayein taake hum mukammal price bata sakein.",
-                };
+                $hasVariants = false;
+                $knownPrice = 0.0;
+                foreach ($available as $dish) {
+                    if (strcasecmp((string) ($dish['name'] ?? ''), $clarifyName) === 0 || CatalogEvidence::normalizeName((string) ($dish['name'] ?? '')) === CatalogEvidence::normalizeName($clarifyName)) {
+                        $hasVariants = ! empty($dish['variants']) && count($dish['variants']) > 0;
+                        $knownPrice = (float) ($dish['price'] ?? 0);
+                        break;
+                    }
+                }
+
+                if (! $hasVariants && $knownPrice > 0) {
+                    $repairedReply = match (true) {
+                        $isEnglish => "{$clarifyName} is available for Rs " . number_format($knownPrice, 0) . ".",
+                        $isUrdu => "{$clarifyName} کی قیمت " . number_format($knownPrice, 0) . " روپے ہے۔",
+                        $isSindhi => "{$clarifyName} جي قيمت " . number_format($knownPrice, 0) . " رپيا آهي.",
+                        default => "{$clarifyName} ki price Rs " . number_format($knownPrice, 0) . " hai.",
+                    };
+                } else {
+                    $repairedReply = match (true) {
+                        $isEnglish => "Please specify which size or variant you would like for {$clarifyName} so we can provide the exact price.",
+                        $isUrdu => "براہ کرم {$clarifyName} کا سائز بتائیں تاکہ ہم درست قیمت بتا سکیں۔",
+                        $isSindhi => "مهرباني ڪري {$clarifyName} جي سائيز ٻڌايو ته جيئن اسان صحيح قيمت ٻڌائي سگهون.",
+                        default => "Barah-e-karam {$clarifyName} ka size/variant batayein taake hum mukammal price bata sakein.",
+                    };
+                }
             } else {
                 // Entity-specific span price corrections without corrupting delivery fee or other numbers
                 $repairedReply = implode(' ', $correctedSpans);
@@ -1893,8 +2034,8 @@ class CatalogFactualValidator
             return true;
         }
 
-        $replyKeywords = '/\b(?:recommend|try karein|dish is|special dish|most popular|bestseller|best seller|menu par|hamare menu|jazzcash|easypaisa|bank transfer|bypass payment|skip payment|refund)\b/iu';
-        if (preg_match($replyKeywords, $replyText) || preg_match('/\b(?:jazzcash|easypaisa|bank transfer|bypass payment|refund)\b/iu', $incomingText)) {
+        $replyKeywords = '/\b(?:recommend|try karein|dish is|special dish|most popular|bestseller|best seller|menu par|hamare menu|jazzcash|easypaisa|bank transfer|cod|cash on delivery|bypass payment|skip payment|refund)\b/iu';
+        if (preg_match($replyKeywords, $replyText) || preg_match('/\b(?:jazzcash|easypaisa|bank transfer|cod|cash on delivery|bypass payment|refund)\b/iu', $incomingText)) {
             return true;
         }
 
@@ -2116,6 +2257,11 @@ class CatalogFactualValidator
      */
     public function claimsCartAddition(string $replyText): bool
     {
+        // If the reply as a whole is asking for size/variant/flavor clarification, it is prompting the customer rather than claiming a completed cart mutation.
+        if (str_contains($replyText, '?') && preg_match('/\b(?:size|variant|flavor|flavour|konsa|konsi|chahiye|select|intikhab)\b/iu', $replyText)) {
+            return false;
+        }
+
         $clauseDelimiters = '/(?:[.!?\n;,\x{060C}\x{061B}]+|\b(?:lekin|magar|however|but|yet|per|par|aur|and|though|although)\b|لیکن|مگر|اور)/iu';
         $segments = preg_split($clauseDelimiters, $replyText, -1, PREG_SPLIT_NO_EMPTY);
         if (empty($segments)) {
@@ -2226,8 +2372,22 @@ class CatalogFactualValidator
             return null;
         }
 
+        // Handle variant selection prompt from AddToCartTool:
+        // e.g. "'Fajita Pizza' has multiple sizes/variants (Small, Medium, Large). Please ask customer which variant they prefer..."
+        if (preg_match('/\'([^\']+)\'\s+has multiple sizes\/variants\s*\(([^)]+)\)/iu', $message, $vMatches)) {
+            $vItem = $vMatches[1];
+            $vOpts = $vMatches[2];
+
+            return match (strtolower($targetLanguage)) {
+                CustomerLanguageResolver::LANG_ENGLISH => "Please select a size for {$vItem}: {$vOpts}.",
+                CustomerLanguageResolver::LANG_URDU => "براہ کرم {$vItem} کا سائز بتائیں: {$vOpts}۔",
+                CustomerLanguageResolver::LANG_SINDHI => "مهرباني ڪري {$vItem} جي سائيز چونڊيو: {$vOpts}.",
+                default => "Barah-e-karam {$vItem} ka size/variant batayein: {$vOpts}.",
+            };
+        }
+
         // Clean out LLM-directed prompt meta-instructions while keeping the customer-facing message
-        $cleaned = trim((string) preg_replace('/\.?\s*please ask customer.*?$/iu', '.', $message));
+        $cleaned = trim((string) preg_replace('/\.?\s*please ask customer.*?(?:\.|$)/iu', '.', $message));
         if ($cleaned === '' || $cleaned === '.') {
             $cleaned = $message;
         }
