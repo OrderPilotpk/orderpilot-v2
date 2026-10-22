@@ -5,6 +5,7 @@ namespace App\Domain\AI\Evaluation;
 use App\Domain\AI\Contracts\ChatbotEngine;
 use App\Domain\AI\Services\OrderConfirmationGuard;
 use App\Jobs\ProcessConversationMessage;
+use App\Models\AgentConfirmationRequest;
 use App\Models\AiProviderCall;
 use App\Models\AiRun;
 use App\Models\AiToolCall;
@@ -126,7 +127,9 @@ class ConversationDriver
             ordersBefore: $ordersBefore,
             orders: $this->orderSnapshot(),
             handlingMode: (string) $conversation->handling_mode,
-            awaitingConfirmation: ($pending['state'] ?? null) === OrderConfirmationGuard::STATE_AWAITING,
+            // Legacy bot keeps a metadata snapshot; the agent kernel keeps a backend confirmation request.
+            awaitingConfirmation: ($pending['state'] ?? null) === OrderConfirmationGuard::STATE_AWAITING
+                || AgentConfirmationRequest::where('conversation_id', $conversationId)->where('status', AgentConfirmationRequest::STATUS_ISSUED)->whereNotNull('active_key')->exists(),
             error: $error,
             systemAlerts: $systemAlerts,
         );
@@ -183,7 +186,8 @@ class ConversationDriver
     private static function line(object $item): array
     {
         return [
-            'name' => (string) $item->item_name_snapshot,
+            // Deal lines are stored as "[Deal] <name>"; the snapshot keeps the catalog name used for pricing checks.
+            'name' => (string) (! empty($item->menu_deal_id) ? ($item->deal_snapshot['deal_name'] ?? $item->item_name_snapshot) : $item->item_name_snapshot),
             'variant' => $item->variant_name_snapshot !== null ? (string) $item->variant_name_snapshot : null,
             'quantity' => (int) $item->quantity,
             'unit_price' => (float) $item->unit_price,

@@ -5,11 +5,14 @@ namespace App\Domain\Agent\Integration;
 use App\Domain\Agent\AgentKernel;
 use App\Domain\Agent\AgentTurnResult;
 use App\Domain\Agent\ContextBuilder;
+use App\Domain\Agent\Restaurant\CheckoutService;
 use App\Domain\Agent\Tools\RequestStaffFollowUpTool;
+use App\Domain\Agent\Tools\Restaurant\Ordering\RequestCheckoutTool;
 use App\Domain\AI\Metering\AiProviderCallContext;
 use App\Domain\AI\Runtime\BusinessAiRuntimePolicyResolver;
 use App\Events\ConversationUpdated;
 use App\Events\MessageCreated;
+use App\Models\AgentConfirmationRequest;
 use App\Models\AiRun;
 use App\Models\AiToolCall;
 use App\Models\BusinessAiSetting;
@@ -33,6 +36,7 @@ class AgentKernelConversationHandler
         private readonly AgentKernel $kernel,
         private readonly ContextBuilder $contexts,
         private readonly BusinessAiRuntimePolicyResolver $runtimePolicy,
+        private readonly CheckoutService $checkout,
     ) {}
 
     public function handle(Conversation $conversation, Message $inbound): Message
@@ -110,8 +114,47 @@ class AgentKernelConversationHandler
         return $this->kernel->respond($context, $metering);
     }
 
+    /**
+     * Delivers the server-rendered checkout summary as its own message, before the
+     * model's reply, and records that delivery on the confirmation request.
+     */
+    private function issueCheckoutSummaries(Conversation $conversation, Message $inbound, AiRun $run, AgentTurnResult $result): void
+    {
+        foreach ($result->signals[RequestCheckoutTool::SIGNAL] ?? [] as $requestId) {
+            $request = AgentConfirmationRequest::where('conversation_id', $conversation->id)->find($requestId);
+            if (! $request || $request->status !== AgentConfirmationRequest::STATUS_PENDING_ISSUE || $request->active_key === null) {
+                continue;
+            }
+
+            $summary = Message::create([
+                'business_id' => $conversation->business_id,
+                'conversation_id' => $conversation->id,
+                'client_message_id' => (string) Str::uuid(),
+                'direction' => 'outbound',
+                'sender_type' => 'ai',
+                'content' => $request->summary_text,
+                'status' => 'sent',
+                'metadata' => [
+                    'architecture' => AgentKernelRouting::KERNEL_V1,
+                    'is_checkout_summary' => true,
+                    'confirmation_id' => (string) $request->id,
+                    'source_message_id' => (string) $inbound->id,
+                    'ai_run_id' => (string) $run->id,
+                ],
+            ]);
+
+            if ($this->checkout->issue((string) $request->id, $summary)) {
+                event(new MessageCreated($summary));
+            } else {
+                $summary->delete();
+            }
+        }
+    }
+
     private function persistReply(Conversation $conversation, Message $inbound, AiRun $run, AgentTurnResult $result): Message
     {
+        $this->issueCheckoutSummaries($conversation, $inbound, $run, $result);
+
         $reply = Message::create([
             'business_id' => $conversation->business_id,
             'conversation_id' => $conversation->id,

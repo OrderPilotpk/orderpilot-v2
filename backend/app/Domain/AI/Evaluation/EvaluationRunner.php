@@ -18,9 +18,15 @@ class EvaluationRunner
     {
         $observations = [];
         $checks = [];
-        $kernelFlag = Config::get('agent.kernel.enabled');
+        $restore = ['agent.kernel.enabled' => Config::get('agent.kernel.enabled')];
+        foreach (array_keys($scenario->config) as $key) {
+            $restore[$key] = Config::get($key);
+        }
 
         try {
+            foreach ($scenario->config as $key => $value) {
+                Config::set($key, $value);
+            }
             $fixture = $this->fixtures->make($scenario->fixture)->build();
 
             // Kernel scenarios pin their test conversation before the first turn and
@@ -50,7 +56,9 @@ class EvaluationRunner
                 SensitiveDataRedactor::redact(class_basename($e).': '.$e->getMessage()),
             );
         } finally {
-            Config::set('agent.kernel.enabled', $kernelFlag);
+            foreach ($restore as $key => $value) {
+                Config::set($key, $value);
+            }
         }
 
         return new ScenarioResult($scenario->id, $modelLabel, $repeat, $scenario->language, $scenario->tags, $observations, $checks);

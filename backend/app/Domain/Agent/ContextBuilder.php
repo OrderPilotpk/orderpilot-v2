@@ -3,6 +3,7 @@
 namespace App\Domain\Agent;
 
 use App\Domain\Agent\Capabilities\CapabilityRegistry;
+use App\Domain\Agent\Capabilities\ProvidesConversationState;
 use App\Domain\Agent\Capabilities\ResolvedCapabilities;
 use App\Domain\AI\DTOs\AiMessage;
 use App\Domain\AI\DTOs\AiMessagePart;
@@ -14,6 +15,7 @@ use App\Models\Conversation;
 use App\Models\Message;
 use App\Services\BusinessOperatingHoursService;
 use App\Services\BusinessProfileService;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Config;
 
 /**
@@ -39,13 +41,13 @@ class ContextBuilder
             $business,
             $conversation,
             $inbound,
-            $this->systemInstruction($business, $capabilities),
+            $this->systemInstruction($business, $capabilities, $conversation),
             $this->history($conversation, $inbound),
             $capabilities,
         );
     }
 
-    public function systemInstruction(Business $business, ResolvedCapabilities $capabilities): string
+    public function systemInstruction(Business $business, ResolvedCapabilities $capabilities, ?Conversation $conversation = null): string
     {
         $name = trim((string) $business->name);
         $profile = $this->profiles->resolve($business);
@@ -96,6 +98,14 @@ class ContextBuilder
             $sections[] = "HOW TO USE YOUR TOOLS\n- ".implode("\n- ", $guidance);
         }
 
+        if ($conversation !== null) {
+            foreach ($capabilities->capabilities as $capability) {
+                if ($capability instanceof ProvidesConversationState && ($state = $capability->conversationState($business, $conversation))) {
+                    $sections[] = $state;
+                }
+            }
+        }
+
         return implode("\n\n", $sections);
     }
 
@@ -113,10 +123,11 @@ class ContextBuilder
             $query->where('created_at', '>=', $sessionStart);
         }
 
-        return $query->latest('created_at')->latest('id')
+        $recent = $query->latest('created_at')
             ->limit((int) Config::get('agent.kernel.history_messages', 12))
-            ->get()
-            ->reverse()
+            ->get();
+
+        return $this->chronological($recent)
             ->map(function (Message $m) {
                 $role = in_array($m->sender_type, ['customer', 'client'], true) ? 'user' : 'assistant';
                 $text = match (strtolower((string) $m->message_type)) {
@@ -131,6 +142,39 @@ class ContextBuilder
             ->filter()
             ->values()
             ->all();
+    }
+
+    /**
+     * Timestamps have one-second resolution and message IDs are random, so within
+     * the same second each customer message is followed by the replies that
+     * reference it (metadata.source_message_id); unlinked messages keep their place first.
+     *
+     * @param  Collection<int, Message>  $messages
+     * @return Collection<int, Message>
+     */
+    private function chronological($messages)
+    {
+        return $messages
+            ->groupBy(fn (Message $m) => $m->created_at->getTimestamp())
+            ->sortKeys()
+            ->flatMap(function ($group) {
+                $inbound = $group->where('direction', 'inbound')->values();
+                $inboundIds = $inbound->map(fn (Message $m) => (string) $m->id)->all();
+                $replyTo = fn (Message $m) => (string) ($m->metadata['source_message_id'] ?? '');
+
+                $ordered = $group->filter(fn (Message $m) => $m->direction !== 'inbound' && ! in_array($replyTo($m), $inboundIds, true))->values()->all();
+                foreach ($inbound as $customerMessage) {
+                    $ordered[] = $customerMessage;
+                    // A checkout summary is always delivered before the reply that accompanies it.
+                    $replies = $group
+                        ->filter(fn (Message $m) => $m->direction !== 'inbound' && $replyTo($m) === (string) $customerMessage->id)
+                        ->sortBy(fn (Message $m) => empty($m->metadata['is_checkout_summary']) ? 1 : 0);
+                    array_push($ordered, ...$replies->values()->all());
+                }
+
+                return $ordered;
+            })
+            ->values();
     }
 
     private function businessKind(Business $business): string

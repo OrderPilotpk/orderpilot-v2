@@ -40,12 +40,34 @@ class SearchMenuTool implements AgentTool
 
     public function execute(array $arguments, ToolContext $context): ToolResult
     {
-        $items = $this->catalog->search($context->businessId(), (string) $arguments['query'], null, 8);
+        $query = trim((string) $arguments['query']);
+        $items = $this->catalog->search($context->businessId(), $query, null, 8);
+        $deals = $this->matchingDeals($context->businessId(), $query);
 
-        if ($items === []) {
-            return ToolResult::notFound('No menu item matches this search. Use browse_menu to see everything that is offered.');
+        if ($items === [] && $deals === []) {
+            return ToolResult::notFound('Nothing on the menu matches this search. Use browse_menu to see everything that is offered.');
         }
 
-        return ToolResult::ok(['items' => array_map([MenuPresenter::class, 'item'], $items)]);
+        return ToolResult::ok(array_filter([
+            'items' => array_map([MenuPresenter::class, 'item'], $items) ?: null,
+            'deals' => $deals ?: null,
+        ]));
+    }
+
+    /** Deals whose name or description contains the query, in the shape browse_menu returns. */
+    private function matchingDeals(string $businessId, string $query): array
+    {
+        $needle = mb_strtolower($query);
+        $deals = [];
+        foreach ((array) ($this->catalog->browse($businessId)['deal_groups'] ?? []) as $group) {
+            foreach ((array) ($group['deals'] ?? []) as $deal) {
+                $haystack = mb_strtolower(($deal['name'] ?? '').' '.($deal['description'] ?? ''));
+                if ($needle !== '' && str_contains($haystack, $needle)) {
+                    $deals[] = ['group' => $group['group_name']] + MenuPresenter::deal($deal);
+                }
+            }
+        }
+
+        return $deals;
     }
 }

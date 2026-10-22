@@ -119,6 +119,12 @@ class ProcessConversationMessage implements ShouldQueue
 
                 return;
             }
+            if (AgentKernelRouting::isSuspended($conversation)) {
+                // Kernel-owned conversation while the kernel is off: never switch architectures mid-conversation.
+                $conversation->update(['ai_status' => 'needs_attention']);
+
+                return;
+            }
 
             // 4. Explicit slash control commands bypass the bot; natural-language resets use Reset_Session.
             $sessionManager = app(ConversationSessionManager::class);

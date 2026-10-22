@@ -3,6 +3,7 @@
 use App\Domain\Agent\Capabilities\BusinessProfileCapability;
 use App\Domain\Agent\Capabilities\KnowledgeCapability;
 use App\Domain\Agent\Capabilities\RestaurantMenuCapability;
+use App\Domain\Agent\Capabilities\RestaurantOrderingCapability;
 use App\Domain\Agent\Capabilities\StaffFollowUpCapability;
 
 return [
@@ -23,17 +24,35 @@ return [
         // tenants keep their own configured provider model.
         'model' => env('AGENT_KERNEL_MODEL', 'global.anthropic.claude-sonnet-5-5'),
 
-        // Tool tiers the kernel may expose and execute. Draft/commit tiers are
-        // reserved for backend-owned transactions and are not enabled in Phase 1.
-        'allowed_tool_tiers' => ['read', 'signal'],
+        // Tool tiers the kernel may expose and execute. Draft and commit tools
+        // come only from transactional packs, which carry their own feature flag.
+        'allowed_tool_tiers' => ['read', 'signal', 'draft', 'commit'],
 
-        'max_tool_steps' => (int) env('AGENT_KERNEL_MAX_TOOL_STEPS', 4),
-        'max_tool_calls_per_step' => 4,
+        'max_tool_steps' => (int) env('AGENT_KERNEL_MAX_TOOL_STEPS', 6),
+        'max_tool_calls_per_step' => 6,
         'max_tool_result_chars' => 12000,
         'history_messages' => 12,
         'owner_instruction_chars' => 1500,
 
         'fallback_reply' => "Sorry, I couldn't help with that just now. Our team will get back to you shortly.\nMaazrat, abhi yeh mumkin nahi ho saka. Hamari team jald aap se rabta karegi.",
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
+    | Restaurant ordering pack (Phase 2: transactional, test conversations only)
+    |--------------------------------------------------------------------------
+    |
+    | Off by default. Even when enabled it only reaches conversations the kernel
+    | already owns (pinned test conversations). Orders are committed only after
+    | a server-issued summary was delivered and the customer's next message is
+    | independently classified as consent to that exact summary.
+    |
+    */
+    'ordering' => [
+        'enabled' => (bool) env('AGENT_ORDERING_ENABLED', false),
+        'confirmation_ttl_minutes' => (int) env('AGENT_ORDERING_CONFIRMATION_TTL', 15),
+        'max_lines_per_call' => 10,
+        'max_quantity' => 50,
     ],
 
     /*
@@ -46,5 +65,6 @@ return [
         'knowledge' => KnowledgeCapability::class,
         'staff_follow_up' => StaffFollowUpCapability::class,
         'restaurant_menu' => RestaurantMenuCapability::class,
+        'restaurant_ordering' => RestaurantOrderingCapability::class,
     ],
 ];

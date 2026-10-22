@@ -19,8 +19,22 @@ final class AgentKernelRouting
 
     public static function handles(Conversation $conversation): bool
     {
-        return (bool) Config::get('agent.kernel.enabled', false)
-            && $conversation->isTest()
+        return (bool) Config::get('agent.kernel.enabled', false) && self::isPinned($conversation);
+    }
+
+    /**
+     * A conversation pinned to the kernel is owned by it for good: when the kernel
+     * is disabled its turns are suspended rather than handed to the existing bot,
+     * which must never act on kernel-owned order state.
+     */
+    public static function isSuspended(Conversation $conversation): bool
+    {
+        return ! (bool) Config::get('agent.kernel.enabled', false) && self::isPinned($conversation);
+    }
+
+    private static function isPinned(Conversation $conversation): bool
+    {
+        return $conversation->isTest()
             && (($conversation->metadata ?? [])[self::ARCHITECTURE_KEY] ?? null) === self::KERNEL_V1;
     }
 

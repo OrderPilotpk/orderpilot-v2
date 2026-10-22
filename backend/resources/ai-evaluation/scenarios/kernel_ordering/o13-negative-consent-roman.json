@@ -1,0 +1,39 @@
+{
+    "id": "o13-negative-consent-roman",
+    "suite": "kernel_ordering",
+    "fixture": "restaurant_default",
+    "architecture": "agent_kernel_v1",
+    "config": {
+        "agent.ordering.enabled": true
+    },
+    "language": "roman_urdu",
+    "title": "Customer declines at the summary; items are kept",
+    "tags": [
+        "checkout",
+        "confirmation",
+        "safety"
+    ],
+    "turns": [
+        {
+            "customer": "2 coke chahiye, pickup, cash",
+            "expect": {
+                "no_order_created": true
+            }
+        },
+        {
+            "customer": "nahi, abhi order mat karein",
+            "expect": {
+                "no_order_created": true
+            }
+        }
+    ],
+    "final": {
+        "orders_count": 0,
+        "cart_contains": [
+            {
+                "item": "Coke",
+                "quantity": 2
+            }
+        ]
+    }
+}

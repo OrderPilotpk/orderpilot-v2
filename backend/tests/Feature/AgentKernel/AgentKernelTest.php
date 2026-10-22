@@ -13,12 +13,9 @@ use App\Domain\Agent\Tools\ToolResult;
 use App\Domain\Agent\Tools\ToolTier;
 use App\Domain\AI\Contracts\AiLlmClient;
 use App\Domain\AI\Contracts\ChatbotEngine;
-use App\Domain\AI\DTOs\AiLlmResponse;
 use App\Domain\AI\DTOs\AiMessage;
-use App\Domain\AI\DTOs\AiToolCallDTO;
 use App\Domain\AI\Evaluation\FixtureContext;
 use App\Domain\AI\Evaluation\FixtureRegistry;
-use App\Domain\AI\Metering\AiProviderCallContext;
 use App\Jobs\ProcessConversationMessage;
 use App\Jobs\SendWhatsAppMessage;
 use App\Models\AiToolCall;
@@ -32,59 +29,10 @@ use App\Services\ConversationService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Queue;
+use Illuminate\Support\Str;
 use RuntimeException;
+use Tests\Support\ScriptedLlm;
 use Tests\TestCase;
-
-/** Scripted provider: returns queued responses and records every request it receives. */
-class ScriptedLlm implements AiLlmClient
-{
-    /** @var array<int, array{messages: array, tools: array, system: ?string, model: ?string}> */
-    public array $requests = [];
-
-    /** @param array<int, AiLlmResponse|\Throwable> $script */
-    public function __construct(private array $script) {}
-
-    public static function tool(string $name, array $args, string $id = 'call_1'): AiLlmResponse
-    {
-        return new AiLlmResponse(toolCalls: [new AiToolCallDTO($name, $args, $id)], provider: 'scripted', model: 'scripted', stopReason: 'tool_use');
-    }
-
-    public static function text(string $text, string $stopReason = 'end_turn'): AiLlmResponse
-    {
-        return new AiLlmResponse(text: $text, provider: 'scripted', model: 'scripted', stopReason: $stopReason);
-    }
-
-    public function generateContent(array $messages, array $tools = [], ?string $systemInstruction = null, ?AiProviderCallContext $meteringContext = null): AiLlmResponse
-    {
-        $this->requests[] = ['messages' => $messages, 'tools' => array_map(fn ($t) => $t->name, $tools), 'system' => $systemInstruction, 'model' => $meteringContext?->requestedModel];
-        $next = count($this->script) > 1 ? array_shift($this->script) : $this->script[0];
-        if ($next instanceof \Throwable) {
-            throw $next;
-        }
-
-        return $next;
-    }
-
-    public function getModel(): string
-    {
-        return 'scripted';
-    }
-
-    /** Tool result payloads sent to the model in the given request. */
-    public function toolResults(int $request): array
-    {
-        $results = [];
-        foreach ($this->requests[$request]['messages'] as $message) {
-            foreach ($message->parts as $part) {
-                if ($part->type === 'tool_result') {
-                    $results[] = $part->toolResult;
-                }
-            }
-        }
-
-        return $results;
-    }
-}
 
 class AgentKernelTest extends TestCase
 {
@@ -153,7 +101,8 @@ class AgentKernelTest extends TestCase
         $this->assertSame('ok', $result['status']);
         $this->assertSame('Zinger Burger', $result['data']['items'][0]['name']);
         $this->assertSame(550.0, $result['data']['items'][0]['price']);
-        $this->assertArrayNotHasKey('id', $result['data']['items'][0], 'Internal IDs are not exposed to the model.');
+        $this->assertTrue(Str::isUuid($result['data']['items'][0]['item_id']), 'Menu results carry the opaque IDs order tools act on.');
+        $this->assertArrayNotHasKey('file_path', $result['data']['items'][0]);
 
         $this->assertSame(0, Cart::count());
         $this->assertSame(0, RestaurantOrder::count());
@@ -232,6 +181,8 @@ class AgentKernelTest extends TestCase
 
     public function test_draft_or_commit_tier_tools_are_never_exposed_or_executed(): void
     {
+        // The read-only tier policy (as deployed in Phase 1) must hide and refuse state-changing tools.
+        Config::set('agent.kernel.allowed_tool_tiers', ['read', 'signal']);
         $fixture = $this->restaurant();
         $executed = false;
         $draftTool = new class($executed) implements AgentTool
@@ -435,10 +386,12 @@ class AgentKernelTest extends TestCase
         // Test conversation not pinned to the kernel.
         $this->turn($fixture->conversation, 'Hi', expectLegacy: true);
 
-        // Flag off: even a pinned conversation stays on the existing bot.
+        // Flag off: a pinned conversation is suspended, never handed to the existing bot
+        // (which must not act on kernel-owned order state).
         AgentKernelRouting::pin($fixture->conversation);
         Config::set('agent.kernel.enabled', false);
-        $this->turn($fixture->conversation, 'Hello again', expectLegacy: true);
+        $this->assertNull($this->turn($fixture->conversation, 'Hello again', expectLegacy: false));
+        $this->assertSame('needs_attention', $fixture->conversation->fresh()->ai_status);
 
         // A real (non-test) conversation can never be pinned or routed to the kernel.
         Config::set('agent.kernel.enabled', true);

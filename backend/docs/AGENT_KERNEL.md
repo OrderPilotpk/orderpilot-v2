@@ -47,3 +47,49 @@ Kernel scenarios live in `resources/ai-evaluation/scenarios/kernel` with `"archi
 ```bash
 BEDROCK_REGION=ap-south-1 php artisan ai:eval --suite=kernel --model=global.anthropic.claude-sonnet-5-5 --repeat=3
 ```
+
+## Phase 2: restaurant ordering capability
+
+Off by default (`AGENT_ORDERING_ENABLED=false`) and reachable only from conversations the kernel already owns.
+
+### Backend-owned transaction state
+
+| Table | Purpose |
+|---|---|
+| `agent_transactions` | One live restaurant-order transaction per conversation (unique `active_key`). Versioned; points at the existing `carts` row; holds fulfillment, delivery address and payment method. |
+| `agent_confirmation_requests` | A priced, fingerprinted summary bound to one transaction version. `consumed_by_message_id` is unique. |
+
+All writers lock in the same order: conversation, then transaction, then confirmation request. Every draft change bumps the version and supersedes any outstanding summary.
+
+### Tools (ID-based; arguments validated against nested schemas)
+
+| Tool | Tier | Notes |
+|---|---|---|
+| `get_order` | read | Current lines (with `line_id`), backend totals, missing checkout fields, pending summary |
+| `add_to_order` | draft | `lines[]` of `item_id`/`deal_id` + `variant_id` + `add_ons[]`; all lines validated before any is added; a size is never chosen for the customer |
+| `change_order_line` | draft | `set_quantity` or `remove` by `line_id`; swaps are remove + add |
+| `set_order_details` | draft | Fulfillment, delivery address (priced by `DeliveryZoneService`), payment method code |
+| `request_checkout` | draft | Creates the confirmation request; the host delivers the server-rendered summary before the model's reply |
+| `confirm_order` | commit | See consent protocol |
+| `cancel_checkout` | draft | Closes the summary; items stay |
+
+`search_menu` and `browse_menu` now return the opaque IDs these tools need.
+
+### Consent protocol (`CheckoutService::confirm`)
+
+An order is created only when all of these hold:
+
+1. the confirmation request belongs to this business and conversation, is `issued` (its summary message was delivered), unexpired and unconsumed;
+2. the confirming message is an inbound customer message that did not exist when the summary was issued and is not the message that requested checkout;
+3. an independent, tool-less classifier (`ConsentClassifier`, LLM-backed) reads that message against the exact summary text as `affirm` (anything unparseable or failing is `ambiguous`);
+4. under locks, the transaction version and content fingerprint still match the summary.
+
+The message is then recorded as consuming the request (unique), and the order is created through `RestaurantOrderService::createFromCart` with idempotency key `agent-confirm:<request id>` and a server-issued `OP_SYSTEM_ORDER` authorization. The created order is checked against the summary totals inside the same database transaction; any mismatch or business-rule rejection rolls everything back.
+
+### Routing change
+
+A conversation pinned to the kernel is never handed to the existing bot. If the kernel is disabled, such a conversation's turns are suspended (`ai_status = needs_attention`), so the existing bot never acts on kernel-owned order state.
+
+### PostgreSQL tests
+
+`tests/PostgresConcurrency/AgentOrderingPostgresConcurrencyTest.php` races real worker processes against row locks and unique constraints (parallel replays, parallel confirmations, parallel first mutations, mutation racing confirmation). Run with `php vendor/bin/phpunit -c phpunit.pgsql.xml --filter AgentOrderingPostgresConcurrencyTest` against the disposable `orderpilot_concurrency_test` database.

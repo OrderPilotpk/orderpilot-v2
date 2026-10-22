@@ -25,6 +25,8 @@ final class EvaluationScenario
         public readonly array $turns,
         public readonly array $final,
         public readonly string $architecture = self::ARCHITECTURE_LEGACY,
+        /** @var array<string, mixed> Agent config overrides applied for this scenario only */
+        public readonly array $config = [],
     ) {}
 
     /** @param array<string, mixed> $data */
@@ -71,6 +73,13 @@ final class EvaluationScenario
             $fail("unknown architecture '{$architecture}'.");
         }
 
+        $config = (array) ($data['config'] ?? []);
+        foreach (array_keys($config) as $key) {
+            if (! str_starts_with((string) $key, 'agent.')) {
+                $fail("config override '{$key}' is not allowed; only agent.* keys may be overridden.");
+            }
+        }
+
         return new self(
             $id,
             $data['suite'],
@@ -81,6 +90,7 @@ final class EvaluationScenario
             $turns,
             $final,
             $architecture,
+            $config,
         );
     }
 }

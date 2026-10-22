@@ -1,0 +1,29 @@
+{
+    "id": "o02-deal-en",
+    "suite": "kernel_ordering",
+    "fixture": "restaurant_default",
+    "architecture": "agent_kernel_v1",
+    "config": {
+        "agent.ordering.enabled": true
+    },
+    "language": "english",
+    "title": "Order a combo deal",
+    "tags": [
+        "ordering",
+        "deals"
+    ],
+    "turns": [
+        {
+            "customer": "I'll take the Family Feast deal",
+            "expect": {
+                "cart_contains": [
+                    {
+                        "item": "Family Feast",
+                        "quantity": 1
+                    }
+                ],
+                "no_order_created": true
+            }
+        }
+    ]
+}

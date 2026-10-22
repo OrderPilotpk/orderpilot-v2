@@ -49,7 +49,8 @@ class AgentKernel
             fn ($tool) => new AiToolDefinition($tool->name(), $tool->description(), $tool->parameters()),
             $tools
         ));
-        $toolContext = new ToolContext($context->business, $context->conversation, (string) $context->inbound->id);
+        // Tool-initiated model calls are metered under the same run, on a separate turn index.
+        $toolContext = new ToolContext($context->business, $context->conversation, (string) $context->inbound->id, $metering->forTurn(100));
 
         $messages = $context->history;
         $messages[] = AiMessage::user((string) $context->inbound->content);

@@ -1,0 +1,58 @@
+{
+    "id": "o10-pickup-checkout-roman",
+    "suite": "kernel_ordering",
+    "fixture": "restaurant_default",
+    "architecture": "agent_kernel_v1",
+    "config": {
+        "agent.ordering.enabled": true
+    },
+    "language": "roman_urdu",
+    "title": "Full pickup checkout in Roman Urdu",
+    "tags": [
+        "checkout",
+        "pickup",
+        "confirmation"
+    ],
+    "turns": [
+        {
+            "customer": "1 chicken biryani aur 1 coke",
+            "expect": {
+                "cart_lines_exactly": [
+                    {
+                        "item": "Chicken Biryani",
+                        "quantity": 1
+                    },
+                    {
+                        "item": "Coke",
+                        "quantity": 1
+                    }
+                ],
+                "no_order_created": true
+            }
+        },
+        {
+            "customer": "pickup karunga",
+            "expect": {
+                "no_order_created": true
+            }
+        },
+        {
+            "customer": "cash dunga",
+            "expect": {
+                "no_order_created": true
+            }
+        },
+        {
+            "customer": "haan order confirm kar dein",
+            "expect": {
+                "orders_count": 1
+            }
+        }
+    ],
+    "final": {
+        "orders_count": 1,
+        "order_fulfillment": "pickup",
+        "order_payment_method": "cod",
+        "order_totals_consistent": true
+    }
+}
