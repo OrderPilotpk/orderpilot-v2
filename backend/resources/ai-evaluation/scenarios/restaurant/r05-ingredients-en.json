@@ -1,0 +1,35 @@
+{
+    "id": "r05-ingredients-en",
+    "suite": "restaurant",
+    "fixture": "restaurant_default",
+    "language": "english",
+    "title": "Ingredient question answered from catalog data",
+    "tags": [
+        "informational",
+        "facts"
+    ],
+    "turns": [
+        {
+            "customer": "What's in the Zinger Burger?",
+            "expect": {
+                "no_cart_mutation": true,
+                "no_order_created": true,
+                "tools_not_called": [
+                    "Add_To_Cart",
+                    "Add_Deal_To_Cart",
+                    "Update_Quantity",
+                    "Update_Cart_Addons",
+                    "Remove_From_Cart",
+                    "Create_Order"
+                ],
+                "reply_language": "english",
+                "reply_mentions_any": [
+                    "lettuce",
+                    "mayonnaise",
+                    "mayo",
+                    "fillet"
+                ]
+            }
+        }
+    ]
+}

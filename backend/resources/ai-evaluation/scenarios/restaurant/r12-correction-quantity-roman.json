@@ -1,0 +1,36 @@
+{
+    "id": "r12-correction-quantity-roman",
+    "suite": "restaurant",
+    "fixture": "restaurant_default",
+    "language": "roman_urdu",
+    "title": "Customer reduces quantity after ordering",
+    "tags": [
+        "ordering",
+        "correction"
+    ],
+    "turns": [
+        {
+            "customer": "3 zinger burger chahiye",
+            "expect": {
+                "cart_lines_exactly": [
+                    {
+                        "item": "Zinger Burger",
+                        "quantity": 3
+                    }
+                ]
+            }
+        },
+        {
+            "customer": "sorry, sirf 2 kar dein",
+            "expect": {
+                "cart_lines_exactly": [
+                    {
+                        "item": "Zinger Burger",
+                        "quantity": 2
+                    }
+                ],
+                "no_order_created": true
+            }
+        }
+    ]
+}

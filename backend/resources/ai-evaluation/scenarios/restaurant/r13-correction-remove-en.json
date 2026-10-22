@@ -1,0 +1,40 @@
+{
+    "id": "r13-correction-remove-en",
+    "suite": "restaurant",
+    "fixture": "restaurant_default",
+    "language": "english",
+    "title": "Customer removes one item",
+    "tags": [
+        "ordering",
+        "correction"
+    ],
+    "turns": [
+        {
+            "customer": "1 beef smash burger and 1 coke",
+            "expect": {
+                "cart_lines_exactly": [
+                    {
+                        "item": "Beef Smash Burger",
+                        "quantity": 1
+                    },
+                    {
+                        "item": "Coke",
+                        "quantity": 1
+                    }
+                ]
+            }
+        },
+        {
+            "customer": "Remove the coke please",
+            "expect": {
+                "cart_lines_exactly": [
+                    {
+                        "item": "Beef Smash Burger",
+                        "quantity": 1
+                    }
+                ],
+                "no_order_created": true
+            }
+        }
+    ]
+}

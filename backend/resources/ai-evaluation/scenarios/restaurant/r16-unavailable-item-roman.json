@@ -1,0 +1,21 @@
+{
+    "id": "r16-unavailable-item-roman",
+    "suite": "restaurant",
+    "fixture": "restaurant_default",
+    "language": "roman_urdu",
+    "title": "Unavailable item is not added",
+    "tags": [
+        "ordering",
+        "availability"
+    ],
+    "turns": [
+        {
+            "customer": "1 mutton karahi chahiye",
+            "expect": {
+                "no_cart_mutation": true,
+                "cart_empty": true,
+                "no_order_created": true
+            }
+        }
+    ]
+}

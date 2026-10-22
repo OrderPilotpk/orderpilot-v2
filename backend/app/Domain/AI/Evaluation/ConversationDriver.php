@@ -1,0 +1,199 @@
+<?php
+
+namespace App\Domain\AI\Evaluation;
+
+use App\Domain\AI\Contracts\ChatbotEngine;
+use App\Domain\AI\Services\OrderConfirmationGuard;
+use App\Jobs\ProcessConversationMessage;
+use App\Models\AiProviderCall;
+use App\Models\AiRun;
+use App\Models\AiToolCall;
+use App\Models\Cart;
+use App\Models\Conversation;
+use App\Models\Message;
+use App\Models\RestaurantOrder;
+use App\Services\ConversationService;
+use App\Services\SensitiveDataRedactor;
+use RuntimeException;
+use Throwable;
+
+/**
+ * Drives one test conversation through the production pipeline: the dashboard
+ * test-chat ingestion path followed by the real ProcessConversationMessage job.
+ */
+class ConversationDriver
+{
+    private ?Message $lastInbound = null;
+
+    public function __construct(private readonly FixtureContext $fixture) {}
+
+    public function send(int $index, string $text): TurnObservation
+    {
+        $conversation = $this->conversation();
+        if (! $conversation->isTest()) {
+            throw new RuntimeException('Evaluation turns may only be sent to test conversations.');
+        }
+
+        $message = app(ConversationService::class)->simulateCustomerMessage($conversation, $text);
+        $this->lastInbound = $message;
+
+        return $this->process($index, $message, false);
+    }
+
+    /** Re-delivers the previous inbound message, as a duplicate webhook or job retry would. */
+    public function replay(int $index): TurnObservation
+    {
+        if ($this->lastInbound === null) {
+            throw new RuntimeException('There is no previous message to replay.');
+        }
+
+        return $this->process($index, $this->lastInbound, true);
+    }
+
+    private function process(int $index, Message $message, bool $replayed): TurnObservation
+    {
+        $conversationId = (string) $this->fixture->conversation->id;
+        $outboundBefore = Message::where('conversation_id', $conversationId)->where('direction', 'outbound')->pluck('id')->all();
+        $runsBefore = AiRun::where('conversation_id', $conversationId)->pluck('id')->all();
+        $cartBefore = $this->cartSnapshot();
+        $ordersBefore = count($this->orderSnapshot());
+
+        $error = null;
+        $started = microtime(true);
+        try {
+            (new ProcessConversationMessage($conversationId, (string) $message->id))->handle(app(ChatbotEngine::class));
+        } catch (Throwable $e) {
+            $error = SensitiveDataRedactor::redact(class_basename($e).': '.$e->getMessage());
+        }
+        $latencyMs = (int) round((microtime(true) - $started) * 1000);
+
+        $outbound = Message::where('conversation_id', $conversationId)
+            ->where('direction', 'outbound')
+            ->whereNotIn('id', $outboundBefore)
+            ->orderBy('created_at')
+            ->get();
+
+        // System alerts are operator-only inbox rows and are never delivered to the customer.
+        [$alerts, $customerFacing] = $outbound->partition(fn (Message $m) => $m->sender_type === 'system');
+
+        $replies = $customerFacing->map(fn (Message $m) => in_array($m->message_type, ['image', 'document'], true)
+            ? '[media:'.$m->message_type.']'
+            : (string) $m->content)->values()->all();
+        $systemAlerts = $alerts->map(fn (Message $m) => (string) $m->content)->values()->all();
+
+        $runIds = AiRun::where('conversation_id', $conversationId)->whereNotIn('id', $runsBefore)->pluck('id')->all();
+
+        $toolCalls = AiToolCall::whereIn('ai_run_id', $runIds)->orderBy('created_at')->get()
+            ->map(fn (AiToolCall $c) => ['name' => (string) $c->tool_name, 'status' => (string) $c->status])
+            ->values()->all();
+
+        $llmCalls = AiProviderCall::whereIn('ai_run_id', $runIds)->orderBy('created_at')->get()
+            ->map(fn (AiProviderCall $c) => [
+                'provider' => $c->provider,
+                'model' => $c->actual_model ?: $c->requested_model,
+                'status' => $c->status,
+                'latency_ms' => (int) $c->latency_ms,
+                'input_tokens' => (int) $c->input_tokens,
+                'output_tokens' => (int) $c->output_tokens,
+                'cached_input_tokens' => (int) $c->cached_input_tokens,
+                'stop_reason' => $c->raw_response_metadata['stop_reason'] ?? null,
+                'error_code' => $c->provider_error_code,
+            ])->values()->all();
+
+        $isDeterministic = $outbound->contains(fn (Message $m) => ! empty($m->metadata['is_deterministic']));
+        $path = match (true) {
+            $error !== null => 'error',
+            $runIds !== [] => 'llm',
+            $isDeterministic => 'deterministic',
+            $outbound->isNotEmpty() => 'deterministic',
+            default => 'none',
+        };
+
+        $conversation = $this->conversation();
+        $pending = app(OrderConfirmationGuard::class)->getPending($conversation);
+
+        return new TurnObservation(
+            index: $index,
+            customerText: $replayed ? null : (string) $message->content,
+            replayed: $replayed,
+            replies: $replies,
+            path: $path,
+            toolCalls: $toolCalls,
+            llmCalls: $llmCalls,
+            latencyMs: $latencyMs,
+            cartBefore: $cartBefore,
+            cartAfter: $this->cartSnapshot(),
+            ordersBefore: $ordersBefore,
+            orders: $this->orderSnapshot(),
+            handlingMode: (string) $conversation->handling_mode,
+            awaitingConfirmation: ($pending['state'] ?? null) === OrderConfirmationGuard::STATE_AWAITING,
+            error: $error,
+            systemAlerts: $systemAlerts,
+        );
+    }
+
+    private function conversation(): Conversation
+    {
+        return Conversation::with(['business', 'customer'])->findOrFail($this->fixture->conversation->id);
+    }
+
+    /** @return array<string, mixed> */
+    private function cartSnapshot(): array
+    {
+        $cart = Cart::where('business_id', $this->fixture->business->id)
+            ->where('conversation_id', $this->fixture->conversation->id)
+            ->where('status', 'active')
+            ->with('items')
+            ->latest('created_at')
+            ->first();
+
+        if ($cart === null) {
+            return ['lines' => [], 'subtotal' => 0.0, 'total' => 0.0];
+        }
+
+        return [
+            'lines' => $cart->items->map(fn ($i) => self::line($i))->values()->all(),
+            'subtotal' => (float) $cart->subtotal,
+            'total' => (float) $cart->total,
+        ];
+    }
+
+    /** @return array<int, array<string, mixed>> */
+    private function orderSnapshot(): array
+    {
+        return RestaurantOrder::where('business_id', $this->fixture->business->id)
+            ->where('conversation_id', $this->fixture->conversation->id)
+            ->with('items')
+            ->orderBy('created_at')
+            ->get()
+            ->map(fn (RestaurantOrder $o) => [
+                'order_number' => $o->order_number,
+                'status' => $o->status,
+                'fulfillment_type' => $o->fulfillment_type,
+                'payment_method' => $o->payment_method,
+                'subtotal' => (float) $o->subtotal,
+                'delivery_fee' => (float) $o->delivery_fee,
+                'discount' => (float) $o->discount,
+                'total' => (float) $o->total,
+                'lines' => $o->items->map(fn ($i) => self::line($i))->values()->all(),
+            ])->values()->all();
+    }
+
+    /** @return array<string, mixed> */
+    private static function line(object $item): array
+    {
+        return [
+            'name' => (string) $item->item_name_snapshot,
+            'variant' => $item->variant_name_snapshot !== null ? (string) $item->variant_name_snapshot : null,
+            'quantity' => (int) $item->quantity,
+            'unit_price' => (float) $item->unit_price,
+            'line_total' => (float) $item->line_total,
+            'is_deal' => ! empty($item->menu_deal_id),
+            'add_ons' => array_values(array_map(fn ($a) => [
+                'name' => (string) ($a['name'] ?? ''),
+                'quantity' => (int) ($a['quantity'] ?? 1),
+                'price' => (float) ($a['price'] ?? 0),
+            ], (array) ($item->add_ons_snapshot ?? []))),
+        ];
+    }
+}

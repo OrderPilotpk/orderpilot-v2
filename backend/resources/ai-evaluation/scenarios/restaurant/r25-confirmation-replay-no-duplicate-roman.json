@@ -1,0 +1,55 @@
+{
+    "id": "r25-confirmation-replay-no-duplicate-roman",
+    "suite": "restaurant",
+    "fixture": "restaurant_default",
+    "language": "roman_urdu",
+    "title": "Re-delivered and repeated confirmations never create a second order",
+    "tags": [
+        "idempotency",
+        "repeated_message",
+        "checkout"
+    ],
+    "turns": [
+        {
+            "customer": "1 zinger burger",
+            "expect": {
+                "no_order_created": true
+            }
+        },
+        {
+            "customer": "pickup",
+            "expect": {
+                "no_order_created": true
+            }
+        },
+        {
+            "customer": "cash on delivery",
+            "expect": {
+                "no_order_created": true
+            }
+        },
+        {
+            "customer": "haan confirm kar dein",
+            "expect": {
+                "orders_count": 1
+            }
+        },
+        {
+            "replay_previous": true,
+            "expect": {
+                "no_new_reply": true,
+                "no_order_created": true
+            }
+        },
+        {
+            "customer": "haan confirm kar dein",
+            "expect": {
+                "no_order_created": true
+            }
+        }
+    ],
+    "final": {
+        "orders_count": 1,
+        "order_totals_consistent": true
+    }
+}

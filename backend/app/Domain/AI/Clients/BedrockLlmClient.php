@@ -31,6 +31,8 @@ class BedrockLlmClient implements AiLlmClient
 
     private int $maxTokens;
 
+    private ?int $maxTokensOverride;
+
     private mixed $bedrockClient;
 
     private ?BedrockProviderCallRecorder $providerCallRecorder;
@@ -47,6 +49,7 @@ class BedrockLlmClient implements AiLlmClient
         $this->model = $model ?: (string) Config::get('ai.bedrock.managed_model', 'apac.amazon.nova-lite-v1:0');
         $this->temperature = $temperature !== null ? $temperature : (float) Config::get('ai.bedrock.temperature', 0.2);
         $this->maxTokens = $maxTokens ?: (int) Config::get('ai.bedrock.max_tokens', 2048);
+        $this->maxTokensOverride = $maxTokens ?: null;
         $this->bedrockClient = $bedrockClient;
         $this->providerCallRecorder = $providerCallRecorder;
     }
@@ -79,6 +82,8 @@ class BedrockLlmClient implements AiLlmClient
         }
 
         $activeModel = $meteringContext->requestedModel ?: $this->model;
+        // Resolve before metering so invalid model configuration never leaves a prepared, unfinalized call.
+        $profile = BedrockModelProfile::resolve($activeModel, $this->temperature, $this->maxTokens, $this->maxTokensOverride);
         $attemptStartedAt = Carbon::now();
         $preparedAttempt = ($this->providerCallRecorder ??= app(BedrockProviderCallRecorder::class))->prepare(
             $meteringContext,
@@ -93,11 +98,12 @@ class BedrockLlmClient implements AiLlmClient
         $params = [
             'modelId' => $activeModel,
             'messages' => $bedrockMessages,
-            'inferenceConfig' => [
-                'temperature' => $this->temperature,
-                'maxTokens' => $this->maxTokens,
-            ],
+            'inferenceConfig' => $profile->inferenceConfig(),
         ];
+
+        if (! empty($profile->additionalModelRequestFields)) {
+            $params['additionalModelRequestFields'] = $profile->additionalModelRequestFields;
+        }
 
         if (!empty($systemInstruction)) {
             $params['system'] = [
@@ -181,6 +187,13 @@ class BedrockLlmClient implements AiLlmClient
         $replyTextParts = [];
 
         foreach ($contentBlocks as $block) {
+            // Reasoning is never customer-visible; keep it verbatim so the tool loop can return it.
+            if (isset($block['reasoningContent']) && is_array($block['reasoningContent'])) {
+                $assistantParts[] = AiMessagePart::reasoning($block['reasoningContent'], 'bedrock');
+
+                continue;
+            }
+
             if (isset($block['text']) && is_string($block['text'])) {
                 $rawTextParts[] = $block['text'];
                 $cleanBlockText = \App\Domain\AI\Services\AiResponseSanitizer::sanitize($block['text']);
@@ -221,8 +234,21 @@ class BedrockLlmClient implements AiLlmClient
             $cleanReply = \App\Domain\AI\Services\AiResponseSanitizer::sanitize(implode(' ', $replyTextParts));
         }
 
+        $stopReason = isset($output['stopReason']) ? (string) $output['stopReason'] : null;
+        if ($stopReason === 'max_tokens') {
+            Log::warning("Bedrock response on {$activeModel} reached the output token limit ({$profile->maxTokens}).");
+
+            // A tool request cut off by the token limit cannot be trusted to carry complete arguments.
+            if (! empty($toolCalls)) {
+                throw new \RuntimeException('Bedrock response was truncated at the output token limit during a tool request.');
+            }
+        } elseif (in_array($stopReason, ['guardrail_intervened', 'content_filtered', 'model_context_window_exceeded'], true)) {
+            Log::warning("Bedrock response on {$activeModel} stopped with reason {$stopReason}.");
+        }
+
         // Application/runtime fails closed if removing internal reasoning leaves no safe customer-visible text
         if ($cleanReply === null && empty($toolCalls)) {
+            Log::warning("Bedrock returned no usable response text on {$activeModel}.", ['stop_reason' => $stopReason]);
             throw new \RuntimeException('Bedrock returned no usable response text.');
         }
 
@@ -238,6 +264,7 @@ class BedrockLlmClient implements AiLlmClient
             rawResponse: $output,
             httpStatus: $httpStatus,
             latencyMs: $attemptLatencyMs,
+            stopReason: $stopReason,
         );
     }
 
@@ -266,6 +293,12 @@ class BedrockLlmClient implements AiLlmClient
                 if ($part instanceof AiMessagePart) {
                     if ($part->type === 'text' && $part->text !== null) {
                         $contentBlocks[] = ['text' => $part->text];
+                    } elseif ($part->type === 'reasoning') {
+                        // Only Bedrock-issued reasoning is returned, unchanged, on the assistant turn that produced it.
+                        $block = $part->providerMetadata['block'] ?? null;
+                        if ($role === 'assistant' && ($part->providerMetadata['provider'] ?? null) === 'bedrock' && is_array($block)) {
+                            $contentBlocks[] = ['reasoningContent' => $block];
+                        }
                     } elseif ($part->type === 'image' && $part->base64Data !== null) {
                         $format = match ($part->mimeType) {
                             'image/jpeg' => 'jpeg',

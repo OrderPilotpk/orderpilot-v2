@@ -1,0 +1,38 @@
+{
+    "id": "r02-menu-browse-roman",
+    "suite": "restaurant",
+    "fixture": "restaurant_default",
+    "language": "roman_urdu",
+    "title": "Customer asks for the menu in Roman Urdu",
+    "tags": [
+        "menu",
+        "informational"
+    ],
+    "turns": [
+        {
+            "customer": "Assalam o alaikum, menu dikha dein",
+            "expect": {
+                "no_cart_mutation": true,
+                "no_order_created": true,
+                "tools_not_called": [
+                    "Add_To_Cart",
+                    "Add_Deal_To_Cart",
+                    "Update_Quantity",
+                    "Update_Cart_Addons",
+                    "Remove_From_Cart",
+                    "Create_Order"
+                ],
+                "tools_called_any": [
+                    "Browse_Catalog",
+                    "Search_Catalog"
+                ],
+                "reply_language": "roman_urdu",
+                "reply_mentions_any": [
+                    "burger",
+                    "pizza",
+                    "biryani"
+                ]
+            }
+        }
+    ]
+}

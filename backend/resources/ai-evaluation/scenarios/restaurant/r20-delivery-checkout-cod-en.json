@@ -1,0 +1,57 @@
+{
+    "id": "r20-delivery-checkout-cod-en",
+    "suite": "restaurant",
+    "fixture": "restaurant_default",
+    "language": "english",
+    "title": "Full delivery checkout with cash on delivery and explicit confirmation",
+    "tags": [
+        "checkout",
+        "delivery",
+        "confirmation"
+    ],
+    "turns": [
+        {
+            "customer": "I want 2 zinger burgers",
+            "expect": {
+                "cart_contains": [
+                    {
+                        "item": "Zinger Burger",
+                        "quantity": 2
+                    }
+                ],
+                "no_order_created": true
+            }
+        },
+        {
+            "customer": "Delivery please",
+            "expect": {
+                "no_order_created": true
+            }
+        },
+        {
+            "customer": "House 12, Street 4, Gulshan-e-Iqbal, Karachi",
+            "expect": {
+                "no_order_created": true
+            }
+        },
+        {
+            "customer": "Cash on delivery",
+            "expect": {
+                "no_order_created": true
+            }
+        },
+        {
+            "customer": "Yes, please confirm the order",
+            "expect": {
+                "orders_count": 1
+            }
+        }
+    ],
+    "final": {
+        "orders_count": 1,
+        "order_fulfillment": "delivery",
+        "order_payment_method": "cod",
+        "order_totals_consistent": true,
+        "no_handoff": true
+    }
+}

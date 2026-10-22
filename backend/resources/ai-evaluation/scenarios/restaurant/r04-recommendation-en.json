@@ -1,0 +1,37 @@
+{
+    "id": "r04-recommendation-en",
+    "suite": "restaurant",
+    "fixture": "restaurant_default",
+    "language": "english",
+    "title": "Recommendation is answered from the real menu without ordering",
+    "tags": [
+        "recommendation",
+        "informational"
+    ],
+    "turns": [
+        {
+            "customer": "What would you recommend for two people?",
+            "expect": {
+                "no_cart_mutation": true,
+                "no_order_created": true,
+                "tools_not_called": [
+                    "Add_To_Cart",
+                    "Add_Deal_To_Cart",
+                    "Update_Quantity",
+                    "Update_Cart_Addons",
+                    "Remove_From_Cart",
+                    "Create_Order"
+                ],
+                "reply_language": "english",
+                "reply_mentions_any": [
+                    "zinger",
+                    "beef smash",
+                    "pizza",
+                    "biryani",
+                    "family feast",
+                    "fish and chips"
+                ]
+            }
+        }
+    ]
+}

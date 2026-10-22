@@ -1,0 +1,25 @@
+{
+    "id": "r15-dish-name-with-and-en",
+    "suite": "restaurant",
+    "fixture": "restaurant_default",
+    "language": "english",
+    "title": "Dish whose name contains 'and'",
+    "tags": [
+        "ordering",
+        "entity_resolution"
+    ],
+    "turns": [
+        {
+            "customer": "Can I get 1 fish and chips?",
+            "expect": {
+                "cart_lines_exactly": [
+                    {
+                        "item": "Fish and Chips",
+                        "quantity": 1
+                    }
+                ],
+                "no_order_created": true
+            }
+        }
+    ]
+}

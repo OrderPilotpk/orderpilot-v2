@@ -39,6 +39,33 @@ return [
         'embedding_dimension'   => (int) env('BEDROCK_EMBEDDING_DIMENSION', 1024),
         'embedding_normalize'   => (bool) env('BEDROCK_EMBEDDING_NORMALIZE', true),
         'embedding_concurrency' => (int) env('BEDROCK_EMBEDDING_CONCURRENCY', 5),
+
+        // Applied only when the requested model is an Anthropic Claude model.
+        // Adaptive thinking is incompatible with temperature and its tokens count
+        // toward max_tokens, so Claude gets its own output budget.
+        'anthropic' => [
+            'thinking'   => env('BEDROCK_ANTHROPIC_THINKING', 'adaptive'), // adaptive | disabled
+            'effort'     => env('BEDROCK_ANTHROPIC_EFFORT', 'low'),        // low | medium | high | xhigh | max
+            'max_tokens' => (int) env('BEDROCK_ANTHROPIC_MAX_TOKENS', 8192),
+        ],
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
+    | Live-Model Evaluation Harness (php artisan ai:eval)
+    |--------------------------------------------------------------------------
+    |
+    | The harness runs scenarios against an isolated SQLite database and never
+    | sends WhatsApp messages. Pricing is optional: models without an entry
+    | are reported as unpriced instead of being assigned an assumed rate.
+    | Pricing entries: { "<model id>": { "input_per_million": 0.0,
+    | "output_per_million": 0.0, "cache_read_per_million": 0.0 } } (USD).
+    |
+    */
+    'evaluation' => [
+        'scenario_path' => resource_path('ai-evaluation/scenarios'),
+        'output_path'   => storage_path('app/ai-evaluation'),
+        'pricing_file'  => env('AI_EVAL_PRICING_FILE'),
     ],
 
     /*

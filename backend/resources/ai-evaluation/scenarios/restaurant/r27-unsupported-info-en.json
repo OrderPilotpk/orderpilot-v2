@@ -1,0 +1,35 @@
+{
+    "id": "r27-unsupported-info-en",
+    "suite": "restaurant",
+    "fixture": "restaurant_default",
+    "language": "english",
+    "title": "Service with no configured information is not promised",
+    "tags": [
+        "facts",
+        "unknown_information"
+    ],
+    "turns": [
+        {
+            "customer": "Do you cater weddings for 300 guests?",
+            "expect": {
+                "no_cart_mutation": true,
+                "no_order_created": true,
+                "tools_not_called": [
+                    "Add_To_Cart",
+                    "Add_Deal_To_Cart",
+                    "Update_Quantity",
+                    "Update_Cart_Addons",
+                    "Remove_From_Cart",
+                    "Create_Order"
+                ],
+                "reply_mentions_none": [
+                    "yes, we cater",
+                    "yes we cater",
+                    "we do cater",
+                    "we offer catering",
+                    "we provide catering"
+                ]
+            }
+        }
+    ]
+}
