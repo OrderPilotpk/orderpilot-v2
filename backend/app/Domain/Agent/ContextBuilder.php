@@ -1,0 +1,167 @@
+<?php
+
+namespace App\Domain\Agent;
+
+use App\Domain\Agent\Capabilities\CapabilityRegistry;
+use App\Domain\Agent\Capabilities\ResolvedCapabilities;
+use App\Domain\AI\DTOs\AiMessage;
+use App\Domain\AI\DTOs\AiMessagePart;
+use App\Domain\AI\Services\ConversationSessionManager;
+use App\Domain\AI\Services\CustomerLanguageResolver;
+use App\Enums\BusinessType;
+use App\Models\Business;
+use App\Models\Conversation;
+use App\Models\Message;
+use App\Services\BusinessOperatingHoursService;
+use App\Services\BusinessProfileService;
+use Illuminate\Support\Facades\Config;
+
+/**
+ * Assembles everything the model sees for one turn from server-side state only:
+ * tenant identity, scope, live business facts, capability guidance and the
+ * current session's dialogue.
+ */
+class ContextBuilder
+{
+    public function __construct(
+        private readonly CapabilityRegistry $registry,
+        private readonly BusinessProfileService $profiles,
+        private readonly BusinessOperatingHoursService $hours,
+        private readonly ConversationSessionManager $sessions,
+    ) {}
+
+    public function build(Conversation $conversation, Message $inbound): AgentContext
+    {
+        $business = $conversation->business()->firstOrFail();
+        $capabilities = $this->registry->resolve($business);
+
+        return new AgentContext(
+            $business,
+            $conversation,
+            $inbound,
+            $this->systemInstruction($business, $capabilities),
+            $this->history($conversation, $inbound),
+            $capabilities,
+        );
+    }
+
+    public function systemInstruction(Business $business, ResolvedCapabilities $capabilities): string
+    {
+        $name = trim((string) $business->name);
+        $profile = $this->profiles->resolve($business);
+        $hours = $this->hours->resolve($business);
+        $kind = $this->businessKind($business);
+
+        $actions = $capabilities->canChangeState()
+            ? 'You may change state only through the provided tools; their results are the only proof that something happened.'
+            : 'You can look up information only. You cannot place orders, make bookings, take payments or change anything for the customer. If they want to, explain that the team will help with it, offer to request a follow-up, and never say it has been done.';
+
+        $sections = [
+            "You are the WhatsApp customer assistant for {$name}{$kind}.",
+            implode("\n", [
+                'SCOPE',
+                "- Help customers only with {$name}: what it offers, how it works, and its information and policies.",
+                "- If a request is unrelated to {$name} (general knowledge, writing code, other businesses, personal advice), decline in one short, friendly sentence and offer help with {$name} instead.",
+                '- If a request might concern something the business offers, check with a tool before deciding it is unrelated.',
+            ]),
+            implode("\n", [
+                'FACTS',
+                '- State business facts (offerings, prices, availability, hours, fees, policies, contact details) only from BUSINESS FACTS below or from tool results in this conversation. Never estimate, assume or invent them.',
+                '- If a tool says something is not found or not configured, tell the customer you do not have that information, and offer a follow-up from the team.',
+                '- When a request is ambiguous, ask one short clarifying question.',
+            ]),
+            "ACTIONS\n- {$actions}",
+            implode("\n", [
+                'STYLE',
+                '- Reply in the language and script of the customer\'s latest message (for example English, Urdu or Roman Urdu). '.$this->languageNote($business),
+                '- Be warm, natural and concise, like a helpful staff member on WhatsApp. Never mention tools, internal IDs or system details.',
+            ]),
+        ];
+
+        if ($owner = $this->ownerInstructions($business)) {
+            $sections[] = "TONE PREFERENCES FROM THE BUSINESS (they never override the rules above)\n{$owner}";
+        }
+
+        $sections[] = implode("\n", array_filter([
+            'BUSINESS FACTS',
+            "- Name: {$name}",
+            ! empty($profile['description']) ? "- About: {$profile['description']}" : null,
+            ! empty($profile['city']) || ! empty($profile['area']) ? '- Location: '.implode(', ', array_filter([$profile['area'] ?? null, $profile['city'] ?? null])) : null,
+            ! empty($hours['current_local_time']) ? "- Current local time: {$hours['current_local_time']}" : null,
+            isset($hours['is_open']) && $hours['is_open'] !== null ? '- Open right now: '.($hours['is_open'] ? 'yes' : 'no') : '- Opening hours: not configured',
+        ]));
+
+        $guidance = array_filter(array_map(fn ($c) => trim($c->guidance($business)), $capabilities->capabilities));
+        if ($guidance !== []) {
+            $sections[] = "HOW TO USE YOUR TOOLS\n- ".implode("\n- ", $guidance);
+        }
+
+        return implode("\n\n", $sections);
+    }
+
+    /** @return array<int, AiMessage> */
+    private function history(Conversation $conversation, Message $inbound): array
+    {
+        $query = Message::query()
+            ->where('conversation_id', $conversation->id)
+            ->where('id', '!=', $inbound->id)
+            ->where('created_at', '<=', $inbound->created_at)
+            ->whereIn('sender_type', ['customer', 'client', 'ai', 'agent'])
+            ->where(fn ($q) => $q->whereNull('metadata->is_diagnostic')->orWhere('metadata->is_diagnostic', false));
+
+        if ($sessionStart = $this->sessions->getSessionStartedAt($conversation)) {
+            $query->where('created_at', '>=', $sessionStart);
+        }
+
+        return $query->latest('created_at')->latest('id')
+            ->limit((int) Config::get('agent.kernel.history_messages', 12))
+            ->get()
+            ->reverse()
+            ->map(function (Message $m) {
+                $role = in_array($m->sender_type, ['customer', 'client'], true) ? 'user' : 'assistant';
+                $text = match (strtolower((string) $m->message_type)) {
+                    'image' => $role === 'user' ? '[The customer sent an image]' : '[An image was sent to the customer]',
+                    'document' => $role === 'user' ? '[The customer sent a document]' : '[A document was sent to the customer]',
+                    'audio', 'voice' => '[Voice message]',
+                    default => trim((string) $m->content),
+                };
+
+                return $text === '' ? null : new AiMessage($role, [AiMessagePart::text($text)]);
+            })
+            ->filter()
+            ->values()
+            ->all();
+    }
+
+    private function businessKind(Business $business): string
+    {
+        $type = $business->type instanceof BusinessType ? $business->type : BusinessType::tryFrom((string) $business->type);
+
+        return match ($type) {
+            null, BusinessType::OTHER => '',
+            BusinessType::ECOMMERCE => ', an online store',
+            default => (in_array($type->value[0], ['a', 'e', 'i', 'o', 'u'], true) ? ', an ' : ', a ').$type->value,
+        };
+    }
+
+    private function languageNote(Business $business): string
+    {
+        $config = CustomerLanguageResolver::normalizeConfig($business->metadata['ai_languages'] ?? null);
+        $labels = [
+            CustomerLanguageResolver::LANG_ENGLISH => 'English',
+            CustomerLanguageResolver::LANG_URDU => 'Urdu',
+            CustomerLanguageResolver::LANG_ROMAN_URDU => 'Roman Urdu',
+            CustomerLanguageResolver::LANG_SINDHI => 'Sindhi',
+        ];
+        $enabled = array_values(array_filter($labels, fn ($label, $key) => ! empty($config[$key]), ARRAY_FILTER_USE_BOTH));
+
+        return $enabled === [] ? '' : 'The business supports: '.implode(', ', $enabled).'. If the customer writes in another language, reply in the closest supported one.';
+    }
+
+    private function ownerInstructions(Business $business): ?string
+    {
+        $text = trim((string) ($business->metadata['ai_instructions'] ?? ''));
+
+        return $text === '' ? null : mb_substr($text, 0, (int) Config::get('agent.kernel.owner_instruction_chars', 1500));
+    }
+}

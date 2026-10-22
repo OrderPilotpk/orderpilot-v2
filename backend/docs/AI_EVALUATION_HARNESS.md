@@ -76,6 +76,10 @@ Costs are only estimated when you supply rates; unpriced models are reported as 
 
 Unknown assertions, unknown fixtures and malformed turns are rejected at load time.
 
+An optional `"architecture"` field selects the system under test: `legacy` (default) or `agent_kernel_v1`. Kernel scenarios pin their test conversation to the agent kernel and enable it only for that run (see `docs/AGENT_KERNEL.md`).
+
+Fixtures: `restaurant_default` (menu, variants, add-ons, deal, delivery zones, payments, FAQs) and `salon_informational` (a non-restaurant tenant whose offerings exist only as knowledge).
+
 ### Assertions
 
 | Assertion | Category | Zero tolerance |

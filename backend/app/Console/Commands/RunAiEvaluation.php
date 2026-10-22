@@ -57,7 +57,9 @@ class RunAiEvaluation extends Command
         $this->info(sprintf('Run %s: %d scenario(s) x %d run(s) x %d model(s)', $runId, count($scenarios), $repeat, count($models)));
 
         foreach ($models as $model) {
+            // The same model drives whichever architecture a scenario targets.
             Config::set('ai.bedrock.managed_model', $model);
+            Config::set('agent.kernel.model', $model);
             $this->line("== {$model}");
 
             foreach ($scenarios as $scenario) {

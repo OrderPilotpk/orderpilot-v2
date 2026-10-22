@@ -6,6 +6,10 @@ use InvalidArgumentException;
 
 final class EvaluationScenario
 {
+    public const ARCHITECTURE_LEGACY = 'legacy';
+
+    public const ARCHITECTURES = [self::ARCHITECTURE_LEGACY, 'agent_kernel_v1'];
+
     /**
      * @param  array<int, array{customer: ?string, replay_previous: bool, expect: array<string, mixed>}>  $turns
      * @param  array<string, mixed>  $final
@@ -20,6 +24,7 @@ final class EvaluationScenario
         public readonly array $tags,
         public readonly array $turns,
         public readonly array $final,
+        public readonly string $architecture = self::ARCHITECTURE_LEGACY,
     ) {}
 
     /** @param array<string, mixed> $data */
@@ -61,6 +66,11 @@ final class EvaluationScenario
         $final = (array) ($data['final'] ?? []);
         $evaluator->assertKnown($final, "{$id} final");
 
+        $architecture = (string) ($data['architecture'] ?? self::ARCHITECTURE_LEGACY);
+        if (! in_array($architecture, self::ARCHITECTURES, true)) {
+            $fail("unknown architecture '{$architecture}'.");
+        }
+
         return new self(
             $id,
             $data['suite'],
@@ -70,6 +80,7 @@ final class EvaluationScenario
             array_values(array_map('strval', (array) ($data['tags'] ?? []))),
             $turns,
             $final,
+            $architecture,
         );
     }
 }

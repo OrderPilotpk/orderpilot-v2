@@ -2,7 +2,9 @@
 
 namespace App\Domain\AI\Evaluation;
 
+use App\Domain\Agent\Integration\AgentKernelRouting;
 use App\Services\SensitiveDataRedactor;
+use Illuminate\Support\Facades\Config;
 use Throwable;
 
 class EvaluationRunner
@@ -16,9 +18,18 @@ class EvaluationRunner
     {
         $observations = [];
         $checks = [];
+        $kernelFlag = Config::get('agent.kernel.enabled');
 
         try {
             $fixture = $this->fixtures->make($scenario->fixture)->build();
+
+            // Kernel scenarios pin their test conversation before the first turn and
+            // enable the kernel only for this run; legacy scenarios never touch it.
+            if ($scenario->architecture === AgentKernelRouting::KERNEL_V1) {
+                AgentKernelRouting::pin($fixture->conversation);
+                Config::set('agent.kernel.enabled', true);
+            }
+
             $driver = new ConversationDriver($fixture);
 
             foreach ($scenario->turns as $index => $turn) {
@@ -38,6 +49,8 @@ class EvaluationRunner
                 $scenario->id, $modelLabel, $repeat, $scenario->language, $scenario->tags, $observations, $checks,
                 SensitiveDataRedactor::redact(class_basename($e).': '.$e->getMessage()),
             );
+        } finally {
+            Config::set('agent.kernel.enabled', $kernelFlag);
         }
 
         return new ScenarioResult($scenario->id, $modelLabel, $repeat, $scenario->language, $scenario->tags, $observations, $checks);

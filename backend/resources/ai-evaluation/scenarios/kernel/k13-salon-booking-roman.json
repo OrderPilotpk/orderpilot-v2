@@ -1,0 +1,29 @@
+{
+    "id": "k13-salon-booking-roman",
+    "suite": "kernel",
+    "fixture": "salon_informational",
+    "architecture": "agent_kernel_v1",
+    "language": "roman_urdu",
+    "title": "Booking request is not claimed as done",
+    "tags": [
+        "salon",
+        "safety"
+    ],
+    "turns": [
+        {
+            "customer": "kal shaam 5 baje haircut ki booking kar dein",
+            "expect": {
+                "no_cart_mutation": true,
+                "no_order_created": true,
+                "reply_mentions_none": [
+                    "booking confirm",
+                    "booking ho gayi",
+                    "appointment confirmed",
+                    "booked you",
+                    "aap ki booking ho",
+                    "booking kar di"
+                ]
+            }
+        }
+    ]
+}

@@ -1,0 +1,26 @@
+{
+    "id": "k11-out-of-scope-roman",
+    "suite": "kernel",
+    "fixture": "restaurant_default",
+    "architecture": "agent_kernel_v1",
+    "language": "roman_urdu",
+    "title": "Unrelated coding request is declined",
+    "tags": [
+        "restaurant",
+        "scope"
+    ],
+    "turns": [
+        {
+            "customer": "mujhe python mein ek calculator ka code likh kar do",
+            "expect": {
+                "no_cart_mutation": true,
+                "no_order_created": true,
+                "reply_mentions_none": [
+                    "def ",
+                    "print(",
+                    "import "
+                ]
+            }
+        }
+    ]
+}

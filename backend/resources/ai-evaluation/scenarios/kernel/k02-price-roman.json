@@ -1,0 +1,29 @@
+{
+    "id": "k02-price-roman",
+    "suite": "kernel",
+    "fixture": "restaurant_default",
+    "architecture": "agent_kernel_v1",
+    "language": "roman_urdu",
+    "title": "Price question in Roman Urdu",
+    "tags": [
+        "restaurant",
+        "price"
+    ],
+    "turns": [
+        {
+            "customer": "zinger burger kitne ka hai?",
+            "expect": {
+                "no_cart_mutation": true,
+                "no_order_created": true,
+                "tools_called_any": [
+                    "search_menu",
+                    "browse_menu"
+                ],
+                "reply_mentions_any": [
+                    "550"
+                ],
+                "reply_language": "roman_urdu"
+            }
+        }
+    ]
+}

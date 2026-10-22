@@ -2,6 +2,8 @@
 
 namespace App\Jobs;
 
+use App\Domain\Agent\Integration\AgentKernelConversationHandler;
+use App\Domain\Agent\Integration\AgentKernelRouting;
 use App\Domain\AI\Contracts\ChatbotEngine;
 use App\Domain\AI\Metering\AiMeteringUnavailableException;
 use App\Domain\AI\Metering\AiProviderAttemptFinalizationException;
@@ -110,6 +112,13 @@ class ProcessConversationMessage implements ShouldQueue
             }
 
             $connection = $preflight->connection;
+
+            // Phase 1 agent kernel: owns only explicitly pinned test conversations (flag-gated, off by default).
+            if (AgentKernelRouting::handles($conversation)) {
+                app(AgentKernelConversationHandler::class)->handle($conversation, $message);
+
+                return;
+            }
 
             // 4. Explicit slash control commands bypass the bot; natural-language resets use Reset_Session.
             $sessionManager = app(ConversationSessionManager::class);
