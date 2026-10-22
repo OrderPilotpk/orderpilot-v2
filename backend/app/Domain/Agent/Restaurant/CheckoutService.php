@@ -13,9 +13,9 @@ use App\Models\RestaurantOrder;
 use App\Services\BusinessPaymentMethodService;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use InvalidArgumentException;
-use RuntimeException;
 
 /**
  * Consent protocol for restaurant orders.
@@ -30,7 +30,8 @@ use RuntimeException;
  *                independent classifier reads that message as consent. The
  *                consuming message is unique, and the order idempotency key is
  *                derived from the request, so retries and replays cannot create a
- *                second order.
+ *                second order. The committed order is then compared line for line
+ *                with the confirmed snapshot; any difference rolls everything back.
  */
 class CheckoutService
 {
@@ -40,6 +41,7 @@ class CheckoutService
         private readonly ConsentClassifier $classifier,
         private readonly RestaurantOrderService $orders,
         private readonly BusinessPaymentMethodService $payments,
+        private readonly CommittedOrderVerifier $verifier,
     ) {}
 
     /** @throws DraftChangeRejected */
@@ -189,8 +191,22 @@ class CheckoutService
                 throw new DraftChangeRejected('ORDER_REJECTED', Str::before($e->getMessage(), ':') === $e->getMessage() ? $e->getMessage() : trim(Str::after($e->getMessage(), ':')), ['code' => Str::before($e->getMessage(), ':')]);
             }
 
-            $order = RestaurantOrder::where('business_id', $context->businessId())->findOrFail($result['order_id']);
-            $this->assertMatchesSummary($order, $snapshot);
+            $order = RestaurantOrder::where('business_id', $context->businessId())
+                ->where('conversation_id', $context->conversationId())
+                ->with('items')
+                ->findOrFail($result['order_id']);
+
+            // createFromCart() reads the cart itself; the committed contents must equal what the customer confirmed.
+            $mismatches = $this->verifier->mismatches($order, $snapshot);
+            if ($mismatches !== []) {
+                Log::critical('Agent order did not match its confirmed summary; commit rolled back.', [
+                    'business_id' => $context->businessId(),
+                    'confirmation_id' => (string) $request->id,
+                    'mismatches' => $mismatches,
+                ]);
+
+                throw new DraftChangeRejected('ORDER_VERIFICATION_FAILED', 'The order could not be placed because it no longer matched the confirmed summary. Nothing was placed; review the order and request a new summary.');
+            }
 
             $request->forceFill(['order_id' => $order->id])->save();
             $transaction->forceFill([
@@ -254,17 +270,6 @@ class CheckoutService
                 AgentTransaction::whereKey($locked->transaction_id)->update(['state' => AgentTransaction::STATE_OPEN, 'updated_at' => now()]);
             }
         });
-    }
-
-    /** Defence in depth: the committed order must equal the summary the customer agreed to. */
-    private function assertMatchesSummary(RestaurantOrder $order, array $snapshot): void
-    {
-        $same = fn ($a, $b) => abs((float) $a - (float) $b) < 0.005;
-        if (! $same($order->subtotal, $snapshot['subtotal']) || ! $same($order->delivery_fee, $snapshot['delivery_fee'])
-            || ! $same($order->total, $snapshot['total']) || $order->payment_method !== $snapshot['payment_method']
-            || $order->fulfillment_type !== $snapshot['fulfillment_type']) {
-            throw new RuntimeException('Committed order does not match the confirmed summary; the order was rolled back.');
-        }
     }
 
     /**

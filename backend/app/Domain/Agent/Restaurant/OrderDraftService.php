@@ -110,6 +110,7 @@ class OrderDraftService
                 'price' => round((float) ($a['price'] ?? 0), 2),
             ], (array) ($item->add_ons_snapshot ?? []))),
             'line_total' => round((float) $item->line_total, 2),
+            'notes' => trim((string) $item->special_instructions) !== '' ? trim((string) $item->special_instructions) : null,
         ])->all();
 
         $subtotal = round(array_sum(array_column($lines, 'line_total')), 2);
