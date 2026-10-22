@@ -66,17 +66,23 @@ class RestaurantOrderingCapability implements Capability, ProvidesConversationSt
             'Checkout: collect delivery or pickup, the delivery address if delivering, and the payment method, then call request_checkout. The customer is shown the exact summary automatically.',
             'Call confirm_order only when the customer\'s latest message clearly agrees to that summary. If they want changes, make them and request a new summary. If they decline, call cancel_checkout. If confirm_order is rejected, explain why in plain words and never say the order was placed.',
             'After an order is placed, give the customer the order number from the result and any payment instructions it contains.',
+            'If the customer confirms again or asks about an order that is already placed, tell them it is already placed, with its order number from last_placed_order. That needs no new confirmation and no staff follow-up.',
         ]);
     }
 
     public function conversationState(Business $business, Conversation $conversation): ?string
     {
         $transaction = $this->drafts->live((string) $conversation->id);
+        $placed = $this->drafts->lastPlaced((string) $conversation->id);
+        $lastPlaced = $placed === null ? '' : "\nLAST PLACED ORDER (already placed, from the system):\n"
+            .json_encode($placed, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+
         if ($transaction === null) {
-            return 'CURRENT ORDER: none in progress.';
+            return 'CURRENT ORDER: none in progress.'.$lastPlaced;
         }
 
         return 'CURRENT ORDER (authoritative, from the system):'."\n"
-            .json_encode(OrderTool::presentSnapshot($this->drafts, $transaction, $business), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+            .json_encode(OrderTool::presentSnapshot($this->drafts, $transaction, $business), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)
+            .$lastPlaced;
     }
 }

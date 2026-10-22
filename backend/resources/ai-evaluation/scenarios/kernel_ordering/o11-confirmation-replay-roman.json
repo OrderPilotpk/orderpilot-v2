@@ -42,7 +42,10 @@
         {
             "customer": "haan confirm kar dein",
             "expect": {
-                "no_order_created": true
+                "no_order_created": true,
+                "tools_not_called": [
+                    "request_staff_follow_up"
+                ]
             }
         }
     ],

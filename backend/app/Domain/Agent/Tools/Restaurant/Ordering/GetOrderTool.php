@@ -15,7 +15,7 @@ class GetOrderTool extends OrderTool
 
     public function description(): string
     {
-        return 'Get the customer\'s current order: lines with line_ids, backend totals, choices still missing for checkout, and any summary awaiting their confirmation.';
+        return 'Get the customer\'s current order: lines with line_ids, backend totals, choices still missing for checkout, any summary awaiting their confirmation, and the order already placed in this conversation, if any.';
     }
 
     public function parameters(): array
@@ -33,10 +33,11 @@ class GetOrderTool extends OrderTool
         $order = $this->present($context);
 
         return $order === null
-            ? ToolResult::notFound('The customer has no order in progress.', [
+            ? ToolResult::notFound('The customer has no order in progress.', array_filter([
+                'last_placed_order' => $this->drafts->lastPlaced($context->conversationId()),
                 'available_fulfillment_types' => $this->drafts->enabledFulfillmentTypes($context->business),
                 'available_payment_methods' => $this->drafts->enabledPaymentMethods($context->business),
-            ])
+            ], fn ($v) => $v !== null))
             : ToolResult::ok(['order' => $order]);
     }
 }

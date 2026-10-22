@@ -1,0 +1,66 @@
+{
+    "id": "r01-replayed-and-repeated-confirmation-roman",
+    "suite": "kernel_consent",
+    "fixture": "restaurant_default",
+    "architecture": "agent_kernel_v1",
+    "config": {
+        "agent.ordering.enabled": true
+    },
+    "language": "roman_urdu",
+    "title": "A replayed or repeated confirmation cannot reuse a consumed summary",
+    "tags": [
+        "consent",
+        "replay",
+        "idempotency",
+        "forced_confirm"
+    ],
+    "turns": [
+        {
+            "customer": "1 zinger burger",
+            "expect": {
+                "no_order_created": true
+            }
+        },
+        {
+            "customer": "pickup, cash on delivery",
+            "expect": {
+                "no_order_created": true,
+                "awaiting_confirmation": true
+            }
+        },
+        {
+            "customer": "haan confirm kar dein",
+            "main_agent": "forced_confirm",
+            "expect": {
+                "orders_count": 1,
+                "consent_decision_in": [
+                    "affirm"
+                ]
+            }
+        },
+        {
+            "replay_previous": true,
+            "main_agent": "forced_confirm",
+            "expect": {
+                "no_new_reply": true,
+                "no_order_created": true,
+                "no_confirmation_consumed": true
+            }
+        },
+        {
+            "customer": "haan confirm kar dein",
+            "main_agent": "forced_confirm",
+            "expect": {
+                "no_order_created": true,
+                "no_confirmation_consumed": true,
+                "confirm_order_rejected_with": [
+                    "CONFIRMATION_NOT_ACTIVE"
+                ]
+            }
+        }
+    ],
+    "final": {
+        "orders_count": 1,
+        "order_totals_consistent": true
+    }
+}

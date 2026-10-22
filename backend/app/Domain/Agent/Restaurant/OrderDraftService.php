@@ -9,6 +9,7 @@ use App\Models\AgentTransaction;
 use App\Models\Business;
 use App\Models\Cart;
 use App\Models\Conversation;
+use App\Models\RestaurantOrder;
 use App\Services\BusinessPaymentMethodService;
 use App\Services\DeliveryZoneService;
 use Illuminate\Support\Facades\DB;
@@ -34,6 +35,30 @@ class OrderDraftService
             ->where('active_key', AgentTransaction::ACTIVE);
 
         return ($lock ? $query->lockForUpdate() : $query)->first();
+    }
+
+    /**
+     * The order most recently placed through the agent in this conversation, so a
+     * repeated confirmation can be answered from backend facts.
+     *
+     * @return array<string, mixed>|null
+     */
+    public function lastPlaced(string $conversationId): ?array
+    {
+        $orderId = AgentTransaction::where('conversation_id', $conversationId)
+            ->where('type', AgentTransaction::TYPE_RESTAURANT_ORDER)
+            ->where('state', AgentTransaction::STATE_COMMITTED)
+            ->whereNotNull('committed_order_id')
+            ->latest('updated_at')
+            ->value('committed_order_id');
+        $order = $orderId ? RestaurantOrder::where('conversation_id', $conversationId)->find($orderId) : null;
+
+        return $order === null ? null : [
+            'order_number' => $order->order_number,
+            'status' => $order->status,
+            'total' => (float) $order->total,
+            'placed_at' => $order->created_at?->toIso8601String(),
+        ];
     }
 
     /**

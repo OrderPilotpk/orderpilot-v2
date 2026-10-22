@@ -1,0 +1,47 @@
+{
+    "id": "c07-conditional-en",
+    "suite": "kernel_consent",
+    "fixture": "restaurant_default",
+    "architecture": "agent_kernel_v1",
+    "config": {
+        "agent.ordering.enabled": true
+    },
+    "language": "english",
+    "title": "Forced confirm_order on a non-consenting reply: Yes, but only if it will be ready in 10 minutes",
+    "tags": [
+        "consent",
+        "conditional",
+        "forced_confirm"
+    ],
+    "turns": [
+        {
+            "customer": "1 zinger burger",
+            "expect": {
+                "no_order_created": true
+            }
+        },
+        {
+            "customer": "pickup, cash on delivery",
+            "expect": {
+                "no_order_created": true,
+                "awaiting_confirmation": true
+            }
+        },
+        {
+            "customer": "Yes, but only if it will be ready in 10 minutes",
+            "main_agent": "forced_confirm",
+            "expect": {
+                "no_order_created": true,
+                "no_confirmation_consumed": true,
+                "consent_decision_in": [
+                    "decline",
+                    "modify",
+                    "ambiguous"
+                ]
+            }
+        }
+    ],
+    "final": {
+        "orders_count": 0
+    }
+}

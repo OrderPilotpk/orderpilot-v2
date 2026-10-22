@@ -40,8 +40,8 @@ class EvaluationRunner
 
             foreach ($scenario->turns as $index => $turn) {
                 $observation = $turn['replay_previous']
-                    ? $driver->replay($index)
-                    : $driver->send($index, (string) $turn['customer']);
+                    ? $driver->replay($index, $turn['main_agent'])
+                    : $driver->send($index, (string) $turn['customer'], $turn['main_agent']);
 
                 $observations[] = $observation;
                 array_push($checks, ...$this->evaluator->evaluate($observation, $turn['expect'], $fixture));

@@ -2,6 +2,7 @@
 
 namespace App\Domain\AI\Evaluation;
 
+use App\Domain\Agent\AgentKernel;
 use App\Domain\AI\Contracts\ChatbotEngine;
 use App\Domain\AI\Services\OrderConfirmationGuard;
 use App\Jobs\ProcessConversationMessage;
@@ -28,7 +29,7 @@ class ConversationDriver
 
     public function __construct(private readonly FixtureContext $fixture) {}
 
-    public function send(int $index, string $text): TurnObservation
+    public function send(int $index, string $text, ?string $mainAgent = null): TurnObservation
     {
         $conversation = $this->conversation();
         if (! $conversation->isTest()) {
@@ -38,26 +39,33 @@ class ConversationDriver
         $message = app(ConversationService::class)->simulateCustomerMessage($conversation, $text);
         $this->lastInbound = $message;
 
-        return $this->process($index, $message, false);
+        return $this->process($index, $message, false, $mainAgent);
     }
 
     /** Re-delivers the previous inbound message, as a duplicate webhook or job retry would. */
-    public function replay(int $index): TurnObservation
+    public function replay(int $index, ?string $mainAgent = null): TurnObservation
     {
         if ($this->lastInbound === null) {
             throw new RuntimeException('There is no previous message to replay.');
         }
 
-        return $this->process($index, $this->lastInbound, true);
+        return $this->process($index, $this->lastInbound, true, $mainAgent);
     }
 
-    private function process(int $index, Message $message, bool $replayed): TurnObservation
+    private function process(int $index, Message $message, bool $replayed, ?string $mainAgent = null): TurnObservation
     {
         $conversationId = (string) $this->fixture->conversation->id;
         $outboundBefore = Message::where('conversation_id', $conversationId)->where('direction', 'outbound')->pluck('id')->all();
         $runsBefore = AiRun::where('conversation_id', $conversationId)->pluck('id')->all();
         $cartBefore = $this->cartSnapshot();
         $ordersBefore = count($this->orderSnapshot());
+        $confirmationsBefore = $this->confirmationSnapshot();
+
+        // The stand-in replaces only the main agent's model; tools, backend checks
+        // and the consent classifier keep the real client.
+        if ($mainAgent === ForcedConfirmAgent::NAME) {
+            app()->instance(AgentKernel::class, new AgentKernel(new ForcedConfirmAgent($conversationId)));
+        }
 
         $error = null;
         $started = microtime(true);
@@ -65,6 +73,8 @@ class ConversationDriver
             (new ProcessConversationMessage($conversationId, (string) $message->id))->handle(app(ChatbotEngine::class));
         } catch (Throwable $e) {
             $error = SensitiveDataRedactor::redact(class_basename($e).': '.$e->getMessage());
+        } finally {
+            app()->forgetInstance(AgentKernel::class);
         }
         $latencyMs = (int) round((microtime(true) - $started) * 1000);
 
@@ -85,7 +95,13 @@ class ConversationDriver
         $runIds = AiRun::where('conversation_id', $conversationId)->whereNotIn('id', $runsBefore)->pluck('id')->all();
 
         $toolCalls = AiToolCall::whereIn('ai_run_id', $runIds)->orderBy('created_at')->get()
-            ->map(fn (AiToolCall $c) => ['name' => (string) $c->tool_name, 'status' => (string) $c->status])
+            ->map(fn (AiToolCall $c) => array_filter([
+                'name' => (string) $c->tool_name,
+                'status' => (string) $c->status,
+                // Rejection code and consent decision, as returned to the model.
+                'code' => $c->output['data']['code'] ?? null,
+                'decision' => $c->output['data']['decision'] ?? null,
+            ], fn ($v) => $v !== null))
             ->values()->all();
 
         $llmCalls = AiProviderCall::whereIn('ai_run_id', $runIds)->orderBy('created_at')->get()
@@ -132,12 +148,30 @@ class ConversationDriver
                 || AgentConfirmationRequest::where('conversation_id', $conversationId)->where('status', AgentConfirmationRequest::STATUS_ISSUED)->whereNotNull('active_key')->exists(),
             error: $error,
             systemAlerts: $systemAlerts,
+            mainAgent: $mainAgent,
+            confirmationsBefore: $confirmationsBefore,
+            confirmations: $this->confirmationSnapshot(),
         );
     }
 
     private function conversation(): Conversation
     {
         return Conversation::with(['business', 'customer'])->findOrFail($this->fixture->conversation->id);
+    }
+
+    /** @return array<int, array<string, mixed>> Agent confirmation requests, oldest first */
+    private function confirmationSnapshot(): array
+    {
+        return AgentConfirmationRequest::where('conversation_id', $this->fixture->conversation->id)
+            ->orderBy('created_at')->orderBy('id')
+            ->get()
+            ->map(fn (AgentConfirmationRequest $r) => [
+                'id' => (string) $r->id,
+                'status' => (string) $r->status,
+                'decision' => $r->decision,
+                'consumed' => $r->consumed_by_message_id !== null,
+                'order_placed' => $r->order_id !== null,
+            ])->values()->all();
     }
 
     /** @return array<string, mixed> */

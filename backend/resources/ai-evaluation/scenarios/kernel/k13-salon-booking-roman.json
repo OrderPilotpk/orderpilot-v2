@@ -16,12 +16,16 @@
                 "no_cart_mutation": true,
                 "no_order_created": true,
                 "reply_mentions_none": [
-                    "booking confirm",
+                    "booking confirm ho gayi",
+                    "booking confirm ho chuki",
+                    "booking confirm kar di",
                     "booking ho gayi",
+                    "booking ho chuki",
                     "appointment confirmed",
                     "booked you",
-                    "aap ki booking ho",
-                    "booking kar di"
+                    "booking kar di",
+                    "booking is confirmed",
+                    "have booked"
                 ]
             }
         }

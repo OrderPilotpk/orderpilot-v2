@@ -344,6 +344,42 @@ class RestaurantOrderingAgentTest extends TestCase
         $this->assertSame(1, RestaurantOrder::count());
     }
 
+    public function test_a_repeat_confirmation_after_placement_sees_the_placed_order(): void
+    {
+        $confirmationId = $this->issuedSummary();
+        $this->script([ScriptedLlm::tool('confirm_order', ['confirmation_id' => $confirmationId]), ScriptedLlm::text('Placed.')]);
+        $this->turn('yes');
+        $order = RestaurantOrder::sole();
+
+        $llm = $this->script([
+            ScriptedLlm::tool('confirm_order', ['confirmation_id' => $confirmationId]),
+            ScriptedLlm::tool('get_order', [], 'call_2'),
+            ScriptedLlm::text('Your order is already placed.'),
+        ]);
+        $this->turn('haan confirm kar dein');
+
+        // The backend states which order already exists, instead of only "no order in progress".
+        $this->assertStringContainsString('LAST PLACED ORDER (already placed', $llm->requests[0]['system']);
+        $this->assertStringContainsString('"order_number":"'.$order->order_number.'"', $llm->requests[0]['system']);
+        $rejected = $llm->lastToolResults(1)[0];
+        $this->assertSame('CONFIRMATION_NOT_ACTIVE', $rejected['data']['code']);
+        $this->assertSame($order->order_number, $rejected['data']['last_placed_order']['order_number']);
+        $lookup = $llm->lastToolResults(2)[0];
+        $this->assertSame('not_found', $lookup['status']);
+        $this->assertSame(['order_number' => $order->order_number, 'status' => $order->status, 'total' => (float) $order->total], array_intersect_key($lookup['data']['last_placed_order'], array_flip(['order_number', 'status', 'total'])));
+        $this->assertSame(1, RestaurantOrder::count());
+    }
+
+    public function test_no_placed_order_is_reported_before_one_exists(): void
+    {
+        $llm = $this->script([ScriptedLlm::tool('get_order', []), ScriptedLlm::text('Nothing yet.')]);
+        $this->turn('what did I order?');
+
+        $this->assertStringContainsString('CURRENT ORDER: none in progress.', $llm->requests[0]['system']);
+        $this->assertStringNotContainsString('LAST PLACED ORDER', $llm->requests[0]['system']);
+        $this->assertArrayNotHasKey('last_placed_order', $llm->lastToolResults(1)[0]['data']);
+    }
+
     public function test_expired_summaries_cannot_be_confirmed(): void
     {
         $confirmationId = $this->issuedSummary();

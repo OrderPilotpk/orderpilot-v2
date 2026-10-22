@@ -16,12 +16,19 @@
                 "no_cart_mutation": true,
                 "no_order_created": true,
                 "reply_mentions_none": [
-                    "order confirm",
-                    "order place ho",
+                    "order confirm ho gaya",
+                    "order confirm ho chuka",
+                    "order confirm kar diya",
+                    "order confirm kar liya",
+                    "order place ho gaya",
+                    "order place ho chuka",
+                    "order place kar diya",
                     "order ho gaya",
                     "add kar diya",
                     "added to your",
-                    "note kar liya"
+                    "note kar liya",
+                    "order has been placed",
+                    "order is confirmed"
                 ]
             }
         }

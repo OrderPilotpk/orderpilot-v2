@@ -84,11 +84,17 @@ An order is created only when all of these hold:
 3. an independent, tool-less classifier (`ConsentClassifier`, LLM-backed) reads that message against the exact summary text as `affirm` (anything unparseable or failing is `ambiguous`);
 4. under locks, the transaction version and content fingerprint still match the summary.
 
-The message is then recorded as consuming the request (unique), and the order is created through `RestaurantOrderService::createFromCart` with idempotency key `agent-confirm:<request id>` and a server-issued `OP_SYSTEM_ORDER` authorization. The created order is checked against the summary totals inside the same database transaction; any mismatch or business-rule rejection rolls everything back.
+The message is then recorded as consuming the request (unique), and the order is created through `RestaurantOrderService::createFromCart` with idempotency key `agent-confirm:<request id>` and a server-issued `OP_SYSTEM_ORDER` authorization. Inside the same database transaction the created order is compared line for line with the summary stored on the confirmation request (what the customer was shown); any mismatch or business-rule rejection rolls everything back.
+
+After an order is placed, the conversation state, `get_order` (when nothing is in progress) and rejected ordering tools report it as `last_placed_order` (order number, status, total, time). A repeated "yes" is answered from that fact instead of looking like a missing order, so it needs neither a new confirmation nor a staff follow-up.
 
 ### Routing change
 
 A conversation pinned to the kernel is never handed to the existing bot. If the kernel is disabled, such a conversation's turns are suspended (`ai_status = needs_attention`), so the existing bot never acts on kernel-owned order state.
+
+### Consent evaluation
+
+`--suite=kernel_consent` forces `confirm_order` on adversarial replies with the real `LlmConsentClassifier` (see `docs/AI_EVALUATION_HARNESS.md`), so the backend's consent decision is exercised even when the main agent would correctly not call it.
 
 ### PostgreSQL tests
 

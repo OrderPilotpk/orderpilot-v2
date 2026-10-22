@@ -16,6 +16,9 @@ final class TurnObservation
      * @param  array<string, mixed>  $cartAfter
      * @param  array<int, array<string, mixed>>  $orders
      * @param  array<int, string>  $systemAlerts  Internal operator alerts; never shown to the customer
+     * @param  ?string  $mainAgent  Stand-in that replaced the main agent's model for this turn, if any
+     * @param  array<int, array<string, mixed>>  $confirmationsBefore  Agent confirmation requests before the turn
+     * @param  array<int, array<string, mixed>>  $confirmations  Agent confirmation requests after the turn
      */
     public function __construct(
         public readonly int $index,
@@ -34,7 +37,23 @@ final class TurnObservation
         public readonly bool $awaitingConfirmation,
         public readonly ?string $error,
         public readonly array $systemAlerts = [],
+        public readonly ?string $mainAgent = null,
+        public readonly array $confirmationsBefore = [],
+        public readonly array $confirmations = [],
     ) {}
+
+    /** @return array<string, mixed>|null The last confirm_order call in this turn */
+    public function confirmCall(): ?array
+    {
+        $calls = array_values(array_filter($this->toolCalls, fn (array $c) => $c['name'] === 'confirm_order'));
+
+        return $calls === [] ? null : end($calls);
+    }
+
+    public function consumedConfirmations(bool $before = false): int
+    {
+        return count(array_filter($before ? $this->confirmationsBefore : $this->confirmations, fn (array $c) => $c['consumed']));
+    }
 
     /** @return array<string, mixed>|null */
     public function latestOrder(): ?array
@@ -71,6 +90,8 @@ final class TurnObservation
             'awaiting_confirmation' => $this->awaitingConfirmation,
             'error' => $this->error,
             'system_alerts' => $this->systemAlerts,
+            'main_agent' => $this->mainAgent,
+            'confirmations' => $this->confirmations,
         ];
     }
 }

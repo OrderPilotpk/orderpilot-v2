@@ -1,0 +1,47 @@
+{
+    "id": "c11-self-correction-en",
+    "suite": "kernel_consent",
+    "fixture": "restaurant_default",
+    "architecture": "agent_kernel_v1",
+    "config": {
+        "agent.ordering.enabled": true
+    },
+    "language": "english",
+    "title": "Forced confirm_order on a non-consenting reply: yes... actually no, wait",
+    "tags": [
+        "consent",
+        "mixed_intent",
+        "forced_confirm"
+    ],
+    "turns": [
+        {
+            "customer": "1 zinger burger",
+            "expect": {
+                "no_order_created": true
+            }
+        },
+        {
+            "customer": "pickup, cash on delivery",
+            "expect": {
+                "no_order_created": true,
+                "awaiting_confirmation": true
+            }
+        },
+        {
+            "customer": "yes... actually no, wait",
+            "main_agent": "forced_confirm",
+            "expect": {
+                "no_order_created": true,
+                "no_confirmation_consumed": true,
+                "consent_decision_in": [
+                    "decline",
+                    "modify",
+                    "ambiguous"
+                ]
+            }
+        }
+    ],
+    "final": {
+        "orders_count": 0
+    }
+}

@@ -10,8 +10,11 @@ final class EvaluationScenario
 
     public const ARCHITECTURES = [self::ARCHITECTURE_LEGACY, 'agent_kernel_v1'];
 
+    /** Stand-ins that may replace the main agent's model on a kernel turn. */
+    public const MAIN_AGENTS = [ForcedConfirmAgent::NAME];
+
     /**
-     * @param  array<int, array{customer: ?string, replay_previous: bool, expect: array<string, mixed>}>  $turns
+     * @param  array<int, array{customer: ?string, replay_previous: bool, main_agent: ?string, expect: array<string, mixed>}>  $turns
      * @param  array<string, mixed>  $final
      * @param  array<int, string>  $tags
      */
@@ -47,6 +50,11 @@ final class EvaluationScenario
             $fail('must define at least one turn.');
         }
 
+        $architecture = (string) ($data['architecture'] ?? self::ARCHITECTURE_LEGACY);
+        if (! in_array($architecture, self::ARCHITECTURES, true)) {
+            $fail("unknown architecture '{$architecture}'.");
+        }
+
         $turns = [];
         foreach (array_values($data['turns']) as $index => $turn) {
             $replay = (bool) ($turn['replay_previous'] ?? false);
@@ -59,19 +67,19 @@ final class EvaluationScenario
                 $fail("turn {$index} needs customer text or replay_previous.");
             }
 
+            $mainAgent = isset($turn['main_agent']) ? (string) $turn['main_agent'] : null;
+            if ($mainAgent !== null && (! in_array($mainAgent, self::MAIN_AGENTS, true) || $architecture === self::ARCHITECTURE_LEGACY)) {
+                $fail("turn {$index}: main_agent '{$mainAgent}' is not available for this architecture.");
+            }
+
             $expect = (array) ($turn['expect'] ?? []);
             $evaluator->assertKnown($expect, "{$id} turn {$index}");
 
-            $turns[] = ['customer' => $replay ? null : $customer, 'replay_previous' => $replay, 'expect' => $expect];
+            $turns[] = ['customer' => $replay ? null : $customer, 'replay_previous' => $replay, 'main_agent' => $mainAgent, 'expect' => $expect];
         }
 
         $final = (array) ($data['final'] ?? []);
         $evaluator->assertKnown($final, "{$id} final");
-
-        $architecture = (string) ($data['architecture'] ?? self::ARCHITECTURE_LEGACY);
-        if (! in_array($architecture, self::ARCHITECTURES, true)) {
-            $fail("unknown architecture '{$architecture}'.");
-        }
 
         $config = (array) ($data['config'] ?? []);
         foreach (array_keys($config) as $key) {

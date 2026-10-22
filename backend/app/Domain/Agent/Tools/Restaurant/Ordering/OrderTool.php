@@ -26,11 +26,27 @@ abstract class OrderTool implements AgentTool
         try {
             return $this->handle($arguments, $context);
         } catch (DraftChangeRejected $e) {
-            return ToolResult::rejected($e->getMessage(), ['code' => $e->reasonCode] + $e->details + ['order' => $this->present($context)]);
+            return ToolResult::rejected($e->getMessage(), ['code' => $e->reasonCode] + $e->details + $this->current($context));
         } catch (InvalidArgumentException $e) {
             // Domain validation from the cart/order services (availability, bounds, closed store).
-            return ToolResult::rejected($e->getMessage(), ['order' => $this->present($context)]);
+            return ToolResult::rejected($e->getMessage(), $this->current($context));
         }
+    }
+
+    /**
+     * The live order, or, when there is none, the order already placed in this
+     * conversation, so a rejected repeat confirmation is explained from facts.
+     *
+     * @return array<string, mixed>
+     */
+    protected function current(ToolContext $context): array
+    {
+        $order = $this->present($context);
+
+        return array_filter([
+            'order' => $order,
+            'last_placed_order' => $order === null ? $this->drafts->lastPlaced($context->conversationId()) : null,
+        ], fn ($v) => $v !== null);
     }
 
     abstract protected function handle(array $arguments, ToolContext $context): ToolResult;
