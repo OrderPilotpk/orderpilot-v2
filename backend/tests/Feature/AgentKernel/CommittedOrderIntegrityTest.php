@@ -7,6 +7,7 @@ use App\Domain\Agent\Restaurant\CheckoutService;
 use App\Domain\Agent\Restaurant\CommittedOrderVerifier;
 use App\Domain\Agent\Restaurant\ConsentClassifier;
 use App\Domain\Agent\Restaurant\DraftChangeRejected;
+use App\Domain\Agent\Restaurant\OrderDraftService;
 use App\Domain\Agent\Tools\Restaurant\Ordering\AddToOrderTool;
 use App\Domain\Agent\Tools\Restaurant\Ordering\SetOrderDetailsTool;
 use App\Domain\Agent\Tools\ToolContext;
@@ -145,10 +146,59 @@ class CommittedOrderIntegrityTest extends TestCase
         $facts = app(CheckoutService::class)->confirm($confirming, $confirmationId);
 
         $order = RestaurantOrder::with('items')->sole();
+        $request = AgentConfirmationRequest::findOrFail($confirmationId);
         $this->assertSame($order->order_number, $facts['order_number']);
         $this->assertCount(3, $order->items);
         $this->assertSame(1260.0 + 1900.0 + 3200.0 + 150.0, (float) $order->total);
-        $this->assertSame([], app(CommittedOrderVerifier::class)->mismatches($order, AgentConfirmationRequest::findOrFail($confirmationId)->summary));
+        $this->assertStringContainsString("2 x Zinger Burger + Extra Cheese x2 = Rs 1,260\n  Note: no onions", $request->summary_text, 'The customer saw the note.');
+        $this->assertSame('no onions', $order->items->firstWhere('item_name_snapshot', 'Zinger Burger')->special_instructions);
+        $this->assertSame([], app(CommittedOrderVerifier::class)->mismatches($order, $request->summary), 'Committed contents equal the original summary.');
+    }
+
+    public function test_changing_notes_after_the_summary_cannot_commit_without_a_new_confirmation(): void
+    {
+        [$confirmationId, $confirming] = $this->issued(
+            [['item_id' => $this->item('Zinger Burger'), 'quantity' => 1, 'notes' => 'no onions']],
+            ['fulfillment_type' => 'pickup', 'payment_method' => 'cod'],
+        );
+
+        // An out-of-band change to the notes, without a transaction version bump.
+        CartItem::where('cart_id', AgentTransaction::firstOrFail()->cart_id)->update(['special_instructions' => 'extra onions']);
+
+        try {
+            app(CheckoutService::class)->confirm($confirming, $confirmationId);
+            $this->fail('Changed notes must invalidate the summary.');
+        } catch (DraftChangeRejected $e) {
+            $this->assertSame('SUMMARY_STALE', $e->reasonCode);
+        }
+        $this->assertSame(0, RestaurantOrder::count());
+        $this->assertNull(AgentConfirmationRequest::findOrFail($confirmationId)->consumed_by_message_id);
+    }
+
+    public function test_the_original_summary_is_the_reference_even_when_the_fingerprint_matches(): void
+    {
+        [$confirmationId, $confirming] = $this->issued(
+            [['item_id' => $this->item('Zinger Burger'), 'quantity' => 1, 'notes' => 'no onions']],
+            ['fulfillment_type' => 'pickup', 'payment_method' => 'cod'],
+        );
+        $transaction = AgentTransaction::firstOrFail();
+        CartItem::where('cart_id', $transaction->cart_id)->update(['special_instructions' => 'extra onions']);
+
+        // Force the fingerprint to agree with the changed cart, so only the
+        // comparison with the stored summary stands between it and a commit.
+        $drafts = app(OrderDraftService::class);
+        AgentConfirmationRequest::whereKey($confirmationId)->update(['fingerprint' => $drafts->fingerprint($drafts->snapshot($transaction->fresh(), $this->fixture->business))]);
+
+        try {
+            app(CheckoutService::class)->confirm($confirming, $confirmationId);
+            $this->fail('The order must match the summary the customer was shown, not a regenerated one.');
+        } catch (DraftChangeRejected $e) {
+            $this->assertSame('ORDER_VERIFICATION_FAILED', $e->reasonCode);
+        }
+        $this->assertSame(0, RestaurantOrder::count(), 'Rolled back.');
+        $request = AgentConfirmationRequest::findOrFail($confirmationId);
+        $this->assertNull($request->consumed_by_message_id);
+        $this->assertSame('no onions', $request->summary['lines'][0]['notes'], 'The issued summary is never rewritten.');
     }
 
     public function test_the_verifier_compares_complete_line_contents_not_just_totals(): void

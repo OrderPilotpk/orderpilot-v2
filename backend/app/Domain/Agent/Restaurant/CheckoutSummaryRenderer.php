@@ -18,6 +18,9 @@ class CheckoutSummaryRenderer
             $name = $line['name'].($line['variant'] ? " ({$line['variant']})" : '');
             $addOns = array_map(fn ($a) => "{$a['name']} x{$a['quantity']}", $line['add_ons']);
             $lines[] = "- {$line['quantity']} x {$name}".($addOns ? ' + '.implode(', ', $addOns) : '').' = '.$money($line['line_total']);
+            if (! empty($line['notes'])) {
+                $lines[] = "  Note: {$line['notes']}";
+            }
         }
 
         $lines[] = 'Subtotal: '.$money($snapshot['subtotal']);

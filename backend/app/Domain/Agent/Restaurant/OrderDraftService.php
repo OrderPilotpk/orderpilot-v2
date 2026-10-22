@@ -183,6 +183,7 @@ class OrderDraftService
             $l['line_id'], $l['menu_item_id'], $l['deal_id'], $l['variant_id'], $l['quantity'], $l['unit_price'],
             array_map(fn ($a) => [$a['add_on_id'], $a['quantity'], $a['price']], $l['add_ons']),
             $l['line_total'],
+            $l['notes'] ?? null,
         ], $snapshot['lines']);
         usort($lines, fn ($a, $b) => strcmp((string) $a[0], (string) $b[0]));
 

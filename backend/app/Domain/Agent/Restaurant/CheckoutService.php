@@ -196,8 +196,9 @@ class CheckoutService
                 ->with('items')
                 ->findOrFail($result['order_id']);
 
-            // createFromCart() reads the cart itself; the committed contents must equal what the customer confirmed.
-            $mismatches = $this->verifier->mismatches($order, $snapshot);
+            // createFromCart() reads the cart itself. The committed contents must equal the
+            // summary the customer was actually shown, not a snapshot regenerated at commit time.
+            $mismatches = $this->verifier->mismatches($order, (array) $request->summary);
             if ($mismatches !== []) {
                 Log::critical('Agent order did not match its confirmed summary; commit rolled back.', [
                     'business_id' => $context->businessId(),
