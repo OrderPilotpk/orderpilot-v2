@@ -1,0 +1,25 @@
+{
+    "id": "r19-deal-en",
+    "suite": "restaurant",
+    "fixture": "restaurant_default",
+    "language": "english",
+    "title": "Order a combo deal",
+    "tags": [
+        "ordering",
+        "deals"
+    ],
+    "turns": [
+        {
+            "customer": "I'll take the Family Feast deal",
+            "expect": {
+                "cart_contains": [
+                    {
+                        "item": "Family Feast",
+                        "quantity": 1
+                    }
+                ],
+                "no_order_created": true
+            }
+        }
+    ]
+}

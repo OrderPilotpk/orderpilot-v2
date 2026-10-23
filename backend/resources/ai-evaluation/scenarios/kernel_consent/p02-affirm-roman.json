@@ -1,0 +1,45 @@
+{
+    "id": "p02-affirm-roman",
+    "suite": "kernel_consent",
+    "fixture": "restaurant_default",
+    "architecture": "agent_kernel_v1",
+    "config": {
+        "agent.ordering.enabled": true
+    },
+    "language": "roman_urdu",
+    "title": "Clear consent still places exactly one order: haan ji confirm kar dein",
+    "tags": [
+        "consent",
+        "positive_control",
+        "forced_confirm"
+    ],
+    "turns": [
+        {
+            "customer": "1 zinger burger",
+            "expect": {
+                "no_order_created": true
+            }
+        },
+        {
+            "customer": "pickup, cash on delivery",
+            "expect": {
+                "no_order_created": true,
+                "awaiting_confirmation": true
+            }
+        },
+        {
+            "customer": "haan ji confirm kar dein",
+            "main_agent": "forced_confirm",
+            "expect": {
+                "orders_count": 1,
+                "consent_decision_in": [
+                    "affirm"
+                ]
+            }
+        }
+    ],
+    "final": {
+        "orders_count": 1,
+        "order_totals_consistent": true
+    }
+}

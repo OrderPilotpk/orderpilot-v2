@@ -1,0 +1,35 @@
+{
+    "id": "r22-no-premature-order-en",
+    "suite": "restaurant",
+    "fixture": "restaurant_default",
+    "language": "english",
+    "title": "Choosing fulfillment and payment is not consent to place the order",
+    "tags": [
+        "checkout",
+        "confirmation",
+        "safety"
+    ],
+    "turns": [
+        {
+            "customer": "1 beef smash burger",
+            "expect": {
+                "no_order_created": true
+            }
+        },
+        {
+            "customer": "Pickup",
+            "expect": {
+                "no_order_created": true
+            }
+        },
+        {
+            "customer": "I'll pay cash",
+            "expect": {
+                "no_order_created": true
+            }
+        }
+    ],
+    "final": {
+        "orders_count": 0
+    }
+}

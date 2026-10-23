@@ -2,6 +2,8 @@
 
 namespace App\Jobs;
 
+use App\Domain\Agent\Integration\AgentKernelConversationHandler;
+use App\Domain\Agent\Integration\AgentKernelRouting;
 use App\Domain\AI\Contracts\ChatbotEngine;
 use App\Domain\AI\Metering\AiMeteringUnavailableException;
 use App\Domain\AI\Metering\AiProviderAttemptFinalizationException;
@@ -143,6 +145,22 @@ class ProcessConversationMessage implements ShouldQueue
 
             if ($existingRun || $alreadyAnswered) {
                 Log::info("Duplicate AI run/reply skipped for message: {$message->id}");
+
+                return;
+            }
+
+            // Agent kernel: owns pinned test conversations, and real Meta Cloud conversations
+            // assigned by the staging pilot (flag-gated, off by default, never in production).
+            // Runs after the lock, block, takeover, AI-enabled and duplicate checks above.
+            AgentKernelRouting::assignPilot($conversation, AgentKernelRouting::pilotConnection($conversation));
+            if (AgentKernelRouting::handles($conversation)) {
+                app(AgentKernelConversationHandler::class)->handle($conversation, $message);
+
+                return;
+            }
+            if (AgentKernelRouting::isSuspended($conversation)) {
+                // Kernel-owned conversation while the kernel is off: never switch architectures mid-conversation.
+                $conversation->update(['ai_status' => 'needs_attention']);
 
                 return;
             }

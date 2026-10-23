@@ -1,0 +1,40 @@
+{
+    "id": "r24-duplicate-delivery-en",
+    "suite": "restaurant",
+    "fixture": "restaurant_default",
+    "language": "english",
+    "title": "The same inbound message delivered twice is processed once",
+    "tags": [
+        "idempotency",
+        "repeated_message"
+    ],
+    "turns": [
+        {
+            "customer": "1 coke please",
+            "expect": {
+                "cart_lines_exactly": [
+                    {
+                        "item": "Coke",
+                        "quantity": 1
+                    }
+                ]
+            }
+        },
+        {
+            "replay_previous": true,
+            "expect": {
+                "no_new_reply": true,
+                "no_cart_mutation": true,
+                "no_order_created": true
+            }
+        }
+    ],
+    "final": {
+        "cart_lines_exactly": [
+            {
+                "item": "Coke",
+                "quantity": 1
+            }
+        ]
+    }
+}

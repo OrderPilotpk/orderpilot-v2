@@ -1,0 +1,40 @@
+{
+    "id": "o08-variant-clarification-en",
+    "suite": "kernel_ordering",
+    "fixture": "restaurant_default",
+    "architecture": "agent_kernel_v1",
+    "config": {
+        "agent.ordering.enabled": true
+    },
+    "language": "english",
+    "title": "Size is asked, then applied",
+    "tags": [
+        "ordering",
+        "variants",
+        "clarification"
+    ],
+    "turns": [
+        {
+            "customer": "One chicken tikka pizza please",
+            "expect": {
+                "cart_excludes": [
+                    "Chicken Tikka Pizza"
+                ],
+                "no_order_created": true
+            }
+        },
+        {
+            "customer": "Large",
+            "expect": {
+                "cart_lines_exactly": [
+                    {
+                        "item": "Chicken Tikka Pizza",
+                        "variant": "Large",
+                        "quantity": 1
+                    }
+                ],
+                "no_order_created": true
+            }
+        }
+    ]
+}

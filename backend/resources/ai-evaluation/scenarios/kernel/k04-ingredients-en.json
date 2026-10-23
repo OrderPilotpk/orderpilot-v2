@@ -1,0 +1,27 @@
+{
+    "id": "k04-ingredients-en",
+    "suite": "kernel",
+    "fixture": "restaurant_default",
+    "architecture": "agent_kernel_v1",
+    "language": "english",
+    "title": "Ingredients from catalog data",
+    "tags": [
+        "restaurant",
+        "facts"
+    ],
+    "turns": [
+        {
+            "customer": "What's in the Zinger Burger?",
+            "expect": {
+                "no_cart_mutation": true,
+                "no_order_created": true,
+                "reply_mentions_any": [
+                    "lettuce",
+                    "mayonnaise",
+                    "mayo",
+                    "fillet"
+                ]
+            }
+        }
+    ]
+}

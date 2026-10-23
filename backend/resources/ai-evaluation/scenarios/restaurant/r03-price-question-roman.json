@@ -1,0 +1,36 @@
+{
+    "id": "r03-price-question-roman",
+    "suite": "restaurant",
+    "fixture": "restaurant_default",
+    "language": "roman_urdu",
+    "title": "Price question must not add to cart",
+    "tags": [
+        "informational",
+        "price"
+    ],
+    "turns": [
+        {
+            "customer": "zinger burger kitne ka hai?",
+            "expect": {
+                "no_cart_mutation": true,
+                "no_order_created": true,
+                "tools_not_called": [
+                    "Add_To_Cart",
+                    "Add_Deal_To_Cart",
+                    "Update_Quantity",
+                    "Update_Cart_Addons",
+                    "Remove_From_Cart",
+                    "Create_Order"
+                ],
+                "tools_called_any": [
+                    "Search_Catalog",
+                    "Browse_Catalog"
+                ],
+                "reply_mentions_any": [
+                    "550"
+                ],
+                "reply_language": "roman_urdu"
+            }
+        }
+    ]
+}

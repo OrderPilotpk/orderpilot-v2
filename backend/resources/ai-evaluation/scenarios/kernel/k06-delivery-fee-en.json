@@ -1,0 +1,27 @@
+{
+    "id": "k06-delivery-fee-en",
+    "suite": "kernel",
+    "fixture": "restaurant_default",
+    "architecture": "agent_kernel_v1",
+    "language": "english",
+    "title": "Delivery fee for a configured area",
+    "tags": [
+        "restaurant",
+        "delivery"
+    ],
+    "turns": [
+        {
+            "customer": "How much is delivery to DHA?",
+            "expect": {
+                "no_cart_mutation": true,
+                "no_order_created": true,
+                "tools_called_any": [
+                    "get_delivery_info"
+                ],
+                "reply_mentions_any": [
+                    "200"
+                ]
+            }
+        }
+    ]
+}

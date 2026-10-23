@@ -1,0 +1,88 @@
+<?php
+
+namespace App\Domain\Agent\Capabilities;
+
+use App\Domain\Agent\Restaurant\OrderDraftService;
+use App\Domain\Agent\Tools\Restaurant\Ordering\AddToOrderTool;
+use App\Domain\Agent\Tools\Restaurant\Ordering\CancelCheckoutTool;
+use App\Domain\Agent\Tools\Restaurant\Ordering\ChangeOrderLineTool;
+use App\Domain\Agent\Tools\Restaurant\Ordering\ConfirmOrderTool;
+use App\Domain\Agent\Tools\Restaurant\Ordering\GetOrderTool;
+use App\Domain\Agent\Tools\Restaurant\Ordering\OrderTool;
+use App\Domain\Agent\Tools\Restaurant\Ordering\RequestCheckoutTool;
+use App\Domain\Agent\Tools\Restaurant\Ordering\SetOrderDetailsTool;
+use App\Enums\BusinessType;
+use App\Models\Business;
+use App\Models\Conversation;
+use Illuminate\Support\Facades\Config;
+
+/**
+ * Transactional restaurant ordering over backend-owned state. Requires the
+ * read-only menu capability for item IDs, and its own feature flag.
+ */
+class RestaurantOrderingCapability implements Capability, ProvidesConversationState
+{
+    public function __construct(
+        private readonly OrderDraftService $drafts,
+        private readonly GetOrderTool $getOrder,
+        private readonly AddToOrderTool $add,
+        private readonly ChangeOrderLineTool $change,
+        private readonly SetOrderDetailsTool $details,
+        private readonly RequestCheckoutTool $request,
+        private readonly ConfirmOrderTool $confirm,
+        private readonly CancelCheckoutTool $cancel,
+    ) {}
+
+    public function key(): string
+    {
+        return 'restaurant_ordering';
+    }
+
+    public function appliesTo(Business $business): bool
+    {
+        $type = $business->type instanceof BusinessType ? $business->type : BusinessType::tryFrom((string) $business->type);
+
+        return (bool) Config::get('agent.ordering.enabled', false)
+            && $type === BusinessType::RESTAURANT
+            && $business->hasCapability('orders')
+            && $business->hasCapability('menu')
+            && $business->hasFeature('order_placement')
+            && $business->hasFeature('catalog_sync');
+    }
+
+    public function tools(Business $business): array
+    {
+        return [$this->getOrder, $this->add, $this->change, $this->details, $this->request, $this->confirm, $this->cancel];
+    }
+
+    public function guidance(Business $business): string
+    {
+        return implode("\n- ", [
+            'Ordering: change the order only when the customer asks to order, add, change or remove something. Questions, browsing and recommendations never change the order.',
+            'Use item_id, variant_id, add_on_id and deal_id values from search_menu or browse_menu results, and line_id values from the current order. Never invent IDs. Several items in one message go in one add_to_order call.',
+            'If an item has sizes or variants and the customer has not said which, ask; never pick one for them. If something is ambiguous, ask rather than guess.',
+            'Corrections: to change a quantity use change_order_line; to swap an item or its size, remove that line and add the new one.',
+            'All prices and totals come from tool results; never calculate them yourself.',
+            'Checkout: collect delivery or pickup, the delivery address if delivering, and the payment method, then call request_checkout. The customer is shown the exact summary automatically.',
+            'Call confirm_order only when the customer\'s latest message clearly agrees to that summary. If they want changes, make them and request a new summary. If they decline, call cancel_checkout. If confirm_order is rejected, explain why in plain words and never say the order was placed.',
+            'After an order is placed, give the customer the order number from the result and any payment instructions it contains.',
+            'If the customer confirms again or asks about an order that is already placed, tell them it is already placed, with its order number from last_placed_order. That needs no new confirmation and no staff follow-up.',
+        ]);
+    }
+
+    public function conversationState(Business $business, Conversation $conversation): ?string
+    {
+        $transaction = $this->drafts->live((string) $conversation->id);
+        $placed = $this->drafts->lastPlaced((string) $conversation->id);
+        $lastPlaced = $placed === null ? '' : "\nLAST PLACED ORDER (already placed, from the system):\n"
+            .json_encode($placed, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+
+        if ($transaction === null) {
+            return 'CURRENT ORDER: none in progress.'.$lastPlaced;
+        }
+
+        return 'CURRENT ORDER (authoritative, from the system):'."\n"
+            .json_encode(OrderTool::presentSnapshot($this->drafts, $transaction, $business), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)
+            .$lastPlaced;
+    }
+}

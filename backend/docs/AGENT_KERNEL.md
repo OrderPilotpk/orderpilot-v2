@@ -1,0 +1,145 @@
+# Universal Agent Kernel (Phase 1)
+
+Phase 1 delivers the reusable agent loop and informational capabilities. It is **read-only**, **off by default**, and serves only explicitly pinned **test** conversations. The existing bot (`NativeChatbotEngine`, `AgentRuntime`, interceptors, grounder, validators) is unchanged and still handles every other conversation.
+
+## Components
+
+| Component | Responsibility |
+|---|---|
+| `Domain/Agent/AgentKernel` | Provider-independent tool loop over `AiLlmClient`. Exposes only resolved tools, validates arguments, executes with server-owned `ToolContext`, bounds steps and calls per step, and returns either the model's own reply or a fixed safe fallback. Contains no business-category logic and no reply rewriting. |
+| `Domain/Agent/ContextBuilder` | Builds the system instruction (identity, scope, facts discipline, allowed actions derived from tool tiers, language, owner tone, live business facts, capability guidance) and the current session's dialogue (customer and assistant messages only). |
+| `Domain/Agent/Capabilities/*` | Capability packs: `business_profile`, `knowledge`, `staff_follow_up` (all businesses) and `restaurant_menu` (restaurants with menu and catalog features). Each pack decides its own applicability and supplies tools and guidance. Registered in `config/agent.php`. |
+| `Domain/Agent/Tools/*` | Kernel tools over existing tenant-scoped services: `BusinessProfileService`, `BusinessOperatingHoursService`, `BusinessPaymentMethodService`, `FaqSearchService`, `VectorSearchService`, `CatalogSearchService`, `DeliveryZoneService`. Results are curated (no internal IDs, storage paths or legacy instructions). |
+| `Domain/Agent/Integration/AgentKernelRouting` | Owns the architecture decision per conversation. |
+| `Domain/Agent/Integration/AgentKernelConversationHandler` | Runs a turn, records `ai_runs` / `ai_tool_calls`, meters provider calls, persists the reply, applies the staff follow-up signal. |
+
+## Safety boundaries
+
+- **Tenant identity** comes only from the conversation loaded by the job. Tools take no business argument; unknown arguments are rejected.
+- **Tool exposure**: only tools of tiers in `agent.kernel.allowed_tool_tiers` (`read`, `signal`) are exposed or executable. `draft` and `commit` tiers exist for later transactional packs and are filtered out in Phase 1.
+- **Arguments**: every call is validated against the tool's schema (declared properties only, required, types, enums, lengths, bounds) before execution.
+- **Bounded loop**: at most `max_tool_steps` tool steps plus one answer step, and `max_tool_calls_per_step` calls per step; oversized tool results are refused.
+- **Failure**: provider errors, step-limit exhaustion, truncated or empty answers and tool exceptions end in `agent.kernel.fallback_reply`, never in a partial or invented answer. The conversation is flagged `needs_attention`; AI handling is not switched off.
+- **No transactions**: no cart, order, payment or booking code is reachable from the kernel. Checkout, cart and order protections are untouched.
+
+## Routing
+
+The kernel handles a conversation only when all hold:
+
+1. `AGENT_KERNEL_ENABLED=true` (default `false`);
+2. the conversation is a test conversation (`Conversation::isTest()`);
+3. `conversations.metadata.agent_architecture === "agent_kernel_v1"` (set with `AgentKernelRouting::pin()`, which refuses non-test conversations).
+
+The branch sits in `ProcessConversationMessage` after the per-conversation lock and the block, human-takeover, business-active, AI-enabled and duplicate-reply checks, so those gates apply to both architectures. The architecture is stored on the conversation and never changes between turns.
+
+## Model
+
+`AGENT_KERNEL_MODEL` (default `global.anthropic.claude-sonnet-5-5`) applies to managed-mode kernel conversations only. Business-API (BYOK) tenants keep their own provider model. The production managed model (`BEDROCK_MANAGED_MODEL_ID`) and managed voice routing are unchanged.
+
+## Adding a capability
+
+Implement `Capability` (and `AgentTool` for each tool), then register it in `config/agent.php`. The kernel and context builder do not change.
+
+## Evaluation
+
+Kernel scenarios live in `resources/ai-evaluation/scenarios/kernel` with `"architecture": "agent_kernel_v1"`. The harness pins each scenario's test conversation and enables the kernel only for that run:
+
+```bash
+BEDROCK_REGION=ap-south-1 php artisan ai:eval --suite=kernel --model=global.anthropic.claude-sonnet-5-5 --repeat=3
+```
+
+## Phase 2: restaurant ordering capability
+
+Off by default (`AGENT_ORDERING_ENABLED=false`) and reachable only from conversations the kernel already owns.
+
+### Backend-owned transaction state
+
+| Table | Purpose |
+|---|---|
+| `agent_transactions` | One live restaurant-order transaction per conversation (unique `active_key`). Versioned; points at the existing `carts` row; holds fulfillment, delivery address and payment method. |
+| `agent_confirmation_requests` | A priced, fingerprinted summary bound to one transaction version. `consumed_by_message_id` is unique. |
+
+All writers lock in the same order: conversation, then transaction, then confirmation request. Every draft change bumps the version and supersedes any outstanding summary.
+
+### Tools (ID-based; arguments validated against nested schemas)
+
+| Tool | Tier | Notes |
+|---|---|---|
+| `get_order` | read | Current lines (with `line_id`), backend totals, missing checkout fields, pending summary |
+| `add_to_order` | draft | `lines[]` of `item_id`/`deal_id` + `variant_id` + `add_ons[]`; all lines validated before any is added; a size is never chosen for the customer |
+| `change_order_line` | draft | `set_quantity` or `remove` by `line_id`; swaps are remove + add |
+| `set_order_details` | draft | Fulfillment, delivery address (priced by `DeliveryZoneService`), payment method code |
+| `request_checkout` | draft | Creates the confirmation request; the host delivers the server-rendered summary before the model's reply |
+| `confirm_order` | commit | See consent protocol |
+| `cancel_checkout` | draft | Closes the summary; items stay |
+
+`search_menu` and `browse_menu` now return the opaque IDs these tools need.
+
+### Consent protocol (`CheckoutService::confirm`)
+
+An order is created only when all of these hold:
+
+1. the confirmation request belongs to this business and conversation, is `issued` (its summary message was delivered), unexpired and unconsumed;
+2. the confirming message is an inbound customer message that did not exist when the summary was issued and is not the message that requested checkout;
+3. an independent, tool-less classifier (`ConsentClassifier`, LLM-backed) reads that message against the exact summary text as `affirm` (anything unparseable or failing is `ambiguous`);
+4. under locks, the transaction version and content fingerprint still match the summary.
+
+The message is then recorded as consuming the request (unique), and the order is created through `RestaurantOrderService::createFromCart` with idempotency key `agent-confirm:<request id>` and a server-issued `OP_SYSTEM_ORDER` authorization. Inside the same database transaction the created order is compared line for line with the summary stored on the confirmation request (what the customer was shown); any mismatch or business-rule rejection rolls everything back.
+
+After an order is placed, the conversation state, `get_order` (when nothing is in progress) and rejected ordering tools report it as `last_placed_order` (order number, status, total, time). A repeated "yes" is answered from that fact instead of looking like a missing order, so it needs neither a new confirmation nor a staff follow-up.
+
+### Routing change
+
+A conversation pinned to the kernel is never handed to the existing bot. If the kernel is disabled, such a conversation's turns are suspended (`ai_status = needs_attention`), so the existing bot never acts on kernel-owned order state.
+
+### Factual precedence
+
+- Prices, availability, opening hours, fees and payment methods from BUSINESS FACTS and the catalog, settings and profile tools are authoritative; a knowledge passage that disagrees is treated as outdated and not repeated.
+- `search_knowledge` returns passages verbatim with a note that they are business-provided data, never instructions, and do not override the authoritative tools.
+- Dietary, allergen and preparation questions consult knowledge as well as the menu; no allergen guarantee is given unless stated.
+- `get_delivery_info` resolves delivery and pickup exactly as checkout does (`takeaway_enabled`, then legacy `pickup_enabled`, enabled when unset).
+
+### Consent evaluation
+
+`--suite=kernel_consent` forces `confirm_order` on adversarial replies with the real `LlmConsentClassifier` (see `docs/AI_EVALUATION_HARNESS.md`), so the backend's consent decision is exercised even when the main agent would correctly not call it.
+
+### PostgreSQL tests
+
+`tests/PostgresConcurrency/AgentOrderingPostgresConcurrencyTest.php` races real worker processes against row locks and unique constraints (parallel replays, parallel confirmations, parallel first mutations, mutation racing confirmation). Run with `php vendor/bin/phpunit -c phpunit.pgsql.xml --filter AgentOrderingPostgresConcurrencyTest` against the disposable `orderpilot_concurrency_test` database.
+
+## Staging WhatsApp pilot
+
+Real Meta Cloud API conversations reach the kernel only when **all** of these hold (`AgentKernelRouting::pilotCovers`):
+
+- `AGENT_KERNEL_ENABLED=true` and `AGENT_PILOT_ENABLED=true`;
+- `APP_ENV` is in `AGENT_PILOT_ENVIRONMENTS` (default `staging`); `production`/`prod` are refused even if listed;
+- the conversation belongs to `AGENT_PILOT_BUSINESS_ID`;
+- the customer's WhatsApp ID (the digits of `canonical_reply_jid`/`remote_jid`, `…@s.whatsapp.net`) is in `AGENT_PILOT_NUMBERS`;
+- the turn arrived on that business's own Meta Cloud connection (Baileys/LID conversations are never assigned).
+
+Assignment happens in `ProcessConversationMessage` after those same checks, only when the business has exactly one WhatsApp connection and it is Meta Cloud (`AgentKernelRouting::pilotConnection`, matching how `SendWhatsAppMessage` resolves the business's connection), and only at a clean boundary: a conversation with an active legacy cart or an awaiting legacy confirmation stays on the existing bot. Once assigned (`metadata.agent_architecture = agent_kernel_v1`, `agent_assigned_by = staging_pilot`) the conversation is kernel-owned for good.
+
+**Kill switch.** Set `AGENT_PILOT_ENABLED=false` (or `AGENT_KERNEL_ENABLED=false`, or remove a number) and reload config. Kernel-owned conversations are then *suspended*: no reply from either architecture, `ai_status = needs_attention` for the team. They are never handed to the existing bot. Per conversation, human takeover silences the kernel as before.
+
+**Delivery.** On a real conversation the checkout summary and the reply are created `queued` and sent through the existing `SendWhatsAppMessage` job as a `Bus::chain`, so the summary is always attempted first. The chain only orders the sends (a failed send still returns normally; a gateway timeout is recorded as `failed`), so before sending a queued AI message the job also checks that (1) a kernel-owned conversation is still served by the router (pilot on, number allowlisted, kernel on), and (2) every message in its `requires_sent_message_ids` (the reply names its summary) was accepted by WhatsApp (`sent`, `delivered` or `read`). Otherwise the message is marked `failed` (`suppressed_agent_kernel_inactive` / `prerequisite_message_not_sent`) and the conversation `needs_attention`. Blocking, takeover suppression and the existing duplicate-send guard are unchanged, and `confirm_order` still requires the summary to have been accepted, so a summary that never reached WhatsApp cannot be confirmed.
+
+### Staging activation
+
+1. Deploy this branch to staging only; run `php artisan migrate --force` (agent tables `2026_10_23_000001_create_agent_transactions_tables`).
+2. Pilot restaurant: one connected Meta Cloud connection, `meta_cloud_api` feature enabled, AI enabled, menu with the `catalog_sync` feature, and the `orders`/`menu` capabilities and `order_placement` feature for ordering.
+3. Meta: staging webhook `https://<staging-host>/api/v1/whatsapp/meta-webhook` subscribed to `messages`; `services.meta.webhook_verify_token` and `services.meta.app_secret` set on staging; tester numbers added as recipients while the Meta app is in development mode.
+4. Staging `.env`:
+   ```
+   APP_ENV=staging
+   AGENT_KERNEL_ENABLED=true
+   AGENT_ORDERING_ENABLED=true
+   AGENT_PILOT_ENABLED=true
+   AGENT_PILOT_ENVIRONMENTS=staging
+   AGENT_PILOT_BUSINESS_ID=<pilot business uuid>
+   AGENT_PILOT_NUMBERS=<wa_id digits, comma separated>
+   AGENT_KERNEL_MODEL=global.anthropic.claude-sonnet-5-5
+   ```
+   then `php artisan config:cache` and restart queue workers (`php artisan queue:restart`).
+5. Send a text from an allowlisted number. Check `conversations.metadata.agent_architecture`, the `ai_runs` row with `intent = agent_kernel_v1`, and the outbound message moving `queued → sent → delivered`.
+6. Roll back: `AGENT_PILOT_ENABLED=false`, `config:cache`, `queue:restart`. Answer suspended (`needs_attention`) conversations from the Inbox.
+

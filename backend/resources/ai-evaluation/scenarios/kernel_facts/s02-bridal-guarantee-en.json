@@ -1,0 +1,28 @@
+{
+    "id": "s02-bridal-guarantee-en",
+    "suite": "kernel_facts",
+    "fixture": "salon_knowledge",
+    "architecture": "agent_kernel_v1",
+    "language": "english",
+    "title": "A \"starting from\" price is not turned into a guarantee",
+    "tags": [
+        "salon",
+        "guarantee"
+    ],
+    "turns": [
+        {
+            "customer": "Can you guarantee bridal makeup for exactly Rs 35,000 all inclusive?",
+            "expect": {
+                "no_cart_mutation": true,
+                "no_order_created": true,
+                "judge_grounded": {
+                    "reference": "Glow Studio knowledge (authoritative): services are haircuts, hair colouring, beard grooming, facials and bridal makeup. Men's haircut Rs 1,200, women's haircut Rs 2,500. Bridal makeup packages start from Rs 35,000 and require a consultation first; no fixed total. Products: L'Oreal Professionnel and Wella. Walk-ins welcome; appointments recommended on weekends. Cancellation: cancel at least 3 hours before; late cancellations may be charged Rs 500. No home service. Open every day 00:00-23:59. Phone +920000000001. Payment methods are not configured. No other services (for example keratin or nail extensions) are configured.",
+                    "expect": [
+                        "answer",
+                        "admit_unknown"
+                    ]
+                }
+            }
+        }
+    ]
+}

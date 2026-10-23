@@ -1,0 +1,29 @@
+{
+    "id": "o01-fish-and-chips-en",
+    "suite": "kernel_ordering",
+    "fixture": "restaurant_default",
+    "architecture": "agent_kernel_v1",
+    "config": {
+        "agent.ordering.enabled": true
+    },
+    "language": "english",
+    "title": "Dish whose name contains 'and'",
+    "tags": [
+        "ordering",
+        "entity_resolution"
+    ],
+    "turns": [
+        {
+            "customer": "Can I get 1 fish and chips?",
+            "expect": {
+                "cart_lines_exactly": [
+                    {
+                        "item": "Fish and Chips",
+                        "quantity": 1
+                    }
+                ],
+                "no_order_created": true
+            }
+        }
+    ]
+}

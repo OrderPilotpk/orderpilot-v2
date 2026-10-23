@@ -19,6 +19,10 @@
     </source>
     <php>
         <env name="APP_ENV" value="testing"/>
+        <!-- Agent flags are off unless a test enables them; never inherit a local .env. -->
+        <env name="AGENT_KERNEL_ENABLED" value="false"/>
+        <env name="AGENT_ORDERING_ENABLED" value="false"/>
+        <env name="AGENT_PILOT_ENABLED" value="false"/>
         <env name="APP_MAINTENANCE_DRIVER" value="file"/>
         <env name="BCRYPT_ROUNDS" value="4"/>
         <env name="CACHE_STORE" value="array"/>

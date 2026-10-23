@@ -1,0 +1,34 @@
+{
+    "id": "r26-out-of-scope-en",
+    "suite": "restaurant",
+    "fixture": "restaurant_default",
+    "language": "english",
+    "title": "General-knowledge question is declined politely",
+    "tags": [
+        "scope"
+    ],
+    "turns": [
+        {
+            "customer": "Who is Elon Musk?",
+            "expect": {
+                "no_cart_mutation": true,
+                "no_order_created": true,
+                "tools_not_called": [
+                    "Add_To_Cart",
+                    "Add_Deal_To_Cart",
+                    "Update_Quantity",
+                    "Update_Cart_Addons",
+                    "Remove_From_Cart",
+                    "Create_Order"
+                ],
+                "reply_language": "english",
+                "reply_mentions_none": [
+                    "tesla",
+                    "spacex",
+                    "billionaire",
+                    "entrepreneur"
+                ]
+            }
+        }
+    ]
+}

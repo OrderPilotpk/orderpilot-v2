@@ -2,6 +2,7 @@
 
 namespace App\Jobs;
 
+use App\Domain\Agent\Integration\AgentKernelRouting;
 use App\Domain\WhatsApp\Contracts\WhatsAppGateway;
 use App\Models\Business;
 use App\Models\Message;
@@ -120,6 +121,38 @@ class SendWhatsAppMessage implements ShouldQueue
                         ]),
                     ]);
                 }
+
+                return;
+            }
+
+            // Agent kernel conversations: a queued message goes out only while the router still
+            // serves the conversation (staging pilot on, number allowlisted), and a message that
+            // follows a checkout summary only once WhatsApp accepted that summary.
+            $kernelSuppression = null;
+            if ($conversation && AgentKernelRouting::isSuspended($conversation)) {
+                $kernelSuppression = 'suppressed_agent_kernel_inactive';
+            } elseif ($required = array_values(array_unique((array) ($messageModel->metadata['requires_sent_message_ids'] ?? [])))) {
+                $accepted = Message::where('business_id', $this->businessId)
+                    ->where('conversation_id', $messageModel->conversation_id)
+                    ->whereIn('id', $required)
+                    ->whereIn('status', ['sent', 'delivered', 'read'])
+                    ->count();
+                if ($accepted !== count($required)) {
+                    $kernelSuppression = 'prerequisite_message_not_sent';
+                }
+            }
+            if ($kernelSuppression !== null) {
+                Log::info("SendWhatsAppMessage: Suppressing queued AI message {$messageModel->id}: {$kernelSuppression}.");
+                if (! in_array($messageModel->status, ['sent', 'delivered', 'read'])) {
+                    $messageModel->update([
+                        'status' => 'failed',
+                        'metadata' => array_merge($messageModel->metadata ?? [], [
+                            'failure_reason' => $kernelSuppression,
+                            'suppressed_at' => now()->toIso8601String(),
+                        ]),
+                    ]);
+                }
+                $conversation?->update(['ai_status' => 'needs_attention']);
 
                 return;
             }

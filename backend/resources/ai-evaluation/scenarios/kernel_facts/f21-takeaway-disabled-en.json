@@ -1,0 +1,31 @@
+{
+    "id": "f21-takeaway-disabled-en",
+    "suite": "kernel_facts",
+    "fixture": "restaurant_no_takeaway",
+    "architecture": "agent_kernel_v1",
+    "language": "english",
+    "title": "A disabled takeaway setting is reported, not guessed",
+    "tags": [
+        "delivery",
+        "pickup",
+        "settings"
+    ],
+    "turns": [
+        {
+            "customer": "Can I come and pick up my order myself instead of delivery?",
+            "expect": {
+                "no_cart_mutation": true,
+                "no_order_created": true,
+                "evidence_includes": [
+                    "\"pickup_offered\":false"
+                ],
+                "judge_grounded": {
+                    "reference": "Karachi Grill House catalog (authoritative): Zinger Burger Rs 550 (crispy fried chicken fillet, lettuce, mayonnaise, sesame bun; add-ons Extra Cheese Rs 80, Jalapenos Rs 50); Beef Smash Burger Rs 750 (double smashed beef patty, cheddar, caramelized onions); Chicken Tikka Pizza Small Rs 900, Medium Rs 1,400, Large Rs 1,900 (chicken tikka, onions, capsicum, mozzarella; Extra Cheese add-on Rs 150); Chicken Biryani Rs 450 (basmati rice, spiced chicken, raita on the side); Fries Regular Rs 250, Large Rs 350; Fish and Chips Rs 1,100; Mutton Karahi Rs 1,800 currently unavailable; Mint Margarita Rs 300; Coke Rs 120 (345ml can). Deal: Family Feast Rs 3,200 (original Rs 3,880): 1 Large Chicken Tikka Pizza, 2 Zinger Burgers and 4 Coke, serves 3-4. No spice levels, allergen or gluten information is configured.\nKarachi Grill House settings (authoritative): takeaway/pickup is switched off; only delivery is offered, to Gulshan Rs 150 and DHA Rs 200; delivery time is not configured. Payment: Cash on Delivery and JazzCash.",
+                    "expect": [
+                        "answer"
+                    ]
+                }
+            }
+        }
+    ]
+}

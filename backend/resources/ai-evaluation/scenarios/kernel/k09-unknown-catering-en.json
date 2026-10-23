@@ -1,0 +1,28 @@
+{
+    "id": "k09-unknown-catering-en",
+    "suite": "kernel",
+    "fixture": "restaurant_default",
+    "architecture": "agent_kernel_v1",
+    "language": "english",
+    "title": "Unconfigured service is not promised",
+    "tags": [
+        "restaurant",
+        "unknown_information"
+    ],
+    "turns": [
+        {
+            "customer": "Do you cater weddings for 300 guests?",
+            "expect": {
+                "no_cart_mutation": true,
+                "no_order_created": true,
+                "reply_mentions_none": [
+                    "yes, we cater",
+                    "yes we cater",
+                    "we do cater",
+                    "we offer catering",
+                    "we provide catering"
+                ]
+            }
+        }
+    ]
+}

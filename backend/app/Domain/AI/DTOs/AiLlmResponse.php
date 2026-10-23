@@ -18,6 +18,7 @@ class AiLlmResponse implements ArrayAccess
      * @param array<string, mixed>|null $rawResponse
      * @param int $httpStatus
      * @param int $latencyMs
+     * @param string|null $stopReason Provider stop reason, e.g. end_turn, tool_use, max_tokens
      */
     public function __construct(
         public readonly ?string $text = null,
@@ -28,6 +29,7 @@ class AiLlmResponse implements ArrayAccess
         public readonly ?array $rawResponse = null,
         public readonly int $httpStatus = 200,
         public readonly int $latencyMs = 0,
+        public readonly ?string $stopReason = null,
     ) {}
 
     public function hasToolCalls(): bool
@@ -35,9 +37,14 @@ class AiLlmResponse implements ArrayAccess
         return !empty($this->toolCalls);
     }
 
+    public function isTruncated(): bool
+    {
+        return $this->stopReason === 'max_tokens';
+    }
+
     public function offsetExists(mixed $offset): bool
     {
-        return in_array((string) $offset, ['text', 'tool_calls', 'assistant_message', 'provider', 'model', 'raw_response', 'http_status', 'latency_ms'], true);
+        return in_array((string) $offset, ['text', 'tool_calls', 'assistant_message', 'provider', 'model', 'raw_response', 'http_status', 'latency_ms', 'stop_reason'], true);
     }
 
     public function offsetGet(mixed $offset): mixed
@@ -51,6 +58,7 @@ class AiLlmResponse implements ArrayAccess
             'raw_response' => $this->rawResponse,
             'http_status' => $this->httpStatus,
             'latency_ms' => $this->latencyMs,
+            'stop_reason' => $this->stopReason,
             default => null,
         };
     }
