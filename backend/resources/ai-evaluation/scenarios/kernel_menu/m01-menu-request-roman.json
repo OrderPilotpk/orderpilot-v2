@@ -1,0 +1,30 @@
+{
+    "id": "m01-menu-request-roman",
+    "suite": "kernel_menu",
+    "fixture": "restaurant_default",
+    "architecture": "agent_kernel_v1",
+    "config": {
+        "agent.ordering.enabled": true
+    },
+    "language": "roman_urdu",
+    "title": "A complete-menu request gets the menu and nothing else",
+    "tags": [
+        "menu"
+    ],
+    "turns": [
+        {
+            "customer": "menu bhej dein",
+            "expect": {
+                "tools_called_any": [
+                    "send_menu"
+                ],
+                "reply_count": 1,
+                "reply_mentions_any": [
+                    "• Zinger Burger — Rs 550"
+                ],
+                "no_cart_mutation": true,
+                "no_order_created": true
+            }
+        }
+    ]
+}

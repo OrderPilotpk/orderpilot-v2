@@ -1,0 +1,30 @@
+{
+    "id": "m02-menu-request-en",
+    "suite": "kernel_menu",
+    "fixture": "restaurant_default",
+    "architecture": "agent_kernel_v1",
+    "config": {
+        "agent.ordering.enabled": true
+    },
+    "language": "english",
+    "title": "An English complete-menu request gets the menu and nothing else",
+    "tags": [
+        "menu"
+    ],
+    "turns": [
+        {
+            "customer": "Can you send me your full menu?",
+            "expect": {
+                "tools_called_any": [
+                    "send_menu"
+                ],
+                "reply_count": 1,
+                "reply_mentions_any": [
+                    "• Zinger Burger — Rs 550"
+                ],
+                "no_cart_mutation": true,
+                "no_order_created": true
+            }
+        }
+    ]
+}

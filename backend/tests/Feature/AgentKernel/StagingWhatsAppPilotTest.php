@@ -15,6 +15,7 @@ use App\Models\AgentConfirmationRequest;
 use App\Models\Business;
 use App\Models\Cart;
 use App\Models\Conversation;
+use App\Models\MenuFlyer;
 use App\Models\MenuItem;
 use App\Models\Message;
 use App\Models\RestaurantOrder;
@@ -23,6 +24,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Tests\Support\FakeWhatsAppGateway;
 use Tests\Support\FixedConsentClassifier;
@@ -417,6 +419,56 @@ class StagingWhatsAppPilotTest extends TestCase
             Config::set('agent', $restore);
             $conversation->forceFill(['ai_status' => 'idle'])->save();
         }
+    }
+
+    public function test_a_whatsapp_menu_request_sends_only_the_flyer_file(): void
+    {
+        Storage::fake('public');
+        $path = 'menu-flyers/'.$this->fixture->business->id.'/menu.jpg';
+        Storage::disk('public')->put($path, 'flyer-bytes');
+        $flyer = MenuFlyer::create([
+            'business_id' => $this->fixture->business->id, 'storage_disk' => 'public', 'original_name' => 'menu.jpg', 'file_path' => $path,
+            'file_url' => '', 'file_size' => 11, 'mime_type' => 'image/jpeg', 'extension' => 'jpg', 'status' => 'ready',
+        ]);
+        $this->script([ScriptedLlm::tool('send_menu', []), ScriptedLlm::text('Yeh raha hamara menu!')]);
+        $inbound = $this->inbound(self::PILOT_NUMBER, 'menu bhej dein');
+        $this->process($inbound);
+
+        $gateway = new FakeWhatsAppGateway([FakeWhatsAppGateway::accepted()]);
+        $this->runOutbound($gateway);
+
+        $this->assertCount(1, $gateway->sent, 'Exactly one outbound send: the flyer.');
+        $send = $gateway->sent[0];
+        $this->assertSame('', $send['content'], 'No caption, no text menu, no URL in text.');
+        $this->assertSame('image', $send['options']['media_type']);
+        $this->assertSame('image/jpeg', $send['options']['mime_type']);
+        $this->assertStringEndsWith($path, $send['options']['media_url']);
+        $this->assertSame(self::PILOT_NUMBER.'@s.whatsapp.net', $send['to']);
+
+        $outbound = $this->outbound($inbound->conversation);
+        $this->assertCount(1, $outbound, 'Recorded once in the Inbox.');
+        $this->assertSame('image', $outbound[0]->message_type);
+        $this->assertSame((string) $flyer->id, $outbound[0]->metadata['flyer_id']);
+        $this->assertSame('sent', $outbound[0]->fresh()->status);
+
+        // A worker retry of the same inbound sends nothing more.
+        $this->process($inbound);
+        $this->runOutbound($gateway);
+        $this->assertCount(1, $gateway->sent);
+    }
+
+    public function test_a_whatsapp_menu_request_without_a_flyer_sends_only_the_text_menu(): void
+    {
+        $this->script([ScriptedLlm::tool('send_menu', []), ScriptedLlm::text('Yeh raha hamara menu!')]);
+        $this->process($this->inbound(self::PILOT_NUMBER, 'full menu please'));
+
+        $gateway = new FakeWhatsAppGateway([FakeWhatsAppGateway::accepted()]);
+        $this->runOutbound($gateway);
+
+        $this->assertCount(1, $gateway->sent);
+        $this->assertStringContainsString('• Zinger Burger — Rs 550', $gateway->sent[0]['content']);
+        $this->assertArrayNotHasKey('media_url', $gateway->sent[0]['options']);
+        $this->assertStringNotContainsString('Yeh raha hamara menu', $gateway->sent[0]['content']);
     }
 
     public function test_legacy_outbound_sends_are_unaffected(): void

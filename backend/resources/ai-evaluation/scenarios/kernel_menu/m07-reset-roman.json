@@ -1,0 +1,43 @@
+{
+    "id": "m07-reset-roman",
+    "suite": "kernel_menu",
+    "fixture": "restaurant_default",
+    "architecture": "agent_kernel_v1",
+    "config": {
+        "agent.ordering.enabled": true
+    },
+    "language": "roman_urdu",
+    "title": "Clear resets the current draft",
+    "tags": [
+        "reset",
+        "ordering"
+    ],
+    "turns": [
+        {
+            "customer": "2 zinger burger add kar do",
+            "expect": {
+                "cart_contains": [
+                    {
+                        "item": "Zinger Burger",
+                        "quantity": 2
+                    }
+                ],
+                "no_order_created": true
+            }
+        },
+        {
+            "customer": "clear",
+            "expect": {
+                "cart_empty": true,
+                "reply_count": 1,
+                "reply_mentions_any": [
+                    "clear ho gaya"
+                ],
+                "no_order_created": true
+            }
+        }
+    ],
+    "final": {
+        "orders_count": 0
+    }
+}

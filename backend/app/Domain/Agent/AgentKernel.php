@@ -123,6 +123,7 @@ class AgentKernel
                     'name' => (string) $call->name,
                     // What the model actually received: an oversized result is recorded as rejected.
                     'status' => (string) ($payload['status'] ?? $result->status),
+                    'tier' => isset($tools[$call->name]) ? $tools[$call->name]->tier()->value : null,
                     'arguments' => is_array($call->args) ? $call->args : [],
                     'result' => $payload,
                 ];

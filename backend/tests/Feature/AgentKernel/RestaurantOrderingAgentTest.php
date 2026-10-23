@@ -445,7 +445,7 @@ class RestaurantOrderingAgentTest extends TestCase
 
         $this->turn('hi');
 
-        $this->assertSame(['get_business_profile', 'search_knowledge', 'request_staff_follow_up', 'search_menu', 'browse_menu', 'get_delivery_info'], $llm->requests[0]['tools']);
+        $this->assertSame(['get_business_profile', 'search_knowledge', 'request_staff_follow_up', 'search_menu', 'browse_menu', 'get_delivery_info', 'send_menu'], $llm->requests[0]['tools']);
         $this->assertStringContainsString('cannot place orders', $llm->requests[0]['system']);
     }
 
