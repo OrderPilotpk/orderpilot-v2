@@ -128,21 +128,55 @@ Assignment happens in `ProcessConversationMessage` after those same checks, only
 1. Deploy this branch to staging only; run `php artisan migrate --force` (agent tables `2026_10_23_000001_create_agent_transactions_tables`).
 2. Pilot restaurant: one connected Meta Cloud connection, `meta_cloud_api` feature enabled, AI enabled, menu with the `catalog_sync` feature, and the `orders`/`menu` capabilities and `order_placement` feature for ordering.
 3. Meta: staging webhook `https://<staging-host>/api/v1/whatsapp/meta-webhook` subscribed to `messages`; `services.meta.webhook_verify_token` and `services.meta.app_secret` set on staging; tester numbers added as recipients while the Meta app is in development mode.
-4. Staging `.env`:
-   ```
-   APP_ENV=staging
-   AGENT_KERNEL_ENABLED=true
-   AGENT_ORDERING_ENABLED=true
-   AGENT_PILOT_ENABLED=true
-   AGENT_PILOT_ENVIRONMENTS=staging
-   AGENT_PILOT_BUSINESS_ID=<pilot business uuid>
-   AGENT_PILOT_NUMBERS=<wa_id digits, comma separated>
-   AGENT_KERNEL_MODEL=global.anthropic.claude-sonnet-5-5
-   ```
-   then `php artisan config:cache` and restart queue workers (`php artisan queue:restart`).
+4. Configure the pilot declaratively (see "Staging pilot through CI/CD" below) and run the normal staging deployment. Do not edit ECS task definitions by hand.
 5. Send a text from an allowlisted number. Check `conversations.metadata.agent_architecture`, the `ai_runs` row with `intent = agent_kernel_v1`, and the outbound message moving `queued → sent → delivered`.
-6. Roll back: `AGENT_PILOT_ENABLED=false`, `config:cache`, `queue:restart`. Answer suspended (`needs_attention`) conversations from the Inbox.
+6. Roll back: see "Disable the pilot" and "Emergency rollback" below. Answer suspended (`needs_attention`) conversations from the Inbox.
 
+
+### Staging pilot through CI/CD
+
+`.github/workflows/deploy-staging.yml` builds the staging API and Worker task definitions from the pilot selection on every run, so a normal deployment keeps the pilot as configured and needs no CloudShell step.
+
+| Setting | Source | Enabled | Disabled (default) |
+|---|---|---|---|
+| `AGENT_KERNEL_ENABLED`, `AGENT_ORDERING_ENABLED`, `AGENT_PILOT_ENABLED` | GitHub variable `STAGING_AGENT_PILOT_ENABLED` (`true`/`false`, unset = `false`) | `true` | `false` |
+| `AGENT_PILOT_BUSINESS_ID` | GitHub variable `STAGING_AGENT_PILOT_BUSINESS_ID` (one UUID) | that UUID | empty |
+| `AGENT_PILOT_NUMBERS` | JSON key `AGENT_PILOT_NUMBERS` in the staging backend secret, mapped by ECS | secret reference | empty, no mapping |
+| `AGENT_PILOT_ENVIRONMENTS`, `AGENT_KERNEL_MODEL`, `BEDROCK_REGION` | fixed in the workflow | `staging`, `global.anthropic.claude-sonnet-5-5`, `ap-south-1` | same |
+
+API and Worker always receive identical settings; the scheduler does not handle conversations and is unchanged. The deploy fails before building anything if `STAGING_AGENT_PILOT_ENABLED` is anything but `true`/`false`, or is `true` without exactly one valid UUID. The preflight then fails if the flags disagree, a variable is missing or repeated, the tester list is plaintext, mapped twice or from any secret other than the staging backend secret, a name is both environment and secret, or API and Worker differ. Tester numbers and secret values are never printed.
+
+**One-time setup (enable)**
+
+1. Staging backend secret (Secrets Manager, `staging/orderpilot/backend`, ap-south-1): add the JSON key `AGENT_PILOT_NUMBERS` with the tester `wa_id` digits, comma separated (for example `923001234567,923007654321`). Add it before enabling: ECS cannot start a task that references a missing key.
+2. GitHub, Settings > Secrets and variables > Actions > Variables:
+   - `STAGING_AGENT_PILOT_BUSINESS_ID` = the pilot business UUID;
+   - `STAGING_AGENT_PILOT_ENABLED` = `true`.
+3. Run "Deploy Backend to AWS ECS (Staging)" (push to `develop` or workflow_dispatch).
+
+Later deployments keep the pilot: the same variables produce the same API and Worker settings each time. Changing testers only needs an edit of the secret key and a redeploy (ECS reads secrets at task start).
+
+**Disable the pilot**
+
+Set `STAGING_AGENT_PILOT_ENABLED` to `false` (or delete it) and redeploy. All three flags become `false`, the business is cleared and the tester mapping is removed. Kernel-owned conversations are suspended (`needs_attention`), never handed to the existing bot; other conversations stay on the existing bot.
+
+**Verify the running revisions (read-only)**
+
+```bash
+for svc in orderpilot-api-staging-service orderpilot-worker-staging-service; do
+  TD=$(aws ecs describe-services --cluster orderpilot-cluster --services "$svc" --query 'services[0].taskDefinition' --output text)
+  echo "$svc -> $TD"
+  aws ecs describe-task-definition --task-definition "$TD" \
+    --query 'taskDefinition.containerDefinitions[0].{env: environment[?starts_with(name, `AGENT_`)], tester_ref: secrets[?name==`AGENT_PILOT_NUMBERS`].name}'
+done
+```
+
+Both services should show the same flags and business ID, and `tester_ref` = `["AGENT_PILOT_NUMBERS"]` when enabled (the reference name only; values are not displayed).
+
+**Emergency rollback**
+
+- Fastest, if a deployment is not possible: point both services at their previous task-definition revision (`aws ecs update-service --cluster orderpilot-cluster --service <service> --task-definition <family>:<previous revision>`). The next normal deployment re-applies the GitHub variables, so set `STAGING_AGENT_PILOT_ENABLED=false` first if the pilot must stay off.
+- Normal: set `STAGING_AGENT_PILOT_ENABLED=false` and redeploy.
 
 ## Menu delivery, reset and pickup wording
 
