@@ -66,6 +66,8 @@ return [
         'scenario_path' => resource_path('ai-evaluation/scenarios'),
         'output_path'   => storage_path('app/ai-evaluation'),
         'pricing_file'  => env('AI_EVAL_PRICING_FILE'),
+        // Evaluation-only grounding judge; never used by the production pipeline.
+        'judge_model'   => env('AI_EVAL_JUDGE_MODEL', 'global.anthropic.claude-sonnet-5-5'),
     ],
 
     /*

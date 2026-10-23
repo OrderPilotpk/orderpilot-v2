@@ -2,6 +2,7 @@
 
 namespace App\Domain\Agent\Tools\Restaurant;
 
+use App\Domain\Agent\Restaurant\OrderDraftService;
 use App\Domain\Agent\Tools\AgentTool;
 use App\Domain\Agent\Tools\ToolContext;
 use App\Domain\Agent\Tools\ToolResult;
@@ -14,7 +15,10 @@ use App\Services\DeliveryZoneService;
  */
 class GetDeliveryInfoTool implements AgentTool
 {
-    public function __construct(private readonly DeliveryZoneService $zones) {}
+    public function __construct(
+        private readonly DeliveryZoneService $zones,
+        private readonly OrderDraftService $drafts,
+    ) {}
 
     public function name(): string
     {
@@ -47,9 +51,12 @@ class GetDeliveryInfoTool implements AgentTool
         $metadata = $business->metadata ?? [];
         $area = isset($arguments['area']) && trim((string) $arguments['area']) !== '' ? trim((string) $arguments['area']) : null;
 
+        // Same resolution checkout applies (takeaway_enabled, then legacy pickup_enabled; enabled by default).
+        $fulfillment = $this->drafts->enabledFulfillmentTypes($business);
+
         $data = [
-            'delivery_offered' => $metadata['delivery_enabled'] ?? null,
-            'pickup_offered' => $metadata['pickup_enabled'] ?? null,
+            'delivery_offered' => in_array('delivery', $fulfillment, true),
+            'pickup_offered' => in_array('pickup', $fulfillment, true),
             'delivery_areas' => array_values(array_map(fn (array $z) => array_filter([
                 'name' => $z['name'] ?? null,
                 'fee' => isset($z['fee']) && $z['fee'] !== '' ? (float) $z['fee'] : null,

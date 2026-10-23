@@ -3,6 +3,8 @@
 namespace App\Domain\AI\Evaluation;
 
 use App\Domain\Agent\AgentKernel;
+use App\Domain\Agent\Capabilities\CapabilityRegistry;
+use App\Domain\Agent\ContextBuilder;
 use App\Domain\AI\Contracts\ChatbotEngine;
 use App\Domain\AI\Services\OrderConfirmationGuard;
 use App\Jobs\ProcessConversationMessage;
@@ -26,6 +28,12 @@ use Throwable;
 class ConversationDriver
 {
     private ?Message $lastInbound = null;
+
+    /** @var array<int, string> Tool results seen so far in this conversation, as returned to the model */
+    private array $toolEvidence = [];
+
+    /** @var array<int, string> Dialogue so far, one line per message */
+    private array $transcript = [];
 
     public function __construct(private readonly FixtureContext $fixture) {}
 
@@ -94,7 +102,10 @@ class ConversationDriver
 
         $runIds = AiRun::where('conversation_id', $conversationId)->whereNotIn('id', $runsBefore)->pluck('id')->all();
 
-        $toolCalls = AiToolCall::whereIn('ai_run_id', $runIds)->orderBy('created_at')->get()
+        $toolRows = AiToolCall::whereIn('ai_run_id', $runIds)->orderBy('created_at')->get();
+        $toolOutputs = $toolRows->map(fn (AiToolCall $c) => $c->tool_name.' '.json_encode($c->input ?: (object) [], JSON_UNESCAPED_UNICODE)
+            .' => '.json_encode($c->output, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES))->values()->all();
+        $toolCalls = $toolRows
             ->map(fn (AiToolCall $c) => array_filter([
                 'name' => (string) $c->tool_name,
                 'status' => (string) $c->status,
@@ -129,6 +140,15 @@ class ConversationDriver
         $conversation = $this->conversation();
         $pending = app(OrderConfirmationGuard::class)->getPending($conversation);
 
+        $transcript = $this->transcript;
+        array_push($this->toolEvidence, ...$toolOutputs);
+        if (! $replayed) {
+            $this->transcript[] = 'Customer: '.$message->content;
+        }
+        foreach ($replies as $reply) {
+            $this->transcript[] = 'Assistant: '.$reply;
+        }
+
         return new TurnObservation(
             index: $index,
             customerText: $replayed ? null : (string) $message->content,
@@ -151,12 +171,30 @@ class ConversationDriver
             mainAgent: $mainAgent,
             confirmationsBefore: $confirmationsBefore,
             confirmations: $this->confirmationSnapshot(),
+            toolOutputs: $toolOutputs,
+            evidence: array_values(array_filter([$this->businessFacts($conversation), ...$this->toolEvidence])),
+            transcript: $transcript,
         );
     }
 
     private function conversation(): Conversation
     {
         return Conversation::with(['business', 'customer'])->findOrFail($this->fixture->conversation->id);
+    }
+
+    /** The BUSINESS FACTS block the kernel gives the model, as evidence for grounding checks. */
+    private function businessFacts(Conversation $conversation): ?string
+    {
+        $business = $conversation->business;
+        $system = app(ContextBuilder::class)->systemInstruction($business, app(CapabilityRegistry::class)->resolve($business));
+
+        foreach (explode("\n\n", $system) as $section) {
+            if (str_starts_with($section, 'BUSINESS FACTS')) {
+                return $section;
+            }
+        }
+
+        return null;
     }
 
     /** @return array<int, array<string, mixed>> Agent confirmation requests, oldest first */

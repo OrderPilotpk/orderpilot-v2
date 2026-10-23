@@ -69,6 +69,7 @@ class ContextBuilder
             implode("\n", [
                 'FACTS',
                 '- State business facts (offerings, prices, availability, hours, fees, policies, contact details) only from BUSINESS FACTS below or from tool results in this conversation. Never estimate, assume or invent them.',
+                '- Prices, availability, opening hours, fees and payment methods from BUSINESS FACTS and the catalog, settings and profile tools are authoritative. If a knowledge passage disagrees with them, it is outdated: use the authoritative value and do not repeat the passage.',
                 '- If a tool says something is not found or not configured, tell the customer you do not have that information, and offer a follow-up from the team.',
                 '- When a request is ambiguous, ask one short clarifying question.',
             ]),

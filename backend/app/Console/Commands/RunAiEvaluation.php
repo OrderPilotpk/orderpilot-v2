@@ -27,6 +27,7 @@ class RunAiEvaluation extends Command
         {--pricing= : JSON pricing file (USD per million tokens) for cost estimates}
         {--anthropic-thinking= : Override Claude thinking mode (adaptive|disabled)}
         {--anthropic-effort= : Override Claude effort (low|medium|high|xhigh|max)}
+        {--judge-model= : Bedrock model for the evaluation-only grounding judge}
         {--output= : Report directory}';
 
     protected $description = 'Evaluate live LLM behaviour on scripted multi-turn customer scenarios using real tools and backend state';
@@ -42,6 +43,9 @@ class RunAiEvaluation extends Command
 
         if ($this->option('anthropic-thinking') !== null) {
             Config::set('ai.bedrock.anthropic.thinking', $this->option('anthropic-thinking'));
+        }
+        if ($this->option('judge-model') !== null) {
+            Config::set('ai.evaluation.judge_model', $this->option('judge-model'));
         }
         if ($this->option('anthropic-effort') !== null) {
             Config::set('ai.bedrock.anthropic.effort', $this->option('anthropic-effort'));
@@ -88,6 +92,7 @@ class RunAiEvaluation extends Command
             'repeat' => $repeat,
             'anthropic_thinking' => Config::get('ai.bedrock.anthropic.thinking'),
             'anthropic_effort' => Config::get('ai.bedrock.anthropic.effort'),
+            'judge_model' => Config::get('ai.evaluation.judge_model'),
             'region' => Config::get('ai.bedrock.region'),
             'started_at' => now()->toIso8601String(),
         ];

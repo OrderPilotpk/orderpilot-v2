@@ -4,7 +4,10 @@ namespace App\Domain\AI\Evaluation;
 
 use App\Domain\AI\Evaluation\Contracts\EvaluationFixture;
 use App\Domain\AI\Evaluation\Fixtures\RestaurantDefaultFixture;
+use App\Domain\AI\Evaluation\Fixtures\RestaurantKnowledgeFixture;
+use App\Domain\AI\Evaluation\Fixtures\RestaurantNoTakeawayFixture;
 use App\Domain\AI\Evaluation\Fixtures\SalonInformationalFixture;
+use App\Domain\AI\Evaluation\Fixtures\SalonKnowledgeFixture;
 use InvalidArgumentException;
 
 class FixtureRegistry
@@ -13,6 +16,9 @@ class FixtureRegistry
     private array $fixtures = [
         'restaurant_default' => RestaurantDefaultFixture::class,
         'salon_informational' => SalonInformationalFixture::class,
+        'restaurant_knowledge' => RestaurantKnowledgeFixture::class,
+        'restaurant_no_takeaway' => RestaurantNoTakeawayFixture::class,
+        'salon_knowledge' => SalonKnowledgeFixture::class,
     ];
 
     /** @param class-string<EvaluationFixture> $class */

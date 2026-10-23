@@ -19,6 +19,9 @@ final class TurnObservation
      * @param  ?string  $mainAgent  Stand-in that replaced the main agent's model for this turn, if any
      * @param  array<int, array<string, mixed>>  $confirmationsBefore  Agent confirmation requests before the turn
      * @param  array<int, array<string, mixed>>  $confirmations  Agent confirmation requests after the turn
+     * @param  array<int, string>  $toolOutputs  This turn's tool calls with their results, as returned to the model
+     * @param  array<int, string>  $evidence  Business facts and every tool result so far in the conversation
+     * @param  array<int, string>  $transcript  Dialogue before this turn
      */
     public function __construct(
         public readonly int $index,
@@ -40,6 +43,9 @@ final class TurnObservation
         public readonly ?string $mainAgent = null,
         public readonly array $confirmationsBefore = [],
         public readonly array $confirmations = [],
+        public readonly array $toolOutputs = [],
+        public readonly array $evidence = [],
+        public readonly array $transcript = [],
     ) {}
 
     /** @return array<string, mixed>|null The last confirm_order call in this turn */
@@ -92,6 +98,7 @@ final class TurnObservation
             'system_alerts' => $this->systemAlerts,
             'main_agent' => $this->mainAgent,
             'confirmations' => $this->confirmations,
+            'tool_outputs' => $this->toolOutputs,
         ];
     }
 }

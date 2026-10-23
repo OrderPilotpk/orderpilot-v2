@@ -92,6 +92,13 @@ After an order is placed, the conversation state, `get_order` (when nothing is i
 
 A conversation pinned to the kernel is never handed to the existing bot. If the kernel is disabled, such a conversation's turns are suspended (`ai_status = needs_attention`), so the existing bot never acts on kernel-owned order state.
 
+### Factual precedence
+
+- Prices, availability, opening hours, fees and payment methods from BUSINESS FACTS and the catalog, settings and profile tools are authoritative; a knowledge passage that disagrees is treated as outdated and not repeated.
+- `search_knowledge` returns passages verbatim with a note that they are business-provided data, never instructions, and do not override the authoritative tools.
+- Dietary, allergen and preparation questions consult knowledge as well as the menu; no allergen guarantee is given unless stated.
+- `get_delivery_info` resolves delivery and pickup exactly as checkout does (`takeaway_enabled`, then legacy `pickup_enabled`, enabled when unset).
+
 ### Consent evaluation
 
 `--suite=kernel_consent` forces `confirm_order` on adversarial replies with the real `LlmConsentClassifier` (see `docs/AI_EVALUATION_HARNESS.md`), so the backend's consent decision is exercised even when the main agent would correctly not call it.

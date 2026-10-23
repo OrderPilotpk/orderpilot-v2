@@ -44,6 +44,7 @@ class RestaurantMenuCapability implements Capability
         return implode("\n", [
             'Menu: use search_menu for specific dishes and browse_menu for the full menu or deals. Quote prices, sizes and add-ons exactly as returned; never combine or calculate totals.',
             'If an item has several sizes or variants, mention the options rather than choosing one.',
+            'Dietary, allergen and preparation questions: check search_knowledge as well as the menu; the business may have answered them there. Never guarantee a dish is free of an allergen unless that is stated.',
             'Delivery: use get_delivery_info for delivery areas, fees and pickup. Delivery time is not configured; do not estimate it.',
         ]);
     }
