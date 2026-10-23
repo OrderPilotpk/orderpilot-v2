@@ -1,0 +1,299 @@
+<?php
+
+namespace Tests\Feature\AgentKernel;
+
+use App\Domain\Agent\Integration\AgentKernelRouting;
+use App\Domain\Agent\Restaurant\ConsentClassifier;
+use App\Domain\AI\Contracts\AiLlmClient;
+use App\Domain\AI\Contracts\ChatbotEngine;
+use App\Domain\AI\Evaluation\FixtureContext;
+use App\Domain\AI\Evaluation\FixtureRegistry;
+use App\Jobs\ProcessConversationMessage;
+use App\Jobs\SendWhatsAppMessage;
+use App\Models\AgentConfirmationRequest;
+use App\Models\Business;
+use App\Models\Cart;
+use App\Models\Conversation;
+use App\Models\MenuItem;
+use App\Models\Message;
+use App\Models\RestaurantOrder;
+use App\Models\WhatsAppConnection;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Config;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Queue;
+use Illuminate\Support\Str;
+use Tests\Support\FixedConsentClassifier;
+use Tests\Support\ScriptedLlm;
+use Tests\TestCase;
+
+/**
+ * Real Meta Cloud API inbound messages reach the agent kernel only for the
+ * staging pilot's one business and allowlisted numbers; everything else stays
+ * on the existing bot, and kernel-owned conversations are never handed back.
+ */
+class StagingWhatsAppPilotTest extends TestCase
+{
+    use RefreshDatabase;
+
+    private const PILOT_NUMBER = '923009998877';
+
+    private const OTHER_NUMBER = '923001112233';
+
+    private const APP_SECRET = 'pilot_test_app_secret';
+
+    private FixtureContext $fixture;
+
+    private WhatsAppConnection $connection;
+
+    private int $wamid = 0;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        Queue::fake([ProcessConversationMessage::class, SendWhatsAppMessage::class]);
+        Config::set('services.meta.app_secret', self::APP_SECRET);
+
+        $this->fixture = app(FixtureRegistry::class)->make('restaurant_default')->build();
+        $business = $this->fixture->business;
+        $business->setFeatureOverride('meta_cloud_api', true);
+        $this->connection = $this->metaConnection($business, 'pilot_phone_id');
+
+        Config::set('agent.kernel.enabled', true);
+        Config::set('agent.ordering.enabled', true);
+        Config::set('agent.pilot', [
+            'enabled' => true,
+            'environments' => [(string) app()->environment()],
+            'business_id' => (string) $business->id,
+            'numbers' => [self::PILOT_NUMBER],
+        ]);
+        $this->app->instance(ConsentClassifier::class, new FixedConsentClassifier);
+    }
+
+    private function metaConnection(Business $business, string $phoneNumberId): WhatsAppConnection
+    {
+        return WhatsAppConnection::create([
+            'business_id' => $business->id,
+            'session_id' => (string) $business->id,
+            'transport' => 'meta_cloud',
+            'meta_waba_id' => 'waba_'.$phoneNumberId,
+            'meta_phone_number_id' => $phoneNumberId,
+            'meta_access_token' => 'token_'.$phoneNumberId,
+            'status' => 'connected',
+        ]);
+    }
+
+    /** Posts a signed Meta webhook for one inbound text and returns the stored inbound message. */
+    private function inbound(string $from, string $text, string $phoneNumberId = 'pilot_phone_id', ?string $wamid = null): Message
+    {
+        $wamid ??= 'wamid.pilot.'.(++$this->wamid);
+        $body = json_encode([
+            'object' => 'whatsapp_business_account',
+            'entry' => [['id' => 'waba_'.$phoneNumberId, 'changes' => [['field' => 'messages', 'value' => [
+                'messaging_product' => 'whatsapp',
+                'metadata' => ['display_phone_number' => '15550000000', 'phone_number_id' => $phoneNumberId],
+                'contacts' => [['profile' => ['name' => 'Pilot Tester'], 'wa_id' => $from]],
+                'messages' => [['from' => $from, 'id' => $wamid, 'timestamp' => (string) now()->timestamp, 'type' => 'text', 'text' => ['body' => $text]]],
+            ]]]]],
+        ]);
+        $this->call('POST', '/api/v1/whatsapp/meta-webhook', [], [], [], [
+            'CONTENT_TYPE' => 'application/json',
+            'HTTP_X_HUB_SIGNATURE_256' => 'sha256='.hash_hmac('sha256', $body, self::APP_SECRET),
+        ], $body)->assertOk();
+
+        return Message::where('whatsapp_message_id', $wamid)->firstOrFail();
+    }
+
+    /** Runs the queued conversation job the webhook dispatched, as the worker would. */
+    private function process(Message $message, ?ChatbotEngine $legacy = null): void
+    {
+        $legacy ??= tap($this->createMock(ChatbotEngine::class), fn ($m) => $m->expects($this->never())->method('respond'));
+        (new ProcessConversationMessage((string) $message->conversation_id, (string) $message->id))->handle($legacy);
+    }
+
+    private function legacyBot(): ChatbotEngine
+    {
+        $engine = $this->createMock(ChatbotEngine::class);
+        $engine->expects($this->once())->method('respond')->willReturn(['success' => true, 'reply' => 'legacy reply', 'used_tools' => []]);
+
+        return $engine;
+    }
+
+    private function script(array $responses): ScriptedLlm
+    {
+        $llm = new ScriptedLlm($responses);
+        $this->app->instance(AiLlmClient::class, $llm);
+
+        return $llm;
+    }
+
+    private function item(string $name): string
+    {
+        return (string) MenuItem::where('business_id', $this->fixture->business->id)->where('name', $name)->value('id');
+    }
+
+    private function outbound(Conversation $conversation): array
+    {
+        return Message::where('conversation_id', $conversation->id)->where('direction', 'outbound')->orderBy('created_at')->get()->all();
+    }
+
+    public function test_an_allowlisted_number_is_served_by_the_kernel_through_the_existing_whatsapp_job(): void
+    {
+        $this->script([ScriptedLlm::text('Zinger Burger is Rs 550.')]);
+        $message = $this->inbound(self::PILOT_NUMBER, 'zinger kitne ka hai?');
+        $this->process($message);
+
+        $conversation = $message->conversation->fresh();
+        $this->assertFalse($conversation->isTest());
+        $this->assertSame(AgentKernelRouting::KERNEL_V1, $conversation->metadata['agent_architecture']);
+        $this->assertSame(AgentKernelRouting::STAGING_PILOT, $conversation->metadata['agent_assigned_by']);
+
+        [$reply] = $this->outbound($conversation);
+        $this->assertSame('Zinger Burger is Rs 550.', $reply->content);
+        $this->assertSame('queued', $reply->status, 'Delivered only once WhatsApp accepts it.');
+        Queue::assertPushed(SendWhatsAppMessage::class, fn (SendWhatsAppMessage $job) => $job->toPhone === self::PILOT_NUMBER.'@s.whatsapp.net'
+            && $job->content === 'Zinger Burger is Rs 550.'
+            && $job->options['client_message_id'] === $reply->client_message_id
+            && $job->businessId === (string) $this->fixture->business->id);
+    }
+
+    public function test_other_numbers_other_businesses_and_production_stay_on_the_existing_bot(): void
+    {
+        // A number that is not allowlisted, on the pilot business.
+        $other = $this->inbound(self::OTHER_NUMBER, 'menu please');
+        $this->process($other, $this->legacyBot());
+        $this->assertArrayNotHasKey('agent_architecture', $other->conversation->fresh()->metadata ?? []);
+
+        // An allowlisted number writing to a different business.
+        $otherBusiness = Business::create(['name' => 'Other Resto', 'slug' => 'other-resto-'.Str::random(6), 'type' => 'restaurant', 'is_active' => true, 'ai_enabled' => true, 'metadata' => ['ai_enabled' => true]]);
+        $otherBusiness->setFeatureOverride('meta_cloud_api', true);
+        $this->metaConnection($otherBusiness, 'other_phone_id');
+        $foreign = $this->inbound(self::PILOT_NUMBER, 'menu please', 'other_phone_id');
+        $this->assertSame((string) $otherBusiness->id, (string) $foreign->business_id);
+        AgentKernelRouting::assignPilot($foreign->conversation->fresh(), WhatsAppConnection::where('meta_phone_number_id', 'other_phone_id')->first());
+        $this->assertArrayNotHasKey('agent_architecture', $foreign->conversation->fresh()->metadata ?? []);
+
+        // Production never assigns, even if listed in the environment allowlist.
+        $environment = (string) app()->environment();
+        Config::set('agent.pilot.environments', ['production', $environment]);
+        $this->app['env'] = 'production';
+        $production = $this->inbound(self::PILOT_NUMBER, 'menu please');
+        AgentKernelRouting::assignPilot($production->conversation->fresh(), $this->connection);
+        $this->assertArrayNotHasKey('agent_architecture', $production->conversation->fresh()->metadata ?? []);
+        $this->assertFalse(AgentKernelRouting::pilotCovers($production->conversation->fresh()));
+        $this->app['env'] = $environment;
+    }
+
+    public function test_a_conversation_with_a_legacy_order_in_progress_is_not_taken_over(): void
+    {
+        // The existing bot started a cart for this customer before the number was allowlisted.
+        Config::set('agent.pilot.numbers', []);
+        $first = $this->inbound(self::PILOT_NUMBER, '1 zinger');
+        $conversation = $first->conversation;
+        $cart = Cart::create(['business_id' => $conversation->business_id, 'conversation_id' => $conversation->id, 'customer_id' => $conversation->customer_id, 'status' => 'active']);
+        $cart->items()->create(['menu_item_id' => $this->item('Zinger Burger'), 'item_name_snapshot' => 'Zinger Burger', 'quantity' => 1, 'unit_price' => 550, 'line_total' => 550]);
+
+        Config::set('agent.pilot.numbers', [self::PILOT_NUMBER]);
+        $next = $this->inbound(self::PILOT_NUMBER, 'aur 1 coke');
+        $this->process($first, $this->legacyBot());
+        $this->process($next, $this->legacyBot());
+
+        $this->assertArrayNotHasKey('agent_architecture', $conversation->fresh()->metadata ?? []);
+    }
+
+    public function test_the_kill_switch_suspends_kernel_conversations_instead_of_handing_them_to_the_existing_bot(): void
+    {
+        $this->script([ScriptedLlm::text('Hi!')]);
+        $this->process($this->inbound(self::PILOT_NUMBER, 'hi'));
+        $conversation = Conversation::where('remote_jid', self::PILOT_NUMBER.'@s.whatsapp.net')->firstOrFail();
+        $this->assertTrue(AgentKernelRouting::handles($conversation->fresh()));
+
+        foreach ([
+            'pilot off' => fn () => Config::set('agent.pilot.enabled', false),
+            'kernel off' => fn () => Config::set('agent.kernel.enabled', false),
+            'number removed' => fn () => Config::set('agent.pilot.numbers', []),
+        ] as $label => $switchOff) {
+            $restore = Config::get('agent');
+            $switchOff();
+            $conversation->forceFill(['ai_status' => 'idle'])->save();
+            $before = count($this->outbound($conversation));
+
+            $this->process($this->inbound(self::PILOT_NUMBER, 'are you there?'));
+
+            $fresh = $conversation->fresh();
+            $this->assertTrue(AgentKernelRouting::isSuspended($fresh), $label);
+            $this->assertSame('needs_attention', $fresh->ai_status, "{$label}: the team is alerted");
+            $this->assertCount($before, $this->outbound($conversation), "{$label}: no reply from either architecture");
+            $this->assertSame(AgentKernelRouting::KERNEL_V1, $fresh->metadata['agent_architecture'], "{$label}: ownership is kept");
+            Config::set('agent', $restore);
+        }
+    }
+
+    public function test_whatsapp_checkout_sends_the_summary_first_and_confirms_only_after_whatsapp_accepted_it(): void
+    {
+        $this->script([
+            ScriptedLlm::tools([
+                ['add_to_order', ['lines' => [['item_id' => $this->item('Zinger Burger'), 'quantity' => 2]]]],
+                ['set_order_details', ['fulfillment_type' => 'pickup', 'payment_method' => 'cod']],
+            ]),
+            ScriptedLlm::tool('request_checkout', [], 'call_2'),
+            ScriptedLlm::text('Shall I place it?'),
+        ]);
+        $this->process($this->inbound(self::PILOT_NUMBER, '2 zinger, pickup, cash'));
+        $conversation = Conversation::where('remote_jid', self::PILOT_NUMBER.'@s.whatsapp.net')->firstOrFail();
+        $request = AgentConfirmationRequest::where('conversation_id', $conversation->id)->sole();
+
+        [$summary, $reply] = $this->outbound($conversation);
+        $this->assertTrue($summary->metadata['is_checkout_summary']);
+        $this->assertSame('queued', $summary->status);
+        Queue::assertPushedWithChain(SendWhatsAppMessage::class, [SendWhatsAppMessage::class]);
+        Queue::assertPushed(SendWhatsAppMessage::class, function (SendWhatsAppMessage $job) use ($summary, $reply) {
+            $next = unserialize($job->chained[0]);
+
+            return $job->options['client_message_id'] === $summary->client_message_id
+                && $next->options['client_message_id'] === $reply->client_message_id;
+        });
+
+        // The customer says yes before WhatsApp accepted the summary: nothing is placed.
+        $this->travel(2)->seconds();
+        $this->script([ScriptedLlm::tool('confirm_order', ['confirmation_id' => (string) $request->id]), ScriptedLlm::text('Not yet.')]);
+        $this->process($this->inbound(self::PILOT_NUMBER, 'yes'));
+        $this->assertSame(0, RestaurantOrder::count());
+        $this->assertNull($request->fresh()->consumed_by_message_id);
+
+        // WhatsApp accepted the summary (as SendWhatsAppMessage records it): the next yes places one order.
+        $summary->update(['status' => 'sent', 'whatsapp_message_id' => 'wamid.out.summary']);
+        $this->travel(2)->seconds();
+        $this->script([ScriptedLlm::tool('confirm_order', ['confirmation_id' => (string) $request->id]), ScriptedLlm::text('Placed.')]);
+        $yes = $this->inbound(self::PILOT_NUMBER, 'yes place it', wamid: 'wamid.pilot.final-yes');
+        $this->process($yes);
+        $this->assertSame(1, RestaurantOrder::count());
+        $this->assertSame((string) $yes->id, (string) $request->fresh()->consumed_by_message_id);
+
+        // Meta re-delivers the same webhook, and the worker retries the job: still one order, no new reply.
+        $outboundBefore = count($this->outbound($conversation));
+        if (DB::connection()->getDriverName() !== 'pgsql') {
+            // On PostgreSQL the caught duplicate-event insert would abort RefreshDatabase's wrapping
+            // transaction; real re-delivery there is covered by PostgresInboundIdempotencyConcurrencyTest.
+            $this->inbound(self::PILOT_NUMBER, 'yes place it', wamid: 'wamid.pilot.final-yes');
+        }
+        $this->assertSame(1, Message::where('whatsapp_message_id', 'wamid.pilot.final-yes')->count());
+        $this->process($yes);
+        $this->assertSame(1, RestaurantOrder::count());
+        $this->assertCount($outboundBefore, $this->outbound($conversation));
+    }
+
+    public function test_human_takeover_still_silences_the_kernel(): void
+    {
+        $this->script([ScriptedLlm::text('Hi!')]);
+        $first = $this->inbound(self::PILOT_NUMBER, 'hi');
+        $this->process($first);
+        $conversation = $first->conversation->fresh();
+        $conversation->update(['handling_mode' => 'human']);
+        $before = count($this->outbound($conversation));
+
+        $this->process($this->inbound(self::PILOT_NUMBER, 'hello?'));
+
+        $this->assertCount($before, $this->outbound($conversation));
+    }
+}

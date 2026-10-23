@@ -13,6 +13,10 @@
     </testsuites>
     <php>
         <server name="APP_ENV" value="pgsql.testing"/>
+        <!-- Agent flags are off unless a test enables them; never inherit a local .env. -->
+        <server name="AGENT_KERNEL_ENABLED" value="false"/>
+        <server name="AGENT_ORDERING_ENABLED" value="false"/>
+        <server name="AGENT_PILOT_ENABLED" value="false"/>
         <server name="APP_MAINTENANCE_DRIVER" value="file"/>
         <server name="BCRYPT_ROUNDS" value="4"/>
         <server name="CACHE_STORE" value="array"/>

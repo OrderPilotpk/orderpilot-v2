@@ -113,7 +113,9 @@ class ProcessConversationMessage implements ShouldQueue
 
             $connection = $preflight->connection;
 
-            // Phase 1 agent kernel: owns only explicitly pinned test conversations (flag-gated, off by default).
+            // Agent kernel: owns pinned test conversations, and real Meta Cloud conversations
+            // assigned by the staging pilot (flag-gated, off by default, never in production).
+            AgentKernelRouting::assignPilot($conversation, $connection);
             if (AgentKernelRouting::handles($conversation)) {
                 app(AgentKernelConversationHandler::class)->handle($conversation, $message);
 

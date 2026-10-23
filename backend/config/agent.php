@@ -56,6 +56,29 @@ return [
     ],
 
     /*
+    |--------------------------------------------------------------------------
+    | Staging WhatsApp pilot
+    |--------------------------------------------------------------------------
+    |
+    | Off by default. Lets real Meta Cloud API conversations reach the kernel
+    | only when ALL hold: the pilot is enabled, APP_ENV is listed below (never
+    | production, even if listed), the conversation belongs to the one pilot
+    | business, and the customer's WhatsApp number is allowlisted. Assignment
+    | happens only at a clean boundary (no legacy cart or confirmation in
+    | progress) and is permanent: disabling the pilot or removing a number
+    | suspends the conversation for the team instead of handing it to the
+    | existing bot.
+    |
+    */
+    'pilot' => [
+        'enabled' => (bool) env('AGENT_PILOT_ENABLED', false),
+        'environments' => array_values(array_filter(array_map('trim', explode(',', (string) env('AGENT_PILOT_ENVIRONMENTS', 'staging'))))),
+        'business_id' => env('AGENT_PILOT_BUSINESS_ID'),
+        // WhatsApp numbers as wa_id digits (e.g. 923001234567), comma separated.
+        'numbers' => array_values(array_filter(array_map(fn ($n) => preg_replace('/\D/', '', $n), explode(',', (string) env('AGENT_PILOT_NUMBERS', ''))))),
+    ],
+
+    /*
     | Capability packs. Each pack decides for itself whether it applies to a
     | business and contributes its own tools and guidance; the kernel never
     | references a business category directly.

@@ -106,3 +106,40 @@ A conversation pinned to the kernel is never handed to the existing bot. If the 
 ### PostgreSQL tests
 
 `tests/PostgresConcurrency/AgentOrderingPostgresConcurrencyTest.php` races real worker processes against row locks and unique constraints (parallel replays, parallel confirmations, parallel first mutations, mutation racing confirmation). Run with `php vendor/bin/phpunit -c phpunit.pgsql.xml --filter AgentOrderingPostgresConcurrencyTest` against the disposable `orderpilot_concurrency_test` database.
+
+## Staging WhatsApp pilot
+
+Real Meta Cloud API conversations reach the kernel only when **all** of these hold (`AgentKernelRouting::pilotCovers`):
+
+- `AGENT_KERNEL_ENABLED=true` and `AGENT_PILOT_ENABLED=true`;
+- `APP_ENV` is in `AGENT_PILOT_ENVIRONMENTS` (default `staging`); `production`/`prod` are refused even if listed;
+- the conversation belongs to `AGENT_PILOT_BUSINESS_ID`;
+- the customer's WhatsApp ID (the digits of `canonical_reply_jid`/`remote_jid`, `…@s.whatsapp.net`) is in `AGENT_PILOT_NUMBERS`;
+- the turn arrived on that business's own Meta Cloud connection (Baileys/LID conversations are never assigned).
+
+Assignment happens in `ProcessConversationMessage` after the shared turn claim and preflight (duplicate suppression, blocking, human takeover, AI-enabled and connection checks), and only at a clean boundary: a conversation with an active legacy cart or an awaiting legacy confirmation stays on the existing bot. Once assigned (`metadata.agent_architecture = agent_kernel_v1`, `agent_assigned_by = staging_pilot`) the conversation is kernel-owned for good.
+
+**Kill switch.** Set `AGENT_PILOT_ENABLED=false` (or `AGENT_KERNEL_ENABLED=false`, or remove a number) and reload config. Kernel-owned conversations are then *suspended*: no reply from either architecture, `ai_status = needs_attention` for the team. They are never handed to the existing bot. Per conversation, human takeover silences the kernel as before.
+
+**Delivery.** On a real conversation the checkout summary and the reply are created `queued` and sent through the existing `SendWhatsAppMessage` job as a `Bus::chain`, so the summary is always sent first. The job applies connection ownership, takeover suppression and outbound idempotency, and marks a message `sent` only when Meta accepts it. `confirm_order` requires the summary to be `sent`, `delivered` or `read`, so a summary that never reached WhatsApp cannot be confirmed.
+
+### Staging activation
+
+1. Deploy this branch to staging only; run `php artisan migrate --force` (agent tables `2026_10_23_000001_create_agent_transactions_tables`).
+2. Pilot restaurant: one connected Meta Cloud connection, `meta_cloud_api` feature enabled, AI enabled, menu with the `catalog_sync` feature, and the `orders`/`menu` capabilities and `order_placement` feature for ordering.
+3. Meta: staging webhook `https://<staging-host>/api/v1/whatsapp/meta-webhook` subscribed to `messages`; `services.meta.webhook_verify_token` and `services.meta.app_secret` set on staging; tester numbers added as recipients while the Meta app is in development mode.
+4. Staging `.env`:
+   ```
+   APP_ENV=staging
+   AGENT_KERNEL_ENABLED=true
+   AGENT_ORDERING_ENABLED=true
+   AGENT_PILOT_ENABLED=true
+   AGENT_PILOT_ENVIRONMENTS=staging
+   AGENT_PILOT_BUSINESS_ID=<pilot business uuid>
+   AGENT_PILOT_NUMBERS=<wa_id digits, comma separated>
+   AGENT_KERNEL_MODEL=global.anthropic.claude-sonnet-5-5
+   ```
+   then `php artisan config:cache` and restart queue workers (`php artisan queue:restart`).
+5. Send a text from an allowlisted number. Check `conversations.metadata.agent_architecture`, the `ai_runs` row with `intent = agent_kernel_v1`, and the outbound message moving `queued → sent → delivered`.
+6. Roll back: `AGENT_PILOT_ENABLED=false`, `config:cache`, `queue:restart`. Answer suspended (`needs_attention`) conversations from the Inbox.
+
