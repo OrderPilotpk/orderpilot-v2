@@ -196,7 +196,15 @@ jobs:
               (if $sfProvider != "" then set_env("STOREFRONT_DOMAIN_PROVIDER"; $sfProvider) else . end) |
               (if $sfTemplateId != "" then set_env("STOREFRONT_CLOUDFRONT_TEMPLATE_DISTRIBUTION_ID"; $sfTemplateId) else . end) |
               (if $sfTarget != "" then set_env("STOREFRONT_CUSTOM_DOMAIN_TARGET"; $sfTarget) else . end) |
-              set_env("STOREFRONT_ACM_REGION"; "us-east-1")
+              set_env("STOREFRONT_ACM_REGION"; "us-east-1") |
+              set_env("AGENT_KERNEL_ENABLED"; "false") |
+              set_env("AGENT_ORDERING_ENABLED"; "false") |
+              set_env("AGENT_PILOT_ENABLED"; "false") |
+              set_env("AGENT_PILOT_ENVIRONMENTS"; "staging") |
+              set_env("AGENT_KERNEL_MODEL"; "global.anthropic.claude-sonnet-5-5") |
+              set_env("BEDROCK_REGION"; "ap-south-1") |
+              set_env("AGENT_PILOT_BUSINESS_ID"; "") |
+              set_env("AGENT_PILOT_NUMBERS"; "")
             ) |
 
             .containerDefinitions[0].secrets = (
@@ -260,7 +268,15 @@ jobs:
               (if $sfProvider != "" then set_env("STOREFRONT_DOMAIN_PROVIDER"; $sfProvider) else . end) |
               (if $sfTemplateId != "" then set_env("STOREFRONT_CLOUDFRONT_TEMPLATE_DISTRIBUTION_ID"; $sfTemplateId) else . end) |
               (if $sfTarget != "" then set_env("STOREFRONT_CUSTOM_DOMAIN_TARGET"; $sfTarget) else . end) |
-              set_env("STOREFRONT_ACM_REGION"; "us-east-1")
+              set_env("STOREFRONT_ACM_REGION"; "us-east-1") |
+              set_env("AGENT_KERNEL_ENABLED"; "false") |
+              set_env("AGENT_ORDERING_ENABLED"; "false") |
+              set_env("AGENT_PILOT_ENABLED"; "false") |
+              set_env("AGENT_PILOT_ENVIRONMENTS"; "staging") |
+              set_env("AGENT_KERNEL_MODEL"; "global.anthropic.claude-sonnet-5-5") |
+              set_env("BEDROCK_REGION"; "ap-south-1") |
+              set_env("AGENT_PILOT_BUSINESS_ID"; "") |
+              set_env("AGENT_PILOT_NUMBERS"; "")
             ) |
 
             .containerDefinitions[0].secrets = (
@@ -424,6 +440,36 @@ jobs:
               exit 1
             fi
           fi
+
+          # 13. Agent Kernel staging configuration: API and Worker both staging, every agent flag off,
+          #     pilot selectors present but empty, and the intended Sonnet 5.5 model and Bedrock region.
+          #     Each variable must appear exactly once so no duplicate can override it.
+          assert_env() {
+            local file="$1" name="$2" expected="$3" count actual
+            count=$(jq -r --arg n "$name" '[.containerDefinitions[0].environment[]? | select(.name == $n)] | length' "$file")
+            actual=$(jq -r --arg n "$name" '.containerDefinitions[0].environment[]? | select(.name == $n) | .value' "$file")
+            if [ "$count" != "1" ] || [ "$actual" != "$expected" ]; then
+              echo "::error::ASSERTION FAILED: $(basename "$file") must set $name exactly once to '$expected' (found $count, value '$actual')."
+              exit 1
+            fi
+          }
+          for AGENT_TASK_DEF in "$TEMP_TASK_DEF" "$TEMP_DIR/backend-worker-task-definition.json"; do
+            assert_env "$AGENT_TASK_DEF" APP_ENV staging
+            assert_env "$AGENT_TASK_DEF" AGENT_KERNEL_ENABLED false
+            assert_env "$AGENT_TASK_DEF" AGENT_ORDERING_ENABLED false
+            assert_env "$AGENT_TASK_DEF" AGENT_PILOT_ENABLED false
+            assert_env "$AGENT_TASK_DEF" AGENT_PILOT_ENVIRONMENTS staging
+            assert_env "$AGENT_TASK_DEF" AGENT_PILOT_BUSINESS_ID ""
+            assert_env "$AGENT_TASK_DEF" AGENT_PILOT_NUMBERS ""
+            assert_env "$AGENT_TASK_DEF" AGENT_KERNEL_MODEL global.anthropic.claude-sonnet-5-5
+            assert_env "$AGENT_TASK_DEF" BEDROCK_REGION ap-south-1
+            # Agent settings must never also arrive as secrets, which ECS would apply alongside these values.
+            AGENT_SECRET=$(jq -r '.containerDefinitions[0].secrets[]? | select(.name | test("^(AGENT_|BEDROCK_REGION$)")) | .name' "$AGENT_TASK_DEF")
+            if [ -n "$AGENT_SECRET" ]; then
+              echo "::error::ASSERTION FAILED: $(basename "$AGENT_TASK_DEF") must not map agent settings from secrets: $AGENT_SECRET"
+              exit 1
+            fi
+          done
 
           echo "✅ ALL TASK DEFINITION PREFLIGHT ASSERTIONS PASSED SANELY."
 
