@@ -34,6 +34,38 @@ final class MenuPresenter
         ], fn ($v) => $v !== null);
     }
 
+    /**
+     * Listing form for the general menu: what ordering needs (IDs, sizes, prices),
+     * without descriptions or add-on detail, which category browsing returns.
+     *
+     * @param  array<string, mixed>  $item
+     */
+    public static function compactItem(array $item): array
+    {
+        $full = self::item($item);
+
+        return array_filter([
+            'item_id' => $full['item_id'] ?? null,
+            'name' => $full['name'] ?? null,
+            'price' => $full['price'] ?? null,
+            'sizes_or_variants' => $full['sizes_or_variants'] ?? null,
+            'has_add_ons' => isset($full['add_ons']) ? true : null,
+        ], fn ($v) => $v !== null);
+    }
+
+    /** @param  array<string, mixed>  $deal */
+    public static function compactDeal(array $deal): array
+    {
+        $full = self::deal($deal);
+
+        return array_filter([
+            'deal_id' => $full['deal_id'] ?? null,
+            'name' => $full['name'] ?? null,
+            'price' => $full['price'] ?? null,
+            'includes' => $full['includes'] ?? $full['description'] ?? null,
+        ], fn ($v) => $v !== null);
+    }
+
     /** @param  array<string, mixed>  $deal */
     public static function deal(array $deal): array
     {
