@@ -184,6 +184,8 @@ class AgentKernelConversationHandler
                 'model' => $result->model,
                 'stop_reason' => $result->stopReason,
                 'kernel_failure' => $result->failure,
+                // SendWhatsAppMessage sends this reply only once these summaries were accepted by WhatsApp.
+                'requires_sent_message_ids' => array_map(fn (Message $m) => (string) $m->id, $summaries),
             ], fn ($v) => $v !== null && $v !== []),
         ]);
 
@@ -203,10 +205,11 @@ class AgentKernelConversationHandler
 
     /**
      * Sends queued messages of a real conversation through the existing WhatsApp
-     * job, in order: the chain starts each send only after the previous one, so
-     * the customer never sees "shall I place it?" before the summary itself. The
-     * job applies connection ownership, takeover suppression and outbound
-     * idempotency; a summary that fails to send can never be confirmed.
+     * job, in order. The chain only orders the sends: a failed or uncertain send
+     * still lets the next job run, so the reply carries requires_sent_message_ids
+     * and the job suppresses it unless the summary was accepted by WhatsApp. The
+     * job also rechecks kernel ownership, connection ownership, takeover and
+     * outbound idempotency; a summary that fails to send can never be confirmed.
      *
      * @param  array<int, Message>  $messages
      */

@@ -8,6 +8,7 @@ use App\Domain\AI\Contracts\AiLlmClient;
 use App\Domain\AI\Contracts\ChatbotEngine;
 use App\Domain\AI\Evaluation\FixtureContext;
 use App\Domain\AI\Evaluation\FixtureRegistry;
+use App\Domain\WhatsApp\Contracts\WhatsAppGateway;
 use App\Jobs\ProcessConversationMessage;
 use App\Jobs\SendWhatsAppMessage;
 use App\Models\AgentConfirmationRequest;
@@ -23,6 +24,7 @@ use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Str;
+use Tests\Support\FakeWhatsAppGateway;
 use Tests\Support\FixedConsentClassifier;
 use Tests\Support\ScriptedLlm;
 use Tests\TestCase;
@@ -295,5 +297,140 @@ class StagingWhatsAppPilotTest extends TestCase
         $this->process($this->inbound(self::PILOT_NUMBER, 'hello?'));
 
         $this->assertCount($before, $this->outbound($conversation));
+    }
+
+    /** @var array<int, true> Queued send jobs already executed by runOutbound() */
+    private array $ran = [];
+
+    /**
+     * Executes every queued SendWhatsAppMessage with the given gateway, each chain in
+     * order, exactly as a worker does: the next chained job runs once handle() returns.
+     */
+    private function runOutbound(FakeWhatsAppGateway $gateway): void
+    {
+        $this->app->instance(WhatsAppGateway::class, $gateway);
+        foreach (Queue::pushed(SendWhatsAppMessage::class) as $job) {
+            if (isset($this->ran[spl_object_id($job)])) {
+                continue;
+            }
+            $this->ran[spl_object_id($job)] = true;
+            $job->handle($gateway);
+            foreach ($job->chained as $serialized) {
+                unserialize($serialized)->handle($gateway);
+            }
+        }
+    }
+
+    /** One kernel checkout turn on WhatsApp: returns [summary, reply, confirmation request]. */
+    private function queuedCheckout(): array
+    {
+        $this->script([
+            ScriptedLlm::tools([
+                ['add_to_order', ['lines' => [['item_id' => $this->item('Zinger Burger'), 'quantity' => 1]]]],
+                ['set_order_details', ['fulfillment_type' => 'pickup', 'payment_method' => 'cod']],
+            ]),
+            ScriptedLlm::tool('request_checkout', [], 'call_2'),
+            ScriptedLlm::text('Shall I place it?'),
+        ]);
+        $this->process($this->inbound(self::PILOT_NUMBER, '1 zinger, pickup, cash'));
+        $conversation = Conversation::where('remote_jid', self::PILOT_NUMBER.'@s.whatsapp.net')->firstOrFail();
+        [$summary, $reply] = $this->outbound($conversation);
+
+        return [$summary, $reply, AgentConfirmationRequest::where('conversation_id', $conversation->id)->sole()];
+    }
+
+    public function test_an_accepted_summary_is_followed_by_the_reply(): void
+    {
+        [$summary, $reply] = $this->queuedCheckout();
+        $this->assertSame([(string) $summary->id], $reply->metadata['requires_sent_message_ids']);
+
+        $gateway = new FakeWhatsAppGateway([FakeWhatsAppGateway::accepted()]);
+        $this->runOutbound($gateway);
+
+        $this->assertSame([$summary->client_message_id, $reply->client_message_id], array_column($gateway->sent, 'client_message_id'), 'Summary first, then the reply.');
+        $this->assertSame(self::PILOT_NUMBER.'@s.whatsapp.net', $gateway->sent[0]['to']);
+        $this->assertSame(['sent', 'sent'], [$summary->fresh()->status, $reply->fresh()->status]);
+    }
+
+    public function test_a_permanently_failed_summary_suppresses_the_confirmation_prompt(): void
+    {
+        [$summary, $reply, $request] = $this->queuedCheckout();
+
+        $gateway = new FakeWhatsAppGateway([FakeWhatsAppGateway::rejected(), FakeWhatsAppGateway::accepted()]);
+        $this->runOutbound($gateway);
+
+        $this->assertCount(1, $gateway->sent, 'Only the summary reached the gateway.');
+        $this->assertSame('failed', $summary->fresh()->status);
+        $this->assertSame('failed', $reply->fresh()->status);
+        $this->assertSame('prerequisite_message_not_sent', $reply->fresh()->metadata['failure_reason']);
+        $this->assertSame('needs_attention', $summary->conversation->fresh()->ai_status);
+
+        // Even if the customer answers anyway, the undelivered summary cannot be confirmed.
+        $this->travel(2)->seconds();
+        $this->script([ScriptedLlm::tool('confirm_order', ['confirmation_id' => (string) $request->id]), ScriptedLlm::text('Not placed.')]);
+        $this->process($this->inbound(self::PILOT_NUMBER, 'yes'));
+        $this->assertSame(0, RestaurantOrder::count());
+    }
+
+    public function test_an_uncertain_summary_send_suppresses_the_confirmation_prompt(): void
+    {
+        [$summary, $reply] = $this->queuedCheckout();
+
+        $gateway = new FakeWhatsAppGateway([FakeWhatsAppGateway::uncertain(), FakeWhatsAppGateway::accepted()]);
+        $this->runOutbound($gateway);
+
+        $this->assertCount(1, $gateway->sent);
+        $this->assertSame('uncertain', $summary->fresh()->status, 'No blind resend of an uncertain summary.');
+        $this->assertSame('failed', $reply->fresh()->status);
+        $this->assertSame('prerequisite_message_not_sent', $reply->fresh()->metadata['failure_reason']);
+
+        // A later retry of the uncertain summary is still refused by the existing idempotency rules.
+        (new SendWhatsAppMessage((string) $summary->business_id, self::PILOT_NUMBER.'@s.whatsapp.net', (string) $summary->content, ['client_message_id' => $summary->client_message_id]))->handle($gateway);
+        $this->assertCount(1, $gateway->sent);
+    }
+
+    public function test_queued_kernel_messages_are_not_sent_once_the_pilot_no_longer_covers_the_conversation(): void
+    {
+        foreach ([
+            'pilot disabled' => fn () => Config::set('agent.pilot.enabled', false),
+            'tester removed from the allowlist' => fn () => Config::set('agent.pilot.numbers', []),
+        ] as $label => $switchOff) {
+            $restore = Config::get('agent');
+            $this->script([ScriptedLlm::text('Zinger Burger is Rs 550.')]);
+            $this->process($this->inbound(self::PILOT_NUMBER, 'zinger price?'));
+            $conversation = Conversation::where('remote_jid', self::PILOT_NUMBER.'@s.whatsapp.net')->firstOrFail();
+            $reply = collect($this->outbound($conversation))->last();
+            $this->assertSame('queued', $reply->status, $label);
+
+            $switchOff();
+            $gateway = new FakeWhatsAppGateway([FakeWhatsAppGateway::accepted()]);
+            $this->runOutbound($gateway);
+
+            $this->assertSame([], $gateway->sent, "{$label}: nothing is sent");
+            $this->assertSame('failed', $reply->fresh()->status, $label);
+            $this->assertSame('suppressed_agent_kernel_inactive', $reply->fresh()->metadata['failure_reason'], $label);
+            $this->assertSame('needs_attention', $conversation->fresh()->ai_status, $label);
+            Config::set('agent', $restore);
+            $conversation->forceFill(['ai_status' => 'idle'])->save();
+        }
+    }
+
+    public function test_legacy_outbound_sends_are_unaffected(): void
+    {
+        // A non-allowlisted customer on the pilot business: the existing bot replies through the same job.
+        $legacyInbound = $this->inbound(self::OTHER_NUMBER, 'menu please');
+        $this->process($legacyInbound, $this->legacyBot());
+        $legacyReply = collect($this->outbound($legacyInbound->conversation))->last();
+        $this->assertSame('legacy reply', $legacyReply->content);
+        $this->assertSame('queued', $legacyReply->status);
+
+        // Switching the pilot off changes nothing for the existing bot.
+        Config::set('agent.pilot.enabled', false);
+        $gateway = new FakeWhatsAppGateway([FakeWhatsAppGateway::accepted()]);
+        $this->runOutbound($gateway);
+
+        $this->assertSame([$legacyReply->client_message_id], array_column($gateway->sent, 'client_message_id'));
+        $this->assertSame('sent', $legacyReply->fresh()->status);
+        $this->assertArrayNotHasKey('failure_reason', $legacyReply->fresh()->metadata ?? []);
     }
 }
