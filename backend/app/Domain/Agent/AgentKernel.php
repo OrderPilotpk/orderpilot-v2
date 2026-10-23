@@ -121,7 +121,8 @@ class AgentKernel
                 $payload = $this->boundedPayload($result);
                 $toolCalls[] = [
                     'name' => (string) $call->name,
-                    'status' => $result->status,
+                    // What the model actually received: an oversized result is recorded as rejected.
+                    'status' => (string) ($payload['status'] ?? $result->status),
                     'arguments' => is_array($call->args) ? $call->args : [],
                     'result' => $payload,
                 ];
