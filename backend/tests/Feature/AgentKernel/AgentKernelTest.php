@@ -427,7 +427,7 @@ class AgentKernelTest extends TestCase
         $restaurantTools = $builder->build($restaurant->conversation->fresh(), $this->inbound($restaurant))->capabilities->toolNames();
         $salonTools = $builder->build($salon->conversation->fresh(), $this->inbound($salon))->capabilities->toolNames();
 
-        $this->assertSame(['get_business_profile', 'search_knowledge', 'request_staff_follow_up', 'search_menu', 'browse_menu', 'get_delivery_info'], $restaurantTools);
+        $this->assertSame(['get_business_profile', 'search_knowledge', 'request_staff_follow_up', 'search_menu', 'browse_menu', 'get_delivery_info', 'send_menu'], $restaurantTools);
         $this->assertSame(['get_business_profile', 'search_knowledge', 'request_staff_follow_up'], $salonTools);
     }
 

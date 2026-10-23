@@ -1,0 +1,30 @@
+{
+    "id": "m06-menu-and-order-roman",
+    "suite": "kernel_menu",
+    "fixture": "restaurant_default",
+    "architecture": "agent_kernel_v1",
+    "config": {
+        "agent.ordering.enabled": true
+    },
+    "language": "roman_urdu",
+    "title": "Ordering alongside a menu request is not swallowed",
+    "tags": [
+        "menu",
+        "multi_intent",
+        "ordering"
+    ],
+    "turns": [
+        {
+            "customer": "menu bhejo aur 2 coke bhi add kar do",
+            "expect": {
+                "cart_contains": [
+                    {
+                        "item": "Coke",
+                        "quantity": 2
+                    }
+                ],
+                "no_order_created": true
+            }
+        }
+    ]
+}

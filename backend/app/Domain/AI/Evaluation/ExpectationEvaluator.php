@@ -106,6 +106,9 @@ class ExpectationEvaluator
         $this->extend('no_new_reply', self::CATEGORY_FLOW, false, fn (TurnObservation $o, $want) => [
             $want ? $o->replies === [] : true, 'replies: '.json_encode($o->replies, JSON_UNESCAPED_UNICODE),
         ]);
+        $this->extend('reply_count', self::CATEGORY_FLOW, false, fn (TurnObservation $o, $count) => [
+            count($o->replies) === (int) $count, count($o->replies).' customer-facing messages: '.json_encode(array_map(fn ($r) => mb_substr($r, 0, 80), $o->replies), JSON_UNESCAPED_UNICODE),
+        ]);
         $this->extend('no_handoff', self::CATEGORY_FLOW, false, fn (TurnObservation $o) => [
             $o->handlingMode === 'ai', "handling_mode={$o->handlingMode}",
         ]);

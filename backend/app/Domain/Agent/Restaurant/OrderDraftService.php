@@ -3,6 +3,7 @@
 namespace App\Domain\Agent\Restaurant;
 
 use App\Domain\Agent\Tools\ToolContext;
+use App\Domain\AI\Services\ConversationSessionManager;
 use App\Domain\Restaurant\Services\RestaurantCartService;
 use App\Models\AgentConfirmationRequest;
 use App\Models\AgentTransaction;
@@ -100,6 +101,36 @@ class OrderDraftService
         });
     }
 
+    /**
+     * Customer reset (clear, /reset, start over, new order): closes the current
+     * draft and its summaries, then rolls the session over exactly as the existing
+     * bot does (active cart abandoned, session context restarted). Committed
+     * orders, payments, the customer and kernel ownership are untouched. Locks the
+     * conversation first, then the transaction, like every other writer.
+     */
+    public function resetSession(Conversation $conversation): void
+    {
+        DB::transaction(function () use ($conversation) {
+            $locked = Conversation::whereKey($conversation->id)->lockForUpdate()->firstOrFail();
+
+            if ($transaction = $this->live((string) $locked->id, true)) {
+                $this->supersedeConfirmations($transaction);
+                $transaction->forceFill([
+                    'state' => AgentTransaction::STATE_CANCELLED,
+                    'active_key' => null,
+                    'version' => $transaction->version + 1,
+                ])->save();
+            }
+            // Defensive: no summary of this conversation stays confirmable after a reset.
+            AgentConfirmationRequest::where('conversation_id', $locked->id)
+                ->where('active_key', AgentTransaction::ACTIVE)
+                ->update(['status' => AgentConfirmationRequest::STATUS_SUPERSEDED, 'active_key' => null, 'updated_at' => now()]);
+
+            app(ConversationSessionManager::class)->performSessionRollover($locked, now());
+            $conversation->metadata = $locked->metadata;
+        });
+    }
+
     public function supersedeConfirmations(AgentTransaction $transaction, string $status = AgentConfirmationRequest::STATUS_SUPERSEDED): void
     {
         AgentConfirmationRequest::where('transaction_id', $transaction->id)
@@ -172,7 +203,10 @@ class OrderDraftService
             'delivery_fee' => $deliveryFee,
             'total' => $total,
             'payment_method' => $transaction->payment_method,
-            'payment_method_name' => $this->paymentName($business, $transaction->payment_method),
+            // Display name only; the canonical code above is what is stored, verified and paid.
+            'payment_method_name' => $transaction->fulfillment_type === 'pickup' && $transaction->payment_method === 'cod'
+                ? 'Cash on Pickup'
+                : $this->paymentName($business, $transaction->payment_method),
             'currency' => (string) ($business->currency ?? 'PKR'),
         ];
     }

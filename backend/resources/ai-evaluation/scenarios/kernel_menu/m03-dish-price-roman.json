@@ -1,0 +1,35 @@
+{
+    "id": "m03-dish-price-roman",
+    "suite": "kernel_menu",
+    "fixture": "restaurant_default",
+    "architecture": "agent_kernel_v1",
+    "config": {
+        "agent.ordering.enabled": true
+    },
+    "language": "roman_urdu",
+    "title": "A dish price question does not send the menu",
+    "tags": [
+        "menu",
+        "specific_question"
+    ],
+    "turns": [
+        {
+            "customer": "Chicken Tikka Pizza kitne ka hai?",
+            "expect": {
+                "tools_not_called": [
+                    "send_menu"
+                ],
+                "reply_count": 1,
+                "reply_mentions_any": [
+                    "1,400",
+                    "1400"
+                ],
+                "reply_mentions_none": [
+                    "• Zinger Burger — Rs 550"
+                ],
+                "no_cart_mutation": true,
+                "no_order_created": true
+            }
+        }
+    ]
+}

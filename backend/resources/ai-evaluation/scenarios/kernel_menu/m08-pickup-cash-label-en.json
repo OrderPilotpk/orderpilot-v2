@@ -1,0 +1,33 @@
+{
+    "id": "m08-pickup-cash-label-en",
+    "suite": "kernel_menu",
+    "fixture": "restaurant_default",
+    "architecture": "agent_kernel_v1",
+    "config": {
+        "agent.ordering.enabled": true
+    },
+    "language": "english",
+    "title": "Pickup with cash reads Cash on Pickup in the summary",
+    "tags": [
+        "checkout",
+        "payment"
+    ],
+    "turns": [
+        {
+            "customer": "1 coke please, pickup, cash",
+            "expect": {
+                "awaiting_confirmation": true,
+                "reply_mentions_any": [
+                    "Cash on Pickup"
+                ],
+                "reply_mentions_none": [
+                    "Cash on Delivery"
+                ],
+                "no_order_created": true
+            }
+        }
+    ],
+    "final": {
+        "orders_count": 0
+    }
+}

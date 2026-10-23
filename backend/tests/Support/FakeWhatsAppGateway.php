@@ -8,7 +8,7 @@ use App\Models\WhatsAppConnection;
 /** Scripted Meta gateway: returns queued send results in order and records every send. */
 class FakeWhatsAppGateway implements WhatsAppGateway
 {
-    /** @var array<int, array{to: string, content: string, client_message_id: ?string}> */
+    /** @var array<int, array{to: string, content: string, client_message_id: ?string, options: array}> */
     public array $sent = [];
 
     /** @param  array<int, array<string, mixed>>  $results  One gateway result per send; the last repeats */
@@ -31,7 +31,7 @@ class FakeWhatsAppGateway implements WhatsAppGateway
 
     public function sendMessage(WhatsAppConnection $connection, string $toPhone, string $content, array $options = []): array
     {
-        $this->sent[] = ['to' => $toPhone, 'content' => $content, 'client_message_id' => $options['client_message_id'] ?? null];
+        $this->sent[] = ['to' => $toPhone, 'content' => $content, 'client_message_id' => $options['client_message_id'] ?? null, 'options' => $options];
         $result = count($this->results) > 1 ? array_shift($this->results) : $this->results[0];
 
         return $result + ($result['success'] ? ['message_id' => 'wamid.fake.'.count($this->sent)] : []);

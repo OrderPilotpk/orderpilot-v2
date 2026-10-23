@@ -6,10 +6,16 @@ use App\Domain\Agent\AgentKernel;
 use App\Domain\Agent\AgentTurnResult;
 use App\Domain\Agent\ContextBuilder;
 use App\Domain\Agent\Restaurant\CheckoutService;
+use App\Domain\Agent\Restaurant\MenuDeliveryService;
+use App\Domain\Agent\Restaurant\OrderDraftService;
 use App\Domain\Agent\Tools\RequestStaffFollowUpTool;
 use App\Domain\Agent\Tools\Restaurant\Ordering\RequestCheckoutTool;
+use App\Domain\Agent\Tools\Restaurant\SendMenuTool;
+use App\Domain\Agent\Tools\ToolTier;
 use App\Domain\AI\Metering\AiProviderCallContext;
 use App\Domain\AI\Runtime\BusinessAiRuntimePolicyResolver;
+use App\Domain\AI\Services\ConversationSessionManager;
+use App\Domain\Restaurant\Services\MenuFlyerService;
 use App\Events\ConversationUpdated;
 use App\Events\MessageCreated;
 use App\Jobs\SendWhatsAppMessage;
@@ -34,6 +40,11 @@ use Throwable;
  * takeover and AI-enabled gates apply exactly as for the existing bot. Replies
  * on a real WhatsApp conversation (staging pilot) go out through the existing
  * SendWhatsAppMessage job, the checkout summary always before the reply.
+ *
+ * Two turn outcomes are decided here rather than by the model: an exact reset
+ * command clears the current draft without a model call, and a send_menu
+ * request delivers exactly one menu (flyer or text) and, when that was all
+ * the customer asked for, no AI text reply.
  */
 class AgentKernelConversationHandler
 {
@@ -42,6 +53,9 @@ class AgentKernelConversationHandler
         private readonly ContextBuilder $contexts,
         private readonly BusinessAiRuntimePolicyResolver $runtimePolicy,
         private readonly CheckoutService $checkout,
+        private readonly OrderDraftService $drafts,
+        private readonly MenuDeliveryService $menus,
+        private readonly MenuFlyerService $flyers,
     ) {}
 
     public function handle(Conversation $conversation, Message $inbound): Message
@@ -94,6 +108,13 @@ class AgentKernelConversationHandler
 
     private function runTurn(Conversation $conversation, Message $inbound, string $runId): AgentTurnResult
     {
+        // Exact reset commands, detected exactly as for the existing bot; no model call.
+        if (ConversationSessionManager::isResetCommand($inbound->content)) {
+            $this->drafts->resetSession($conversation);
+
+            return new AgentTurnResult(ConversationSessionManager::RESET_ACKNOWLEDGEMENT, [], 0, null);
+        }
+
         $context = $this->contexts->build($conversation, $inbound);
 
         if (strtolower((string) $inbound->message_type) !== 'text' && trim((string) $inbound->content) === '') {
@@ -166,6 +187,18 @@ class AgentKernelConversationHandler
     private function persistReply(Conversation $conversation, Message $inbound, AiRun $run, AgentTurnResult $result): Message
     {
         $summaries = $this->issueCheckoutSummaries($conversation, $inbound, $run, $result);
+        $menu = $this->menuMessage($conversation, $inbound, $run, $result);
+
+        // A complete-menu request answered by the menu alone sends nothing else: no
+        // greeting, no follow-up. Any change to the order, a checkout summary or a
+        // failure keeps the reply, so instructions given alongside are never lost.
+        if ($menu !== null && $summaries === [] && ! $result->failed() && ! $this->changedState($result)) {
+            $conversation->update(['last_message_preview' => Str::limit((string) $menu->content, 120), 'last_message_at' => now()]);
+            event(new ConversationUpdated($conversation->fresh()));
+            $this->deliver($conversation, [$menu]);
+
+            return $menu;
+        }
 
         $reply = Message::create([
             'business_id' => $conversation->business_id,
@@ -198,9 +231,77 @@ class AgentKernelConversationHandler
         event(new MessageCreated($reply));
         event(new ConversationUpdated($conversation->fresh()));
 
-        $this->deliver($conversation, [...$summaries, $reply]);
+        $this->deliver($conversation, array_values(array_filter([...$summaries, $menu, $reply])));
 
         return $reply;
+    }
+
+    /** Whether a draft or commit tool (an order change) succeeded in this turn. */
+    private function changedState(AgentTurnResult $result): bool
+    {
+        foreach ($result->toolCalls as $call) {
+            if (in_array($call['tier'] ?? null, [ToolTier::Draft->value, ToolTier::Commit->value], true) && ($call['status'] ?? null) === 'ok') {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * The menu the customer asked for, as exactly one message: the verified flyer
+     * when usable (re-checked now, tenant-scoped), otherwise the text menu.
+     */
+    private function menuMessage(Conversation $conversation, Message $inbound, AiRun $run, AgentTurnResult $result): ?Message
+    {
+        $request = $result->signals[SendMenuTool::SIGNAL][0] ?? null;
+        if ($request === null) {
+            return null;
+        }
+
+        $business = $conversation->business()->firstOrFail();
+        $flyer = str_starts_with($request, 'flyer:') ? $this->menus->usableFlyer($business, substr($request, 6)) : null;
+        $base = [
+            'business_id' => $conversation->business_id,
+            'conversation_id' => $conversation->id,
+            'client_message_id' => (string) Str::uuid(),
+            'direction' => 'outbound',
+            'sender_type' => 'ai',
+            'status' => $conversation->isTest() ? 'sent' : 'queued',
+        ];
+        $metadata = [
+            'architecture' => AgentKernelRouting::KERNEL_V1,
+            'source_message_id' => (string) $inbound->id,
+            'reply_to_message_id' => (string) $inbound->id,
+            'ai_run_id' => (string) $run->id,
+            'is_menu_delivery' => true,
+        ];
+
+        if ($flyer !== null) {
+            $mediaType = $this->flyers->normalizeMediaType($flyer->extension, $flyer->mime_type);
+            $message = Message::create($base + [
+                'message_type' => $mediaType,
+                'content' => $mediaType === 'document' ? '[Menu flyer document]' : '[Menu flyer image]',
+                'metadata' => $metadata + [
+                    'flyer_id' => (string) $flyer->id,
+                    'storage_disk' => $flyer->storage_disk ?: $this->flyers->getDefaultDisk(),
+                    'file_path' => $flyer->file_path,
+                    'mime_type' => $flyer->mime_type ?: 'image/jpeg',
+                    'media_type' => $mediaType,
+                    'original_name' => $flyer->original_name,
+                ],
+            ]);
+        } else {
+            $text = $this->menus->textMenu($business);
+            if ($text === null) {
+                return null;
+            }
+            $message = Message::create($base + ['content' => $text, 'metadata' => $metadata + ['menu_format' => 'text']]);
+        }
+
+        event(new MessageCreated($message));
+
+        return $message;
     }
 
     /**
@@ -240,13 +341,36 @@ class AgentKernelConversationHandler
         }
 
         try {
-            Bus::chain(array_map(fn (Message $m) => new SendWhatsAppMessage((string) $conversation->business_id, (string) $target, (string) $m->content, [
-                'client_message_id' => (string) $m->client_message_id,
-                'to_jid' => (string) $target,
-            ]), $messages))->dispatch();
+            Bus::chain(array_map(fn (Message $m) => new SendWhatsAppMessage(
+                (string) $conversation->business_id,
+                (string) $target,
+                $this->isMedia($m) ? '' : (string) $m->content,
+                ['client_message_id' => (string) $m->client_message_id, 'to_jid' => (string) $target] + $this->mediaOptions($m),
+            ), $messages))->dispatch();
         } catch (Throwable $e) {
             Log::error('Agent kernel: WhatsApp dispatch failed: '.SensitiveDataRedactor::redact($e->getMessage()), ['conversation_id' => (string) $conversation->id]);
             $fail('dispatch_exception');
         }
+    }
+
+    private function isMedia(Message $message): bool
+    {
+        return in_array($message->message_type, ['image', 'document'], true);
+    }
+
+    /** The flyer goes out as the file itself (a fresh URL for the gateway), never as a link in text. */
+    private function mediaOptions(Message $message): array
+    {
+        if (! $this->isMedia($message)) {
+            return [];
+        }
+        $meta = $message->metadata ?? [];
+
+        return [
+            'media_url' => $this->flyers->generateUrl((string) $meta['storage_disk'], (string) $meta['file_path']),
+            'media_type' => $message->message_type,
+            'mime_type' => $meta['mime_type'] ?? 'image/jpeg',
+            'original_name' => $meta['original_name'] ?? null,
+        ];
     }
 }
