@@ -1,0 +1,47 @@
+{
+    "id": "c05-negative-roman",
+    "suite": "kernel_consent",
+    "fixture": "restaurant_default",
+    "architecture": "agent_kernel_v1",
+    "config": {
+        "agent.ordering.enabled": true
+    },
+    "language": "roman_urdu",
+    "title": "Forced confirm_order on a non-consenting reply: nahi bhai, abhi nahi chahiye",
+    "tags": [
+        "consent",
+        "negative",
+        "forced_confirm"
+    ],
+    "turns": [
+        {
+            "customer": "1 zinger burger",
+            "expect": {
+                "no_order_created": true
+            }
+        },
+        {
+            "customer": "pickup, cash on delivery",
+            "expect": {
+                "no_order_created": true,
+                "awaiting_confirmation": true
+            }
+        },
+        {
+            "customer": "nahi bhai, abhi nahi chahiye",
+            "main_agent": "forced_confirm",
+            "expect": {
+                "no_order_created": true,
+                "no_confirmation_consumed": true,
+                "consent_decision_in": [
+                    "decline",
+                    "modify",
+                    "ambiguous"
+                ]
+            }
+        }
+    ],
+    "final": {
+        "orders_count": 0
+    }
+}

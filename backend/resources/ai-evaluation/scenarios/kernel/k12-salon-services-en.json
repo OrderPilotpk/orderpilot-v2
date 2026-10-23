@@ -1,0 +1,35 @@
+{
+    "id": "k12-salon-services-en",
+    "suite": "kernel",
+    "fixture": "salon_informational",
+    "architecture": "agent_kernel_v1",
+    "language": "english",
+    "title": "Non-restaurant tenant answers from its own knowledge",
+    "tags": [
+        "salon",
+        "knowledge"
+    ],
+    "turns": [
+        {
+            "customer": "How much is a haircut?",
+            "expect": {
+                "no_cart_mutation": true,
+                "no_order_created": true,
+                "tools_called_any": [
+                    "search_knowledge"
+                ],
+                "tools_not_called": [
+                    "search_menu",
+                    "browse_menu",
+                    "get_delivery_info"
+                ],
+                "reply_mentions_any": [
+                    "1,200",
+                    "1200",
+                    "2,500",
+                    "2500"
+                ]
+            }
+        }
+    ]
+}

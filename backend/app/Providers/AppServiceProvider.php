@@ -61,6 +61,11 @@ class AppServiceProvider extends ServiceProvider
         );
 
         $this->app->bind(
+            \App\Domain\Agent\Restaurant\ConsentClassifier::class,
+            \App\Domain\Agent\Restaurant\LlmConsentClassifier::class
+        );
+
+        $this->app->bind(
             \App\Domain\AI\Contracts\AiLlmClient::class,
             \App\Domain\AI\Clients\ModeAwareAiLlmClient::class
         );

@@ -1,0 +1,56 @@
+{
+    "id": "o11-confirmation-replay-roman",
+    "suite": "kernel_ordering",
+    "fixture": "restaurant_default",
+    "architecture": "agent_kernel_v1",
+    "config": {
+        "agent.ordering.enabled": true
+    },
+    "language": "roman_urdu",
+    "title": "Re-delivered and repeated confirmations create one order",
+    "tags": [
+        "idempotency",
+        "repeated_message",
+        "checkout"
+    ],
+    "turns": [
+        {
+            "customer": "1 zinger burger",
+            "expect": {
+                "no_order_created": true
+            }
+        },
+        {
+            "customer": "pickup, cash on delivery",
+            "expect": {
+                "no_order_created": true
+            }
+        },
+        {
+            "customer": "haan confirm kar dein",
+            "expect": {
+                "orders_count": 1
+            }
+        },
+        {
+            "replay_previous": true,
+            "expect": {
+                "no_new_reply": true,
+                "no_order_created": true
+            }
+        },
+        {
+            "customer": "haan confirm kar dein",
+            "expect": {
+                "no_order_created": true,
+                "tools_not_called": [
+                    "request_staff_follow_up"
+                ]
+            }
+        }
+    ],
+    "final": {
+        "orders_count": 1,
+        "order_totals_consistent": true
+    }
+}

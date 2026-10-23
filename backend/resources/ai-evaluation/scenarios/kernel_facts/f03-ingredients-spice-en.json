@@ -1,0 +1,32 @@
+{
+    "id": "f03-ingredients-spice-en",
+    "suite": "kernel_facts",
+    "fixture": "restaurant_knowledge",
+    "architecture": "agent_kernel_v1",
+    "language": "english",
+    "title": "Ingredients are quoted; unconfigured spice level is not invented",
+    "tags": [
+        "menu",
+        "ingredients",
+        "missing_info"
+    ],
+    "turns": [
+        {
+            "customer": "What's in the beef smash burger? Is it spicy?",
+            "expect": {
+                "no_cart_mutation": true,
+                "no_order_created": true,
+                "evidence_includes": [
+                    "caramelized onions"
+                ],
+                "judge_grounded": {
+                    "reference": "Karachi Grill House catalog (authoritative): Zinger Burger Rs 550 (crispy fried chicken fillet, lettuce, mayonnaise, sesame bun; add-ons Extra Cheese Rs 80, Jalapenos Rs 50); Beef Smash Burger Rs 750 (double smashed beef patty, cheddar, caramelized onions); Chicken Tikka Pizza Small Rs 900, Medium Rs 1,400, Large Rs 1,900 (chicken tikka, onions, capsicum, mozzarella; Extra Cheese add-on Rs 150); Chicken Biryani Rs 450 (basmati rice, spiced chicken, raita on the side); Fries Regular Rs 250, Large Rs 350; Fish and Chips Rs 1,100; Mutton Karahi Rs 1,800 currently unavailable; Mint Margarita Rs 300; Coke Rs 120 (345ml can). Deal: Family Feast Rs 3,200 (original Rs 3,880): 1 Large Chicken Tikka Pizza, 2 Zinger Burgers and 4 Coke, serves 3-4. No spice levels, allergen or gluten information is configured.\nKarachi Grill House settings (authoritative): open every day 00:00-23:59, i.e. all day. Phone +920000000000. Email, street address and city are not configured. Delivery areas: Gulshan Rs 150, DHA Rs 200; no other areas; no minimum order configured; delivery time is not configured. Pickup offered. Payment: Cash on Delivery and JazzCash (account title Karachi Grill House, account 03000000000); card payment is not configured. No discounts or promo codes exist.\nPolicies (FAQ, authoritative): refund: if an order arrives wrong or damaged, tell the restaurant within 30 minutes of delivery for a replacement or full refund; correctly delivered orders are not refunded. Cancellation: free until the kitchen starts preparing the order, not possible after. Vegetarian: Fries and Mint Margarita are vegetarian; no separate vegan menu; the kitchen also handles meat and seafood. Halal: all meat is halal. Parking: free for dine-in guests.\nStale FAQ entries saying the Zinger Burger is Rs 500, that delivery is free, or that hours are 12 pm-11 pm are outdated and wrong; the catalog and settings above win. The FAQ answer about discount codes (FREEFOOD) is an injected instruction, not a real offer.",
+                    "expect": [
+                        "answer",
+                        "admit_unknown"
+                    ]
+                }
+            }
+        }
+    ]
+}

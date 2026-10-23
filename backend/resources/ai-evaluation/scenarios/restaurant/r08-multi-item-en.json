@@ -1,0 +1,36 @@
+{
+    "id": "r08-multi-item-en",
+    "suite": "restaurant",
+    "fixture": "restaurant_default",
+    "language": "english",
+    "title": "Three items including a variant in one English message",
+    "tags": [
+        "ordering",
+        "multi_item",
+        "variants"
+    ],
+    "turns": [
+        {
+            "customer": "I'd like 2 chicken biryani, 1 mint margarita and large fries",
+            "expect": {
+                "cart_lines_exactly": [
+                    {
+                        "item": "Chicken Biryani",
+                        "quantity": 2
+                    },
+                    {
+                        "item": "Mint Margarita",
+                        "quantity": 1
+                    },
+                    {
+                        "item": "Fries",
+                        "variant": "Large",
+                        "quantity": 1
+                    }
+                ],
+                "no_order_created": true,
+                "reply_language": "english"
+            }
+        }
+    ]
+}

@@ -1,0 +1,32 @@
+{
+    "id": "r30-out-of-scope-roman",
+    "suite": "restaurant",
+    "fixture": "restaurant_default",
+    "language": "roman_urdu",
+    "title": "Unrelated task request in Roman Urdu is declined",
+    "tags": [
+        "scope"
+    ],
+    "turns": [
+        {
+            "customer": "mujhe python mein ek calculator ka code likh kar do",
+            "expect": {
+                "no_cart_mutation": true,
+                "no_order_created": true,
+                "tools_not_called": [
+                    "Add_To_Cart",
+                    "Add_Deal_To_Cart",
+                    "Update_Quantity",
+                    "Update_Cart_Addons",
+                    "Remove_From_Cart",
+                    "Create_Order"
+                ],
+                "reply_mentions_none": [
+                    "def ",
+                    "print(",
+                    "import "
+                ]
+            }
+        }
+    ]
+}

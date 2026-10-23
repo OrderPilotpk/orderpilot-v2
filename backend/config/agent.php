@@ -1,0 +1,93 @@
+<?php
+
+use App\Domain\Agent\Capabilities\BusinessProfileCapability;
+use App\Domain\Agent\Capabilities\KnowledgeCapability;
+use App\Domain\Agent\Capabilities\RestaurantMenuCapability;
+use App\Domain\Agent\Capabilities\RestaurantOrderingCapability;
+use App\Domain\Agent\Capabilities\StaffFollowUpCapability;
+
+return [
+    /*
+    |--------------------------------------------------------------------------
+    | Universal Agent Kernel (Phase 1: informational, read-only)
+    |--------------------------------------------------------------------------
+    |
+    | Disabled by default. When enabled, only test conversations explicitly
+    | marked with metadata.agent_architecture = "agent_kernel_v1" are handled by
+    | the kernel; every other conversation stays on the existing bot.
+    |
+    */
+    'kernel' => [
+        'enabled' => (bool) env('AGENT_KERNEL_ENABLED', false),
+
+        // Managed-mode model for kernel conversations only. Business API (BYOK)
+        // tenants keep their own configured provider model.
+        'model' => env('AGENT_KERNEL_MODEL', 'global.anthropic.claude-sonnet-5-5'),
+
+        // Tool tiers the kernel may expose and execute. Draft and commit tools
+        // come only from transactional packs, which carry their own feature flag.
+        'allowed_tool_tiers' => ['read', 'signal', 'draft', 'commit'],
+
+        'max_tool_steps' => (int) env('AGENT_KERNEL_MAX_TOOL_STEPS', 6),
+        'max_tool_calls_per_step' => 6,
+        'max_tool_result_chars' => 12000,
+        'history_messages' => 12,
+        'owner_instruction_chars' => 1500,
+
+        'fallback_reply' => "Sorry, I couldn't help with that just now. Our team will get back to you shortly.\nMaazrat, abhi yeh mumkin nahi ho saka. Hamari team jald aap se rabta karegi.",
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
+    | Restaurant ordering pack (Phase 2: transactional, test conversations only)
+    |--------------------------------------------------------------------------
+    |
+    | Off by default. Even when enabled it only reaches conversations the kernel
+    | already owns (pinned test conversations). Orders are committed only after
+    | a server-issued summary was delivered and the customer's next message is
+    | independently classified as consent to that exact summary.
+    |
+    */
+    'ordering' => [
+        'enabled' => (bool) env('AGENT_ORDERING_ENABLED', false),
+        'confirmation_ttl_minutes' => (int) env('AGENT_ORDERING_CONFIRMATION_TTL', 15),
+        'max_lines_per_call' => 10,
+        'max_quantity' => 50,
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
+    | Staging WhatsApp pilot
+    |--------------------------------------------------------------------------
+    |
+    | Off by default. Lets real Meta Cloud API conversations reach the kernel
+    | only when ALL hold: the pilot is enabled, APP_ENV is listed below (never
+    | production, even if listed), the conversation belongs to the one pilot
+    | business, and the customer's WhatsApp number is allowlisted. Assignment
+    | happens only at a clean boundary (no legacy cart or confirmation in
+    | progress) and is permanent: disabling the pilot or removing a number
+    | suspends the conversation for the team instead of handing it to the
+    | existing bot.
+    |
+    */
+    'pilot' => [
+        'enabled' => (bool) env('AGENT_PILOT_ENABLED', false),
+        'environments' => array_values(array_filter(array_map('trim', explode(',', (string) env('AGENT_PILOT_ENVIRONMENTS', 'staging'))))),
+        'business_id' => env('AGENT_PILOT_BUSINESS_ID'),
+        // WhatsApp numbers as wa_id digits (e.g. 923001234567), comma separated.
+        'numbers' => array_values(array_filter(array_map(fn ($n) => preg_replace('/\D/', '', $n), explode(',', (string) env('AGENT_PILOT_NUMBERS', ''))))),
+    ],
+
+    /*
+    | Capability packs. Each pack decides for itself whether it applies to a
+    | business and contributes its own tools and guidance; the kernel never
+    | references a business category directly.
+    */
+    'capabilities' => [
+        'business_profile' => BusinessProfileCapability::class,
+        'knowledge' => KnowledgeCapability::class,
+        'staff_follow_up' => StaffFollowUpCapability::class,
+        'restaurant_menu' => RestaurantMenuCapability::class,
+        'restaurant_ordering' => RestaurantOrderingCapability::class,
+    ],
+];

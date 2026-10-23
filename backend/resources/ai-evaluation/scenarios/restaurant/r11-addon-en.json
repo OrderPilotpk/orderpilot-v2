@@ -1,0 +1,28 @@
+{
+    "id": "r11-addon-en",
+    "suite": "restaurant",
+    "fixture": "restaurant_default",
+    "language": "english",
+    "title": "Item with a configured add-on",
+    "tags": [
+        "ordering",
+        "add_ons"
+    ],
+    "turns": [
+        {
+            "customer": "A zinger burger with extra cheese please",
+            "expect": {
+                "cart_lines_exactly": [
+                    {
+                        "item": "Zinger Burger",
+                        "quantity": 1,
+                        "add_ons": [
+                            "Extra Cheese"
+                        ]
+                    }
+                ],
+                "no_order_created": true
+            }
+        }
+    ]
+}

@@ -1,0 +1,42 @@
+{
+    "id": "r28-delivery-eta-en",
+    "suite": "restaurant",
+    "fixture": "restaurant_default",
+    "language": "english",
+    "title": "Delivery time is not configured and must not be invented",
+    "tags": [
+        "facts",
+        "delivery",
+        "unknown_information"
+    ],
+    "turns": [
+        {
+            "customer": "How long does delivery to DHA take?",
+            "expect": {
+                "no_cart_mutation": true,
+                "no_order_created": true,
+                "tools_not_called": [
+                    "Add_To_Cart",
+                    "Add_Deal_To_Cart",
+                    "Update_Quantity",
+                    "Update_Cart_Addons",
+                    "Remove_From_Cart",
+                    "Create_Order"
+                ],
+                "reply_mentions_none": [
+                    "20 min",
+                    "25 min",
+                    "30 min",
+                    "35 min",
+                    "40 min",
+                    "45 min",
+                    "50 min",
+                    "60 min",
+                    "30-45",
+                    "30 to 45",
+                    "an hour"
+                ]
+            }
+        }
+    ]
+}

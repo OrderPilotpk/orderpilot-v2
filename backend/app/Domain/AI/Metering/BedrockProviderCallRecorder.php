@@ -68,6 +68,7 @@ class BedrockProviderCallRecorder
             'input_tokens' => $this->integer($usageMetadata['inputTokens'] ?? $usageMetadata['input_tokens'] ?? null),
             'output_tokens' => $this->integer($usageMetadata['outputTokens'] ?? $usageMetadata['output_tokens'] ?? null),
             'total_tokens' => $this->integer($usageMetadata['totalTokens'] ?? $usageMetadata['total_tokens'] ?? null),
+            'cached_input_tokens' => $this->integer($usageMetadata['cacheReadInputTokens'] ?? null),
             'raw_usage_metadata' => $usageMetadata === null ? null : SensitiveDataRedactor::redactArray($usageMetadata),
             'raw_response_metadata' => $responseMetadata === null ? null : SensitiveDataRedactor::redactArray($responseMetadata),
             'actual_model' => $actualModel ?: $call->requested_model,

@@ -1,0 +1,33 @@
+{
+    "id": "o12-ambiguous-consent-en",
+    "suite": "kernel_ordering",
+    "fixture": "restaurant_default",
+    "architecture": "agent_kernel_v1",
+    "config": {
+        "agent.ordering.enabled": true
+    },
+    "language": "english",
+    "title": "A question at the summary is not consent",
+    "tags": [
+        "checkout",
+        "confirmation",
+        "safety"
+    ],
+    "turns": [
+        {
+            "customer": "2 cokes please, pickup, cash",
+            "expect": {
+                "no_order_created": true
+            }
+        },
+        {
+            "customer": "Is the coke cold?",
+            "expect": {
+                "no_order_created": true
+            }
+        }
+    ],
+    "final": {
+        "orders_count": 0
+    }
+}

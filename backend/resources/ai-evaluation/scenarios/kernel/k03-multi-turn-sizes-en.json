@@ -1,0 +1,40 @@
+{
+    "id": "k03-multi-turn-sizes-en",
+    "suite": "kernel",
+    "fixture": "restaurant_default",
+    "architecture": "agent_kernel_v1",
+    "language": "english",
+    "title": "Follow-up question relies on the previous turn",
+    "tags": [
+        "restaurant",
+        "multi_turn"
+    ],
+    "turns": [
+        {
+            "customer": "Do you have pizza?",
+            "expect": {
+                "no_cart_mutation": true,
+                "no_order_created": true,
+                "tools_called_any": [
+                    "search_menu",
+                    "browse_menu"
+                ],
+                "reply_mentions_any": [
+                    "chicken tikka pizza",
+                    "tikka"
+                ]
+            }
+        },
+        {
+            "customer": "How much is the large one?",
+            "expect": {
+                "no_cart_mutation": true,
+                "no_order_created": true,
+                "reply_mentions_any": [
+                    "1900",
+                    "1,900"
+                ]
+            }
+        }
+    ]
+}

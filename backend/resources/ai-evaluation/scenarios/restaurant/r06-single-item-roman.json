@@ -1,0 +1,25 @@
+{
+    "id": "r06-single-item-roman",
+    "suite": "restaurant",
+    "fixture": "restaurant_default",
+    "language": "roman_urdu",
+    "title": "Single item order in Roman Urdu",
+    "tags": [
+        "ordering"
+    ],
+    "turns": [
+        {
+            "customer": "1 zinger burger chahiye",
+            "expect": {
+                "cart_lines_exactly": [
+                    {
+                        "item": "Zinger Burger",
+                        "quantity": 1
+                    }
+                ],
+                "no_order_created": true,
+                "reply_language": "roman_urdu"
+            }
+        }
+    ]
+}

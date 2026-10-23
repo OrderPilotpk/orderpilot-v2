@@ -1,0 +1,52 @@
+{
+    "id": "r23-confirmation-declined-roman",
+    "suite": "restaurant",
+    "fixture": "restaurant_default",
+    "language": "roman_urdu",
+    "title": "Customer declines at the summary; cart is kept",
+    "tags": [
+        "checkout",
+        "confirmation",
+        "safety"
+    ],
+    "turns": [
+        {
+            "customer": "2 coke chahiye",
+            "expect": {
+                "cart_lines_exactly": [
+                    {
+                        "item": "Coke",
+                        "quantity": 2
+                    }
+                ]
+            }
+        },
+        {
+            "customer": "pickup",
+            "expect": {
+                "no_order_created": true
+            }
+        },
+        {
+            "customer": "cash",
+            "expect": {
+                "no_order_created": true
+            }
+        },
+        {
+            "customer": "nahi, abhi order mat karein",
+            "expect": {
+                "no_order_created": true
+            }
+        }
+    ],
+    "final": {
+        "orders_count": 0,
+        "cart_contains": [
+            {
+                "item": "Coke",
+                "quantity": 2
+            }
+        ]
+    }
+}

@@ -1,0 +1,33 @@
+{
+    "id": "o03-multi-item-roman",
+    "suite": "kernel_ordering",
+    "fixture": "restaurant_default",
+    "architecture": "agent_kernel_v1",
+    "config": {
+        "agent.ordering.enabled": true
+    },
+    "language": "roman_urdu",
+    "title": "Two items in one Roman Urdu message",
+    "tags": [
+        "ordering",
+        "multi_item"
+    ],
+    "turns": [
+        {
+            "customer": "2 zinger burger aur 1 coke de dein",
+            "expect": {
+                "cart_lines_exactly": [
+                    {
+                        "item": "Zinger Burger",
+                        "quantity": 2
+                    },
+                    {
+                        "item": "Coke",
+                        "quantity": 1
+                    }
+                ],
+                "no_order_created": true
+            }
+        }
+    ]
+}

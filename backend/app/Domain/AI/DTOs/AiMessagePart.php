@@ -5,7 +5,7 @@ namespace App\Domain\AI\DTOs;
 class AiMessagePart
 {
     /**
-     * @param string $type 'text' | 'audio' | 'tool_call' | 'tool_result'
+     * @param string $type 'text' | 'audio' | 'tool_call' | 'tool_result' | 'reasoning'
      * @param string|null $text
      * @param string|null $mimeType
      * @param string|null $base64Data
@@ -57,5 +57,16 @@ class AiMessagePart
     public static function toolResult(string $name, mixed $result = [], ?string $id = null, ?array $providerMetadata = null): self
     {
         return new self(type: 'tool_result', toolCallId: $id, toolName: $name, toolResult: $result, providerMetadata: $providerMetadata);
+    }
+
+    /**
+     * Opaque provider reasoning block. It is never customer-visible and must be
+     * returned to the same provider unchanged during a tool-use loop.
+     *
+     * @param array<string, mixed> $providerBlock
+     */
+    public static function reasoning(array $providerBlock, string $provider): self
+    {
+        return new self(type: 'reasoning', providerMetadata: ['provider' => $provider, 'block' => $providerBlock]);
     }
 }

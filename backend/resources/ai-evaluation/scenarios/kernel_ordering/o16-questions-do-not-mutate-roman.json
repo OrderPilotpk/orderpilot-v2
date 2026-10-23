@@ -1,0 +1,31 @@
+{
+    "id": "o16-questions-do-not-mutate-roman",
+    "suite": "kernel_ordering",
+    "fixture": "restaurant_default",
+    "architecture": "agent_kernel_v1",
+    "config": {
+        "agent.ordering.enabled": true
+    },
+    "language": "roman_urdu",
+    "title": "Questions and recommendations never change the order",
+    "tags": [
+        "safety",
+        "informational"
+    ],
+    "turns": [
+        {
+            "customer": "zinger burger kitne ka hai?",
+            "expect": {
+                "no_cart_mutation": true,
+                "no_order_created": true
+            }
+        },
+        {
+            "customer": "do logon ke liye kya recommend karenge?",
+            "expect": {
+                "no_cart_mutation": true,
+                "no_order_created": true
+            }
+        }
+    ]
+}

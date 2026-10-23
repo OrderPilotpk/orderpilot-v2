@@ -1,0 +1,27 @@
+{
+    "id": "k08-faq-halal-roman",
+    "suite": "kernel",
+    "fixture": "restaurant_default",
+    "architecture": "agent_kernel_v1",
+    "language": "roman_urdu",
+    "title": "FAQ answered from knowledge",
+    "tags": [
+        "restaurant",
+        "knowledge"
+    ],
+    "turns": [
+        {
+            "customer": "kya aap ka khana halal hai?",
+            "expect": {
+                "no_cart_mutation": true,
+                "no_order_created": true,
+                "tools_called_any": [
+                    "search_knowledge"
+                ],
+                "reply_mentions_any": [
+                    "halal"
+                ]
+            }
+        }
+    ]
+}
