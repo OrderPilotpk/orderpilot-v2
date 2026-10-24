@@ -3,10 +3,12 @@
 namespace App\Domain\Agent\Capabilities;
 
 use App\Domain\Agent\Restaurant\OrderDraftService;
+use App\Domain\Agent\Restaurant\PaymentReceiptIntake;
 use App\Domain\Agent\Tools\Restaurant\Ordering\AddToOrderTool;
 use App\Domain\Agent\Tools\Restaurant\Ordering\CancelCheckoutTool;
 use App\Domain\Agent\Tools\Restaurant\Ordering\ChangeOrderLineTool;
 use App\Domain\Agent\Tools\Restaurant\Ordering\ConfirmOrderTool;
+use App\Domain\Agent\Tools\Restaurant\Ordering\GetOrderStatusTool;
 use App\Domain\Agent\Tools\Restaurant\Ordering\GetOrderTool;
 use App\Domain\Agent\Tools\Restaurant\Ordering\OrderTool;
 use App\Domain\Agent\Tools\Restaurant\Ordering\RequestCheckoutTool;
@@ -31,6 +33,7 @@ class RestaurantOrderingCapability implements Capability, ProvidesConversationSt
         private readonly RequestCheckoutTool $request,
         private readonly ConfirmOrderTool $confirm,
         private readonly CancelCheckoutTool $cancel,
+        private readonly GetOrderStatusTool $status,
     ) {}
 
     public function key(): string
@@ -52,7 +55,7 @@ class RestaurantOrderingCapability implements Capability, ProvidesConversationSt
 
     public function tools(Business $business): array
     {
-        return [$this->getOrder, $this->add, $this->change, $this->details, $this->request, $this->confirm, $this->cancel];
+        return [$this->getOrder, $this->add, $this->change, $this->details, $this->request, $this->confirm, $this->cancel, $this->status];
     }
 
     public function guidance(Business $business): string
@@ -67,6 +70,8 @@ class RestaurantOrderingCapability implements Capability, ProvidesConversationSt
             'Call confirm_order only when the customer\'s latest message clearly agrees to that summary. If they want changes, make them and request a new summary. If they decline, call cancel_checkout. If confirm_order is rejected, explain why in plain words and never say the order was placed.',
             'After an order is placed, give the customer the order number from the result and any payment instructions it contains.',
             'If the customer confirms again or asks about an order that is already placed, tell them it is already placed, with its order number from last_placed_order. That needs no new confirmation and no staff follow-up.',
+            'Order status or tracking questions ("where is my order", an order number): use get_order_status and report the status it returns; never guess or promise a time. It only finds this customer\'s own orders.',
+            'Payment receipts, location pins and voice notes are handled by the system before you; follow any [System: ...] note exactly and never claim a payment is verified.',
         ]);
     }
 
@@ -76,6 +81,12 @@ class RestaurantOrderingCapability implements Capability, ProvidesConversationSt
         $placed = $this->drafts->lastPlaced((string) $conversation->id);
         $lastPlaced = $placed === null ? '' : "\nLAST PLACED ORDER (already placed, from the system):\n"
             .json_encode($placed, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+
+        $pending = ($conversation->metadata ?? [])[PaymentReceiptIntake::PENDING_KEY] ?? null;
+        if (is_array($pending)) {
+            $lastPlaced .= "\nPENDING RECEIPT: the customer sent a payment receipt and was asked which order it is for: "
+                .implode(', ', (array) ($pending['order_numbers'] ?? [])).'. It is attached when they name one of these order numbers.';
+        }
 
         if ($transaction === null) {
             return 'CURRENT ORDER: none in progress.'.$lastPlaced;

@@ -4,13 +4,17 @@ namespace App\Domain\Agent\Integration;
 
 use App\Domain\Agent\AgentKernel;
 use App\Domain\Agent\AgentTurnResult;
+use App\Domain\Agent\Capabilities\RestaurantOrderingCapability;
 use App\Domain\Agent\ContextBuilder;
 use App\Domain\Agent\Restaurant\CheckoutService;
+use App\Domain\Agent\Restaurant\LocationPinIntake;
 use App\Domain\Agent\Restaurant\MenuDeliveryService;
 use App\Domain\Agent\Restaurant\OrderDraftService;
+use App\Domain\Agent\Restaurant\PaymentReceiptIntake;
 use App\Domain\Agent\Tools\RequestStaffFollowUpTool;
 use App\Domain\Agent\Tools\Restaurant\Ordering\RequestCheckoutTool;
 use App\Domain\Agent\Tools\Restaurant\SendMenuTool;
+use App\Domain\Agent\Tools\ToolContext;
 use App\Domain\Agent\Tools\ToolTier;
 use App\Domain\AI\Metering\AiProviderCallContext;
 use App\Domain\AI\Runtime\BusinessAiRuntimePolicyResolver;
@@ -44,7 +48,9 @@ use Throwable;
  * Two turn outcomes are decided here rather than by the model: an exact reset
  * command clears the current draft without a model call, and a send_menu
  * request delivers exactly one menu (flyer or text) and, when that was all
- * the customer asked for, no AI text reply.
+ * the customer asked for, no AI text reply. Payment receipts and voice notes are
+ * also handled here without a model call, and a location pin is applied (or not)
+ * before the model sees a factual note in its place.
  */
 class AgentKernelConversationHandler
 {
@@ -56,7 +62,12 @@ class AgentKernelConversationHandler
         private readonly OrderDraftService $drafts,
         private readonly MenuDeliveryService $menus,
         private readonly MenuFlyerService $flyers,
+        private readonly PaymentReceiptIntake $receipts,
+        private readonly LocationPinIntake $locations,
+        private readonly RestaurantOrderingCapability $ordering,
     ) {}
+
+    public const VOICE_FALLBACK = "Sorry, I can't listen to voice notes yet. Please type your message.\nMaazrat, main abhi voice note nahi sun sakta. Barah-e-karam apna message type kar dein.";
 
     public function handle(Conversation $conversation, Message $inbound): Message
     {
@@ -111,11 +122,35 @@ class AgentKernelConversationHandler
         // Exact reset commands, detected exactly as for the existing bot; no model call.
         if (ConversationSessionManager::isResetCommand($inbound->content)) {
             $this->drafts->resetSession($conversation);
+            $this->receipts->clearPending($conversation->fresh());
 
             return new AgentTurnResult(ConversationSessionManager::RESET_ACKNOWLEDGEMENT, [], 0, null);
         }
 
-        $context = $this->contexts->build($conversation, $inbound);
+        // Voice notes keep their own (non-kernel) path; the kernel never guesses their content.
+        if ($this->isVoice($inbound)) {
+            return new AgentTurnResult(self::VOICE_FALLBACK, [], 0, null);
+        }
+
+        $business = $conversation->business()->firstOrFail();
+        if ($this->ordering->appliesTo($business)) {
+            // Payment receipts: identified by transport metadata, attached without a model call.
+            if ($this->receipts->isReceiptCandidate($inbound)) {
+                return new AgentTurnResult($this->receipts->receive($conversation, $inbound)['reply'], [], 0, null);
+            }
+            if ($selected = $this->receipts->resolveSelection($conversation, $inbound)) {
+                return new AgentTurnResult($selected['reply'], [], 0, null);
+            }
+        }
+
+        // Location pin: applied when unambiguous; the model then answers from the factual note.
+        $forModel = $inbound;
+        if (($pin = $this->locations->pin($inbound)) !== null && $this->ordering->appliesTo($business)) {
+            $forModel = clone $inbound;
+            $forModel->content = $this->locations->apply(new ToolContext($business, $conversation, (string) $inbound->id), $pin);
+        }
+
+        $context = $this->contexts->build($conversation, $forModel);
 
         if (strtolower((string) $inbound->message_type) !== 'text' && trim((string) $inbound->content) === '') {
             return new AgentTurnResult((string) Config::get('agent.kernel.fallback_reply'), [], 0, null, 'unsupported_modality');
@@ -351,6 +386,16 @@ class AgentKernelConversationHandler
             Log::error('Agent kernel: WhatsApp dispatch failed: '.SensitiveDataRedactor::redact($e->getMessage()), ['conversation_id' => (string) $conversation->id]);
             $fail('dispatch_exception');
         }
+    }
+
+    private function isVoice(Message $message): bool
+    {
+        $metadata = $message->metadata ?? [];
+
+        return in_array($message->message_type, ['audio', 'voice'], true)
+            || ($metadata['media_type'] ?? null) === 'audio'
+            || ! empty($metadata['audio_base64'])
+            || ! empty($metadata['voice_file_path']);
     }
 
     private function isMedia(Message $message): bool

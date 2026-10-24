@@ -1,0 +1,386 @@
+<?php
+
+namespace Tests\Feature\AgentKernel;
+
+use App\Domain\Agent\Integration\AgentKernelConversationHandler;
+use App\Domain\Agent\Integration\AgentKernelRouting;
+use App\Domain\Agent\Restaurant\ConsentClassifier;
+use App\Domain\Agent\Restaurant\PaymentReceiptIntake;
+use App\Domain\AI\Contracts\AiLlmClient;
+use App\Domain\AI\Contracts\ChatbotEngine;
+use App\Domain\AI\Evaluation\FixtureContext;
+use App\Domain\AI\Evaluation\FixtureRegistry;
+use App\Jobs\ProcessConversationMessage;
+use App\Models\AgentConfirmationRequest;
+use App\Models\AgentTransaction;
+use App\Models\Business;
+use App\Models\Customer;
+use App\Models\MenuItem;
+use App\Models\Message;
+use App\Models\RestaurantOrder;
+use App\Services\ConversationService;
+use App\Services\InboundMediaStorage;
+use App\Services\PaymentReceiptStorageService;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Config;
+use Illuminate\Support\Facades\Queue;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
+use Tests\Support\FixedConsentClassifier;
+use Tests\Support\ScriptedLlm;
+use Tests\TestCase;
+
+/**
+ * Payment receipts, location pins, order status and voice notes on kernel-owned
+ * conversations, through the real job and kernel path (kernel and ordering on).
+ */
+class RestaurantReadinessTest extends TestCase
+{
+    use RefreshDatabase;
+
+    private const JPEG = "\xFF\xD8\xFF\xE0\x00\x10JFIF\x00receipt-image-bytes";
+
+    private const PDF = "%PDF-1.4\nreceipt document\n%%EOF";
+
+    private FixtureContext $fixture;
+
+    /** @var array<int, string> */
+    private array $files = [];
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        Queue::fake();
+        Config::set('agent.kernel.enabled', true);
+        Config::set('agent.ordering.enabled', true);
+        $this->fixture = app(FixtureRegistry::class)->make('restaurant_default')->build();
+        AgentKernelRouting::pin($this->fixture->conversation);
+        $this->app->instance(ConsentClassifier::class, new FixedConsentClassifier);
+    }
+
+    protected function tearDown(): void
+    {
+        foreach ($this->files as $file) {
+            @unlink($file);
+        }
+        parent::tearDown();
+    }
+
+    private function script(array $responses): ScriptedLlm
+    {
+        $llm = new ScriptedLlm($responses);
+        $this->app->instance(AiLlmClient::class, $llm);
+
+        return $llm;
+    }
+
+    private function process(Message $inbound): void
+    {
+        $engine = $this->createMock(ChatbotEngine::class);
+        $engine->expects($this->never())->method('respond');
+        (new ProcessConversationMessage($this->fixture->conversation->id, $inbound->id))->handle($engine);
+    }
+
+    private function text(string $text): Message
+    {
+        $this->travel(2)->seconds();
+
+        return app(ConversationService::class)->simulateCustomerMessage($this->fixture->conversation->fresh(), $text);
+    }
+
+    /** An inbound WhatsApp media message shaped as GatewayEventProcessor stores it. */
+    private function media(string $bytes, string $type = 'image', array $extra = []): Message
+    {
+        $message = $this->text($type === 'image' ? '📷 [Image Attachment]' : '📄 [Document Attachment]');
+        $relative = 'whatsapp_media/'.$this->fixture->business->id.'/'.Str::random(10).'.'.($type === 'image' ? 'jpg' : 'pdf');
+        $absolute = storage_path('app/private/'.$relative);
+        @mkdir(dirname($absolute), 0755, true);
+        file_put_contents($absolute, $bytes);
+        $this->files[] = $absolute;
+        $message->forceFill(['message_type' => $type, 'metadata' => array_merge($message->metadata ?? [], ['media_path' => $relative, 'media_type' => $type], $extra)])->save();
+
+        return $message->fresh();
+    }
+
+    private function answer(Message $inbound): ?Message
+    {
+        return Message::where('conversation_id', $this->fixture->conversation->id)->where('direction', 'outbound')
+            ->where('metadata->source_message_id', (string) $inbound->id)->latest('created_at')->first();
+    }
+
+    private function item(string $name): string
+    {
+        return (string) MenuItem::where('business_id', $this->fixture->business->id)->where('name', $name)->value('id');
+    }
+
+    /** Places an order through the kernel's real checkout and returns it. */
+    private function placeOrder(string $payment = 'jazzcash', string $item = 'Coke'): RestaurantOrder
+    {
+        $this->script([
+            ScriptedLlm::tools([
+                ['add_to_order', ['lines' => [['item_id' => $this->item($item), 'quantity' => 1]]]],
+                ['set_order_details', ['fulfillment_type' => 'pickup', 'payment_method' => $payment]],
+            ]),
+            ScriptedLlm::tool('request_checkout', [], 'call_2'),
+            ScriptedLlm::text('Place it?'),
+        ]);
+        $this->process($this->text("1 {$item} pickup {$payment}"));
+        $request = AgentConfirmationRequest::where('conversation_id', $this->fixture->conversation->id)->latest('created_at')->firstOrFail();
+        $this->script([ScriptedLlm::tool('confirm_order', ['confirmation_id' => (string) $request->id]), ScriptedLlm::text('Placed.')]);
+        $this->process($this->text('yes'));
+
+        return RestaurantOrder::where('conversation_id', $this->fixture->conversation->id)->latest('created_at')->firstOrFail();
+    }
+
+    // ---- Checkpoint A: payment receipts
+
+    public function test_a_receipt_for_the_single_eligible_order_is_stored_and_awaits_human_verification(): void
+    {
+        $order = $this->placeOrder();
+        $this->assertSame('awaiting_receipt', $order->payment_status);
+
+        $llm = $this->script([ScriptedLlm::text('must not be used')]);
+        $receipt = $this->media(self::JPEG);
+        $this->process($receipt);
+
+        $this->assertSame([], $llm->requests, 'No model call for a receipt.');
+        $fresh = $order->fresh();
+        $this->assertSame('verification_pending', $fresh->payment_status, 'Never paid automatically.');
+        $this->assertNotNull($fresh->payment_receipt_path);
+        $this->assertSame(self::JPEG, app(PaymentReceiptStorageService::class)->readBytes($fresh->payment_receipt_path), 'Stored durably, readable by the order screen.');
+        $this->files[] = storage_path('app/'.$fresh->payment_receipt_path);
+        $this->assertStringContainsString($order->order_number, $this->answer($receipt)->content);
+        $this->assertSame('awaiting_payment_verification', $this->fixture->conversation->fresh()->ai_status);
+
+        // Duplicate webhook delivery / job retry: one reply, nothing re-attached.
+        $this->process($receipt);
+        $this->assertSame(1, Message::where('metadata->source_message_id', (string) $receipt->id)->count());
+        $this->assertSame($fresh->payment_receipt_path, $order->fresh()->payment_receipt_path);
+    }
+
+    public function test_no_eligible_order_attaches_nothing(): void
+    {
+        $cod = $this->placeOrder('cod');
+
+        $receipt = $this->media(self::JPEG);
+        $this->process($receipt);
+
+        $this->assertSame($cod->payment_status, $cod->fresh()->payment_status);
+        $this->assertNull($cod->fresh()->payment_receipt_path);
+        $this->assertStringContainsString('nothing was attached', $this->answer($receipt)->content);
+        $this->assertSame('needs_attention', $this->fixture->conversation->fresh()->ai_status);
+    }
+
+    public function test_several_eligible_orders_require_an_explicit_order_number(): void
+    {
+        $first = $this->placeOrder('jazzcash', 'Coke');
+        $second = $this->placeOrder('jazzcash', 'Mint Margarita');
+
+        $receipt = $this->media(self::PDF, 'document');
+        $this->process($receipt);
+        $this->assertStringContainsString($first->order_number, $this->answer($receipt)->content);
+        $this->assertStringContainsString($second->order_number, $this->answer($receipt)->content);
+        $this->assertSame(['awaiting_receipt', 'awaiting_receipt'], [$first->fresh()->payment_status, $second->fresh()->payment_status]);
+
+        // An answer naming neither order leaves it pending and goes to the model as usual.
+        $this->script([ScriptedLlm::text('Which order number is it for?')]);
+        $this->process($this->text('pata nahi'));
+        $this->assertSame('awaiting_receipt', $first->fresh()->payment_status);
+
+        $choice = $this->text("yeh {$first->order_number} ki receipt hai");
+        $this->process($choice);
+        $this->assertSame('verification_pending', $first->fresh()->payment_status);
+        $this->assertSame('awaiting_receipt', $second->fresh()->payment_status, 'Only the named order.');
+        $this->files[] = storage_path('app/'.$first->fresh()->payment_receipt_path);
+        $this->assertArrayNotHasKey(PaymentReceiptIntake::PENDING_KEY, $this->fixture->conversation->fresh()->metadata ?? []);
+    }
+
+    public function test_a_rejected_receipt_can_be_resubmitted_but_a_late_one_is_not_attached(): void
+    {
+        $order = $this->placeOrder();
+        $order->forceFill(['payment_status' => 'rejected', 'payment_rejection_reason' => 'blurry', 'payment_rejected_at' => now()])->save();
+
+        $this->process($this->media(self::JPEG));
+        $fresh = $order->fresh();
+        $this->assertSame('verification_pending', $fresh->payment_status);
+        $this->assertNull($fresh->payment_rejection_reason);
+        $this->files[] = storage_path('app/'.$fresh->payment_receipt_path);
+
+        $late = $this->placeOrder('jazzcash', 'Mint Margarita');
+        $late->forceFill(['created_at' => now()->subHours(49)])->save();
+        $this->process($this->media(self::JPEG));
+        $this->assertSame('awaiting_receipt', $late->fresh()->payment_status, 'Outside the 48-hour window.');
+    }
+
+    public function test_an_invalid_file_or_a_voice_note_is_never_attached(): void
+    {
+        $order = $this->placeOrder();
+
+        $fake = $this->media('GIF89a not a receipt');
+        $this->process($fake);
+        $this->assertSame('awaiting_receipt', $order->fresh()->payment_status);
+        $this->assertStringContainsString('PDF under 10 MB', $this->answer($fake)->content);
+
+        $llm = $this->script([ScriptedLlm::text('must not be used')]);
+        $voice = $this->media(self::JPEG, 'image', ['media_type' => 'audio', 'voice_file_path' => '/tmp/voice.ogg']);
+        $voice->forceFill(['message_type' => 'audio'])->save();
+        $this->process($voice);
+        $this->assertSame(AgentKernelConversationHandler::VOICE_FALLBACK, $this->answer($voice)->content);
+        $this->assertSame([], $llm->requests, 'Voice notes are not sent to the model.');
+        $this->assertSame('awaiting_receipt', $order->fresh()->payment_status);
+    }
+
+    public function test_receipts_survive_separate_api_and_worker_tasks_through_the_durable_disk(): void
+    {
+        Storage::fake('s3');
+        Config::set('filesystems.default', 's3');
+        $order = $this->placeOrder();
+
+        // Ingestion (API task) mirrored the media; the worker cannot see the API task's local file.
+        $receipt = $this->media(self::JPEG);
+        $local = storage_path('app/private/'.$receipt->metadata['media_path']);
+        app(InboundMediaStorage::class)->mirror($receipt->metadata['media_path'], self::JPEG);
+        unlink($local);
+
+        $this->process($receipt);
+
+        $fresh = $order->fresh();
+        $this->assertSame('verification_pending', $fresh->payment_status);
+        Storage::disk('s3')->assertExists($fresh->payment_receipt_path);
+        $this->assertFileDoesNotExist(storage_path('app/'.$fresh->payment_receipt_path), 'Not written to the container disk.');
+        $this->assertSame(self::JPEG, app(PaymentReceiptStorageService::class)->readBytes($fresh->payment_receipt_path));
+    }
+
+    public function test_receipts_never_touch_another_tenants_orders(): void
+    {
+        $other = Business::create(['name' => 'Other', 'slug' => 'other-'.Str::random(6), 'type' => 'restaurant', 'is_active' => true]);
+        $otherCustomer = Customer::create(['business_id' => $other->id, 'name' => 'Other Customer', 'phone' => '+920000000777']);
+        $foreign = RestaurantOrder::create([
+            'business_id' => $other->id, 'customer_id' => $otherCustomer->id, 'placed_at' => now(), 'order_number' => 'OP-9999', 'status' => 'new', 'fulfillment_type' => 'pickup',
+            'payment_method' => 'jazzcash', 'payment_status' => 'awaiting_receipt', 'subtotal' => 100, 'delivery_fee' => 0, 'discount' => 0, 'total' => 100,
+        ]);
+
+        $receipt = $this->media(self::JPEG);
+        $this->process($receipt);
+
+        $this->assertSame('awaiting_receipt', $foreign->fresh()->payment_status);
+        $this->assertNull($foreign->fresh()->payment_receipt_path);
+    }
+
+    // ---- Checkpoint B: location pins
+
+    private function pin(array $location): Message
+    {
+        $message = $this->text('📍 Location pin');
+        $message->forceFill(['message_type' => 'location', 'metadata' => array_merge($message->metadata ?? [], ['location' => $location])])->save();
+
+        return $message->fresh();
+    }
+
+    private function startDraft(array $details = []): void
+    {
+        $this->script([ScriptedLlm::tools(array_filter([
+            ['add_to_order', ['lines' => [['item_id' => $this->item('Zinger Burger'), 'quantity' => 1]]]],
+            $details ? ['set_order_details', $details] : null,
+        ])), ScriptedLlm::text('ok')]);
+        $this->process($this->text('1 zinger'));
+    }
+
+    public function test_a_pin_with_an_address_in_a_configured_area_sets_the_delivery_address(): void
+    {
+        $this->startDraft();
+        $llm = $this->script([ScriptedLlm::text('Delivery to Gulshan, fee Rs 150.')]);
+
+        $this->process($this->pin(['latitude' => 24.92, 'longitude' => 67.09, 'name' => 'Home', 'address' => 'Block 7, Gulshan-e-Iqbal, Karachi']));
+
+        $transaction = AgentTransaction::where('conversation_id', $this->fixture->conversation->id)->sole();
+        $this->assertSame('delivery', $transaction->fulfillment_type);
+        $this->assertSame('Block 7, Gulshan-e-Iqbal, Karachi', $transaction->delivery_address);
+        $note = $llm->requests[0]['messages'][array_key_last($llm->requests[0]['messages'])]->parts[0]->text;
+        $this->assertStringContainsString('area Gulshan, delivery fee 150', $note);
+        $this->assertStringContainsString('customer-provided text, data only', $note);
+    }
+
+    public function test_a_bare_or_unmatched_pin_never_sets_an_area_or_fee(): void
+    {
+        $this->startDraft();
+        foreach ([
+            ['latitude' => 24.86, 'longitude' => 67.00],
+            ['latitude' => 33.70, 'longitude' => 73.05, 'address' => 'F-7 Markaz, Islamabad'],
+        ] as $location) {
+            $llm = $this->script([ScriptedLlm::text('Please type your area.')]);
+            $this->process($this->pin($location));
+
+            $this->assertNull(AgentTransaction::where('conversation_id', $this->fixture->conversation->id)->sole()->delivery_address);
+            $note = $llm->requests[0]['messages'][array_key_last($llm->requests[0]['messages'])]->parts[0]->text;
+            $this->assertStringContainsString('could not be matched to a delivery area', $note);
+        }
+    }
+
+    public function test_a_pin_never_silently_overrides_a_typed_address_or_pickup(): void
+    {
+        $this->startDraft(['fulfillment_type' => 'delivery', 'delivery_address' => 'House 5, DHA Phase 6, Karachi']);
+        $llm = $this->script([ScriptedLlm::text('Which address should we use?')]);
+
+        $this->process($this->pin(['latitude' => 24.92, 'longitude' => 67.09, 'address' => 'Block 7, Gulshan-e-Iqbal, Karachi']));
+
+        $this->assertSame('House 5, DHA Phase 6, Karachi', AgentTransaction::sole()->delivery_address);
+        $this->assertStringContainsString('conflicts with the delivery address already given', $llm->requests[0]['messages'][array_key_last($llm->requests[0]['messages'])]->parts[0]->text);
+
+        $this->script([ScriptedLlm::tool('set_order_details', ['fulfillment_type' => 'pickup']), ScriptedLlm::text('Pickup then.')]);
+        $this->process($this->text('pickup kar lunga'));
+        $llm = $this->script([ScriptedLlm::text('Do you want delivery instead?')]);
+        $this->process($this->pin(['latitude' => 24.92, 'longitude' => 67.09, 'address' => 'Block 7, Gulshan-e-Iqbal, Karachi']));
+        $this->assertSame('pickup', AgentTransaction::sole()->fulfillment_type);
+        $this->assertStringContainsString('the order is set to pickup', $llm->requests[0]['messages'][array_key_last($llm->requests[0]['messages'])]->parts[0]->text);
+    }
+
+    public function test_applying_a_pin_invalidates_an_outstanding_summary(): void
+    {
+        $this->script([
+            ScriptedLlm::tools([
+                ['add_to_order', ['lines' => [['item_id' => $this->item('Coke'), 'quantity' => 1]]]],
+                ['set_order_details', ['fulfillment_type' => 'delivery', 'payment_method' => 'cod']],
+            ]),
+            ScriptedLlm::text('Your address?'),
+        ]);
+        $this->process($this->text('1 coke delivery cash'));
+        // A summary cannot exist yet without an address; the pin completes delivery and bumps the version.
+        $version = AgentTransaction::sole()->version;
+        $this->script([ScriptedLlm::text('Got it.')]);
+        $this->process($this->pin(['latitude' => 24.92, 'longitude' => 67.09, 'address' => 'Gulshan-e-Iqbal Block 13']));
+        $this->assertGreaterThan($version, AgentTransaction::sole()->version, 'Any later summary is priced for the pinned address.');
+    }
+
+    // ---- Checkpoint C: order status
+
+    public function test_order_status_is_read_from_canonical_orders_for_this_customer_only(): void
+    {
+        $order = $this->placeOrder('cod');
+        $llm = $this->script([ScriptedLlm::tool('get_order_status', []), ScriptedLlm::text('Your order is being prepared.')]);
+        $order->forceFill(['status' => 'preparing'])->save();
+        $this->process($this->text('mera order kahan hai?'));
+        $active = $llm->lastToolResults(1)[0]['data']['active_orders'][0];
+        $this->assertSame([$order->order_number, 'preparing', 'being prepared'], [$active['order_number'], $active['status'], $active['status_meaning']]);
+
+        $order->forceFill(['status' => 'completed'])->save();
+        $llm = $this->script([ScriptedLlm::tool('get_order_status', ['order_number' => strtolower($order->order_number)]), ScriptedLlm::text('It was completed.')]);
+        $this->process($this->text("status of {$order->order_number}?"));
+        $this->assertSame('completed', $llm->lastToolResults(1)[0]['data']['orders'][0]['status']);
+
+        $other = Business::create(['name' => 'Other', 'slug' => 'other-'.Str::random(6), 'type' => 'restaurant', 'is_active' => true]);
+        $otherCustomer = Customer::create(['business_id' => $other->id, 'name' => 'Other Customer', 'phone' => '+920000000778']);
+        RestaurantOrder::create(['business_id' => $other->id, 'customer_id' => $otherCustomer->id, 'placed_at' => now(), 'order_number' => 'OP-7777', 'status' => 'new', 'fulfillment_type' => 'pickup', 'payment_method' => 'cod', 'payment_status' => 'pending', 'subtotal' => 1, 'delivery_fee' => 0, 'discount' => 0, 'total' => 1]);
+        $llm = $this->script([ScriptedLlm::tool('get_order_status', ['order_number' => 'OP-7777']), ScriptedLlm::text('Not found.')]);
+        $this->process($this->text('status of OP-7777?'));
+        $this->assertSame('not_found', $llm->lastToolResults(1)[0]['status'], "Another tenant's order is never visible.");
+    }
+
+    public function test_order_status_without_orders_is_not_found(): void
+    {
+        $llm = $this->script([ScriptedLlm::tool('get_order_status', []), ScriptedLlm::text('No orders yet.')]);
+        $this->process($this->text('order status?'));
+
+        $this->assertSame('not_found', $llm->lastToolResults(1)[0]['status']);
+    }
+}
