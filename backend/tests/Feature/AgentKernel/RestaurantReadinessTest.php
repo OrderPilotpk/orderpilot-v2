@@ -5,6 +5,7 @@ namespace Tests\Feature\AgentKernel;
 use App\Domain\Agent\Integration\AgentKernelConversationHandler;
 use App\Domain\Agent\Integration\AgentKernelRouting;
 use App\Domain\Agent\Restaurant\ConsentClassifier;
+use App\Domain\Agent\Restaurant\OrderDraftService;
 use App\Domain\Agent\Restaurant\PaymentReceiptIntake;
 use App\Domain\AI\Contracts\AiLlmClient;
 use App\Domain\AI\Contracts\ChatbotEngine;
@@ -15,10 +16,14 @@ use App\Models\AgentConfirmationRequest;
 use App\Models\AgentTransaction;
 use App\Models\Business;
 use App\Models\Customer;
+use App\Models\MenuDeal;
 use App\Models\MenuItem;
+use App\Models\MenuItemAddOn;
+use App\Models\MenuItemVariant;
 use App\Models\Message;
 use App\Models\RestaurantOrder;
 use App\Services\ConversationService;
+use App\Services\DeliveryZoneService;
 use App\Services\InboundMediaStorage;
 use App\Services\PaymentReceiptStorageService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -195,7 +200,7 @@ class RestaurantReadinessTest extends TestCase
         $this->assertArrayNotHasKey(PaymentReceiptIntake::PENDING_KEY, $this->fixture->conversation->fresh()->metadata ?? []);
     }
 
-    public function test_a_rejected_receipt_can_be_resubmitted_but_a_late_one_is_not_attached(): void
+    public function test_a_rejected_receipt_can_be_resubmitted(): void
     {
         $order = $this->placeOrder();
         $order->forceFill(['payment_status' => 'rejected', 'payment_rejection_reason' => 'blurry', 'payment_rejected_at' => now()])->save();
@@ -205,11 +210,69 @@ class RestaurantReadinessTest extends TestCase
         $this->assertSame('verification_pending', $fresh->payment_status);
         $this->assertNull($fresh->payment_rejection_reason);
         $this->files[] = storage_path('app/'.$fresh->payment_receipt_path);
+    }
 
-        $late = $this->placeOrder('jazzcash', 'Mint Margarita');
-        $late->forceFill(['created_at' => now()->subHours(49)])->save();
-        $this->process($this->media(self::JPEG));
-        $this->assertSame('awaiting_receipt', $late->fresh()->payment_status, 'Outside the 48-hour window.');
+    public function test_an_otherwise_eligible_order_older_than_48_hours_still_accepts_its_receipt(): void
+    {
+        $order = $this->placeOrder();
+        $order->forceFill(['created_at' => now()->subDays(5), 'placed_at' => now()->subDays(5)])->save();
+
+        $receipt = $this->media(self::JPEG);
+        $this->process($receipt);
+
+        $fresh = $order->fresh();
+        $this->assertSame('verification_pending', $fresh->payment_status, 'No payment deadline is configured, so age alone does not exclude it.');
+        $this->files[] = storage_path('app/'.$fresh->payment_receipt_path);
+        $this->assertStringContainsString($order->order_number, $this->answer($receipt)->content);
+    }
+
+    public function test_an_order_closed_by_its_lifecycle_is_not_attached(): void
+    {
+        // Cancelled while unpaid, a failed payment, and a completed order: none awaits a receipt.
+        $cancelled = $this->placeOrder('jazzcash', 'Coke');
+        $cancelled->forceFill(['status' => 'cancelled', 'created_at' => now()->subDays(3)])->save();
+        $failed = $this->placeOrder('jazzcash', 'Mint Margarita');
+        $failed->forceFill(['payment_status' => 'failed'])->save();
+        $completed = $this->placeOrder('jazzcash', 'Coke');
+        $completed->forceFill(['status' => 'completed', 'payment_status' => 'awaiting_receipt'])->save();
+
+        $receipt = $this->media(self::JPEG);
+        $this->process($receipt);
+
+        foreach ([$cancelled, $failed, $completed] as $order) {
+            $this->assertNull($order->fresh()->payment_receipt_path);
+            $this->assertNotSame('verification_pending', $order->fresh()->payment_status);
+        }
+        $this->assertStringContainsString('nothing was attached', $this->answer($receipt)->content);
+        $this->assertSame('needs_attention', $this->fixture->conversation->fresh()->ai_status);
+    }
+
+    public function test_a_paid_order_is_not_attached(): void
+    {
+        $order = $this->placeOrder();
+        $order->forceFill(['payment_status' => 'paid'])->save();
+
+        $receipt = $this->media(self::JPEG);
+        $this->process($receipt);
+
+        $this->assertSame('paid', $order->fresh()->payment_status);
+        $this->assertNull($order->fresh()->payment_receipt_path);
+        $this->assertStringContainsString('nothing was attached', $this->answer($receipt)->content);
+    }
+
+    public function test_an_old_and_a_recent_eligible_order_still_require_an_explicit_order_number(): void
+    {
+        $old = $this->placeOrder('jazzcash', 'Coke');
+        $old->forceFill(['created_at' => now()->subDays(4), 'placed_at' => now()->subDays(4)])->save();
+        $recent = $this->placeOrder('jazzcash', 'Mint Margarita');
+
+        $receipt = $this->media(self::JPEG);
+        $this->process($receipt);
+
+        $this->assertStringContainsString($old->order_number, $this->answer($receipt)->content);
+        $this->assertStringContainsString($recent->order_number, $this->answer($receipt)->content);
+        $this->assertSame(['awaiting_receipt', 'awaiting_receipt'], [$old->fresh()->payment_status, $recent->fresh()->payment_status], 'Nothing attached until the customer names the order.');
+        $this->assertSame([(string) $recent->id, (string) $old->id], $this->fixture->conversation->fresh()->metadata[PaymentReceiptIntake::PENDING_KEY]['order_ids']);
     }
 
     public function test_an_invalid_file_or_a_voice_note_is_never_attached(): void
@@ -271,15 +334,20 @@ class RestaurantReadinessTest extends TestCase
 
     private function issuedSummaryFor(string $item): AgentConfirmationRequest
     {
+        return $this->issuedSummaryForLine(['item_id' => $this->item($item), 'quantity' => 1]);
+    }
+
+    private function issuedSummaryForLine(array $line): AgentConfirmationRequest
+    {
         $this->script([
             ScriptedLlm::tools([
-                ['add_to_order', ['lines' => [['item_id' => $this->item($item), 'quantity' => 1]]]],
+                ['add_to_order', ['lines' => [$line]]],
                 ['set_order_details', ['fulfillment_type' => 'pickup', 'payment_method' => 'cod']],
             ]),
             ScriptedLlm::tool('request_checkout', [], 'call_2'),
             ScriptedLlm::text('Place it?'),
         ]);
-        $this->process($this->text("1 {$item} pickup cash"));
+        $this->process($this->text('this one, pickup cash'));
 
         return AgentConfirmationRequest::where('conversation_id', $this->fixture->conversation->id)->latest('created_at')->firstOrFail();
     }
@@ -309,14 +377,63 @@ class RestaurantReadinessTest extends TestCase
         $request = $this->issuedSummaryFor('Zinger Burger');
         MenuItem::whereKey($this->item('Zinger Burger'))->update(['price' => 600]);
 
+        $this->assertSame(550.0, (float) $request->summary['total']);
+
         $llm = $this->confirm($request);
 
-        $order = RestaurantOrder::first();
-        if ($order !== null) {
-            $this->assertSame((float) $request->summary['total'], (float) $order->total, 'Charged exactly what the customer agreed to.');
-        } else {
-            $this->assertNotSame('ok', $llm->lastToolResults(1)[0]['status']);
-            $this->assertNull($request->fresh()->consumed_by_message_id);
+        // Rejected: nothing placed at either price, the old summary withdrawn, nothing consumed.
+        $result = $llm->lastToolResults(1)[0];
+        $this->assertNotSame('ok', $result['status']);
+        $this->assertSame('PRICES_CHANGED', $result['data']['code']);
+        $this->assertSame(0, RestaurantOrder::count());
+        $stale = $request->fresh();
+        $this->assertSame(AgentConfirmationRequest::STATUS_SUPERSEDED, $stale->status);
+        $this->assertNull($stale->active_key);
+        $this->assertNull($stale->consumed_by_message_id);
+
+        // The draft is kept, now at the current price, and open for a new summary.
+        $transaction = AgentTransaction::where('conversation_id', $this->fixture->conversation->id)->sole();
+        $this->assertSame(AgentTransaction::STATE_OPEN, $transaction->state);
+        $this->assertSame(600.0, (float) $transaction->cart->items()->sole()->unit_price);
+
+        // A new backend-priced summary, then fresh consent, places it at the new price.
+        $this->script([ScriptedLlm::tool('request_checkout', []), ScriptedLlm::text('The price is now Rs 600. Place it?')]);
+        $this->process($this->text('ok, what is the total now?'));
+        $fresh = AgentConfirmationRequest::where('conversation_id', $this->fixture->conversation->id)->latest('created_at')->firstOrFail();
+        $this->assertNotSame((string) $request->id, (string) $fresh->id);
+        $this->assertSame(600.0, (float) $fresh->summary['total']);
+        $this->assertStringContainsString('600', (string) $fresh->summary_text);
+
+        $llm = $this->confirm($fresh);
+        $this->assertSame('ok', $llm->lastToolResults(1)[0]['status']);
+        $order = RestaurantOrder::sole();
+        $this->assertSame(600.0, (float) $order->total, 'Charged exactly the summary the customer accepted.');
+        $this->assertSame((string) $fresh->id, (string) AgentConfirmationRequest::where('order_id', $order->id)->value('id'));
+    }
+
+    public function test_a_variant_add_on_or_deal_price_change_before_yes_is_rejected(): void
+    {
+        $pizza = $this->item('Chicken Tikka Pizza');
+        $large = MenuItemVariant::where('item_id', $pizza)->where('name', 'Large');
+        $cheese = MenuItemAddOn::where('item_id', $pizza)->where('name', 'Extra Cheese');
+        $deal = MenuDeal::where('business_id', $this->fixture->business->id)->where('name', 'Family Feast');
+        $pizzaLine = ['item_id' => $pizza, 'variant_id' => (string) $large->value('id'), 'quantity' => 1, 'add_ons' => [['add_on_id' => (string) $cheese->value('id')]]];
+
+        foreach ([
+            'variant' => [$pizzaLine, fn () => (clone $large)->update(['price_override' => 2000])],
+            'add-on' => [$pizzaLine, fn () => (clone $cheese)->update(['price' => 175])],
+            'deal' => [['deal_id' => (string) $deal->value('id'), 'quantity' => 1], fn () => (clone $deal)->update(['price' => 3400])],
+        ] as $what => [$line, $change]) {
+            app(OrderDraftService::class)->resetSession($this->fixture->conversation->fresh());
+            $request = $this->issuedSummaryForLine($line);
+            $change();
+
+            $llm = $this->confirm($request);
+
+            $this->assertSame('PRICES_CHANGED', $llm->lastToolResults(1)[0]['data']['code'] ?? null, "{$what} price change");
+            $this->assertSame(0, RestaurantOrder::count(), "{$what}: nothing placed");
+            $this->assertSame(AgentConfirmationRequest::STATUS_SUPERSEDED, $request->fresh()->status, $what);
+            $this->assertNull($request->fresh()->consumed_by_message_id, $what);
         }
     }
 
@@ -368,6 +485,50 @@ class RestaurantReadinessTest extends TestCase
             $note = $llm->requests[0]['messages'][array_key_last($llm->requests[0]['messages'])]->parts[0]->text;
             $this->assertStringContainsString('could not be matched to a delivery area', $note);
         }
+    }
+
+    public function test_a_pin_outside_the_zones_is_not_accepted_through_the_default_fee(): void
+    {
+        $business = $this->fixture->business;
+        $business->forceFill(['metadata' => array_merge($business->metadata ?? [], ['delivery_fee' => 250])])->save();
+        $outside = 'Plot 4, Saddar, Karachi';
+        $quote = app(DeliveryZoneService::class)->quote($business->fresh(), $outside);
+        $this->assertTrue($quote['is_eligible'], 'Precondition: the default fee makes the unlisted area eligible.');
+        $this->assertNull($quote['matched_zone_id']);
+
+        $this->startDraft();
+        $transaction = AgentTransaction::where('conversation_id', $this->fixture->conversation->id)->sole();
+        $cartFeeBefore = (float) $transaction->cart->delivery_fee;
+        $llm = $this->script([ScriptedLlm::text('Please type your area.')]);
+
+        $this->process($this->pin(['latitude' => 24.85, 'longitude' => 67.03, 'address' => $outside]));
+
+        $after = $transaction->fresh();
+        $this->assertNull($after->delivery_address, 'No automatic address change.');
+        $this->assertNull($after->fulfillment_type);
+        $this->assertSame($transaction->version, $after->version, 'The draft was not mutated.');
+        $this->assertNull(app(OrderDraftService::class)->snapshot($after, $business->fresh())['delivery_fee'], 'No delivery fee assigned to the order.');
+        $this->assertSame($cartFeeBefore, (float) $after->cart->fresh()->delivery_fee);
+        $note = $llm->requests[0]['messages'][array_key_last($llm->requests[0]['messages'])]->parts[0]->text;
+        $this->assertStringContainsString('could not be matched to a delivery area', $note);
+        $this->assertStringContainsString('Ask the customer to type their area', $note);
+        $this->assertStringNotContainsString('250', $note);
+    }
+
+    public function test_a_pin_outside_the_zones_is_accepted_only_under_explicit_global_coverage(): void
+    {
+        $business = $this->fixture->business;
+        $business->forceFill(['metadata' => array_merge($business->metadata ?? [], ['delivery_fee' => 250, 'delivery_coverage_mode' => 'global'])])->save();
+        $this->startDraft();
+        $llm = $this->script([ScriptedLlm::text('Delivery fee Rs 250.')]);
+
+        $this->process($this->pin(['latitude' => 24.85, 'longitude' => 67.03, 'address' => 'Plot 4, Saddar, Karachi']));
+
+        $transaction = AgentTransaction::where('conversation_id', $this->fixture->conversation->id)->sole();
+        $this->assertSame('delivery', $transaction->fulfillment_type);
+        $this->assertSame('Plot 4, Saddar, Karachi', $transaction->delivery_address);
+        $note = $llm->requests[0]['messages'][array_key_last($llm->requests[0]['messages'])]->parts[0]->text;
+        $this->assertStringContainsString('delivery fee 250', $note);
     }
 
     public function test_a_pin_never_silently_overrides_a_typed_address_or_pickup(): void

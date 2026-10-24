@@ -32,9 +32,16 @@ use InvalidArgumentException;
  *                derived from the request, so retries and replays cannot create a
  *                second order. The committed order is then compared line for line
  *                with the confirmed snapshot; any difference rolls everything back.
+ *
+ * Prices are always the current catalog's: the draft is re-priced before a summary
+ * is recorded and again before a confirmation is consumed. If a price changed after
+ * the customer saw the summary, nothing is placed, that summary is withdrawn and a
+ * new summary at the current prices needs fresh consent.
  */
 class CheckoutService
 {
+    private const PRICES_CHANGED = 'prices_changed';
+
     public function __construct(
         private readonly OrderDraftService $drafts,
         private readonly CheckoutSummaryRenderer $renderer,
@@ -54,6 +61,7 @@ class CheckoutService
                 throw new DraftChangeRejected('ORDER_EMPTY', 'There is no order yet. Add items first.');
             }
 
+            $this->drafts->repriceFromCatalog($transaction);
             $snapshot = $this->drafts->snapshot($transaction, $context->business);
             $missing = $this->drafts->missing($snapshot);
             if ($missing !== []) {
@@ -152,7 +160,7 @@ class CheckoutService
             }, ['decision' => $consent['decision']]);
         }
 
-        return DB::transaction(function () use ($context, $requestId, $inbound) {
+        $committed = DB::transaction(function () use ($context, $requestId, $inbound) {
             $this->lockConversation($context->conversationId());
             $request = $this->ownedRequest($context, $requestId, true);
             $transaction = AgentTransaction::whereKey($request->transaction_id)->lockForUpdate()->firstOrFail();
@@ -162,6 +170,16 @@ class CheckoutService
             if ($transaction->version !== $request->transaction_version || ! hash_equals($request->fingerprint, $this->drafts->fingerprint($snapshot))) {
                 $this->drafts->supersedeConfirmations($transaction);
                 throw new DraftChangeRejected('SUMMARY_STALE', 'The order changed after the summary was shown. Request a new summary.');
+            }
+
+            // A catalog price moved since the summary: never honour the old price or charge a
+            // new one silently. The draft keeps the current prices, the summary is withdrawn and
+            // the transaction is reopened; this commits before the rejection is raised.
+            if ($this->drafts->repriceFromCatalog($transaction)) {
+                $this->drafts->supersedeConfirmations($transaction);
+                $transaction->forceFill(['state' => AgentTransaction::STATE_OPEN, 'version' => $transaction->version + 1])->save();
+
+                return self::PRICES_CHANGED;
             }
 
             // Unique: a message can consume at most one confirmation, and only once.
@@ -218,6 +236,12 @@ class CheckoutService
 
             return $this->orderFacts($order, $context);
         });
+
+        if ($committed === self::PRICES_CHANGED) {
+            throw new DraftChangeRejected('PRICES_CHANGED', 'Menu prices changed after the summary was shown, so nothing was placed. The order now uses the current prices: request a new summary and ask the customer to confirm it.');
+        }
+
+        return $committed;
     }
 
     /** @throws DraftChangeRejected */

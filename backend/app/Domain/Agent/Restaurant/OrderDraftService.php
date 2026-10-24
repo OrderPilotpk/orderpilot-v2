@@ -9,6 +9,7 @@ use App\Models\AgentConfirmationRequest;
 use App\Models\AgentTransaction;
 use App\Models\Business;
 use App\Models\Cart;
+use App\Models\CartItem;
 use App\Models\Conversation;
 use App\Models\RestaurantOrder;
 use App\Services\BusinessPaymentMethodService;
@@ -136,6 +137,64 @@ class OrderDraftService
         AgentConfirmationRequest::where('transaction_id', $transaction->id)
             ->where('active_key', AgentTransaction::ACTIVE)
             ->update(['status' => $status, 'active_key' => null, 'updated_at' => now()]);
+    }
+
+    /**
+     * Brings every draft line to the current catalog price of its item, variant,
+     * add-ons or deal, with the same arithmetic as RestaurantCartService (unit price
+     * times quantity plus each add-on price times its quantity; a deal is its price
+     * times quantity). A line whose item, variant or deal no longer exists is left to
+     * the commit-time availability checks. Returns whether any price changed; the
+     * caller decides what that means for an outstanding summary.
+     */
+    public function repriceFromCatalog(AgentTransaction $transaction): bool
+    {
+        $cart = $transaction->cart_id ? Cart::whereKey($transaction->cart_id)->lockForUpdate()->first() : null;
+        if ($cart === null || $cart->status !== 'active') {
+            return false;
+        }
+
+        $changed = false;
+        foreach (CartItem::where('cart_id', $cart->id)->with(['menuItem.addOns', 'variant', 'deal'])->get() as $line) {
+            $quantity = (int) $line->quantity;
+            $addOns = (array) ($line->add_ons_snapshot ?? []);
+
+            if ($line->menu_deal_id) {
+                if ($line->deal === null) {
+                    continue;
+                }
+                $unit = round((float) $line->deal->price, 2);
+                $updates = ['deal_snapshot' => array_merge((array) ($line->deal_snapshot ?? []), ['deal_price' => $unit])];
+            } else {
+                if ($line->menuItem === null || ($line->variant_id && $line->variant === null)) {
+                    continue;
+                }
+                $base = (float) $line->menuItem->price;
+                $unit = $line->variant !== null && $line->variant->price_override !== null ? (float) $line->variant->price_override : $base;
+                $addOns = array_map(function (array $addOn) use ($line) {
+                    $current = $line->menuItem->addOns->first(fn ($a) => (string) $a->id === (string) ($addOn['id'] ?? ''));
+
+                    return $current !== null ? array_merge($addOn, ['price' => (float) $current->price]) : $addOn;
+                }, $addOns);
+                $updates = ['variant_price_adjustment' => $line->variant !== null ? round($unit - $base, 2) : 0.0, 'add_ons_snapshot' => $addOns];
+            }
+
+            $addOnsSum = array_sum(array_map(fn ($a) => (float) ($a['price'] ?? 0) * (int) ($a['quantity'] ?? 1), $addOns));
+            $lineTotal = round($unit * $quantity + $addOnsSum, 2);
+            $addOnPricesChanged = array_map(fn ($a) => round((float) ($a['price'] ?? 0), 2), $addOns)
+                !== array_map(fn ($a) => round((float) ($a['price'] ?? 0), 2), (array) ($line->add_ons_snapshot ?? []));
+
+            if (round((float) $line->unit_price, 2) !== round($unit, 2) || round((float) $line->line_total, 2) !== $lineTotal || $addOnPricesChanged) {
+                $line->update(['unit_price' => $unit, 'line_total' => $lineTotal] + $updates);
+                $changed = true;
+            }
+        }
+
+        if ($changed) {
+            $this->carts->recalculateTotals($cart);
+        }
+
+        return $changed;
     }
 
     /**

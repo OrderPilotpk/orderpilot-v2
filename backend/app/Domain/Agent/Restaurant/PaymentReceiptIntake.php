@@ -2,6 +2,7 @@
 
 namespace App\Domain\Agent\Restaurant;
 
+use App\Domain\Restaurant\Services\RestaurantOrderStateMachine;
 use App\Models\Conversation;
 use App\Models\Message;
 use App\Models\RestaurantOrder;
@@ -20,7 +21,10 @@ use Throwable;
  * is attached to the customer's single eligible order, or the customer is asked
  * which order it is for. A receipt only moves an order to verification_pending
  * once it is durably stored and associated; verifying a payment stays with the
- * owner or manager. Same eligibility rules as the existing bot.
+ * owner or manager. Eligibility is the canonical order lifecycle: the customer's
+ * own order, a manual payment method, a payment state that accepts a receipt and
+ * an active order status. There is no configured payment deadline, so an order's
+ * age alone never makes it ineligible.
  */
 class PaymentReceiptIntake
 {
@@ -29,8 +33,6 @@ class PaymentReceiptIntake
 
     /** Payment states that accept a (re)submitted receipt. */
     private const AWAITING = ['awaiting_receipt', 'rejected', 'pending'];
-
-    private const WINDOW_HOURS = 48;
 
     public const PENDING_KEY = 'agent_pending_receipt';
 
@@ -83,7 +85,7 @@ class PaymentReceiptIntake
             return ['outcome' => 'already_submitted', 'reply' => "We already have your receipt and it is being verified by our team. We will update you soon.\nAap ki receipt pehle hi verification mein hai. Hamari team jald update karegi."];
         }
 
-        // Nothing is waiting for a receipt (none placed, not a manual payment, too old, or already paid).
+        // Nothing is waiting for a receipt (none placed, not a manual payment, no longer active, or already paid).
         $conversation->update(['ai_status' => 'needs_attention']);
 
         return ['outcome' => 'no_eligible_order', 'reply' => "Thanks, we received your file. We don't see an order waiting for a payment receipt, so nothing was attached. Our team will check it.\nShukriya, file mil gayi. Koi order receipt ka muntazir nahi hai, is liye kuch attach nahi hua. Hamari team check karegi."];
@@ -155,7 +157,7 @@ class PaymentReceiptIntake
             if ($locked->payment_status === 'verification_pending' && $locked->payment_receipt_path === $stored['path']) {
                 return 'already_attached';
             }
-            if (! in_array($locked->payment_status, self::AWAITING, true) || in_array($locked->status, ['cancelled', 'completed'], true)) {
+            if (! in_array($locked->payment_status, self::AWAITING, true) || ! RestaurantOrderStateMachine::isActive((string) $locked->status)) {
                 return 'no_longer_eligible';
             }
             $locked->update([
@@ -191,8 +193,7 @@ class PaymentReceiptIntake
         return $this->customerOrders($conversation)
             ->whereIn('payment_method', self::MANUAL_METHODS)
             ->whereIn('payment_status', self::AWAITING)
-            ->whereNotIn('status', ['cancelled', 'completed'])
-            ->where('created_at', '>=', now()->subHours(self::WINDOW_HOURS))
+            ->whereIn('status', RestaurantOrderStateMachine::activeStatuses())
             ->latest();
     }
 

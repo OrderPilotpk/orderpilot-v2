@@ -59,8 +59,12 @@ class LocationPinIntake
 
         $address = trim((string) ($pin['address'] ?? ''));
         $quote = $address !== '' ? $this->zones->quote($business, $address) : null;
-        $resolved = $quote !== null && ($quote['is_eligible'] ?? false) === true && $quote['fee'] !== null;
-        $area = $resolved ? ($quote['matched_zone_name'] ?? null) : null;
+        // An eligible quote alone is not enough: an unlisted area can be eligible through the
+        // default fee. A pin is applied automatically only when its address matches a
+        // configured zone, or the restaurant has explicitly chosen to deliver everywhere.
+        $resolved = $quote !== null && ($quote['is_eligible'] ?? false) === true && $quote['fee'] !== null
+            && (($quote['matched_zone_id'] ?? null) !== null || $this->zones->hasExplicitGlobalCoverage($business));
+        $area = $resolved ? ($quote['matched_zone_name'] ?? $address) : null;
 
         $transaction = $this->drafts->live($context->conversationId());
         $current = $transaction ? $this->drafts->snapshot($transaction, $business) : null;
