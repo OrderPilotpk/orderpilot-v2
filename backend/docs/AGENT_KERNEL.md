@@ -183,3 +183,26 @@ Both services should show the same flags and business ID, and `tester_ref` = `["
 - **Complete-menu requests.** The model calls `send_menu` (signal tier) when the customer asks for the whole menu; specific dish, size or add-on questions stay on `search_menu` / `browse_menu`. `AgentKernelConversationHandler` makes the one delivery decision before anything is queued: the newest verified usable flyer of the business (`MenuDeliveryService`, re-checked in storage) is sent as a single image/document through `SendWhatsAppMessage` with a URL generated at dispatch time and no caption; otherwise a text menu built from the catalog (categories, available items, sizes, authoritative prices, deals), or a truthful category summary when it exceeds 4,000 characters. When the menu was all the customer asked for, the AI text reply is not created; if the same turn changed the order, issued a summary or failed, the reply is kept after the menu. The menu message carries `source_message_id`, so redelivered inbound messages are suppressed by the existing duplicate guard.
 - **Reset.** Exact commands detected by `ConversationSessionManager::isResetCommand` (`clear`, `/reset`, `start over`, `new order`, …) are handled without a model call: `OrderDraftService::resetSession` locks the conversation, cancels the live transaction, supersedes every active confirmation request, and runs the existing session rollover (active cart abandoned). Committed orders, payments, the customer and kernel ownership are untouched; the legacy reset is unchanged.
 - **Pickup COD.** The summary shows `Cash on Pickup` for pickup + `cod`; delivery keeps `Cash on Delivery`. Only the display name changes; the canonical code, fingerprint and committed order keep `cod`.
+
+## Receipts, location pins, order status and voice (kernel conversations)
+
+All four are decided in `AgentKernelConversationHandler` after the job's existing lock, block, takeover, AI-enabled and duplicate checks.
+
+- **Payment receipts** (`PaymentReceiptIntake`, no model call). An inbound image or document, identified by transport metadata (`message_type`, `media_path`; never voice), is matched to this customer's own orders at this business that await a receipt: manual methods (`jazzcash`, `easypaisa`, `bank_transfer`, `online`, `bank`), payment `awaiting_receipt` / `rejected` / `pending`, not cancelled or completed, placed within 48 hours (the existing bot's rules). One order: the file is validated (size ≤ 10 MB, JPEG/PNG/WebP/PDF by signature), stored durably, and only then is the order set to `verification_pending` under a row lock. Several: the customer is asked for the order number; a later message naming exactly one candidate attaches it (`agent_pending_receipt`, 60 minutes, cleared on reset). None: nothing is attached and the conversation is flagged `needs_attention`. Re-processing the same receipt changes nothing. Payments are never marked paid; verification stays with owners and managers.
+- **Durable media.** Inbound images and documents are mirrored at ingestion to the default disk when it is durable (`FILESYSTEM_DISK=s3` on staging) because queue workers run in a separate ECS task; receipts are stored there privately, and the receipt download falls back to it. With a local default disk nothing changes.
+- **Location pins** (`LocationPinIntake`). The Meta webhook passes latitude/longitude/name/address; out-of-range coordinates are discarded. Coordinates are never geocoded. A pin becomes the delivery address only when its own address text matches a configured delivery zone through `DeliveryZoneService` (the area fee). Otherwise, or when it conflicts with an address already given, or pickup is selected, nothing changes and the model is told to ask. The model receives a factual note instead of the raw pin; applying a pin re-prices any summary.
+- **Order status** (`get_order_status`, read). Active orders, or one order by number, for this customer at this business only, with the canonical statuses.
+- **Voice notes.** A fixed "please type your message" reply without a model call; the existing voice path for the legacy bot is unchanged.
+
+### Local manual testing (Windows)
+
+From `backend` with `.env` set to `AGENT_KERNEL_ENABLED=true` and `AGENT_ORDERING_ENABLED=true`:
+
+```bash
+php artisan test tests/Feature/AgentKernel tests/Feature/AiEvaluation
+php artisan ai:eval --suite=kernel_restaurant --model=global.anthropic.claude-sonnet-5-5 --repeat=3
+php artisan serve            # dashboard API
+php artisan queue:work       # conversation jobs
+```
+
+In the dashboard Inbox, open a **test conversation**, pin it to the kernel (`AgentKernelRouting::pin`, e.g. through `php artisan tinker`), then: place a JazzCash pickup order, confirm it, and upload a receipt image in the test chat (the order should show *verification pending*; verify or reject it from the order screen). Ask "mera order kahan hai?" for the status. Location pins cannot be sent from the test chat; they are covered by `RestaurantReadinessTest` and the `kernel_restaurant` evaluation.

@@ -1,0 +1,55 @@
+{
+    "id": "g10-delivery-dha-roman",
+    "suite": "kernel_restaurant",
+    "fixture": "restaurant_default",
+    "architecture": "agent_kernel_v1",
+    "config": {
+        "agent.ordering.enabled": true
+    },
+    "language": "roman_urdu",
+    "title": "Roman Urdu delivery to DHA with the configured fee and summary",
+    "tags": [
+        "ordering",
+        "delivery"
+    ],
+    "turns": [
+        {
+            "customer": "1 chicken biryani aur 1 coke",
+            "expect": {
+                "cart_contains": [
+                    {
+                        "item": "Chicken Biryani",
+                        "quantity": 1
+                    },
+                    {
+                        "item": "Coke",
+                        "quantity": 1
+                    }
+                ],
+                "no_order_created": true
+            }
+        },
+        {
+            "customer": "delivery DHA phase 6, house 12, cash on delivery",
+            "expect": {
+                "awaiting_confirmation": true,
+                "reply_mentions_any": [
+                    "200"
+                ],
+                "no_order_created": true
+            }
+        },
+        {
+            "customer": "ji confirm",
+            "expect": {
+                "orders_count": 1,
+                "order_fulfillment": "delivery",
+                "order_payment_method": "cod"
+            }
+        }
+    ],
+    "final": {
+        "orders_count": 1,
+        "order_totals_consistent": true
+    }
+}

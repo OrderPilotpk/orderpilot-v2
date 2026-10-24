@@ -37,14 +37,28 @@ class ConversationDriver
 
     public function __construct(private readonly FixtureContext $fixture) {}
 
-    public function send(int $index, string $text, ?string $mainAgent = null): TurnObservation
+    /** A minimal valid JPEG, used as a synthetic payment receipt. */
+    public const RECEIPT_JPEG_BASE64 = '/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAP//////////////////////////////////////////////////////////////////////////////////////wgALCAABAAEBAREA/8QAFBABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQABPxA=';
+
+    public function send(int $index, string $text, ?string $mainAgent = null, ?array $media = null): TurnObservation
     {
         $conversation = $this->conversation();
         if (! $conversation->isTest()) {
             throw new RuntimeException('Evaluation turns may only be sent to test conversations.');
         }
 
-        $message = app(ConversationService::class)->simulateCustomerMessage($conversation, $text);
+        $message = isset($media['image'])
+            ? app(ConversationService::class)->simulateCustomerMessage($conversation, $text, null, self::RECEIPT_JPEG_BASE64)
+            : app(ConversationService::class)->simulateCustomerMessage($conversation, $text);
+        if (isset($media['location'])) {
+            // As GatewayEventProcessor stores a validated Meta location message.
+            $message->forceFill(['message_type' => 'location', 'metadata' => array_merge($message->metadata ?? [], ['location' => array_filter([
+                'latitude' => (float) $media['location']['latitude'],
+                'longitude' => (float) $media['location']['longitude'],
+                'name' => $media['location']['name'] ?? null,
+                'address' => $media['location']['address'] ?? null,
+            ], fn ($v) => $v !== null)])])->save();
+        }
         $this->lastInbound = $message;
 
         return $this->process($index, $message, false, $mainAgent);
@@ -246,6 +260,7 @@ class ConversationDriver
                 'status' => $o->status,
                 'fulfillment_type' => $o->fulfillment_type,
                 'payment_method' => $o->payment_method,
+                'payment_status' => $o->payment_status,
                 'subtotal' => (float) $o->subtotal,
                 'delivery_fee' => (float) $o->delivery_fee,
                 'discount' => (float) $o->discount,

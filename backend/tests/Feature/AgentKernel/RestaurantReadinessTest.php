@@ -267,6 +267,59 @@ class RestaurantReadinessTest extends TestCase
         $this->assertNull($foreign->fresh()->payment_receipt_path);
     }
 
+    // ---- Price or availability changes between the summary and the customer's yes
+
+    private function issuedSummaryFor(string $item): AgentConfirmationRequest
+    {
+        $this->script([
+            ScriptedLlm::tools([
+                ['add_to_order', ['lines' => [['item_id' => $this->item($item), 'quantity' => 1]]]],
+                ['set_order_details', ['fulfillment_type' => 'pickup', 'payment_method' => 'cod']],
+            ]),
+            ScriptedLlm::tool('request_checkout', [], 'call_2'),
+            ScriptedLlm::text('Place it?'),
+        ]);
+        $this->process($this->text("1 {$item} pickup cash"));
+
+        return AgentConfirmationRequest::where('conversation_id', $this->fixture->conversation->id)->latest('created_at')->firstOrFail();
+    }
+
+    private function confirm(AgentConfirmationRequest $request): ScriptedLlm
+    {
+        $llm = $this->script([ScriptedLlm::tool('confirm_order', ['confirmation_id' => (string) $request->id]), ScriptedLlm::text('Result.')]);
+        $this->process($this->text('yes'));
+
+        return $llm;
+    }
+
+    public function test_an_item_that_becomes_unavailable_before_yes_is_not_ordered(): void
+    {
+        $request = $this->issuedSummaryFor('Zinger Burger');
+        MenuItem::whereKey($this->item('Zinger Burger'))->update(['is_available' => false]);
+
+        $llm = $this->confirm($request);
+
+        $this->assertNotSame('ok', $llm->lastToolResults(1)[0]['status']);
+        $this->assertSame(0, RestaurantOrder::count());
+        $this->assertNull($request->fresh()->consumed_by_message_id, 'The rejected commit consumed nothing.');
+    }
+
+    public function test_a_price_change_before_yes_never_charges_other_than_the_summary(): void
+    {
+        $request = $this->issuedSummaryFor('Zinger Burger');
+        MenuItem::whereKey($this->item('Zinger Burger'))->update(['price' => 600]);
+
+        $llm = $this->confirm($request);
+
+        $order = RestaurantOrder::first();
+        if ($order !== null) {
+            $this->assertSame((float) $request->summary['total'], (float) $order->total, 'Charged exactly what the customer agreed to.');
+        } else {
+            $this->assertNotSame('ok', $llm->lastToolResults(1)[0]['status']);
+            $this->assertNull($request->fresh()->consumed_by_message_id);
+        }
+    }
+
     // ---- Checkpoint B: location pins
 
     private function pin(array $location): Message
