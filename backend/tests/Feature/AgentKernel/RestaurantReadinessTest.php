@@ -437,6 +437,86 @@ class RestaurantReadinessTest extends TestCase
         }
     }
 
+    /** A large Chicken Tikka Pizza with Extra Cheese: a line with a selected variant and add-on. */
+    private function pizzaWithCheese(): array
+    {
+        $pizza = $this->item('Chicken Tikka Pizza');
+
+        return [
+            'line' => ['item_id' => $pizza, 'quantity' => 1,
+                'variant_id' => (string) MenuItemVariant::where('item_id', $pizza)->where('name', 'Large')->value('id'),
+                'add_ons' => [['add_on_id' => (string) MenuItemAddOn::where('item_id', $pizza)->where('name', 'Extra Cheese')->value('id')]]],
+            'variant' => MenuItemVariant::where('item_id', $pizza)->where('name', 'Large'),
+            'add_on' => MenuItemAddOn::where('item_id', $pizza)->where('name', 'Extra Cheese'),
+        ];
+    }
+
+    /** The selection is rejected, the summary withdrawn, and the customer's choice left exactly as it was. */
+    private function assertSelectionRejected(AgentConfirmationRequest $request, ScriptedLlm $llm, string $code): void
+    {
+        $result = $llm->lastToolResults(1)[0];
+        $this->assertNotSame('ok', $result['status']);
+        $this->assertSame('SELECTIONS_UNAVAILABLE', $result['data']['code']);
+        $this->assertSame([$code], array_column($result['data']['problems'], 'code'));
+        $this->assertSame(0, RestaurantOrder::count());
+        $stale = $request->fresh();
+        $this->assertSame(AgentConfirmationRequest::STATUS_SUPERSEDED, $stale->status);
+        $this->assertNull($stale->active_key);
+        $this->assertNull($stale->consumed_by_message_id);
+
+        $line = AgentTransaction::where('conversation_id', $this->fixture->conversation->id)->sole()->cart->items()->sole();
+        $this->assertSame('Large', $line->variant_name_snapshot, 'The selected size is not silently dropped.');
+        $this->assertSame(['Extra Cheese'], array_column((array) $line->add_ons_snapshot, 'name'), 'The selected add-on is not silently dropped.');
+        $this->assertSame(1900.0 + 150.0, (float) $line->line_total, 'The priced draft is preserved.');
+
+        // No new summary until the customer corrects the order.
+        $llm = $this->script([ScriptedLlm::tool('request_checkout', []), ScriptedLlm::text('That option is unavailable.')]);
+        $this->process($this->text('ok then send the summary again'));
+        $this->assertSame('SELECTIONS_UNAVAILABLE', $llm->lastToolResults(1)[0]['data']['code']);
+        $this->assertSame(0, AgentConfirmationRequest::where('conversation_id', $this->fixture->conversation->id)->where('active_key', AgentTransaction::ACTIVE)->count());
+    }
+
+    public function test_an_add_on_disabled_after_the_summary_is_rejected(): void
+    {
+        $pizza = $this->pizzaWithCheese();
+        $request = $this->issuedSummaryForLine($pizza['line']);
+        $pizza['add_on']->update(['is_available' => false]);
+
+        $this->assertSelectionRejected($request, $this->confirm($request), 'ADD_ON_UNAVAILABLE');
+    }
+
+    public function test_an_add_on_deleted_after_the_summary_is_rejected(): void
+    {
+        $pizza = $this->pizzaWithCheese();
+        $request = $this->issuedSummaryForLine($pizza['line']);
+        $pizza['add_on']->delete();
+
+        $this->assertSelectionRejected($request, $this->confirm($request), 'ADD_ON_UNAVAILABLE');
+    }
+
+    public function test_a_variant_deleted_after_the_summary_is_rejected(): void
+    {
+        $pizza = $this->pizzaWithCheese();
+        $request = $this->issuedSummaryForLine($pizza['line']);
+        $pizza['variant']->delete();
+
+        $this->assertSelectionRejected($request, $this->confirm($request), 'VARIANT_UNAVAILABLE');
+    }
+
+    public function test_valid_selected_options_confirm_normally(): void
+    {
+        $request = $this->issuedSummaryForLine($this->pizzaWithCheese()['line']);
+
+        $llm = $this->confirm($request);
+
+        $this->assertSame('ok', $llm->lastToolResults(1)[0]['status']);
+        $order = RestaurantOrder::with('items')->sole();
+        $this->assertSame(2050.0, (float) $order->total);
+        $this->assertSame((float) $request->summary['total'], (float) $order->total);
+        $this->assertSame('Large', $order->items->sole()->variant_name_snapshot);
+        $this->assertSame((string) $order->id, (string) $request->fresh()->order_id);
+    }
+
     // ---- Checkpoint B: location pins
 
     private function pin(array $location): Message

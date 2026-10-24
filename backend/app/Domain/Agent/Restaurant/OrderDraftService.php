@@ -140,6 +140,67 @@ class OrderDraftService
     }
 
     /**
+     * Every selection on the draft must still be orderable exactly as chosen, by the
+     * rules add_to_order applies when a line is added: the item or deal exists at this
+     * business and is available; a chosen variant still exists for that item and is
+     * available; every chosen add-on still exists for that item at this business and
+     * is available. Nothing is removed or substituted here: the problems are returned
+     * so the customer can correct the order. Deleting a variant or deal clears the cart
+     * line's reference (nullOnDelete), so a stored choice without one was deleted.
+     *
+     * @return array<int, array{line_id: string, item: string, code: string, message: string}>
+     */
+    public function selectionProblems(AgentTransaction $transaction, Business $business): array
+    {
+        $cart = $transaction->cart_id ? Cart::find($transaction->cart_id) : null;
+        if ($cart === null || $cart->status !== 'active') {
+            return [];
+        }
+
+        $problems = [];
+        $add = function (CartItem $line, string $code, string $message) use (&$problems) {
+            $problems[] = ['line_id' => (string) $line->id, 'item' => (string) $line->item_name_snapshot, 'code' => $code, 'message' => $message];
+        };
+        $ofBusiness = fn ($model) => $model !== null && (string) $model->business_id === (string) $business->id;
+
+        foreach (CartItem::where('cart_id', $cart->id)->with(['menuItem.addOns', 'variant', 'deal'])->orderBy('created_at')->get() as $line) {
+            $name = (string) $line->item_name_snapshot;
+
+            if ($line->menu_deal_id || ($line->menu_item_id === null && ! empty($line->deal_snapshot))) {
+                if (! $ofBusiness($line->deal) || ! $line->deal->is_available) {
+                    $add($line, 'DEAL_UNAVAILABLE', "{$name} is no longer available.");
+                }
+
+                continue;
+            }
+
+            $item = $line->menuItem;
+            if (! $ofBusiness($item) || ! $item->is_available) {
+                $add($line, 'ITEM_UNAVAILABLE', "{$name} is no longer available.");
+
+                continue;
+            }
+
+            $variantName = trim((string) $line->variant_name_snapshot);
+            if ($line->variant_id === null && $variantName !== '') {
+                $add($line, 'VARIANT_UNAVAILABLE', "The {$variantName} option of {$name} is no longer on the menu.");
+            } elseif ($line->variant_id !== null && ($line->variant === null || (string) $line->variant->item_id !== (string) $item->id
+                || ! $ofBusiness($line->variant) || $line->variant->is_available === false)) {
+                $add($line, 'VARIANT_UNAVAILABLE', "The {$variantName} option of {$name} is no longer available.");
+            }
+
+            foreach ((array) ($line->add_ons_snapshot ?? []) as $selected) {
+                $addOn = $item->addOns->first(fn ($a) => (string) $a->id === (string) ($selected['id'] ?? ''));
+                if (! $ofBusiness($addOn) || ! $addOn->is_available) {
+                    $add($line, 'ADD_ON_UNAVAILABLE', 'The add-on '.($selected['name'] ?? '')." on {$name} is no longer available.");
+                }
+            }
+        }
+
+        return $problems;
+    }
+
+    /**
      * Brings every draft line to the current catalog price of its item, variant,
      * add-ons or deal, with the same arithmetic as RestaurantCartService (unit price
      * times quantity plus each add-on price times its quantity; a deal is its price
