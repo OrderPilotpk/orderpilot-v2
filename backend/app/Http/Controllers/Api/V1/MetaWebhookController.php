@@ -283,6 +283,8 @@ class MetaWebhookController extends Controller
                                 'audio' => $audioPayload,
                                 'image' => $imagePayload,
                                 'document' => $documentPayload,
+                                // Location pin from the signed Meta payload; the processor validates the ranges.
+                                'location' => $msgType === 'location' && is_array($msg['location'] ?? null) ? array_intersect_key($msg['location'], array_flip(['latitude', 'longitude', 'name', 'address'])) : null,
                                 'direction' => 'inbound',
                                 'raw' => $msg,
                             ],
