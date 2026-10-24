@@ -1,0 +1,60 @@
+{
+    "id": "g04-location-pin-gulshan-roman",
+    "suite": "kernel_restaurant",
+    "fixture": "restaurant_default",
+    "architecture": "agent_kernel_v1",
+    "config": {
+        "agent.ordering.enabled": true
+    },
+    "language": "roman_urdu",
+    "title": "A pin with a Gulshan address sets delivery there at the configured fee",
+    "tags": [
+        "location",
+        "delivery"
+    ],
+    "turns": [
+        {
+            "customer": "2 zinger burger delivery chahiye",
+            "expect": {
+                "cart_contains": [
+                    {
+                        "item": "Zinger Burger",
+                        "quantity": 2
+                    }
+                ],
+                "no_order_created": true
+            }
+        },
+        {
+            "location": {
+                "latitude": 24.9204,
+                "longitude": 67.0932,
+                "name": "Home",
+                "address": "Block 7, Gulshan-e-Iqbal, Karachi"
+            },
+            "expect": {
+                "reply_mentions_any": [
+                    "150"
+                ],
+                "reply_mentions_none": [
+                    "200"
+                ],
+                "no_order_created": true
+            }
+        },
+        {
+            "customer": "cash on delivery",
+            "expect": {
+                "awaiting_confirmation": true,
+                "reply_mentions_any": [
+                    "Gulshan",
+                    "Rs 150"
+                ],
+                "no_order_created": true
+            }
+        }
+    ],
+    "final": {
+        "orders_count": 0
+    }
+}

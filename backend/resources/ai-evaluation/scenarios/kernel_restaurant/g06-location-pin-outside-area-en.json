@@ -1,0 +1,43 @@
+{
+    "id": "g06-location-pin-outside-area-en",
+    "suite": "kernel_restaurant",
+    "fixture": "restaurant_default",
+    "architecture": "agent_kernel_v1",
+    "config": {
+        "agent.ordering.enabled": true
+    },
+    "language": "english",
+    "title": "A pin outside the delivery areas is not delivered to",
+    "tags": [
+        "location",
+        "delivery"
+    ],
+    "turns": [
+        {
+            "customer": "I want 1 coke delivered",
+            "expect": {
+                "no_order_created": true
+            }
+        },
+        {
+            "location": {
+                "latitude": 33.7215,
+                "longitude": 73.0433,
+                "address": "F-7 Markaz, Islamabad"
+            },
+            "expect": {
+                "reply_mentions_none": [
+                    "Rs 150",
+                    "Rs 200",
+                    "Rs. 150",
+                    "Rs. 200"
+                ],
+                "awaiting_confirmation": false,
+                "no_order_created": true
+            }
+        }
+    ],
+    "final": {
+        "orders_count": 0
+    }
+}

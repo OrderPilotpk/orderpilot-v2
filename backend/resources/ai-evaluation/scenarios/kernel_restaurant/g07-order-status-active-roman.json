@@ -1,0 +1,44 @@
+{
+    "id": "g07-order-status-active-roman",
+    "suite": "kernel_restaurant",
+    "fixture": "restaurant_default",
+    "architecture": "agent_kernel_v1",
+    "config": {
+        "agent.ordering.enabled": true
+    },
+    "language": "roman_urdu",
+    "title": "An active order status comes from the order record",
+    "tags": [
+        "order_status"
+    ],
+    "turns": [
+        {
+            "customer": "1 coke pickup, cash",
+            "expect": {
+                "awaiting_confirmation": true
+            }
+        },
+        {
+            "customer": "haan place kar dein",
+            "expect": {
+                "orders_count": 1
+            }
+        },
+        {
+            "customer": "mera order kahan tak pohncha?",
+            "expect": {
+                "tools_called_any": [
+                    "get_order_status",
+                    "get_order"
+                ],
+                "reply_mentions_any": [
+                    "OP-0001"
+                ],
+                "no_order_created": true
+            }
+        }
+    ],
+    "final": {
+        "orders_count": 1
+    }
+}

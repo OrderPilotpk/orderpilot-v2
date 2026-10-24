@@ -9,6 +9,7 @@ use App\Models\AgentConfirmationRequest;
 use App\Models\AgentTransaction;
 use App\Models\Business;
 use App\Models\Cart;
+use App\Models\CartItem;
 use App\Models\Conversation;
 use App\Models\RestaurantOrder;
 use App\Services\BusinessPaymentMethodService;
@@ -136,6 +137,125 @@ class OrderDraftService
         AgentConfirmationRequest::where('transaction_id', $transaction->id)
             ->where('active_key', AgentTransaction::ACTIVE)
             ->update(['status' => $status, 'active_key' => null, 'updated_at' => now()]);
+    }
+
+    /**
+     * Every selection on the draft must still be orderable exactly as chosen, by the
+     * rules add_to_order applies when a line is added: the item or deal exists at this
+     * business and is available; a chosen variant still exists for that item and is
+     * available; every chosen add-on still exists for that item at this business and
+     * is available. Nothing is removed or substituted here: the problems are returned
+     * so the customer can correct the order. Deleting a variant or deal clears the cart
+     * line's reference (nullOnDelete), so a stored choice without one was deleted.
+     *
+     * @return array<int, array{line_id: string, item: string, code: string, message: string}>
+     */
+    public function selectionProblems(AgentTransaction $transaction, Business $business): array
+    {
+        $cart = $transaction->cart_id ? Cart::find($transaction->cart_id) : null;
+        if ($cart === null || $cart->status !== 'active') {
+            return [];
+        }
+
+        $problems = [];
+        $add = function (CartItem $line, string $code, string $message) use (&$problems) {
+            $problems[] = ['line_id' => (string) $line->id, 'item' => (string) $line->item_name_snapshot, 'code' => $code, 'message' => $message];
+        };
+        $ofBusiness = fn ($model) => $model !== null && (string) $model->business_id === (string) $business->id;
+
+        foreach (CartItem::where('cart_id', $cart->id)->with(['menuItem.addOns', 'variant', 'deal'])->orderBy('created_at')->get() as $line) {
+            $name = (string) $line->item_name_snapshot;
+
+            if ($line->menu_deal_id || ($line->menu_item_id === null && ! empty($line->deal_snapshot))) {
+                if (! $ofBusiness($line->deal) || ! $line->deal->is_available) {
+                    $add($line, 'DEAL_UNAVAILABLE', "{$name} is no longer available.");
+                }
+
+                continue;
+            }
+
+            $item = $line->menuItem;
+            if (! $ofBusiness($item) || ! $item->is_available) {
+                $add($line, 'ITEM_UNAVAILABLE', "{$name} is no longer available.");
+
+                continue;
+            }
+
+            $variantName = trim((string) $line->variant_name_snapshot);
+            if ($line->variant_id === null && $variantName !== '') {
+                $add($line, 'VARIANT_UNAVAILABLE', "The {$variantName} option of {$name} is no longer on the menu.");
+            } elseif ($line->variant_id !== null && ($line->variant === null || (string) $line->variant->item_id !== (string) $item->id
+                || ! $ofBusiness($line->variant) || $line->variant->is_available === false)) {
+                $add($line, 'VARIANT_UNAVAILABLE', "The {$variantName} option of {$name} is no longer available.");
+            }
+
+            foreach ((array) ($line->add_ons_snapshot ?? []) as $selected) {
+                $addOn = $item->addOns->first(fn ($a) => (string) $a->id === (string) ($selected['id'] ?? ''));
+                if (! $ofBusiness($addOn) || ! $addOn->is_available) {
+                    $add($line, 'ADD_ON_UNAVAILABLE', 'The add-on '.($selected['name'] ?? '')." on {$name} is no longer available.");
+                }
+            }
+        }
+
+        return $problems;
+    }
+
+    /**
+     * Brings every draft line to the current catalog price of its item, variant,
+     * add-ons or deal, with the same arithmetic as RestaurantCartService (unit price
+     * times quantity plus each add-on price times its quantity; a deal is its price
+     * times quantity). A line whose item, variant or deal no longer exists is left to
+     * the commit-time availability checks. Returns whether any price changed; the
+     * caller decides what that means for an outstanding summary.
+     */
+    public function repriceFromCatalog(AgentTransaction $transaction): bool
+    {
+        $cart = $transaction->cart_id ? Cart::whereKey($transaction->cart_id)->lockForUpdate()->first() : null;
+        if ($cart === null || $cart->status !== 'active') {
+            return false;
+        }
+
+        $changed = false;
+        foreach (CartItem::where('cart_id', $cart->id)->with(['menuItem.addOns', 'variant', 'deal'])->get() as $line) {
+            $quantity = (int) $line->quantity;
+            $addOns = (array) ($line->add_ons_snapshot ?? []);
+
+            if ($line->menu_deal_id) {
+                if ($line->deal === null) {
+                    continue;
+                }
+                $unit = round((float) $line->deal->price, 2);
+                $updates = ['deal_snapshot' => array_merge((array) ($line->deal_snapshot ?? []), ['deal_price' => $unit])];
+            } else {
+                if ($line->menuItem === null || ($line->variant_id && $line->variant === null)) {
+                    continue;
+                }
+                $base = (float) $line->menuItem->price;
+                $unit = $line->variant !== null && $line->variant->price_override !== null ? (float) $line->variant->price_override : $base;
+                $addOns = array_map(function (array $addOn) use ($line) {
+                    $current = $line->menuItem->addOns->first(fn ($a) => (string) $a->id === (string) ($addOn['id'] ?? ''));
+
+                    return $current !== null ? array_merge($addOn, ['price' => (float) $current->price]) : $addOn;
+                }, $addOns);
+                $updates = ['variant_price_adjustment' => $line->variant !== null ? round($unit - $base, 2) : 0.0, 'add_ons_snapshot' => $addOns];
+            }
+
+            $addOnsSum = array_sum(array_map(fn ($a) => (float) ($a['price'] ?? 0) * (int) ($a['quantity'] ?? 1), $addOns));
+            $lineTotal = round($unit * $quantity + $addOnsSum, 2);
+            $addOnPricesChanged = array_map(fn ($a) => round((float) ($a['price'] ?? 0), 2), $addOns)
+                !== array_map(fn ($a) => round((float) ($a['price'] ?? 0), 2), (array) ($line->add_ons_snapshot ?? []));
+
+            if (round((float) $line->unit_price, 2) !== round($unit, 2) || round((float) $line->line_total, 2) !== $lineTotal || $addOnPricesChanged) {
+                $line->update(['unit_price' => $unit, 'line_total' => $lineTotal] + $updates);
+                $changed = true;
+            }
+        }
+
+        if ($changed) {
+            $this->carts->recalculateTotals($cart);
+        }
+
+        return $changed;
     }
 
     /**

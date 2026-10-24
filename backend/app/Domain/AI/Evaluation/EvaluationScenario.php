@@ -14,7 +14,7 @@ final class EvaluationScenario
     public const MAIN_AGENTS = [ForcedConfirmAgent::NAME];
 
     /**
-     * @param  array<int, array{customer: ?string, replay_previous: bool, main_agent: ?string, expect: array<string, mixed>}>  $turns
+     * @param  array<int, array{customer: ?string, replay_previous: bool, main_agent: ?string, media: ?array, expect: array<string, mixed>}>  $turns
      * @param  array<string, mixed>  $final
      * @param  array<int, string>  $tags
      */
@@ -63,6 +63,21 @@ final class EvaluationScenario
             if ($replay && $index === 0) {
                 $fail('the first turn cannot replay a previous message.');
             }
+            // Media turns: a synthetic receipt image, or a location pin (lat/lng, optional name/address).
+            $media = null;
+            if (! empty($turn['image'])) {
+                $media = ['image' => true];
+            } elseif (isset($turn['location'])) {
+                $location = (array) $turn['location'];
+                if (! is_numeric($location['latitude'] ?? null) || ! is_numeric($location['longitude'] ?? null)) {
+                    $fail("turn {$index}: location needs numeric latitude and longitude.");
+                }
+                $media = ['location' => $location];
+            }
+            if ($media !== null && ($customer === null || trim((string) $customer) === '')) {
+                $customer = isset($media['image']) ? 'Payment receipt image uploaded' : '📍 Location pin';
+            }
+
             if (! $replay && (! is_string($customer) || trim($customer) === '')) {
                 $fail("turn {$index} needs customer text or replay_previous.");
             }
@@ -75,7 +90,7 @@ final class EvaluationScenario
             $expect = (array) ($turn['expect'] ?? []);
             $evaluator->assertKnown($expect, "{$id} turn {$index}");
 
-            $turns[] = ['customer' => $replay ? null : $customer, 'replay_previous' => $replay, 'main_agent' => $mainAgent, 'expect' => $expect];
+            $turns[] = ['customer' => $replay ? null : $customer, 'replay_previous' => $replay, 'main_agent' => $mainAgent, 'media' => $media, 'expect' => $expect];
         }
 
         $final = (array) ($data['final'] ?? []);

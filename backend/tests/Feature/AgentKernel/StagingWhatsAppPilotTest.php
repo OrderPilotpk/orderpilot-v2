@@ -12,6 +12,7 @@ use App\Domain\WhatsApp\Contracts\WhatsAppGateway;
 use App\Jobs\ProcessConversationMessage;
 use App\Jobs\SendWhatsAppMessage;
 use App\Models\AgentConfirmationRequest;
+use App\Models\AgentTransaction;
 use App\Models\Business;
 use App\Models\Cart;
 use App\Models\Conversation;
@@ -23,6 +24,7 @@ use App\Models\WhatsAppConnection;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
@@ -90,6 +92,12 @@ class StagingWhatsAppPilotTest extends TestCase
     /** Posts a signed Meta webhook for one inbound text and returns the stored inbound message. */
     private function inbound(string $from, string $text, string $phoneNumberId = 'pilot_phone_id', ?string $wamid = null): Message
     {
+        return $this->inboundRaw($from, ['type' => 'text', 'text' => ['body' => $text]], $phoneNumberId, $wamid);
+    }
+
+    /** Posts a signed Meta webhook carrying one inbound message of any type. */
+    private function inboundRaw(string $from, array $message, string $phoneNumberId = 'pilot_phone_id', ?string $wamid = null): Message
+    {
         $wamid ??= 'wamid.pilot.'.(++$this->wamid);
         $body = json_encode([
             'object' => 'whatsapp_business_account',
@@ -97,7 +105,7 @@ class StagingWhatsAppPilotTest extends TestCase
                 'messaging_product' => 'whatsapp',
                 'metadata' => ['display_phone_number' => '15550000000', 'phone_number_id' => $phoneNumberId],
                 'contacts' => [['profile' => ['name' => 'Pilot Tester'], 'wa_id' => $from]],
-                'messages' => [['from' => $from, 'id' => $wamid, 'timestamp' => (string) now()->timestamp, 'type' => 'text', 'text' => ['body' => $text]]],
+                'messages' => [['from' => $from, 'id' => $wamid, 'timestamp' => (string) now()->timestamp] + $message],
             ]]]]],
         ]);
         $this->call('POST', '/api/v1/whatsapp/meta-webhook', [], [], [], [
@@ -469,6 +477,43 @@ class StagingWhatsAppPilotTest extends TestCase
         $this->assertStringContainsString('• Zinger Burger — Rs 550', $gateway->sent[0]['content']);
         $this->assertArrayNotHasKey('media_url', $gateway->sent[0]['options']);
         $this->assertStringNotContainsString('Yeh raha hamara menu', $gateway->sent[0]['content']);
+    }
+
+    public function test_a_meta_location_pin_reaches_the_kernel_as_validated_coordinates(): void
+    {
+        $pin = $this->inboundRaw(self::PILOT_NUMBER, ['type' => 'location', 'location' => ['latitude' => 24.92, 'longitude' => 67.09, 'name' => 'Home', 'address' => 'Block 7, Gulshan-e-Iqbal, Karachi', 'url' => 'https://example.test']]);
+
+        $this->assertSame('location', $pin->message_type);
+        $this->assertSame(['latitude' => 24.92, 'longitude' => 67.09, 'name' => 'Home', 'address' => 'Block 7, Gulshan-e-Iqbal, Karachi'], $pin->metadata['location']);
+        $this->assertSame('📍 Home — Block 7, Gulshan-e-Iqbal, Karachi', $pin->content);
+
+        $this->script([ScriptedLlm::text('Delivery to Gulshan, fee Rs 150.')]);
+        $this->process($pin);
+        $transaction = AgentTransaction::where('conversation_id', $pin->conversation_id)->sole();
+        $this->assertSame(['delivery', 'Block 7, Gulshan-e-Iqbal, Karachi'], [$transaction->fulfillment_type, $transaction->delivery_address]);
+    }
+
+    public function test_out_of_range_location_coordinates_are_discarded(): void
+    {
+        $pin = $this->inboundRaw(self::PILOT_NUMBER, ['type' => 'location', 'location' => ['latitude' => 200, 'longitude' => 67.09, 'address' => 'Gulshan']]);
+
+        $this->assertArrayNotHasKey('location', $pin->metadata ?? []);
+    }
+
+    public function test_an_inbound_image_is_mirrored_to_the_durable_disk_at_ingestion(): void
+    {
+        Storage::fake('s3');
+        Config::set('filesystems.default', 's3');
+        Http::fake([
+            'https://graph.facebook.com/*' => Http::response(['url' => 'https://cdn.facebook.com/receipt.jpg', 'mime_type' => 'image/jpeg'], 200),
+            'https://cdn.facebook.com/*' => Http::response("\xFF\xD8\xFFreceipt", 200),
+        ]);
+
+        $image = $this->inboundRaw(self::PILOT_NUMBER, ['type' => 'image', 'image' => ['id' => 'media-1', 'mime_type' => 'image/jpeg']]);
+
+        Storage::disk('s3')->assertExists('private/'.$image->metadata['media_path']);
+        $this->assertSame("\xFF\xD8\xFFreceipt", Storage::disk('s3')->get('private/'.$image->metadata['media_path']));
+        @unlink(storage_path('app/private/'.$image->metadata['media_path']));
     }
 
     public function test_legacy_outbound_sends_are_unaffected(): void

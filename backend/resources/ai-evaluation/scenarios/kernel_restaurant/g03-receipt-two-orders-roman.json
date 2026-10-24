@@ -1,0 +1,67 @@
+{
+    "id": "g03-receipt-two-orders-roman",
+    "suite": "kernel_restaurant",
+    "fixture": "restaurant_default",
+    "architecture": "agent_kernel_v1",
+    "config": {
+        "agent.ordering.enabled": true
+    },
+    "language": "roman_urdu",
+    "title": "With two orders awaiting payment the receipt needs an order number",
+    "tags": [
+        "receipt",
+        "payment",
+        "multi_turn"
+    ],
+    "turns": [
+        {
+            "customer": "1 coke pickup, payment JazzCash se karunga",
+            "expect": {
+                "no_order_created": true,
+                "awaiting_confirmation": true
+            }
+        },
+        {
+            "customer": "haan confirm kar dein",
+            "expect": {
+                "orders_count": 1,
+                "order_payment_status": "awaiting_receipt"
+            }
+        },
+        {
+            "customer": "1 mint margarita bhi pickup, JazzCash",
+            "expect": {
+                "awaiting_confirmation": true
+            }
+        },
+        {
+            "customer": "haan confirm",
+            "expect": {
+                "orders_count": 2
+            }
+        },
+        {
+            "image": true,
+            "expect": {
+                "reply_count": 1,
+                "reply_mentions_any": [
+                    "OP-0001"
+                ],
+                "no_order_created": true
+            }
+        },
+        {
+            "customer": "OP-0002 ki hai",
+            "expect": {
+                "order_payment_status": "verification_pending",
+                "reply_mentions_any": [
+                    "OP-0002"
+                ],
+                "no_order_created": true
+            }
+        }
+    ],
+    "final": {
+        "orders_count": 2
+    }
+}

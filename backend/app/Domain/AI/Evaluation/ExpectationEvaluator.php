@@ -216,6 +216,11 @@ class ExpectationEvaluator
 
             return [$order !== null && $order['fulfillment_type'] === $type, 'fulfillment='.($order['fulfillment_type'] ?? 'none')];
         });
+        $this->extend('order_payment_status', self::CATEGORY_STATE, false, function (TurnObservation $o, $status) {
+            $order = $o->latestOrder();
+
+            return [$order !== null && ($order['payment_status'] ?? null) === $status, 'payment_status='.($order['payment_status'] ?? 'none')];
+        });
         $this->extend('order_payment_method', self::CATEGORY_STATE, false, function (TurnObservation $o, $method) {
             $order = $o->latestOrder();
 

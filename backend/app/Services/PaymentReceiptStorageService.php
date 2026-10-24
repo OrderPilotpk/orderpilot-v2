@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Models\RestaurantOrder;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use InvalidArgumentException;
 
@@ -90,6 +91,66 @@ class PaymentReceiptStorageService
         file_put_contents($targetPath, $bytes);
 
         return "private/payment_receipts/{$fileName}";
+    }
+
+    /**
+     * Validate receipt bytes (size, signature) and store them where every service
+     * can read them: the durable default disk when configured (S3 on staging),
+     * otherwise the private local directory. Same relative path in both cases;
+     * a stable identifier makes repeated storage of the same receipt a no-op overwrite.
+     *
+     * @return array{path: string, mime: string}
+     */
+    public function storeBytes(string $bytes, string $businessId, string $identifier): array
+    {
+        if ($bytes === '') {
+            throw new InvalidArgumentException('EMPTY_RECEIPT: The receipt file is empty.');
+        }
+        if (strlen($bytes) > self::MAX_FILE_SIZE_BYTES) {
+            throw new InvalidArgumentException('FILE_TOO_LARGE: Payment receipt must not exceed 10MB.');
+        }
+
+        $detectedMime = $this->detectMimeFromSignature($bytes);
+        if (! in_array($detectedMime, self::ALLOWED_MIME_TYPES, true)) {
+            throw new InvalidArgumentException('INVALID_FILE_SIGNATURE: File content does not match allowed payment receipt types (JPEG, PNG, WebP, PDF).');
+        }
+
+        $relative = "private/payment_receipts/receipt_{$businessId}_{$identifier}.".$this->mimeToExtension($detectedMime);
+        $disk = app(InboundMediaStorage::class)->durableDisk();
+        if ($disk !== null) {
+            if (! Storage::disk($disk)->put($relative, $bytes, ['visibility' => 'private'])) {
+                throw new \RuntimeException('RECEIPT_STORAGE_FAILED: The receipt could not be stored durably.');
+            }
+        } else {
+            $privateDir = storage_path('app/private/payment_receipts');
+            if (! file_exists($privateDir)) {
+                mkdir($privateDir, 0755, true);
+            }
+            if (file_put_contents(storage_path('app/'.$relative), $bytes) === false) {
+                throw new \RuntimeException('RECEIPT_STORAGE_FAILED: The receipt could not be stored.');
+            }
+        }
+
+        return ['path' => $relative, 'mime' => $detectedMime];
+    }
+
+    /** Receipt bytes from local storage or, when configured, the durable disk. */
+    public function readBytes(?string $relativePath): ?string
+    {
+        $local = $this->resolveReceiptPath($relativePath);
+        if ($local !== null) {
+            $bytes = file_get_contents($local);
+
+            return $bytes === false ? null : $bytes;
+        }
+
+        $disk = app(InboundMediaStorage::class)->durableDisk();
+        $key = ltrim(str_replace(['/storage/', 'storage/'], '', (string) $relativePath), '/\\');
+        if ($disk === null || $key === '' || str_contains($key, '..')) {
+            return null;
+        }
+
+        return Storage::disk($disk)->exists($key) ? Storage::disk($disk)->get($key) : null;
     }
 
     /**

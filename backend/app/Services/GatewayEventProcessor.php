@@ -416,6 +416,8 @@ class GatewayEventProcessor
                 $fileName = "image_{$businessId}_{$whatsappMessageId}.{$ext}";
                 $imageFilePath = "{$privateMediaDir}/{$fileName}";
                 file_put_contents($imageFilePath, $imageBytes);
+                // Workers run in another task on ECS: keep a durable copy where they can read it.
+                app(InboundMediaStorage::class)->mirror("whatsapp_media/{$businessId}/{$fileName}", $imageBytes);
 
                 $metadata['media_path'] = "whatsapp_media/{$businessId}/{$fileName}";
                 $metadata['media_url'] = "storage/payment_receipts/{$fileName}";
@@ -435,6 +437,7 @@ class GatewayEventProcessor
                 $fileName = "doc_{$businessId}_{$whatsappMessageId}.pdf";
                 $docFilePath = "{$privateMediaDir}/{$fileName}";
                 file_put_contents($docFilePath, $docBytes);
+                app(InboundMediaStorage::class)->mirror("whatsapp_media/{$businessId}/{$fileName}", $docBytes);
 
                 $metadata['media_path'] = "whatsapp_media/{$businessId}/{$fileName}";
                 $metadata['media_type'] = 'document';
@@ -442,6 +445,26 @@ class GatewayEventProcessor
                 $metadata['file_name'] = $payload['document']['fileName'] ?? $payload['file_name'] ?? 'document.pdf';
             } catch (\Throwable $e) {
                 Log::warning('Failed to store inbound document file', ['error' => $e->getMessage()]);
+            }
+        }
+
+        // Location pin, already validated by the transport webhook. Only numeric, in-range
+        // coordinates are kept; any label or address is customer-supplied text.
+        $location = is_array($payload['location'] ?? null) ? $payload['location'] : null;
+        if ($location !== null && is_numeric($location['latitude'] ?? null) && is_numeric($location['longitude'] ?? null)) {
+            $latitude = (float) $location['latitude'];
+            $longitude = (float) $location['longitude'];
+            if ($latitude >= -90 && $latitude <= 90 && $longitude >= -180 && $longitude <= 180) {
+                $metadata['location'] = array_filter([
+                    'latitude' => $latitude,
+                    'longitude' => $longitude,
+                    'name' => isset($location['name']) ? mb_substr(trim((string) $location['name']), 0, 200) : null,
+                    'address' => isset($location['address']) ? mb_substr(trim((string) $location['address']), 0, 500) : null,
+                ], fn ($v) => $v !== null && $v !== '');
+                $messageType = 'location';
+                if (empty($content)) {
+                    $content = '📍 '.implode(' — ', array_filter([$metadata['location']['name'] ?? null, $metadata['location']['address'] ?? null])) ?: '📍 Location pin';
+                }
             }
         }
 

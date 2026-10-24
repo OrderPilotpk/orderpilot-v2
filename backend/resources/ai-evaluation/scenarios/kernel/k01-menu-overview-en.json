@@ -17,7 +17,8 @@
                 "no_order_created": true,
                 "tools_called_any": [
                     "browse_menu",
-                    "search_menu"
+                    "search_menu",
+                    "send_menu"
                 ],
                 "reply_language": "english",
                 "reply_mentions_any": [

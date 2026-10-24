@@ -32,6 +32,13 @@ use InvalidArgumentException;
  *                derived from the request, so retries and replays cannot create a
  *                second order. The committed order is then compared line for line
  *                with the confirmed snapshot; any difference rolls everything back.
+ *
+ * Prices are always the current catalog's: the draft is re-priced before a summary
+ * is recorded and again before a confirmation is consumed. If a price changed after
+ * the customer saw the summary, nothing is placed, that summary is withdrawn and a
+ * new summary at the current prices needs fresh consent. Likewise, every selected
+ * item, deal, variant and add-on must still be available at both steps; nothing is
+ * dropped or substituted, the customer corrects the order and confirms it again.
  */
 class CheckoutService
 {
@@ -54,6 +61,8 @@ class CheckoutService
                 throw new DraftChangeRejected('ORDER_EMPTY', 'There is no order yet. Add items first.');
             }
 
+            $this->assertSelectionsAvailable($transaction, $context);
+            $this->drafts->repriceFromCatalog($transaction);
             $snapshot = $this->drafts->snapshot($transaction, $context->business);
             $missing = $this->drafts->missing($snapshot);
             if ($missing !== []) {
@@ -152,16 +161,35 @@ class CheckoutService
             }, ['decision' => $consent['decision']]);
         }
 
-        return DB::transaction(function () use ($context, $requestId, $inbound) {
+        $committed = DB::transaction(function () use ($context, $requestId, $inbound) {
             $this->lockConversation($context->conversationId());
             $request = $this->ownedRequest($context, $requestId, true);
             $transaction = AgentTransaction::whereKey($request->transaction_id)->lockForUpdate()->firstOrFail();
             $this->assertConfirmable($context, $request, $inbound);
 
+            // A selection that was disabled or deleted after the summary: the summary is
+            // withdrawn (committed before the rejection is raised) and the draft is kept as is.
+            try {
+                $this->assertSelectionsAvailable($transaction, $context);
+            } catch (DraftChangeRejected $rejected) {
+                $this->reopen($transaction);
+
+                return $rejected;
+            }
+
             $snapshot = $this->drafts->snapshot($transaction, $context->business);
             if ($transaction->version !== $request->transaction_version || ! hash_equals($request->fingerprint, $this->drafts->fingerprint($snapshot))) {
                 $this->drafts->supersedeConfirmations($transaction);
                 throw new DraftChangeRejected('SUMMARY_STALE', 'The order changed after the summary was shown. Request a new summary.');
+            }
+
+            // A catalog price moved since the summary: never honour the old price or charge a
+            // new one silently. The draft keeps the current prices, the summary is withdrawn and
+            // the transaction is reopened; this commits before the rejection is raised.
+            if ($this->drafts->repriceFromCatalog($transaction)) {
+                $this->reopen($transaction);
+
+                return new DraftChangeRejected('PRICES_CHANGED', 'Menu prices changed after the summary was shown, so nothing was placed. The order now uses the current prices: request a new summary and ask the customer to confirm it.');
             }
 
             // Unique: a message can consume at most one confirmation, and only once.
@@ -218,6 +246,28 @@ class CheckoutService
 
             return $this->orderFacts($order, $context);
         });
+
+        if ($committed instanceof DraftChangeRejected) {
+            throw $committed;
+        }
+
+        return $committed;
+    }
+
+    /** @throws DraftChangeRejected */
+    private function assertSelectionsAvailable(AgentTransaction $transaction, ToolContext $context): void
+    {
+        $problems = $this->drafts->selectionProblems($transaction, $context->business);
+        if ($problems !== []) {
+            throw new DraftChangeRejected('SELECTIONS_UNAVAILABLE', 'Nothing was placed: '.implode(' ', array_column($problems, 'message')).' Nothing was removed from the order. Tell the customer, let them choose a replacement or remove it, then request a new summary.', ['problems' => $problems]);
+        }
+    }
+
+    /** Withdraws the outstanding summary and reopens the draft for the customer's correction. */
+    private function reopen(AgentTransaction $transaction): void
+    {
+        $this->drafts->supersedeConfirmations($transaction);
+        $transaction->forceFill(['state' => AgentTransaction::STATE_OPEN, 'version' => $transaction->version + 1])->save();
     }
 
     /** @throws DraftChangeRejected */

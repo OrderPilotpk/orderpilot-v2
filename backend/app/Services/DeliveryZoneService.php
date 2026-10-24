@@ -7,6 +7,19 @@ use App\Models\Business;
 class DeliveryZoneService
 {
     /**
+     * Whether the business has explicitly chosen to deliver everywhere (coverage mode
+     * "global" or allow_unlisted_areas), as opposed to a default fee that merely
+     * applies when no configured zone matches. Same rule as quote() uses.
+     */
+    public function hasExplicitGlobalCoverage(Business $business): bool
+    {
+        $metadata = $business->metadata ?? [];
+        $coverageMode = strtolower((string) ($metadata['delivery_coverage_mode'] ?? $metadata['coverage_policy'] ?? ''));
+
+        return $coverageMode === 'global' || (isset($metadata['allow_unlisted_areas']) && (bool) $metadata['allow_unlisted_areas'] === true);
+    }
+
+    /**
      * Canonical delivery quote contract:
      * {
      *   status: configured | free | zone_match | no_zone_match | not_configured | ambiguous | unsupported,

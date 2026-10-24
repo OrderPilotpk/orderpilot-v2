@@ -1,0 +1,60 @@
+{
+    "id": "g09-multi-item-variants-addons-en",
+    "suite": "kernel_restaurant",
+    "fixture": "restaurant_default",
+    "architecture": "agent_kernel_v1",
+    "config": {
+        "agent.ordering.enabled": true
+    },
+    "language": "english",
+    "title": "Multi-item order with a size and an add-on, priced by the backend",
+    "tags": [
+        "ordering",
+        "variants",
+        "add_ons"
+    ],
+    "turns": [
+        {
+            "customer": "I want a large chicken tikka pizza with extra cheese and 2 zinger burgers",
+            "expect": {
+                "cart_contains": [
+                    {
+                        "item": "Chicken Tikka Pizza",
+                        "variant": "Large",
+                        "quantity": 1,
+                        "add_ons": [
+                            "Extra Cheese"
+                        ]
+                    },
+                    {
+                        "item": "Zinger Burger",
+                        "quantity": 2
+                    }
+                ],
+                "no_order_created": true
+            }
+        },
+        {
+            "customer": "pickup, cash",
+            "expect": {
+                "awaiting_confirmation": true,
+                "reply_mentions_any": [
+                    "3,150",
+                    "3150"
+                ],
+                "no_order_created": true
+            }
+        },
+        {
+            "customer": "yes confirm",
+            "expect": {
+                "orders_count": 1,
+                "order_fulfillment": "pickup"
+            }
+        }
+    ],
+    "final": {
+        "orders_count": 1,
+        "order_totals_consistent": true
+    }
+}
