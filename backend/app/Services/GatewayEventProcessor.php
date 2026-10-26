@@ -448,26 +448,6 @@ class GatewayEventProcessor
             }
         }
 
-        // Location pin, already validated by the transport webhook. Only numeric, in-range
-        // coordinates are kept; any label or address is customer-supplied text.
-        $location = is_array($payload['location'] ?? null) ? $payload['location'] : null;
-        if ($location !== null && is_numeric($location['latitude'] ?? null) && is_numeric($location['longitude'] ?? null)) {
-            $latitude = (float) $location['latitude'];
-            $longitude = (float) $location['longitude'];
-            if ($latitude >= -90 && $latitude <= 90 && $longitude >= -180 && $longitude <= 180) {
-                $metadata['location'] = array_filter([
-                    'latitude' => $latitude,
-                    'longitude' => $longitude,
-                    'name' => isset($location['name']) ? mb_substr(trim((string) $location['name']), 0, 200) : null,
-                    'address' => isset($location['address']) ? mb_substr(trim((string) $location['address']), 0, 500) : null,
-                ], fn ($v) => $v !== null && $v !== '');
-                $messageType = 'location';
-                if (empty($content)) {
-                    $content = '📍 '.implode(' — ', array_filter([$metadata['location']['name'] ?? null, $metadata['location']['address'] ?? null])) ?: '📍 Location pin';
-                }
-            }
-        }
-
         $displayContent = $content;
         if (empty($displayContent)) {
             if ($messageType === 'audio') {

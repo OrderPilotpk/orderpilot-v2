@@ -479,25 +479,16 @@ class StagingWhatsAppPilotTest extends TestCase
         $this->assertStringNotContainsString('Yeh raha hamara menu', $gateway->sent[0]['content']);
     }
 
-    public function test_a_meta_location_pin_reaches_the_kernel_as_validated_coordinates(): void
+    public function test_a_meta_location_pin_is_not_used_as_a_delivery_address(): void
     {
-        $pin = $this->inboundRaw(self::PILOT_NUMBER, ['type' => 'location', 'location' => ['latitude' => 24.92, 'longitude' => 67.09, 'name' => 'Home', 'address' => 'Block 7, Gulshan-e-Iqbal, Karachi', 'url' => 'https://example.test']]);
-
-        $this->assertSame('location', $pin->message_type);
-        $this->assertSame(['latitude' => 24.92, 'longitude' => 67.09, 'name' => 'Home', 'address' => 'Block 7, Gulshan-e-Iqbal, Karachi'], $pin->metadata['location']);
-        $this->assertSame('📍 Home — Block 7, Gulshan-e-Iqbal, Karachi', $pin->content);
-
-        $this->script([ScriptedLlm::text('Delivery to Gulshan, fee Rs 150.')]);
-        $this->process($pin);
-        $transaction = AgentTransaction::where('conversation_id', $pin->conversation_id)->sole();
-        $this->assertSame(['delivery', 'Block 7, Gulshan-e-Iqbal, Karachi'], [$transaction->fulfillment_type, $transaction->delivery_address]);
-    }
-
-    public function test_out_of_range_location_coordinates_are_discarded(): void
-    {
-        $pin = $this->inboundRaw(self::PILOT_NUMBER, ['type' => 'location', 'location' => ['latitude' => 200, 'longitude' => 67.09, 'address' => 'Gulshan']]);
-
+        // Location pins are not supported: nothing is extracted from them and no draft changes.
+        $pin = $this->inboundRaw(self::PILOT_NUMBER, ['type' => 'location', 'location' => ['latitude' => 24.92, 'longitude' => 67.09, 'name' => 'Home', 'address' => 'Block 7, Gulshan-e-Iqbal, Karachi']]);
         $this->assertArrayNotHasKey('location', $pin->metadata ?? []);
+
+        $this->script([ScriptedLlm::text('Please type your delivery address.')]);
+        $this->process($pin);
+
+        $this->assertNull(AgentTransaction::where('conversation_id', $pin->conversation_id)->value('delivery_address'));
     }
 
     public function test_an_inbound_image_is_mirrored_to_the_durable_disk_at_ingestion(): void
