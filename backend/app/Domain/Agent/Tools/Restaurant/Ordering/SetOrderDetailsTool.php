@@ -7,6 +7,7 @@ use App\Domain\Agent\Restaurant\OrderDraftService;
 use App\Domain\Agent\Tools\ToolContext;
 use App\Domain\Agent\Tools\ToolResult;
 use App\Domain\Agent\Tools\ToolTier;
+use App\Domain\Restaurant\Services\PaymentMethodResolver;
 use App\Models\AgentTransaction;
 use App\Models\Cart;
 use App\Services\DeliveryZoneService;
@@ -30,7 +31,7 @@ class SetOrderDetailsTool extends OrderTool
 
     public function description(): string
     {
-        return 'Record the customer\'s choice of delivery or pickup, their delivery address, and/or payment method (a code from available_payment_methods). Only set what the customer actually said.';
+        return 'Record the customer\'s choice of delivery or pickup, their delivery address, and/or payment method (a code or name from available_payment_methods). Only set what the customer actually said.';
     }
 
     public function parameters(): array
@@ -40,7 +41,7 @@ class SetOrderDetailsTool extends OrderTool
             'properties' => [
                 'fulfillment_type' => ['type' => 'STRING', 'enum' => ['delivery', 'pickup']],
                 'delivery_address' => ['type' => 'STRING', 'description' => 'Full address as the customer gave it.', 'minLength' => 5, 'maxLength' => 300],
-                'payment_method' => ['type' => 'STRING', 'description' => 'Payment method code.', 'maxLength' => 40],
+                'payment_method' => ['type' => 'STRING', 'description' => 'Payment method code (for example cod or jazzcash) or its name.', 'maxLength' => 40],
             ],
         ];
     }
@@ -62,10 +63,17 @@ class SetOrderDetailsTool extends OrderTool
         }
 
         if (isset($arguments['payment_method'])) {
-            $codes = array_column($this->drafts->enabledPaymentMethods($business), 'code');
-            if (! in_array($arguments['payment_method'], $codes, true)) {
-                throw new DraftChangeRejected('PAYMENT_METHOD_UNAVAILABLE', 'That payment method is not accepted.', ['available' => $this->drafts->enabledPaymentMethods($business)]);
+            // Names and aliases ("JazzCash", "cash") resolve to the canonical code, as for every other order path.
+            $available = $this->drafts->enabledPaymentMethods($business);
+            $codes = array_column($available, 'code');
+            $code = in_array($arguments['payment_method'], $codes, true) ? $arguments['payment_method'] : PaymentMethodResolver::resolve($arguments['payment_method']);
+            if ($code === null || ! in_array($code, $codes, true)) {
+                $names = implode(', ', array_column($available, 'name'));
+                throw new DraftChangeRejected('PAYMENT_METHOD_UNAVAILABLE', ($code === null
+                    ? 'That payment method is not offered.'
+                    : 'That payment method is not enabled for this restaurant.').($names !== '' ? " Accepted: {$names}." : ''), ['available' => $available]);
             }
+            $arguments['payment_method'] = $code;
         }
 
         if (isset($arguments['delivery_address'])) {

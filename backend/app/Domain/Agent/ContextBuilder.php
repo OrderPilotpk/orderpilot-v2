@@ -8,12 +8,12 @@ use App\Domain\Agent\Capabilities\ResolvedCapabilities;
 use App\Domain\AI\DTOs\AiMessage;
 use App\Domain\AI\DTOs\AiMessagePart;
 use App\Domain\AI\Services\ConversationSessionManager;
-use App\Domain\AI\Services\CustomerLanguageResolver;
 use App\Enums\BusinessType;
 use App\Models\Business;
 use App\Models\Conversation;
 use App\Models\Message;
 use App\Services\BusinessOperatingHoursService;
+use App\Services\BusinessPaymentMethodService;
 use App\Services\BusinessProfileService;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Config;
@@ -21,7 +21,9 @@ use Illuminate\Support\Facades\Config;
 /**
  * Assembles everything the model sees for one turn from server-side state only:
  * tenant identity, scope, live business facts, capability guidance and the
- * current session's dialogue.
+ * current session's dialogue. The reply language comes from ConversationLanguage;
+ * tone and length come from the business's AI settings (ai_reply_style,
+ * ai_response_length).
  */
 class ContextBuilder
 {
@@ -30,7 +32,21 @@ class ContextBuilder
         private readonly BusinessProfileService $profiles,
         private readonly BusinessOperatingHoursService $hours,
         private readonly ConversationSessionManager $sessions,
+        private readonly ConversationLanguage $languages,
+        private readonly BusinessPaymentMethodService $payments,
     ) {}
+
+    private const TONES = [
+        'professional' => 'professional and courteous: clear, polite and precise; no slang; at most one emoji, usually none.',
+        'friendly' => 'friendly and warm: natural and courteous, like a helpful staff member; an occasional friendly emoji is fine.',
+        'casual' => 'casual and relaxed: conversational, like a helpful friend on WhatsApp; casual emojis are fine.',
+        'enthusiastic' => 'enthusiastic and upbeat: positive and energetic, with a few lively emojis, but never exaggerate a fact.',
+    ];
+
+    private const LENGTHS = [
+        'short' => 'short: usually one or two sentences.',
+        'balanced' => 'balanced: usually two to four sentences, with a little helpful detail.',
+    ];
 
     public function build(Conversation $conversation, Message $inbound): AgentContext
     {
@@ -41,13 +57,13 @@ class ContextBuilder
             $business,
             $conversation,
             $inbound,
-            $this->systemInstruction($business, $capabilities, $conversation),
+            $this->systemInstruction($business, $capabilities, $conversation, $this->languages->forTurn($conversation, $inbound)),
             $this->history($conversation, $inbound),
             $capabilities,
         );
     }
 
-    public function systemInstruction(Business $business, ResolvedCapabilities $capabilities, ?Conversation $conversation = null): string
+    public function systemInstruction(Business $business, ResolvedCapabilities $capabilities, ?Conversation $conversation = null, ?string $language = null): string
     {
         $name = trim((string) $business->name);
         $profile = $this->profiles->resolve($business);
@@ -74,11 +90,8 @@ class ContextBuilder
                 '- When a request is ambiguous, ask one short clarifying question.',
             ]),
             "ACTIONS\n- {$actions}",
-            implode("\n", [
-                'STYLE',
-                '- Reply in the language and script of the customer\'s latest message (for example English, Urdu or Roman Urdu). '.$this->languageNote($business),
-                '- Be warm, natural and concise, like a helpful staff member on WhatsApp. Never mention tools, internal IDs or system details.',
-            ]),
+            $this->languageSection($business, $language),
+            $this->styleSection($business),
         ];
 
         if ($owner = $this->ownerInstructions($business)) {
@@ -92,6 +105,7 @@ class ContextBuilder
             ! empty($profile['city']) || ! empty($profile['area']) ? '- Location: '.implode(', ', array_filter([$profile['area'] ?? null, $profile['city'] ?? null])) : null,
             ! empty($hours['current_local_time']) ? "- Current local time: {$hours['current_local_time']}" : null,
             isset($hours['is_open']) && $hours['is_open'] !== null ? '- Open right now: '.($hours['is_open'] ? 'yes' : 'no') : '- Opening hours: not configured',
+            '- Accepted payment methods: '.($this->paymentMethodNames($business) ?: 'not configured'),
         ]));
 
         $guidance = array_filter(array_map(fn ($c) => trim($c->guidance($business)), $capabilities->capabilities));
@@ -189,18 +203,41 @@ class ContextBuilder
         };
     }
 
-    private function languageNote(Business $business): string
+    private function languageSection(Business $business, ?string $language): string
     {
-        $config = CustomerLanguageResolver::normalizeConfig($business->metadata['ai_languages'] ?? null);
-        $labels = [
-            CustomerLanguageResolver::LANG_ENGLISH => 'English',
-            CustomerLanguageResolver::LANG_URDU => 'Urdu',
-            CustomerLanguageResolver::LANG_ROMAN_URDU => 'Roman Urdu',
-            CustomerLanguageResolver::LANG_SINDHI => 'Sindhi',
-        ];
-        $enabled = array_values(array_filter($labels, fn ($label, $key) => ! empty($config[$key]), ARRAY_FILTER_USE_BOTH));
+        $supported = ConversationLanguage::enabledLabels($business->metadata['ai_languages'] ?? null);
+        $lines = ['LANGUAGE'];
+        $lines[] = $language !== null
+            ? '- Reply in '.ConversationLanguage::describe($language).'. This is the customer\'s language in this conversation: write the whole reply in it, including questions and confirmations.'
+            : '- Reply in the language and script of the customer\'s latest message (for example English, Urdu or Roman Urdu).';
+        $lines[] = '- Write each reply once, in that one language. Never add a translation or repeat the message in a second language.';
+        if ($supported !== []) {
+            $lines[] = '- The business supports: '.implode(', ', $supported).'. If the customer asks for another of these languages, switch to it; for any other language, use the closest supported one.';
+        }
 
-        return $enabled === [] ? '' : 'The business supports: '.implode(', ', $enabled).'. If the customer writes in another language, reply in the closest supported one.';
+        return implode("\n", $lines);
+    }
+
+    private function styleSection(Business $business): string
+    {
+        $style = (string) ($business->metadata['ai_reply_style'] ?? 'friendly');
+        $length = (string) ($business->metadata['ai_response_length'] ?? 'balanced');
+
+        return implode("\n", [
+            'STYLE',
+            '- Tone: '.(self::TONES[$style] ?? self::TONES['friendly']),
+            '- Length: '.(self::LENGTHS[$length] ?? self::LENGTHS['balanced']),
+            '- Length never cuts essential information: always give complete prices, totals, order numbers, payment instructions and account details, and the full list when the customer asks for one.',
+            '- Answer what the customer actually asked, directly and first. Ask at most one question, and only when you need the answer to continue. Never ask again for something the customer has already told you, and do not repeat information they already have.',
+            '- No generic filler (such as "feel free to ask" or "let me know if you need anything else") and no suggestions or upselling the customer did not ask for.',
+            '- Never mention tools, internal IDs or system details.',
+        ]);
+    }
+
+    /** Names of the payment methods the business has enabled and configured (authoritative settings). */
+    private function paymentMethodNames(Business $business): string
+    {
+        return implode(', ', array_map(fn (array $m) => (string) ($m['name'] ?? $m['code']), $this->payments->getEnabledMethods($business)));
     }
 
     private function ownerInstructions(Business $business): ?string

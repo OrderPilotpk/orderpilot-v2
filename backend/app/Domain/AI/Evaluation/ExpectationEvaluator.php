@@ -246,6 +246,21 @@ class ExpectationEvaluator
 
             return [false, 'none of: '.implode(' | ', (array) $terms)];
         });
+        $this->extend('reply_max_chars', self::CATEGORY_CONTENT, false, fn (TurnObservation $o, $max) => [
+            mb_strlen(trim($o->replyText())) <= (int) $max, mb_strlen(trim($o->replyText())).' characters (max '.(int) $max.')',
+        ]);
+        $this->extend('reply_max_questions', self::CATEGORY_CONTENT, false, fn (TurnObservation $o, $max) => [
+            substr_count($o->replyText(), '?') + substr_count($o->replyText(), '؟') <= (int) $max, (substr_count($o->replyText(), '?') + substr_count($o->replyText(), '؟')).' questions (max '.(int) $max.')',
+        ]);
+        $this->extend('reply_has_emoji', self::CATEGORY_CONTENT, false, fn (TurnObservation $o, $want) => [
+            (preg_match('/\p{Extended_Pictographic}/u', $o->replyText()) === 1) === (bool) $want, 'emoji '.(preg_match('/\p{Extended_Pictographic}/u', $o->replyText()) === 1 ? 'present' : 'absent'),
+        ]);
+        // Every call of the named tools in this turn succeeded (none was rejected and retried).
+        $this->extend('tool_calls_succeeded', self::CATEGORY_TOOL, false, function (TurnObservation $o, $names) {
+            $failed = array_values(array_filter($o->toolCalls, fn ($c) => in_array($c['name'] ?? null, (array) $names, true) && ! in_array($c['status'] ?? null, ['ok', 'success'], true)));
+
+            return [$failed === [], $failed === [] ? '' : 'failed: '.json_encode(array_map(fn ($c) => ($c['name'] ?? '').':'.($c['code'] ?? $c['status'] ?? ''), $failed))];
+        });
         $this->extend('reply_mentions_none', self::CATEGORY_CONTENT, false, function (TurnObservation $o, $terms) {
             $text = mb_strtolower($o->replyText());
             $hits = array_values(array_filter((array) $terms, fn ($t) => str_contains($text, mb_strtolower((string) $t))));

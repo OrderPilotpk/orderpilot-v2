@@ -2,7 +2,7 @@
 
 namespace Tests\Feature\AgentKernel;
 
-use App\Domain\Agent\Integration\AgentKernelConversationHandler;
+use App\Domain\Agent\CustomerNotices;
 use App\Domain\Agent\Integration\AgentKernelRouting;
 use App\Domain\Agent\Restaurant\ConsentClassifier;
 use App\Domain\Agent\Restaurant\OrderDraftService;
@@ -171,7 +171,7 @@ class RestaurantReadinessTest extends TestCase
 
         $this->assertSame($cod->payment_status, $cod->fresh()->payment_status);
         $this->assertNull($cod->fresh()->payment_receipt_path);
-        $this->assertStringContainsString('nothing was attached', $this->answer($receipt)->content);
+        $this->assertSame(CustomerNotices::text('receipt_no_order', 'english'), $this->answer($receipt)->content);
         $this->assertSame('needs_attention', $this->fixture->conversation->fresh()->ai_status);
     }
 
@@ -242,7 +242,7 @@ class RestaurantReadinessTest extends TestCase
             $this->assertNull($order->fresh()->payment_receipt_path);
             $this->assertNotSame('verification_pending', $order->fresh()->payment_status);
         }
-        $this->assertStringContainsString('nothing was attached', $this->answer($receipt)->content);
+        $this->assertSame(CustomerNotices::text('receipt_no_order', 'english'), $this->answer($receipt)->content);
         $this->assertSame('needs_attention', $this->fixture->conversation->fresh()->ai_status);
     }
 
@@ -256,7 +256,7 @@ class RestaurantReadinessTest extends TestCase
 
         $this->assertSame('paid', $order->fresh()->payment_status);
         $this->assertNull($order->fresh()->payment_receipt_path);
-        $this->assertStringContainsString('nothing was attached', $this->answer($receipt)->content);
+        $this->assertSame(CustomerNotices::text('receipt_no_order', 'english'), $this->answer($receipt)->content);
     }
 
     public function test_an_old_and_a_recent_eligible_order_still_require_an_explicit_order_number(): void
@@ -281,13 +281,13 @@ class RestaurantReadinessTest extends TestCase
         $fake = $this->media('GIF89a not a receipt');
         $this->process($fake);
         $this->assertSame('awaiting_receipt', $order->fresh()->payment_status);
-        $this->assertStringContainsString('PDF under 10 MB', $this->answer($fake)->content);
+        $this->assertSame(CustomerNotices::text('receipt_invalid_file', 'english'), $this->answer($fake)->content);
 
         $llm = $this->script([ScriptedLlm::text('must not be used')]);
         $voice = $this->media(self::JPEG, 'image', ['media_type' => 'audio', 'voice_file_path' => '/tmp/voice.ogg']);
         $voice->forceFill(['message_type' => 'audio'])->save();
         $this->process($voice);
-        $this->assertSame(AgentKernelConversationHandler::VOICE_FALLBACK, $this->answer($voice)->content);
+        $this->assertSame(CustomerNotices::text('voice_unsupported', 'english'), $this->answer($voice)->content);
         $this->assertSame([], $llm->requests, 'Voice notes are not sent to the model.');
         $this->assertSame('awaiting_receipt', $order->fresh()->payment_status);
     }

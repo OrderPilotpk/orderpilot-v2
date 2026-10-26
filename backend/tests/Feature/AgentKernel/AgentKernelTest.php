@@ -6,6 +6,7 @@ use App\Domain\Agent\AgentKernel;
 use App\Domain\Agent\Capabilities\Capability;
 use App\Domain\Agent\Capabilities\CapabilityRegistry;
 use App\Domain\Agent\ContextBuilder;
+use App\Domain\Agent\CustomerNotices;
 use App\Domain\Agent\Integration\AgentKernelRouting;
 use App\Domain\Agent\Tools\AgentTool;
 use App\Domain\Agent\Tools\ToolContext;
@@ -260,7 +261,7 @@ class AgentKernelTest extends TestCase
         $reply = $this->turn($fixture->conversation, 'menu?');
 
         $this->assertCount(3, $llm->requests, 'max_tool_steps plus one answer-only call');
-        $this->assertSame(Config::get('agent.kernel.fallback_reply'), $reply->content);
+        $this->assertSame(CustomerNotices::text('error', 'english'), $reply->content, 'The safe fallback, in the customer\'s language.');
         $this->assertSame(AgentKernel::FAILURE_STEP_LIMIT, $reply->metadata['kernel_failure']);
         $this->assertSame('needs_attention', $fixture->conversation->fresh()->ai_status);
     }
@@ -272,7 +273,7 @@ class AgentKernelTest extends TestCase
 
         $reply = $this->turn($fixture->conversation, 'Hi');
 
-        $this->assertSame(Config::get('agent.kernel.fallback_reply'), $reply->content);
+        $this->assertSame(CustomerNotices::text('error', 'english'), $reply->content);
         $this->assertSame(AgentKernel::FAILURE_PROVIDER, $reply->metadata['kernel_failure']);
         $this->assertStringNotContainsString('Bedrock', $reply->content);
         $this->assertSame('ai', $fixture->conversation->fresh()->handling_mode);
@@ -362,8 +363,8 @@ class AgentKernelTest extends TestCase
         $reply = $this->turn($fixture->conversation, 'aap kab tak khule hain?');
 
         $this->assertSame('Ji, hum roz 24 ghante khule hain.', $reply->content);
-        $this->assertStringContainsString('Roman Urdu', $llm->requests[0]['system']);
-        $this->assertStringContainsString('language and script of the customer', $llm->requests[0]['system']);
+        $this->assertStringContainsString('Reply in Roman Urdu (Urdu written in English letters', $llm->requests[0]['system'], 'The customer\'s language, decided by the canonical resolver.');
+        $this->assertStringContainsString('Never add a translation', $llm->requests[0]['system']);
     }
 
     public function test_managed_kernel_conversations_use_the_kernel_model_setting(): void

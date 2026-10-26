@@ -1,0 +1,30 @@
+{
+    "id": "q08-enthusiastic-tone",
+    "suite": "kernel_quality",
+    "fixture": "restaurant_default",
+    "architecture": "agent_kernel_v1",
+    "config": {
+        "agent.ordering.enabled": true
+    },
+    "language": "english",
+    "title": "Enthusiastic tone uses lively emojis",
+    "tags": [
+        "tone"
+    ],
+    "business_metadata": {
+        "ai_reply_style": "enthusiastic"
+    },
+    "turns": [
+        {
+            "customer": "Hi, what deals do you have?",
+            "expect": {
+                "reply_has_emoji": true,
+                "reply_mentions_any": [
+                    "Family Feast"
+                ],
+                "reply_language": "english",
+                "no_cart_mutation": true
+            }
+        }
+    ]
+}

@@ -1,0 +1,45 @@
+{
+    "id": "q05-short-keeps-payment-details",
+    "suite": "kernel_quality",
+    "fixture": "restaurant_default",
+    "architecture": "agent_kernel_v1",
+    "config": {
+        "agent.ordering.enabled": true
+    },
+    "language": "roman_urdu",
+    "title": "Short setting never drops the order number or JazzCash payment details",
+    "tags": [
+        "length",
+        "payment"
+    ],
+    "business_metadata": {
+        "ai_response_length": "short"
+    },
+    "turns": [
+        {
+            "customer": "1 coke pickup, JazzCash se payment karunga",
+            "expect": {
+                "awaiting_confirmation": true,
+                "tool_calls_succeeded": [
+                    "set_order_details"
+                ],
+                "no_order_created": true
+            }
+        },
+        {
+            "customer": "haan confirm kar dein",
+            "expect": {
+                "orders_count": 1,
+                "order_payment_method": "jazzcash",
+                "reply_mentions_any": [
+                    "03000000000"
+                ],
+                "reply_language": "roman_urdu"
+            }
+        }
+    ],
+    "final": {
+        "orders_count": 1,
+        "order_totals_consistent": true
+    }
+}

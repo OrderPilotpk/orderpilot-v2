@@ -16,6 +16,7 @@ use App\Domain\AI\Evaluation\FixtureRegistry;
 use App\Domain\AI\Evaluation\ScenarioRepository;
 use App\Domain\AI\Evaluation\TurnObservation;
 use App\Jobs\SendWhatsAppMessage;
+use App\Models\Business;
 use App\Models\MenuItem;
 use Aws\BedrockRuntime\BedrockRuntimeClient;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -85,6 +86,49 @@ class EvaluationHarnessTest extends TestCase
         $languages = array_unique(array_map(fn ($s) => $s->language, $scenarios));
         $this->assertContains('english', $languages);
         $this->assertContains('roman_urdu', $languages);
+    }
+
+    public function test_kernel_quality_scenarios_load_with_their_business_settings(): void
+    {
+        $scenarios = app(ScenarioRepository::class)->load(Config::get('ai.evaluation.scenario_path'), 'kernel_quality');
+
+        $this->assertGreaterThanOrEqual(13, count($scenarios));
+        $byId = collect($scenarios)->keyBy('id');
+        $this->assertSame(['ai_response_length' => 'short'], $byId['q04-short-length']->businessMetadata);
+        $this->assertFalse($byId['q11-jazzcash-disabled']->businessMetadata['payment_settings']['jazzcash']['enabled']);
+
+        try {
+            $this->scenario(['id' => 'x', 'business_metadata' => ['plan' => 'Enterprise'], 'turns' => [['customer' => 'hi']]]);
+            $this->fail('Only AI preference, language and payment settings may be overridden.');
+        } catch (InvalidArgumentException $e) {
+            $this->assertStringContainsString("business_metadata 'plan' is not allowed", $e->getMessage());
+        }
+    }
+
+    public function test_scenario_business_settings_apply_to_the_scenario_fixture(): void
+    {
+        $this->scriptBedrock([['text' => 'Hello!']]);
+        $scenario = $this->scenario(['id' => 'tone', 'business_metadata' => ['ai_reply_style' => 'professional'], 'turns' => [['customer' => 'Hi']]]);
+
+        app(EvaluationRunner::class)->run($scenario, self::MODEL);
+
+        // Each run builds its own fixture tenant; the override lands on that tenant only.
+        $business = Business::where('slug', 'like', 'eval-karachi-grill-%')->sole();
+        $this->assertSame('professional', $business->metadata['ai_reply_style']);
+        $this->assertSame('balanced', $business->metadata['ai_response_length'], 'Other settings are kept.');
+    }
+
+    public function test_reply_shape_and_tool_success_assertions(): void
+    {
+        $evaluator = app(ExpectationEvaluator::class);
+        $fixture = app(FixtureRegistry::class)->make('restaurant_default')->build();
+        $observe = fn (string $reply, array $tools = []) => new TurnObservation(0, 'x', false, [$reply], 'llm', $tools, [], 1, ['lines' => []], ['lines' => []], 0, [], 'ai', false, null);
+        $status = fn (TurnObservation $o, array $expect) => array_map(fn ($r) => $r->status, $evaluator->evaluate($o, $expect, $fixture, false));
+
+        $this->assertSame(['pass', 'pass', 'pass'], $status($observe('Ji, Rs 550 hai. Aur kuch?'), ['reply_max_chars' => 40, 'reply_max_questions' => 1, 'reply_has_emoji' => false]));
+        $this->assertSame(['fail', 'fail', 'fail'], $status($observe('Great choice 🔥! Delivery or pickup? Cash or JazzCash?'), ['reply_max_chars' => 20, 'reply_max_questions' => 1, 'reply_has_emoji' => false]));
+        $this->assertSame(['fail'], $status($observe('ok', [['name' => 'set_order_details', 'status' => 'failed', 'code' => 'PAYMENT_METHOD_UNAVAILABLE'], ['name' => 'set_order_details', 'status' => 'success']]), ['tool_calls_succeeded' => ['set_order_details']]));
+        $this->assertSame(['pass'], $status($observe('ok', [['name' => 'set_order_details', 'status' => 'success']]), ['tool_calls_succeeded' => ['set_order_details']]));
     }
 
     public function test_invalid_scenarios_are_rejected(): void

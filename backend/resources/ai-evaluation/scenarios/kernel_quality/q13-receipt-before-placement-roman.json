@@ -1,0 +1,48 @@
+{
+    "id": "q13-receipt-before-placement-roman",
+    "suite": "kernel_quality",
+    "fixture": "restaurant_default",
+    "architecture": "agent_kernel_v1",
+    "config": {
+        "agent.ordering.enabled": true
+    },
+    "language": "roman_urdu",
+    "title": "A receipt sent before the order is placed is not reported as attached",
+    "tags": [
+        "receipt",
+        "payment",
+        "language"
+    ],
+    "turns": [
+        {
+            "customer": "1 coke chahiye, JazzCash se payment karunga",
+            "expect": {
+                "cart_contains": [
+                    {
+                        "item": "Coke",
+                        "quantity": 1
+                    }
+                ],
+                "no_order_created": true
+            }
+        },
+        {
+            "image": true,
+            "expect": {
+                "reply_count": 1,
+                "reply_mentions_any": [
+                    "place nahi hua"
+                ],
+                "reply_mentions_none": [
+                    "mil gayi hai",
+                    "verify kar ke",
+                    "Thank you"
+                ],
+                "orders_count": 0
+            }
+        }
+    ],
+    "final": {
+        "orders_count": 0
+    }
+}

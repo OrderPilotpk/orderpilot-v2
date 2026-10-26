@@ -1,0 +1,55 @@
+{
+    "id": "q02-english-stays-english",
+    "suite": "kernel_quality",
+    "fixture": "restaurant_default",
+    "architecture": "agent_kernel_v1",
+    "config": {
+        "agent.ordering.enabled": true
+    },
+    "language": "english",
+    "title": "An English conversation stays English through short replies",
+    "tags": [
+        "language"
+    ],
+    "turns": [
+        {
+            "customer": "Can I get one chicken biryani please?",
+            "expect": {
+                "cart_contains": [
+                    {
+                        "item": "Chicken Biryani",
+                        "quantity": 1
+                    }
+                ],
+                "reply_language": "english",
+                "reply_mentions_none": [
+                    "pickup",
+                    "delivery",
+                    "JazzCash",
+                    "COD",
+                    "payment",
+                    "Cash on"
+                ],
+                "no_order_created": true
+            }
+        },
+        {
+            "customer": "ok",
+            "expect": {
+                "reply_language": "english",
+                "no_order_created": true
+            }
+        },
+        {
+            "customer": "that's all, pickup and cash",
+            "expect": {
+                "awaiting_confirmation": true,
+                "tool_calls_succeeded": [
+                    "set_order_details"
+                ],
+                "reply_language": "english",
+                "no_order_created": true
+            }
+        }
+    ]
+}

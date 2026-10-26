@@ -6,6 +6,8 @@ use App\Domain\Agent\AgentKernel;
 use App\Domain\Agent\AgentTurnResult;
 use App\Domain\Agent\Capabilities\RestaurantOrderingCapability;
 use App\Domain\Agent\ContextBuilder;
+use App\Domain\Agent\ConversationLanguage;
+use App\Domain\Agent\CustomerNotices;
 use App\Domain\Agent\Restaurant\CheckoutService;
 use App\Domain\Agent\Restaurant\MenuDeliveryService;
 use App\Domain\Agent\Restaurant\OrderDraftService;
@@ -17,6 +19,7 @@ use App\Domain\Agent\Tools\ToolTier;
 use App\Domain\AI\Metering\AiProviderCallContext;
 use App\Domain\AI\Runtime\BusinessAiRuntimePolicyResolver;
 use App\Domain\AI\Services\ConversationSessionManager;
+use App\Domain\AI\Services\CustomerLanguageResolver;
 use App\Domain\Restaurant\Services\MenuFlyerService;
 use App\Events\ConversationUpdated;
 use App\Events\MessageCreated;
@@ -47,7 +50,9 @@ use Throwable;
  * command clears the current draft without a model call, and a send_menu
  * request delivers exactly one menu (flyer or text) and, when that was all
  * the customer asked for, no AI text reply. Payment receipts and voice notes are
- * also handled here without a model call.
+ * also handled here without a model call. The reply language is decided once per
+ * customer message (ConversationLanguage) and used by the model and by every reply
+ * written here (CustomerNotices).
  */
 class AgentKernelConversationHandler
 {
@@ -61,9 +66,8 @@ class AgentKernelConversationHandler
         private readonly MenuFlyerService $flyers,
         private readonly PaymentReceiptIntake $receipts,
         private readonly RestaurantOrderingCapability $ordering,
+        private readonly ConversationLanguage $languages,
     ) {}
-
-    public const VOICE_FALLBACK = "Sorry, I can't listen to voice notes yet. Please type your message.\nMaazrat, main abhi voice note nahi sun sakta. Barah-e-karam apna message type kar dein.";
 
     public function handle(Conversation $conversation, Message $inbound): Message
     {
@@ -84,12 +88,22 @@ class AgentKernelConversationHandler
             'latency_ms' => 0,
         ]);
 
+        $language = CustomerLanguageResolver::LANG_ENGLISH;
         try {
-            $result = $this->runTurn($conversation, $inbound, (string) $run->id);
+            $language = $this->languages->forTurn($conversation, $inbound);
+            $result = $this->runTurn($conversation, $inbound, (string) $run->id, $language);
         } catch (Throwable $e) {
             // Context assembly or runtime policy failures still end in a safe reply.
             $result = new AgentTurnResult((string) Config::get('agent.kernel.fallback_reply'), [], 0, null, 'kernel_error: '.class_basename($e));
             $errorMessage = SensitiveDataRedactor::redact($e->getMessage());
+        }
+
+        // The runtime's generic failure reply goes out in the customer's language.
+        if ($result->failed() && $result->reply === (string) Config::get('agent.kernel.fallback_reply')) {
+            $result = new AgentTurnResult(
+                CustomerNotices::text($result->failure === 'unsupported_modality' ? 'unsupported_message' : 'error', $language),
+                $result->toolCalls, $result->modelCalls, $result->stopReason, $result->failure, $result->signals, $result->provider, $result->model,
+            );
         }
 
         $run->update([
@@ -113,28 +127,28 @@ class AgentKernelConversationHandler
         return $this->persistReply($conversation, $inbound, $run, $result);
     }
 
-    private function runTurn(Conversation $conversation, Message $inbound, string $runId): AgentTurnResult
+    private function runTurn(Conversation $conversation, Message $inbound, string $runId, string $language): AgentTurnResult
     {
         // Exact reset commands, detected exactly as for the existing bot; no model call.
         if (ConversationSessionManager::isResetCommand($inbound->content)) {
             $this->drafts->resetSession($conversation);
             $this->receipts->clearPending($conversation->fresh());
 
-            return new AgentTurnResult(ConversationSessionManager::RESET_ACKNOWLEDGEMENT, [], 0, null);
+            return new AgentTurnResult(CustomerNotices::text('reset', $language), [], 0, null);
         }
 
-        // Voice notes keep their own (non-kernel) path; the kernel never guesses their content.
+        // Voice notes are not transcribed; the kernel never guesses their content.
         if ($this->isVoice($inbound)) {
-            return new AgentTurnResult(self::VOICE_FALLBACK, [], 0, null);
+            return new AgentTurnResult(CustomerNotices::text('voice_unsupported', $language), [], 0, null);
         }
 
         $business = $conversation->business()->firstOrFail();
         if ($this->ordering->appliesTo($business)) {
             // Payment receipts: identified by transport metadata, attached without a model call.
             if ($this->receipts->isReceiptCandidate($inbound)) {
-                return new AgentTurnResult($this->receipts->receive($conversation, $inbound)['reply'], [], 0, null);
+                return new AgentTurnResult($this->receipts->receive($conversation, $inbound, $language)['reply'], [], 0, null);
             }
-            if ($selected = $this->receipts->resolveSelection($conversation, $inbound)) {
+            if ($selected = $this->receipts->resolveSelection($conversation, $inbound, $language)) {
                 return new AgentTurnResult($selected['reply'], [], 0, null);
             }
         }

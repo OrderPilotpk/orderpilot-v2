@@ -1,0 +1,44 @@
+{
+    "id": "q10-jazzcash-available",
+    "suite": "kernel_quality",
+    "fixture": "restaurant_default",
+    "architecture": "agent_kernel_v1",
+    "config": {
+        "agent.ordering.enabled": true
+    },
+    "language": "roman_urdu",
+    "title": "JazzCash availability is answered from the payment settings",
+    "tags": [
+        "payment",
+        "grounding"
+    ],
+    "turns": [
+        {
+            "customer": "JazzCash se payment ho sakti hai?",
+            "expect": {
+                "reply_language": "roman_urdu",
+                "reply_mentions_any": [
+                    "JazzCash"
+                ],
+                "reply_mentions_none": [
+                    "nahi ho sakti",
+                    "not available",
+                    "not accepted",
+                    "sirf cash",
+                    "only cash"
+                ],
+                "no_cart_mutation": true
+            }
+        },
+        {
+            "customer": "1 coke pickup, JazzCash se",
+            "expect": {
+                "awaiting_confirmation": true,
+                "tool_calls_succeeded": [
+                    "set_order_details"
+                ],
+                "no_order_created": true
+            }
+        }
+    ]
+}
