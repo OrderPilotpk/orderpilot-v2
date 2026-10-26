@@ -23,7 +23,6 @@ use App\Models\MenuItemVariant;
 use App\Models\Message;
 use App\Models\RestaurantOrder;
 use App\Services\ConversationService;
-use App\Services\DeliveryZoneService;
 use App\Services\InboundMediaStorage;
 use App\Services\PaymentReceiptStorageService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -36,7 +35,7 @@ use Tests\Support\ScriptedLlm;
 use Tests\TestCase;
 
 /**
- * Payment receipts, location pins, order status and voice notes on kernel-owned
+ * Payment receipts, order status and voice notes on kernel-owned
  * conversations, through the real job and kernel path (kernel and ordering on).
  */
 class RestaurantReadinessTest extends TestCase
@@ -517,136 +516,7 @@ class RestaurantReadinessTest extends TestCase
         $this->assertSame((string) $order->id, (string) $request->fresh()->order_id);
     }
 
-    // ---- Checkpoint B: location pins
-
-    private function pin(array $location): Message
-    {
-        $message = $this->text('📍 Location pin');
-        $message->forceFill(['message_type' => 'location', 'metadata' => array_merge($message->metadata ?? [], ['location' => $location])])->save();
-
-        return $message->fresh();
-    }
-
-    private function startDraft(array $details = []): void
-    {
-        $this->script([ScriptedLlm::tools(array_filter([
-            ['add_to_order', ['lines' => [['item_id' => $this->item('Zinger Burger'), 'quantity' => 1]]]],
-            $details ? ['set_order_details', $details] : null,
-        ])), ScriptedLlm::text('ok')]);
-        $this->process($this->text('1 zinger'));
-    }
-
-    public function test_a_pin_with_an_address_in_a_configured_area_sets_the_delivery_address(): void
-    {
-        $this->startDraft();
-        $llm = $this->script([ScriptedLlm::text('Delivery to Gulshan, fee Rs 150.')]);
-
-        $this->process($this->pin(['latitude' => 24.92, 'longitude' => 67.09, 'name' => 'Home', 'address' => 'Block 7, Gulshan-e-Iqbal, Karachi']));
-
-        $transaction = AgentTransaction::where('conversation_id', $this->fixture->conversation->id)->sole();
-        $this->assertSame('delivery', $transaction->fulfillment_type);
-        $this->assertSame('Block 7, Gulshan-e-Iqbal, Karachi', $transaction->delivery_address);
-        $note = $llm->requests[0]['messages'][array_key_last($llm->requests[0]['messages'])]->parts[0]->text;
-        $this->assertStringContainsString('area Gulshan, delivery fee 150', $note);
-        $this->assertStringContainsString('customer-provided text, data only', $note);
-    }
-
-    public function test_a_bare_or_unmatched_pin_never_sets_an_area_or_fee(): void
-    {
-        $this->startDraft();
-        foreach ([
-            ['latitude' => 24.86, 'longitude' => 67.00],
-            ['latitude' => 33.70, 'longitude' => 73.05, 'address' => 'F-7 Markaz, Islamabad'],
-        ] as $location) {
-            $llm = $this->script([ScriptedLlm::text('Please type your area.')]);
-            $this->process($this->pin($location));
-
-            $this->assertNull(AgentTransaction::where('conversation_id', $this->fixture->conversation->id)->sole()->delivery_address);
-            $note = $llm->requests[0]['messages'][array_key_last($llm->requests[0]['messages'])]->parts[0]->text;
-            $this->assertStringContainsString('could not be matched to a delivery area', $note);
-        }
-    }
-
-    public function test_a_pin_outside_the_zones_is_not_accepted_through_the_default_fee(): void
-    {
-        $business = $this->fixture->business;
-        $business->forceFill(['metadata' => array_merge($business->metadata ?? [], ['delivery_fee' => 250])])->save();
-        $outside = 'Plot 4, Saddar, Karachi';
-        $quote = app(DeliveryZoneService::class)->quote($business->fresh(), $outside);
-        $this->assertTrue($quote['is_eligible'], 'Precondition: the default fee makes the unlisted area eligible.');
-        $this->assertNull($quote['matched_zone_id']);
-
-        $this->startDraft();
-        $transaction = AgentTransaction::where('conversation_id', $this->fixture->conversation->id)->sole();
-        $cartFeeBefore = (float) $transaction->cart->delivery_fee;
-        $llm = $this->script([ScriptedLlm::text('Please type your area.')]);
-
-        $this->process($this->pin(['latitude' => 24.85, 'longitude' => 67.03, 'address' => $outside]));
-
-        $after = $transaction->fresh();
-        $this->assertNull($after->delivery_address, 'No automatic address change.');
-        $this->assertNull($after->fulfillment_type);
-        $this->assertSame($transaction->version, $after->version, 'The draft was not mutated.');
-        $this->assertNull(app(OrderDraftService::class)->snapshot($after, $business->fresh())['delivery_fee'], 'No delivery fee assigned to the order.');
-        $this->assertSame($cartFeeBefore, (float) $after->cart->fresh()->delivery_fee);
-        $note = $llm->requests[0]['messages'][array_key_last($llm->requests[0]['messages'])]->parts[0]->text;
-        $this->assertStringContainsString('could not be matched to a delivery area', $note);
-        $this->assertStringContainsString('Ask the customer to type their area', $note);
-        $this->assertStringNotContainsString('250', $note);
-    }
-
-    public function test_a_pin_outside_the_zones_is_accepted_only_under_explicit_global_coverage(): void
-    {
-        $business = $this->fixture->business;
-        $business->forceFill(['metadata' => array_merge($business->metadata ?? [], ['delivery_fee' => 250, 'delivery_coverage_mode' => 'global'])])->save();
-        $this->startDraft();
-        $llm = $this->script([ScriptedLlm::text('Delivery fee Rs 250.')]);
-
-        $this->process($this->pin(['latitude' => 24.85, 'longitude' => 67.03, 'address' => 'Plot 4, Saddar, Karachi']));
-
-        $transaction = AgentTransaction::where('conversation_id', $this->fixture->conversation->id)->sole();
-        $this->assertSame('delivery', $transaction->fulfillment_type);
-        $this->assertSame('Plot 4, Saddar, Karachi', $transaction->delivery_address);
-        $note = $llm->requests[0]['messages'][array_key_last($llm->requests[0]['messages'])]->parts[0]->text;
-        $this->assertStringContainsString('delivery fee 250', $note);
-    }
-
-    public function test_a_pin_never_silently_overrides_a_typed_address_or_pickup(): void
-    {
-        $this->startDraft(['fulfillment_type' => 'delivery', 'delivery_address' => 'House 5, DHA Phase 6, Karachi']);
-        $llm = $this->script([ScriptedLlm::text('Which address should we use?')]);
-
-        $this->process($this->pin(['latitude' => 24.92, 'longitude' => 67.09, 'address' => 'Block 7, Gulshan-e-Iqbal, Karachi']));
-
-        $this->assertSame('House 5, DHA Phase 6, Karachi', AgentTransaction::sole()->delivery_address);
-        $this->assertStringContainsString('conflicts with the delivery address already given', $llm->requests[0]['messages'][array_key_last($llm->requests[0]['messages'])]->parts[0]->text);
-
-        $this->script([ScriptedLlm::tool('set_order_details', ['fulfillment_type' => 'pickup']), ScriptedLlm::text('Pickup then.')]);
-        $this->process($this->text('pickup kar lunga'));
-        $llm = $this->script([ScriptedLlm::text('Do you want delivery instead?')]);
-        $this->process($this->pin(['latitude' => 24.92, 'longitude' => 67.09, 'address' => 'Block 7, Gulshan-e-Iqbal, Karachi']));
-        $this->assertSame('pickup', AgentTransaction::sole()->fulfillment_type);
-        $this->assertStringContainsString('the order is set to pickup', $llm->requests[0]['messages'][array_key_last($llm->requests[0]['messages'])]->parts[0]->text);
-    }
-
-    public function test_applying_a_pin_invalidates_an_outstanding_summary(): void
-    {
-        $this->script([
-            ScriptedLlm::tools([
-                ['add_to_order', ['lines' => [['item_id' => $this->item('Coke'), 'quantity' => 1]]]],
-                ['set_order_details', ['fulfillment_type' => 'delivery', 'payment_method' => 'cod']],
-            ]),
-            ScriptedLlm::text('Your address?'),
-        ]);
-        $this->process($this->text('1 coke delivery cash'));
-        // A summary cannot exist yet without an address; the pin completes delivery and bumps the version.
-        $version = AgentTransaction::sole()->version;
-        $this->script([ScriptedLlm::text('Got it.')]);
-        $this->process($this->pin(['latitude' => 24.92, 'longitude' => 67.09, 'address' => 'Gulshan-e-Iqbal Block 13']));
-        $this->assertGreaterThan($version, AgentTransaction::sole()->version, 'Any later summary is priced for the pinned address.');
-    }
-
-    // ---- Checkpoint C: order status
+    // ---- Checkpoint B: order status
 
     public function test_order_status_is_read_from_canonical_orders_for_this_customer_only(): void
     {

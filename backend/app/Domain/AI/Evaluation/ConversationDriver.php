@@ -50,15 +50,6 @@ class ConversationDriver
         $message = isset($media['image'])
             ? app(ConversationService::class)->simulateCustomerMessage($conversation, $text, null, self::RECEIPT_JPEG_BASE64)
             : app(ConversationService::class)->simulateCustomerMessage($conversation, $text);
-        if (isset($media['location'])) {
-            // As GatewayEventProcessor stores a validated Meta location message.
-            $message->forceFill(['message_type' => 'location', 'metadata' => array_merge($message->metadata ?? [], ['location' => array_filter([
-                'latitude' => (float) $media['location']['latitude'],
-                'longitude' => (float) $media['location']['longitude'],
-                'name' => $media['location']['name'] ?? null,
-                'address' => $media['location']['address'] ?? null,
-            ], fn ($v) => $v !== null)])])->save();
-        }
         $this->lastInbound = $message;
 
         return $this->process($index, $message, false, $mainAgent);

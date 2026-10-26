@@ -71,7 +71,7 @@ class RestaurantOrderingCapability implements Capability, ProvidesConversationSt
             'After an order is placed, give the customer the order number from the result and any payment instructions it contains.',
             'If the customer confirms again or asks about an order that is already placed, tell them it is already placed, with its order number from last_placed_order. That needs no new confirmation and no staff follow-up.',
             'Order status or tracking questions ("where is my order", an order number): use get_order_status and report the status it returns; never guess or promise a time. It only finds this customer\'s own orders.',
-            'Payment receipts, location pins and voice notes are handled by the system before you; follow any [System: ...] note exactly and never claim a payment is verified.',
+            'Payment receipts and voice notes are handled by the system before you; follow any [System: ...] note exactly and never claim a payment is verified.',
         ]);
     }
 

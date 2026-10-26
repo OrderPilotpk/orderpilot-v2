@@ -63,19 +63,10 @@ final class EvaluationScenario
             if ($replay && $index === 0) {
                 $fail('the first turn cannot replay a previous message.');
             }
-            // Media turns: a synthetic receipt image, or a location pin (lat/lng, optional name/address).
-            $media = null;
-            if (! empty($turn['image'])) {
-                $media = ['image' => true];
-            } elseif (isset($turn['location'])) {
-                $location = (array) $turn['location'];
-                if (! is_numeric($location['latitude'] ?? null) || ! is_numeric($location['longitude'] ?? null)) {
-                    $fail("turn {$index}: location needs numeric latitude and longitude.");
-                }
-                $media = ['location' => $location];
-            }
+            // Media turns: a synthetic payment receipt image.
+            $media = ! empty($turn['image']) ? ['image' => true] : null;
             if ($media !== null && ($customer === null || trim((string) $customer) === '')) {
-                $customer = isset($media['image']) ? 'Payment receipt image uploaded' : '📍 Location pin';
+                $customer = 'Payment receipt image uploaded';
             }
 
             if (! $replay && (! is_string($customer) || trim($customer) === '')) {
