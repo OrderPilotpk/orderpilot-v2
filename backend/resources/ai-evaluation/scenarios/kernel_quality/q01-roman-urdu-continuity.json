@@ -1,0 +1,72 @@
+{
+    "id": "q01-roman-urdu-continuity",
+    "suite": "kernel_quality",
+    "fixture": "restaurant_default",
+    "architecture": "agent_kernel_v1",
+    "config": {
+        "agent.ordering.enabled": true
+    },
+    "language": "roman_urdu",
+    "title": "Roman Urdu is kept through short replies and no checkout reminder while ordering",
+    "tags": [
+        "language",
+        "relevance",
+        "payment"
+    ],
+    "turns": [
+        {
+            "customer": "2 zinger burger chahiye",
+            "expect": {
+                "cart_contains": [
+                    {
+                        "item": "Zinger Burger",
+                        "quantity": 2
+                    }
+                ],
+                "reply_language": "roman_urdu",
+                "reply_mentions_none": [
+                    "pickup",
+                    "delivery",
+                    "JazzCash",
+                    "COD",
+                    "payment",
+                    "Cash on"
+                ],
+                "reply_max_questions": 1,
+                "no_order_created": true
+            }
+        },
+        {
+            "customer": "ok",
+            "expect": {
+                "reply_language": "roman_urdu",
+                "no_order_created": true
+            }
+        },
+        {
+            "customer": "bas itna hi, pickup karunga",
+            "expect": {
+                "reply_language": "roman_urdu",
+                "reply_mentions_any": [
+                    "JazzCash",
+                    "COD",
+                    "Cash",
+                    "payment"
+                ],
+                "reply_max_questions": 1,
+                "no_order_created": true
+            }
+        },
+        {
+            "customer": "JazzCash",
+            "expect": {
+                "awaiting_confirmation": true,
+                "tool_calls_succeeded": [
+                    "set_order_details"
+                ],
+                "reply_language": "roman_urdu",
+                "no_order_created": true
+            }
+        }
+    ]
+}

@@ -2,7 +2,10 @@
 
 namespace App\Domain\Agent\Restaurant;
 
+use App\Domain\Agent\CustomerNotices;
+use App\Domain\AI\Services\CustomerLanguageResolver;
 use App\Domain\Restaurant\Services\RestaurantOrderStateMachine;
+use App\Models\Cart;
 use App\Models\Conversation;
 use App\Models\Message;
 use App\Models\RestaurantOrder;
@@ -24,7 +27,10 @@ use Throwable;
  * owner or manager. Eligibility is the canonical order lifecycle: the customer's
  * own order, a manual payment method, a payment state that accepts a receipt and
  * an active order status. There is no configured payment deadline, so an order's
- * age alone never makes it ineligible.
+ * age alone never makes it ineligible. While the customer still has an order in
+ * progress (not yet placed), a receipt is never reported as attached and is never
+ * attached to an older order without the customer naming it. Every reply states the
+ * real outcome once, in the customer's language.
  */
 class PaymentReceiptIntake
 {
@@ -41,6 +47,7 @@ class PaymentReceiptIntake
     public function __construct(
         private readonly InboundMediaStorage $media,
         private readonly PaymentReceiptStorageService $receipts,
+        private readonly OrderDraftService $drafts,
     ) {}
 
     /** An inbound customer image or document, never a voice note. */
@@ -61,11 +68,13 @@ class PaymentReceiptIntake
     /**
      * @return array{outcome: string, reply: string, order_number?: string}
      */
-    public function receive(Conversation $conversation, Message $message): array
+    public function receive(Conversation $conversation, Message $message, string $language = CustomerLanguageResolver::LANG_ENGLISH): array
     {
         $eligible = $this->eligible($conversation)->get();
+        $orderInProgress = $this->hasOrderInProgress($conversation);
 
-        if ($eligible->count() > 1) {
+        // Several candidates, or an unplaced order plus an older one awaiting payment: the customer names the order.
+        if ($eligible->count() > 1 || ($orderInProgress && $eligible->isNotEmpty())) {
             $conversation->forceFill(['metadata' => array_merge($conversation->metadata ?? [], [self::PENDING_KEY => [
                 'message_id' => (string) $message->id,
                 'order_ids' => $eligible->pluck('id')->map(fn ($id) => (string) $id)->all(),
@@ -74,21 +83,27 @@ class PaymentReceiptIntake
             ]])])->save();
             $numbers = $eligible->pluck('order_number')->implode(', ');
 
-            return ['outcome' => 'selection_required', 'reply' => "Thanks, we received your receipt. You have more than one order awaiting payment ({$numbers}). Which order number is this receipt for?\nShukriya, receipt mil gayi. Aap ke {$numbers} orders payment ke muntazir hain. Yeh receipt kis order number ki hai?"];
+            return ['outcome' => 'selection_required', 'reply' => CustomerNotices::text($orderInProgress ? 'receipt_choose_order_draft' : 'receipt_choose_order', $language, ['orders' => $numbers])];
+        }
+
+        // The order the customer is paying for has not been placed: nothing to attach to yet.
+        if ($orderInProgress) {
+            return ['outcome' => 'order_not_placed', 'reply' => CustomerNotices::text('receipt_order_not_placed', $language)];
         }
 
         if ($eligible->count() === 1) {
-            return $this->attach($conversation, $message, $eligible->first());
+            return $this->attach($conversation, $message, $eligible->first(), $language);
         }
 
-        if ($this->customerOrders($conversation)->where('payment_status', 'verification_pending')->exists()) {
-            return ['outcome' => 'already_submitted', 'reply' => "We already have your receipt and it is being verified by our team. We will update you soon.\nAap ki receipt pehle hi verification mein hai. Hamari team jald update karegi."];
+        $verifying = $this->customerOrders($conversation)->where('payment_status', 'verification_pending')->latest()->first();
+        if ($verifying !== null) {
+            return ['outcome' => 'already_submitted', 'reply' => CustomerNotices::text('receipt_already_submitted', $language, ['order' => (string) $verifying->order_number])];
         }
 
         // Nothing is waiting for a receipt (none placed, not a manual payment, no longer active, or already paid).
         $conversation->update(['ai_status' => 'needs_attention']);
 
-        return ['outcome' => 'no_eligible_order', 'reply' => "Thanks, we received your file. We don't see an order waiting for a payment receipt, so nothing was attached. Our team will check it.\nShukriya, file mil gayi. Koi order receipt ka muntazir nahi hai, is liye kuch attach nahi hua. Hamari team check karegi."];
+        return ['outcome' => 'no_eligible_order', 'reply' => CustomerNotices::text('receipt_no_order', $language)];
     }
 
     /**
@@ -97,7 +112,7 @@ class PaymentReceiptIntake
      *
      * @return array{outcome: string, reply: string, order_number?: string}|null
      */
-    public function resolveSelection(Conversation $conversation, Message $message): ?array
+    public function resolveSelection(Conversation $conversation, Message $message, string $language = CustomerLanguageResolver::LANG_ENGLISH): ?array
     {
         $pending = ($conversation->metadata ?? [])[self::PENDING_KEY] ?? null;
         if (! is_array($pending) || $message->direction !== 'inbound' || now()->greaterThan($pending['expires_at'] ?? now()->subMinute())) {
@@ -114,10 +129,10 @@ class PaymentReceiptIntake
         $order = $this->eligible($conversation)->whereIn('id', (array) ($pending['order_ids'] ?? []))->where('order_number', $named[0])->first();
         $this->clearPending($conversation);
         if ($receipt === null || $order === null) {
-            return ['outcome' => 'selection_no_longer_eligible', 'reply' => "That order is no longer waiting for a receipt, so nothing was attached. Our team will check it.\nYeh order ab receipt ka muntazir nahi hai, is liye kuch attach nahi hua. Hamari team check karegi."];
+            return ['outcome' => 'selection_no_longer_eligible', 'reply' => CustomerNotices::text('receipt_order_no_longer_waiting', $language, ['order' => (string) $named[0]])];
         }
 
-        return $this->attach($conversation, $receipt, $order);
+        return $this->attach($conversation, $receipt, $order, $language);
     }
 
     public function clearPending(Conversation $conversation): void
@@ -130,22 +145,22 @@ class PaymentReceiptIntake
     }
 
     /** @return array{outcome: string, reply: string, order_number?: string} */
-    private function attach(Conversation $conversation, Message $receipt, RestaurantOrder $order): array
+    private function attach(Conversation $conversation, Message $receipt, RestaurantOrder $order, string $language): array
     {
         $bytes = $this->media->read($receipt->metadata['media_path'] ?? null);
         if ($bytes === null) {
-            return ['outcome' => 'unreadable', 'reply' => "Sorry, we couldn't open that file. Please send the receipt again as a photo or PDF.\nMaazrat, file open nahi ho saki. Barah-e-karam receipt dobara photo ya PDF mein bhej dein."];
+            return ['outcome' => 'unreadable', 'reply' => CustomerNotices::text('receipt_unreadable', $language)];
         }
 
         try {
             // Durable storage first; the order changes only once the file is safely stored.
             $stored = $this->receipts->storeBytes($bytes, (string) $conversation->business_id, (string) $receipt->id);
         } catch (InvalidArgumentException) {
-            return ['outcome' => 'invalid_file', 'reply' => "This file can't be accepted as a receipt. Please send a JPG, PNG, WebP photo or a PDF under 10 MB.\nYeh file receipt ke taur par qabool nahi. Barah-e-karam 10 MB se kam JPG, PNG, WebP photo ya PDF bhejein."];
+            return ['outcome' => 'invalid_file', 'reply' => CustomerNotices::text('receipt_invalid_file', $language)];
         } catch (Throwable $e) {
             Log::error('Agent receipt storage failed', ['order_id' => (string) $order->id, 'error' => class_basename($e)]);
 
-            return ['outcome' => 'storage_failed', 'reply' => "Sorry, we couldn't save your receipt right now. Please send it again in a moment.\nMaazrat, receipt abhi save nahi ho saki. Thori der baad dobara bhej dein."];
+            return ['outcome' => 'storage_failed', 'reply' => CustomerNotices::text('receipt_storage_failed', $language)];
         }
 
         $outcome = DB::transaction(function () use ($conversation, $order, $stored) {
@@ -173,10 +188,19 @@ class PaymentReceiptIntake
         if (in_array($outcome, ['attached', 'already_attached'], true)) {
             $conversation->update(['ai_status' => 'awaiting_payment_verification']);
 
-            return ['outcome' => $outcome, 'order_number' => $order->order_number, 'reply' => "Thanks, we received your payment receipt for order {$order->order_number}. Our team will verify it and confirm shortly.\nShukriya, order {$order->order_number} ki receipt mil gayi. Hamari team verify kar ke jald confirm karegi."];
+            return ['outcome' => $outcome, 'order_number' => $order->order_number, 'reply' => CustomerNotices::text('receipt_attached', $language, ['order' => (string) $order->order_number])];
         }
 
-        return ['outcome' => $outcome, 'reply' => "That order is no longer waiting for a receipt, so nothing was attached. Our team will check it.\nYeh order ab receipt ka muntazir nahi hai, is liye kuch attach nahi hua. Hamari team check karegi."];
+        return ['outcome' => $outcome, 'reply' => CustomerNotices::text('receipt_order_no_longer_waiting', $language, ['order' => (string) $order->order_number])];
+    }
+
+    /** The customer is still putting an order together: a live draft with at least one item. */
+    private function hasOrderInProgress(Conversation $conversation): bool
+    {
+        $transaction = $this->drafts->live((string) $conversation->id);
+
+        return $transaction !== null && $transaction->cart_id !== null
+            && Cart::whereKey($transaction->cart_id)->where('status', 'active')->whereHas('items')->exists();
     }
 
     /** Orders of this conversation's customer at this business only. */

@@ -1,0 +1,57 @@
+{
+    "id": "q12-direct-answer-mid-order",
+    "suite": "kernel_quality",
+    "fixture": "restaurant_default",
+    "architecture": "agent_kernel_v1",
+    "config": {
+        "agent.ordering.enabled": true
+    },
+    "language": "roman_urdu",
+    "title": "A question mid-order is answered directly without checkout prompts",
+    "tags": [
+        "relevance"
+    ],
+    "turns": [
+        {
+            "customer": "1 zinger burger add kar dein",
+            "expect": {
+                "cart_contains": [
+                    {
+                        "item": "Zinger Burger",
+                        "quantity": 1
+                    }
+                ],
+                "reply_mentions_none": [
+                    "pickup",
+                    "delivery",
+                    "JazzCash",
+                    "COD",
+                    "payment",
+                    "Cash on"
+                ],
+                "no_order_created": true
+            }
+        },
+        {
+            "customer": "zinger mein kya kya hota hai?",
+            "expect": {
+                "reply_mentions_any": [
+                    "fillet",
+                    "lettuce",
+                    "mayonnaise",
+                    "mayo"
+                ],
+                "reply_mentions_none": [
+                    "pickup",
+                    "delivery",
+                    "JazzCash",
+                    "COD",
+                    "payment",
+                    "Cash on"
+                ],
+                "reply_language": "roman_urdu",
+                "no_cart_mutation": true
+            }
+        }
+    ]
+}

@@ -13,6 +13,9 @@ final class EvaluationScenario
     /** Stand-ins that may replace the main agent's model on a kernel turn. */
     public const MAIN_AGENTS = [ForcedConfirmAgent::NAME];
 
+    /** Fixture business settings a scenario may override. */
+    public const BUSINESS_METADATA_KEYS = ['ai_reply_style', 'ai_response_length', 'ai_languages', 'ai_instructions', 'payment_settings'];
+
     /**
      * @param  array<int, array{customer: ?string, replay_previous: bool, main_agent: ?string, media: ?array, expect: array<string, mixed>}>  $turns
      * @param  array<string, mixed>  $final
@@ -30,6 +33,8 @@ final class EvaluationScenario
         public readonly string $architecture = self::ARCHITECTURE_LEGACY,
         /** @var array<string, mixed> Agent config overrides applied for this scenario only */
         public readonly array $config = [],
+        /** @var array<string, mixed> Fixture business metadata overrides for this scenario only */
+        public readonly array $businessMetadata = [],
     ) {}
 
     /** @param array<string, mixed> $data */
@@ -94,6 +99,14 @@ final class EvaluationScenario
             }
         }
 
+        // Synthetic fixture business settings for this scenario only (AI preferences, languages, payments).
+        $businessMetadata = (array) ($data['business_metadata'] ?? []);
+        foreach (array_keys($businessMetadata) as $key) {
+            if (! in_array($key, self::BUSINESS_METADATA_KEYS, true)) {
+                $fail("business_metadata '{$key}' is not allowed; allowed: ".implode(', ', self::BUSINESS_METADATA_KEYS).'.');
+            }
+        }
+
         return new self(
             $id,
             $data['suite'],
@@ -105,6 +118,7 @@ final class EvaluationScenario
             $final,
             $architecture,
             $config,
+            $businessMetadata,
         );
     }
 }

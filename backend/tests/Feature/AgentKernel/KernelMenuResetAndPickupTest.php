@@ -2,6 +2,7 @@
 
 namespace Tests\Feature\AgentKernel;
 
+use App\Domain\Agent\CustomerNotices;
 use App\Domain\Agent\Integration\AgentKernelRouting;
 use App\Domain\Agent\Restaurant\ConsentClassifier;
 use App\Domain\Agent\Restaurant\MenuDeliveryService;
@@ -9,7 +10,6 @@ use App\Domain\AI\Contracts\AiLlmClient;
 use App\Domain\AI\Contracts\ChatbotEngine;
 use App\Domain\AI\Evaluation\FixtureContext;
 use App\Domain\AI\Evaluation\FixtureRegistry;
-use App\Domain\AI\Services\ConversationSessionManager;
 use App\Jobs\ProcessConversationMessage;
 use App\Models\AgentConfirmationRequest;
 use App\Models\AgentTransaction;
@@ -230,7 +230,7 @@ class KernelMenuResetAndPickupTest extends TestCase
         $this->process($reset);
 
         $this->assertSame([], $llm->requests, 'Reset is deterministic.');
-        $this->assertSame(ConversationSessionManager::RESET_ACKNOWLEDGEMENT, $this->answers($reset)[0]->content);
+        $this->assertSame(CustomerNotices::text('reset', 'english'), $this->answers($reset)[0]->content);
         $this->assertSame(AgentTransaction::STATE_CANCELLED, $transaction->fresh()->state);
         $this->assertNull($transaction->fresh()->active_key);
         $this->assertSame('abandoned', Cart::findOrFail($transaction->cart_id)->status);

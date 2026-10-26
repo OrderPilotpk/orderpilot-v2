@@ -30,6 +30,9 @@ class EvaluationRunner
                 Config::set($key, $value);
             }
             $fixture = $this->fixtures->make($scenario->fixture)->build();
+            if ($scenario->businessMetadata !== []) {
+                $fixture->business->forceFill(['metadata' => array_merge($fixture->business->metadata ?? [], $scenario->businessMetadata)])->save();
+            }
 
             // Kernel scenarios pin their test conversation before the first turn and
             // enable the kernel only for this run; legacy scenarios never touch it.

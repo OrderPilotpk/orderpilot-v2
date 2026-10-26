@@ -1,0 +1,33 @@
+{
+    "id": "q04-short-length",
+    "suite": "kernel_quality",
+    "fixture": "restaurant_default",
+    "architecture": "agent_kernel_v1",
+    "config": {
+        "agent.ordering.enabled": true
+    },
+    "language": "roman_urdu",
+    "title": "Short setting gives a concise direct answer",
+    "tags": [
+        "length",
+        "relevance"
+    ],
+    "business_metadata": {
+        "ai_response_length": "short"
+    },
+    "turns": [
+        {
+            "customer": "aap delivery karte ho?",
+            "expect": {
+                "reply_language": "roman_urdu",
+                "reply_max_chars": 280,
+                "reply_max_questions": 1,
+                "reply_mentions_any": [
+                    "Gulshan",
+                    "DHA"
+                ],
+                "no_cart_mutation": true
+            }
+        }
+    ]
+}
