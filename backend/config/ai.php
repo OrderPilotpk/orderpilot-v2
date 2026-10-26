@@ -35,6 +35,10 @@ return [
         'managed_model'         => env('BEDROCK_MANAGED_MODEL_ID', 'apac.amazon.nova-lite-v1:0'),
         'temperature'           => (float) env('BEDROCK_TEMPERATURE', 0.2),
         'max_tokens'            => (int) env('BEDROCK_MAX_TOKENS', 2048),
+        // Converse attempts per model call, including the first. Only clearly transient
+        // failures (throttling, explicitly retryable service errors) are retried, on the
+        // same model; the SDK's own retries are off for this client, so this is the total.
+        'max_attempts'          => (int) env('BEDROCK_MAX_ATTEMPTS', 3),
         'embedding_model'       => env('BEDROCK_EMBEDDING_MODEL_ID', 'amazon.titan-embed-text-v2:0'),
         'embedding_dimension'   => (int) env('BEDROCK_EMBEDDING_DIMENSION', 1024),
         'embedding_normalize'   => (bool) env('BEDROCK_EMBEDDING_NORMALIZE', true),
