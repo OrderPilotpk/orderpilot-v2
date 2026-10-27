@@ -3,11 +3,98 @@
 namespace App\Services;
 
 use App\Domain\Restaurant\Services\PaymentMethodResolver;
+use App\Domain\Restaurant\Services\RestaurantOrderStateMachine;
 use App\Models\Business;
+use App\Models\RestaurantOrder;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\Facades\DB;
 use InvalidArgumentException;
 
 class BusinessPaymentMethodService
 {
+    /** Manual digital payments: a receipt is always needed before staff can verify them. */
+    public const RECEIPT_METHODS = ['jazzcash', 'easypaisa', 'bank_transfer'];
+
+    /**
+     * Digital codes stored on older orders (as verifyPayment() and the order state machine
+     * recognise them). They classify existing orders only; new orders accept canonical codes.
+     */
+    public const HISTORICAL_RECEIPT_METHODS = ['online', 'bank', 'manual_online'];
+
+    /** Cash codes, current and historical. Anything else is never assumed to be cash. */
+    public const CASH_METHODS = ['cod', 'cash'];
+
+    // Where an order's receipt stands right now (the method rule says whether one is ever needed).
+    public const RECEIPT_NOT_APPLICABLE = 'not_applicable';
+
+    public const RECEIPT_REQUIRED = 'required';
+
+    public const RECEIPT_RESUBMIT = 'resubmit';
+
+    public const RECEIPT_SUBMITTED = 'submitted';
+
+    public const RECEIPT_VERIFIED = 'verified';
+
+    public const RECEIPT_ORDER_CLOSED = 'order_closed';
+
+    public const RECEIPT_UNRESOLVED = 'unresolved';
+
+    /**
+     * The one payment-receipt rule for every channel, from the payment method only.
+     * No business setting or client input can change it (the old payment_settings.receipt_required is ignored).
+     */
+    public static function requiresReceipt(?string $code): bool
+    {
+        $code = strtolower(trim((string) $code));
+
+        return in_array($code, self::RECEIPT_METHODS, true) || in_array($code, self::HISTORICAL_RECEIPT_METHODS, true);
+    }
+
+    /** Every stored method code that takes a receipt, for queries over existing orders. */
+    public static function receiptMethods(): array
+    {
+        return [...self::RECEIPT_METHODS, ...self::HISTORICAL_RECEIPT_METHODS];
+    }
+
+    /** Limits an order query to receipt methods, matching stored codes as requiresReceipt() does (any case, outer spaces). */
+    public static function whereReceiptMethod(Builder $query): Builder
+    {
+        return $query->whereIn(DB::raw('LOWER(TRIM(payment_method))'), self::receiptMethods());
+    }
+
+    public static function isCash(?string $code): bool
+    {
+        return in_array(strtolower(trim((string) $code)), self::CASH_METHODS, true);
+    }
+
+    /**
+     * Whether a receipt is outstanding for this order, from its actual payment and lifecycle state.
+     * Only RECEIPT_REQUIRED and RECEIPT_RESUBMIT ask the customer for evidence.
+     */
+    public static function receiptState(RestaurantOrder $order): string
+    {
+        if (! self::requiresReceipt($order->payment_method)) {
+            return self::RECEIPT_NOT_APPLICABLE;
+        }
+
+        return match (true) {
+            $order->payment_status === 'paid' => self::RECEIPT_VERIFIED,
+            ! RestaurantOrderStateMachine::isActive((string) $order->status) => self::RECEIPT_ORDER_CLOSED,
+            $order->payment_status === 'verification_pending' => self::RECEIPT_SUBMITTED,
+            $order->payment_status === 'awaiting_receipt' => self::RECEIPT_REQUIRED,
+            // Placed before receipts were mandatory. Even with a file already on it, only verification_pending
+            // can be verified, so the customer (re)sends the receipt through intake, which moves it there.
+            $order->payment_status === 'pending' => self::RECEIPT_REQUIRED,
+            $order->payment_status === 'rejected' => self::RECEIPT_RESUBMIT,
+            default => self::RECEIPT_UNRESOLVED,
+        };
+    }
+
+    public static function receiptOutstanding(string $state): bool
+    {
+        return in_array($state, [self::RECEIPT_REQUIRED, self::RECEIPT_RESUBMIT], true);
+    }
+
     /**
      * Resolve all enabled payment methods and instructions for a business.
      */
@@ -54,7 +141,7 @@ class BusinessPaymentMethodService
                     'code' => 'cod',
                     'name' => 'Cash on Delivery (COD)',
                     'details' => 'Pay cash upon delivery.',
-                    'requires_receipt' => false,
+                    'requires_receipt' => self::requiresReceipt('cod'),
                 ];
             }
 
@@ -75,7 +162,7 @@ class BusinessPaymentMethodService
                         'details' => implode(', ', $detailsParts),
                         'account_title' => $title ?: null,
                         'account_number' => $number ?: null,
-                        'requires_receipt' => !empty($paymentSettings['receipt_required']),
+                        'requires_receipt' => self::requiresReceipt('jazzcash'),
                     ];
                 }
             }
@@ -97,7 +184,7 @@ class BusinessPaymentMethodService
                         'details' => implode(', ', $detailsParts),
                         'account_title' => $title ?: null,
                         'account_number' => $number ?: null,
-                        'requires_receipt' => !empty($paymentSettings['receipt_required']),
+                        'requires_receipt' => self::requiresReceipt('easypaisa'),
                     ];
                 }
             }
@@ -129,7 +216,7 @@ class BusinessPaymentMethodService
                         'account_title' => $title ?: null,
                         'account_number' => $number ?: null,
                         'iban' => $iban ?: null,
-                        'requires_receipt' => !empty($paymentSettings['receipt_required']),
+                        'requires_receipt' => self::requiresReceipt('bank_transfer'),
                     ];
                 }
             }
@@ -162,7 +249,7 @@ class BusinessPaymentMethodService
                         return [
                             'method' => $defaultCode,
                             'details' => $m,
-                            'requires_receipt' => $m['requires_receipt'] ?? false,
+                            'requires_receipt' => self::requiresReceipt($defaultCode),
                         ];
                     }
                 }
@@ -198,12 +285,10 @@ class BusinessPaymentMethodService
             throw new InvalidArgumentException("PAYMENT_CONFIGURATION_INCOMPLETE: Payment method '{$resolvedCode}' has incomplete account details.");
         }
 
-        $receiptRequired = $matched['requires_receipt'] ?? false;
-
         return [
             'method' => $resolvedCode,
             'details' => $matched,
-            'requires_receipt' => $receiptRequired,
+            'requires_receipt' => self::requiresReceipt($resolvedCode),
         ];
     }
 }

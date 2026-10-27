@@ -72,7 +72,6 @@ class RestaurantDefaultFixture implements EvaluationFixture
                 'payment_settings' => [
                     'cod_enabled' => true,
                     'default_payment_method' => 'cod',
-                    'receipt_required' => true,
                     'jazzcash' => ['enabled' => true, 'account_title' => 'Karachi Grill House', 'account_number' => '03000000000'],
                 ],
             ],

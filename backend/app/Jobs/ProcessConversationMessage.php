@@ -587,13 +587,11 @@ class ProcessConversationMessage implements ShouldQueue
             );
 
             if ($isMediaMessage) {
-                $manualPaymentMethods = ['jazzcash', 'easypaisa', 'bank_transfer', 'online', 'bank'];
                 $cutoff = now()->subHours(48);
 
                 // 1. Prefer current conversation order
-                $pendingOrder = RestaurantOrder::where('business_id', $conversation->business_id)
+                $pendingOrder = BusinessPaymentMethodService::whereReceiptMethod(RestaurantOrder::where('business_id', $conversation->business_id))
                     ->where('conversation_id', $conversation->id)
-                    ->whereIn('payment_method', $manualPaymentMethods)
                     ->whereIn('payment_status', ['awaiting_receipt', 'rejected', 'pending'])
                     ->where('status', '!=', 'cancelled')
                     ->where('created_at', '>=', $cutoff)
@@ -602,9 +600,8 @@ class ProcessConversationMessage implements ShouldQueue
 
                 // 2. Fallback to customer's unique eligible order
                 if (! $pendingOrder && ! $conversation->isTest() && $conversation->customer_id) {
-                    $eligibleOrders = RestaurantOrder::where('business_id', $conversation->business_id)
+                    $eligibleOrders = BusinessPaymentMethodService::whereReceiptMethod(RestaurantOrder::where('business_id', $conversation->business_id))
                         ->where('customer_id', $conversation->customer_id)
-                        ->whereIn('payment_method', $manualPaymentMethods)
                         ->whereIn('payment_status', ['awaiting_receipt', 'rejected', 'pending'])
                         ->where('status', '!=', 'cancelled')
                         ->where('created_at', '>=', $cutoff)

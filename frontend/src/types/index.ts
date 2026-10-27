@@ -49,7 +49,6 @@ export interface PaymentSettings {
   jazzcash: JazzCashSettings;
   easypaisa: EasyPaisaSettings;
   bank_transfer: BankTransferSettings;
-  receipt_required: boolean;
   instructions?: string | null;
   default_payment_method?: 'cod' | 'jazzcash' | 'easypaisa' | 'bank_transfer' | null;
 }
