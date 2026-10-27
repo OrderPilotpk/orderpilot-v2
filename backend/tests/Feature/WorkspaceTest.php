@@ -468,6 +468,27 @@ class WorkspaceTest extends TestCase
             ->assertJsonPath('data.dine_in_enabled', false);
     }
 
+    public function test_payment_instructions_and_receipt_required_reload_after_saving_in_both_directions(): void
+    {
+        $user = User::factory()->create();
+        $business = Business::create(['name' => 'Receipt Toggle Restaurant', 'slug' => 'receipt-toggle-restaurant', 'type' => 'restaurant']);
+        BusinessMember::create(['business_id' => $business->id, 'user_id' => $user->id, 'role' => 'owner']);
+        $headers = ['Authorization' => 'Bearer '.$user->createToken('test')->plainTextToken, 'X-Business-Id' => $business->id];
+
+        foreach ([[true, 'Send the screenshot after paying.'], [false, 'Mention your order number in the transfer note.']] as [$required, $instructions]) {
+            $this->withHeaders($headers)->patchJson('/api/v1/workspace', ['payment_settings' => [
+                'jazzcash' => ['enabled' => true, 'account_title' => 'Toggle Test', 'account_number' => '03001112223'],
+                'receipt_required' => $required,
+                'instructions' => $instructions,
+            ]])->assertOk();
+
+            $this->withHeaders($headers)->getJson('/api/v1/workspace')->assertOk()
+                ->assertJsonPath('data.payment_settings.receipt_required', $required)
+                ->assertJsonPath('data.payment_settings.instructions', $instructions)
+                ->assertJsonPath('data.payment_settings.jazzcash.account_number', '03001112223');
+        }
+    }
+
     public function test_manager_can_update_operational_fields_but_cannot_update_currency_or_timezone(): void
     {
         $owner = User::factory()->create();

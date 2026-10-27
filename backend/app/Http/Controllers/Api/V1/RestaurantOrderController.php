@@ -27,7 +27,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
-use Symfony\Component\HttpFoundation\BinaryFileResponse;
+use Symfony\Component\HttpFoundation\Response;
 
 class RestaurantOrderController extends Controller
 {
@@ -132,7 +132,7 @@ class RestaurantOrderController extends Controller
      * Authenticated endpoint to view or download a private payment receipt.
      * GET /api/v1/restaurant/orders/{id}/receipt
      */
-    public function showReceipt(Request $request, string $id): BinaryFileResponse|JsonResponse
+    public function showReceipt(Request $request, string $id): Response
     {
         $business = CurrentBusinessResolver::get();
         $user = $request->user();
