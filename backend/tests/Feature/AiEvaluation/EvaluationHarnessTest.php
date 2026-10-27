@@ -127,6 +127,8 @@ class EvaluationHarnessTest extends TestCase
 
         $this->assertSame(['pass', 'pass', 'pass'], $status($observe('Ji, Rs 550 hai. Aur kuch?'), ['reply_max_chars' => 40, 'reply_max_questions' => 1, 'reply_has_emoji' => false]));
         $this->assertSame(['fail', 'fail', 'fail'], $status($observe('Great choice 🔥! Delivery or pickup? Cash or JazzCash?'), ['reply_max_chars' => 20, 'reply_max_questions' => 1, 'reply_has_emoji' => false]));
+        $this->assertSame(['pass', 'pass'], $status($observe('Ji, Rs. 550 hai. Aur kuch? 😊'), ['reply_max_words' => 7, 'reply_max_sentences' => 2]));
+        $this->assertSame(['fail', 'fail'], $status($observe("Great choice! Your order is confirmed.\nDelivery or pickup?"), ['reply_max_words' => 6, 'reply_max_sentences' => 2]));
         $this->assertSame(['fail'], $status($observe('ok', [['name' => 'set_order_details', 'status' => 'failed', 'code' => 'PAYMENT_METHOD_UNAVAILABLE'], ['name' => 'set_order_details', 'status' => 'success']]), ['tool_calls_succeeded' => ['set_order_details']]));
         $this->assertSame(['pass'], $status($observe('ok', [['name' => 'set_order_details', 'status' => 'success']]), ['tool_calls_succeeded' => ['set_order_details']]));
     }
