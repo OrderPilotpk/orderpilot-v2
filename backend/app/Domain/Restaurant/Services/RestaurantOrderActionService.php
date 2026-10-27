@@ -2,6 +2,7 @@
 
 namespace App\Domain\Restaurant\Services;
 
+use App\Services\BusinessPaymentMethodService;
 use App\Domain\Restaurant\Services\CustomerMetricsService;
 use App\Domain\Restaurant\Services\RestaurantOrderStateMachine;
 use App\Domain\Restaurant\Services\RestaurantRbacService;
@@ -333,7 +334,7 @@ class RestaurantOrderActionService
 
             RestaurantOrderStateMachine::assertPaymentVerificationAllowed($locked);
 
-            $isManualOnline = in_array(strtolower((string) $locked->payment_method), ['jazzcash', 'easypaisa', 'bank_transfer', 'online', 'bank', 'manual_online'], true);
+            $isManualOnline = BusinessPaymentMethodService::requiresReceipt($locked->payment_method);
             if ($isManualOnline) {
                 if ($locked->payment_status !== 'verification_pending' || empty($locked->payment_receipt_path)) {
                     throw new InvalidArgumentException(
