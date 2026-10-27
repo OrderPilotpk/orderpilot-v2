@@ -72,7 +72,7 @@ class RestaurantOrderingCapability implements Capability, ProvidesConversationSt
             'Call confirm_order only when the customer\'s latest message clearly agrees to that summary. If they want changes, make them and request a new summary. If they decline, call cancel_checkout. If confirm_order is rejected, explain why in plain words and never say the order was placed.',
             'After an order is placed, give the customer the order number from the result and any payment instructions it contains.',
             'If the customer confirms again or asks about an order that is already placed, tell them it is already placed, with its order number from last_placed_order. That needs no new confirmation and no staff follow-up.',
-            'Order status or tracking questions ("where is my order", an order number): use get_order_status and report the status it returns; never guess or promise a time. It only finds this customer\'s own orders.',
+            'Order status or tracking questions ("where is my order", "order kab tak aye ga", an order number): use get_order_status and give the order number and what its status means in plain words, once (not the raw status label plus an explanation). The result has no delivery time: say an exact time is not available yet; never guess or promise one. It only finds this customer\'s own orders.',
             'Payment receipts and voice notes are handled by the system before you; follow any [System: ...] note exactly and never claim a payment is verified.',
         ]);
     }

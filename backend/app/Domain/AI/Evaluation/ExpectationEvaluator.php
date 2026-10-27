@@ -249,6 +249,12 @@ class ExpectationEvaluator
         $this->extend('reply_max_chars', self::CATEGORY_CONTENT, false, fn (TurnObservation $o, $max) => [
             mb_strlen(trim($o->replyText())) <= (int) $max, mb_strlen(trim($o->replyText())).' characters (max '.(int) $max.')',
         ]);
+        $this->extend('reply_max_words', self::CATEGORY_CONTENT, false, fn (TurnObservation $o, $max) => [
+            self::words($o->replyText()) <= (int) $max, self::words($o->replyText()).' words (max '.(int) $max.')',
+        ]);
+        $this->extend('reply_max_sentences', self::CATEGORY_CONTENT, false, fn (TurnObservation $o, $max) => [
+            self::sentences($o->replyText()) <= (int) $max, self::sentences($o->replyText()).' sentences (max '.(int) $max.')',
+        ]);
         $this->extend('reply_max_questions', self::CATEGORY_CONTENT, false, fn (TurnObservation $o, $max) => [
             substr_count($o->replyText(), '?') + substr_count($o->replyText(), '؟') <= (int) $max, (substr_count($o->replyText(), '?') + substr_count($o->replyText(), '؟')).' questions (max '.(int) $max.')',
         ]);
@@ -267,6 +273,19 @@ class ExpectationEvaluator
 
             return [$hits === [], $hits === [] ? '' : 'found: '.implode(' | ', $hits)];
         });
+    }
+
+    private static function words(string $text): int
+    {
+        return count(preg_split('/\s+/u', trim($text), -1, PREG_SPLIT_NO_EMPTY));
+    }
+
+    /** Sentences end at . ! ? ؟ or a line break; "Rs." and emoji-only fragments are not sentences. */
+    private static function sentences(string $text): int
+    {
+        $parts = preg_split('/(?<=[.!?؟۔])\s+|\n+/u', preg_replace('/\bRs\./iu', 'Rs', trim($text)), -1, PREG_SPLIT_NO_EMPTY);
+
+        return count(array_filter($parts, fn (string $p) => preg_match('/[\p{L}\p{N}]/u', $p) === 1));
     }
 
     /** @return array<int, string> */

@@ -208,13 +208,15 @@ class ConversationQualityTest extends TestCase
     {
         $expected = ['professional' => 'professional and courteous', 'friendly' => 'friendly and warm', 'casual' => 'casual and relaxed', 'enthusiastic' => 'enthusiastic and upbeat'];
         foreach ($expected as $style => $phrase) {
-            foreach (['short' => 'usually one or two sentences', 'balanced' => 'usually two to four sentences'] as $length => $lengthPhrase) {
+            foreach (['short' => 'one clear sentence, two only when needed', 'balanced' => 'still normally one or two sentences'] as $length => $lengthPhrase) {
                 $this->setBusiness(['ai_reply_style' => $style, 'ai_response_length' => $length]);
                 $system = $this->say('menu?')->requests[0]['system'];
 
                 $this->assertStringContainsString("- Tone: {$phrase}", $system);
                 $this->assertStringContainsString("- Length: {$length}: {$lengthPhrase}", $system);
                 $this->assertStringContainsString('Length never cuts essential information', $system);
+                $this->assertStringContainsString('For every tone and length: answer what the customer asked directly', $system);
+                $this->assertStringNotContainsString('two to four sentences', $system, 'No setting asks for long routine replies.');
             }
         }
     }
@@ -280,7 +282,9 @@ class ConversationQualityTest extends TestCase
 
         $this->assertStringContainsString('do not ask about delivery, pickup or payment', $system);
         $this->assertStringContainsString('when the customer says they are done or wants to place the order, ask only for what is still missing', $system);
-        $this->assertStringContainsString('Answer what the customer actually asked, directly and first', $system);
+        $this->assertStringContainsString('answer what the customer asked directly, add one essential clarification only if needed, then stop', $system);
+        $this->assertStringContainsString('Do not add: greetings mid-conversation, recaps of the order', $system);
+        $this->assertStringContainsString('give the order number and what its status means in plain words, once (not the raw status label plus an explanation). The result has no delivery time', $system);
     }
 
     // ---- FIX 4: receipts before an order is placed

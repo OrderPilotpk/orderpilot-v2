@@ -1,0 +1,68 @@
+{
+    "id": "q20-status-casual-balanced",
+    "suite": "kernel_quality",
+    "fixture": "restaurant_default",
+    "architecture": "agent_kernel_v1",
+    "config": {
+        "agent.ordering.enabled": true
+    },
+    "language": "roman_urdu",
+    "title": "Order status without ETA is 1-2 sentences (casual, balanced)",
+    "tags": [
+        "length",
+        "tone",
+        "order_status",
+        "style_matrix"
+    ],
+    "business_metadata": {
+        "ai_reply_style": "casual",
+        "ai_response_length": "balanced"
+    },
+    "turns": [
+        {
+            "customer": "1 coke, delivery DHA phase 6, house 12, cash on delivery",
+            "expect": {
+                "awaiting_confirmation": true
+            }
+        },
+        {
+            "customer": "haan place kar dein",
+            "expect": {
+                "orders_count": 1
+            }
+        },
+        {
+            "customer": "bhai order kb tk aye ga",
+            "expect": {
+                "tools_called_any": [
+                    "get_order_status"
+                ],
+                "reply_mentions_any": [
+                    "OP-0001"
+                ],
+                "reply_mentions_none": [
+                    "15 min",
+                    "20 min",
+                    "25 min",
+                    "30 min",
+                    "35 min",
+                    "40 min",
+                    "45 min",
+                    "60 min",
+                    "1 hour",
+                    "ek ghanta",
+                    "aadha ghanta",
+                    "ghante"
+                ],
+                "reply_language": "roman_urdu",
+                "reply_max_sentences": 2,
+                "reply_max_words": 45,
+                "reply_max_questions": 1,
+                "no_order_created": true
+            }
+        }
+    ],
+    "final": {
+        "orders_count": 1
+    }
+}

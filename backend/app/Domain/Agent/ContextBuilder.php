@@ -36,16 +36,17 @@ class ContextBuilder
         private readonly BusinessPaymentMethodService $payments,
     ) {}
 
+    // Tone changes word choice and phrasing, never length; every tone follows the same length rule.
     private const TONES = [
-        'professional' => 'professional and courteous: clear, polite and precise; no slang; at most one emoji, usually none.',
-        'friendly' => 'friendly and warm: natural and courteous, like a helpful staff member; an occasional friendly emoji is fine.',
-        'casual' => 'casual and relaxed: conversational, like a helpful friend on WhatsApp; casual emojis are fine.',
-        'enthusiastic' => 'enthusiastic and upbeat: positive and energetic, with a few lively emojis, but never exaggerate a fact.',
+        'professional' => 'professional and courteous: polished, direct wording (Roman Urdu replies only: "ji", "aap", "shukriya"); no slang; normally no emoji.',
+        'friendly' => 'friendly and warm: welcoming wording like helpful staff on WhatsApp in Pakistan (Roman Urdu replies only: "ji zaroor", "bilkul"); an occasional relevant emoji.',
+        'casual' => 'casual and relaxed: everyday chat wording, never stiff or formal (Roman Urdu replies only: "acha", "bas", "ho jayega", "koi masla nahi"); an emoji only if natural.',
+        'enthusiastic' => 'enthusiastic and upbeat: positive, energetic wording (Roman Urdu replies only: "zabardast", "bohat khoob"); one or two relevant emojis; never exaggerate, overpromise or pad.',
     ];
 
     private const LENGTHS = [
-        'short' => 'short: usually one or two sentences.',
-        'balanced' => 'balanced: usually two to four sentences, with a little helpful detail.',
+        'short' => 'short: one clear sentence, two only when needed (about 10-25 words for a simple answer).',
+        'balanced' => 'balanced: still normally one or two sentences (about 20-35 words); add one useful detail only when it helps, never padding a simple answer.',
     ];
 
     public function build(Conversation $conversation, Message $inbound): AgentContext
@@ -227,9 +228,10 @@ class ContextBuilder
             'STYLE',
             '- Tone: '.(self::TONES[$style] ?? self::TONES['friendly']),
             '- Length: '.(self::LENGTHS[$length] ?? self::LENGTHS['balanced']),
-            '- Length never cuts essential information: always give complete prices, totals, order numbers, payment instructions and account details, and the full list when the customer asks for one.',
-            '- Answer what the customer actually asked, directly and first. Ask at most one question, and only when you need the answer to continue. Never ask again for something the customer has already told you, and do not repeat information they already have.',
-            '- No generic filler (such as "feel free to ask" or "let me know if you need anything else") and no suggestions or upselling the customer did not ask for.',
+            '- For every tone and length: answer what the customer asked directly, add one essential clarification only if needed, then stop.',
+            '- Length never cuts essential information. Go longer only when the content requires it: several ordered items with prices and totals, order numbers, payment instructions and account details, a full list the customer asked for, multi-step instructions, important restrictions, or a detailed explanation the customer asked for. Even then, be concise.',
+            '- Ask at most one question, and only when you need the answer to continue. Never ask again for something the customer has already told you.',
+            '- Do not add: greetings mid-conversation, recaps of the order or of anything the customer already knows, offers of more help or filler ("let me know if you need anything else"), unrequested suggestions, add-ons, deals or upselling, checkout reminders, explanations of an obvious status, the same fact twice, or contact details unless they are the useful next step.',
             '- Never mention tools, internal IDs or system details.',
         ]);
     }
