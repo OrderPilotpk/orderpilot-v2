@@ -595,10 +595,10 @@ export function MenuPage() {
                                 </span>
                               )}
                             </div>
-                            <p className="text-xs text-slate-500 line-clamp-1 mt-0.5">
+                            {/* <p className="text-xs text-slate-500 line-clamp-1 mt-0.5">
                               {item.description}
-                            </p>
-                            {item.aiDetails?.aliases && item.aiDetails.aliases.length > 0 && (
+                            </p> */}
+                            {/* {item.aiDetails?.aliases && item.aiDetails.aliases.length > 0 && (
                               <div className="flex items-center gap-1.5 mt-1.5 flex-wrap">
                                 <span className="text-[10px] uppercase font-bold text-slate-400">
                                   Aliases:
@@ -612,7 +612,7 @@ export function MenuPage() {
                                   </span>
                                 ))}
                               </div>
-                            )}
+                            )} */}
                             {item.aiDetails && (item.aiDetails.dietaryType || item.aiDetails.spiceLevel || item.aiDetails.prepTimeMinutes || item.aiDetails.servingSize) && (
                               <div className="flex items-center gap-1.5 mt-1 flex-wrap text-[10px]">
                                 {item.aiDetails.dietaryType && (
