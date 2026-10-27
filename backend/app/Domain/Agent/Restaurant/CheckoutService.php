@@ -351,6 +351,9 @@ class CheckoutService
     private function orderFacts(RestaurantOrder $order, ToolContext $context): array
     {
         $method = collect($this->payments->getEnabledMethods($context->business))->firstWhere('code', $order->payment_method);
+        // Account details and the owner's note apply to digital payments, whether or not a receipt is mandatory.
+        $digital = $method !== null && $method['code'] !== 'cod';
+        $note = $digital ? trim((string) ($this->payments->resolve($context->business)['instructions'] ?? '')) : '';
 
         return array_filter([
             'order_number' => $order->order_number,
@@ -359,7 +362,9 @@ class CheckoutService
             'fulfillment_type' => $order->fulfillment_type,
             'payment_method' => $method['name'] ?? $order->payment_method,
             'payment_status' => $order->payment_status,
-            'payment_instructions' => $order->payment_status === 'awaiting_receipt' ? ($method['details'] ?? null) : null,
+            'payment_instructions' => $digital ? ($method['details'] ?: null) : null,
+            // Free text from the restaurant: it never changes the payment facts above or receipt_required.
+            'restaurant_payment_note' => $note !== '' ? $note : null,
             'receipt_required' => $order->payment_status === 'awaiting_receipt',
         ], fn ($v) => $v !== null);
     }

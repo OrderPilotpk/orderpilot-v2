@@ -119,12 +119,12 @@ class ConversationQualityTest extends TestCase
         $business->forceFill(['metadata' => array_merge($business->metadata ?? [], $metadata)])->save();
     }
 
-    private function placeJazzCashOrder(string $text = '1 coke pickup jazzcash'): RestaurantOrder
+    private function placeJazzCashOrder(string $text = '1 coke pickup jazzcash', string $method = 'jazzcash'): RestaurantOrder
     {
         $this->script([
             ScriptedLlm::tools([
                 ['add_to_order', ['lines' => [['item_id' => $this->item('Coke'), 'quantity' => 1]]]],
-                ['set_order_details', ['fulfillment_type' => 'pickup', 'payment_method' => 'jazzcash']],
+                ['set_order_details', ['fulfillment_type' => 'pickup', 'payment_method' => $method]],
             ]),
             ScriptedLlm::tool('request_checkout', [], 'call_2'),
             ScriptedLlm::text('Place it?'),
@@ -285,6 +285,80 @@ class ConversationQualityTest extends TestCase
         $this->assertStringContainsString('answer what the customer asked directly, add one essential clarification only if needed, then stop', $system);
         $this->assertStringContainsString('Do not add: greetings mid-conversation, recaps of the order', $system);
         $this->assertStringContainsString('give the order number and what its status means in plain words, once (not the raw status label plus an explanation). The result has no delivery time', $system);
+    }
+
+    // ---- Payment settings: account details, the owner's instructions and the receipt toggle
+
+    /** The confirm_order result the model received when the order was placed. */
+    private function placedFacts(string $method = 'jazzcash'): array
+    {
+        $order = $this->placeJazzCashOrder("1 coke pickup {$method}", $method);
+        $facts = app(AiLlmClient::class)->toolResults(1)[0]['data'];
+        $this->assertSame($order->order_number, $facts['order_number']);
+
+        return $facts;
+    }
+
+    private function paymentSettings(bool $receiptRequired, string $instructions): void
+    {
+        $settings = $this->fixture->business->metadata['payment_settings'];
+        $this->setBusiness(['payment_settings' => array_merge($settings, ['receipt_required' => $receiptRequired, 'instructions' => $instructions])]);
+    }
+
+    public function test_receipt_required_order_gets_account_details_and_the_restaurants_instructions(): void
+    {
+        $this->paymentSettings(true, 'Transfer ke baad screenshot isi chat mein bhej dein.');
+
+        $facts = $this->placedFacts();
+
+        $this->assertSame('awaiting_receipt', RestaurantOrder::sole()->payment_status);
+        $this->assertSame('Account Title: Karachi Grill House, Account Number: 03000000000', $facts['payment_instructions']);
+        $this->assertSame('Transfer ke baad screenshot isi chat mein bhej dein.', $facts['restaurant_payment_note']);
+        $this->assertTrue($facts['receipt_required']);
+    }
+
+    public function test_receipt_optional_order_still_gets_account_details_and_does_not_await_a_receipt(): void
+    {
+        $this->paymentSettings(false, 'Please add your order number as the transfer reference.');
+
+        $facts = $this->placedFacts();
+        $order = RestaurantOrder::sole();
+
+        $this->assertSame('pending', $order->payment_status, 'Digital payment alone does not make a receipt mandatory.');
+        $this->assertSame('Account Title: Karachi Grill House, Account Number: 03000000000', $facts['payment_instructions']);
+        $this->assertSame('Please add your order number as the transfer reference.', $facts['restaurant_payment_note']);
+        $this->assertFalse($facts['receipt_required']);
+
+        // A receipt the customer sends anyway is still accepted, and never marks the order paid.
+        $this->process($this->media());
+        $this->assertSame('verification_pending', $order->fresh()->payment_status);
+    }
+
+    public function test_cash_on_delivery_gets_no_account_details_instructions_or_receipt_request(): void
+    {
+        $this->paymentSettings(true, 'JazzCash 03000000000 par bhej kar screenshot dein.');
+
+        $facts = $this->placedFacts('cod');
+
+        $this->assertSame('pending', RestaurantOrder::sole()->payment_status);
+        $this->assertArrayNotHasKey('payment_instructions', $facts);
+        $this->assertArrayNotHasKey('restaurant_payment_note', $facts);
+        $this->assertFalse($facts['receipt_required']);
+        $this->assertStringNotContainsString('03000000000', json_encode($facts));
+    }
+
+    public function test_blank_instructions_add_no_payment_note(): void
+    {
+        $this->paymentSettings(true, "  \n ");
+
+        $this->assertArrayNotHasKey('restaurant_payment_note', $this->placedFacts());
+    }
+
+    public function test_the_receipt_toggle_outranks_the_restaurants_payment_note_in_guidance(): void
+    {
+        $system = $this->say('menu?')->requests[0]['system'];
+
+        $this->assertStringContainsString('Ask for a payment receipt only when receipt_required is true; when it is false never say a receipt is required, even if the note suggests it.', $system);
     }
 
     // ---- FIX 4: receipts before an order is placed
