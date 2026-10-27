@@ -31,7 +31,6 @@ import {
   Banknote,
   Smartphone,
   Building2,
-  Receipt,
   Upload,
   Trash2,
   Utensils,
@@ -361,7 +360,6 @@ export function SettingsPage() {
   const [bankNumber, setBankNumber] = useState(settings?.paymentSettings?.bank_transfer?.account_number || '');
   const [bankIban, setBankIban] = useState(settings?.paymentSettings?.bank_transfer?.iban || '');
 
-  const [receiptRequired, setReceiptRequired] = useState(settings?.paymentSettings?.receipt_required ?? false);
   const [paymentInstructions, setPaymentInstructions] = useState(
     settings?.paymentSettings?.instructions || ''
   );
@@ -469,7 +467,6 @@ export function SettingsPage() {
       setBankNumber(ps.bank_transfer?.account_number || '');
       setBankIban(ps.bank_transfer?.iban || '');
 
-      setReceiptRequired(ps.receipt_required ?? false);
       if (ps.instructions !== undefined) {
         setPaymentInstructions(ps.instructions || '');
       }
@@ -666,7 +663,6 @@ export function SettingsPage() {
         account_number: bankNumber,
         iban: bankIban,
       },
-      receipt_required: receiptRequired,
       instructions: paymentInstructions,
       default_payment_method: targetDefault,
     };
@@ -2262,24 +2258,6 @@ export function SettingsPage() {
 
               {/* General Payment Policies */}
               <div className="pt-2 space-y-4">
-                <div className="p-4 sm:p-5 rounded-2xl border border-slate-200/80 bg-white space-y-3">
-                  <div className="flex items-center justify-between">
-                    <div className="space-y-0.5">
-                      <div className="flex items-center gap-2 font-bold text-xs sm:text-sm text-slate-900">
-                        <Receipt className="w-4 h-4 text-[#16A34A]" />
-                        <span>Require Payment Receipt / Screenshot</span>
-                      </div>
-                      <p className="text-xs text-slate-500">
-                        Instruct AI bot to ask customers for a payment screenshot/receipt after digital transfers
-                      </p>
-                    </div>
-                    <Switch
-                      checked={receiptRequired}
-                      onCheckedChange={(val) => { setReceiptRequired(val); setIsPaymentsDirty(true); }}
-                    />
-                  </div>
-                </div>
-
                 <div className="space-y-1.5">
                   <label className="text-[11px] font-bold uppercase text-slate-500 block">
                     Payment Instructions for Customers

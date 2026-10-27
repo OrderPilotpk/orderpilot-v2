@@ -8,6 +8,18 @@ use InvalidArgumentException;
 
 class BusinessPaymentMethodService
 {
+    /** Manual digital payments: a receipt is always needed before staff can verify them. */
+    public const RECEIPT_METHODS = ['jazzcash', 'easypaisa', 'bank_transfer'];
+
+    /**
+     * The one payment-receipt rule for every channel, from the canonical method code only.
+     * No business setting or client input can change it (the old payment_settings.receipt_required is ignored).
+     */
+    public static function requiresReceipt(?string $code): bool
+    {
+        return in_array($code, self::RECEIPT_METHODS, true);
+    }
+
     /**
      * Resolve all enabled payment methods and instructions for a business.
      */
@@ -54,7 +66,7 @@ class BusinessPaymentMethodService
                     'code' => 'cod',
                     'name' => 'Cash on Delivery (COD)',
                     'details' => 'Pay cash upon delivery.',
-                    'requires_receipt' => false,
+                    'requires_receipt' => self::requiresReceipt('cod'),
                 ];
             }
 
@@ -75,7 +87,7 @@ class BusinessPaymentMethodService
                         'details' => implode(', ', $detailsParts),
                         'account_title' => $title ?: null,
                         'account_number' => $number ?: null,
-                        'requires_receipt' => !empty($paymentSettings['receipt_required']),
+                        'requires_receipt' => self::requiresReceipt('jazzcash'),
                     ];
                 }
             }
@@ -97,7 +109,7 @@ class BusinessPaymentMethodService
                         'details' => implode(', ', $detailsParts),
                         'account_title' => $title ?: null,
                         'account_number' => $number ?: null,
-                        'requires_receipt' => !empty($paymentSettings['receipt_required']),
+                        'requires_receipt' => self::requiresReceipt('easypaisa'),
                     ];
                 }
             }
@@ -129,7 +141,7 @@ class BusinessPaymentMethodService
                         'account_title' => $title ?: null,
                         'account_number' => $number ?: null,
                         'iban' => $iban ?: null,
-                        'requires_receipt' => !empty($paymentSettings['receipt_required']),
+                        'requires_receipt' => self::requiresReceipt('bank_transfer'),
                     ];
                 }
             }
@@ -162,7 +174,7 @@ class BusinessPaymentMethodService
                         return [
                             'method' => $defaultCode,
                             'details' => $m,
-                            'requires_receipt' => $m['requires_receipt'] ?? false,
+                            'requires_receipt' => self::requiresReceipt($defaultCode),
                         ];
                     }
                 }
@@ -198,12 +210,10 @@ class BusinessPaymentMethodService
             throw new InvalidArgumentException("PAYMENT_CONFIGURATION_INCOMPLETE: Payment method '{$resolvedCode}' has incomplete account details.");
         }
 
-        $receiptRequired = $matched['requires_receipt'] ?? false;
-
         return [
             'method' => $resolvedCode,
             'details' => $matched,
-            'requires_receipt' => $receiptRequired,
+            'requires_receipt' => self::requiresReceipt($resolvedCode),
         ];
     }
 }

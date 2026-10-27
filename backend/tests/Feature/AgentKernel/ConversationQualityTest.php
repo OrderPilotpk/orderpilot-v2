@@ -299,15 +299,19 @@ class ConversationQualityTest extends TestCase
         return $facts;
     }
 
-    private function paymentSettings(bool $receiptRequired, string $instructions): void
+    /** @param  bool|null  $legacyReceiptRequired  the removed dashboard toggle, as still stored by older businesses */
+    private function paymentSettings(string $instructions, ?bool $legacyReceiptRequired = null): void
     {
-        $settings = $this->fixture->business->metadata['payment_settings'];
-        $this->setBusiness(['payment_settings' => array_merge($settings, ['receipt_required' => $receiptRequired, 'instructions' => $instructions])]);
+        $settings = array_merge($this->fixture->business->metadata['payment_settings'], ['instructions' => $instructions]);
+        if ($legacyReceiptRequired !== null) {
+            $settings['receipt_required'] = $legacyReceiptRequired;
+        }
+        $this->setBusiness(['payment_settings' => $settings]);
     }
 
-    public function test_receipt_required_order_gets_account_details_and_the_restaurants_instructions(): void
+    public function test_digital_order_gets_account_details_the_restaurants_instructions_and_a_receipt_requirement(): void
     {
-        $this->paymentSettings(true, 'Transfer ke baad screenshot isi chat mein bhej dein.');
+        $this->paymentSettings('Transfer ke baad screenshot isi chat mein bhej dein.');
 
         $facts = $this->placedFacts();
 
@@ -317,26 +321,26 @@ class ConversationQualityTest extends TestCase
         $this->assertTrue($facts['receipt_required']);
     }
 
-    public function test_receipt_optional_order_still_gets_account_details_and_does_not_await_a_receipt(): void
+    public function test_a_stale_receipt_setting_turned_off_cannot_skip_the_receipt(): void
     {
-        $this->paymentSettings(false, 'Please add your order number as the transfer reference.');
+        $this->paymentSettings('Please add your order number as the transfer reference.', legacyReceiptRequired: false);
 
         $facts = $this->placedFacts();
         $order = RestaurantOrder::sole();
 
-        $this->assertSame('pending', $order->payment_status, 'Digital payment alone does not make a receipt mandatory.');
+        $this->assertSame('awaiting_receipt', $order->payment_status, 'Digital payments always await a receipt.');
         $this->assertSame('Account Title: Karachi Grill House, Account Number: 03000000000', $facts['payment_instructions']);
         $this->assertSame('Please add your order number as the transfer reference.', $facts['restaurant_payment_note']);
-        $this->assertFalse($facts['receipt_required']);
+        $this->assertTrue($facts['receipt_required']);
 
-        // A receipt the customer sends anyway is still accepted, and never marks the order paid.
+        // The receipt moves the order to verification, never to paid.
         $this->process($this->media());
         $this->assertSame('verification_pending', $order->fresh()->payment_status);
     }
 
     public function test_cash_on_delivery_gets_no_account_details_instructions_or_receipt_request(): void
     {
-        $this->paymentSettings(true, 'JazzCash 03000000000 par bhej kar screenshot dein.');
+        $this->paymentSettings('JazzCash 03000000000 par bhej kar screenshot dein.');
 
         $facts = $this->placedFacts('cod');
 
@@ -349,16 +353,17 @@ class ConversationQualityTest extends TestCase
 
     public function test_blank_instructions_add_no_payment_note(): void
     {
-        $this->paymentSettings(true, "  \n ");
+        $this->paymentSettings("  \n ");
 
         $this->assertArrayNotHasKey('restaurant_payment_note', $this->placedFacts());
     }
 
-    public function test_the_receipt_toggle_outranks_the_restaurants_payment_note_in_guidance(): void
+    public function test_guidance_requests_a_receipt_for_digital_payments_whatever_the_note_says(): void
     {
         $system = $this->say('menu?')->requests[0]['system'];
 
-        $this->assertStringContainsString('Ask for a payment receipt only when receipt_required is true; when it is false never say a receipt is required, even if the note suggests it.', $system);
+        $this->assertStringContainsString('When receipt_required is true (JazzCash, EasyPaisa, bank transfer), ask the customer to send the payment receipt or screenshot here after paying, whatever the note says; when it is false (cash), never ask for a receipt. Never ask for a receipt before the order is placed.', $system);
+        $this->assertStringNotContainsString('payment_settings', $system);
     }
 
     // ---- FIX 4: receipts before an order is placed

@@ -87,7 +87,6 @@ const dummyWorkspace = {
     jazzcash: { enabled: false, account_title: '', account_number: '' },
     easypaisa: { enabled: false, account_title: '', account_number: '' },
     bank_transfer: { enabled: false, bank_name: '', account_title: '', account_number: '', iban: '' },
-    receipt_required: false,
     instructions: '',
     default_payment_method: 'cod',
   },
@@ -278,6 +277,35 @@ describe('Settings & Delivery Zone Independent Save Component Tests', () => {
         });
       });
       expect(toast.success).toHaveBeenCalledWith('Payment settings saved successfully.');
+    });
+
+    it('4b. Receipt toggle is gone and the save payload never carries receipt_required, even from legacy settings', async () => {
+      const legacyWorkspace = {
+        ...dummyWorkspace,
+        paymentSettings: { ...dummyWorkspace.paymentSettings, receipt_required: false } as any,
+      };
+      (workspaceApi.getWorkspace as any).mockResolvedValue(legacyWorkspace);
+      (workspaceApi.updateWorkspace as any).mockResolvedValueOnce({ ...legacyWorkspace });
+
+      renderWithProviders(<SettingsPage />, ['/?tab=payments']);
+
+      await waitFor(() => {
+        expect(screen.getByText('Cash on Delivery (COD)')).toBeDefined();
+      });
+      expect(screen.queryByText(/Require Payment Receipt/i)).toBeNull();
+
+      fireEvent.change(screen.getByPlaceholderText(/Payment karne ke baad receipt/i), {
+        target: { value: 'Order number transfer note mein likhein.' },
+      });
+      fireEvent.click(screen.getByRole('button', { name: /Save Payment Settings/i }));
+
+      await waitFor(() => {
+        expect(workspaceApi.updateWorkspace).toHaveBeenCalledWith({
+          paymentSettings: expect.objectContaining({ instructions: 'Order number transfer note mein likhein.' }),
+        });
+      });
+      const sent = (workspaceApi.updateWorkspace as any).mock.calls.at(-1)[0].paymentSettings;
+      expect(sent).not.toHaveProperty('receipt_required');
     });
 
     it('5. Disable configured default: no stale default remains (default_payment_method is null)', async () => {

@@ -723,7 +723,7 @@ class RestaurantOrderService
             'payment_status' => $order->payment_status,
             'delivery_address' => $order->delivery_address,
             'delivery_area' => $order->area,
-            'requires_receipt' => $order->payment_status === 'awaiting_receipt',
+            'requires_receipt' => BusinessPaymentMethodService::requiresReceipt($order->payment_method),
             'fulfillment_type' => $order->fulfillment_type,
             'currency' => $order->business?->currency ?? 'PKR',
             'items_count' => count($items),
@@ -733,7 +733,7 @@ class RestaurantOrderService
             'total' => (float) $order->total,
             'placed_at' => $order->placed_at?->toIso8601String(),
             'is_replay' => $isDuplicate,
-            'instructions' => $order->payment_status === 'awaiting_receipt'
+            'instructions' => BusinessPaymentMethodService::requiresReceipt($order->payment_method)
                 ? "Order {$order->order_number} has been placed in pending state. Payment method is {$order->payment_method}. Provide account details to customer and instruct: 'Payment ke baad receipt/screenshot bhej dein. Payment verify hone ke baad order confirm hoga.' Do NOT say the order is confirmed."
                 : "Order {$order->order_number} has been placed with Cash on Delivery. Total bill is {$order->total} PKR. State that order has been received.",
         ];
