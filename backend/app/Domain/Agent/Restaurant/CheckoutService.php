@@ -351,9 +351,10 @@ class CheckoutService
     private function orderFacts(RestaurantOrder $order, ToolContext $context): array
     {
         $method = collect($this->payments->getEnabledMethods($context->business))->firstWhere('code', $order->payment_method);
-        // Account details and the owner's note apply to digital payments, which always need a receipt.
-        $digital = $method !== null && BusinessPaymentMethodService::requiresReceipt($method['code']);
-        $note = $digital ? trim((string) ($this->payments->resolve($context->business)['instructions'] ?? '')) : '';
+        $receipt = BusinessPaymentMethodService::receiptState($order);
+        // Account details and the owner's note matter only while the customer still has to pay and send a receipt.
+        $payNow = $method !== null && BusinessPaymentMethodService::requiresReceipt($method['code']) && BusinessPaymentMethodService::receiptOutstanding($receipt);
+        $note = $payNow ? trim((string) ($this->payments->resolve($context->business)['instructions'] ?? '')) : '';
 
         return array_filter([
             'order_number' => $order->order_number,
@@ -362,10 +363,12 @@ class CheckoutService
             'fulfillment_type' => $order->fulfillment_type,
             'payment_method' => $method['name'] ?? $order->payment_method,
             'payment_status' => $order->payment_status,
-            'payment_instructions' => $digital ? ($method['details'] ?: null) : null,
+            'payment_instructions' => $payNow ? ($method['details'] ?: null) : null,
             // Free text from the restaurant: it never changes the payment facts above or receipt_required.
             'restaurant_payment_note' => $note !== '' ? $note : null,
+            // Policy for the method, and where this order's receipt actually stands (e.g. on a replayed confirmation).
             'receipt_required' => BusinessPaymentMethodService::requiresReceipt($order->payment_method),
+            'receipt_status' => $receipt,
         ], fn ($v) => $v !== null);
     }
 }

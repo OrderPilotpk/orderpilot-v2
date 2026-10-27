@@ -587,7 +587,7 @@ class ProcessConversationMessage implements ShouldQueue
             );
 
             if ($isMediaMessage) {
-                $manualPaymentMethods = ['jazzcash', 'easypaisa', 'bank_transfer', 'online', 'bank'];
+                $manualPaymentMethods = BusinessPaymentMethodService::receiptMethods();
                 $cutoff = now()->subHours(48);
 
                 // 1. Prefer current conversation order

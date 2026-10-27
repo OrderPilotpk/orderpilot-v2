@@ -362,7 +362,7 @@ class ConversationQualityTest extends TestCase
     {
         $system = $this->say('menu?')->requests[0]['system'];
 
-        $this->assertStringContainsString('When receipt_required is true (JazzCash, EasyPaisa, bank transfer), ask the customer to send the payment receipt or screenshot here after paying, whatever the note says; when it is false (cash), never ask for a receipt. Never ask for a receipt before the order is placed.', $system);
+        $this->assertStringContainsString('Follow receipt_status, whatever the note says: "required" means ask the customer to send the payment receipt or screenshot here after paying; "resubmit" means ask for a clear replacement; "submitted" means the receipt is already being verified; "verified" means the payment is already confirmed; for any other value never ask for a receipt. Never ask for a receipt before the order is placed.', $system);
         $this->assertStringNotContainsString('payment_settings', $system);
     }
 

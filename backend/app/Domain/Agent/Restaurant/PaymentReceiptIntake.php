@@ -9,6 +9,7 @@ use App\Models\Cart;
 use App\Models\Conversation;
 use App\Models\Message;
 use App\Models\RestaurantOrder;
+use App\Services\BusinessPaymentMethodService;
 use App\Services\InboundMediaStorage;
 use App\Services\PaymentReceiptStorageService;
 use Illuminate\Database\Eloquent\Builder;
@@ -34,9 +35,6 @@ use Throwable;
  */
 class PaymentReceiptIntake
 {
-    /** Payment methods that need a receipt (as in the existing bot). */
-    private const MANUAL_METHODS = ['jazzcash', 'easypaisa', 'bank_transfer', 'online', 'bank'];
-
     /** Payment states that accept a (re)submitted receipt. */
     private const AWAITING = ['awaiting_receipt', 'rejected', 'pending'];
 
@@ -215,7 +213,7 @@ class PaymentReceiptIntake
     private function eligible(Conversation $conversation): Builder
     {
         return $this->customerOrders($conversation)
-            ->whereIn('payment_method', self::MANUAL_METHODS)
+            ->whereIn('payment_method', BusinessPaymentMethodService::receiptMethods())
             ->whereIn('payment_status', self::AWAITING)
             ->whereIn('status', RestaurantOrderStateMachine::activeStatuses())
             ->latest();
