@@ -2,14 +2,19 @@
 
 namespace Tests\Feature;
 
+use App\Domain\Agent\Restaurant\CheckoutService;
+use App\Domain\Agent\Tools\ToolContext;
+use App\Domain\AI\Services\CatalogFactualValidator;
 use App\Domain\Restaurant\Services\OrderAuthorizationContext;
 use App\Domain\Restaurant\Services\RestaurantOrderActionService;
 use App\Domain\Restaurant\Services\RestaurantOrderService;
 use App\Models\Business;
 use App\Models\BusinessMember;
+use App\Models\Conversation;
 use App\Models\Customer;
 use App\Models\MenuCategory;
 use App\Models\MenuItem;
+use App\Models\RestaurantOrder;
 use App\Models\User;
 use App\Services\BusinessPaymentMethodService;
 use App\Services\BusinessProfileService;
@@ -118,5 +123,152 @@ class MandatoryDigitalReceiptPolicyTest extends TestCase
             $this->assertSame($before, $order->fresh()->payment_status);
             $this->assertNull($order->fresh()->payment_verified_at);
         }
+    }
+
+    // ---- Stored orders: historical method codes and the receipt's actual state
+
+    /** An order as it already exists in the database (no creation-time validation), e.g. from before this policy. */
+    private function storedOrder(string $method, string $paymentStatus, array $extra = []): RestaurantOrder
+    {
+        $customer = Customer::firstOrCreate(['business_id' => $this->business->id, 'phone' => '+923001234500'], ['name' => 'Policy Customer']);
+        $conversation = Conversation::firstOrCreate(['business_id' => $this->business->id, 'customer_id' => $customer->id], ['channel' => 'test', 'handling_mode' => 'ai']);
+
+        return RestaurantOrder::create(array_merge([
+            'business_id' => $this->business->id,
+            'customer_id' => $customer->id,
+            'conversation_id' => $conversation->id,
+            'order_number' => 'OP-HIST-'.(RestaurantOrder::count() + 1),
+            'status' => 'new',
+            'fulfillment_type' => 'pickup',
+            'subtotal' => 450, 'delivery_fee' => 0, 'discount' => 0, 'total' => 450,
+            'payment_method' => $method,
+            'payment_status' => $paymentStatus,
+            'placed_at' => now(),
+        ], $extra));
+    }
+
+    private function legacyResult(RestaurantOrder $order): array
+    {
+        return app(RestaurantOrderService::class)->formatForAi($order->fresh(), true);
+    }
+
+    private function kernelFacts(RestaurantOrder $order): array
+    {
+        $facts = new \ReflectionMethod(CheckoutService::class, 'orderFacts');
+
+        return $facts->invoke(app(CheckoutService::class), $order->fresh(), new ToolContext($this->business, $order->conversation, null));
+    }
+
+    public function test_historical_digital_codes_still_need_receipts_and_are_never_described_as_cash(): void
+    {
+        foreach (['bank', 'online', 'manual_online', ' BANK '] as $code) {
+            $this->assertTrue(BusinessPaymentMethodService::requiresReceipt($code), $code);
+            $this->assertFalse(BusinessPaymentMethodService::isCash($code), $code);
+        }
+        $this->assertEqualsCanonicalizing(['jazzcash', 'easypaisa', 'bank_transfer', 'online', 'bank', 'manual_online'], BusinessPaymentMethodService::receiptMethods());
+
+        foreach (['bank', 'online', 'manual_online'] as $code) {
+            $result = $this->legacyResult($this->storedOrder($code, 'pending'));
+
+            $this->assertTrue($result['requires_receipt'], $code);
+            $this->assertSame(BusinessPaymentMethodService::RECEIPT_REQUIRED, $result['receipt_status'], $code);
+            $this->assertStringContainsString('receipt/screenshot bhej dein', $result['instructions'], $code);
+            $this->assertStringNotContainsString('Cash on Delivery', $result['instructions'], $code);
+        }
+
+        // New orders still only take the canonical codes.
+        $this->assertSame('bank_transfer', app(BusinessPaymentMethodService::class)->validateForOrder($this->business, 'bank')['method']);
+        foreach (['online', 'manual_online'] as $code) {
+            try {
+                app(BusinessPaymentMethodService::class)->validateForOrder($this->business, $code);
+                $this->fail("{$code} was accepted for a new order.");
+            } catch (InvalidArgumentException $e) {
+                $this->assertStringStartsWith('INVALID_PAYMENT_METHOD', $e->getMessage());
+            }
+        }
+    }
+
+    public function test_an_unknown_stored_method_is_not_treated_as_cash(): void
+    {
+        $result = $this->legacyResult($this->storedOrder('card', 'pending'));
+
+        $this->assertFalse($result['requires_receipt']);
+        $this->assertSame(BusinessPaymentMethodService::RECEIPT_NOT_APPLICABLE, $result['receipt_status']);
+        $this->assertStringNotContainsString('Cash on Delivery', $result['instructions']);
+        $this->assertStringContainsString('Do NOT ask for a payment receipt', $result['instructions']);
+    }
+
+    public function test_replayed_digital_orders_follow_the_receipts_actual_state(): void
+    {
+        $cases = [
+            'paid' => ['paid', [], BusinessPaymentMethodService::RECEIPT_VERIFIED, 'payment has already been verified'],
+            'under review' => ['verification_pending', ['payment_receipt_path' => 'private/payment_receipts/r1.jpg'], BusinessPaymentMethodService::RECEIPT_SUBMITTED, 'already been received'],
+            'historical pending with a receipt' => ['pending', ['payment_receipt_path' => 'private/payment_receipts/r2.jpg'], BusinessPaymentMethodService::RECEIPT_SUBMITTED, 'already been received'],
+            'historical pending without a receipt' => ['pending', [], BusinessPaymentMethodService::RECEIPT_REQUIRED, 'receipt/screenshot bhej dein'],
+            'awaiting' => ['awaiting_receipt', [], BusinessPaymentMethodService::RECEIPT_REQUIRED, 'receipt/screenshot bhej dein'],
+            'rejected' => ['rejected', [], BusinessPaymentMethodService::RECEIPT_RESUBMIT, 'clear replacement receipt/screenshot'],
+            'cancelled' => ['awaiting_receipt', ['status' => 'cancelled'], BusinessPaymentMethodService::RECEIPT_ORDER_CLOSED, 'is cancelled'],
+            'completed and paid' => ['paid', ['status' => 'completed'], BusinessPaymentMethodService::RECEIPT_VERIFIED, 'payment has already been verified'],
+        ];
+
+        foreach ($cases as $label => [$paymentStatus, $extra, $state, $phrase]) {
+            $order = $this->storedOrder('jazzcash', $paymentStatus, $extra);
+            $legacy = $this->legacyResult($order);
+            $kernel = $this->kernelFacts($order);
+            $outstanding = BusinessPaymentMethodService::receiptOutstanding($state);
+
+            $this->assertTrue($legacy['requires_receipt'], "{$label}: the method always needs a receipt");
+            $this->assertSame($state, $legacy['receipt_status'], $label);
+            $this->assertStringContainsString($phrase, $legacy['instructions'], $label);
+            if (! $outstanding) {
+                $this->assertStringNotContainsString('bhej dein', $legacy['instructions'], "{$label}: no new receipt is requested");
+                $this->assertStringNotContainsString('pending state', $legacy['instructions'], $label);
+            }
+
+            $this->assertTrue($kernel['receipt_required'], $label);
+            $this->assertSame($state, $kernel['receipt_status'], $label);
+            $this->assertSame($outstanding, array_key_exists('payment_instructions', $kernel), "{$label}: account details only while payment evidence is outstanding");
+            $this->assertSame($paymentStatus, $order->fresh()->payment_status, "{$label}: the stored order is not changed");
+        }
+    }
+
+    public function test_cash_orders_are_unchanged(): void
+    {
+        $order = $this->storedOrder('cod', 'pending');
+        $legacy = $this->legacyResult($order);
+        $kernel = $this->kernelFacts($order);
+
+        $this->assertFalse($legacy['requires_receipt']);
+        $this->assertSame(BusinessPaymentMethodService::RECEIPT_NOT_APPLICABLE, $legacy['receipt_status']);
+        $this->assertSame("Order {$order->order_number} has been placed with Cash on Delivery. Total bill is {$order->total} PKR. State that order has been received.", $legacy['instructions']);
+        $this->assertFalse($kernel['receipt_required']);
+        $this->assertSame(BusinessPaymentMethodService::RECEIPT_NOT_APPLICABLE, $kernel['receipt_status']);
+        $this->assertArrayNotHasKey('payment_instructions', $kernel);
+    }
+
+    public function test_the_reply_validator_never_demands_a_receipt_for_an_already_paid_replay(): void
+    {
+        $validator = new CatalogFactualValidator;
+        $check = function (RestaurantOrder $order, string $reply) use ($validator) {
+            return $validator->validate($reply, 'order confirm', [
+                'business_id' => (string) $this->business->id,
+                'conversation_id' => (string) $order->conversation_id,
+                'target_language' => 'romanUrdu',
+            ], [['tool' => 'Create_Order', 'result' => ['success' => true] + $this->legacyResult($order)]]);
+        };
+
+        $paid = $this->storedOrder('jazzcash', 'paid');
+        $result = $check($paid, "Aap ka order #{$paid->order_number} pehle se place hai aur payment verify ho chuki hai.");
+        $this->assertNotContains('payment_receipt_verification_required', $result['violations'] ?? []);
+        $this->assertStringNotContainsString('receipt/screenshot share', $result['reply']);
+
+        $submitted = $this->storedOrder('bank_transfer', 'verification_pending', ['payment_receipt_path' => 'private/payment_receipts/r3.jpg']);
+        $result = $check($submitted, "Order #{$submitted->order_number} ki receipt mil gayi hai, verification jari hai.");
+        $this->assertNotContains('payment_receipt_verification_required', $result['violations'] ?? []);
+
+        // An outstanding receipt is still enforced.
+        $awaiting = $this->storedOrder('easypaisa', 'awaiting_receipt');
+        $result = $check($awaiting, "Order #{$awaiting->order_number} place ho gaya, payment verify ho gayi hai.");
+        $this->assertContains('payment_receipt_verification_required', $result['violations']);
     }
 }

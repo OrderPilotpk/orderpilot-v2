@@ -3,7 +3,9 @@
 namespace App\Services;
 
 use App\Domain\Restaurant\Services\PaymentMethodResolver;
+use App\Domain\Restaurant\Services\RestaurantOrderStateMachine;
 use App\Models\Business;
+use App\Models\RestaurantOrder;
 use InvalidArgumentException;
 
 class BusinessPaymentMethodService
@@ -12,12 +14,76 @@ class BusinessPaymentMethodService
     public const RECEIPT_METHODS = ['jazzcash', 'easypaisa', 'bank_transfer'];
 
     /**
-     * The one payment-receipt rule for every channel, from the canonical method code only.
+     * Digital codes stored on older orders (as verifyPayment() and the order state machine
+     * recognise them). They classify existing orders only; new orders accept canonical codes.
+     */
+    public const HISTORICAL_RECEIPT_METHODS = ['online', 'bank', 'manual_online'];
+
+    /** Cash codes, current and historical. Anything else is never assumed to be cash. */
+    public const CASH_METHODS = ['cod', 'cash'];
+
+    // Where an order's receipt stands right now (the method rule says whether one is ever needed).
+    public const RECEIPT_NOT_APPLICABLE = 'not_applicable';
+
+    public const RECEIPT_REQUIRED = 'required';
+
+    public const RECEIPT_RESUBMIT = 'resubmit';
+
+    public const RECEIPT_SUBMITTED = 'submitted';
+
+    public const RECEIPT_VERIFIED = 'verified';
+
+    public const RECEIPT_ORDER_CLOSED = 'order_closed';
+
+    public const RECEIPT_UNRESOLVED = 'unresolved';
+
+    /**
+     * The one payment-receipt rule for every channel, from the payment method only.
      * No business setting or client input can change it (the old payment_settings.receipt_required is ignored).
      */
     public static function requiresReceipt(?string $code): bool
     {
-        return in_array($code, self::RECEIPT_METHODS, true);
+        $code = strtolower(trim((string) $code));
+
+        return in_array($code, self::RECEIPT_METHODS, true) || in_array($code, self::HISTORICAL_RECEIPT_METHODS, true);
+    }
+
+    /** Every stored method code that takes a receipt, for queries over existing orders. */
+    public static function receiptMethods(): array
+    {
+        return [...self::RECEIPT_METHODS, ...self::HISTORICAL_RECEIPT_METHODS];
+    }
+
+    public static function isCash(?string $code): bool
+    {
+        return in_array(strtolower(trim((string) $code)), self::CASH_METHODS, true);
+    }
+
+    /**
+     * Whether a receipt is outstanding for this order, from its actual payment and lifecycle state.
+     * Only RECEIPT_REQUIRED and RECEIPT_RESUBMIT ask the customer for evidence.
+     */
+    public static function receiptState(RestaurantOrder $order): string
+    {
+        if (! self::requiresReceipt($order->payment_method)) {
+            return self::RECEIPT_NOT_APPLICABLE;
+        }
+
+        return match (true) {
+            $order->payment_status === 'paid' => self::RECEIPT_VERIFIED,
+            ! RestaurantOrderStateMachine::isActive((string) $order->status) => self::RECEIPT_ORDER_CLOSED,
+            $order->payment_status === 'verification_pending' => self::RECEIPT_SUBMITTED,
+            $order->payment_status === 'awaiting_receipt' => self::RECEIPT_REQUIRED,
+            // Placed before receipts were mandatory: it still needs one unless one is already attached.
+            $order->payment_status === 'pending' => empty($order->payment_receipt_path) ? self::RECEIPT_REQUIRED : self::RECEIPT_SUBMITTED,
+            $order->payment_status === 'rejected' => self::RECEIPT_RESUBMIT,
+            default => self::RECEIPT_UNRESOLVED,
+        };
+    }
+
+    public static function receiptOutstanding(string $state): bool
+    {
+        return in_array($state, [self::RECEIPT_REQUIRED, self::RECEIPT_RESUBMIT], true);
     }
 
     /**
