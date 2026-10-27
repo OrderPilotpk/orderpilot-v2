@@ -153,6 +153,7 @@ class CommercialStatementMembershipMigrationTest extends TestCase
             'is_active' => true,
             'approval_status' => 'approved',
         ]);
+        $this->provisionPayPerOrderContract($business, now()->subYears(2));
         app(CommercialPricingVersionService::class)->create($business->id, [
             'billing_model' => 'percentage',
             'rate_basis_points' => 1000,

@@ -5,6 +5,7 @@ namespace App\Domain\CommercialBilling;
 use App\Jobs\GenerateCommercialStatementPdf;
 use App\Models\BillingAdjustment;
 use App\Models\Business;
+use App\Models\BusinessBillingContract;
 use App\Models\BusinessBillingStatement;
 use App\Models\BusinessBillingStatementItem;
 use App\Models\CommercialBillingCollection;
@@ -49,6 +50,9 @@ final class CommercialStatementService
             }
 
             if (! $statement) {
+                if (! $this->hasPpoContractDuringPeriod($businessId, $periodStart, $periodEnd)) {
+                    throw new CommercialAccountingException('COMMERCIAL_STATEMENT_PERIOD_NOT_PPO: New commercial statements require historical PPO eligibility in the requested period.');
+                }
                 try {
                     $statement = BusinessBillingStatement::withoutGlobalScopes()->create([
                         'business_id' => $businessId,
@@ -99,6 +103,9 @@ final class CommercialStatementService
                 }
                 if ($current->statement_status !== BusinessBillingStatement::STATUS_OPEN) {
                     throw new CommercialAccountingException('COMMERCIAL_STATEMENT_NOT_OPEN: Only open statements can be finalized.');
+                }
+                if (! $this->hasPpoContractDuringPeriod($businessId, $current->period_start, $current->period_end)) {
+                    throw new CommercialAccountingException('COMMERCIAL_STATEMENT_PERIOD_NOT_PPO: Open commercial statements require historical PPO eligibility before finalization.');
                 }
 
                 $entries = $this->entriesForPeriod($current, false, true);
@@ -254,12 +261,23 @@ final class CommercialStatementService
     {
         $query = OrderBillingEntry::withoutGlobalScopes()
             ->with('order')
-            ->where('business_id', $statement->business_id)
-            ->where('billing_status', OrderBillingEntry::STATUS_CHARGED)
-            ->whereHas('order', function ($query) use ($statement) {
-                $query->where('business_id', $statement->business_id)
-                    ->where('completed_at', '>=', $statement->period_start)
-                    ->where('completed_at', '<', $statement->period_end);
+            ->select('order_billing_entries.*')
+            ->join('restaurant_orders', 'restaurant_orders.id', '=', 'order_billing_entries.restaurant_order_id')
+            ->where('order_billing_entries.business_id', $statement->business_id)
+            ->where('order_billing_entries.billing_status', OrderBillingEntry::STATUS_CHARGED)
+            ->where('restaurant_orders.business_id', $statement->business_id)
+            ->where('restaurant_orders.completed_at', '>=', $statement->period_start)
+            ->where('restaurant_orders.completed_at', '<', $statement->period_end)
+            ->whereExists(function ($contractQuery): void {
+                $contractQuery->selectRaw('1')
+                    ->from('business_billing_contracts')
+                    ->whereColumn('business_billing_contracts.business_id', 'order_billing_entries.business_id')
+                    ->where('business_billing_contracts.billing_model', BusinessBillingContract::MODEL_PAY_PER_ORDER)
+                    ->whereColumn('business_billing_contracts.effective_from', '<=', 'restaurant_orders.completed_at')
+                    ->where(function ($periodQuery): void {
+                        $periodQuery->whereNull('business_billing_contracts.effective_until')
+                            ->orWhereColumn('business_billing_contracts.effective_until', '>', 'restaurant_orders.completed_at');
+                    });
             });
         if ($excludeClaimed) {
             $query->whereDoesntHave('statementItem');
@@ -269,6 +287,19 @@ final class CommercialStatementService
         }
 
         return $query->get();
+    }
+
+    private function hasPpoContractDuringPeriod(string $businessId, CarbonInterface $periodStart, CarbonInterface $periodEnd): bool
+    {
+        return BusinessBillingContract::withoutGlobalScopes()
+            ->where('business_id', $businessId)
+            ->where('billing_model', BusinessBillingContract::MODEL_PAY_PER_ORDER)
+            ->where('effective_from', '<', $periodEnd)
+            ->where(function ($query) use ($periodStart): void {
+                $query->whereNull('effective_until')
+                    ->orWhere('effective_until', '>', $periodStart);
+            })
+            ->exists();
     }
 
     private function nextStatementNumber(string $businessId, CarbonInterface $periodStart): string

@@ -236,6 +236,7 @@ class CommercialPaymentProofTest extends TestCase
     private function businessWithMember(string $suffix): array
     {
         $business = Business::create(['name' => 'Payment Proof '.$suffix.' '.uniqid(), 'slug' => 'payment-proof-'.$suffix.'-'.uniqid(), 'type' => 'restaurant', 'phone' => '+923001234567', 'currency' => 'PKR', 'is_active' => true, 'approval_status' => 'approved']);
+        $this->provisionPayPerOrderContract($business);
         $owner = User::factory()->create();
         BusinessMember::create(['business_id' => $business->id, 'user_id' => $owner->id, 'role' => 'owner', 'is_active' => true]);
 

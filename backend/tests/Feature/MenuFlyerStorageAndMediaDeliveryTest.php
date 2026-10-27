@@ -41,6 +41,7 @@ class MenuFlyerStorageAndMediaDeliveryTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
+        config(['services.whatsapp_gateway.url' => 'http://localhost:3001']);
         $this->bindDeterministicGeminiRuntimeForNonProviderTest();
 
         Artisan::call('ai:sync-pricing-catalog');

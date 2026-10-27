@@ -133,6 +133,7 @@ class CommercialPaymentApiTest extends TestCase
             'is_active' => true,
             'approval_status' => 'approved',
         ]);
+        $this->provisionPayPerOrderContract($business);
         $owner = User::factory()->create();
         BusinessMember::create(['business_id' => $business->id, 'user_id' => $owner->id, 'role' => 'owner', 'is_active' => true]);
 

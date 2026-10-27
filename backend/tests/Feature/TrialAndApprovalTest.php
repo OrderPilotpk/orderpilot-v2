@@ -84,6 +84,7 @@ class TrialAndApprovalTest extends TestCase
         // Approve business
         $approveRes = $this->actingAs($superAdmin)
             ->postJson("/api/v1/superadmin/businesses/{$business->id}/approve", [
+                'billing_model' => 'pay_per_order',
                 'plan_id' => 'business',
                 'trial_days' => 3,
             ]);
@@ -133,7 +134,9 @@ class TrialAndApprovalTest extends TestCase
         $signupRes->assertStatus(201);
 
         $business = Business::where('name', 'Expired Diner')->first();
-        $this->actingAs($superAdmin)->postJson("/api/v1/superadmin/businesses/{$business->id}/approve");
+        $this->actingAs($superAdmin)->postJson("/api/v1/superadmin/businesses/{$business->id}/approve", [
+            'billing_model' => 'pay_per_order',
+        ]);
 
         // Manually simulate trial expiration (set trial_ends_at 4 days ago)
         $business->trial_ends_at = now()->subDays(4);
@@ -165,6 +168,7 @@ class TrialAndApprovalTest extends TestCase
             'business_type' => 'restaurant',
             'plan_id' => 'business',
             'activate_immediately' => true,
+            'billing_model' => 'pay_per_order',
         ]);
 
         $createRes->assertStatus(201);

@@ -587,6 +587,7 @@ class CommercialWeeklyBillingSummaryTest extends TestCase
             'approval_status' => 'approved',
             'commercial_billing_status' => 'active',
         ]);
+        $this->provisionPayPerOrderContract($business);
         $owner = User::factory()->create();
         BusinessMember::create(['business_id' => $business->id, 'user_id' => $owner->id, 'role' => 'owner', 'is_active' => true]);
 

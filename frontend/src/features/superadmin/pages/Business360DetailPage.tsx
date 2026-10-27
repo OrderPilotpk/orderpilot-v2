@@ -22,6 +22,7 @@ import { BusinessDetailHeader } from '../components/BusinessDetailHeader';
 import { StatusBadge } from '../components/StatusBadge';
 import { FeatureAccessRow } from '../components/FeatureAccessRow';
 import { SuspendBusinessModal } from '../modals/SuspendBusinessModal';
+import { ApproveBusinessModal } from '../modals/ApproveBusinessModal';
 import { UserDetailModal } from '../modals/UserDetailModal';
 import { WhatsAppErrorDetailsModal } from '../modals/WhatsAppErrorDetailsModal';
 import { DeleteBusinessModal } from '../modals/DeleteBusinessModal';
@@ -171,6 +172,7 @@ export function Business360DetailPage() {
 
   // Modals state
   const [isSuspendModalOpen, setIsSuspendModalOpen] = useState(false);
+  const [isApprovalModalOpen, setIsApprovalModalOpen] = useState(false);
   const [selectedUserDetail, setSelectedUserDetail] = useState<Business360User | null>(null);
   const [selectedWaError, setSelectedWaError] = useState<WhatsAppErrorItem | null>(null);
   const [deleteModalTarget, setDeleteModalTarget] = useState<'archive' | 'purge' | null>(null);
@@ -509,16 +511,7 @@ export function Business360DetailPage() {
       <BusinessDetailHeader
         business={business}
         onSuspendClick={() => setIsSuspendModalOpen(true)}
-        onApproveClick={async () => {
-          if (business?.id) {
-            try {
-              await approveBusiness({ id: business.id, trial_days: 3 });
-              alert(`Business '${business.name}' approved! 3-day free trial activated.`);
-            } catch (err: any) {
-              alert(err?.message || 'Failed to approve business');
-            }
-          }
-        }}
+        onApproveClick={() => setIsApprovalModalOpen(true)}
         onArchiveClick={() => setDeleteModalTarget('archive')}
         onPurgeClick={() => setDeleteModalTarget('purge')}
       />
@@ -1238,7 +1231,7 @@ export function Business360DetailPage() {
                 <h2 className="text-base font-bold text-brand-navy">Subscription & Plan Entitlement</h2>
                 <p className="text-xs text-brand-muted">Active tier parameters and core feature access</p>
               </div>
-              {apiDetail?.plan_access?.requested_plan && (
+              {(apiDetail?.approval_status === 'pending' || !activeSub) && apiDetail?.plan_access?.requested_plan && (
                 <span className="inline-flex items-center gap-1 px-3 py-1 rounded-xl text-xs font-semibold bg-amber-50 text-amber-800 border border-amber-200">
                   <span>Pending Requested Plan:</span>
                   <strong>{apiDetail.plan_access.requested_plan}</strong>
@@ -1450,6 +1443,42 @@ export function Business360DetailPage() {
       )}
 
       {/* Modals */}
+      <ApproveBusinessModal
+        isOpen={isApprovalModalOpen}
+        businessName={business.name}
+        requestedBillingModel={apiDetail?.requested_billing_model}
+        requestedPlanName={apiDetail?.requested_plan_name}
+        requestedPlanVersion={apiDetail?.requested_plan_version}
+        requestedPlanPriceMinor={apiDetail?.requested_plan_price_minor}
+        requestedPlanCurrency={apiDetail?.requested_plan_currency}
+        requestedPlanVersionId={apiDetail?.requested_plan_version_id}
+        isRequestedVersionEligible={apiDetail?.is_requested_version_eligible}
+        onClose={() => setIsApprovalModalOpen(false)}
+        onApprove={async (payload) => {
+          if (!business?.id) return;
+          try {
+            const isMonthly = typeof payload === 'object' && payload?.billing_model === 'monthly_subscription';
+            if (isMonthly) {
+              await approveBusiness({
+                id: business.id,
+                billing_model: 'monthly_subscription',
+                plan_version_id: payload.plan_version_id || apiDetail?.requested_plan_version_id || undefined,
+              });
+              setIsApprovalModalOpen(false);
+            } else {
+              await approveBusiness({
+                id: business.id,
+                trial_days: 3,
+                billing_model: 'pay_per_order',
+              });
+              setIsApprovalModalOpen(false);
+            }
+          } catch (err: any) {
+            alert(err?.message || 'Failed to approve business');
+          }
+        }}
+      />
+
       <SuspendBusinessModal
         business={business as any}
         isOpen={isSuspendModalOpen}

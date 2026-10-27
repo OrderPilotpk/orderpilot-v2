@@ -2,8 +2,10 @@
 
 namespace App\Models;
 
+use App\Domain\Billing\BillingContractResolver;
 use App\Domain\MultiTenancy\Traits\HasUuid;
 use App\Enums\BusinessType;
+use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
@@ -124,17 +126,42 @@ class Business extends Model
             });
     }
 
-    public function getFeatureOverride(string $featureKey): ?bool
+    public function getExplicitAdminFeatureOverride(string $featureKey): ?bool
     {
         $overrides = $this->metadata['feature_overrides'] ?? [];
         if (isset($overrides[$featureKey]) && is_array($overrides[$featureKey])) {
-            return $overrides[$featureKey]['enabled'] ?? null;
+            $val = $overrides[$featureKey]['enabled'] ?? null;
+            if (is_bool($val)) {
+                return $val;
+            }
+            if ($val === true || $val === 1 || $val === '1' || $val === 'true') {
+                return true;
+            }
+            if ($val === false || $val === 0 || $val === '0' || $val === 'false') {
+                return false;
+            }
+
+            return null;
         }
 
-        if (isset($overrides[$featureKey])) {
-            return (bool) $overrides[$featureKey];
+        if (array_key_exists($featureKey, $overrides)) {
+            $val = $overrides[$featureKey];
+            if (is_bool($val)) {
+                return $val;
+            }
+            if ($val === true || $val === 1 || $val === '1' || $val === 'true') {
+                return true;
+            }
+            if ($val === false || $val === 0 || $val === '0' || $val === 'false') {
+                return false;
+            }
         }
 
+        return null;
+    }
+
+    public function getLegacyFeatureOverride(string $featureKey): ?bool
+    {
         if (isset($this->attributes['features'])) {
             $features = is_array($this->attributes['features'])
                 ? $this->attributes['features']
@@ -151,6 +178,11 @@ class Business extends Model
         }
 
         return null;
+    }
+
+    public function getFeatureOverride(string $featureKey): ?bool
+    {
+        return $this->getExplicitAdminFeatureOverride($featureKey) ?? $this->getLegacyFeatureOverride($featureKey);
     }
 
     public function getFeatureOverrideReason(string $featureKey): string
@@ -186,6 +218,17 @@ class Business extends Model
     public function subscriptions(): HasMany
     {
         return $this->hasMany(Subscription::class);
+    }
+
+    /** New isolated monthly financial ledger; legacy subscriptions remain for compatibility. */
+    public function monthlySubscriptions(): HasMany
+    {
+        return $this->hasMany(BusinessSubscription::class);
+    }
+
+    public function subscriptionInvoices(): HasMany
+    {
+        return $this->hasMany(SubscriptionInvoice::class);
     }
 
     public function commercialPricingVersions(): HasMany
@@ -230,15 +273,90 @@ class Business extends Model
             ->latest('created_at');
     }
 
+    public function resolveBillingContract(?CarbonImmutable $at = null): ?BusinessBillingContract
+    {
+        return app(BillingContractResolver::class)->resolveForBusinessAt($this->id, $at ?? CarbonImmutable::now());
+    }
+
+    private function resolveStrictFeatureFromSnapshot(array $features, string $featureKey): bool
+    {
+        // 1. Direct key match in associative snapshot (must be strict boolean)
+        if (array_key_exists($featureKey, $features)) {
+            $val = $features[$featureKey];
+
+            return is_bool($val) ? $val : false;
+        }
+
+        // 2. Map route capability keys to plan feature keys
+        $aliases = [
+            'orders' => ['order_placement', 'orders'],
+            'menu' => ['catalog_sync', 'menu'],
+            'inbox' => ['whatsapp_gateway', 'ai_bot', 'inbox'],
+            'customers' => ['customers'],
+            'knowledge' => ['knowledge_faqs', 'knowledge'],
+            'analytics' => ['analytics'],
+        ];
+
+        if (isset($aliases[$featureKey])) {
+            foreach ($aliases[$featureKey] as $aliasKey) {
+                if (array_key_exists($aliasKey, $features)) {
+                    $val = $features[$aliasKey];
+                    if ($val === true) {
+                        return true;
+                    }
+                }
+            }
+        }
+
+        // 3. Sequential string list fallback (e.g. ['ai_bot', 'order_placement'])
+        if (in_array($featureKey, $features, true)) {
+            return true;
+        }
+
+        return false;
+    }
+
     public function hasFeature(string $featureKey): bool
     {
         // 1. Explicit Admin Override has highest precedence
-        $override = $this->getFeatureOverride($featureKey);
-        if ($override !== null) {
-            return $override;
+        $adminOverride = $this->getExplicitAdminFeatureOverride($featureKey);
+        if ($adminOverride !== null) {
+            return $adminOverride;
         }
 
-        // 2. Dynamic DB Active Subscription Plan check
+        // 2. Authoritative Monthly Billing Contract Check
+        $contract = $this->resolveBillingContract();
+        if ($contract?->billing_model === BusinessBillingContract::MODEL_MONTHLY_SUBSCRIPTION) {
+            $monthlySub = $this->relationLoaded('monthlySubscriptions')
+                ? $this->monthlySubscriptions->whereIn('status', BusinessSubscription::NON_TERMINAL_STATUSES)->sortByDesc('created_at')->first()
+                : $this->monthlySubscriptions()
+                    ->whereIn('status', BusinessSubscription::NON_TERMINAL_STATUSES)
+                    ->with('planVersion')
+                    ->orderByDesc('created_at')
+                    ->first();
+
+            if (! $monthlySub) {
+                return false;
+            }
+
+            $planVersion = $monthlySub->relationLoaded('planVersion')
+                ? $monthlySub->planVersion
+                : $monthlySub->planVersion()->first();
+
+            if (! $planVersion) {
+                return false;
+            }
+
+            return $planVersion->hasFeature($featureKey);
+        }
+
+        // 3. Legacy feature override for non-monthly contracts
+        $legacyOverride = $this->getLegacyFeatureOverride($featureKey);
+        if ($legacyOverride !== null) {
+            return $legacyOverride;
+        }
+
+        // 4. Dynamic DB Active Subscription Plan check
         $activeSub = $this->relationLoaded('activeSubscription')
             ? $this->activeSubscription
             : $this->activeSubscription()->with('plan')->first();
@@ -247,12 +365,12 @@ class Business extends Model
             return $activeSub->plan->hasFeature($featureKey);
         }
 
-        // 3. Broadcast and voice ordering require explicit plan support or override
+        // 5. Broadcast and voice ordering require explicit plan support or override
         if ($featureKey === 'broadcast' || $featureKey === 'voice_ordering') {
             return false;
         }
 
-        // 4. Subscription plan entitlement - missing plan or unknown plan MUST fail closed
+        // 6. Subscription plan entitlement - missing plan or unknown plan MUST fail closed
         $plan = $this->plan ?? ($this->metadata['plan'] ?? null);
         if ($plan === null) {
             if (in_array($featureKey, ['ai_bot', 'analytics', 'voice_ordering', 'broadcast', 'menu_flyer_processing'], true)) {
@@ -272,13 +390,18 @@ class Business extends Model
 
     public function isAiEnabled(): bool
     {
-        // 1. If subscription is expired, auto-pause AI bot
-        $latestSub = $this->relationLoaded('latestSubscription')
-            ? $this->latestSubscription
-            : $this->latestSubscription()->first();
+        $contract = $this->resolveBillingContract();
+        $isMonthly = $contract?->billing_model === BusinessBillingContract::MODEL_MONTHLY_SUBSCRIPTION;
 
-        if ($latestSub && $latestSub->status === 'expired') {
-            return false;
+        // 1. If subscription is expired, auto-pause AI bot (for non-monthly contracts)
+        if (! $isMonthly) {
+            $latestSub = $this->relationLoaded('latestSubscription')
+                ? $this->latestSubscription
+                : $this->latestSubscription()->first();
+
+            if ($latestSub && $latestSub->status === 'expired') {
+                return false;
+            }
         }
 
         // 2. AI bot feature must be entitled and not disabled via admin override

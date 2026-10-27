@@ -364,6 +364,7 @@ class CommercialPlatformPolicyTest extends TestCase
             'currency' => 'PKR',
             'commercial_billing_status' => 'active',
         ]);
+        $this->provisionPayPerOrderContract($business, now()->subYears(2));
 
         app(CommercialPricingVersionService::class)->create($business->id, [
             'effective_from' => '2026-01-01',
@@ -413,6 +414,7 @@ class CommercialPlatformPolicyTest extends TestCase
             'currency' => 'PKR',
             'commercial_billing_status' => 'active',
         ]);
+        $this->provisionPayPerOrderContract($business, now()->subYears(2));
 
         app(CommercialPricingVersionService::class)->create($business->id, [
             'effective_from' => '2026-01-01',

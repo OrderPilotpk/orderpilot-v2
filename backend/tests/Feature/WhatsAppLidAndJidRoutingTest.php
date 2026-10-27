@@ -28,6 +28,8 @@ class WhatsAppLidAndJidRoutingTest extends TestCase
     {
         parent::setUp();
 
+        config(['services.whatsapp_gateway.url' => 'http://localhost:3001']);
+
         $this->secret = (string) (config('services.whatsapp_gateway.secret') ?: 'testing_gateway_secret_key_12345');
 
         $this->business = Business::create([

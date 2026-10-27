@@ -21,6 +21,8 @@ use App\Domain\CommercialBilling\CommercialOrderIntakeGuard;
 use App\Domain\Restaurant\Services\MenuFlyerService;
 use App\Domain\Restaurant\Services\PaymentMethodResolver;
 use App\Domain\Restaurant\Services\RestaurantCartService;
+use App\Domain\Restaurant\Services\RestaurantOrderService;
+use App\Domain\SubscriptionBilling\BusinessServiceAccessPolicy;
 use App\Events\ConversationUpdated;
 use App\Events\MessageCreated;
 use App\Models\AiRun;
@@ -124,6 +126,14 @@ class ProcessConversationMessage implements ShouldQueue
                     'source_message_id' => (string) $message->id,
                     'reply_to_message_id' => (string) $message->id,
                 ]);
+
+                return;
+            }
+
+            $accessPolicy = app(BusinessServiceAccessPolicy::class);
+            $accessDecision = $accessPolicy->decide($conversation->business, BusinessServiceAccessPolicy::CAPABILITY_AI_AUTOMATION);
+            if (! $accessDecision['allowed']) {
+                Log::info("Skipping AI: Business {$conversation->business_id} lacks monthly AI automation access ({$accessDecision['reason_code']}).");
 
                 return;
             }

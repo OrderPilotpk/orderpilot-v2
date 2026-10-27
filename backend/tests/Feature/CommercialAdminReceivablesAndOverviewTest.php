@@ -511,7 +511,7 @@ class CommercialAdminReceivablesAndOverviewTest extends TestCase
 
     private function createBusiness(string $slug): Business
     {
-        return Business::create([
+        $business = Business::create([
             'name' => 'Business '.ucfirst($slug).' '.uniqid(),
             'slug' => $slug.'-'.uniqid(),
             'type' => 'restaurant',
@@ -521,6 +521,9 @@ class CommercialAdminReceivablesAndOverviewTest extends TestCase
             'approval_status' => 'approved',
             'commercial_billing_status' => 'active',
         ]);
+        $this->provisionPayPerOrderContract($business, now()->subYears(2));
+
+        return $business;
     }
 
     private function createPricing(Business $business): BusinessBillingPricingVersion

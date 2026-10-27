@@ -34,6 +34,23 @@ class CommercialOrderBillingReconcileRecoveryTest extends TestCase
         $this->assertSame(1000, $entry->fee_amount_minor);
     }
 
+    public function test_paused_business_completed_order_is_recovered_by_reconciliation(): void
+    {
+        $business = $this->business('paused-recovery');
+        $business->update(['commercial_billing_status' => 'paused']);
+        $pricing = $this->pricing($business);
+        $order = $this->completedOrder($business, now()->subHours(2));
+
+        Artisan::call('commercial:reconcile-order-billing', ['--business' => $business->id]);
+
+        $entry = OrderBillingEntry::withoutGlobalScopes()->where('restaurant_order_id', $order->id)->sole();
+        $this->assertSame(OrderBillingEntry::STATUS_CHARGED, $entry->billing_status);
+        $this->assertSame($pricing->id, $entry->pricing_version_id);
+        $this->assertSame($business->id, $entry->business_id);
+        $this->assertSame($order->id, $entry->restaurant_order_id);
+        $this->assertSame(1000, $entry->fee_amount_minor);
+    }
+
     public function test_historical_order_outside_lookback_is_not_automatically_recovered(): void
     {
         $business = $this->business('historical');
@@ -117,17 +134,38 @@ class CommercialOrderBillingReconcileRecoveryTest extends TestCase
         $this->assertSame(1000, $entry->fee_amount_minor);
     }
 
+    public function test_ineligible_candidates_before_limit_do_not_starve_eligible_ppo_recovery(): void
+    {
+        $monthly = $this->business('starved-monthly');
+        \App\Models\BusinessBillingContract::withoutGlobalScopes()->where('business_id', $monthly->id)->delete();
+        app(\App\Domain\Billing\BillingContractService::class)->create($monthly->id, \App\Models\BusinessBillingContract::MODEL_MONTHLY_SUBSCRIPTION, now()->subDay(), 'Monthly fixture');
+        for ($i = 0; $i < 3; $i++) {
+            $order = $this->completedOrder($monthly, now()->subHours(2)->subMinutes($i));
+            OrderBillingEntry::create(['business_id' => $monthly->id, 'restaurant_order_id' => $order->id, 'order_number_snapshot' => $order->order_number, 'source_snapshot' => 'web', 'order_value_minor' => 10000, 'eligible_value_minor' => 0, 'fee_amount_minor' => 0, 'currency' => 'PKR', 'billing_status' => OrderBillingEntry::STATUS_PENDING, 'exclusion_reason' => 'missing_pricing']);
+        }
+        $ppo = $this->business('starved-ppo');
+        $this->pricing($ppo);
+        $eligible = $this->completedOrder($ppo, now()->subHour());
+
+        Artisan::call('commercial:reconcile-order-billing', ['--limit' => 1]);
+
+        $this->assertSame(OrderBillingEntry::STATUS_CHARGED, OrderBillingEntry::withoutGlobalScopes()->where('restaurant_order_id', $eligible->id)->sole()->billing_status);
+    }
+
     private function business(string $suffix): Business
     {
-        return Business::create([
+        $business = Business::create([
             'name' => 'Reconcile '.$suffix.' '.uniqid(),
             'slug' => 'reconcile-'.$suffix.'-'.uniqid(),
             'type' => 'restaurant',
-            'phone' => '+923001234567',
+            'phone' => '+92300'.random_int(1000000, 9999999),
             'currency' => 'PKR',
             'is_active' => true,
             'approval_status' => 'approved',
         ]);
+        $this->provisionPayPerOrderContract($business);
+
+        return $business;
     }
 
     private function pricing(Business $business): BusinessBillingPricingVersion
@@ -147,7 +185,7 @@ class CommercialOrderBillingReconcileRecoveryTest extends TestCase
         $customer = Customer::create([
             'business_id' => $business->id,
             'name' => 'Customer '.uniqid(),
-            'phone' => '+923001234567',
+            'phone' => '+92300'.random_int(1000000, 9999999),
         ]);
 
         $order = RestaurantOrder::create([

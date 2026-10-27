@@ -60,6 +60,8 @@ export interface Business360ActiveSubscription {
   id: string;
   plan_id: string;
   plan_name: string;
+  plan_version?: number;
+  plan_version_id?: string;
   status: string;
   billing_cycle: string | null;
   amount: number;
@@ -74,6 +76,13 @@ export interface Business360PlanAccess {
   requested_plan: string | null;
   business_trial_ends_at: string | null;
   trial_expired: boolean;
+  requested_billing_model?: 'pay_per_order' | 'monthly_subscription';
+  requested_plan_version_id?: string | null;
+  requested_plan_name?: string | null;
+  requested_plan_price_minor?: number | null;
+  requested_plan_currency?: string | null;
+  requested_plan_version?: number | null;
+  is_requested_version_eligible?: boolean | null;
 }
 
 export interface Business360FeatureAccess {
@@ -136,6 +145,14 @@ export interface Business360Detail {
   trial_ends_at?: string | null;
   is_trial_expired?: boolean;
   plan?: string | null;
+  requested_billing_model?: 'pay_per_order' | 'monthly_subscription';
+  requested_plan_version_id?: string | null;
+  requested_plan_name?: string | null;
+  requested_plan_price_minor?: number | null;
+  requested_plan_currency?: string | null;
+  requested_plan_version?: number | null;
+  is_requested_version_eligible?: boolean | null;
+  requested_plan_details?: any;
   whatsappStatus: string;
   whatsappNumber: string | null;
   aiEnabled: boolean;

@@ -20,49 +20,9 @@ class SubscriptionController extends Controller
         $business = CurrentBusinessResolver::get();
         
         $activeSub = $business->activeSubscription()->with('plan')->first();
+        $staffSeatService = app(\App\Domain\SubscriptionBilling\BusinessStaffSeatService::class);
 
-        // Fallback or default plan object if database subscription record is missing
-        if (!$activeSub) {
-            $planName = $business->metadata['plan'] ?? 'Pro';
-            $plan = Plan::where('name', $planName)->first() ?? Plan::where('id', 'plan-pro')->first();
-            
-            $activeSubPayload = [
-                'id' => 'sub-default-' . $business->id,
-                'status' => 'active',
-                'billing_cycle' => 'monthly',
-                'amount' => $plan ? $plan->price_monthly : 12999,
-                'currency' => $plan ? $plan->currency : 'PKR',
-                'starts_at' => $business->created_at?->toISOString(),
-                'current_period_ends_at' => now()->addDays(30)->toISOString(),
-                'trial_ends_at' => null,
-                'payment_method' => 'manual',
-                'plan' => $plan ? [
-                    'id' => $plan->id,
-                    'name' => $plan->name,
-                    'slug' => $plan->slug,
-                    'price_monthly' => $plan->price_monthly,
-                    'max_staff_users' => $plan->max_staff_users,
-                    'features' => $plan->features,
-                    'description' => $plan->description,
-                ] : [
-                    'id' => 'plan-pro',
-                    'name' => 'Pro',
-                    'slug' => 'pro',
-                    'price_monthly' => 12999,
-                    'max_staff_users' => 5,
-                    'features' => [
-                        'baileys_gateway' => true,
-                        'meta_cloud_api' => true,
-                        'ai_bot' => true,
-                        'catalog_sync' => true,
-                        'order_placement' => true,
-                        'analytics' => true,
-                        'knowledge_faqs' => true,
-                    ],
-                    'description' => 'Full AI automated bot, Meta Coex, and analytics',
-                ],
-            ];
-        } else {
+        if ($activeSub) {
             $plan = $activeSub->plan;
             $activeSubPayload = [
                 'id' => $activeSub->id,
@@ -84,10 +44,43 @@ class SubscriptionController extends Controller
                     'description' => $plan->description,
                 ] : null,
             ];
+        } else {
+            $monthlySub = $business->monthlySubscriptions()
+                ->whereIn('status', \App\Models\BusinessSubscription::NON_TERMINAL_STATUSES)
+                ->with('planVersion.plan')
+                ->latest('created_at')
+                ->first();
+
+            if ($monthlySub) {
+                $version = $monthlySub->planVersion;
+                $plan = $version?->plan;
+                $activeSubPayload = [
+                    'id' => $monthlySub->id,
+                    'status' => $monthlySub->status,
+                    'billing_cycle' => 'monthly',
+                    'amount' => $version ? (float) ($version->price_minor / 100) : 0,
+                    'currency' => $monthlySub->currency,
+                    'starts_at' => $monthlySub->trial_started_at?->toISOString() ?? $monthlySub->current_period_start?->toISOString(),
+                    'current_period_ends_at' => $monthlySub->current_period_end?->toISOString(),
+                    'trial_ends_at' => $monthlySub->trial_ends_at?->toISOString(),
+                    'payment_method' => 'manual',
+                    'plan' => $plan ? [
+                        'id' => $plan->id,
+                        'name' => $plan->name,
+                        'slug' => $plan->slug,
+                        'price_monthly' => $version ? (float) ($version->price_minor / 100) : (float) $plan->price_monthly,
+                        'max_staff_users' => $version?->staff_limit ?? $plan->max_staff_users,
+                        'features' => $version?->features_snapshot ?? $plan->features,
+                        'description' => $plan->description,
+                    ] : null,
+                ];
+            } else {
+                $activeSubPayload = null;
+            }
         }
 
-        $staffUsersCount = $business->members()->where('is_active', true)->count();
-        $maxStaffUsers = $activeSubPayload['plan']['max_staff_users'] ?? 5;
+        $staffUsersCount = $staffSeatService->getActiveStaffCount($business);
+        $maxStaffUsers = $staffSeatService->getStaffLimit($business);
 
         return ApiResponse::success([
             'subscription' => $activeSubPayload,
