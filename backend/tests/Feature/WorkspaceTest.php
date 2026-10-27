@@ -279,7 +279,7 @@ class WorkspaceTest extends TestCase
         ]);
         $resPaymentsPreserved->assertOk()
             ->assertJsonPath('data.payment_settings.default_payment_method', 'cod')
-            ->assertJsonPath('data.payment_settings.receipt_required', true);
+            ->assertJsonMissingPath('data.payment_settings.receipt_required');
 
         // 5c. Disabling 'cod' safely invalidates default_payment_method to null without selecting another method
         $resPaymentsDisabled = $this->withHeaders($headers)->patchJson('/api/v1/workspace', [
@@ -468,24 +468,32 @@ class WorkspaceTest extends TestCase
             ->assertJsonPath('data.dine_in_enabled', false);
     }
 
-    public function test_payment_instructions_and_receipt_required_reload_after_saving_in_both_directions(): void
+    public function test_payment_instructions_reload_and_the_obsolete_receipt_setting_is_never_kept(): void
     {
         $user = User::factory()->create();
-        $business = Business::create(['name' => 'Receipt Toggle Restaurant', 'slug' => 'receipt-toggle-restaurant', 'type' => 'restaurant']);
+        // A business saved before receipts became mandatory still has the old toggle off.
+        $business = Business::create(['name' => 'Receipt Toggle Restaurant', 'slug' => 'receipt-toggle-restaurant', 'type' => 'restaurant', 'metadata' => [
+            'payment_settings' => ['cod_enabled' => true, 'receipt_required' => false, 'jazzcash' => ['enabled' => true, 'account_title' => 'Toggle Test', 'account_number' => '03001112223']],
+        ]]);
         BusinessMember::create(['business_id' => $business->id, 'user_id' => $user->id, 'role' => 'owner']);
         $headers = ['Authorization' => 'Bearer '.$user->createToken('test')->plainTextToken, 'X-Business-Id' => $business->id];
 
-        foreach ([[true, 'Send the screenshot after paying.'], [false, 'Mention your order number in the transfer note.']] as [$required, $instructions]) {
+        $this->withHeaders($headers)->getJson('/api/v1/workspace')->assertOk()
+            ->assertJsonMissingPath('data.payment_settings.receipt_required');
+
+        // An older dashboard may still send the field: it is ignored, the rest saves, and the stale key is removed.
+        foreach (['Send the screenshot after paying.', 'Mention your order number in the transfer note.'] as $instructions) {
             $this->withHeaders($headers)->patchJson('/api/v1/workspace', ['payment_settings' => [
-                'jazzcash' => ['enabled' => true, 'account_title' => 'Toggle Test', 'account_number' => '03001112223'],
-                'receipt_required' => $required,
+                'receipt_required' => false,
                 'instructions' => $instructions,
-            ]])->assertOk();
+            ]])->assertOk()->assertJsonMissingPath('data.payment_settings.receipt_required');
 
             $this->withHeaders($headers)->getJson('/api/v1/workspace')->assertOk()
-                ->assertJsonPath('data.payment_settings.receipt_required', $required)
                 ->assertJsonPath('data.payment_settings.instructions', $instructions)
-                ->assertJsonPath('data.payment_settings.jazzcash.account_number', '03001112223');
+                ->assertJsonPath('data.payment_settings.jazzcash.account_number', '03001112223')
+                ->assertJsonPath('data.payment_settings.cod_enabled', true)
+                ->assertJsonMissingPath('data.payment_settings.receipt_required');
+            $this->assertArrayNotHasKey('receipt_required', $business->fresh()->metadata['payment_settings']);
         }
     }
 

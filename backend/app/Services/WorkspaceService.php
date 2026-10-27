@@ -42,11 +42,12 @@ class WorkspaceService
                 'jazzcash' => $paymentSettings['jazzcash'] ?? ['enabled' => false, 'account_title' => '', 'account_number' => ''],
                 'easypaisa' => $paymentSettings['easypaisa'] ?? ['enabled' => false, 'account_title' => '', 'account_number' => ''],
                 'bank_transfer' => $paymentSettings['bank_transfer'] ?? ['enabled' => false, 'bank_name' => '', 'account_title' => '', 'account_number' => '', 'iban' => ''],
-                'receipt_required' => ! empty($paymentSettings['receipt_required']),
                 'instructions' => $paymentSettings['instructions'] ?? '',
                 'default_payment_method' => $paymentResolution['default_payment_method'],
             ], $paymentSettings);
             $formattedPaymentSettings['status'] = $paymentResolution['status'];
+            // Receipts are no longer a setting (digital payments always need one); never echo a stale value.
+            unset($formattedPaymentSettings['receipt_required']);
         } else {
             $formattedPaymentSettings = [
                 'status' => 'not_configured',
@@ -54,7 +55,6 @@ class WorkspaceService
                 'jazzcash' => ['enabled' => false, 'account_title' => '', 'account_number' => ''],
                 'easypaisa' => ['enabled' => false, 'account_title' => '', 'account_number' => ''],
                 'bank_transfer' => ['enabled' => false, 'bank_name' => '', 'account_title' => '', 'account_number' => '', 'iban' => ''],
-                'receipt_required' => false,
                 'instructions' => '',
                 'default_payment_method' => null,
             ];
@@ -213,6 +213,9 @@ class WorkspaceService
                         $effectivePaymentSettings[$key] = $val;
                     }
                 }
+
+                // Obsolete: digital receipts are always required. Drop the key, whether sent now or stored earlier.
+                unset($effectivePaymentSettings['receipt_required']);
 
                 $defaultMethod = $effectivePaymentSettings['default_payment_method'] ?? null;
                 if ($defaultMethod) {

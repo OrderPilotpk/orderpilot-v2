@@ -175,6 +175,22 @@ class DeterministicPaymentMethodCheckoutTest extends TestCase
         $this->assertSame('awaiting_receipt', $order->payment_status);
     }
 
+    public function test_a_stale_receipt_setting_turned_off_cannot_skip_the_receipt_in_the_legacy_bot(): void
+    {
+        $metadata = $this->business->metadata;
+        $metadata['payment_settings']['receipt_required'] = false;
+        $this->business->update(['metadata' => $metadata]);
+        $this->awaitPaymentSelection();
+
+        $this->process('easypaisa', $this->failingEngine());
+        $this->process('ji order confirm kar do', $this->failingEngine());
+
+        $order = RestaurantOrder::sole();
+        $this->assertSame('easypaisa', $order->payment_method);
+        $this->assertSame('awaiting_receipt', $order->payment_status);
+        $this->assertNull($order->payment_verified_at);
+    }
+
     public function test_disabled_or_unsupported_payment_keeps_checkout_state_and_cart_intact(): void
     {
         $metadata = $this->business->metadata;

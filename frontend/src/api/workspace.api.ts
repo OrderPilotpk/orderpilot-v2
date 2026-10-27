@@ -58,7 +58,6 @@ function mapWorkspace(d: any): Workspace {
       jazzcash: { enabled: false, account_title: '', account_number: '' },
       easypaisa: { enabled: false, account_title: '', account_number: '' },
       bank_transfer: { enabled: false, bank_name: '', account_title: '', account_number: '', iban: '' },
-      receipt_required: false,
       instructions: '',
     },
     aiInstructions: d.ai_instructions || '',
