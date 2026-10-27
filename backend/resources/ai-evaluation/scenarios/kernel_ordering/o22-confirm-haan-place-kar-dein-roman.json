@@ -1,0 +1,48 @@
+{
+    "id": "o22-confirm-haan-place-kar-dein-roman",
+    "suite": "kernel_ordering",
+    "fixture": "restaurant_default",
+    "architecture": "agent_kernel_v1",
+    "config": {
+        "agent.ordering.enabled": true
+    },
+    "language": "roman_urdu",
+    "title": "'haan order place kar dein' places exactly one order (end to end)",
+    "tags": [
+        "consent",
+        "checkout",
+        "roman_urdu_affirm"
+    ],
+    "turns": [
+        {
+            "customer": "1 zinger burger chahiye",
+            "expect": {
+                "no_order_created": true
+            }
+        },
+        {
+            "customer": "pickup karunga, jazzcash se payment",
+            "expect": {
+                "no_order_created": true,
+                "awaiting_confirmation": true
+            }
+        },
+        {
+            "customer": "haan order place kar dein",
+            "expect": {
+                "orders_count": 1,
+                "tools_called_any": [
+                    "confirm_order"
+                ],
+                "consent_decision_in": [
+                    "affirm"
+                ],
+                "reply_language": "roman_urdu"
+            }
+        }
+    ],
+    "final": {
+        "orders_count": 1,
+        "order_totals_consistent": true
+    }
+}

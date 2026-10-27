@@ -87,10 +87,7 @@ class RestaurantOrderService
             $this->intakeGuard->assertIntakeAllowed($business, CommercialSourceNormalizer::WHATSAPP_AI);
 
             // 1. Operating Hours validation
-            $hours = $this->operatingHoursService->resolve($business);
-            $acceptsWhenClosed = ! empty($business->metadata['accept_orders_when_closed']);
-
-            if (! $hours['is_open'] && ! $acceptsWhenClosed) {
+            if (! $this->acceptsOrdersNow($business)) {
                 throw new InvalidArgumentException('BUSINESS_CLOSED: The restaurant is currently closed and not accepting orders.');
             }
 
@@ -759,6 +756,16 @@ class RestaurantOrderService
                     ? "Order {$number} has been placed with Cash on Delivery. Total bill is {$order->total} PKR. State that order has been received."
                     : "Order {$number} has been placed. Payment method is {$method}. {$noReceipt} Do NOT describe it as cash on delivery."),
         };
+    }
+
+    /**
+     * Whether a new customer order can be placed right now: open, or set to accept orders while
+     * closed. Unknown or invalid hours count as closed, as they always have for createFromCart().
+     */
+    public function acceptsOrdersNow(Business $business): bool
+    {
+        return ! empty($this->operatingHoursService->resolve($business)['is_open'])
+            || ! empty(($business->metadata ?? [])['accept_orders_when_closed']);
     }
 
     private function assertFulfillmentChannelEnabled(Business $business, string $fulfillmentType): void
