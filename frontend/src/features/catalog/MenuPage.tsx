@@ -595,24 +595,7 @@ export function MenuPage() {
                                 </span>
                               )}
                             </div>
-                            <p className="text-xs text-slate-500 line-clamp-1 mt-0.5">
-                              {item.description}
-                            </p>
-                            {item.aiDetails?.aliases && item.aiDetails.aliases.length > 0 && (
-                              <div className="flex items-center gap-1.5 mt-1.5 flex-wrap">
-                                <span className="text-[10px] uppercase font-bold text-slate-400">
-                                  Aliases:
-                                </span>
-                                {item.aiDetails.aliases.slice(0, 3).map((al, idx) => (
-                                  <span
-                                    key={idx}
-                                    className="px-1.5 py-0.5 rounded-md bg-slate-100 border border-slate-200/80 text-[10px] font-medium text-slate-600"
-                                  >
-                                    {al}
-                                  </span>
-                                ))}
-                              </div>
-                            )}
+                            
                             {item.aiDetails && (item.aiDetails.dietaryType || item.aiDetails.spiceLevel || item.aiDetails.prepTimeMinutes || item.aiDetails.servingSize) && (
                               <div className="flex items-center gap-1.5 mt-1 flex-wrap text-[10px]">
                                 {item.aiDetails.dietaryType && (

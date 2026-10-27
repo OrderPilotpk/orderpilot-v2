@@ -261,6 +261,10 @@ export function MenuFlyerUploader({ onClose }: MenuFlyerUploaderProps) {
           <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3.5">
             {flyers.map((flyer) => {
               const badge = getExtensionBadgeStyle(flyer.extension);
+              const isImage =
+                ['png', 'jpg', 'jpeg', 'webp'].includes(
+                  (flyer.extension || '').toLowerCase()
+                ) || flyer.mimeType?.startsWith('image/');
               const isDeletingThis = deletingId === flyer.id;
 
               return (
@@ -269,14 +273,36 @@ export function MenuFlyerUploader({ onClose }: MenuFlyerUploaderProps) {
                   className="flex items-center justify-between p-3.5 rounded-2xl bg-white border border-slate-200/80 hover:border-slate-300 transition-all shadow-[0_1px_3px_rgba(0,0,0,0.02)]"
                 >
                   <div className="flex items-center gap-3 min-w-0 pr-2">
-                    {/* Badge */}
+
+                    {/* File Thumbnail */}
                     <div
                       className={cn(
-                        'w-10 h-10 rounded-xl flex items-center justify-center text-[11px] shrink-0',
+                        'relative w-20 h-20 rounded-xl overflow-hidden',
+                        'flex items-center justify-center  shrink-0',
                         badge.className
                       )}
                     >
                       {badge.label}
+
+                      {isImage && flyer.fileUrl && (
+                        <a
+                          href={flyer.fileUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="absolute inset-0"
+                          title="View full image"
+                        >
+                          <img
+                            src={flyer.fileUrl}
+                            alt={flyer.originalName}
+                            loading="lazy"
+                            className="w-full h-full object-cover"
+                            onError={(e) => {
+                              e.currentTarget.style.display = 'none';
+                            }}
+                          />
+                        </a>
+                      )}
                     </div>
 
                     {/* Name & Size */}
