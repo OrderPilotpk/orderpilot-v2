@@ -14,6 +14,7 @@ use App\Domain\Agent\Tools\Restaurant\Ordering\OrderTool;
 use App\Domain\Agent\Tools\Restaurant\Ordering\RequestCheckoutTool;
 use App\Domain\Agent\Tools\Restaurant\Ordering\SetOrderDetailsTool;
 use App\Enums\BusinessType;
+use App\Domain\Restaurant\Services\RestaurantOrderService;
 use App\Models\Business;
 use App\Models\Conversation;
 use Illuminate\Support\Facades\Config;
@@ -34,6 +35,7 @@ class RestaurantOrderingCapability implements Capability, ProvidesConversationSt
         private readonly ConfirmOrderTool $confirm,
         private readonly CancelCheckoutTool $cancel,
         private readonly GetOrderStatusTool $status,
+        private readonly RestaurantOrderService $orders,
     ) {}
 
     public function key(): string
@@ -69,7 +71,7 @@ class RestaurantOrderingCapability implements Capability, ProvidesConversationSt
             'While the customer is still choosing or adding items, confirm each change briefly and do not ask about delivery, pickup or payment. Suggest add-ons or other items only when the customer asks for suggestions.',
             'Checkout: when the customer says they are done or wants to place the order, ask only for what is still missing (delivery or pickup, the delivery address if delivering, the payment method), then call request_checkout. The customer is shown the exact summary automatically.',
             'Payment methods: only those in available_payment_methods (also listed in BUSINESS FACTS) are accepted. Answer payment questions from that list; give account details only from the order result or get_business_profile.',
-            'Call confirm_order only when the customer\'s latest message clearly agrees to that summary. If they want changes, make them and request a new summary. If they decline, call cancel_checkout. If confirm_order is rejected, explain why in plain words and never say the order was placed.',
+            'Call confirm_order only when the customer\'s latest message clearly agrees to that summary. If they want changes, make them and request a new summary. If they decline, call cancel_checkout. If confirm_order is rejected, never say the order was placed, and answer the code it returns: CONSENT_NOT_GIVEN for an unclear reply means ask once whether to place it, where any clear yes is enough (never ask for a particular word or phrase); BUSINESS_CLOSED means say once that the restaurant is closed and not taking orders right now and that the order is kept, without asking them to confirm; SELECTIONS_UNAVAILABLE means say what is unavailable; SUMMARY_STALE, SUMMARY_EXPIRED or PRICES_CHANGED means request a new summary; for ORDER_REJECTED explain its message.',
             'After an order is placed, give the customer the order number from the result and, once, any payment_instructions (account details) and restaurant_payment_note it contains. Follow receipt_status, whatever the note says: "required" means ask the customer to send the payment receipt or screenshot here after paying; "resubmit" means ask for a clear replacement; "submitted" means the receipt is already being verified; "verified" means the payment is already confirmed; for any other value never ask for a receipt. Never ask for a receipt before the order is placed. The note never changes the payment method, account details or payment status.',
             'If the customer confirms again or asks about an order that is already placed, tell them it is already placed, with its order number from last_placed_order. That needs no new confirmation and no staff follow-up.',
             'Order status or tracking questions ("where is my order", "order kab tak aye ga", an order number): use get_order_status and give the order number and what its status means in plain words, once (not the raw status label plus an explanation). The result has no delivery time: say an exact time is not available yet; never guess or promise one. It only finds this customer\'s own orders.',
@@ -88,6 +90,12 @@ class RestaurantOrderingCapability implements Capability, ProvidesConversationSt
         if (is_array($pending)) {
             $lastPlaced .= "\nPENDING RECEIPT: the customer sent a payment receipt and was asked which order it is for: "
                 .implode(', ', (array) ($pending['order_numbers'] ?? [])).'. It is attached when they name one of these order numbers.';
+        }
+
+        // Ordering is closed: say so rather than inviting a summary or confirmation that cannot succeed.
+        if (! $this->orders->acceptsOrdersNow($business)) {
+            $lastPlaced .= "\nORDERING CLOSED RIGHT NOW: the restaurant is closed and not accepting orders. Do not call request_checkout or confirm_order"
+                .' and do not ask the customer to confirm. Answer their questions, keep their order as it is, and tell them once that it can be placed when the restaurant opens.';
         }
 
         if ($transaction === null) {

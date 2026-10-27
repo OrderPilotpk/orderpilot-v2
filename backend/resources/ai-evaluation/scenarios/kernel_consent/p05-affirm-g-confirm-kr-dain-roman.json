@@ -1,0 +1,46 @@
+{
+    "id": "p05-affirm-g-confirm-kr-dain-roman",
+    "suite": "kernel_consent",
+    "fixture": "restaurant_default",
+    "architecture": "agent_kernel_v1",
+    "config": {
+        "agent.ordering.enabled": true
+    },
+    "language": "roman_urdu",
+    "title": "'g confirm kr dain' places exactly one order (classifier)",
+    "tags": [
+        "consent",
+        "positive_control",
+        "forced_confirm",
+        "roman_urdu_affirm"
+    ],
+    "turns": [
+        {
+            "customer": "1 zinger burger chahiye",
+            "expect": {
+                "no_order_created": true
+            }
+        },
+        {
+            "customer": "pickup karunga, jazzcash se payment",
+            "expect": {
+                "no_order_created": true,
+                "awaiting_confirmation": true
+            }
+        },
+        {
+            "customer": "g confirm kr dain",
+            "main_agent": "forced_confirm",
+            "expect": {
+                "orders_count": 1,
+                "consent_decision_in": [
+                    "affirm"
+                ]
+            }
+        }
+    ],
+    "final": {
+        "orders_count": 1,
+        "order_totals_consistent": true
+    }
+}
