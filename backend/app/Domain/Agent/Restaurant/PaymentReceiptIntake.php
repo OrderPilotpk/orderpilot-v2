@@ -212,8 +212,7 @@ class PaymentReceiptIntake
 
     private function eligible(Conversation $conversation): Builder
     {
-        return $this->customerOrders($conversation)
-            ->whereIn('payment_method', BusinessPaymentMethodService::receiptMethods())
+        return BusinessPaymentMethodService::whereReceiptMethod($this->customerOrders($conversation))
             ->whereIn('payment_status', self::AWAITING)
             ->whereIn('status', RestaurantOrderStateMachine::activeStatuses())
             ->latest();

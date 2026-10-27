@@ -203,7 +203,7 @@ class MandatoryDigitalReceiptPolicyTest extends TestCase
         $cases = [
             'paid' => ['paid', [], BusinessPaymentMethodService::RECEIPT_VERIFIED, 'payment has already been verified'],
             'under review' => ['verification_pending', ['payment_receipt_path' => 'private/payment_receipts/r1.jpg'], BusinessPaymentMethodService::RECEIPT_SUBMITTED, 'already been received'],
-            'historical pending with a receipt' => ['pending', ['payment_receipt_path' => 'private/payment_receipts/r2.jpg'], BusinessPaymentMethodService::RECEIPT_SUBMITTED, 'already been received'],
+            'historical pending with an old file (only verification_pending is verifiable)' => ['pending', ['payment_receipt_path' => 'private/payment_receipts/r2.jpg'], BusinessPaymentMethodService::RECEIPT_REQUIRED, 'receipt/screenshot bhej dein'],
             'historical pending without a receipt' => ['pending', [], BusinessPaymentMethodService::RECEIPT_REQUIRED, 'receipt/screenshot bhej dein'],
             'awaiting' => ['awaiting_receipt', [], BusinessPaymentMethodService::RECEIPT_REQUIRED, 'receipt/screenshot bhej dein'],
             'rejected' => ['rejected', [], BusinessPaymentMethodService::RECEIPT_RESUBMIT, 'clear replacement receipt/screenshot'],

@@ -6,6 +6,8 @@ use App\Domain\Restaurant\Services\PaymentMethodResolver;
 use App\Domain\Restaurant\Services\RestaurantOrderStateMachine;
 use App\Models\Business;
 use App\Models\RestaurantOrder;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\Facades\DB;
 use InvalidArgumentException;
 
 class BusinessPaymentMethodService
@@ -54,6 +56,12 @@ class BusinessPaymentMethodService
         return [...self::RECEIPT_METHODS, ...self::HISTORICAL_RECEIPT_METHODS];
     }
 
+    /** Limits an order query to receipt methods, matching stored codes as requiresReceipt() does (any case, outer spaces). */
+    public static function whereReceiptMethod(Builder $query): Builder
+    {
+        return $query->whereIn(DB::raw('LOWER(TRIM(payment_method))'), self::receiptMethods());
+    }
+
     public static function isCash(?string $code): bool
     {
         return in_array(strtolower(trim((string) $code)), self::CASH_METHODS, true);
@@ -74,8 +82,9 @@ class BusinessPaymentMethodService
             ! RestaurantOrderStateMachine::isActive((string) $order->status) => self::RECEIPT_ORDER_CLOSED,
             $order->payment_status === 'verification_pending' => self::RECEIPT_SUBMITTED,
             $order->payment_status === 'awaiting_receipt' => self::RECEIPT_REQUIRED,
-            // Placed before receipts were mandatory: it still needs one unless one is already attached.
-            $order->payment_status === 'pending' => empty($order->payment_receipt_path) ? self::RECEIPT_REQUIRED : self::RECEIPT_SUBMITTED,
+            // Placed before receipts were mandatory. Even with a file already on it, only verification_pending
+            // can be verified, so the customer (re)sends the receipt through intake, which moves it there.
+            $order->payment_status === 'pending' => self::RECEIPT_REQUIRED,
             $order->payment_status === 'rejected' => self::RECEIPT_RESUBMIT,
             default => self::RECEIPT_UNRESOLVED,
         };
