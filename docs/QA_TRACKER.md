@@ -23,10 +23,10 @@ for p in P0 P1 P2; do for s in OPEN WIP BRANCH DECISION DONE WONTFIX; do printf 
 
 | | OPEN | WIP | BRANCH | DECISION | DONE | Total |
 |---|---|---|---|---|---|---|
-| **P0** | 12 | 0 | 2 | 3 | 0 | 17 |
+| **P0** | 11 | 0 | 3 | 3 | 0 | 17 |
 | **P1** | 40 | 0 | 0 | 0 | 0 | 40 |
 | **P2** | 33 | 0 | 1 | 0 | 0 | 34 |
-| **All** | 85 | 0 | 3 | 3 | 0 | **91** |
+| **All** | 84 | 0 | 4 | 3 | 0 | **91** |
 
 ## Already finished before this audit (merged into `develop`)
 
@@ -60,7 +60,7 @@ Not merged yet: routing fix `a4fe904` (SES-1), Phase A local tooling + local rec
 | SEC-B1 | P0 | High | S | OPEN | VERIFIED | Logo/flyer upload takes the file extension from the client name; nginx runs any `.php` | |
 | DAT-H1 | P0 | High | M | DECISION | VERIFIED | AI spend hard-stop / prepaid balance is not enforced at runtime | |
 | PRF-D2 | P0 | High | S | OPEN | VERIFIED | Worker `--timeout=90` equals queue `retry_after=90`; the bot job has no tries/timeout/failed() | |
-| PRF-D3 | P0 | High | S | OPEN | VERIFIED | Bedrock client has no HTTP timeout | |
+| PRF-D3 | P0 | High | S | BRANCH | VERIFIED | Bedrock client has no HTTP timeout | `fix/prf-d3-bedrock-timeout` @ `6975d80` |
 | OPS-F1 | P0 | High | M | OPEN | VERIFIED | Laravel 11 has no patched release for 4 advisories; plan the move to 12.x | |
 | OPS-F2 | P0 | High | S | OPEN | AUDITOR | Vulnerable `symfony/http-foundation`, `league/commonmark`, `symfony/mime` | |
 | OPS-F3 | P0 | High | S | OPEN | VERIFIED | Frontend deploy runs build only: no tests, no CI gate | |
@@ -192,7 +192,7 @@ Format: **Where** · **Problem** · **Fix**. File paths are under `backend/` unl
 
 **PRF-D2 Queue timing.** Where: `infra/aws/ecs/backend-worker-task-definition.json` (`--tries=3 --timeout=90`), `config/queue.php` (`retry_after` default 90), `app/Jobs/ProcessConversationMessage.php` (no `$tries/$timeout/failed()`), lock `Cache::lock(…,120)`. Problem: a slow bot turn hits the worker timeout exactly when the job becomes visible again, so it can run twice; after 3 tries the customer gets nothing. Fix: `retry_after` ≥ 180, worker timeout ~150, job `$timeout`, `$tries=2`, `failed()` that sends the fallback notice and flags the chat. Check prod `REDIS_QUEUE_RETRY_AFTER`.
 
-**PRF-D3 Bedrock timeout.** Where: `app/Domain/AI/Clients/BedrockLlmClient.php:89-93`. Problem: the client is built with `retries=0` and no `http` timeouts. Fix: `'http' => ['connect_timeout' => 5, 'timeout' => 40]` and keep the whole turn inside the job timeout.
+**PRF-D3 Bedrock timeout.** Where: `app/Domain/AI/Clients/BedrockLlmClient.php:89-93`. Problem: the client is built with `retries=0` and no `http` timeouts. Fix: `'http' => ['connect_timeout' => 5, 'timeout' => 40]` and keep the whole turn inside the job timeout. **Fixed on branch `fix/prf-d3-bedrock-timeout` (@ `6975d80`):** connect 5 s / total 60 s, configurable (`BEDROCK_CONNECT_TIMEOUT`, `BEDROCK_TIMEOUT`), never switched off; a timed-out call is not retried. 4 new tests (one uses the real SDK against a socket that never answers), 182 related tests pass. Still needed for the full picture: PRF-D2 (job timeout above the worst case turn). Needs: review and merge.
 
 **OPS-F1 Laravel 11.** Where: `composer.lock` (`laravel/framework v11.56.1`). Problem: `composer audit --locked` lists 4 framework advisories (critical TokenGuard bypass, high CRLF in email rule, medium signed-URL path confusion, low debug-page XSS) with no 11.x fix. The critical one needs the `token` guard, which this app does not use (guards are session + Sanctum), so it is not exploitable here. Fix: plan the upgrade to 12.x; check whether the signed-URL and email-rule issues touch the email-verification and password-reset flows.
 
@@ -301,3 +301,4 @@ Format: **Where** · **Problem** · **Fix**. File paths are under `backend/` unl
 | 2026-10-29 | Tracker created from six audits (91 items: 18 P0, 40 P1, 33 P2). SES-1 and SES-11 already on branches; SES-3, SES-4 and DAT-H1 waiting for decisions. |
 | 2026-10-29 | SEC-A1 fixed on branch `fix/sec-a1-cookie-token-expiry` @ `f86d44f` (cookie token expiry enforced, logout revokes). |
 | 2026-10-29 | SEC-A2 re-scoped from P0 to P2 after reading the framework code: the claim was wrong; only a "reachable without the ALB" check remains. No code change. |
+| 2026-10-29 | PRF-D3 fixed on branch `fix/prf-d3-bedrock-timeout` @ `6975d80` (Bedrock connect/total timeouts). |
