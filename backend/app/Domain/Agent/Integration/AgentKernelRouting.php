@@ -100,6 +100,22 @@ final class AgentKernelRouting
         return $connections->count() === 1 ? $connections->first() : null;
     }
 
+    /**
+     * Local development only. A developer machine that shares a live WhatsApp number (the local pilot is on)
+     * may talk to the allowlisted testers and nobody else: any other customer who writes to that number is
+     * neither answered by the existing bot nor sent anything from here. Never true outside APP_ENV=local, so
+     * staging and production are unaffected. A customer whose number cannot be read counts as not allowlisted.
+     */
+    public static function localRecipientBlocked(Conversation $conversation): bool
+    {
+        if (! App::environment('local') || ! (bool) Config::get('agent.pilot.enabled', false) || $conversation->isTest()) {
+            return false;
+        }
+        $number = self::waId($conversation);
+
+        return $number === null || ! in_array($number, (array) Config::get('agent.pilot.numbers', []), true);
+    }
+
     /** The pilot is on, in an allowed non-production environment, for this business and WhatsApp number. */
     public static function pilotCovers(Conversation $conversation): bool
     {

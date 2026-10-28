@@ -107,6 +107,22 @@ class SendWhatsAppMessage implements ShouldQueue
             return;
         }
 
+        // 1b. Local development on a shared live number: nothing leaves this machine except to allowlisted testers.
+        if ($conversation && AgentKernelRouting::localRecipientBlocked($conversation)) {
+            Log::info('SendWhatsAppMessage: Suppressing queued message '.($messageModel?->id ?? 'unknown').' because the recipient is not an allowlisted local tester.');
+            if ($messageModel && ! in_array($messageModel->status, ['sent', 'delivered', 'read'])) {
+                $messageModel->update([
+                    'status' => 'failed',
+                    'metadata' => array_merge($messageModel->metadata ?? [], [
+                        'failure_reason' => 'suppressed_local_recipient_not_allowlisted',
+                        'suppressed_at' => now()->toIso8601String(),
+                    ]),
+                ]);
+            }
+
+            return;
+        }
+
         // 2. Recheck current conversation handling mode before sending queued AI messages
         if ($messageModel && $messageModel->sender_type === 'ai') {
             $isHandoffAck = ! empty($messageModel->metadata['is_handoff_acknowledgement']);
