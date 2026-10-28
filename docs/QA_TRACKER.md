@@ -24,9 +24,9 @@ for p in P0 P1 P2; do for s in OPEN WIP BRANCH DECISION DONE WONTFIX; do printf 
 | | OPEN | WIP | BRANCH | DECISION | DONE | Total |
 |---|---|---|---|---|---|---|
 | **P0** | 7 | 0 | 7 | 3 | 0 | 17 |
-| **P1** | 40 | 0 | 0 | 1 | 0 | 41 |
+| **P1** | 40 | 0 | 1 | 1 | 0 | 42 |
 | **P2** | 33 | 0 | 1 | 0 | 0 | 34 |
-| **All** | 80 | 0 | 8 | 4 | 0 | **92** |
+| **All** | 80 | 0 | 9 | 4 | 0 | **93** |
 
 ## Already finished before this audit (merged into `develop`)
 
@@ -64,6 +64,7 @@ Not merged yet: routing fix `a4fe904` (SES-1), Phase A local tooling + local rec
 | OPS-F1 | P0 | High | M | OPEN | VERIFIED | Laravel 11 has no patched release for 4 advisories; plan the move to 12.x | |
 | OPS-F2 | P0 | High | S | BRANCH | VERIFIED | Vulnerable `symfony/http-foundation`, `league/commonmark`, `symfony/mime` | `fix/ops-f2-composer-security` @ `268b531` |
 | OPS-F2b | P1 | High | L | DECISION | VERIFIED | Laravel 11.56 has 5 open advisories with no 11.x fix; needs Laravel 12 (>=12.69) | |
+| OPS-F5 | P1 | Medium | S | BRANCH | VERIFIED | GitHub Actions minutes at 90% (1,803 of 2,000): every merged PR runs the same tests 3 to 4 times | `ci/save-actions-minutes` @ `0363009` |
 | OPS-F3 | P0 | High | S | OPEN | VERIFIED | Frontend deploy runs build only: no tests, no CI gate | |
 | BOT-E1 | P0 | High | S | BRANCH | VERIFIED | Outbound send failures are silent, never retried, owner not alerted | `fix/bot-e1-send-retry` @ `b309870` |
 | BOT-E2 | P0 | High | M | OPEN | AUDITOR | A job retry reruns the whole Kernel turn (duplicate cart changes, or silence) | |
@@ -309,3 +310,5 @@ Format: **Where** · **Problem** · **Fix**. File paths are under `backend/` unl
 | 2026-10-29 | BOT-E1 fixed on branch `fix/bot-e1-send-retry` @ `b309870` (send retries with backoff, final failures flag the chat). |
 | 2026-10-29 | BOT-E5 fixed on branch `fix/bot-e5-language-detection` @ `50d5acb` (English ordering text no longer detected as Roman Urdu). |
 | 2026-10-29 | OPS-F2 fixed on branch `fix/ops-f2-composer-security` @ `268b531` (symfony/commonmark lock update). New item OPS-F2b (Laravel 12 upgrade) added as DECISION. |
+| 2026-10-29 | PR #53 (OPS-F2) and #54 (BOT-E5) merged to develop by the owner. |
+| 2026-10-29 | OPS-F5 added: Actions minutes at 90%. Branch `ci/save-actions-minutes` @ `0363009` (cancel older runs, skip docs-only, no second CI run on develop push). Not changed yet: `deploy-staging.yml` validation job repeats all tests (owner decision). Remaining 5 fixes (SES-1, SEC-A1, PRF-D3, PRF-D2, BOT-E1) combined in `integration/qa-batch-1` @ `d1461ff`, full suite 1947 passed, so one PR costs one CI + one deploy. |
