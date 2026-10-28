@@ -23,10 +23,10 @@ for p in P0 P1 P2; do for s in OPEN WIP BRANCH DECISION DONE WONTFIX; do printf 
 
 | | OPEN | WIP | BRANCH | DECISION | DONE | Total |
 |---|---|---|---|---|---|---|
-| **P0** | 11 | 0 | 3 | 3 | 0 | 17 |
+| **P0** | 10 | 0 | 4 | 3 | 0 | 17 |
 | **P1** | 40 | 0 | 0 | 0 | 0 | 40 |
 | **P2** | 33 | 0 | 1 | 0 | 0 | 34 |
-| **All** | 84 | 0 | 4 | 3 | 0 | **91** |
+| **All** | 83 | 0 | 5 | 3 | 0 | **91** |
 
 ## Already finished before this audit (merged into `develop`)
 
@@ -59,7 +59,7 @@ Not merged yet: routing fix `a4fe904` (SES-1), Phase A local tooling + local rec
 | SEC-A1 | P0 | High | S | BRANCH | VERIFIED | Cookie login ignores token expiry, and logout does not revoke the token | `fix/sec-a1-cookie-token-expiry` @ `f86d44f` |
 | SEC-B1 | P0 | High | S | OPEN | VERIFIED | Logo/flyer upload takes the file extension from the client name; nginx runs any `.php` | |
 | DAT-H1 | P0 | High | M | DECISION | VERIFIED | AI spend hard-stop / prepaid balance is not enforced at runtime | |
-| PRF-D2 | P0 | High | S | OPEN | VERIFIED | Worker `--timeout=90` equals queue `retry_after=90`; the bot job has no tries/timeout/failed() | |
+| PRF-D2 | P0 | High | S | BRANCH | VERIFIED | Worker `--timeout=90` equals queue `retry_after=90`; the bot job has no tries/timeout/failed() | `fix/prf-d2-queue-timing` @ `4536152` |
 | PRF-D3 | P0 | High | S | BRANCH | VERIFIED | Bedrock client has no HTTP timeout | `fix/prf-d3-bedrock-timeout` @ `6975d80` |
 | OPS-F1 | P0 | High | M | OPEN | VERIFIED | Laravel 11 has no patched release for 4 advisories; plan the move to 12.x | |
 | OPS-F2 | P0 | High | S | OPEN | AUDITOR | Vulnerable `symfony/http-foundation`, `league/commonmark`, `symfony/mime` | |
@@ -190,7 +190,7 @@ Format: **Where** · **Problem** · **Fix**. File paths are under `backend/` unl
 
 **DAT-H1 Spend gate.** Where: `app/Domain/AI/Accounting/AiSpendAuthorizationService.php:31-34`. Problem: `authorizeManagedRuntime()` always returns "authorized"; the real `authorize()` has no runtime callers; the Bedrock client has no spend check. Prepaid balance and hard-stop settings do not stop anything. Decision: enforce (call a real check per request) or remove the promise from UI/docs. Related: BOT-E7.
 
-**PRF-D2 Queue timing.** Where: `infra/aws/ecs/backend-worker-task-definition.json` (`--tries=3 --timeout=90`), `config/queue.php` (`retry_after` default 90), `app/Jobs/ProcessConversationMessage.php` (no `$tries/$timeout/failed()`), lock `Cache::lock(…,120)`. Problem: a slow bot turn hits the worker timeout exactly when the job becomes visible again, so it can run twice; after 3 tries the customer gets nothing. Fix: `retry_after` ≥ 180, worker timeout ~150, job `$timeout`, `$tries=2`, `failed()` that sends the fallback notice and flags the chat. Check prod `REDIS_QUEUE_RETRY_AFTER`.
+**PRF-D2 Queue timing.** Where: `infra/aws/ecs/backend-worker-task-definition.json` (`--tries=3 --timeout=90`), `config/queue.php` (`retry_after` default 90), `app/Jobs/ProcessConversationMessage.php` (no `$tries/$timeout/failed()`), lock `Cache::lock(…,120)`. Problem: a slow bot turn hits the worker timeout exactly when the job becomes visible again, so it can run twice; after 3 tries the customer gets nothing. Fix: `retry_after` ≥ 180, worker timeout ~150, job `$timeout`, `$tries=2`, `failed()` that sends the fallback notice and flags the chat. Check prod `REDIS_QUEUE_RETRY_AFTER`. **Fixed on branch `fix/prf-d2-queue-timing` (@ `4536152`):** job `timeout=150`, `failOnTimeout`, `tries=3`/`maxExceptions=1`, `failed()` sends the fallback and flags the chat; busy-lock messages are released, not failed; `retry_after` defaults 90 to 180; lock TTL 170. 7 new tests (all fail on the old code), 282 related tests pass. Found on the way: `IndexKnowledgeSource` and `GenerateCommercialStatementPdf` (120 s) already exceeded the old 90 s `retry_after`; fixed by the same change. Deploy note: if prod sets `DB_QUEUE_RETRY_AFTER` / `REDIS_QUEUE_RETRY_AFTER` explicitly, raise it to at least 180. The ECS worker command and `stopTimeout` are untouched (see OPS-F4). Needs: review and merge.
 
 **PRF-D3 Bedrock timeout.** Where: `app/Domain/AI/Clients/BedrockLlmClient.php:89-93`. Problem: the client is built with `retries=0` and no `http` timeouts. Fix: `'http' => ['connect_timeout' => 5, 'timeout' => 40]` and keep the whole turn inside the job timeout. **Fixed on branch `fix/prf-d3-bedrock-timeout` (@ `6975d80`):** connect 5 s / total 60 s, configurable (`BEDROCK_CONNECT_TIMEOUT`, `BEDROCK_TIMEOUT`), never switched off; a timed-out call is not retried. 4 new tests (one uses the real SDK against a socket that never answers), 182 related tests pass. Still needed for the full picture: PRF-D2 (job timeout above the worst case turn). Needs: review and merge.
 
@@ -202,7 +202,7 @@ Format: **Where** · **Problem** · **Fix**. File paths are under `backend/` unl
 
 **BOT-E1 Silent send failures.** Where: `MetaCloudGateway.php:223-260` returns `success=false` on any error; `SendWhatsAppMessage.php:195-216` marks the message `failed` without throwing. Observed live this session: one failure, no retry, no alert. Fix: throw on retryable errors (429, 5xx, timeout) so `$tries/$backoff` apply; on final failure flag the conversation and alert the owner.
 
-**BOT-E2 Retry reruns a turn.** Problem: if a worker dies after a cart change, the retry re-executes the turn on the same inbound; `add_to_order` has no idempotency key, so "2 biryani" can become 4; if all tries fail the AiRun stays `running`. Fix: key draft changes on inbound id + call id; set timeouts (PRF-D2/D3); add `failed()`. Check prod `retry_after`.
+**BOT-E2 Retry reruns a turn.** *Partly mitigated by PRF-D2 (a timed-out or failed turn is no longer re-run); the idempotency key for draft changes is still open.* Problem: if a worker dies after a cart change, the retry re-executes the turn on the same inbound; `add_to_order` has no idempotency key, so "2 biryani" can become 4; if all tries fail the AiRun stays `running`. Fix: key draft changes on inbound id + call id; set timeouts (PRF-D2/D3); add `failed()`. Check prod `retry_after`.
 
 **BOT-E5 Language detection.** Where: `app/Domain/AI/Services/CustomerLanguageResolver.php:218-260`, switch rule in `app/Domain/Agent/ConversationLanguage.php`. Verified by running it: "I want 2 chicken biryani please", "can I order a karahi", "add 2 biryani and a naan" all return `roman_urdu`. Problem: food names (biryani, karahi, naan…) are counted as Roman Urdu markers and ties go to Roman Urdu; the Kernel switches language on any message of 3+ words and stores it. Fix: remove food names and ambiguous words from the markers, add English function words, break ties toward the previous language.
 
@@ -302,3 +302,4 @@ Format: **Where** · **Problem** · **Fix**. File paths are under `backend/` unl
 | 2026-10-29 | SEC-A1 fixed on branch `fix/sec-a1-cookie-token-expiry` @ `f86d44f` (cookie token expiry enforced, logout revokes). |
 | 2026-10-29 | SEC-A2 re-scoped from P0 to P2 after reading the framework code: the claim was wrong; only a "reachable without the ALB" check remains. No code change. |
 | 2026-10-29 | PRF-D3 fixed on branch `fix/prf-d3-bedrock-timeout` @ `6975d80` (Bedrock connect/total timeouts). |
+| 2026-10-29 | PRF-D2 fixed on branch `fix/prf-d2-queue-timing` @ `4536152` (bot job timeout/failOnTimeout/failed(), retry_after 180, lock outlives job). BOT-E2 partly mitigated. |
