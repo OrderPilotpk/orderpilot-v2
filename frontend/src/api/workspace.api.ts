@@ -80,6 +80,7 @@ function mapWorkspace(d: any): Workspace {
     aiDisabledReason: d.ai_disabled_reason ?? null,
     allowHumanTakeover: d.allow_human_takeover ?? null,
     fallbackMessage: d.fallback_message || null,
+    aiOnlyDuringOpenHours: d.ai_only_during_open_hours ?? false,
     features: d.features || { broadcast: false },
   };
 }
@@ -123,6 +124,7 @@ export const workspaceApi = {
     if (updates.aiActive !== undefined) payload.ai_active = updates.aiActive;
     if (updates.allowHumanTakeover !== undefined) payload.allow_human_takeover = updates.allowHumanTakeover;
     if (updates.fallbackMessage !== undefined) payload.fallback_message = updates.fallbackMessage;
+    if (updates.aiOnlyDuringOpenHours !== undefined) payload.ai_only_during_open_hours = updates.aiOnlyDuringOpenHours;
 
     const res = await apiClient<ApiResponse<any>>('/workspace', {
       method: 'PATCH',

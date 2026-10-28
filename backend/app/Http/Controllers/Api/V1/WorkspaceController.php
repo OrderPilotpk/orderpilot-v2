@@ -129,6 +129,7 @@ class WorkspaceController extends Controller
             'ai_languages.sindhi' => 'sometimes|boolean',
             'ai_active' => 'sometimes|boolean',
             'allow_human_takeover' => 'sometimes|boolean',
+            'ai_only_during_open_hours' => 'sometimes|boolean',
             'fallback_message' => 'sometimes|nullable|string',
             'logo_url' => 'sometimes|nullable|string',
             'hours' => 'sometimes|array',

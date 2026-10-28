@@ -492,6 +492,7 @@ export function SettingsPage() {
         setAllowHumanTakeover(src.allowHumanTakeover);
       }
       if (src.fallbackMessage !== undefined) setFallbackMessage(src.fallbackMessage || '');
+      if (src.aiOnlyDuringOpenHours !== undefined) setAiOnlyDuringOpenHours(Boolean(src.aiOnlyDuringOpenHours));
     }
   }, []);
 
@@ -578,6 +579,9 @@ export function SettingsPage() {
   );
   const [allowHumanTakeover, setAllowHumanTakeover] = useState(
     settings?.allowHumanTakeover ?? currentWorkspace.allowHumanTakeover ?? true
+  );
+  const [aiOnlyDuringOpenHours, setAiOnlyDuringOpenHours] = useState<boolean>(
+    Boolean(settings?.aiOnlyDuringOpenHours ?? currentWorkspace.aiOnlyDuringOpenHours ?? false)
   );
   const [fallbackMessage, setFallbackMessage] = useState(
     settings?.fallbackMessage || currentWorkspace.fallbackMessage || ''
@@ -704,6 +708,7 @@ export function SettingsPage() {
       aiLanguages,
       aiActive,
       allowHumanTakeover,
+      aiOnlyDuringOpenHours,
       fallbackMessage,
     };
 
@@ -2451,6 +2456,22 @@ export function SettingsPage() {
                     </span>
                   </div>
                   <Switch checked={allowHumanTakeover} onCheckedChange={(val) => { setAllowHumanTakeover(val); setIsAiDirty(true); }} />
+                </div>
+
+                <div className="flex items-center justify-between pt-3 border-t border-slate-200/60">
+                  <div>
+                    <span className="font-semibold text-xs sm:text-sm text-slate-900 block">
+                      Reply only during opening hours
+                    </span>
+                    <span className="text-xs text-slate-500">
+                      When your business is closed, the AI stays quiet and customers get the Fallback Message below (once an hour per chat). Off by default; needs opening and closing times in Business Profile.
+                    </span>
+                  </div>
+                  <Switch
+                    aria-label="Reply only during opening hours"
+                    checked={aiOnlyDuringOpenHours}
+                    onCheckedChange={(val) => { setAiOnlyDuringOpenHours(val); setIsAiDirty(true); }}
+                  />
                 </div>
               </div>
 

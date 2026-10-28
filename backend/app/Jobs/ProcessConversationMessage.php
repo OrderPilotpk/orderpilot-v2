@@ -2,6 +2,7 @@
 
 namespace App\Jobs;
 
+use App\Domain\Agent\ConversationLanguage;
 use App\Domain\Agent\Integration\AgentKernelConversationHandler;
 use App\Domain\Agent\Integration\AgentKernelRouting;
 use App\Domain\AI\Contracts\ChatbotEngine;
@@ -29,6 +30,7 @@ use App\Models\Conversation;
 use App\Models\MenuItem;
 use App\Models\Message;
 use App\Models\RestaurantOrder;
+use App\Services\BusinessOperatingHoursService;
 use App\Services\BusinessPaymentMethodService;
 use App\Services\PaymentReceiptStorageService;
 use App\Services\SensitiveDataRedactor;
@@ -146,6 +148,11 @@ class ProcessConversationMessage implements ShouldQueue
             if ($existingRun || $alreadyAnswered) {
                 Log::info("Duplicate AI run/reply skipped for message: {$message->id}");
 
+                return;
+            }
+
+            // Optional owner setting: outside opening hours the bot stays quiet and sends one closed notice.
+            if ($this->answerWithClosedNotice($conversation, $message)) {
                 return;
             }
 
@@ -1128,6 +1135,72 @@ class ProcessConversationMessage implements ShouldQueue
         }
 
         return $aiMessage;
+    }
+
+    /**
+     * When the owner turned on "bot only while open" and the business is closed right now, send the owner's
+     * fallback message (or a short default) instead of running the bot, at most once an hour per chat.
+     * Unknown or invalid hours never block the bot.
+     *
+     * @return bool true when this message is handled here and the bot must not run
+     */
+    private function answerWithClosedNotice(Conversation $conversation, Message $message): bool
+    {
+        $business = $conversation->business;
+        $metadata = $business?->metadata ?? [];
+        if (! $business || empty($metadata['ai_only_during_open_hours'])) {
+            return false;
+        }
+
+        $status = app(BusinessOperatingHoursService::class)->resolve($business);
+        if (($status['is_open'] ?? null) !== false) {
+            return false;
+        }
+
+        $recentNotice = Message::where('conversation_id', $conversation->id)
+            ->where('sender_type', 'ai')
+            ->where('metadata->error_type', 'closed_hours_notice')
+            ->where('created_at', '>=', now()->subHour())
+            ->exists();
+        if ($recentNotice) {
+            Log::info("ProcessConversationMessage: business {$conversation->business_id} is closed; closed notice already sent to conversation {$conversation->id}, staying silent.");
+
+            return true;
+        }
+
+        $this->sendDeterministicReply($conversation, $this->closedNoticeText($conversation, $metadata, $status), [
+            'error_type' => 'closed_hours_notice',
+            'is_deterministic' => true,
+            'source_message_id' => (string) $message->id,
+            'reply_to_message_id' => (string) $message->id,
+        ]);
+
+        return true;
+    }
+
+    private function closedNoticeText(Conversation $conversation, array $metadata, array $status): string
+    {
+        $custom = trim((string) ($metadata['fallback_message'] ?? ''));
+        if ($custom !== '') {
+            return $custom;
+        }
+
+        $open = $status['today_open_time'] ?? null;
+        $close = $status['today_close_time'] ?? null;
+        $hasTimes = filled($open) && filled($close);
+        $language = (string) (($conversation->metadata ?? [])[ConversationLanguage::METADATA_KEY] ?? '');
+
+        return match ($language) {
+            'english' => $hasTimes
+                ? "We are closed right now. Our hours today are {$open} to {$close}. Please message us then. Thank you! 🙏"
+                : 'We are closed right now. Please message us when we open. Thank you! 🙏',
+            'urdu' => $hasTimes
+                ? "ہم اس وقت بند ہیں۔ آج ہمارا وقت {$open} سے {$close} تک ہے۔ برائے مہربانی اس وقت پیغام کریں۔ شکریہ! 🙏"
+                : 'ہم اس وقت بند ہیں۔ برائے مہربانی کھلنے کے وقت پیغام کریں۔ شکریہ! 🙏',
+            default => $hasTimes
+                ? "Hum abhi band hain. Aaj hamari timing {$open} se {$close} tak hai. Meharbani karke us waqt message karein. Shukriya! 🙏"
+                : 'Hum abhi band hain. Meharbani karke khulne ke waqt message karein. Shukriya! 🙏',
+        };
     }
 
     private function sendDeterministicReply(Conversation $conversation, string $replyText, array $metadata = []): void

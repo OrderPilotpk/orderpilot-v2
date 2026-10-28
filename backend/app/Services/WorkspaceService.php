@@ -138,6 +138,7 @@ class WorkspaceService
             'ai_disabled_reason' => $aiDisabledReason,
             'allow_human_takeover' => (bool) ($metadata['allow_human_takeover'] ?? true),
             'fallback_message' => $metadata['fallback_message'] ?? null,
+            'ai_only_during_open_hours' => (bool) ($metadata['ai_only_during_open_hours'] ?? false),
             'operating_status' => $operatingStatus,
             'hours' => $hours->map(fn (BusinessHour $h) => [
                 'day_of_week' => (int) $h->day_of_week,
@@ -290,6 +291,9 @@ class WorkspaceService
         }
         if (array_key_exists('allow_human_takeover', $data)) {
             $updatedMeta['allow_human_takeover'] = (bool) $data['allow_human_takeover'];
+        }
+        if (array_key_exists('ai_only_during_open_hours', $data)) {
+            $updatedMeta['ai_only_during_open_hours'] = (bool) $data['ai_only_during_open_hours'];
         }
         if (array_key_exists('fallback_message', $data)) {
             $updatedMeta['fallback_message'] = $data['fallback_message'];

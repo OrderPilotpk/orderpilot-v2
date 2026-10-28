@@ -103,6 +103,8 @@ export interface Workspace {
   aiDisabledReason?: string | null;
   allowHumanTakeover?: boolean | null;
   fallbackMessage?: string;
+  /** When on, the bot answers only while the business is open; otherwise it sends the fallback message. */
+  aiOnlyDuringOpenHours?: boolean;
   features?: Record<string, boolean>;
 }
 
