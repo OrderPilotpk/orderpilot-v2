@@ -23,9 +23,9 @@ for p in P0 P1 P2; do for s in OPEN WIP BRANCH DECISION DONE WONTFIX; do printf 
 
 | | OPEN | WIP | BRANCH | DECISION | DONE | Total |
 |---|---|---|---|---|---|---|
-| **P0** | 13 | 0 | 2 | 3 | 0 | 18 |
+| **P0** | 12 | 0 | 2 | 3 | 0 | 17 |
 | **P1** | 40 | 0 | 0 | 0 | 0 | 40 |
-| **P2** | 32 | 0 | 1 | 0 | 0 | 33 |
+| **P2** | 33 | 0 | 1 | 0 | 0 | 34 |
 | **All** | 85 | 0 | 3 | 3 | 0 | **91** |
 
 ## Already finished before this audit (merged into `develop`)
@@ -57,7 +57,6 @@ Not merged yet: routing fix `a4fe904` (SES-1), Phase A local tooling + local rec
 | SES-4 | P0 | High | M | DECISION | VERIFIED | Not all text is Sonnet: old bot on Nova Lite, BYOK on Gemini, BYOK count unknown | |
 | SES-5 | P0 | High | M | OPEN | VERIFIED | Every live test used one 9-item fake menu; real menus never tested | |
 | SEC-A1 | P0 | High | S | BRANCH | VERIFIED | Cookie login ignores token expiry, and logout does not revoke the token | `fix/sec-a1-cookie-token-expiry` @ `f86d44f` |
-| SEC-A2 | P0 | High | S | OPEN | VERIFIED | `trustProxies('*')` makes every IP throttle spoofable (login, reset, KDS pairing) | |
 | SEC-B1 | P0 | High | S | OPEN | VERIFIED | Logo/flyer upload takes the file extension from the client name; nginx runs any `.php` | |
 | DAT-H1 | P0 | High | M | DECISION | VERIFIED | AI spend hard-stop / prepaid balance is not enforced at runtime | |
 | PRF-D2 | P0 | High | S | OPEN | VERIFIED | Worker `--timeout=90` equals queue `retry_after=90`; the bot job has no tries/timeout/failed() | |
@@ -115,6 +114,7 @@ Not merged yet: routing fix `a4fe904` (SES-1), Phase A local tooling + local rec
 | SEC-A9 | P2 | Low | S-M | OPEN | AUDITOR | Tenant scope fails open when no tenant is set; Knowledge actions skip the check when id is null | |
 | SEC-A10 | P2 | Low | S | OPEN | AUDITOR | Internal gateway webhook: one shared secret, no throttle, public ingress | |
 | SEC-A11 | P2 | Low | M | OPEN | AUDITOR | Table QR tokens never expire (may be by design) | |
+| SEC-A2 | P2 | Low | S | OPEN | VERIFIED | Client-IP trust is safe only if the API is reachable solely through the ALB with one proxy hop; confirm the ECS security group (original claim "trustProxies * is spoofable" was wrong, see notes) | |
 | SEC-B8 | P2 | Low-Med | M | OPEN | AUDITOR | Meta webhook crashes (500) on a signed payload missing an id | |
 | SEC-B11 | P2 | Low | S | OPEN | AUDITOR | Cookie-auth middleware runs on public routes (extra DB lookup, stale cookie authenticates) | |
 | SEC-B12 | P2 | Low | S | OPEN | AUDITOR | Bearer token sent to a media URL taken from the provider response, no host allowlist | |
@@ -185,8 +185,6 @@ Format: **Where** · **Problem** · **Fix**. File paths are under `backend/` unl
 **SES-5 Real menus.** Problem: all live tests used the 9-item fixture. Large menus, Urdu names, variants and deals are untested; tool results over 12,000 characters are rejected with a "too large" message, so a big menu may force degraded answers. Fix: run the live suites on 2–3 real exported menus (staging copy) and tune `browse_menu` output size.
 
 **SEC-A1 Cookie auth.** Where: `app/Http/Middleware/SetTokenFromCookie.php:40-46`, `AuthController::logout`. Problem: the middleware finds the token with `findToken()` (no expiry check) and force-sets the user, so Sanctum never checks `expires_at`; `currentAccessToken()` is null on that path so logout deletes nothing. A leaked cookie works forever. Fix: only inject the `Authorization` header and let Sanctum validate (or check `expires_at` and attach the token), and delete the token on logout. **Fixed on branch `fix/sec-a1-cookie-token-expiry` (@ `f86d44f`):** the middleware now lets the Sanctum guard resolve the user (expiry checked, token attached, logout deletes it). 7 new tests (3 fail on the old code), 219 related tests pass. Side effect: a browser holding a cookie for an already-expired token is logged out once. Needs: review and merge.
-
-**SEC-A2 Proxy trust.** Where: `bootstrap/app.php:15` `trustProxies(at: '*')`. Problem: with every proxy trusted, a client-supplied `X-Forwarded-For` becomes the client IP, so `throttle:10,1` on login/reset/KDS pairing can be dodged. Fix: trust only the load balancer range/hop count. Check: whether the API is reachable without the ALB.
 
 **SEC-B1 Upload extension.** Where: `WorkspaceController.php:198-200`, `app/Domain/Restaurant/Services/MenuFlyerService.php:33-36`, `docker/nginx.conf` (`location ~ \.php$`). Problem: extension comes from `getClientOriginalExtension()`; validation checks content type only; nginx hands any `.php` under `public/` to PHP-FPM with no `try_files $uri =404` and no deny rule for uploads. Exposure depends on `/storage` being served (see SES-15), so this may be latent. Fix: derive the extension from the detected type, add `try_files` and a deny rule for `.php` under `/storage/`. (SVG is not a risk: Laravel's `image` rule rejects it.)
 
@@ -261,6 +259,7 @@ Format: **Where** · **Problem** · **Fix**. File paths are under `backend/` unl
 **SEC-A9** `BelongsToBusiness.php:25-29`, `KnowledgeController.php:141-283`: scope adds no filter when no tenant is set; null business id skips the check. Fix: fail closed outside console.
 **SEC-A10** `Api/Internal/WhatsAppEventWebhookController.php:20-27`: single shared secret, public ingress, no throttle. Fix: network restriction + HMAC with timestamp.
 **SEC-A11** `Support/TableToken.php`: static HMAC token valid until rotated; accepted by design? Decide.
+**SEC-A2** `bootstrap/app.php:15` `trustProxies(at: '*')`. Checked in `vendor/.../TrustProxies.php`: in this Laravel version `'*'` trusts only the calling IP (the immediate peer), not every proxy. Behind one ALB the client IP is the address the ALB appended, so `X-Forwarded-For` spoofing does not work. It would work only if the API is reachable directly (not through the ALB), and a second hop (for example CloudFront in front of the ALB) would make all users share one IP. Check: the ECS service security group allows only the ALB, and the topology has exactly one proxy hop. No code change needed unless that check fails.
 **SEC-B8** `MetaWebhookController.php`: `$msg['id']`, `$echo['id']`, `$statusUpdate['id']` used unchecked; a signed but malformed payload returns 500. Fix: null guards, respond 200 fast.
 **SEC-B11** `bootstrap/app.php:19-21`: `SetTokenFromCookie` prepended globally. Fix: apply to auth groups only (pairs with SEC-A1).
 **SEC-B12** `MetaCloudGateway.php:~315`: bearer token sent to the download URL from the Graph response. Fix: host allowlist (`*.fbcdn.net`, `lookaside.fbsbx.com`).
@@ -291,7 +290,7 @@ Format: **Where** · **Problem** · **Fix**. File paths are under `backend/` unl
 
 ## Audit notes (what was downgraded, rejected or left unchecked, and why)
 
-- **Downgraded:** OPS-F1 (advisory is "critical" but the vulnerable `token` guard is unused here); OPS-F4 (CI checkout has no `.env`, so a baked-in secret is unlikely); PRF-D13 (works on ECS because secrets are real environment variables); SEC-B1 (code defect confirmed, exposure depends on `/storage` being served).
+- **Downgraded:** SEC-A2 (P0 to P2: this Laravel version trusts only the calling proxy for `'*'`, verified in the vendor code); OPS-F1 (advisory is "critical" but the vulnerable `token` guard is unused here); OPS-F4 (CI checkout has no `.env`, so a baked-in secret is unlikely); PRF-D13 (works on ECS because secrets are real environment variables); SEC-B1 (code defect confirmed, exposure depends on `/storage` being served).
 - **Rejected:** "stored XSS through SVG logo" (Laravel's `image` rule rejects SVG); the OPS audit's remark about a `master` branch (that was a different repository; CI filters are `main`/`develop`, confirm the GitHub default branch under OPS-F6); the "payload received" INFO log (exists only in an old log, absent from `develop`).
 - **Not checked by any auditor:** live AWS settings (ALB, WAF, CloudFront, IAM, secrets, ECS counts), real query plans, load behaviour, `SuperAdminController` in depth (about 2,000 lines), `StorefrontController` table-session logic, the Node WhatsApp gateway service, the legacy bot's voice path, cart concurrency on dashboard/storefront paths, `NativeKnowledgeIndexer` website fetching (possible SSRF), and webui/frontend CloudFront headers. Add these as new rows when someone looks.
 
@@ -301,3 +300,4 @@ Format: **Where** · **Problem** · **Fix**. File paths are under `backend/` unl
 |---|---|
 | 2026-10-29 | Tracker created from six audits (91 items: 18 P0, 40 P1, 33 P2). SES-1 and SES-11 already on branches; SES-3, SES-4 and DAT-H1 waiting for decisions. |
 | 2026-10-29 | SEC-A1 fixed on branch `fix/sec-a1-cookie-token-expiry` @ `f86d44f` (cookie token expiry enforced, logout revokes). |
+| 2026-10-29 | SEC-A2 re-scoped from P0 to P2 after reading the framework code: the claim was wrong; only a "reachable without the ALB" check remains. No code change. |
