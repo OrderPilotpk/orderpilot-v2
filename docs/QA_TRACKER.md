@@ -23,10 +23,10 @@ for p in P0 P1 P2; do for s in OPEN WIP BRANCH DECISION DONE WONTFIX; do printf 
 
 | | OPEN | WIP | BRANCH | DECISION | DONE | Total |
 |---|---|---|---|---|---|---|
-| **P0** | 7 | 0 | 7 | 3 | 0 | 17 |
+| **P0** | 6 | 0 | 7 | 3 | 0 | 16 |
 | **P1** | 40 | 0 | 1 | 1 | 0 | 42 |
-| **P2** | 33 | 0 | 1 | 0 | 0 | 34 |
-| **All** | 80 | 0 | 9 | 4 | 0 | **93** |
+| **P2** | 33 | 0 | 2 | 0 | 0 | 35 |
+| **All** | 79 | 0 | 10 | 4 | 0 | **93** |
 
 ## Already finished before this audit (merged into `develop`)
 
@@ -57,7 +57,7 @@ Not merged yet: routing fix `a4fe904` (SES-1), Phase A local tooling + local rec
 | SES-4 | P0 | High | M | DECISION | VERIFIED | Not all text is Sonnet: old bot on Nova Lite, BYOK on Gemini, BYOK count unknown | |
 | SES-5 | P0 | High | M | OPEN | VERIFIED | Every live test used one 9-item fake menu; real menus never tested | |
 | SEC-A1 | P0 | High | S | BRANCH | VERIFIED | Cookie login ignores token expiry, and logout does not revoke the token | `fix/sec-a1-cookie-token-expiry` @ `f86d44f` |
-| SEC-B1 | P0 | High | S | OPEN | VERIFIED | Logo/flyer upload takes the file extension from the client name; nginx runs any `.php` | |
+| SEC-B1 | P2 | Low | S | BRANCH | VERIFIED | Logo/flyer upload takes the file extension from the client name; nginx runs any `.php` | `fix/sec-b1-upload-extension` @ `3af2c1f` |
 | DAT-H1 | P0 | High | M | DECISION | VERIFIED | AI spend hard-stop / prepaid balance is not enforced at runtime | |
 | PRF-D2 | P0 | High | S | BRANCH | VERIFIED | Worker `--timeout=90` equals queue `retry_after=90`; the bot job has no tries/timeout/failed() | `fix/prf-d2-queue-timing` @ `4536152` |
 | PRF-D3 | P0 | High | S | BRANCH | VERIFIED | Bedrock client has no HTTP timeout | `fix/prf-d3-bedrock-timeout` @ `6975d80` |
@@ -188,7 +188,7 @@ Format: **Where** · **Problem** · **Fix**. File paths are under `backend/` unl
 
 **SEC-A1 Cookie auth.** Where: `app/Http/Middleware/SetTokenFromCookie.php:40-46`, `AuthController::logout`. Problem: the middleware finds the token with `findToken()` (no expiry check) and force-sets the user, so Sanctum never checks `expires_at`; `currentAccessToken()` is null on that path so logout deletes nothing. A leaked cookie works forever. Fix: only inject the `Authorization` header and let Sanctum validate (or check `expires_at` and attach the token), and delete the token on logout. **Fixed on branch `fix/sec-a1-cookie-token-expiry` (@ `f86d44f`):** the middleware now lets the Sanctum guard resolve the user (expiry checked, token attached, logout deletes it). 7 new tests (3 fail on the old code), 219 related tests pass. Side effect: a browser holding a cookie for an already-expired token is logged out once. Needs: review and merge.
 
-**SEC-B1 Upload extension.** Where: `WorkspaceController.php:198-200`, `app/Domain/Restaurant/Services/MenuFlyerService.php:33-36`, `docker/nginx.conf` (`location ~ \.php$`). Problem: extension comes from `getClientOriginalExtension()`; validation checks content type only; nginx hands any `.php` under `public/` to PHP-FPM with no `try_files $uri =404` and no deny rule for uploads. Exposure depends on `/storage` being served (see SES-15), so this may be latent. Fix: derive the extension from the detected type, add `try_files` and a deny rule for `.php` under `/storage/`. (SVG is not a risk: Laravel's `image` rule rejects it.)
+**SEC-B1 Upload extension.** Where: `WorkspaceController.php:198-200`, `app/Domain/Restaurant/Services/MenuFlyerService.php:33-36`, `docker/nginx.conf` (`location ~ \.php$`). Problem: extension comes from `getClientOriginalExtension()`; validation checks content type only; nginx hands any `.php` under `public/` to PHP-FPM with no `try_files $uri =404` and no deny rule for uploads. Exposure depends on `/storage` being served (see SES-15), so this may be latent. Fix: derive the extension from the detected type, add `try_files` and a deny rule for `.php` under `/storage/`. (SVG is not a risk: Laravel's `image` rule rejects it.) **Re-rated P0 to P2 and fixed on branch `fix/sec-b1-upload-extension` (@ `3af2c1f`):** tests showed Laravel's `mimes` rule already refuses PHP client names (`shouldBlockPhpUpload`), so a `.php` upload was not possible; what remained was a client-chosen extension on a real image. Now `App\Support\SafeUploadExtension` takes the extension from the detected content (allow-list), and nginx returns 404 for `.php` under `/storage/` and uses `try_files $uri =404`. 19 tests (10 fail on old code), full suite 1924 passed. Other storage sites checked: payment proofs and inbound WhatsApp media already derive the extension from the MIME type. Needs: merge, then 3 staging checks (logo upload, flyer upload, API still answers). Not touched: old files already stored (owner to check storage for `*.php` under `business-logos/` and `menu-flyers/`).
 
 **DAT-H1 Spend gate.** Where: `app/Domain/AI/Accounting/AiSpendAuthorizationService.php:31-34`. Problem: `authorizeManagedRuntime()` always returns "authorized"; the real `authorize()` has no runtime callers; the Bedrock client has no spend check. Prepaid balance and hard-stop settings do not stop anything. Decision: enforce (call a real check per request) or remove the promise from UI/docs. Related: BOT-E7.
 
@@ -312,3 +312,4 @@ Format: **Where** · **Problem** · **Fix**. File paths are under `backend/` unl
 | 2026-10-29 | OPS-F2 fixed on branch `fix/ops-f2-composer-security` @ `268b531` (symfony/commonmark lock update). New item OPS-F2b (Laravel 12 upgrade) added as DECISION. |
 | 2026-10-29 | PR #53 (OPS-F2) and #54 (BOT-E5) merged to develop by the owner. |
 | 2026-10-29 | OPS-F5 added: Actions minutes at 90%. Branch `ci/save-actions-minutes` @ `0363009` (cancel older runs, skip docs-only, no second CI run on develop push). Not changed yet: `deploy-staging.yml` validation job repeats all tests (owner decision). Remaining 5 fixes (SES-1, SEC-A1, PRF-D3, PRF-D2, BOT-E1) combined in `integration/qa-batch-1` @ `d1461ff`, full suite 1947 passed, so one PR costs one CI + one deploy. |
+| 2026-10-29 | SEC-B1 re-rated P0 to P2 (Laravel already blocks PHP names) and fixed on branch `fix/sec-b1-upload-extension` @ `3af2c1f`. |
