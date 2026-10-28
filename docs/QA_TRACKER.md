@@ -23,10 +23,10 @@ for p in P0 P1 P2; do for s in OPEN WIP BRANCH DECISION DONE WONTFIX; do printf 
 
 | | OPEN | WIP | BRANCH | DECISION | DONE | Total |
 |---|---|---|---|---|---|---|
-| **P0** | 10 | 0 | 4 | 3 | 0 | 17 |
+| **P0** | 9 | 0 | 5 | 3 | 0 | 17 |
 | **P1** | 40 | 0 | 0 | 0 | 0 | 40 |
 | **P2** | 33 | 0 | 1 | 0 | 0 | 34 |
-| **All** | 83 | 0 | 5 | 3 | 0 | **91** |
+| **All** | 82 | 0 | 6 | 3 | 0 | **91** |
 
 ## Already finished before this audit (merged into `develop`)
 
@@ -64,7 +64,7 @@ Not merged yet: routing fix `a4fe904` (SES-1), Phase A local tooling + local rec
 | OPS-F1 | P0 | High | M | OPEN | VERIFIED | Laravel 11 has no patched release for 4 advisories; plan the move to 12.x | |
 | OPS-F2 | P0 | High | S | OPEN | AUDITOR | Vulnerable `symfony/http-foundation`, `league/commonmark`, `symfony/mime` | |
 | OPS-F3 | P0 | High | S | OPEN | VERIFIED | Frontend deploy runs build only: no tests, no CI gate | |
-| BOT-E1 | P0 | High | S | OPEN | VERIFIED | Outbound send failures are silent, never retried, owner not alerted | |
+| BOT-E1 | P0 | High | S | BRANCH | VERIFIED | Outbound send failures are silent, never retried, owner not alerted | `fix/bot-e1-send-retry` @ `b309870` |
 | BOT-E2 | P0 | High | M | OPEN | AUDITOR | A job retry reruns the whole Kernel turn (duplicate cart changes, or silence) | |
 | BOT-E5 | P0 | Medium | S-M | OPEN | VERIFIED | English orders ("I want 2 chicken biryani") are detected as Roman Urdu | |
 | BOT-E7 | P0 | High | M | OPEN | VERIFIED | No per-business or per-customer limit on managed AI usage | |
@@ -200,7 +200,7 @@ Format: **Where** · **Problem** · **Fix**. File paths are under `backend/` unl
 
 **OPS-F3 Frontend deploy.** Where: `.github/workflows/deploy-frontend-aws.yml`. Problem: on push it runs `npm ci` and `npm run build` only, then syncs to S3 and invalidates CloudFront; no tests, no dependency on CI, no concurrency group. Fix: add `npm test` and `tsc`, require CI to pass, add `concurrency`, use an approval environment.
 
-**BOT-E1 Silent send failures.** Where: `MetaCloudGateway.php:223-260` returns `success=false` on any error; `SendWhatsAppMessage.php:195-216` marks the message `failed` without throwing. Observed live this session: one failure, no retry, no alert. Fix: throw on retryable errors (429, 5xx, timeout) so `$tries/$backoff` apply; on final failure flag the conversation and alert the owner.
+**BOT-E1 Silent send failures.** Where: `MetaCloudGateway.php:223-260` returns `success=false` on any error; `SendWhatsAppMessage.php:195-216` marks the message `failed` without throwing. Observed live this session: one failure, no retry, no alert. Fix: throw on retryable errors (429, 5xx, timeout) so `$tries/$backoff` apply; on final failure flag the conversation and alert the owner. **Fixed on branch `fix/bot-e1-send-retry` (@ `b309870`):** the Meta gateway marks 429, 5xx and connection failures `retryable`; the send job hands itself back with the existing 2/5/10 s backoff (message stays queued), and the last attempt or a permanent failure marks it failed and sets the chat to `needs_attention` (also for disconnected WhatsApp and disabled transport). A reply that follows a checkout summary waits while the summary is being retried. 12 new tests (7 fail on the old code), 199 related tests pass. Trade-off: after a timeout Meta may rarely have accepted the message, so a retry can duplicate it. Not done: a push/email alert to the owner (only the existing `needs_attention` flag); the log lines still contain phone numbers (BOT-E14, SEC-B3). Needs: review and merge.
 
 **BOT-E2 Retry reruns a turn.** *Partly mitigated by PRF-D2 (a timed-out or failed turn is no longer re-run); the idempotency key for draft changes is still open.* Problem: if a worker dies after a cart change, the retry re-executes the turn on the same inbound; `add_to_order` has no idempotency key, so "2 biryani" can become 4; if all tries fail the AiRun stays `running`. Fix: key draft changes on inbound id + call id; set timeouts (PRF-D2/D3); add `failed()`. Check prod `retry_after`.
 
@@ -303,3 +303,4 @@ Format: **Where** · **Problem** · **Fix**. File paths are under `backend/` unl
 | 2026-10-29 | SEC-A2 re-scoped from P0 to P2 after reading the framework code: the claim was wrong; only a "reachable without the ALB" check remains. No code change. |
 | 2026-10-29 | PRF-D3 fixed on branch `fix/prf-d3-bedrock-timeout` @ `6975d80` (Bedrock connect/total timeouts). |
 | 2026-10-29 | PRF-D2 fixed on branch `fix/prf-d2-queue-timing` @ `4536152` (bot job timeout/failOnTimeout/failed(), retry_after 180, lock outlives job). BOT-E2 partly mitigated. |
+| 2026-10-29 | BOT-E1 fixed on branch `fix/bot-e1-send-retry` @ `b309870` (send retries with backoff, final failures flag the chat). |
