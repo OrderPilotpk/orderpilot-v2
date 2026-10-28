@@ -27,12 +27,14 @@ final class SubscriptionLifecycleService
         $at = CarbonImmutable::instance($at);
 
         return DB::transaction(function () use ($subscriptionId, $at, $actorId): BusinessSubscription {
+            $businessId = BusinessSubscription::query()->whereKey($subscriptionId)->value('business_id');
+            $business = Business::query()->whereKey($businessId)->lockForUpdate()->firstOrFail();
             $subscription = BusinessSubscription::query()->lockForUpdate()->findOrFail($subscriptionId);
-            $business = Business::query()->whereKey($subscription->business_id)->lockForUpdate()->firstOrFail();
 
             // A historical PPO or contractless subscription row is not a Monthly
             // lifecycle authority. Do not create a cross-model fallback.
-            if ($this->contracts->resolveForBusinessAt($business->id, $at)?->billing_model !== BusinessBillingContract::MODEL_MONTHLY_SUBSCRIPTION) {
+            if ($this->contracts->resolveForBusinessAt($business->id, $at)?->billing_model !== BusinessBillingContract::MODEL_MONTHLY_SUBSCRIPTION
+                && ! ($subscription->cancel_at_period_end && $subscription->current_period_end !== null && $at->greaterThanOrEqualTo($subscription->current_period_end))) {
                 return $subscription;
             }
 

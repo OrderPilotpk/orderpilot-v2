@@ -40,6 +40,7 @@ import { commercialBillingAdminApi } from '../api/commercialBillingAdminApi';
 import { subscriptionBillingAdminApi } from '../api/subscriptionBillingAdminApi';
 import { TrialExtensionDialog } from '../components/TrialExtensionDialog';
 import { PlanChangeDialog } from '../components/PlanChangeDialog';
+import { BillingModelSwitchDialog } from '../components/BillingModelSwitchDialog';
 
 const CANONICAL_TABS = [
   'overview',
@@ -182,6 +183,7 @@ export function Business360DetailPage() {
   const [deleteModalTarget, setDeleteModalTarget] = useState<'archive' | 'purge' | null>(null);
   const [isTrialExtensionOpen, setIsTrialExtensionOpen] = useState(false);
   const [isPlanChangeOpen, setIsPlanChangeOpen] = useState(false);
+  const [isModelSwitchOpen, setIsModelSwitchOpen] = useState(false);
 
   const { data: subscriptionBusiness } = useQuery({
     queryKey: ['superadmin-subscription-business', businessId],
@@ -1243,6 +1245,7 @@ export function Business360DetailPage() {
               <div>
                 <h2 className="text-base font-bold text-brand-navy">Subscription & Plan Entitlement</h2>
                 <p className="text-xs text-brand-muted">Active tier parameters and core feature access</p>
+                <p className="text-xs font-semibold text-brand-primary">Billing model: {subscriptionBusiness?.billing_model === 'pay_per_order' ? 'Pay Per Order' : subscriptionBusiness?.billing_model === 'monthly_subscription' ? 'Monthly Subscription' : 'Unclassified'}</p>
               </div>
               {(apiDetail?.approval_status === 'pending' || !activeSub) && apiDetail?.plan_access?.requested_plan && (
                 <span className="inline-flex items-center gap-1 px-3 py-1 rounded-xl text-xs font-semibold bg-amber-50 text-amber-800 border border-amber-200">
@@ -1257,6 +1260,9 @@ export function Business360DetailPage() {
               )}
               {subscriptionBusiness?.billing_model === 'monthly_subscription' && (
                 <button type="button" onClick={() => setIsPlanChangeOpen(true)} className="rounded-lg border border-brand-primary px-3 py-2 text-xs font-semibold text-brand-primary">Change Plan</button>
+              )}
+              {(subscriptionBusiness?.billing_model === 'monthly_subscription' || subscriptionBusiness?.billing_model === 'pay_per_order') && (
+                <button type="button" onClick={() => setIsModelSwitchOpen(true)} className="rounded-lg border border-brand-primary px-3 py-2 text-xs font-semibold text-brand-primary">Switch Billing Model</button>
               )}
             </div>
 
@@ -1489,6 +1495,17 @@ export function Business360DetailPage() {
           queryClient.invalidateQueries({ queryKey: ['admin-subscription-invoices', business.id] }),
         ]);
       }} />}
+      {isModelSwitchOpen && business && (subscriptionBusiness?.billing_model === 'monthly_subscription' || subscriptionBusiness?.billing_model === 'pay_per_order') && <BillingModelSwitchDialog
+        businessId={business.id} businessName={business.name} currentModel={subscriptionBusiness.billing_model}
+        onClose={() => setIsModelSwitchOpen(false)} onComplete={async () => {
+          await Promise.all([
+            queryClient.invalidateQueries({ queryKey: ['superadmin-business-detail', business.id] }),
+            queryClient.invalidateQueries({ queryKey: ['superadmin-subscription-business', business.id] }),
+            queryClient.invalidateQueries({ queryKey: ['business-commercial-summary', business.id] }),
+            queryClient.invalidateQueries({ queryKey: ['admin-subscription-overview'] }),
+            queryClient.invalidateQueries({ queryKey: ['admin-subscription-business', business.id] }),
+          ]);
+        }} />}
       <ApproveBusinessModal
         isOpen={isApprovalModalOpen}
         businessName={business.name}

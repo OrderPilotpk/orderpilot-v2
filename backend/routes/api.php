@@ -177,6 +177,8 @@ Route::prefix('v1')->group(function () {
                 Route::post('businesses/{business}/plan-change/preview', [SubscriptionBillingAdminController::class, 'previewPlanChange']);
                 Route::post('businesses/{business}/plan-change/confirm', [SubscriptionBillingAdminController::class, 'confirmPlanChange']);
                 Route::post('businesses/{business}/plan-change/{change}/cancel', [SubscriptionBillingAdminController::class, 'cancelPlanChange'])->whereUuid('change');
+                Route::post('businesses/{business}/model-switch/preview', [SubscriptionBillingAdminController::class, 'previewModelSwitch']);
+                Route::post('businesses/{business}/model-switch/confirm', [SubscriptionBillingAdminController::class, 'confirmModelSwitch']);
                 Route::get('businesses/{business}/invoices/{invoice}', [SubscriptionBillingAdminController::class, 'invoice'])->whereUuid('invoice');
                 Route::get('businesses/{business}', [SubscriptionBillingAdminController::class, 'business']);
                 Route::get('payments', [SubscriptionBillingAdminController::class, 'payments']);

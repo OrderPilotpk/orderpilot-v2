@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api\V1;
 
+use App\Domain\Billing\BillingModelSwitchService;
 use App\Domain\SubscriptionBilling\SubscriptionPaymentProofService;
 use App\Domain\SubscriptionBilling\SubscriptionPaymentProofStorageService;
 use App\Domain\SubscriptionBilling\SubscriptionPaymentReadService;
@@ -31,7 +32,8 @@ final class SubscriptionBillingAdminController
         private readonly SubscriptionBillingReadService $billingRead,
         private readonly SubscriptionPlanAdminService $planAdmin,
         private readonly TrialExtensionService $trialExtensions,
-        private readonly SubscriptionPlanChangeService $planChanges
+        private readonly SubscriptionPlanChangeService $planChanges,
+        private readonly BillingModelSwitchService $modelSwitches
     ) {}
 
     public function overview(): JsonResponse { return ApiResponse::success($this->billingRead->adminOverview()); }
@@ -84,6 +86,29 @@ final class SubscriptionBillingAdminController
         $data = $request->validate(['reason' => ['required', 'string', 'max:500']]);
         try { return ApiResponse::success($this->planChanges->cancel($business, $change, $data['reason'], (string) $request->user()->id)); }
         catch (LogicException $e) { return response()->json(['message' => $e->getMessage()], 422); }
+    }
+
+    public function previewModelSwitch(Request $request, Business $business): JsonResponse
+    {
+        $data = $request->validate(['target_model' => ['required', 'in:pay_per_order,monthly_subscription'], 'plan_version_id' => ['nullable', 'uuid']]);
+        return ApiResponse::success($this->modelSwitches->preview($business, $data['target_model'], $data['plan_version_id'] ?? null));
+    }
+
+    public function confirmModelSwitch(Request $request, Business $business): JsonResponse
+    {
+        $data = $request->validate([
+            'target_model' => ['required', 'in:pay_per_order,monthly_subscription'],
+            'plan_version_id' => ['nullable', 'uuid'],
+            'reason' => ['required', 'string', 'min:1', 'max:500'],
+            'idempotency_key' => ['required', 'uuid'],
+            'state_version' => ['required', 'string', 'size:64'],
+        ]);
+        try {
+            return ApiResponse::success($this->modelSwitches->confirm($business, $data['target_model'], $data['plan_version_id'] ?? null,
+                $data['reason'], $data['idempotency_key'], $data['state_version'], (string) $request->user()->id));
+        } catch (LogicException $e) {
+            return response()->json(['message' => $e->getMessage()], str_contains($e->getMessage(), 'STALE') || str_contains($e->getMessage(), 'CONFLICT') ? 409 : 422);
+        }
     }
 
     public function storePlan(Request $request): JsonResponse

@@ -62,6 +62,16 @@ export interface PlanChangePreview {
   effective_at: string | null; paid_through: string | null; business_timezone: string; existing_renewal_invoices: Array<{ id: string; status: string }>;
   payment_claims: Array<{ id: string; status: string }>; financially_safe: boolean; blocking_reason: string | null; state_version: string;
 }
+export interface BillingModelSwitchPreview {
+  business_id: string; current_model: 'pay_per_order' | 'monthly_subscription' | null;
+  target_model: 'pay_per_order' | 'monthly_subscription'; business_timezone: string;
+  effective_at: string | null; effective_rule: string; financially_safe: boolean;
+  blocking_reasons: string[]; state_version: string;
+  plan_version?: { id: string; name: string | null; price_minor: number; currency: string } | string | null;
+  ppo_pricing?: { id: string; rate_basis_points: number; currency: string } | null;
+  ppo_cutoff?: { period_start?: string; cutoff_exclusive?: string; candidate_order_ids?: string[]; missing_entry_order_ids?: string[]; unresolved_entry_order_ids?: string[]; proposed_statement_payable_minor?: number | null; existing_finalized_balances?: unknown[] } | null;
+  ppo_outstanding?: Array<{ currency: string; outstanding_minor: number }>; monthly_outstanding?: Array<{ invoice_id: string; currency: string; outstanding_minor: number }>;
+}
 
 const query = (values: Record<string, unknown>) => {
   const params = new URLSearchParams();
@@ -86,6 +96,8 @@ export const subscriptionBillingAdminApi = {
   previewPlanChange: async (businessId: string, targetVersionId: string) => (await apiClient<{ data: PlanChangePreview }>(`/superadmin/subscription-billing/businesses/${businessId}/plan-change/preview`, { method: 'POST', body: JSON.stringify({ target_version_id: targetVersionId }) })).data,
   confirmPlanChange: async (businessId: string, payload: { target_version_id: string; reason: string; idempotency_key: string; state_version: string }) => (await apiClient<{ data: PlanChangeRecord }>(`/superadmin/subscription-billing/businesses/${businessId}/plan-change/confirm`, { method: 'POST', body: JSON.stringify(payload) })).data,
   cancelPlanChange: async (businessId: string, changeId: string, reason: string) => (await apiClient<{ data: PlanChangeRecord }>(`/superadmin/subscription-billing/businesses/${businessId}/plan-change/${changeId}/cancel`, { method: 'POST', body: JSON.stringify({ reason }) })).data,
+  previewModelSwitch: async (businessId: string, targetModel: 'pay_per_order' | 'monthly_subscription', planVersionId?: string) => (await apiClient<{ data: BillingModelSwitchPreview }>(`/superadmin/subscription-billing/businesses/${businessId}/model-switch/preview`, { method: 'POST', body: JSON.stringify({ target_model: targetModel, plan_version_id: planVersionId || null }) })).data,
+  confirmModelSwitch: async (businessId: string, payload: { target_model: 'pay_per_order' | 'monthly_subscription'; plan_version_id?: string | null; reason: string; idempotency_key: string; state_version: string }) => (await apiClient<{ data: { effective_at: string; target_model: string } }>(`/superadmin/subscription-billing/businesses/${businessId}/model-switch/confirm`, { method: 'POST', body: JSON.stringify(payload) })).data,
   invoices: async (businessId: string, filters: InvoiceFilters = {}) => apiClient<Page<SubscriptionInvoice>>(`/superadmin/subscription-billing/businesses/${businessId}/invoices?${query({ ...filters, per_page: filters.per_page ?? 20 })}`),
   invoice: async (businessId: string, invoiceId: string) => (await apiClient<{ data: SubscriptionInvoice }>(`/superadmin/subscription-billing/businesses/${businessId}/invoices/${invoiceId}`)).data,
   plans: async () => (await apiClient<{ data: PlanVersion[] }>('/superadmin/subscription-billing/plans')).data,
