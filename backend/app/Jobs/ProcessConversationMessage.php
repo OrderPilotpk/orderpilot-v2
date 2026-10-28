@@ -33,18 +33,35 @@ use App\Services\BusinessPaymentMethodService;
 use App\Services\PaymentReceiptStorageService;
 use App\Services\SensitiveDataRedactor;
 use Illuminate\Bus\Queueable;
+use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
 use Illuminate\Queue\InteractsWithQueue;
 use Illuminate\Queue\SerializesModels;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
+use Throwable;
 
 class ProcessConversationMessage implements ShouldQueue
 {
     use Dispatchable, InteractsWithQueue, Queueable, SerializesModels;
+
+    /**
+     * A turn can call the model several times, so it gets more time than the worker default but always
+     * less than the queue's retry_after (see config/queue.php), and a timed-out turn is failed, not re-run:
+     * running it again could repeat cart changes. Waiting for the conversation lock may be retried;
+     * the first real exception fails the job and failed() tells the customer.
+     */
+    public int $timeout = 150;
+
+    public bool $failOnTimeout = true;
+
+    public int $tries = 3;
+
+    public int $maxExceptions = 1;
 
     public function __construct(
         public string $conversationId,
@@ -53,10 +70,60 @@ class ProcessConversationMessage implements ShouldQueue
 
     public function handle(ChatbotEngine $engine): void
     {
+        try {
+            $this->handleLocked($engine);
+        } catch (LockTimeoutException) {
+            // Another turn for this conversation is still running: try again shortly instead of failing this message.
+            Log::info("ProcessConversationMessage: conversation {$this->conversationId} is busy; message {$this->messageId} will be retried.");
+            $this->release(10);
+        }
+    }
+
+    /**
+     * Runs when the job has failed for good (timeout, exception, attempts used up). The customer must
+     * never be left in silence: unless a reply already exists for this message, send the fallback and
+     * flag the conversation so the restaurant sees it.
+     */
+    public function failed(Throwable $e): void
+    {
+        Log::error('ProcessConversationMessage failed', [
+            'conversation_id' => $this->conversationId,
+            'message_id' => $this->messageId,
+            'error' => class_basename($e).': '.SensitiveDataRedactor::redact($e->getMessage()),
+        ]);
+
+        $conversation = Conversation::find($this->conversationId);
+        if (! $conversation) {
+            return;
+        }
+
+        AiRun::where('conversation_id', $conversation->id)->where('message_id', $this->messageId)->where('status', 'running')->update(['status' => 'failed']);
+
+        $alreadyAnswered = Message::where('conversation_id', $conversation->id)
+            ->where('direction', 'outbound')
+            ->whereIn('sender_type', ['ai', 'agent'])
+            ->where(fn ($q) => $q->where('metadata->source_message_id', $this->messageId)->orWhere('metadata->reply_to_message_id', $this->messageId))
+            ->exists();
+
+        $conversation->update(['ai_status' => 'needs_attention']);
+        if ($alreadyAnswered) {
+            return;
+        }
+
+        $this->sendDeterministicReply($conversation, (string) Config::get('agent.kernel.fallback_reply'), [
+            'error_type' => 'job_failed',
+            'source_message_id' => $this->messageId,
+            'reply_to_message_id' => $this->messageId,
+            'is_deterministic' => true,
+        ]);
+    }
+
+    private function handleLocked(ChatbotEngine $engine): void
+    {
         $lockKey = "lock:conversation:{$this->conversationId}";
 
         // Use atomic lock to serialize messages per conversation
-        Cache::lock($lockKey, 120)->block(30, function () use ($engine) {
+        Cache::lock($lockKey, (int) Config::get('queue.conversation_lock.ttl', 170))->block((int) Config::get('queue.conversation_lock.wait', 30), function () use ($engine) {
             $conversation = Conversation::with(['business', 'customer'])->find($this->conversationId);
             $message = Message::find($this->messageId);
 
