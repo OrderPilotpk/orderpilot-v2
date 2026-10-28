@@ -5,7 +5,6 @@ namespace App\Http\Middleware;
 use Closure;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Crypt;
-use Laravel\Sanctum\PersonalAccessToken;
 use Symfony\Component\HttpFoundation\Response;
 
 class SetTokenFromCookie
@@ -37,12 +36,13 @@ class SetTokenFromCookie
                     $request->headers->set('Authorization', 'Bearer '.$token);
                     $request->server->set('HTTP_AUTHORIZATION', 'Bearer '.$token);
 
-                    $accessToken = PersonalAccessToken::findToken($token);
-                    if ($accessToken && $accessToken->tokenable) {
-                        $user = $accessToken->tokenable;
+                    // Let Sanctum validate the token (expiry, global expiration, provider) and attach it to
+                    // the user, so a cookie is never more powerful than the same bearer token and logout
+                    // can revoke it. An invalid or expired token leaves the request unauthenticated.
+                    $user = auth()->guard('sanctum')->user();
+                    if ($user) {
                         $request->setUserResolver(fn () => $user);
                         auth()->setUser($user);
-                        auth()->guard('sanctum')->setUser($user);
                     }
                 }
             }
