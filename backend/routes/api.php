@@ -153,6 +153,8 @@ Route::prefix('v1')->group(function () {
                 Route::get('businesses/{business}/orders/{entry}', [CommercialBillingAdminController::class, 'order']);
                 Route::get('businesses/{business}/statements', [CommercialBillingAdminController::class, 'statements']);
                 Route::post('businesses/{business}/statements', [CommercialBillingAdminController::class, 'generateStatement']);
+                Route::post('businesses/{business}/ppo-cutoff/preview', [CommercialBillingAdminController::class, 'previewPpoCutoff']);
+                Route::post('businesses/{business}/ppo-cutoff/reconcile', [CommercialBillingAdminController::class, 'reconcilePpoCutoff']);
                 Route::get('businesses/{business}/statements/{statement}', [CommercialBillingAdminController::class, 'statement']);
                 Route::get('businesses/{business}/statements/{statement}/pdf', [CommercialBillingAdminController::class, 'statementPdf'])->whereUuid('statement');
                 Route::post('businesses/{business}/statements/{statement}/finalize', [CommercialBillingAdminController::class, 'finalize']);

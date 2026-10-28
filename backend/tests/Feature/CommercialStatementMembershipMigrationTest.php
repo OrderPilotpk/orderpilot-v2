@@ -180,8 +180,8 @@ class CommercialStatementMembershipMigrationTest extends TestCase
             'payment_status' => 'pending',
             'source' => 'web',
             'is_test' => false,
-            'placed_at' => now()->subHour(),
-            'completed_at' => now(),
+            'placed_at' => now()->subHours(2),
+            'completed_at' => now()->subHour(),
         ]);
         RestaurantOrderItem::create([
             'restaurant_order_id' => $order->id,
@@ -193,7 +193,7 @@ class CommercialStatementMembershipMigrationTest extends TestCase
         ]);
         $entry = app(CommercialOrderBillingService::class)->process($order->id);
         $statement = app(CommercialStatementService::class)->finalize(
-            app(CommercialStatementService::class)->generateDraft($business->id, now()->subDay(), now()->addDay()),
+            app(CommercialStatementService::class)->generateDraft($business->id, now()->subDay(), now()->subMinute()),
             'superadmin-1',
             'Historical close',
         );

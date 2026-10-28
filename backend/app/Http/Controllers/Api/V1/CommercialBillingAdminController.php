@@ -11,6 +11,7 @@ use App\Domain\CommercialBilling\CommercialAdminReadService;
 use App\Domain\CommercialBilling\CommercialAuditService;
 use App\Domain\CommercialBilling\CommercialBillingReminderService;
 use App\Domain\CommercialBilling\CommercialCollectionService;
+use App\Domain\CommercialBilling\CommercialCutoffReconciliationService;
 use App\Domain\CommercialBilling\CommercialPaymentProofService;
 use App\Domain\CommercialBilling\CommercialPaymentProofStorageService;
 use App\Domain\CommercialBilling\CommercialPaymentReadService;
@@ -56,6 +57,7 @@ final class CommercialBillingAdminController
         private readonly CommercialAccountExposureService $exposureService,
         private readonly CommercialAccountLimitService $limitService,
         private readonly CommercialAccountRestrictionService $restrictionService,
+        private readonly CommercialCutoffReconciliationService $cutoffReconciliation,
     ) {}
 
     public function overview(Request $request): JsonResponse
@@ -257,6 +259,32 @@ final class CommercialBillingAdminController
 
             return ApiResponse::success($this->read->statement($business, $statement->id), [], 201);
         } catch (InvalidArgumentException|LogicException|CommercialAccountingException $exception) {
+            return response()->json(['message' => $exception->getMessage()], 422);
+        }
+    }
+
+    public function previewPpoCutoff(Request $request, Business $business): JsonResponse
+    {
+        $data = $request->validate(['period_start' => ['required', 'date'], 'cutoff' => ['required', 'date', 'after:period_start']]);
+        try {
+            $start = Carbon::parse($data['period_start'], $business->timezone)->utc();
+            $cutoff = Carbon::parse($data['cutoff'], $business->timezone)->utc();
+            $preview = $this->cutoffReconciliation->preview($business, $start, $cutoff);
+            $this->audit->record($business->id, 'ppo_cutoff_previewed', 'ppo_cutoff', 'user', (string) $request->user()->id, 'Preview cutoff reconciliation', null, null, $preview);
+            return ApiResponse::success($preview);
+        } catch (LogicException|CommercialAccountingException $exception) {
+            return response()->json(['message' => $exception->getMessage()], 422);
+        }
+    }
+
+    public function reconcilePpoCutoff(Request $request, Business $business): JsonResponse
+    {
+        $data = $request->validate(['period_start' => ['required', 'date'], 'cutoff' => ['required', 'date', 'after:period_start'], 'reason' => ['required', 'string', 'max:500']]);
+        try {
+            $start = Carbon::parse($data['period_start'], $business->timezone)->utc();
+            $cutoff = Carbon::parse($data['cutoff'], $business->timezone)->utc();
+            return ApiResponse::success($this->cutoffReconciliation->reconcile($business, $start, $cutoff, (string) $request->user()->id, $data['reason']));
+        } catch (LogicException|CommercialAccountingException $exception) {
             return response()->json(['message' => $exception->getMessage()], 422);
         }
     }

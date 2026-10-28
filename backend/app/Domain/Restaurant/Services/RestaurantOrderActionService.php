@@ -7,6 +7,7 @@ use App\Domain\Restaurant\Services\RestaurantOrderStateMachine;
 use App\Domain\Restaurant\Services\RestaurantRbacService;
 use App\Events\ConversationUpdated;
 use App\Events\MessageCreated;
+use App\Domain\CommercialBilling\CommercialFinancialBarrier;
 use App\Jobs\CommercialOrderBillingJob;
 use App\Jobs\SendWhatsAppMessage;
 use App\Models\Business;
@@ -187,6 +188,11 @@ class RestaurantOrderActionService
     public function complete(RestaurantOrder $order, ?User $actor = null): RestaurantOrder
     {
         return DB::transaction(function () use ($order, $actor) {
+            // Commercial cutoff/finalization barrier: every completion and every PPO
+            // statement close locks Business before Order. Capture the event time only
+            // after both locks so a closure scan cannot miss a pre-cutoff completion.
+            $businessId = RestaurantOrder::withoutGlobalScopes()->whereKey($order->id)->value('business_id');
+            app(CommercialFinancialBarrier::class)->lockBusiness((string) $businessId);
             $locked = RestaurantOrder::where('id', $order->id)->lockForUpdate()->firstOrFail();
 
             $this->assertPermission($actor, $locked->business, 'orders.complete');
@@ -204,10 +210,9 @@ class RestaurantOrderActionService
             RestaurantOrderStateMachine::assertCanAdvanceStatus($locked, 'completed');
 
             $oldStatus = $locked->status;
-            $updateData = ['status' => 'completed'];
-            if (! $locked->completed_at) {
-                $updateData['completed_at'] = now();
-            }
+            // A ready order's stale/imported timestamp is not its completion event.
+            // Set the authoritative timestamp only after taking the shared barrier.
+            $updateData = ['status' => 'completed', 'completed_at' => now()];
 
             $locked->update($updateData);
 

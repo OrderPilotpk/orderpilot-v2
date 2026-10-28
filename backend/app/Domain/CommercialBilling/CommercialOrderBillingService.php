@@ -4,6 +4,7 @@ namespace App\Domain\CommercialBilling;
 
 use App\Domain\Billing\BillingContractResolver;
 use App\Models\BusinessBillingContract;
+use App\Models\BusinessBillingStatement;
 use App\Models\OrderBillingEntry;
 use App\Models\RestaurantOrder;
 use Illuminate\Database\QueryException;
@@ -21,10 +22,23 @@ final class CommercialOrderBillingService
     public function process(string $orderId): ?OrderBillingEntry
     {
         return DB::transaction(function () use ($orderId): ?OrderBillingEntry {
+            // Serialize billing workers with completion and statement closure. Always take
+            // the tenant barrier before touching the order or its billing entry.
+            $barrier = app(CommercialFinancialBarrier::class);
+            $barrier->assertReadCommitted();
+            $businessId = (string) RestaurantOrder::withoutGlobalScopes()->whereKey($orderId)->value('business_id');
+            if ($businessId === '') {
+                throw (new \Illuminate\Database\Eloquent\ModelNotFoundException())->setModel(RestaurantOrder::class, [$orderId]);
+            }
+            $barrier->lockBusiness($businessId);
+
             $order = RestaurantOrder::withoutGlobalScopes()
                 ->with('items')
                 ->lockForUpdate()
                 ->findOrFail($orderId);
+            if ((string) $order->business_id !== $businessId) {
+                throw new \LogicException('COMMERCIAL_ORDER_BUSINESS_CHANGED: Order business changed while acquiring the billing barrier.');
+            }
             $existing = OrderBillingEntry::withoutGlobalScopes()
                 ->where('business_id', $order->business_id)
                 ->where('restaurant_order_id', $order->id)
@@ -45,6 +59,15 @@ final class CommercialOrderBillingService
                 $contract = $this->contracts->resolveForBusinessAt($order->business_id, $order->completed_at);
                 if ($contract?->billing_model !== BusinessBillingContract::MODEL_PAY_PER_ORDER) {
                     return $existing;
+                }
+
+                if (BusinessBillingStatement::withoutGlobalScopes()
+                    ->where('business_id', $order->business_id)
+                    ->where('statement_status', BusinessBillingStatement::STATUS_FINALIZED)
+                    ->where('period_start', '<=', $order->completed_at)
+                    ->where('period_end', '>', $order->completed_at)
+                    ->exists()) {
+                    throw new CommercialAccountingException('COMMERCIAL_ORDER_PERIOD_ALREADY_CLOSED: A missing or unresolved PPO fee cannot be added after its statement period has been finalized.');
                 }
             }
 
@@ -142,7 +165,7 @@ final class CommercialOrderBillingService
                     ->where('restaurant_order_id', $order->id)
                     ->firstOrFail();
             }
-        });
+        }, 3);
     }
 
     private function isUniqueViolation(QueryException $exception): bool
