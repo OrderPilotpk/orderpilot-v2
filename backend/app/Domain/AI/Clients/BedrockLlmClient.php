@@ -86,11 +86,27 @@ class BedrockLlmClient implements AiLlmClient
 
         // The SDK's own retries are off: generateContent() owns the bounded retry policy,
         // so attempts never compound and each one is metered separately.
-        return $this->bedrockClient = new BedrockRuntimeClient([
+        return $this->bedrockClient = new BedrockRuntimeClient(self::sdkClientOptions($this->region));
+    }
+
+    /**
+     * Options for the AWS SDK client: no SDK retries (generateContent() owns the bounded retry policy)
+     * and explicit HTTP limits so a stuck connection cannot hold a queue worker and the conversation
+     * lock until the worker is killed.
+     *
+     * @return array<string, mixed>
+     */
+    public static function sdkClientOptions(string $region): array
+    {
+        return [
             'version' => 'latest',
-            'region' => $this->region,
+            'region' => $region,
             'retries' => 0,
-        ]);
+            'http' => [
+                'connect_timeout' => max(1.0, (float) Config::get('ai.bedrock.connect_timeout', 5)),
+                'timeout' => max(5.0, (float) Config::get('ai.bedrock.timeout', 60)),
+            ],
+        ];
     }
 
     public function generateContent(
