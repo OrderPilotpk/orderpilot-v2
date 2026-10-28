@@ -1,0 +1,34 @@
+# Build context is backend/ (docker build -f backend/Dockerfile.aws ... backend).
+# Keep secrets, local state and dev-only files out of the production image.
+
+# Secrets and local environment: the real values come from ECS secrets, never from the image.
+.env
+.env.*
+
+# Source control and editor files
+.git
+.gitignore
+.gitattributes
+.idea
+.vscode
+
+# Dependencies are installed inside the image (composer install --no-dev); never copy a local copy.
+vendor
+node_modules
+**/node_modules
+
+# Local runtime state and caches
+storage/logs/*
+storage/framework/cache/*
+storage/framework/sessions/*
+storage/framework/views/*
+storage/app/public/*
+bootstrap/cache/*.php
+.phpunit.cache
+.phpunit.result.cache
+
+# Tests are not needed at runtime (the image installs --no-dev)
+tests
+phpunit.xml
+phpunit.pgsql.xml
+phpunit.pgvector.xml
