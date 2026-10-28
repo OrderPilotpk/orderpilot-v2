@@ -23,10 +23,10 @@ for p in P0 P1 P2; do for s in OPEN WIP BRANCH DECISION DONE WONTFIX; do printf 
 
 | | OPEN | WIP | BRANCH | DECISION | DONE | Total |
 |---|---|---|---|---|---|---|
-| **P0** | 14 | 0 | 1 | 3 | 0 | 18 |
+| **P0** | 13 | 0 | 2 | 3 | 0 | 18 |
 | **P1** | 40 | 0 | 0 | 0 | 0 | 40 |
 | **P2** | 32 | 0 | 1 | 0 | 0 | 33 |
-| **All** | 86 | 0 | 2 | 3 | 0 | **91** |
+| **All** | 85 | 0 | 3 | 3 | 0 | **91** |
 
 ## Already finished before this audit (merged into `develop`)
 
@@ -56,7 +56,7 @@ Not merged yet: routing fix `a4fe904` (SES-1), Phase A local tooling + local rec
 | SES-3 | P0 | High | M | DECISION | VERIFIED | Voice notes: Kernel says "not supported", old bot handles voice | |
 | SES-4 | P0 | High | M | DECISION | VERIFIED | Not all text is Sonnet: old bot on Nova Lite, BYOK on Gemini, BYOK count unknown | |
 | SES-5 | P0 | High | M | OPEN | VERIFIED | Every live test used one 9-item fake menu; real menus never tested | |
-| SEC-A1 | P0 | High | S | OPEN | VERIFIED | Cookie login ignores token expiry, and logout does not revoke the token | |
+| SEC-A1 | P0 | High | S | BRANCH | VERIFIED | Cookie login ignores token expiry, and logout does not revoke the token | `fix/sec-a1-cookie-token-expiry` @ `f86d44f` |
 | SEC-A2 | P0 | High | S | OPEN | VERIFIED | `trustProxies('*')` makes every IP throttle spoofable (login, reset, KDS pairing) | |
 | SEC-B1 | P0 | High | S | OPEN | VERIFIED | Logo/flyer upload takes the file extension from the client name; nginx runs any `.php` | |
 | DAT-H1 | P0 | High | M | DECISION | VERIFIED | AI spend hard-stop / prepaid balance is not enforced at runtime | |
@@ -184,7 +184,7 @@ Format: **Where** · **Problem** · **Fix**. File paths are under `backend/` unl
 
 **SES-5 Real menus.** Problem: all live tests used the 9-item fixture. Large menus, Urdu names, variants and deals are untested; tool results over 12,000 characters are rejected with a "too large" message, so a big menu may force degraded answers. Fix: run the live suites on 2–3 real exported menus (staging copy) and tune `browse_menu` output size.
 
-**SEC-A1 Cookie auth.** Where: `app/Http/Middleware/SetTokenFromCookie.php:40-46`, `AuthController::logout`. Problem: the middleware finds the token with `findToken()` (no expiry check) and force-sets the user, so Sanctum never checks `expires_at`; `currentAccessToken()` is null on that path so logout deletes nothing. A leaked cookie works forever. Fix: only inject the `Authorization` header and let Sanctum validate (or check `expires_at` and attach the token), and delete the token on logout.
+**SEC-A1 Cookie auth.** Where: `app/Http/Middleware/SetTokenFromCookie.php:40-46`, `AuthController::logout`. Problem: the middleware finds the token with `findToken()` (no expiry check) and force-sets the user, so Sanctum never checks `expires_at`; `currentAccessToken()` is null on that path so logout deletes nothing. A leaked cookie works forever. Fix: only inject the `Authorization` header and let Sanctum validate (or check `expires_at` and attach the token), and delete the token on logout. **Fixed on branch `fix/sec-a1-cookie-token-expiry` (@ `f86d44f`):** the middleware now lets the Sanctum guard resolve the user (expiry checked, token attached, logout deletes it). 7 new tests (3 fail on the old code), 219 related tests pass. Side effect: a browser holding a cookie for an already-expired token is logged out once. Needs: review and merge.
 
 **SEC-A2 Proxy trust.** Where: `bootstrap/app.php:15` `trustProxies(at: '*')`. Problem: with every proxy trusted, a client-supplied `X-Forwarded-For` becomes the client IP, so `throttle:10,1` on login/reset/KDS pairing can be dodged. Fix: trust only the load balancer range/hop count. Check: whether the API is reachable without the ALB.
 
@@ -300,3 +300,4 @@ Format: **Where** · **Problem** · **Fix**. File paths are under `backend/` unl
 | Date | Change |
 |---|---|
 | 2026-10-29 | Tracker created from six audits (91 items: 18 P0, 40 P1, 33 P2). SES-1 and SES-11 already on branches; SES-3, SES-4 and DAT-H1 waiting for decisions. |
+| 2026-10-29 | SEC-A1 fixed on branch `fix/sec-a1-cookie-token-expiry` @ `f86d44f` (cookie token expiry enforced, logout revokes). |
