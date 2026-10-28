@@ -8,6 +8,7 @@ use App\Enums\BusinessMemberRole;
 use App\Http\Controllers\Controller;
 use App\Services\WorkspaceService;
 use App\Support\ApiResponse;
+use App\Support\SafeUploadExtension;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Str;
@@ -195,7 +196,7 @@ class WorkspaceController extends Controller
         ]);
 
         $file = $request->file('logo');
-        $extension = strtolower($file->getClientOriginalExtension());
+        $extension = SafeUploadExtension::for($file, 'logo');
         $filename = 'logo_'.Str::uuid().'.'.$extension;
         $filePath = $file->storeAs('business-logos', $filename, 'public');
         $logoUrl = asset('storage/'.$filePath);
