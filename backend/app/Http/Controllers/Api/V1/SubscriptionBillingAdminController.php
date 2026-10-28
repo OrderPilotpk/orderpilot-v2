@@ -8,6 +8,7 @@ use App\Domain\SubscriptionBilling\SubscriptionPaymentReadService;
 use App\Domain\SubscriptionBilling\SubscriptionPaymentService;
 use App\Domain\SubscriptionBilling\SubscriptionBillingReadService;
 use App\Domain\SubscriptionBilling\SubscriptionPlanAdminService;
+use App\Domain\SubscriptionBilling\TrialExtensionService;
 use App\Models\Business;
 use App\Models\Plan;
 use App\Support\ApiResponse;
@@ -27,18 +28,42 @@ final class SubscriptionBillingAdminController
         private readonly SubscriptionPaymentProofService $proofs,
         private readonly SubscriptionPaymentProofStorageService $storage,
         private readonly SubscriptionBillingReadService $billingRead,
-        private readonly SubscriptionPlanAdminService $planAdmin
+        private readonly SubscriptionPlanAdminService $planAdmin,
+        private readonly TrialExtensionService $trialExtensions
     ) {}
 
     public function overview(): JsonResponse { return ApiResponse::success($this->billingRead->adminOverview()); }
     public function businesses(Request $request): JsonResponse { $data=$request->validate(['search'=>['nullable','string','max:120'],'status'=>['nullable','in:trialing,active,grace_period,suspended,expired,cancelled'],'plan_id'=>['nullable','string','max:100'],'payment_status'=>['nullable','in:unpaid,partial,paid'],'renewal_from'=>['nullable','date'],'renewal_to'=>['nullable','date','after_or_equal:renewal_from'],'sort'=>['nullable','in:created_at,current_period_end,status'],'direction'=>['nullable','in:asc,desc'],'per_page'=>['nullable','integer','min:1','max:100']]); $page=$this->billingRead->adminBusinesses($data); return ApiResponse::success($page->items(),['current_page'=>$page->currentPage(),'last_page'=>$page->lastPage(),'per_page'=>$page->perPage(),'total'=>$page->total()]); }
     public function business(Business $business): JsonResponse { return ApiResponse::success($this->billingRead->adminBusiness($business)); }
-    public function invoices(Request $request, Business $business): JsonResponse { $data=$request->validate(['invoice_status'=>['nullable','in:finalized,void'],'collection_status'=>['nullable','in:unpaid,partial,paid'],'outstanding_only'=>['nullable','boolean'],'period_start'=>['nullable','date'],'period_end'=>['nullable','date','after_or_equal:period_start'],'per_page'=>['nullable','integer','min:1','max:100']]); $page=$this->billingRead->adminBusinessInvoices($business,$data); return ApiResponse::success($page->items(),['current_page'=>$page->currentPage(),'last_page'=>$page->lastPage(),'per_page'=>$page->perPage(),'total'=>$page->total()]); }
+    public function invoices(Request $request, Business $business): JsonResponse { $data=$request->validate(['invoice_status'=>['nullable','in:finalized,superseded,voided,void'],'collection_status'=>['nullable','in:unpaid,partial,paid,superseded'],'outstanding_only'=>['nullable','boolean'],'period_start'=>['nullable','date'],'period_end'=>['nullable','date','after_or_equal:period_start'],'per_page'=>['nullable','integer','min:1','max:100']]); $page=$this->billingRead->adminBusinessInvoices($business,$data); return ApiResponse::success($page->items(),['current_page'=>$page->currentPage(),'last_page'=>$page->lastPage(),'per_page'=>$page->perPage(),'total'=>$page->total()]); }
     public function invoice(Business $business, string $invoice): JsonResponse { return ApiResponse::success($this->billingRead->adminBusinessInvoice($business, $invoice)); }
     public function payments(Request $request): JsonResponse { $data=$request->validate(['business_id'=>['nullable','uuid'],'status'=>['nullable','in:pending_verification,verified,rejected,reversed'],'payment_method'=>['nullable','in:bank_transfer,easypaisa,jazzcash,raast'],'submitted_from'=>['nullable','date'],'submitted_to'=>['nullable','date','after_or_equal:submitted_from'],'search'=>['nullable','string','max:160'],'per_page'=>['nullable','integer','min:1','max:100']]); $page=$this->read->adminPayments($data); return ApiResponse::success($page->items(),['current_page'=>$page->currentPage(),'last_page'=>$page->lastPage(),'per_page'=>$page->perPage(),'total'=>$page->total()]); }
     public function plans(): JsonResponse { return ApiResponse::success($this->billingRead->adminPlans()); }
     public function plan(Plan $plan): JsonResponse { return ApiResponse::success($this->billingRead->adminPlanDetail($plan)); }
     public function planSubscribers(Request $request, Plan $plan): JsonResponse { $data=$request->validate(['per_page'=>['nullable','integer','min:1','max:100']]); $page=$this->billingRead->adminPlanSubscribers($plan,(int)($data['per_page']??20)); return ApiResponse::success($page->items(),['current_page'=>$page->currentPage(),'last_page'=>$page->lastPage(),'per_page'=>$page->perPage(),'total'=>$page->total()]); }
+
+    public function previewTrialExtension(Request $request, Business $business): JsonResponse
+    {
+        $data = $request->validate(['new_trial_ends_on' => ['required', 'date_format:Y-m-d']]);
+        return ApiResponse::success($this->trialExtensions->preview($business, $data['new_trial_ends_on']));
+    }
+
+    public function confirmTrialExtension(Request $request, Business $business): JsonResponse
+    {
+        $data = $request->validate([
+            'new_trial_ends_on' => ['required', 'date_format:Y-m-d'],
+            'reason' => ['required', 'string', 'min:1', 'max:500'],
+            'idempotency_key' => ['required', 'uuid'],
+            'state_version' => ['required', 'string', 'size:64'],
+        ]);
+        try {
+            $result = $this->trialExtensions->confirm($business, $data['new_trial_ends_on'], $data['reason'], $data['idempotency_key'], $data['state_version'], (string) $request->user()->id);
+            return ApiResponse::success($result);
+        } catch (LogicException $e) {
+            $status = str_contains($e->getMessage(), 'STALE_PREVIEW') || str_contains($e->getMessage(), 'IDEMPOTENCY_CONFLICT') ? 409 : 422;
+            return response()->json(['message' => $e->getMessage()], $status);
+        }
+    }
 
     public function storePlan(Request $request): JsonResponse
     {

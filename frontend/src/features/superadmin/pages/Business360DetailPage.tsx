@@ -1,6 +1,6 @@
 import { useState, useEffect, useMemo } from 'react';
 import { useParams, useSearchParams, useNavigate } from 'react-router-dom';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Building2,
   Activity,
@@ -37,6 +37,8 @@ import { WhatsAppErrorItem, BusinessType } from '../mock/mockAdminData';
 import { useSuperAdminBusinessDetail, useSuperAdminMutations } from '../../../hooks/useSuperAdmin';
 import { BusinessUsageApiPanel } from '../ai/business/BusinessUsageApiPanel';
 import { commercialBillingAdminApi } from '../api/commercialBillingAdminApi';
+import { subscriptionBillingAdminApi } from '../api/subscriptionBillingAdminApi';
+import { TrialExtensionDialog } from '../components/TrialExtensionDialog';
 
 const CANONICAL_TABS = [
   'overview',
@@ -133,6 +135,7 @@ export function Business360DetailPage() {
 
   // SuperAdmin Data Queries & Mutations
   const { data: rawApiDetail, isLoading, isError } = useSuperAdminBusinessDetail(businessId);
+  const queryClient = useQueryClient();
   const apiDetail = rawApiDetail as Business360Detail | undefined;
 
   const {
@@ -176,6 +179,14 @@ export function Business360DetailPage() {
   const [selectedUserDetail, setSelectedUserDetail] = useState<Business360User | null>(null);
   const [selectedWaError, setSelectedWaError] = useState<WhatsAppErrorItem | null>(null);
   const [deleteModalTarget, setDeleteModalTarget] = useState<'archive' | 'purge' | null>(null);
+  const [isTrialExtensionOpen, setIsTrialExtensionOpen] = useState(false);
+
+  const { data: subscriptionBusiness } = useQuery({
+    queryKey: ['superadmin-subscription-business', businessId],
+    queryFn: () => subscriptionBillingAdminApi.business(businessId!),
+    enabled: Boolean(businessId) && activeTab === 'plan_access',
+    retry: false,
+  });
 
   // Derived truthful business object
   const business = useMemo(() => {
@@ -1237,6 +1248,11 @@ export function Business360DetailPage() {
                   <strong>{apiDetail.plan_access.requested_plan}</strong>
                 </span>
               )}
+              {subscriptionBusiness?.billing_model === 'monthly_subscription' && subscriptionBusiness.subscription?.status === 'trialing' && (
+                <button type="button" onClick={() => setIsTrialExtensionOpen(true)} className="rounded-lg bg-brand-primary px-3 py-2 text-xs font-semibold text-white hover:bg-brand-primary-hover">
+                  Extend Trial
+                </button>
+              )}
             </div>
 
             <div className="grid grid-cols-2 sm:grid-cols-5 gap-4 text-xs">
@@ -1443,6 +1459,23 @@ export function Business360DetailPage() {
       )}
 
       {/* Modals */}
+      {isTrialExtensionOpen && business && (
+        <TrialExtensionDialog
+          businessId={business.id}
+          businessName={business.name}
+          onClose={() => setIsTrialExtensionOpen(false)}
+          onComplete={async () => {
+            await Promise.all([
+              queryClient.invalidateQueries({ queryKey: ['superadmin-business-detail', business.id] }),
+              queryClient.invalidateQueries({ queryKey: ['superadmin-subscription-business', business.id] }),
+              queryClient.invalidateQueries({ queryKey: ['admin-subscription-overview'] }),
+              queryClient.invalidateQueries({ queryKey: ['admin-subscription-businesses'] }),
+              queryClient.invalidateQueries({ queryKey: ['admin-subscription-business', business.id] }),
+              queryClient.invalidateQueries({ queryKey: ['admin-subscription-invoices', business.id] }),
+            ]);
+          }}
+        />
+      )}
       <ApproveBusinessModal
         isOpen={isApprovalModalOpen}
         businessName={business.name}

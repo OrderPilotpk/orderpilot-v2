@@ -31,7 +31,7 @@ export interface SubscriptionInvoice {
   id: string; invoice_number: string; subscription_id: string; plan_version_id: string;
   period_start: string | null; period_end: string | null; amount_minor: number; adjustments_minor: number;
   final_payable_minor: number; settled_minor: number; outstanding_minor: number; currency: string;
-  invoice_status: 'finalized' | 'void'; collection_status: 'unpaid' | 'partial' | 'paid';
+  invoice_status: 'finalized' | 'superseded' | 'voided' | 'void'; collection_status: 'unpaid' | 'partial' | 'paid' | 'superseded';
   issued_at: string | null; due_at: string | null; finalized_at: string | null;
   plan_snapshot: { plan_id?: string; version?: number; price_minor?: number; currency?: string; staff_limit?: number; features?: Record<string, unknown> };
   receiving_accounts_snapshot?: Array<{ method?: string; label?: string; provider_name?: string; account_title?: string; account_number?: string; iban?: string; raast_id?: string; instructions?: string }>;
@@ -43,7 +43,7 @@ export interface SubscriptionOverview {
   unpaid_invoices: number; pending_verification_payments: number; suspended_subscriptions: number;
 }
 export interface SubscriptionBusinessFilters { page?: number; per_page?: number; search?: string; status?: string; plan_id?: string; payment_status?: 'unpaid' | 'partial' | 'paid'; renewal_from?: string; renewal_to?: string; sort?: 'created_at' | 'current_period_end' | 'status'; direction?: 'asc' | 'desc' }
-export interface InvoiceFilters { page?: number; per_page?: number; invoice_status?: 'finalized' | 'void'; collection_status?: 'unpaid' | 'partial' | 'paid'; outstanding_only?: boolean; period_start?: string; period_end?: string }
+export interface InvoiceFilters { page?: number; per_page?: number; invoice_status?: 'finalized' | 'superseded' | 'voided' | 'void'; collection_status?: 'unpaid' | 'partial' | 'paid' | 'superseded'; outstanding_only?: boolean; period_start?: string; period_end?: string }
 export type SubscriptionPaymentStatus = 'pending_verification' | 'verified' | 'rejected' | 'reversed';
 export type SubscriptionPaymentMethod = 'bank_transfer' | 'easypaisa' | 'jazzcash' | 'raast';
 export interface SubscriptionPayment {
@@ -72,6 +72,8 @@ export const subscriptionBillingAdminApi = {
   overview: async () => (await apiClient<{ data: SubscriptionOverview }>('/superadmin/subscription-billing/overview')).data,
   businesses: async (filters: SubscriptionBusinessFilters = {}) => apiClient<Page<SubscriptionBusiness>>(`/superadmin/subscription-billing/businesses?${query({ ...filters, per_page: filters.per_page ?? 20 })}`),
   business: async (businessId: string) => (await apiClient<{ data: SubscriptionBusinessDetail }>(`/superadmin/subscription-billing/businesses/${businessId}`)).data,
+  previewTrialExtension: async (businessId: string, newTrialEndsOn: string) => (await apiClient<{ data: TrialExtensionPreview }>(`/superadmin/subscription-billing/businesses/${businessId}/trial-extension/preview`, { method: 'POST', body: JSON.stringify({ new_trial_ends_on: newTrialEndsOn }) })).data,
+  confirmTrialExtension: async (businessId: string, payload: { new_trial_ends_on: string; reason: string; idempotency_key: string; state_version: string }) => (await apiClient<{ data: { idempotent_replay: boolean; subscription_id: string; trial_ends_at: string } }>(`/superadmin/subscription-billing/businesses/${businessId}/trial-extension/confirm`, { method: 'POST', body: JSON.stringify(payload) })).data,
   invoices: async (businessId: string, filters: InvoiceFilters = {}) => apiClient<Page<SubscriptionInvoice>>(`/superadmin/subscription-billing/businesses/${businessId}/invoices?${query({ ...filters, per_page: filters.per_page ?? 20 })}`),
   invoice: async (businessId: string, invoiceId: string) => (await apiClient<{ data: SubscriptionInvoice }>(`/superadmin/subscription-billing/businesses/${businessId}/invoices/${invoiceId}`)).data,
   plans: async () => (await apiClient<{ data: PlanVersion[] }>('/superadmin/subscription-billing/plans')).data,
@@ -90,6 +92,37 @@ export const subscriptionBillingAdminApi = {
   rejectPayment: async (paymentId: string, reason: string) => (await apiClient<{ data: SubscriptionPayment }>(`/superadmin/subscription-billing/payments/${paymentId}/reject`, { method: 'POST', body: JSON.stringify({ reason }) })).data,
   reversePayment: async (paymentId: string, reason: string) => (await apiClient<{ data: SubscriptionPayment }>(`/superadmin/subscription-billing/payments/${paymentId}/reverse`, { method: 'POST', body: JSON.stringify({ reason }) })).data,
 };
+
+export interface TrialExtensionPreview {
+  business_id: string;
+  subscription_id: string | null;
+  current_trial_started_at: string | null;
+  current_trial_ends_at: string | null;
+  proposed_trial_ends_at: string | null;
+  proposed_trial_ends_on: string;
+  business_timezone: string;
+  billing_model: string;
+  billing_status: { state: string; label: string };
+  access_status: { allowed: boolean; reason: string | null };
+  access_impact: { trial_eligible_through: string | null; business_is_active: boolean; business_status_will_change: false; explanation: string };
+  amount_due_now_minor: number;
+  upcoming_amount_minor: number;
+  currency: string;
+  invoice_impact: {
+    current_invoice: { id: string; invoice_number: string; invoice_status: string; amount_minor: number; currency: string; due_at: string | null; period_start: string | null; period_end: string | null; settled_minor: number; outstanding_minor: number } | null;
+    replacement_invoice: { amount_minor: number; currency: string; due_at: string | null; period_start: string | null; period_end: string | null; plan_version_id: string; policy_version: string; policy_explanation: string; proration: Record<string, unknown> } | null;
+    conflicting_invoice: { id: string; invoice_number: string; due_at: string | null } | null;
+    overlaps_existing_paid_coverage: boolean;
+    invoices_will_be_modified: boolean;
+    impact: string;
+  };
+  proposed_paid_period_start: string | null;
+  proposed_paid_period_end: string | null;
+  proposed_billing_anchor_day: number | null;
+  financially_safe: boolean;
+  blocking_reason: string | null;
+  state_version: string;
+}
 
 export interface AdminPlanVersionItem {
   id: string;

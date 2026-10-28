@@ -7,6 +7,8 @@ use App\Domain\CommercialBilling\CommercialReceivingAccountService;
 use App\Models\BusinessBillingContract;
 use App\Models\BusinessSubscription;
 use App\Models\SubscriptionInvoice;
+use App\Models\SubscriptionPaymentAllocation;
+use App\Models\SubscriptionPlanVersion;
 use Carbon\CarbonImmutable;
 use Carbon\CarbonInterface;
 use Illuminate\Database\QueryException;
@@ -30,7 +32,9 @@ final class SubscriptionInvoiceService
         BusinessSubscription $subscription,
         CarbonInterface $issuedAt,
         ?string $actorId = null,
-        ?string $policyVersion = null
+        ?string $policyVersion = null,
+        ?string $supersedesInvoiceId = null,
+        ?string $supersessionReason = null
     ): SubscriptionInvoice {
         $periodStart = CarbonImmutable::instance($subscription->current_period_start);
         $periodEnd = CarbonImmutable::instance($subscription->current_period_end);
@@ -57,8 +61,80 @@ final class SubscriptionInvoiceService
             CarbonImmutable::instance($subscription->trial_ends_at),
             $actorId,
             prorateInitial: $prorateInitial,
-            policyVersion: $policy
+            policyVersion: $policy,
+            supersedesInvoiceId: $supersedesInvoiceId,
+            supersessionReason: $supersessionReason,
         );
+    }
+
+    /** Caller holds the business and subscription locks and has revalidated preview state. */
+    public function supersedeInitialForTrialExtension(
+        BusinessSubscription $subscription,
+        SubscriptionInvoice $original,
+        CarbonInterface $issuedAt,
+        string $actorId,
+        string $reason,
+        string $idempotencyKey,
+        string $policyVersion,
+    ): SubscriptionInvoice {
+        $invoice = SubscriptionInvoice::query()->where('business_id', $subscription->business_id)->lockForUpdate()->findOrFail($original->id);
+        if ($invoice->subscription_id !== $subscription->id || $invoice->invoice_status !== 'finalized') {
+            throw new LogicException('TRIAL_EXTENSION_INVOICE_STALE: The initial invoice is no longer the finalized invoice for this trial.');
+        }
+        if ((int) $invoice->settled_minor !== 0 || (int) $invoice->outstanding_minor !== (int) $invoice->final_payable_minor || $invoice->collection_status !== 'unpaid') {
+            throw new LogicException('TRIAL_EXTENSION_INVOICE_SETTLED: Only a fully unpaid initial invoice can be superseded.');
+        }
+        if (SubscriptionPaymentAllocation::query()->where('subscription_invoice_id', $invoice->id)->exists()) {
+            throw new LogicException('TRIAL_EXTENSION_INVOICE_ALLOCATED: An invoice with any payment allocation cannot be superseded.');
+        }
+
+        $oldValues = [
+            'invoice_id' => $invoice->id,
+            'invoice_status' => $invoice->invoice_status,
+            'collection_status' => $invoice->collection_status,
+            'outstanding_minor' => (int) $invoice->outstanding_minor,
+            'amount_minor' => (int) $invoice->amount_minor,
+            'final_payable_minor' => (int) $invoice->final_payable_minor,
+            'due_at' => $invoice->due_at?->toIso8601String(),
+            'period_start' => $invoice->period_start?->toIso8601String(),
+            'period_end' => $invoice->period_end?->toIso8601String(),
+        ];
+        $invoice->update(['invoice_status' => 'superseded', 'outstanding_minor' => 0, 'collection_status' => 'superseded']);
+        $this->audit->record($subscription->business_id, $subscription->id, 'subscription_invoice_superseded', $actorId, $oldValues, [
+            'invoice_id' => $invoice->id,
+            'invoice_status' => 'superseded',
+            'collection_status' => 'superseded',
+            'outstanding_minor' => 0,
+        ], ['reason' => $reason, 'operation' => 'trial_extension', 'idempotency_key' => $idempotencyKey]);
+
+        $replacement = $this->issueInitial($subscription->fresh(), $issuedAt, $actorId, $policyVersion, $invoice->id, $reason);
+        $this->audit->record($subscription->business_id, $subscription->id, 'subscription_trial_invoice_replaced', $actorId, $oldValues, [
+            'original_invoice_id' => $invoice->id,
+            'replacement_invoice_id' => $replacement->id,
+            'replacement_amount_minor' => (int) $replacement->final_payable_minor,
+            'replacement_due_at' => $replacement->due_at?->toIso8601String(),
+            'replacement_period_start' => $replacement->period_start?->toIso8601String(),
+            'replacement_period_end' => $replacement->period_end?->toIso8601String(),
+        ], ['reason' => $reason, 'idempotency_key' => $idempotencyKey, 'policy_version' => $policyVersion]);
+
+        return $replacement;
+    }
+
+    /** @return array{amount_minor:int,plan_version_id:string,plan_price_minor:int,currency:string,policy_version:string,proration:array<string,mixed>} */
+    public function previewInitialTerms(BusinessSubscription $subscription, CarbonInterface $periodStart, CarbonInterface $periodEnd, string $policyVersion): array
+    {
+        $version = $subscription->planVersion()->firstOrFail();
+        $business = $subscription->business()->firstOrFail();
+        [$amount, $proration] = $this->calculateInitialTerms(
+            $version,
+            CarbonImmutable::instance($periodStart),
+            CarbonImmutable::instance($periodEnd),
+            (int) $subscription->billing_anchor_day,
+            $business->timezone ?: 'UTC',
+            $policyVersion === self::POLICY_V1_PRORATED_SIGNUP_ANCHOR,
+        );
+
+        return ['amount_minor' => $amount, 'plan_version_id' => $version->id, 'plan_price_minor' => (int) $version->price_minor, 'currency' => $version->currency, 'policy_version' => $policyVersion, 'proration' => $proration];
     }
 
     public function issueRenewal(
@@ -258,10 +334,12 @@ final class SubscriptionInvoiceService
         CarbonImmutable $dueAt,
         ?string $actorId,
         bool $prorateInitial = false,
-        string $policyVersion = self::POLICY_V1_PRORATED_SIGNUP_ANCHOR
+        string $policyVersion = self::POLICY_V1_PRORATED_SIGNUP_ANCHOR,
+        ?string $supersedesInvoiceId = null,
+        ?string $supersessionReason = null
     ): SubscriptionInvoice {
         try {
-            return DB::transaction(function () use ($subscription, $periodStart, $periodEnd, $issuedAt, $dueAt, $actorId, $prorateInitial, $policyVersion): SubscriptionInvoice {
+            return DB::transaction(function () use ($subscription, $periodStart, $periodEnd, $issuedAt, $dueAt, $actorId, $prorateInitial, $policyVersion, $supersedesInvoiceId, $supersessionReason): SubscriptionInvoice {
                 $sub = BusinessSubscription::query()->lockForUpdate()->findOrFail($subscription->id);
                 $existing = SubscriptionInvoice::query()->where('subscription_id', $sub->id)->where('period_start', $periodStart)->first();
                 if ($existing && $existing->period_end->notEqualTo($periodEnd)) {
@@ -271,33 +349,19 @@ final class SubscriptionInvoiceService
                     return $existing;
                 }
                 $version = $sub->planVersion()->firstOrFail();
-                $proration = null;
-                $amount = $version->price_minor;
-                if ($prorateInitial) {
-                    $business = $sub->business()->firstOrFail();
-                    $fullStart = $this->anchor->previousBoundary($periodEnd, (int) $sub->billing_anchor_day, $business->timezone ?: 'UTC', false);
-                    $fullSeconds = $fullStart->diffInSeconds($periodEnd);
-                    $entitledSeconds = $periodStart->diffInSeconds($periodEnd);
-                    if ($fullSeconds <= 0 || $entitledSeconds <= 0 || $entitledSeconds > $fullSeconds) {
-                        throw new LogicException('SUBSCRIPTION_INITIAL_PERIOD_INVALID: Initial invoice period is not a valid anchored partial cycle.');
-                    }
-                    $amount = intdiv(($version->price_minor * $entitledSeconds) + intdiv($fullSeconds, 2), $fullSeconds);
-                    $proration = [
-                        'policy' => 'anchored_cycle_seconds_half_up',
-                        'full_cycle_start' => $fullStart->toIso8601String(),
-                        'full_cycle_end' => $periodEnd->toIso8601String(),
-                        'entitled_seconds' => $entitledSeconds,
-                        'full_cycle_seconds' => $fullSeconds,
-                    ];
-                } else {
-                    $proration = [
-                        'policy' => 'full_calendar_month',
-                        'full_cycle_start' => $periodStart->toIso8601String(),
-                        'full_cycle_end' => $periodEnd->toIso8601String(),
-                        'entitled_seconds' => $periodStart->diffInSeconds($periodEnd),
-                        'full_cycle_seconds' => $periodStart->diffInSeconds($periodEnd),
-                    ];
-                }
+                [$amount, $proration] = $this->calculateInitialTerms($version, $periodStart, $periodEnd, (int) $sub->billing_anchor_day, $sub->business()->value('timezone') ?: 'UTC', $prorateInitial);
+                $planSnapshot = [
+                    'plan_id' => $version->plan_id,
+                    'version' => $version->version,
+                    'price_minor' => $version->price_minor,
+                    'currency' => $version->currency,
+                    'staff_limit' => $version->staff_limit,
+                    'features' => $version->features_snapshot,
+                    'policy_version' => $policyVersion,
+                    'proration' => $proration,
+                ];
+                if ($supersedesInvoiceId !== null) $planSnapshot['supersedes_invoice_id'] = $supersedesInvoiceId;
+                if ($supersessionReason !== null) $planSnapshot['supersession_reason'] = $supersessionReason;
                 $invoice = SubscriptionInvoice::create([
                     'business_id' => $sub->business_id,
                     'subscription_id' => $sub->id,
@@ -316,16 +380,7 @@ final class SubscriptionInvoiceService
                     'issued_at' => $issuedAt,
                     'due_at' => $dueAt,
                     'finalized_at' => $issuedAt,
-                    'plan_snapshot' => [
-                        'plan_id' => $version->plan_id,
-                        'version' => $version->version,
-                        'price_minor' => $version->price_minor,
-                        'currency' => $version->currency,
-                        'staff_limit' => $version->staff_limit,
-                        'features' => $version->features_snapshot,
-                        'policy_version' => $policyVersion,
-                        'proration' => $proration,
-                    ],
+                    'plan_snapshot' => $planSnapshot,
                     'receiving_accounts_snapshot' => $this->receivingAccounts->getActiveSnapshot(),
                 ]);
                 $this->audit->record($sub->business_id, $sub->id, 'subscription_invoice_issued', $actorId, null, [
@@ -334,7 +389,7 @@ final class SubscriptionInvoiceService
                     'period_end' => $periodEnd->toIso8601String(),
                     'amount_minor' => $amount,
                     'policy_version' => $policyVersion,
-                ]);
+                ] + ($supersedesInvoiceId !== null ? ['supersedes_invoice_id' => $supersedesInvoiceId] : []));
 
                 return $invoice;
             });
@@ -346,6 +401,42 @@ final class SubscriptionInvoiceService
             }
             throw $exception;
         }
+    }
+
+    public function assertMonthlyCoverageForTrialExtension(string $businessId, CarbonInterface $start, CarbonInterface $end): void
+    {
+        $this->assertMonthlyCoverage($businessId, CarbonImmutable::instance($start), CarbonImmutable::instance($end));
+    }
+
+    /** @return array{0:int,1:array<string,mixed>} */
+    private function calculateInitialTerms(SubscriptionPlanVersion $version, CarbonImmutable $periodStart, CarbonImmutable $periodEnd, int $anchorDay, string $timezone, bool $prorateInitial): array
+    {
+        if ($prorateInitial) {
+            $fullStart = $this->anchor->previousBoundary($periodEnd, $anchorDay, $timezone, false);
+            $fullSeconds = $fullStart->diffInSeconds($periodEnd);
+            $entitledSeconds = $periodStart->diffInSeconds($periodEnd);
+            if ($fullSeconds <= 0 || $entitledSeconds <= 0 || $entitledSeconds > $fullSeconds) {
+                throw new LogicException('SUBSCRIPTION_INITIAL_PERIOD_INVALID: Initial invoice period is not a valid anchored partial cycle.');
+            }
+            $amount = intdiv(($version->price_minor * $entitledSeconds) + intdiv($fullSeconds, 2), $fullSeconds);
+            $proration = [
+                'policy' => 'anchored_cycle_seconds_half_up',
+                'full_cycle_start' => $fullStart->toIso8601String(),
+                'full_cycle_end' => $periodEnd->toIso8601String(),
+                'entitled_seconds' => $entitledSeconds,
+                'full_cycle_seconds' => $fullSeconds,
+            ];
+        } else {
+            $amount = (int) $version->price_minor;
+            $proration = [
+                'policy' => 'full_calendar_month',
+                'full_cycle_start' => $periodStart->toIso8601String(),
+                'full_cycle_end' => $periodEnd->toIso8601String(),
+                'entitled_seconds' => $periodStart->diffInSeconds($periodEnd),
+                'full_cycle_seconds' => $periodStart->diffInSeconds($periodEnd),
+            ];
+        }
+        return [(int) $amount, $proration];
     }
 
     private function assertMonthlyCoverage(string $businessId, CarbonImmutable $start, CarbonImmutable $end): void

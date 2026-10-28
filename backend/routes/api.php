@@ -169,6 +169,8 @@ Route::prefix('v1')->group(function () {
                 Route::get('overview', [SubscriptionBillingAdminController::class, 'overview']);
                 Route::get('businesses', [SubscriptionBillingAdminController::class, 'businesses']);
                 Route::get('businesses/{business}/invoices', [SubscriptionBillingAdminController::class, 'invoices']);
+                Route::post('businesses/{business}/trial-extension/preview', [SubscriptionBillingAdminController::class, 'previewTrialExtension']);
+                Route::post('businesses/{business}/trial-extension/confirm', [SubscriptionBillingAdminController::class, 'confirmTrialExtension']);
                 Route::get('businesses/{business}/invoices/{invoice}', [SubscriptionBillingAdminController::class, 'invoice'])->whereUuid('invoice');
                 Route::get('businesses/{business}', [SubscriptionBillingAdminController::class, 'business']);
                 Route::get('payments', [SubscriptionBillingAdminController::class, 'payments']);
