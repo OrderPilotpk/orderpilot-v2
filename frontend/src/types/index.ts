@@ -84,6 +84,9 @@ export interface Workspace {
   description?: string | null;
   openingTime?: string | null;
   closingTime?: string | null;
+  /** HH:MM, the format an <input type="time"> needs. */
+  openingTime24h?: string | null;
+  closingTime24h?: string | null;
   hours?: BusinessHour[];
   paymentMethods?: string[];
   paymentSettings?: PaymentSettings;

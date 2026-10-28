@@ -41,6 +41,8 @@ function mapWorkspace(d: any): Workspace {
     description: d.description || '',
     openingTime: d.opening_time || null,
     closingTime: d.closing_time || null,
+    openingTime24h: d.opening_time_24h || null,
+    closingTime24h: d.closing_time_24h || null,
     hours: d.hours || [],
     whatsappConnected: d.whatsapp_status === 'connected',
     currency: d.currency || '',

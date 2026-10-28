@@ -333,8 +333,8 @@ export function SettingsPage() {
   const [description, setDescription] = useState(
     settings?.description || currentWorkspace.description || ''
   );
-  const [openingTime, setOpeningTime] = useState(settings?.openingTime || currentWorkspace.openingTime || '');
-  const [closingTime, setClosingTime] = useState(settings?.closingTime || currentWorkspace.closingTime || '');
+  const [openingTime, setOpeningTime] = useState(settings?.openingTime24h || currentWorkspace.openingTime24h || '');
+  const [closingTime, setClosingTime] = useState(settings?.closingTime24h || currentWorkspace.closingTime24h || '');
   const [deliveryFee, setDeliveryFee] = useState(settings?.deliveryFee ?? currentWorkspace.deliveryFee ?? null);
   const [minOrder, setMinOrder] = useState(settings?.minOrder ?? currentWorkspace.minOrder ?? null);
   const [prepTimeMinutes, setPrepTimeMinutes] = useState<number>(settings?.prepTimeMinutes ?? currentWorkspace.prepTimeMinutes ?? 20);
@@ -437,8 +437,8 @@ export function SettingsPage() {
     setArea(src?.area || srcWorkspace.area);
     setCity(src?.city || srcWorkspace.city);
     setDescription(src?.description !== undefined ? src.description : (srcWorkspace.description || ''));
-    setOpeningTime(src?.openingTime !== undefined ? (src.openingTime || '') : (srcWorkspace.openingTime || ''));
-    setClosingTime(src?.closingTime !== undefined ? (src.closingTime || '') : (srcWorkspace.closingTime || ''));
+    setOpeningTime(src?.openingTime24h !== undefined ? (src.openingTime24h || '') : (srcWorkspace.openingTime24h || ''));
+    setClosingTime(src?.closingTime24h !== undefined ? (src.closingTime24h || '') : (srcWorkspace.closingTime24h || ''));
     setDeliveryFee(src?.deliveryFee !== undefined ? src.deliveryFee : (srcWorkspace.deliveryFee ?? null));
     setMinOrder(src?.minOrder !== undefined ? src.minOrder : (srcWorkspace.minOrder ?? null));
     setPrepTimeMinutes(src?.prepTimeMinutes !== undefined ? Number(src.prepTimeMinutes) : (srcWorkspace.prepTimeMinutes ?? 20));
