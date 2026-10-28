@@ -39,6 +39,11 @@ return [
         // failures (throttling, explicitly retryable service errors) are retried, on the
         // same model; the SDK's own retries are off for this client, so this is the total.
         'max_attempts'          => (int) env('BEDROCK_MAX_ATTEMPTS', 3),
+        // HTTP limits per Converse call, in seconds. Without them a stuck connection holds a queue
+        // worker and the conversation lock until the worker is killed. A timed-out call is not
+        // retried (it may already have been processed); the turn fails and the customer gets the fallback.
+        'connect_timeout'       => (float) env('BEDROCK_CONNECT_TIMEOUT', 5),
+        'timeout'               => (float) env('BEDROCK_TIMEOUT', 60),
         'embedding_model'       => env('BEDROCK_EMBEDDING_MODEL_ID', 'amazon.titan-embed-text-v2:0'),
         'embedding_dimension'   => (int) env('BEDROCK_EMBEDDING_DIMENSION', 1024),
         'embedding_normalize'   => (bool) env('BEDROCK_EMBEDDING_NORMALIZE', true),
