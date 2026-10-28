@@ -72,6 +72,8 @@ Callback URL `https://<reserved-domain>.ngrok-free.dev/api/v1/whatsapp/meta-webh
 - Do not disable signature validation for ngrok. Stop the tunnel (`-Action down`) when not testing: it exposes the whole local API (authenticated routes stay protected; `.env` and the SQLite file are not served).
 - Webhook checks (`GET` challenge, signature, ignore unknown numbers) can be repeated without Meta using a signed POST computed with `META_APP_SECRET`.
 
-## Known issue found while building this (not changed here)
+## Webhook routing defect (fixed on a separate branch)
 
-`MetaWebhookController` resolves a connection by `meta_phone_number_id = X OR meta_waba_id = Y` and then **overwrites** the connection's `meta_phone_number_id` / `meta_waba_id` with the payload's values. A signed event for a different phone number under the same WABA therefore matches by WABA and re-points the connection (replies would leave from the wrong number; with several numbers per WABA it can attribute events to the wrong tenant). The phone number ID should be authoritative when present and linked identifiers should never be rewritten from an inbound event. Tracked for the rollout phase (tenant mapping).
+`MetaWebhookController` used to find a connection by `phone_number_id OR waba_id` and then overwrite the connection's stored ids with the event's. Both ids are unique per connection, so tenants cannot share a WABA, but a WABA can hold numbers this platform never linked. For such a sibling number the old code (a) processed its customers' messages as the linked tenant's, (b) re-pointed the tenant's stored number to the sibling (replies could leave from the wrong number), and (c) let a lifecycle event for the sibling disconnect the tenant. Identifiers naming two different rows also matched both and `first()` picked one.
+
+The fix is on `fix/meta-webhook-connection-routing` (exact phone number is authoritative, a WABA never substitutes for it, stored ids are never rewritten). **Run live tests only from a checkout that contains it**; this tooling branch alone still has the old routing.
