@@ -80,11 +80,11 @@ Callback URL `https://<reserved-domain>.ngrok-free.dev/api/v1/whatsapp/meta-webh
 ## Cutover and restore (each step needs your explicit approval)
 
 1. **Gate 1, before any switch:** staging's verify token (Secrets Manager `staging/orderpilot/backend-*`, key `META_VERIFY_TOKEN`) is retrieved and stored in a password manager, and the interruption window is approved. While the callback points at ngrok, staging receives no WhatsApp events for any WABA on this app.
-2. Baseline: `powershell -ExecutionPolicy Bypass -File scripts\local-devverify-staging.ps1 -SkipHandshake` (all PASS while Meta still points at staging).
+2. Baseline: `powershell -ExecutionPolicy Bypass -File scripts\local-dev\verify-staging.ps1 -SkipHandshake` (all PASS while Meta still points at staging).
 3. Switch in Meta (manual, by you): callback `https://<reserved-domain>.ngrok-free.dev/api/v1/whatsapp/meta-webhook`, verify token = local `META_WEBHOOK_VERIFY_TOKEN`, field `messages`.
 4. Run the scenarios. Keep the window short.
 5. **Restore immediately (manual, by you):** callback = the staging URL in `%USERPROFILE%\.orderpilot-local\meta-callback-record.json`, verify token = staging's. Then stop the local stack (`-Action down`).
-6. **Verify staging:** `scripts\local-devverify-staging.ps1` (it prompts for staging's token with hidden input; Enter skips the handshake). It checks Meta's live callbacks equal the record, staging answers `/up`, an unsigned POST is rejected with 403, and the handshake echoes the challenge. Finish with one real WhatsApp message to a number routed to staging.
+6. **Verify staging:** `scripts\local-dev\verify-staging.ps1` (it prompts for staging's token with hidden input; Enter skips the handshake). It checks Meta's live callbacks equal the record, staging answers `/up`, an unsigned POST is rejected with 403, and the handshake echoes the challenge. Finish with one real WhatsApp message to a number routed to staging.
 
 ## Webhook routing defect (fixed on a separate branch)
 
