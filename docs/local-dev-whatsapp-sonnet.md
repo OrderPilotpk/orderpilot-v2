@@ -71,6 +71,20 @@ Callback URL `https://<reserved-domain>.ngrok-free.dev/api/v1/whatsapp/meta-webh
 - One worker only, one database, one queue. Do not point `QUEUE_CONNECTION` at a Redis/queue shared with staging or another checkout.
 - Do not disable signature validation for ngrok. Stop the tunnel (`-Action down`) when not testing: it exposes the whole local API (authenticated routes stay protected; `.env` and the SQLite file are not served).
 - Webhook checks (`GET` challenge, signature, ignore unknown numbers) can be repeated without Meta using a signed POST computed with `META_APP_SECRET`.
+- Run live tests only from a checkout that contains the routing fix (`fix/meta-webhook-connection-routing`) and this guard, e.g. `test/local-e2e-sonnet-whatsapp`.
+
+## Isolation on a shared live number
+
+`AGENT_PILOT_NUMBERS` only decides who gets the *Kernel*. When the local pilot is on and `APP_ENV=local`, a second guard (`AgentKernelRouting::localRecipientBlocked`) limits this machine to those testers: anyone else who writes to the shared number is not answered by the existing bot either, and `SendWhatsAppMessage` suppresses anything queued for them (`failure_reason = suppressed_local_recipient_not_allowlisted`) before it reaches the network. A sender whose number cannot be read counts as not allowlisted. It never applies on staging or production. Their inbound messages are still stored in the local database.
+
+## Cutover and restore (each step needs your explicit approval)
+
+1. **Gate 1, before any switch:** staging's verify token (Secrets Manager `staging/orderpilot/backend-*`, key `META_VERIFY_TOKEN`) is retrieved and stored in a password manager, and the interruption window is approved. While the callback points at ngrok, staging receives no WhatsApp events for any WABA on this app.
+2. Baseline: `powershell -ExecutionPolicy Bypass -File scripts\local-deverify-staging.ps1 -SkipHandshake` (all PASS while Meta still points at staging).
+3. Switch in Meta (manual, by you): callback `https://<reserved-domain>.ngrok-free.dev/api/v1/whatsapp/meta-webhook`, verify token = local `META_WEBHOOK_VERIFY_TOKEN`, field `messages`.
+4. Run the scenarios. Keep the window short.
+5. **Restore immediately (manual, by you):** callback = the staging URL in `%USERPROFILE%\.orderpilot-local\meta-callback-record.json`, verify token = staging's. Then stop the local stack (`-Action down`).
+6. **Verify staging:** `scripts\local-deverify-staging.ps1` (it prompts for staging's token with hidden input; Enter skips the handshake). It checks Meta's live callbacks equal the record, staging answers `/up`, an unsigned POST is rejected with 403, and the handshake echoes the challenge. Finish with one real WhatsApp message to a number routed to staging.
 
 ## Webhook routing defect (fixed on a separate branch)
 

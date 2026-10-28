@@ -82,6 +82,13 @@ class ProcessConversationMessage implements ShouldQueue
                 return;
             }
 
+            // Local development on a shared live number: only the allowlisted testers get any reply.
+            if (AgentKernelRouting::localRecipientBlocked($conversation)) {
+                Log::info("Skipping AI: Conversation {$conversation->id} is not an allowlisted local tester.");
+
+                return;
+            }
+
             // 2. Check Business Active & AI enabled
             if (! $conversation->business || ! $conversation->business->is_active) {
                 Log::info("Skipping AI: Business {$conversation->business_id} is suspended or inactive.");
