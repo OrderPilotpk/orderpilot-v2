@@ -333,8 +333,8 @@ export function SettingsPage() {
   const [description, setDescription] = useState(
     settings?.description || currentWorkspace.description || ''
   );
-  const [openingTime, setOpeningTime] = useState(settings?.openingTime || currentWorkspace.openingTime || '');
-  const [closingTime, setClosingTime] = useState(settings?.closingTime || currentWorkspace.closingTime || '');
+  const [openingTime, setOpeningTime] = useState(settings?.openingTime24h || currentWorkspace.openingTime24h || '');
+  const [closingTime, setClosingTime] = useState(settings?.closingTime24h || currentWorkspace.closingTime24h || '');
   const [deliveryFee, setDeliveryFee] = useState(settings?.deliveryFee ?? currentWorkspace.deliveryFee ?? null);
   const [minOrder, setMinOrder] = useState(settings?.minOrder ?? currentWorkspace.minOrder ?? null);
   const [prepTimeMinutes, setPrepTimeMinutes] = useState<number>(settings?.prepTimeMinutes ?? currentWorkspace.prepTimeMinutes ?? 20);
@@ -437,8 +437,8 @@ export function SettingsPage() {
     setArea(src?.area || srcWorkspace.area);
     setCity(src?.city || srcWorkspace.city);
     setDescription(src?.description !== undefined ? src.description : (srcWorkspace.description || ''));
-    setOpeningTime(src?.openingTime !== undefined ? (src.openingTime || '') : (srcWorkspace.openingTime || ''));
-    setClosingTime(src?.closingTime !== undefined ? (src.closingTime || '') : (srcWorkspace.closingTime || ''));
+    setOpeningTime(src?.openingTime24h !== undefined ? (src.openingTime24h || '') : (srcWorkspace.openingTime24h || ''));
+    setClosingTime(src?.closingTime24h !== undefined ? (src.closingTime24h || '') : (srcWorkspace.closingTime24h || ''));
     setDeliveryFee(src?.deliveryFee !== undefined ? src.deliveryFee : (srcWorkspace.deliveryFee ?? null));
     setMinOrder(src?.minOrder !== undefined ? src.minOrder : (srcWorkspace.minOrder ?? null));
     setPrepTimeMinutes(src?.prepTimeMinutes !== undefined ? Number(src.prepTimeMinutes) : (srcWorkspace.prepTimeMinutes ?? 20));
@@ -492,6 +492,7 @@ export function SettingsPage() {
         setAllowHumanTakeover(src.allowHumanTakeover);
       }
       if (src.fallbackMessage !== undefined) setFallbackMessage(src.fallbackMessage || '');
+      if (src.aiOnlyDuringOpenHours !== undefined) setAiOnlyDuringOpenHours(Boolean(src.aiOnlyDuringOpenHours));
     }
   }, []);
 
@@ -578,6 +579,9 @@ export function SettingsPage() {
   );
   const [allowHumanTakeover, setAllowHumanTakeover] = useState(
     settings?.allowHumanTakeover ?? currentWorkspace.allowHumanTakeover ?? true
+  );
+  const [aiOnlyDuringOpenHours, setAiOnlyDuringOpenHours] = useState<boolean>(
+    Boolean(settings?.aiOnlyDuringOpenHours ?? currentWorkspace.aiOnlyDuringOpenHours ?? false)
   );
   const [fallbackMessage, setFallbackMessage] = useState(
     settings?.fallbackMessage || currentWorkspace.fallbackMessage || ''
@@ -704,6 +708,7 @@ export function SettingsPage() {
       aiLanguages,
       aiActive,
       allowHumanTakeover,
+      aiOnlyDuringOpenHours,
       fallbackMessage,
     };
 
@@ -2451,6 +2456,22 @@ export function SettingsPage() {
                     </span>
                   </div>
                   <Switch checked={allowHumanTakeover} onCheckedChange={(val) => { setAllowHumanTakeover(val); setIsAiDirty(true); }} />
+                </div>
+
+                <div className="flex items-center justify-between pt-3 border-t border-slate-200/60">
+                  <div>
+                    <span className="font-semibold text-xs sm:text-sm text-slate-900 block">
+                      Reply only during opening hours
+                    </span>
+                    <span className="text-xs text-slate-500">
+                      When your business is closed, the AI stays quiet and customers get the Fallback Message below (once an hour per chat). Off by default; needs opening and closing times in Business Profile.
+                    </span>
+                  </div>
+                  <Switch
+                    aria-label="Reply only during opening hours"
+                    checked={aiOnlyDuringOpenHours}
+                    onCheckedChange={(val) => { setAiOnlyDuringOpenHours(val); setIsAiDirty(true); }}
+                  />
                 </div>
               </div>
 

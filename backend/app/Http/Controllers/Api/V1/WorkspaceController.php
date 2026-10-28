@@ -34,8 +34,34 @@ class WorkspaceController extends Controller
             'whatsapp_phone' => 'nullable|string|max:30',
             'email' => 'nullable|email|max:255',
             'description' => 'nullable|string',
-            'opening_time' => 'nullable|string|max:10',
-            'closing_time' => 'nullable|string|max:10',
+            'opening_time' => [
+                'nullable',
+                'string',
+                'max:10',
+                'required_with:closing_time',
+                function ($attribute, $value, $fail) {
+                    if (filled($value) && WorkspaceService::normalizeClockTime($value) === null) {
+                        $fail('Enter the opening time as a valid time, for example 09:30.');
+                    }
+                },
+            ],
+            'closing_time' => [
+                'nullable',
+                'string',
+                'max:10',
+                'required_with:opening_time',
+                function ($attribute, $value, $fail) use ($request) {
+                    if (! filled($value)) {
+                        return;
+                    }
+                    $closing = WorkspaceService::normalizeClockTime($value);
+                    if ($closing === null) {
+                        $fail('Enter the closing time as a valid time, for example 23:00.');
+                    } elseif ($closing === WorkspaceService::normalizeClockTime($request->input('opening_time'))) {
+                        $fail('Closing time must be different from the opening time.');
+                    }
+                },
+            ],
             'currency' => [
                 'sometimes',
                 'string',
@@ -104,6 +130,7 @@ class WorkspaceController extends Controller
             'ai_languages.sindhi' => 'sometimes|boolean',
             'ai_active' => 'sometimes|boolean',
             'allow_human_takeover' => 'sometimes|boolean',
+            'ai_only_during_open_hours' => 'sometimes|boolean',
             'fallback_message' => 'sometimes|nullable|string',
             'logo_url' => 'sometimes|nullable|string',
             'hours' => 'sometimes|array',
