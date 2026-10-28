@@ -60,12 +60,31 @@ final class SubscriptionLifecycleService
                 ]);
             }
 
+            if ($subscription->status === BusinessSubscription::STATUS_AWAITING_PAYMENT) {
+                if ($this->initialInvoiceSettled($subscription)) {
+                    return $this->transition($subscription, 'active', $at, $actorId, 'subscription_activated');
+                }
+
+                $timezone = $subscription->business()->value('timezone') ?: 'UTC';
+                $graceEndsAt = CarbonImmutable::instance($subscription->current_period_start)->setTimezone($timezone)->addDays(self::GRACE_DAYS)->utc();
+
+                if ($at->greaterThanOrEqualTo($graceEndsAt)) {
+                    return $this->transition($subscription, 'suspended', $at, $actorId, 'subscription_suspended');
+                }
+
+                return $subscription;
+            }
+
             if ($subscription->status === 'trialing' && $subscription->trial_ends_at !== null && $at->greaterThanOrEqualTo($subscription->trial_ends_at)) {
                 if ($this->initialInvoiceSettled($subscription)) {
                     return $this->transition($subscription, 'active', $at, $actorId, 'subscription_activated');
                 }
 
                 return $this->enterGrace($subscription, CarbonImmutable::instance($subscription->trial_ends_at), $at, $actorId);
+            }
+
+            if ($subscription->status === 'active' && $subscription->trial_ends_at === null && ! $this->initialInvoiceSettled($subscription)) {
+                return $this->enterGrace($subscription, CarbonImmutable::instance($subscription->current_period_start), $at, $actorId);
             }
 
             if ($subscription->status === 'active' && $subscription->current_period_end !== null && $at->greaterThanOrEqualTo($subscription->current_period_end)) {
@@ -105,7 +124,7 @@ final class SubscriptionLifecycleService
 
         return DB::transaction(function () use ($subscriptionId, $at, $actorId): BusinessSubscription {
             $subscription = BusinessSubscription::query()->lockForUpdate()->findOrFail($subscriptionId);
-            if (! in_array($subscription->status, ['trialing', 'active', 'grace_period'], true)) {
+            if (! in_array($subscription->status, ['trialing', 'active', 'grace_period', BusinessSubscription::STATUS_AWAITING_PAYMENT], true)) {
                 return $subscription;
             }
             if (! $subscription->cancel_at_period_end) {

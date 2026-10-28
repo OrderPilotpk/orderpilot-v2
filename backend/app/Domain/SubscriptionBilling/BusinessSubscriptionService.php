@@ -22,7 +22,8 @@ final class BusinessSubscriptionService
         private readonly BillingContractResolver $contracts,
         private readonly CalendarBillingAnchor $anchor,
         private readonly SubscriptionAuditService $audit,
-        private readonly SubscriptionInvoiceService $invoices
+        private readonly SubscriptionInvoiceService $invoices,
+        private readonly NoTrialSubscriptionInitializer $noTrialInitializer
     ) {}
 
     public function startTrial(
@@ -90,5 +91,15 @@ final class BusinessSubscriptionService
 
             return $subscription->fresh();
         });
+    }
+
+    public function initializeNoTrial(
+        Business|string $business,
+        SubscriptionPlanVersion|string $planVersion,
+        CarbonInterface $effectiveAt,
+        ?string $actorId = null,
+        ?string $policyVersion = null
+    ): BusinessSubscription {
+        return $this->noTrialInitializer->initialize($business, $planVersion, $effectiveAt, $actorId, $policyVersion);
     }
 }

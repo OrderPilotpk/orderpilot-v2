@@ -339,6 +339,11 @@ class Business extends Model
                 return false;
             }
 
+            $accessPolicy = app(\App\Domain\SubscriptionBilling\BusinessServiceAccessPolicy::class);
+            if (! $accessPolicy->hasCurrentMonthlyAccess($monthlySub, \Carbon\CarbonImmutable::now())) {
+                return false;
+            }
+
             $planVersion = $monthlySub->relationLoaded('planVersion')
                 ? $monthlySub->planVersion
                 : $monthlySub->planVersion()->first();

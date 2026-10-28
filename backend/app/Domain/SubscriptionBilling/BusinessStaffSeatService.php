@@ -16,6 +16,7 @@ final class BusinessStaffSeatService
 {
     public function __construct(
         private readonly BillingContractResolver $contracts,
+        private readonly BusinessServiceAccessPolicy $accessPolicy,
     ) {}
 
     /**
@@ -34,6 +35,10 @@ final class BusinessStaffSeatService
                 ->first();
 
             if (! $monthlySub) {
+                return 0;
+            }
+
+            if (! $this->accessPolicy->hasCurrentMonthlyAccess($monthlySub, $at)) {
                 return 0;
             }
 

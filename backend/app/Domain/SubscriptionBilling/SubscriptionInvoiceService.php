@@ -48,18 +48,26 @@ final class SubscriptionInvoiceService
             return $existing;
         }
 
-        // A first invoice cannot bridge a gap or PPO cutover from trial start into its paid period.
-        $this->assertMonthlyCoverage($subscription->business_id, CarbonImmutable::instance($subscription->trial_started_at), $periodEnd);
+        $coverageStart = $subscription->trial_started_at !== null
+            ? CarbonImmutable::instance($subscription->trial_started_at)
+            : $periodStart;
+
+        // A first invoice cannot bridge a gap or PPO cutover from trial/period start into its paid period.
+        $this->assertMonthlyCoverage($subscription->business_id, $coverageStart, $periodEnd);
 
         $policy = $policyVersion ?: (string) config('subscription_billing.policy_version', self::POLICY_V1_PRORATED_SIGNUP_ANCHOR);
-        $prorateInitial = ($policy === self::POLICY_V1_PRORATED_SIGNUP_ANCHOR);
+        $isNoTrial = ($subscription->trial_ends_at === null);
+        $prorateInitial = (! $isNoTrial && $policy === self::POLICY_V1_PRORATED_SIGNUP_ANCHOR);
+        $dueAt = $subscription->trial_ends_at !== null
+            ? CarbonImmutable::instance($subscription->trial_ends_at)
+            : CarbonImmutable::instance($issuedAt);
 
         return $this->issue(
             $subscription,
             $periodStart,
             $periodEnd,
             CarbonImmutable::instance($issuedAt),
-            CarbonImmutable::instance($subscription->trial_ends_at),
+            $dueAt,
             $actorId,
             prorateInitial: $prorateInitial,
             policyVersion: $policy,

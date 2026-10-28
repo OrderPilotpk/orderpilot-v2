@@ -127,7 +127,18 @@ final class SubscriptionBillingReadService
         $isRestricted = ! $decision['allowed'];
 
         $paidThroughAt = null;
-        if ($subscription?->current_period_end) {
+        if ($subscription?->trial_ends_at === null && $subscription !== null) {
+            $lastPaidInvoice = $invoices
+                ->filter(fn (SubscriptionInvoice $invoice) => $invoice->subscription_id === $subscription->id
+                    && $invoice->collection_status === 'paid'
+                    && (int) $invoice->outstanding_minor === 0
+                    && (int) $invoice->settled_minor > 0)
+                ->sortByDesc('period_end')
+                ->first();
+            if ($lastPaidInvoice?->period_end) {
+                $paidThroughAt = CarbonImmutable::instance($lastPaidInvoice->period_end)->toIso8601String();
+            }
+        } elseif ($subscription?->current_period_end) {
             $paidThroughAt = CarbonImmutable::instance($subscription->current_period_end)->toIso8601String();
         }
 
@@ -143,8 +154,8 @@ final class SubscriptionBillingReadService
         $currentInvoice = $invoices->last(fn (SubscriptionInvoice $inv) => (int) $inv->outstanding_minor > 0)
             ?? $invoices->last();
 
-        $state = MonthlyBillingStatusDto::STATE_FREE_TRIAL;
-        $stateLabel = 'Free trial';
+        $state = $subscription?->trial_ends_at === null ? MonthlyBillingStatusDto::STATE_RESTRICTED : MonthlyBillingStatusDto::STATE_FREE_TRIAL;
+        $stateLabel = $subscription?->trial_ends_at === null ? 'Subscription paused · submit payment' : 'Free trial';
 
         $isTrialActive = $subscription?->trial_ends_at !== null
             && CarbonImmutable::instance($subscription->trial_ends_at)->greaterThan($at)

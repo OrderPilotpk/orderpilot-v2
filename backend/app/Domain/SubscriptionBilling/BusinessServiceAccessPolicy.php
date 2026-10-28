@@ -95,12 +95,12 @@ final class BusinessServiceAccessPolicy
 
     private static function reasonFor(?string $status): string
     {
-        return in_array($status, ['suspended', 'grace_period', 'active', 'trialing'], true)
+        return in_array($status, ['suspended', 'grace_period', 'active', 'trialing', BusinessSubscription::STATUS_AWAITING_PAYMENT], true)
             ? 'MONTHLY_PAYMENT_REQUIRED'
             : 'MONTHLY_SUBSCRIPTION_REQUIRED';
     }
 
-    private function hasCurrentMonthlyAccess(BusinessSubscription $subscription, CarbonImmutable $at): bool
+    public function hasCurrentMonthlyAccess(BusinessSubscription $subscription, CarbonImmutable $at): bool
     {
         // Scheduled cancellation at period boundary blocks access at/after boundary
         if ($subscription->cancel_at_period_end
@@ -124,11 +124,6 @@ final class BusinessServiceAccessPolicy
             return $subscription->status === 'trialing';
         }
 
-        // Missing trial-end cannot grant access
-        if ($subscription->trial_ends_at === null) {
-            return false;
-        }
-
         // Paid-period access:
         // Grace status does not authorize unpaid new managed orders or AI automation.
         // Pending claims do not authorize operational access.
@@ -138,9 +133,11 @@ final class BusinessServiceAccessPolicy
 
     private function isCoveredByVerifiedSettlement(BusinessSubscription $subscription, CarbonImmutable $at): bool
     {
-        $paidStart = CarbonImmutable::instance($subscription->trial_ends_at);
+        $paidStart = $subscription->trial_ends_at !== null
+            ? CarbonImmutable::instance($subscription->trial_ends_at)
+            : ($subscription->current_period_start ? CarbonImmutable::instance($subscription->current_period_start) : null);
 
-        if ($at->lessThan($paidStart)) {
+        if ($paidStart === null || $at->lessThan($paidStart)) {
             return false;
         }
 
@@ -149,7 +146,9 @@ final class BusinessServiceAccessPolicy
             ->where('subscription_id', $subscription->id)
             ->where('invoice_status', 'finalized')
             ->where('currency', $subscription->currency)
+            ->where('collection_status', 'paid')
             ->where('outstanding_minor', 0)
+            ->where('settled_minor', '>', 0)
             ->where('period_start', '<=', $at)
             ->where('period_end', '>', $at)
             ->exists();
