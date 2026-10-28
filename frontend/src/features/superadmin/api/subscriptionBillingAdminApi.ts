@@ -54,6 +54,14 @@ export interface SubscriptionPayment {
   proof?: { id: string; mime_type: 'image/jpeg' | 'image/png' | 'image/webp' | 'application/pdf'; file_size_bytes: number; original_name: string | null } | null;
 }
 export interface SubscriptionPaymentFilters { page?: number; per_page?: number; business_id?: string; status?: SubscriptionPaymentStatus; payment_method?: SubscriptionPaymentMethod; submitted_from?: string; submitted_to?: string; search?: string }
+export interface PlanChangeRecord { id: string; from_version_id: string; to_version_id: string; effective_at: string; business_timezone: string; status: string; reason: string }
+export interface PlanChangePreview {
+  current_plan: { plan_id: string; version_id: string; name: string | null; price_minor: number; currency: string; staff_limit: number; features: Record<string, boolean> } | null;
+  target_plan: { plan_id: string; version_id: string; name: string | null; price_minor: number; currency: string; staff_limit: number; features: Record<string, boolean> } | null;
+  active_staff: number; staff_over_target_limit: number | null; features_gained: string[]; features_lost: string[];
+  effective_at: string | null; paid_through: string | null; business_timezone: string; existing_renewal_invoices: Array<{ id: string; status: string }>;
+  payment_claims: Array<{ id: string; status: string }>; financially_safe: boolean; blocking_reason: string | null; state_version: string;
+}
 
 const query = (values: Record<string, unknown>) => {
   const params = new URLSearchParams();
@@ -74,6 +82,10 @@ export const subscriptionBillingAdminApi = {
   business: async (businessId: string) => (await apiClient<{ data: SubscriptionBusinessDetail }>(`/superadmin/subscription-billing/businesses/${businessId}`)).data,
   previewTrialExtension: async (businessId: string, newTrialEndsOn: string) => (await apiClient<{ data: TrialExtensionPreview }>(`/superadmin/subscription-billing/businesses/${businessId}/trial-extension/preview`, { method: 'POST', body: JSON.stringify({ new_trial_ends_on: newTrialEndsOn }) })).data,
   confirmTrialExtension: async (businessId: string, payload: { new_trial_ends_on: string; reason: string; idempotency_key: string; state_version: string }) => (await apiClient<{ data: { idempotent_replay: boolean; subscription_id: string; trial_ends_at: string } }>(`/superadmin/subscription-billing/businesses/${businessId}/trial-extension/confirm`, { method: 'POST', body: JSON.stringify(payload) })).data,
+  pendingPlanChange: async (businessId: string) => (await apiClient<{ data: PlanChangeRecord | null }>(`/superadmin/subscription-billing/businesses/${businessId}/plan-change`)).data,
+  previewPlanChange: async (businessId: string, targetVersionId: string) => (await apiClient<{ data: PlanChangePreview }>(`/superadmin/subscription-billing/businesses/${businessId}/plan-change/preview`, { method: 'POST', body: JSON.stringify({ target_version_id: targetVersionId }) })).data,
+  confirmPlanChange: async (businessId: string, payload: { target_version_id: string; reason: string; idempotency_key: string; state_version: string }) => (await apiClient<{ data: PlanChangeRecord }>(`/superadmin/subscription-billing/businesses/${businessId}/plan-change/confirm`, { method: 'POST', body: JSON.stringify(payload) })).data,
+  cancelPlanChange: async (businessId: string, changeId: string, reason: string) => (await apiClient<{ data: PlanChangeRecord }>(`/superadmin/subscription-billing/businesses/${businessId}/plan-change/${changeId}/cancel`, { method: 'POST', body: JSON.stringify({ reason }) })).data,
   invoices: async (businessId: string, filters: InvoiceFilters = {}) => apiClient<Page<SubscriptionInvoice>>(`/superadmin/subscription-billing/businesses/${businessId}/invoices?${query({ ...filters, per_page: filters.per_page ?? 20 })}`),
   invoice: async (businessId: string, invoiceId: string) => (await apiClient<{ data: SubscriptionInvoice }>(`/superadmin/subscription-billing/businesses/${businessId}/invoices/${invoiceId}`)).data,
   plans: async () => (await apiClient<{ data: PlanVersion[] }>('/superadmin/subscription-billing/plans')).data,

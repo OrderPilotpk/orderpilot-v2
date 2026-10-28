@@ -27,21 +27,17 @@ final class BusinessStaffSeatService
         $contract = $this->contracts->resolveForBusinessAt($business->id, $at);
 
         if ($contract?->billing_model === BusinessBillingContract::MODEL_MONTHLY_SUBSCRIPTION) {
-            $monthlySub = $business->relationLoaded('monthlySubscriptions')
-                ? $business->monthlySubscriptions->whereIn('status', BusinessSubscription::NON_TERMINAL_STATUSES)->sortByDesc('created_at')->first()
-                : $business->monthlySubscriptions()
-                    ->whereIn('status', BusinessSubscription::NON_TERMINAL_STATUSES)
-                    ->with('planVersion')
-                    ->orderByDesc('created_at')
-                    ->first();
+            $monthlySub = $business->monthlySubscriptions()
+                ->whereIn('status', BusinessSubscription::NON_TERMINAL_STATUSES)
+                ->with('planVersion')
+                ->orderByDesc('created_at')
+                ->first();
 
             if (! $monthlySub) {
                 return 0;
             }
 
-            $version = $monthlySub->relationLoaded('planVersion')
-                ? $monthlySub->planVersion
-                : $monthlySub->planVersion()->first();
+            $version = $monthlySub->planVersion;
 
             return (int) ($version?->staff_limit ?? 0);
         }

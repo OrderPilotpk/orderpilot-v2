@@ -151,7 +151,7 @@ final class SubscriptionPaymentService
             foreach ($invoices as $invoice) $this->recalculate($invoice);
             $this->audit->record($payment->business_id, null, 'subscription_payment_verified', $actorId, ['status'=>SubscriptionPayment::STATUS_PENDING], ['payment_id'=>$payment->id,'status'=>SubscriptionPayment::STATUS_VERIFIED,'allocations'=>$normalized->all()]);
             return $payment->fresh('allocations');
-        });
+        }, 3);
     }
 
     private function assertSafeForLateReanchor(

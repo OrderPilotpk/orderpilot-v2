@@ -9,6 +9,7 @@ use App\Domain\SubscriptionBilling\SubscriptionPaymentService;
 use App\Domain\SubscriptionBilling\SubscriptionBillingReadService;
 use App\Domain\SubscriptionBilling\SubscriptionPlanAdminService;
 use App\Domain\SubscriptionBilling\TrialExtensionService;
+use App\Domain\SubscriptionBilling\SubscriptionPlanChangeService;
 use App\Models\Business;
 use App\Models\Plan;
 use App\Support\ApiResponse;
@@ -29,7 +30,8 @@ final class SubscriptionBillingAdminController
         private readonly SubscriptionPaymentProofStorageService $storage,
         private readonly SubscriptionBillingReadService $billingRead,
         private readonly SubscriptionPlanAdminService $planAdmin,
-        private readonly TrialExtensionService $trialExtensions
+        private readonly TrialExtensionService $trialExtensions,
+        private readonly SubscriptionPlanChangeService $planChanges
     ) {}
 
     public function overview(): JsonResponse { return ApiResponse::success($this->billingRead->adminOverview()); }
@@ -63,6 +65,25 @@ final class SubscriptionBillingAdminController
             $status = str_contains($e->getMessage(), 'STALE_PREVIEW') || str_contains($e->getMessage(), 'IDEMPOTENCY_CONFLICT') ? 409 : 422;
             return response()->json(['message' => $e->getMessage()], $status);
         }
+    }
+
+    public function planChange(Business $business): JsonResponse { return ApiResponse::success($this->planChanges->pending($business)); }
+    public function previewPlanChange(Request $request, Business $business): JsonResponse
+    {
+        $data = $request->validate(['target_version_id' => ['required', 'uuid']]);
+        return ApiResponse::success($this->planChanges->preview($business, $data['target_version_id']));
+    }
+    public function confirmPlanChange(Request $request, Business $business): JsonResponse
+    {
+        $data = $request->validate(['target_version_id' => ['required', 'uuid'], 'reason' => ['required', 'string', 'max:500'], 'idempotency_key' => ['required', 'uuid'], 'state_version' => ['required', 'string', 'size:64']]);
+        try { return ApiResponse::success($this->planChanges->confirm($business, $data['target_version_id'], $data['reason'], $data['idempotency_key'], $data['state_version'], (string) $request->user()->id)); }
+        catch (LogicException $e) { return response()->json(['message' => $e->getMessage()], str_contains($e->getMessage(), 'STALE') || str_contains($e->getMessage(), 'CONFLICT') ? 409 : 422); }
+    }
+    public function cancelPlanChange(Request $request, Business $business, string $change): JsonResponse
+    {
+        $data = $request->validate(['reason' => ['required', 'string', 'max:500']]);
+        try { return ApiResponse::success($this->planChanges->cancel($business, $change, $data['reason'], (string) $request->user()->id)); }
+        catch (LogicException $e) { return response()->json(['message' => $e->getMessage()], 422); }
     }
 
     public function storePlan(Request $request): JsonResponse

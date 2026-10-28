@@ -9,6 +9,7 @@ use App\Models\BusinessSubscription;
 use App\Models\SubscriptionInvoice;
 use App\Models\SubscriptionPaymentAllocation;
 use App\Models\SubscriptionPlanVersion;
+use App\Models\SubscriptionPlanChange;
 use Carbon\CarbonImmutable;
 use Carbon\CarbonInterface;
 use Illuminate\Database\QueryException;
@@ -143,6 +144,14 @@ final class SubscriptionInvoiceService
         CarbonInterface $periodEnd,
         ?string $actorId = null
     ): SubscriptionInvoice {
+        return DB::transaction(function () use ($subscription, $issuedAt, $periodEnd, $actorId): SubscriptionInvoice {
+            BusinessSubscription::query()->whereKey($subscription->id)->lockForUpdate()->firstOrFail();
+            return $this->issueRenewalLocked($subscription, $issuedAt, $periodEnd, $actorId);
+        }, 3);
+    }
+
+    private function issueRenewalLocked(BusinessSubscription $subscription, CarbonInterface $issuedAt, CarbonInterface $periodEnd, ?string $actorId): SubscriptionInvoice
+    {
         $issuedAt = CarbonImmutable::instance($issuedAt);
         $fresh = BusinessSubscription::query()->findOrFail($subscription->id);
         $dueAt = CarbonImmutable::instance($fresh->current_period_end);
@@ -167,8 +176,10 @@ final class SubscriptionInvoiceService
         $this->assertMonthlyCoverage($fresh->business_id, $dueAt, $periodEnd);
 
         $policyVersion = $this->resolvePolicyVersion($fresh);
-
-        return $this->issue($fresh, $dueAt, $periodEnd, $issuedAt, $dueAt, $actorId, prorateInitial: false, policyVersion: $policyVersion);
+        $change = SubscriptionPlanChange::query()->where('subscription_id', $fresh->id)->where('pending_guard', 'pending')->lockForUpdate()->first();
+        if ($change && ! $change->effective_at->equalTo($dueAt)) throw new LogicException('PLAN_CHANGE_RECONCILIATION_REQUIRED: The scheduled boundary no longer matches the renewal boundary.');
+        $targetVersion = $change ? SubscriptionPlanVersion::query()->findOrFail($change->to_version_id) : null;
+        return $this->issue($fresh, $dueAt, $periodEnd, $issuedAt, $dueAt, $actorId, prorateInitial: false, policyVersion: $policyVersion, versionOverride: $targetVersion);
     }
 
     public function supersedeForLateReanchor(
@@ -181,6 +192,9 @@ final class SubscriptionInvoiceService
     ): SubscriptionInvoice {
         $originalId = $original->id;
         $subscription = BusinessSubscription::query()->lockForUpdate()->findOrFail($original->subscription_id);
+        if (SubscriptionPlanChange::query()->where('subscription_id', $subscription->id)->where('pending_guard', 'pending')->exists()) {
+            throw new LogicException('PLAN_CHANGE_RECONCILIATION_REQUIRED: Late payment reanchor conflicts with a scheduled plan change.');
+        }
         $freshOriginal = SubscriptionInvoice::query()->lockForUpdate()->findOrFail($originalId);
 
         if ($freshOriginal->invoice_status !== 'finalized') {
@@ -336,10 +350,11 @@ final class SubscriptionInvoiceService
         bool $prorateInitial = false,
         string $policyVersion = self::POLICY_V1_PRORATED_SIGNUP_ANCHOR,
         ?string $supersedesInvoiceId = null,
-        ?string $supersessionReason = null
+        ?string $supersessionReason = null,
+        ?SubscriptionPlanVersion $versionOverride = null
     ): SubscriptionInvoice {
         try {
-            return DB::transaction(function () use ($subscription, $periodStart, $periodEnd, $issuedAt, $dueAt, $actorId, $prorateInitial, $policyVersion, $supersedesInvoiceId, $supersessionReason): SubscriptionInvoice {
+            return DB::transaction(function () use ($subscription, $periodStart, $periodEnd, $issuedAt, $dueAt, $actorId, $prorateInitial, $policyVersion, $supersedesInvoiceId, $supersessionReason, $versionOverride): SubscriptionInvoice {
                 $sub = BusinessSubscription::query()->lockForUpdate()->findOrFail($subscription->id);
                 $existing = SubscriptionInvoice::query()->where('subscription_id', $sub->id)->where('period_start', $periodStart)->first();
                 if ($existing && $existing->period_end->notEqualTo($periodEnd)) {
@@ -348,7 +363,7 @@ final class SubscriptionInvoiceService
                 if ($existing) {
                     return $existing;
                 }
-                $version = $sub->planVersion()->firstOrFail();
+                $version = $versionOverride ?? $sub->planVersion()->firstOrFail();
                 [$amount, $proration] = $this->calculateInitialTerms($version, $periodStart, $periodEnd, (int) $sub->billing_anchor_day, $sub->business()->value('timezone') ?: 'UTC', $prorateInitial);
                 $planSnapshot = [
                     'plan_id' => $version->plan_id,

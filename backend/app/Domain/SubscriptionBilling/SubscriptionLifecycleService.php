@@ -6,6 +6,7 @@ use App\Domain\Billing\BillingContractResolver;
 use App\Models\Business;
 use App\Models\BusinessBillingContract;
 use App\Models\BusinessSubscription;
+use App\Models\SubscriptionPlanChange;
 use App\Models\SubscriptionInvoice;
 use App\Models\SubscriptionPayment;
 use Carbon\CarbonImmutable;
@@ -95,7 +96,7 @@ final class SubscriptionLifecycleService
             }
 
             return $subscription;
-        });
+        }, 3);
     }
 
     public function requestCancellation(string $subscriptionId, CarbonInterface $at, ?string $actorId = null): BusinessSubscription
@@ -153,7 +154,19 @@ final class SubscriptionLifecycleService
                 return;
             }
             $oldEnd = CarbonImmutable::instance($subscription->current_period_end);
+            $change = SubscriptionPlanChange::query()->where('subscription_id', $subscription->id)->where('pending_guard', 'pending')->lockForUpdate()->first();
+            if ($change && (! $change->effective_at->equalTo($oldEnd) || $renewal->plan_version_id !== $change->to_version_id)) {
+                throw new \LogicException('PLAN_CHANGE_RECONCILIATION_REQUIRED: Paid renewal and scheduled plan boundary differ.');
+            }
+            if ($change && (int) $renewal->settled_minor < (int) $renewal->final_payable_minor) {
+                throw new \LogicException('PLAN_CHANGE_RECONCILIATION_REQUIRED: Target renewal is not fully settled.');
+            }
             $subscription->update(['current_period_start' => $renewal->period_start, 'current_period_end' => $renewal->period_end, 'grace_ends_at' => null]);
+            if ($change) {
+                $subscription->update(['plan_id' => $change->to_plan_id, 'plan_version_id' => $change->to_version_id]);
+                $change->update(['status' => 'applied', 'pending_guard' => null, 'applied_at' => $at]);
+                $this->audit->record($subscription->business_id, $subscription->id, 'subscription_plan_change_applied', $actorId, ['plan_version_id' => $change->from_version_id], ['plan_version_id' => $change->to_version_id], ['change_id' => $change->id, 'invoice_id' => $renewal->id, 'effective_at' => $oldEnd->toIso8601String()]);
+            }
             $this->audit->record($subscription->business_id, $subscription->id, 'subscription_period_advanced', $actorId, ['current_period_end' => $oldEnd->toIso8601String()], ['current_period_end' => $renewal->period_end->toIso8601String()]);
             $subscription->refresh();
             if ($subscription->current_period_end->greaterThan($at)) {

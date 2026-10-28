@@ -39,6 +39,7 @@ import { BusinessUsageApiPanel } from '../ai/business/BusinessUsageApiPanel';
 import { commercialBillingAdminApi } from '../api/commercialBillingAdminApi';
 import { subscriptionBillingAdminApi } from '../api/subscriptionBillingAdminApi';
 import { TrialExtensionDialog } from '../components/TrialExtensionDialog';
+import { PlanChangeDialog } from '../components/PlanChangeDialog';
 
 const CANONICAL_TABS = [
   'overview',
@@ -180,6 +181,7 @@ export function Business360DetailPage() {
   const [selectedWaError, setSelectedWaError] = useState<WhatsAppErrorItem | null>(null);
   const [deleteModalTarget, setDeleteModalTarget] = useState<'archive' | 'purge' | null>(null);
   const [isTrialExtensionOpen, setIsTrialExtensionOpen] = useState(false);
+  const [isPlanChangeOpen, setIsPlanChangeOpen] = useState(false);
 
   const { data: subscriptionBusiness } = useQuery({
     queryKey: ['superadmin-subscription-business', businessId],
@@ -1253,6 +1255,9 @@ export function Business360DetailPage() {
                   Extend Trial
                 </button>
               )}
+              {subscriptionBusiness?.billing_model === 'monthly_subscription' && (
+                <button type="button" onClick={() => setIsPlanChangeOpen(true)} className="rounded-lg border border-brand-primary px-3 py-2 text-xs font-semibold text-brand-primary">Change Plan</button>
+              )}
             </div>
 
             <div className="grid grid-cols-2 sm:grid-cols-5 gap-4 text-xs">
@@ -1476,6 +1481,14 @@ export function Business360DetailPage() {
           }}
         />
       )}
+      {isPlanChangeOpen && business && <PlanChangeDialog businessId={business.id} businessName={business.name} onClose={() => setIsPlanChangeOpen(false)} onComplete={async () => {
+        await Promise.all([
+          queryClient.invalidateQueries({ queryKey: ['superadmin-subscription-business', business.id] }),
+          queryClient.invalidateQueries({ queryKey: ['admin-subscription-overview'] }),
+          queryClient.invalidateQueries({ queryKey: ['admin-subscription-business', business.id] }),
+          queryClient.invalidateQueries({ queryKey: ['admin-subscription-invoices', business.id] }),
+        ]);
+      }} />}
       <ApproveBusinessModal
         isOpen={isApprovalModalOpen}
         businessName={business.name}
