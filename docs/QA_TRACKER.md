@@ -24,9 +24,9 @@ for p in P0 P1 P2; do for s in OPEN WIP BRANCH DECISION DONE WONTFIX; do printf 
 | | OPEN | WIP | BRANCH | DECISION | DONE | Total |
 |---|---|---|---|---|---|---|
 | **P0** | 6 | 0 | 7 | 3 | 0 | 16 |
-| **P1** | 40 | 0 | 1 | 1 | 0 | 42 |
+| **P1** | 39 | 0 | 2 | 2 | 0 | 43 |
 | **P2** | 33 | 0 | 2 | 0 | 0 | 35 |
-| **All** | 79 | 0 | 10 | 4 | 0 | **93** |
+| **All** | 78 | 0 | 11 | 5 | 0 | **94** |
 
 ## Already finished before this audit (merged into `develop`)
 
@@ -93,7 +93,8 @@ Not merged yet: routing fix `a4fe904` (SES-1), Phase A local tooling + local rec
 | PRF-D9 | P1 | Medium | S | OPEN | CHECK | Cache, session and queue default to the database driver; confirm production uses Redis | |
 | PRF-D12 | P1 | Low-Med | S | OPEN | AUDITOR | php-fpm untuned (default 5 workers); `event:cache` and gzip missing | |
 | PRF-D15 | P1 | Medium | S-M | OPEN | AUDITOR | Catalog `LIKE` is case-sensitive on PostgreSQL, so searches can miss items; no index | |
-| OPS-F4 | P1 | Medium | S | OPEN | VERIFIED | Backend image runs as root, no `.dockerignore`, no worker `stopTimeout` | |
+| OPS-F4 | P1 | Medium | S | BRANCH | VERIFIED | Backend image has no `.dockerignore`, worker has no `stopTimeout` | `fix/ops-f4-container-hardening` @ `53ee480` |
+| OPS-F4b | P1 | Medium | S | DECISION | VERIFIED | Backend image runs supervisor, entrypoint and the queue worker as root | |
 | OPS-F5 | P1 | Medium | S | OPEN | AUDITOR | No health check on worker/scheduler; no read-only filesystem; API sized 512 CPU / 1 GB | |
 | OPS-F6 | P1 | Medium | M | OPEN | VERIFIED | Frontend has no ESLint config or lint/typecheck scripts; loose TS settings | |
 | OPS-F7 | P1 | Medium | M | OPEN | AUDITOR | Vulnerable JS dependencies, including `xlsx` with no fix | |
@@ -237,7 +238,7 @@ Format: **Where** · **Problem** · **Fix**. File paths are under `backend/` unl
 **PRF-D9** `config/cache.php` / `config/queue.php` default to `database`; prod values are secrets. Check, then switch to Redis if needed.
 **PRF-D12** `docker/supervisord.conf` starts bare `php-fpm`; default `pm.max_children` is small (5), which polling can exhaust; entrypoint lacks `event:cache`; no gzip. Fix: tune the pool and size the task.
 **PRF-D15** `CatalogSearchService.php:37-55`, `AddToCartTool.php:385-397`, `AddDealToCartTool.php:156-158`: `LIKE '%q%'` is case-sensitive on PostgreSQL (SQLite hides this in tests) and unescaped. Fix: `ILIKE` + trigram index, or in-memory search of the cached menu. (Merges DAT-L1.)
-**OPS-F4** `Dockerfile.aws` has no `USER`; no `.dockerignore`; worker has no `stopTimeout` so 90 s jobs are killed at deploy. In CI the checkout has no `.env`, so a baked-in secret is unlikely; the root user and missing ignore file are the real issues. Fix: `.dockerignore`, `USER www-data`, `stopTimeout` 120.
+**OPS-F4** `Dockerfile.aws` has no `USER`; no `.dockerignore`; worker has no `stopTimeout` so 90 s jobs are killed at deploy. In CI the checkout has no `.env`, so a baked-in secret is unlikely; the root user and missing ignore file are the real issues. Fix: `.dockerignore`, `USER www-data`, `stopTimeout` 120. **Part 1 fixed on branch `fix/ops-f4-container-hardening` (@ `53ee480`):** `backend/.dockerignore` (no `.env*`, `.git`, local `vendor`, logs, caches, tests in the image) and worker `stopTimeout` 120 (Fargate maximum). 3 static tests (fail on old files), full suite 1908 passed. **OPS-F4b (non-root) deliberately not done:** nginx and php-fpm workers already run as `www-data`; only supervisor, the entrypoint (`chown`, `artisan` caches, migrations) and the queue worker/scheduler are root. Switching to `USER www-data` touches all of those and cannot be tested here (no Docker), so a mistake would break a production deploy. Do it once Docker is available or as a staging-only trial. Needs: merge; no manual test needed except that the next staging deploy still goes green.
 **OPS-F5** Worker and scheduler have no health check; no read-only root filesystem; API is 512 CPU / 1 GB for nginx + FPM. Fix: `pgrep` checks, explicit FPM pool, resize.
 **OPS-F6** `frontend/package.json` has no `lint`/`typecheck` scripts; ESLint 9 finds no config (confirmed); `noUnusedLocals` off; many `any`. Also confirm the GitHub default branch matches the CI branch filters (`main`/`develop`).
 **OPS-F7** `npm audit` (lock files): frontend 12 issues (6 high), webui 13 (9 high); `xlsx` has no fix and parses user files in the browser. Fix: replace `xlsx` (e.g. `exceljs`/`papaparse`), `npm audit fix`, bump `zod`.
@@ -313,3 +314,4 @@ Format: **Where** · **Problem** · **Fix**. File paths are under `backend/` unl
 | 2026-10-29 | PR #53 (OPS-F2) and #54 (BOT-E5) merged to develop by the owner. |
 | 2026-10-29 | OPS-F5 added: Actions minutes at 90%. Branch `ci/save-actions-minutes` @ `0363009` (cancel older runs, skip docs-only, no second CI run on develop push). Not changed yet: `deploy-staging.yml` validation job repeats all tests (owner decision). Remaining 5 fixes (SES-1, SEC-A1, PRF-D3, PRF-D2, BOT-E1) combined in `integration/qa-batch-1` @ `d1461ff`, full suite 1947 passed, so one PR costs one CI + one deploy. |
 | 2026-10-29 | SEC-B1 re-rated P0 to P2 (Laravel already blocks PHP names) and fixed on branch `fix/sec-b1-upload-extension` @ `3af2c1f`. |
+| 2026-10-29 | OPS-F4 part 1 fixed on branch `fix/ops-f4-container-hardening` @ `53ee480` (.dockerignore, worker stopTimeout 120). OPS-F4b (non-root) added as DECISION. |
