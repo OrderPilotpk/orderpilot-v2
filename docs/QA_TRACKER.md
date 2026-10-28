@@ -23,10 +23,10 @@ for p in P0 P1 P2; do for s in OPEN WIP BRANCH DECISION DONE WONTFIX; do printf 
 
 | | OPEN | WIP | BRANCH | DECISION | DONE | Total |
 |---|---|---|---|---|---|---|
-| **P0** | 8 | 0 | 6 | 3 | 0 | 17 |
-| **P1** | 40 | 0 | 0 | 0 | 0 | 40 |
+| **P0** | 7 | 0 | 7 | 3 | 0 | 17 |
+| **P1** | 40 | 0 | 0 | 1 | 0 | 41 |
 | **P2** | 33 | 0 | 1 | 0 | 0 | 34 |
-| **All** | 81 | 0 | 7 | 3 | 0 | **91** |
+| **All** | 80 | 0 | 8 | 4 | 0 | **92** |
 
 ## Already finished before this audit (merged into `develop`)
 
@@ -62,7 +62,8 @@ Not merged yet: routing fix `a4fe904` (SES-1), Phase A local tooling + local rec
 | PRF-D2 | P0 | High | S | BRANCH | VERIFIED | Worker `--timeout=90` equals queue `retry_after=90`; the bot job has no tries/timeout/failed() | `fix/prf-d2-queue-timing` @ `4536152` |
 | PRF-D3 | P0 | High | S | BRANCH | VERIFIED | Bedrock client has no HTTP timeout | `fix/prf-d3-bedrock-timeout` @ `6975d80` |
 | OPS-F1 | P0 | High | M | OPEN | VERIFIED | Laravel 11 has no patched release for 4 advisories; plan the move to 12.x | |
-| OPS-F2 | P0 | High | S | OPEN | AUDITOR | Vulnerable `symfony/http-foundation`, `league/commonmark`, `symfony/mime` | |
+| OPS-F2 | P0 | High | S | BRANCH | VERIFIED | Vulnerable `symfony/http-foundation`, `league/commonmark`, `symfony/mime` | `fix/ops-f2-composer-security` @ `268b531` |
+| OPS-F2b | P1 | High | L | DECISION | VERIFIED | Laravel 11.56 has 5 open advisories with no 11.x fix; needs Laravel 12 (>=12.69) | |
 | OPS-F3 | P0 | High | S | OPEN | VERIFIED | Frontend deploy runs build only: no tests, no CI gate | |
 | BOT-E1 | P0 | High | S | BRANCH | VERIFIED | Outbound send failures are silent, never retried, owner not alerted | `fix/bot-e1-send-retry` @ `b309870` |
 | BOT-E2 | P0 | High | M | OPEN | AUDITOR | A job retry reruns the whole Kernel turn (duplicate cart changes, or silence) | |
@@ -196,7 +197,9 @@ Format: **Where** · **Problem** · **Fix**. File paths are under `backend/` unl
 
 **OPS-F1 Laravel 11.** Where: `composer.lock` (`laravel/framework v11.56.1`). Problem: `composer audit --locked` lists 4 framework advisories (critical TokenGuard bypass, high CRLF in email rule, medium signed-URL path confusion, low debug-page XSS) with no 11.x fix. The critical one needs the `token` guard, which this app does not use (guards are session + Sanctum), so it is not exploitable here. Fix: plan the upgrade to 12.x; check whether the signed-URL and email-rule issues touch the email-verification and password-reset flows.
 
-**OPS-F2 Packages.** Problem: `composer audit` also reports `symfony/http-foundation` (header ReDoS), `league/commonmark`, `symfony/mime`. Fix: `composer update` those, and run `composer audit --locked` in CI. Re-check the exact list when fixing (the lead confirmed only the Laravel lines).
+**OPS-F2 Packages.** Problem: `composer audit` also reports `symfony/http-foundation` (header ReDoS), `league/commonmark`, `symfony/mime`. Fix: `composer update` those, and run `composer audit --locked` in CI. Re-check the exact list when fixing (the lead confirmed only the Laravel lines). **Fixed on branch `fix/ops-f2-composer-security` (@ `268b531`):** only `composer.lock` changed: symfony/http-foundation and symfony/mime 7.4.18 to 7.4.22, league/commonmark 2.10.1 to 2.10.4 (plus nette and polyfill helpers). Full backend suite 1880 passed. `composer audit --locked` now lists only `laravel/framework` (5 advisories). CI audit gate not added yet because it would fail on the Laravel lines until OPS-F2b is done. Needs: review and merge.
+
+**OPS-F2b Laravel 12.** Laravel 11 is end of life: every open advisory (critical TokenGuard bypass, high/low/medium mail, signed URL, debug page XSS) is fixed only in 12.69+ or 13.30+. The critical TokenGuard one does not apply to us (Sanctum is used, see OPS-F1), the rest are low exposure. Decision pending from owner: when to schedule the 11 to 12 upgrade (own branch, full regression, staging soak). After it, add `composer audit --locked` to CI.
 
 **OPS-F3 Frontend deploy.** Where: `.github/workflows/deploy-frontend-aws.yml`. Problem: on push it runs `npm ci` and `npm run build` only, then syncs to S3 and invalidates CloudFront; no tests, no dependency on CI, no concurrency group. Fix: add `npm test` and `tsc`, require CI to pass, add `concurrency`, use an approval environment.
 
@@ -305,3 +308,4 @@ Format: **Where** · **Problem** · **Fix**. File paths are under `backend/` unl
 | 2026-10-29 | PRF-D2 fixed on branch `fix/prf-d2-queue-timing` @ `4536152` (bot job timeout/failOnTimeout/failed(), retry_after 180, lock outlives job). BOT-E2 partly mitigated. |
 | 2026-10-29 | BOT-E1 fixed on branch `fix/bot-e1-send-retry` @ `b309870` (send retries with backoff, final failures flag the chat). |
 | 2026-10-29 | BOT-E5 fixed on branch `fix/bot-e5-language-detection` @ `50d5acb` (English ordering text no longer detected as Roman Urdu). |
+| 2026-10-29 | OPS-F2 fixed on branch `fix/ops-f2-composer-security` @ `268b531` (symfony/commonmark lock update). New item OPS-F2b (Laravel 12 upgrade) added as DECISION. |
