@@ -1,0 +1,302 @@
+# OrderPilot — QA & Hardening Tracker
+
+Last updated: 2026-10-29 · Baseline: `origin/develop` @ `0e9e8a4` · Source: 6 parallel read-only code audits (auth, public surface, data/money, performance, bot, frontend/infra/CI), then the lead re-checked the highest-impact claims by reading or running the code.
+
+This file is the single list of everything still to fix before the project is "wound up". **Every fix updates its own row in the same session** (status, branch, commit, test evidence) and adds a line to the Change log at the bottom.
+
+## How to read this file
+
+| Word | Meaning |
+|---|---|
+| **Status** | `OPEN` not started · `WIP` being fixed · `BRANCH` fixed on a branch, not merged · `DECISION` needs a product/owner decision first · `DONE` merged and checked · `WONTFIX` closed with a reason |
+| **Confidence** | `VERIFIED` the lead re-read or ran it · `AUDITOR` an auditor read the code path, not re-checked yet · `CHECK` suspected, needs a quick check (the Details say what) |
+| **Priority** | `P0` before production · `P1` soon after, within the first month · `P2` when convenient |
+| **Effort** | `S` hours · `M` 1–3 days · `L` a week or more (estimates, not measured) |
+
+Recount progress any time (from the repo root):
+
+```bash
+for p in P0 P1 P2; do for s in OPEN WIP BRANCH DECISION DONE WONTFIX; do printf "%s %-8s %s\n" $p $s "$(grep -c "^| [A-Z]*-[A-Z0-9]* | $p | .*| $s |" docs/QA_TRACKER.md)"; done; done
+```
+
+## Progress (update after each fix)
+
+| | OPEN | WIP | BRANCH | DECISION | DONE | Total |
+|---|---|---|---|---|---|---|
+| **P0** | 14 | 0 | 1 | 3 | 0 | 18 |
+| **P1** | 40 | 0 | 0 | 0 | 0 | 40 |
+| **P2** | 32 | 0 | 1 | 0 | 0 | 33 |
+| **All** | 86 | 0 | 2 | 3 | 0 | **91** |
+
+## Already finished before this audit (merged into `develop`)
+
+| PR | What |
+|---|---|
+| #47–#48 | Kernel conversation quality; concise WhatsApp replies for all tones and lengths |
+| #49 | Receipt preview for S3-stored receipts; saved payment instructions reach the bot |
+| #50 | Digital payments (JazzCash / EasyPaisa / Bank) always require a receipt; toggle removed; historical codes and receipt states handled |
+| #51 | Menu page title and image preview |
+| #52 | WhatsApp confirmation loop fixed (Roman Urdu consent, closed restaurant explained once) |
+
+Not merged yet: routing fix `a4fe904` (SES-1), Phase A local tooling + local recipient guard (SES-11).
+
+## Decisions needed from the owner (these block planning)
+
+1. **SES-3 Voice notes** — keep voice on the old bot, or build it into the Kernel?
+2. **SES-4 Which AI model serves which restaurant** — old bot is on Nova Lite, BYOK restaurants use Gemini. Count the BYOK restaurants, then decide.
+3. **DAT-H1 Spend limits** — is the AI "hard stop / prepaid balance" supposed to stop the bot? Today it never does.
+4. **Production values to read once** (they live in AWS secrets, not the repo): `QUEUE_CONNECTION`, `CACHE_STORE`, `FILESYSTEM_DISK`, `BROADCAST_CONNECTION`, ECS `desiredCount`. Items PRF-D2, D7, D8, D9 and SES-15 depend on them.
+
+## Master list (sorted by priority)
+
+| ID | Pri | Severity | Effort | Status | Confidence | Title | Ref |
+|---|---|---|---|---|---|---|---|
+| SES-1 | P0 | Critical | S | BRANCH | VERIFIED | Webhook routing fix: exact phone number decides the tenant, stored IDs never overwritten | `fix/meta-webhook-connection-routing` @ `a4fe904` |
+| SES-2 | P0 | High | L | OPEN | VERIFIED | Phase B: Kernel for all eligible restaurants (rollout mode, safe migration, rollback) | |
+| SES-3 | P0 | High | M | DECISION | VERIFIED | Voice notes: Kernel says "not supported", old bot handles voice | |
+| SES-4 | P0 | High | M | DECISION | VERIFIED | Not all text is Sonnet: old bot on Nova Lite, BYOK on Gemini, BYOK count unknown | |
+| SES-5 | P0 | High | M | OPEN | VERIFIED | Every live test used one 9-item fake menu; real menus never tested | |
+| SEC-A1 | P0 | High | S | OPEN | VERIFIED | Cookie login ignores token expiry, and logout does not revoke the token | |
+| SEC-A2 | P0 | High | S | OPEN | VERIFIED | `trustProxies('*')` makes every IP throttle spoofable (login, reset, KDS pairing) | |
+| SEC-B1 | P0 | High | S | OPEN | VERIFIED | Logo/flyer upload takes the file extension from the client name; nginx runs any `.php` | |
+| DAT-H1 | P0 | High | M | DECISION | VERIFIED | AI spend hard-stop / prepaid balance is not enforced at runtime | |
+| PRF-D2 | P0 | High | S | OPEN | VERIFIED | Worker `--timeout=90` equals queue `retry_after=90`; the bot job has no tries/timeout/failed() | |
+| PRF-D3 | P0 | High | S | OPEN | VERIFIED | Bedrock client has no HTTP timeout | |
+| OPS-F1 | P0 | High | M | OPEN | VERIFIED | Laravel 11 has no patched release for 4 advisories; plan the move to 12.x | |
+| OPS-F2 | P0 | High | S | OPEN | AUDITOR | Vulnerable `symfony/http-foundation`, `league/commonmark`, `symfony/mime` | |
+| OPS-F3 | P0 | High | S | OPEN | VERIFIED | Frontend deploy runs build only: no tests, no CI gate | |
+| BOT-E1 | P0 | High | S | OPEN | VERIFIED | Outbound send failures are silent, never retried, owner not alerted | |
+| BOT-E2 | P0 | High | M | OPEN | AUDITOR | A job retry reruns the whole Kernel turn (duplicate cart changes, or silence) | |
+| BOT-E5 | P0 | Medium | S-M | OPEN | VERIFIED | English orders ("I want 2 chicken biryani") are detected as Roman Urdu | |
+| BOT-E7 | P0 | High | M | OPEN | VERIFIED | No per-business or per-customer limit on managed AI usage | |
+| SEC-A3 | P1 | Medium | M | OPEN | AUDITOR | No per-account login lockout; superadmin has no 2FA | |
+| SEC-A4 | P1 | Medium | S-M | OPEN | AUDITOR | Account enumeration on signup; login timing differs for unknown users | |
+| SEC-A5 | P1 | Medium | S | OPEN | AUDITOR | Reset-code lockout can be used against a victim; no per-email throttle on forgot-password | |
+| SEC-B2 | P1 | High | M | OPEN | AUDITOR | Raw inbound WhatsApp payloads stored in plaintext; phone numbers logged; no retention | |
+| SEC-B3 | P1 | Medium | S | OPEN | AUDITOR | Provider responses (OAuth, Graph, signed media URLs) logged on error | |
+| SEC-B4 | P1 | Medium | S-M | OPEN | AUDITOR | Inbound media: no size cap, no magic-byte check, unsanitised id in file name, audio stored in DB row | |
+| SEC-B5 | P1 | Medium | S | OPEN | AUDITOR | nginx: no security headers, no edge rate limit, 20 MB body limit on every route | |
+| SEC-B6 | P1 | Medium | S | OPEN | AUDITOR | Order-tracking throttle ignores web orders; token also accepted in the query string | |
+| SEC-B7 | P1 | Medium | S | OPEN | AUDITOR | Missing throttle on public menu GETs and both webhook endpoints | |
+| SEC-B9 | P1 | Low | S | OPEN | AUDITOR | Meta `permissions`/`catalog` callbacks point at `/api/webhooks/whatsapp`, which does not exist | |
+| DAT-H2 | P1 | High | S-M | OPEN | AUDITOR | AI balance snapshot loads every provider-call row into PHP inside a lock | |
+| DAT-H3 | P1 | High | S | OPEN | AUDITOR | Commercial fee is lost if the billing job is missed for more than 72 h | |
+| DAT-M1 | P1 | Medium | M | OPEN | AUDITOR | Cancelling a paid order leaves `payment_status=paid`, no refund state | |
+| DAT-M2 | P1 | Medium | S-M | OPEN | AUDITOR | COD orders never become `paid`; reports re-derive it with special SQL | |
+| DAT-M3 | P1 | Medium | S | OPEN | AUDITOR | Web orders skip the restaurant minimum order; idempotency key optional | |
+| DAT-L2 | P1 | Low-Med | M | OPEN | AUDITOR | No retention for messages, AI logs, receipts (only gateway events are pruned) | |
+| PRF-D1 | P1 | High | M | OPEN | VERIFIED | No Anthropic prompt caching on Bedrock (cached tokens = 0) | |
+| PRF-D4 | P1 | High | M | OPEN | AUDITOR | Menu re-queried on every storefront hit and every bot catalog call, no cache | |
+| PRF-D5 | P1 | Med-High | M | OPEN | AUDITOR | `browse_catalog` returns the whole menu into the model context every time | |
+| PRF-D7 | P1 | Medium | S | OPEN | CHECK | `ShouldBroadcast` events queue wasted jobs while no broadcaster is configured | |
+| PRF-D9 | P1 | Medium | S | OPEN | CHECK | Cache, session and queue default to the database driver; confirm production uses Redis | |
+| PRF-D12 | P1 | Low-Med | S | OPEN | AUDITOR | php-fpm untuned (default 5 workers); `event:cache` and gzip missing | |
+| PRF-D15 | P1 | Medium | S-M | OPEN | AUDITOR | Catalog `LIKE` is case-sensitive on PostgreSQL, so searches can miss items; no index | |
+| OPS-F4 | P1 | Medium | S | OPEN | VERIFIED | Backend image runs as root, no `.dockerignore`, no worker `stopTimeout` | |
+| OPS-F5 | P1 | Medium | S | OPEN | AUDITOR | No health check on worker/scheduler; no read-only filesystem; API sized 512 CPU / 1 GB | |
+| OPS-F6 | P1 | Medium | M | OPEN | VERIFIED | Frontend has no ESLint config or lint/typecheck scripts; loose TS settings | |
+| OPS-F7 | P1 | Medium | M | OPEN | AUDITOR | Vulnerable JS dependencies, including `xlsx` with no fix | |
+| OPS-F8 | P1 | Medium | S | OPEN | VERIFIED | Deploy workflow prints OIDC claims, hard-codes account IDs; `checkout@v7` unconfirmed | |
+| OPS-F9 | P1 | Medium | M | OPEN | CHECK | Backend deploy takes ~20 min: sequential steps, no image build cache | |
+| BOT-E3 | P1 | Medium | S | OPEN | AUDITOR | AI job is dispatched inside the DB transaction (rarely loses a message) | |
+| BOT-E4 | P1 | Medium | S-M | OPEN | AUDITOR | Reactions, stickers, locations get an error reply and flag the chat | |
+| BOT-E6 | P1 | Medium | S | OPEN | AUDITOR | Kernel never expires idle sessions or stale carts | |
+| BOT-E8 | P1 | Medium | S-M | OPEN | AUDITOR | Any image is attached as a payment receipt when an order is waiting; caption ignored | |
+| BOT-E9 | P1 | Medium | M | OPEN | AUDITOR | Media is downloaded inside the synchronous webhook, uncapped | |
+| BOT-E10 | P1 | Med-Low | S-M | OPEN | AUDITOR | Failed/suppressed replies stay in the model's history; failure notice hides the reason | |
+| BOT-E16 | P1 | Medium | M | OPEN | VERIFIED | Test gaps for the risky paths above (send failure, retry, non-text, language, idle session) | |
+| SES-6 | P1 | Medium | M | OPEN | VERIFIED | No load test; Bedrock quota/throttling for Sonnet never measured | |
+| SES-7 | P1 | Medium | M | OPEN | VERIFIED | No alerts or dashboard for Kernel errors, latency, Bedrock throttling | |
+| SES-8 | P1 | Medium | S | OPEN | VERIFIED | No release gate: the ~134 live scenarios are not run as a pass/fail check before rollout | |
+| SES-15 | P1 | Medium | S-M | OPEN | CHECK | Logo uploads use the local `public` disk and the image has no `storage:link` | |
+| SEC-A6 | P2 | Low-Med | M | OPEN | AUDITOR | Token also returned in JSON next to the cookie; every token has full abilities | |
+| SEC-A7 | P2 | Low-Med | M | OPEN | CHECK | Superadmin tenant access, purge, impersonate: no audit trail seen | |
+| SEC-A8 | P2 | Low | S | OPEN | AUDITOR | CORS: wildcard `*.orderpilot.pk` with credentials, plain `http` allowed | |
+| SEC-A9 | P2 | Low | S-M | OPEN | AUDITOR | Tenant scope fails open when no tenant is set; Knowledge actions skip the check when id is null | |
+| SEC-A10 | P2 | Low | S | OPEN | AUDITOR | Internal gateway webhook: one shared secret, no throttle, public ingress | |
+| SEC-A11 | P2 | Low | M | OPEN | AUDITOR | Table QR tokens never expire (may be by design) | |
+| SEC-B8 | P2 | Low-Med | M | OPEN | AUDITOR | Meta webhook crashes (500) on a signed payload missing an id | |
+| SEC-B11 | P2 | Low | S | OPEN | AUDITOR | Cookie-auth middleware runs on public routes (extra DB lookup, stale cookie authenticates) | |
+| SEC-B12 | P2 | Low | S | OPEN | AUDITOR | Bearer token sent to a media URL taken from the provider response, no host allowlist | |
+| DAT-M4 | P2 | Medium | S | OPEN | CHECK | Statement number uses `count()+1` (race / reuse) | |
+| DAT-M5 | P2 | Medium | S-M | OPEN | AUDITOR | Order creation locks the whole Business row; first order number loads all history | |
+| DAT-M6 | P2 | Medium | S | OPEN | AUDITOR | Customer metrics recalculated from all orders inside the order transaction | |
+| PRF-D6 | P2 | Medium | M | OPEN | AUDITOR | Profile, hours, payment methods, delivery zones recomputed on every tool call | |
+| PRF-D8 | P2 | Medium | M | OPEN | CHECK | One generic worker for AI turns, sends, indexing and PDFs; no priorities | |
+| PRF-D10 | P2 | Medium | M | OPEN | AUDITOR | Dashboard analytics heavy, uncached, polled every 15 s | |
+| PRF-D11 | P2 | Medium | M | OPEN | VERIFIED | Aggressive polling (3–10 s) on kitchen, KDS, inbox, super admin | |
+| PRF-D13 | P2 | Low | S | OPEN | CHECK | `env()` used outside config files (works on ECS only because secrets are real env vars) | |
+| PRF-D14 | P2 | Low-Med | M | OPEN | CHECK | JSON-path filters on messages cannot use an index | |
+| PRF-D16 | P2 | Low-Med | S | OPEN | AUDITOR | Every knowledge question pays a fresh embedding call; no cache | |
+| OPS-F11 | P2 | Low | S | OPEN | AUDITOR | Frontend still reads a legacy token from localStorage; signup returns a token | |
+| BOT-E11 | P2 | Low-Med | M | OPEN | AUDITOR | Rapid messages each get their own turn and reply | |
+| BOT-E12 | P2 | Low | S | OPEN | AUDITOR | Order size not capped cumulatively | |
+| BOT-E13 | P2 | Low | S | OPEN | AUDITOR | Prompt-injection hygiene uneven (description uncapped, menu results unlabelled) | |
+| BOT-E14 | P2 | Low | S | OPEN | AUDITOR | Phone numbers and provider responses written to logs | |
+| BOT-E15 | P2 | Low | S | OPEN | CHECK | Conversation metadata can be overwritten by a stale in-memory copy | |
+| SES-9 | P2 | Low | S | OPEN | VERIFIED | Meta app has 9 extra webhook fields subscribed (originally `messages` only) | |
+| SES-10 | P2 | Low | S | OPEN | VERIFIED | `verify-staging.ps1` compares callback URLs but not subscribed fields | |
+| SES-11 | P2 | Low | S | BRANCH | VERIFIED | Phase A local tooling + local recipient guard | `chore/local-sonnet-whatsapp-dev` @ `5023cbb`, `test/local-e2e-sonnet-whatsapp` @ `b00b0cb` |
+| SES-12 | P2 | Low | S | OPEN | VERIFIED | `local:whatsapp-test-tenant` prints "Access token stored: NO" even when the `.env` token is used on purpose | |
+| SES-13 | P2 | Low | S | OPEN | VERIFIED | Old worktree folders (`WhatsappAgent` main, `payments`, `menu`, `confirm-loop`) are obsolete; clean up with `git worktree remove` | |
+| SES-14 | P2 | Low | S | OPEN | VERIFIED | Local test database holds real senders' messages; delete when done | |
+| SES-16 | P2 | Low | S | OPEN | VERIFIED | `MetaCloudGateway::disconnect()` unsubscribes the WABA and revokes the token; dangerous if a local DB holds real credentials | |
+| SES-17 | P2 | Low | S | OPEN | VERIFIED | The Meta system-user token has no WABA assigned in Business Manager (works only through direct access) | |
+
+## Caching & optimisation opportunities (the "make it cheaper and faster" list)
+
+| Opportunity | Where | Suggested cache / change | Items |
+|---|---|---|---|
+| **Prompt caching** (biggest AI saving) | `BedrockLlmClient` | Add a cache point after the static system prompt and after the tool list; put per-turn parts last; make metering read cache-read/write tokens. A typical order turn re-bills ~15–25k identical input tokens today (estimate; confirm from `ai_provider_calls`). | PRF-D1 |
+| **Menu cache** | storefront menu + bot catalog tools | `Cache::remember("menu:v{ver}:{business}:{category}", 300)`; bump a per-business version counter from model observers (item, category, variant, add-on, deal, flyer). Add `Cache-Control` + ETag to the public menu route. | PRF-D4, D5 |
+| **Smaller menu in model context** | `browse_catalog` | Return categories with names and prices only, page by category (about 25 items per call). | PRF-D5 |
+| **Business profile cache** | profile, payment methods, zones | Cache the static parts for 10 minutes with a version bump on change; never cache "is open now", compute it from cached hours. | PRF-D6 |
+| **Analytics cache** | `AnalyticsController` | 30–60 s cache per business and range; durations in SQL; poll every 60 s instead of 15 s. | PRF-D10 |
+| **Embedding cache** | knowledge search | Cache by model + normalised query for a day. | PRF-D16 |
+| **Stop wasted work** | broadcasting, polling | No `ShouldBroadcast` jobs without a broadcaster; back off polling; conditional GETs. | PRF-D7, D11 |
+| **SQL instead of PHP loops** | billing snapshot, customer metrics, analytics | `SUM()` / aggregates instead of loading every row. | DAT-H2, DAT-M6, PRF-D10 |
+| **Runtime tuning** | php-fpm, config cache | `pm.max_children`, `event:cache`, gzip; Redis for cache and queue; separate queues (ai / sends / bulk). | PRF-D8, D9, D12 |
+| **Search** | catalog `LIKE` | `ILIKE` + `pg_trgm` index, or search the cached menu in memory. | PRF-D15 |
+| **Deploy speed** | CI | Build image in parallel with validation, registry/GHA build cache, deploy services in parallel, drop frontend steps from backend validation. | OPS-F9 |
+
+## Suggested fix order
+
+1. **Batch 1, small and urgent (about 2 days):** SES-1 merge, SEC-A1, SEC-A2, PRF-D3, PRF-D2, BOT-E1, BOT-E5, OPS-F2, OPS-F3, SEC-B1 (+ nginx `try_files`/deny rule), OPS-F4.
+2. **Batch 2, decisions and rollout safety:** SES-3, SES-4, DAT-H1 decisions; then BOT-E7, BOT-E2, SES-5 (real menus), SES-2 (Phase B).
+3. **Batch 3, cost and speed:** PRF-D1, PRF-D4/D5, DAT-H2, PRF-D12, PRF-D7, PRF-D15.
+4. **Batch 4, security hygiene:** SEC-A3–A5, SEC-B2–B7, SEC-B9, OPS-F5, OPS-F8.
+5. **Batch 5, platform:** OPS-F1 (Laravel 12), OPS-F9, OPS-F6/F7, SES-6/7/8.
+6. **Later (P2):** everything else, in order of the master list.
+
+## Details
+
+Format: **Where** · **Problem** · **Fix**. File paths are under `backend/` unless stated.
+
+### P0
+
+**SES-1 Routing fix.** Where: `app/Http/Controllers/Api/V1/MetaWebhookController.php`. Problem: connection was found by `phone_number_id OR waba_id` and the stored IDs were then overwritten from the event, so an unlinked number in a linked WABA could be processed as that tenant and re-point its number, and a lifecycle event could disconnect it. Fix: done on `fix/meta-webhook-connection-routing` (12 regression tests, 5 fail on the old code). Needs: review and merge. Note: a connection whose stored WABA already disagrees with its real one will ignore events until re-linked.
+
+**SES-2 Phase B.** Problem: `AgentKernelRouting` serves only one configured business and allowlisted numbers. Fix: a server-controlled rollout mode (disabled / pilot / all eligible), never moving a legacy conversation that has a cart or pending confirmation, keeping pinned Kernel conversations, safe suspend and rollback. Depends on SES-3 and SES-4.
+
+**SES-3 Voice.** Where: `app/Domain/Agent/Integration/AgentKernelConversationHandler.php:142` (replies `voice_unsupported`). Problem: the old bot transcribes voice through Gemini; moving a restaurant to the Kernel removes voice ordering. Decision: keep voice on the old bot for now (simplest), or build voice into the Kernel.
+
+**SES-4 Model coverage.** Problem: on managed restaurants the old bot runs Nova Lite (`ai.bedrock.managed_model` default); BYOK restaurants run Gemini by design. "Sonnet everywhere" is not true until both are handled. Do first: count BYOK restaurants (read-only query), then decide per group.
+
+**SES-5 Real menus.** Problem: all live tests used the 9-item fixture. Large menus, Urdu names, variants and deals are untested; tool results over 12,000 characters are rejected with a "too large" message, so a big menu may force degraded answers. Fix: run the live suites on 2–3 real exported menus (staging copy) and tune `browse_menu` output size.
+
+**SEC-A1 Cookie auth.** Where: `app/Http/Middleware/SetTokenFromCookie.php:40-46`, `AuthController::logout`. Problem: the middleware finds the token with `findToken()` (no expiry check) and force-sets the user, so Sanctum never checks `expires_at`; `currentAccessToken()` is null on that path so logout deletes nothing. A leaked cookie works forever. Fix: only inject the `Authorization` header and let Sanctum validate (or check `expires_at` and attach the token), and delete the token on logout.
+
+**SEC-A2 Proxy trust.** Where: `bootstrap/app.php:15` `trustProxies(at: '*')`. Problem: with every proxy trusted, a client-supplied `X-Forwarded-For` becomes the client IP, so `throttle:10,1` on login/reset/KDS pairing can be dodged. Fix: trust only the load balancer range/hop count. Check: whether the API is reachable without the ALB.
+
+**SEC-B1 Upload extension.** Where: `WorkspaceController.php:198-200`, `app/Domain/Restaurant/Services/MenuFlyerService.php:33-36`, `docker/nginx.conf` (`location ~ \.php$`). Problem: extension comes from `getClientOriginalExtension()`; validation checks content type only; nginx hands any `.php` under `public/` to PHP-FPM with no `try_files $uri =404` and no deny rule for uploads. Exposure depends on `/storage` being served (see SES-15), so this may be latent. Fix: derive the extension from the detected type, add `try_files` and a deny rule for `.php` under `/storage/`. (SVG is not a risk: Laravel's `image` rule rejects it.)
+
+**DAT-H1 Spend gate.** Where: `app/Domain/AI/Accounting/AiSpendAuthorizationService.php:31-34`. Problem: `authorizeManagedRuntime()` always returns "authorized"; the real `authorize()` has no runtime callers; the Bedrock client has no spend check. Prepaid balance and hard-stop settings do not stop anything. Decision: enforce (call a real check per request) or remove the promise from UI/docs. Related: BOT-E7.
+
+**PRF-D2 Queue timing.** Where: `infra/aws/ecs/backend-worker-task-definition.json` (`--tries=3 --timeout=90`), `config/queue.php` (`retry_after` default 90), `app/Jobs/ProcessConversationMessage.php` (no `$tries/$timeout/failed()`), lock `Cache::lock(…,120)`. Problem: a slow bot turn hits the worker timeout exactly when the job becomes visible again, so it can run twice; after 3 tries the customer gets nothing. Fix: `retry_after` ≥ 180, worker timeout ~150, job `$timeout`, `$tries=2`, `failed()` that sends the fallback notice and flags the chat. Check prod `REDIS_QUEUE_RETRY_AFTER`.
+
+**PRF-D3 Bedrock timeout.** Where: `app/Domain/AI/Clients/BedrockLlmClient.php:89-93`. Problem: the client is built with `retries=0` and no `http` timeouts. Fix: `'http' => ['connect_timeout' => 5, 'timeout' => 40]` and keep the whole turn inside the job timeout.
+
+**OPS-F1 Laravel 11.** Where: `composer.lock` (`laravel/framework v11.56.1`). Problem: `composer audit --locked` lists 4 framework advisories (critical TokenGuard bypass, high CRLF in email rule, medium signed-URL path confusion, low debug-page XSS) with no 11.x fix. The critical one needs the `token` guard, which this app does not use (guards are session + Sanctum), so it is not exploitable here. Fix: plan the upgrade to 12.x; check whether the signed-URL and email-rule issues touch the email-verification and password-reset flows.
+
+**OPS-F2 Packages.** Problem: `composer audit` also reports `symfony/http-foundation` (header ReDoS), `league/commonmark`, `symfony/mime`. Fix: `composer update` those, and run `composer audit --locked` in CI. Re-check the exact list when fixing (the lead confirmed only the Laravel lines).
+
+**OPS-F3 Frontend deploy.** Where: `.github/workflows/deploy-frontend-aws.yml`. Problem: on push it runs `npm ci` and `npm run build` only, then syncs to S3 and invalidates CloudFront; no tests, no dependency on CI, no concurrency group. Fix: add `npm test` and `tsc`, require CI to pass, add `concurrency`, use an approval environment.
+
+**BOT-E1 Silent send failures.** Where: `MetaCloudGateway.php:223-260` returns `success=false` on any error; `SendWhatsAppMessage.php:195-216` marks the message `failed` without throwing. Observed live this session: one failure, no retry, no alert. Fix: throw on retryable errors (429, 5xx, timeout) so `$tries/$backoff` apply; on final failure flag the conversation and alert the owner.
+
+**BOT-E2 Retry reruns a turn.** Problem: if a worker dies after a cart change, the retry re-executes the turn on the same inbound; `add_to_order` has no idempotency key, so "2 biryani" can become 4; if all tries fail the AiRun stays `running`. Fix: key draft changes on inbound id + call id; set timeouts (PRF-D2/D3); add `failed()`. Check prod `retry_after`.
+
+**BOT-E5 Language detection.** Where: `app/Domain/AI/Services/CustomerLanguageResolver.php:218-260`, switch rule in `app/Domain/Agent/ConversationLanguage.php`. Verified by running it: "I want 2 chicken biryani please", "can I order a karahi", "add 2 biryani and a naan" all return `roman_urdu`. Problem: food names (biryani, karahi, naan…) are counted as Roman Urdu markers and ties go to Roman Urdu; the Kernel switches language on any message of 3+ words and stores it. Fix: remove food names and ambiguous words from the markers, add English function words, break ties toward the previous language.
+
+**BOT-E7 AI usage limits.** Problem: one Kernel turn can make up to 7 Sonnet calls plus a classifier call; inbound text length is not capped; there is no per-customer rate limit and no per-business token cap. Fix: per-conversation message rate limit, inbound length cap, per-business daily call/token budget with a graceful notice. Related: DAT-H1.
+
+### P1
+
+**SEC-A3** `AuthController.php:250`, `AuthService.php:172-193`: only a per-IP throttle protects login (weak because of SEC-A2); superadmin gets a full token with no MFA. Fix: per-email + per-IP failure counter; TOTP for superadmin.
+**SEC-A4** `AuthController.php:68-70, 156-157`: signup says "email/phone already registered"; unknown-user login returns before `Hash::check`. Fix: dummy hash check; neutral signup response.
+**SEC-A5** `AuthService.php:276-358`: 5 bad reset codes lock a victim out for 15 min; forgot-password has only a per-IP throttle. Fix: per email+IP throttle.
+**SEC-B2** `GatewayEventProcessor.php:117-125, 628+`: `sanitizePayload` strips only base64/QR, so message text, phone, push name and the whole Meta object are stored in `whatsapp_gateway_events`; `SensitiveDataRedactor` is not applied; phones logged at `:73-77`. Note: the "payload received" INFO log seen in an old local log no longer exists on `develop` (verified). Fix: whitelist stored fields, mask phones in logs, add retention (DAT-L2).
+**SEC-B3** `MetaConnectController.php:72-75,144-147,174-177,290-293`, `MetaCloudGateway.php:238-243,294-310`: full Graph/OAuth responses and signed media URLs logged. Fix: log status and error code only.
+**SEC-B4** `GatewayEventProcessor.php:383-447`, `MetaCloudGateway.php:324-333`: no size cap or magic-byte check on inbound media, message id used in a file name, whole audio kept as base64 in `messages.metadata`. Fix: cap, validate, sanitise the id, store by path.
+**SEC-B5** `docker/nginx.conf`: no `add_header` (HSTS, nosniff, frame-ancestors), no `limit_req`, `client_max_body_size 20m` everywhere. Check CloudFront/ALB first. Fix: headers, `limit_req` on `/api/v1/auth`, small default body size.
+**SEC-B6** `ThrottlePublicOrderTracking.php`: valid-token check only covers `qr_menu`, web orders fall into a shared invalid bucket (30/min per IP); also reads `?tracking_token=`. Fix: include `web`, drop the query fallback.
+**SEC-B7** `routes/api.php:43-44,78-79,440+`: `storefront/resolve`, `{slug}/menu`, the Meta webhook and the internal events route have no throttle; no default API limiter. Fix: `throttle:120,1` on public GETs, looser limit on webhooks.
+**SEC-B9** The Meta app's `permissions` and `catalog` callbacks go to `https://api.orderpilot.pk/api/webhooks/whatsapp`; no such route exists, so those callbacks return 404. Fix: repoint to the real webhook or remove the subscriptions.
+**DAT-H2** `BusinessAiBillingAccountService.php:46,56`: prepaid snapshot reads all history rows into PHP inside the spend lock. Fix: SQL `SUM()` or a running balance.
+**DAT-H3** `RestaurantOrderActionService.php:218`, `CommercialOrderBillingReconcileCommand.php`: dispatch failure is only logged; reconcile looks back 72 h and handles 100 rows. Fix: watermark instead of lookback, alert on completed orders with no billing entry older than 1 h.
+**DAT-M1** `RestaurantOrderActionService.php:258-274`: cancelling a paid order keeps `payment_status=paid`. Fix: `refund_pending` / `refunded` states.
+**DAT-M2** COD stays `pending` after completion; analytics and customer metrics re-derive "paid" separately (`cod` only, not `cash`). Fix: mark paid on completion or centralise one scope.
+**DAT-M3** `StorefrontController.php:966`: web order checks only the zone minimum (null for pickup); idempotency key optional. Fix: shared minimum check, required/derived key.
+**DAT-L2** Only `whatsapp:prune-gateway-events` exists; messages, `ai_*` logs, receipts, payment proofs grow forever and keep PII. Fix: per-table retention commands.
+**PRF-D1** `BedrockLlmClient.php:125,131`: `system` and `toolConfig` sent with no cache point; confirmed cached tokens = 0 in the live evaluation report. Fix: see the caching table; check metering/pricing handle cache read/write tokens.
+**PRF-D4** `CatalogSearchService.php:249-289`, `StorefrontController` menu: 8–15 queries per request, no cache, no HTTP caching. Fix: versioned cache + ETag.
+**PRF-D5** `browse_catalog` dumps every item with variants and add-ons into the model context; repeated across later calls. Related to SES-5. Fix: compact, paged output.
+**PRF-D7** `MessageCreated`, `ConversationUpdated`, `WhatsAppConnectionUpdated` implement `ShouldBroadcast`; no `config/broadcasting.php` in the repo, so each event may queue a job. Check prod `BROADCAST_CONNECTION`. Fix: `ShouldBroadcastNow` / remove, or wire a real broadcaster.
+**PRF-D9** `config/cache.php` / `config/queue.php` default to `database`; prod values are secrets. Check, then switch to Redis if needed.
+**PRF-D12** `docker/supervisord.conf` starts bare `php-fpm`; default `pm.max_children` is small (5), which polling can exhaust; entrypoint lacks `event:cache`; no gzip. Fix: tune the pool and size the task.
+**PRF-D15** `CatalogSearchService.php:37-55`, `AddToCartTool.php:385-397`, `AddDealToCartTool.php:156-158`: `LIKE '%q%'` is case-sensitive on PostgreSQL (SQLite hides this in tests) and unescaped. Fix: `ILIKE` + trigram index, or in-memory search of the cached menu. (Merges DAT-L1.)
+**OPS-F4** `Dockerfile.aws` has no `USER`; no `.dockerignore`; worker has no `stopTimeout` so 90 s jobs are killed at deploy. In CI the checkout has no `.env`, so a baked-in secret is unlikely; the root user and missing ignore file are the real issues. Fix: `.dockerignore`, `USER www-data`, `stopTimeout` 120.
+**OPS-F5** Worker and scheduler have no health check; no read-only root filesystem; API is 512 CPU / 1 GB for nginx + FPM. Fix: `pgrep` checks, explicit FPM pool, resize.
+**OPS-F6** `frontend/package.json` has no `lint`/`typecheck` scripts; ESLint 9 finds no config (confirmed); `noUnusedLocals` off; many `any`. Also confirm the GitHub default branch matches the CI branch filters (`main`/`develop`).
+**OPS-F7** `npm audit` (lock files): frontend 12 issues (6 high), webui 13 (9 high); `xlsx` has no fix and parses user files in the browser. Fix: replace `xlsx` (e.g. `exceljs`/`papaparse`), `npm audit fix`, bump `zod`.
+**OPS-F8** `deploy-backend-aws.yml` "Debug GitHub OIDC claims" step prints decoded claims; account ID and bucket IDs hard-coded; `id-token: write` at workflow level; `actions/checkout@v7` in `deploy-webui-staging.yml` needs confirming. Fix: remove debug step, narrow permissions, pin actions.
+**OPS-F9** Estimated split of the ~20 min: validation (full test suite + frontend builds) 3–5, uncached image build 5–8, three ECS services deployed one after another 3–4 each. Not measured; check step timings of a real run. Fix: see the caching table.
+**BOT-E3** `GatewayEventProcessor.php:136,500`: `ProcessConversationMessage::dispatch` inside `DB::transaction`, `after_commit=false`, so the worker can run before the message exists and exit silently. Fix: `afterCommit()`.
+**BOT-E4** `MetaWebhookController.php:208-228`, `AgentKernelConversationHandler.php:158-160`: reaction/sticker/location/contacts get the "unsupported" notice and `needs_attention`. Fix: ignore reactions and stickers silently; pass location details as text.
+**BOT-E6** `ensureActiveSession` is only called by the old engine; the Kernel keeps the draft cart and last 12 messages forever. Fix: expire idle sessions and drafts in the Kernel path.
+**BOT-E8** `PaymentReceiptIntake.php:54-62`: when an order awaits payment, any inbound image/document is treated as the receipt and the caption never reaches the model. Fix: use the caption, confirm with the customer when unclear.
+**BOT-E9** `MetaWebhookController.php:233-266`: `downloadMedia` runs inside the webhook request with no size limit; `audio_base64` stored on the message row. Fix: queue the download, store paths.
+**BOT-E10** `ContextBuilder.php:131-136`: replies that failed or were suppressed are still in the model's history; the failure notice does not reflect that the cart changed; staff follow-up reason is not stored on the conversation. Fix: filter to delivered, store the reason.
+**BOT-E16** No tests found for: `gateway_send_failed`, lock timeout, `unsupported_modality`, language tie-break, retry of a Kernel turn, idle expiry, dispatch before commit, non-text webhook types, image with caption. Add them alongside the fixes above.
+**SES-6** No load or quota test. Fix: replay N concurrent conversations on staging; read Bedrock quota for the Sonnet inference profile.
+**SES-7** No alerting on Kernel failures. Fix: CloudWatch metric filters / dashboard for provider errors, `needs_attention` count, send failures, p95 turn time.
+**SES-8** Fix: define pass thresholds and run all live suites (`kernel`, `kernel_consent`, `kernel_facts`, `kernel_menu`, `kernel_ordering`, `kernel_quality`, `kernel_restaurant`) before each rollout step. Known: `q02` fails because of BOT-E5, not the bot.
+**SES-15** Logos are stored with `storeAs(…, 'public')` (local disk) and the image has no `storage:link`, so uploaded logos are either not served or lost on every deploy and not shared between API tasks. Check: upload a logo on staging and open its URL. Fix: use the durable disk (S3) like receipts.
+
+### P2
+
+**SEC-A6** `AuthController.php:230,308`, `AuthService.php:185,213`: token also in the JSON body; all tokens `['*']`; cookie is `SameSite=Lax` only. Fix: stop returning it, scope abilities, rotate.
+**SEC-A7** `EnsureBusinessMember.php`, `SuperAdminController.php` (impersonate, purge): no audit record seen (not fully read). Fix: audit log + re-auth for purge.
+**SEC-A8** `config/cors.php`: `^https?://(?:[a-z0-9-]+\.)?orderpilot\.pk$` with credentials. Fix: explicit https hosts.
+**SEC-A9** `BelongsToBusiness.php:25-29`, `KnowledgeController.php:141-283`: scope adds no filter when no tenant is set; null business id skips the check. Fix: fail closed outside console.
+**SEC-A10** `Api/Internal/WhatsAppEventWebhookController.php:20-27`: single shared secret, public ingress, no throttle. Fix: network restriction + HMAC with timestamp.
+**SEC-A11** `Support/TableToken.php`: static HMAC token valid until rotated; accepted by design? Decide.
+**SEC-B8** `MetaWebhookController.php`: `$msg['id']`, `$echo['id']`, `$statusUpdate['id']` used unchecked; a signed but malformed payload returns 500. Fix: null guards, respond 200 fast.
+**SEC-B11** `bootstrap/app.php:19-21`: `SetTokenFromCookie` prepended globally. Fix: apply to auth groups only (pairs with SEC-A1).
+**SEC-B12** `MetaCloudGateway.php:~315`: bearer token sent to the download URL from the Graph response. Fix: host allowlist (`*.fbcdn.net`, `lookaside.fbsbx.com`).
+**DAT-M4** `CommercialStatementService.php:277`: `count()+1` numbering; check for a lock/retry around `:55`.
+**DAT-M5** `RestaurantOrderService.php:72,373,657`, `StorefrontController`: all order creation locks the `Business` row; first sequence reads all numbers. Fix: lock only `RestaurantOrderSequence`.
+**DAT-M6** `CustomerMetricsService.php`: loads all of a customer's orders on each status change inside the order transaction. Fix: SQL aggregates or an after-commit job.
+**PRF-D6** `BusinessInfoTool.php:50`, `SearchKnowledgeTool.php`, `NativeChatbotEngine.php:60`: 3–6 extra queries per tool call for near-static data. Fix: versioned cache; compute "open now" from cached hours.
+**PRF-D8** One `queue:work` for everything. Fix: `ai`, `sends`, `bulk` queues and scaling (check live `desiredCount`).
+**PRF-D10** `AnalyticsController.php`, `RestaurantDashboard.tsx:175`: 10–20 queries every 15 s per tab. Fix: 30–60 s cache, SQL durations, 60 s poll.
+**PRF-D11** KDS/Kitchen 3 s, table requests 5 s, inbox 4–10 s, super admin 5–10 s ×8 queries. About 10–30 requests/min per tab. Fix: back off, conditional GETs, broadcasting later. (Merges OPS-F12.)
+**PRF-D13** `env('META_SYSTEM_USER_TOKEN')` etc. in `MetaCloudGateway`, `MetaWebhookController`, `MetaConnectController`, mail and auth services. With `config:cache` (the entrypoint runs it) `.env`-file values are not read; it works on ECS because secrets are real environment variables (assuming php-fpm keeps them: the official image sets `clear_env = no`; confirm on staging). Fix: move to `config('services.*')`.
+**PRF-D14** JSON-path predicates (`metadata->source_message_id`) cannot use a plain index. Fix: real indexed column or GIN index; confirm with `EXPLAIN` on staging.
+**PRF-D16** `VectorSearchService.php:61,108`: one embedding call per question. Fix: day-long cache keyed by model + normalised query.
+**OPS-F11** `frontend/src/api/http.ts:160` reads a legacy `orderpilot_token`; signup returns `token` (`auth.api.ts:112`). Fix: remove both.
+**BOT-E11** One job and one reply per inbound message; no debounce. Fix: 2–3 s debounce or skip superseded jobs.
+**BOT-E12** Per-call caps only; carts can grow across calls. Fix: cap total lines and quantity.
+**BOT-E13** Business description uncapped in the system prompt; menu tool results not labelled as data; consent wrapper `<<<…>>>` can be broken by `>>>`. Fix: cap, label, escape.
+**BOT-E14** Phones and provider bodies in logs. Fix: mask and trim.
+**BOT-E15** `ConversationLanguage.php:248`, `PaymentReceiptIntake.php`: `array_merge($conversation->metadata, …)->save()` from a copy loaded at job start. Fix: targeted JSON update.
+**SES-9** Meta added 9 fields on top of `messages`: `account_alerts`, `account_review_update`, `account_update`, `calls`, `message_template_quality_update`, `message_template_status_update`, `phone_number_name_update`, `phone_number_quality_update`, `security`. Fix: turn them off in the Meta dashboard if not needed.
+**SES-10** Add a fields comparison (warning) to `scripts/local-dev/verify-staging.ps1`.
+**SES-11** Local-only tooling: `local:whatsapp-test-tenant`, `local:bedrock-check`, `local-dev.ps1`, `verify-staging.ps1`, the local recipient guard, runbook. Needs review and merge (the guard only acts when `APP_ENV=local`).
+**SES-12** Cosmetic: wording of the token line in the report.
+**SES-13** Run `git worktree remove` (never delete the folders by hand) for obsolete worktrees; `payments`/`menu` have a `vendor` junction into another checkout.
+**SES-14** Delete `backend/storage/local-dev/local-dev.sqlite` in the local-dev worktree after testing (contains three real senders' messages).
+**SES-16** `MetaCloudGateway::disconnect()` calls Meta to unsubscribe the WABA and revoke the token. Never press Disconnect in a local dashboard that holds real credentials.
+**SES-17** Business Manager shows no assets assigned to the system user; API access works through the app. Assign the WABA to the system user for cleaner permissions.
+
+## Audit notes (what was downgraded, rejected or left unchecked, and why)
+
+- **Downgraded:** OPS-F1 (advisory is "critical" but the vulnerable `token` guard is unused here); OPS-F4 (CI checkout has no `.env`, so a baked-in secret is unlikely); PRF-D13 (works on ECS because secrets are real environment variables); SEC-B1 (code defect confirmed, exposure depends on `/storage` being served).
+- **Rejected:** "stored XSS through SVG logo" (Laravel's `image` rule rejects SVG); the OPS audit's remark about a `master` branch (that was a different repository; CI filters are `main`/`develop`, confirm the GitHub default branch under OPS-F6); the "payload received" INFO log (exists only in an old log, absent from `develop`).
+- **Not checked by any auditor:** live AWS settings (ALB, WAF, CloudFront, IAM, secrets, ECS counts), real query plans, load behaviour, `SuperAdminController` in depth (about 2,000 lines), `StorefrontController` table-session logic, the Node WhatsApp gateway service, the legacy bot's voice path, cart concurrency on dashboard/storefront paths, `NativeKnowledgeIndexer` website fetching (possible SSRF), and webui/frontend CloudFront headers. Add these as new rows when someone looks.
+
+## Change log
+
+| Date | Change |
+|---|---|
+| 2026-10-29 | Tracker created from six audits (91 items: 18 P0, 40 P1, 33 P2). SES-1 and SES-11 already on branches; SES-3, SES-4 and DAT-H1 waiting for decisions. |
