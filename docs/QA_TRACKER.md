@@ -24,9 +24,9 @@ for p in P0 P1 P2; do for s in OPEN WIP BRANCH DECISION DONE WONTFIX; do printf 
 | | OPEN | WIP | BRANCH | DECISION | DONE | Total |
 |---|---|---|---|---|---|---|
 | **P0** | 6 | 0 | 7 | 3 | 0 | 16 |
-| **P1** | 39 | 0 | 2 | 2 | 0 | 43 |
-| **P2** | 33 | 0 | 2 | 0 | 0 | 35 |
-| **All** | 78 | 0 | 11 | 5 | 0 | **94** |
+| **P1** | 39 | 0 | 3 | 2 | 0 | 44 |
+| **P2** | 33 | 0 | 3 | 0 | 0 | 36 |
+| **All** | 78 | 0 | 13 | 5 | 0 | **96** |
 
 ## Already finished before this audit (merged into `develop`)
 
@@ -65,6 +65,8 @@ Not merged yet: routing fix `a4fe904` (SES-1), Phase A local tooling + local rec
 | OPS-F2 | P0 | High | S | BRANCH | VERIFIED | Vulnerable `symfony/http-foundation`, `league/commonmark`, `symfony/mime` | `fix/ops-f2-composer-security` @ `268b531` |
 | OPS-F2b | P1 | High | L | DECISION | VERIFIED | Laravel 11.56 has 5 open advisories with no 11.x fix; needs Laravel 12 (>=12.69) | |
 | OPS-F5 | P1 | Medium | S | BRANCH | VERIFIED | GitHub Actions minutes at 90% (1,803 of 2,000): every merged PR runs the same tests 3 to 4 times | `ci/save-actions-minutes` @ `0363009` |
+| BUG-H1 | P1 | Medium | S | BRANCH | VERIFIED | Opening/closing time in Settings never saves, and the time boxes show `--:--` | `fix/business-hours-save` @ `f3b34ca` |
+| FEAT-H2 | P2 | Low | M | BRANCH | VERIFIED | Optional setting: AI answers only while the business is open (default off) | `feat/ai-only-during-open-hours` @ `f13b9a2` (stacked on BUG-H1) |
 | OPS-F3 | P0 | High | S | OPEN | VERIFIED | Frontend deploy runs build only: no tests, no CI gate | |
 | BOT-E1 | P0 | High | S | BRANCH | VERIFIED | Outbound send failures are silent, never retried, owner not alerted | `fix/bot-e1-send-retry` @ `b309870` |
 | BOT-E2 | P0 | High | M | OPEN | AUDITOR | A job retry reruns the whole Kernel turn (duplicate cart changes, or silence) | |
@@ -201,6 +203,10 @@ Format: **Where** · **Problem** · **Fix**. File paths are under `backend/` unl
 
 **OPS-F2 Packages.** Problem: `composer audit` also reports `symfony/http-foundation` (header ReDoS), `league/commonmark`, `symfony/mime`. Fix: `composer update` those, and run `composer audit --locked` in CI. Re-check the exact list when fixing (the lead confirmed only the Laravel lines). **Fixed on branch `fix/ops-f2-composer-security` (@ `268b531`):** only `composer.lock` changed: symfony/http-foundation and symfony/mime 7.4.18 to 7.4.22, league/commonmark 2.10.1 to 2.10.4 (plus nette and polyfill helpers). Full backend suite 1880 passed. `composer audit --locked` now lists only `laravel/framework` (5 advisories). CI audit gate not added yet because it would fail on the Laravel lines until OPS-F2b is done. Needs: review and merge.
 
+**BUG-H1 Business hours do not save.** Reported by the owner (staging); reproduced locally, so it is a code bug, not a staging problem. Cause 1: the Business Profile form sends `opening_time` / `closing_time`, but `WorkspaceService::updateWorkspace` only deleted the old metadata copy and never wrote `business_hours`, so every refresh brought the previous hours back. Cause 2: the API returns `12:00 PM` while `<input type="time">` needs `12:00`, so the boxes showed `--:--` next to a correct chip. **Fixed on branch `fix/business-hours-save` (@ `f3b34ca`):** both times are parsed (09:30, 9:30:00, 12:00 PM) and written to every day's `business_hours` row; a day marked closed stays closed; a business with no rows gets 7 open days; both fields required together, real times, must differ; blank leaves hours alone; overnight closing works. Response adds `opening_time_24h` / `closing_time_24h`; the form uses them. 12 backend tests (11 fail on old code), 2 frontend tests (1 fails on old code); suites 1917 / 709 passed. Limit: one pair of times for all open days (no per-day editor yet).
+
+**FEAT-H2 AI only while open.** Requested by the owner. New setting `ai_only_during_open_hours`, default off, switch in Settings > AI Preferences. When on and the business is closed by its saved hours, the bot does not run (no model call) and the customer gets the owner's `fallback_message`, or a short default in the chat language with today's hours; at most once an hour per chat; unknown or invalid hours never block the bot; applies to Kernel and legacy bot and every vertical. **On branch `feat/ai-only-during-open-hours` (@ `f13b9a2`), stacked on `fix/business-hours-save`** (merge BUG-H1 first). 8 backend tests (5 fail without the feature), 1 frontend test; suites 1925 / 710 passed. Note: `fallback_message` was stored before but never used by the bot; this is its first use.
+
 **OPS-F2b Laravel 12.** Laravel 11 is end of life: every open advisory (critical TokenGuard bypass, high/low/medium mail, signed URL, debug page XSS) is fixed only in 12.69+ or 13.30+. The critical TokenGuard one does not apply to us (Sanctum is used, see OPS-F1), the rest are low exposure. Decision pending from owner: when to schedule the 11 to 12 upgrade (own branch, full regression, staging soak). After it, add `composer audit --locked` to CI.
 
 **OPS-F3 Frontend deploy.** Where: `.github/workflows/deploy-frontend-aws.yml`. Problem: on push it runs `npm ci` and `npm run build` only, then syncs to S3 and invalidates CloudFront; no tests, no dependency on CI, no concurrency group. Fix: add `npm test` and `tsc`, require CI to pass, add `concurrency`, use an approval environment.
@@ -315,3 +321,4 @@ Format: **Where** · **Problem** · **Fix**. File paths are under `backend/` unl
 | 2026-10-29 | OPS-F5 added: Actions minutes at 90%. Branch `ci/save-actions-minutes` @ `0363009` (cancel older runs, skip docs-only, no second CI run on develop push). Not changed yet: `deploy-staging.yml` validation job repeats all tests (owner decision). Remaining 5 fixes (SES-1, SEC-A1, PRF-D3, PRF-D2, BOT-E1) combined in `integration/qa-batch-1` @ `d1461ff`, full suite 1947 passed, so one PR costs one CI + one deploy. |
 | 2026-10-29 | SEC-B1 re-rated P0 to P2 (Laravel already blocks PHP names) and fixed on branch `fix/sec-b1-upload-extension` @ `3af2c1f`. |
 | 2026-10-29 | OPS-F4 part 1 fixed on branch `fix/ops-f4-container-hardening` @ `53ee480` (.dockerignore, worker stopTimeout 120). OPS-F4b (non-root) added as DECISION. |
+| 2026-10-29 | BUG-H1 (business hours do not save) fixed on `fix/business-hours-save` @ `f3b34ca`; FEAT-H2 (AI only while open, default off) on `feat/ai-only-during-open-hours` @ `f13b9a2`, stacked on BUG-H1. |
