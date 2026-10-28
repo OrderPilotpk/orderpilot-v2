@@ -31,6 +31,7 @@ import {
 } from '../api/subscriptionBillingAdminApi';
 import { CreatePlanSheet } from '../components/CreatePlanSheet';
 import { PlanManagementSheet } from '../components/PlanManagementSheet';
+import { PpoPricingPanel } from '../components/PpoPricingPanel';
 
 export function PlansBillingPage() {
   const navigate = useNavigate();
@@ -40,6 +41,7 @@ export function PlansBillingPage() {
   const [createSheetOpen, setCreateSheetOpen] = useState(false);
   const [selectedPlanId, setSelectedPlanId] = useState<string | null>(null);
   const [manageSheetOpen, setManageSheetOpen] = useState(false);
+  const [billingTab, setBillingTab] = useState<'monthly' | 'ppo'>('monthly');
 
   // Canonical B1 Plans API Query
   const {
@@ -89,10 +91,10 @@ export function PlansBillingPage() {
     <div className="space-y-6">
       {/* Header */}
       <AdminHeader
-        title="Subscription Plans"
-        subtitle="Manage Monthly pricing, features and publication."
+        title="Plans & Pricing"
+        subtitle="Manage Monthly plans and Pay Per Order pricing separately."
         primaryAction={
-          <div className="flex items-center gap-2">
+          billingTab === 'monthly' ? <div className="flex items-center gap-2">
             <Button
               variant="outline"
               size="sm"
@@ -111,9 +113,15 @@ export function PlansBillingPage() {
               <Plus className="w-4 h-4" />
               <span>Create Plan</span>
             </Button>
-          </div>
+          </div> : null
         }
       />
+
+      <div className="flex gap-2 border-b border-slate-200 pb-2" role="tablist" aria-label="Billing model">
+        <button role="tab" aria-selected={billingTab === 'monthly'} className={`rounded-xl px-4 py-2 text-sm font-semibold ${billingTab === 'monthly' ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-700'}`} onClick={() => setBillingTab('monthly')}>Monthly Plans</button>
+        <button role="tab" aria-selected={billingTab === 'ppo'} className={`rounded-xl px-4 py-2 text-sm font-semibold ${billingTab === 'ppo' ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-700'}`} onClick={() => setBillingTab('ppo')}>Pay Per Order Pricing</button>
+      </div>
+      {billingTab === 'ppo' ? <PpoPricingPanel /> : <>
 
       {/* Metrics Row */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
@@ -270,7 +278,7 @@ export function PlansBillingPage() {
                       </Badge>
                     ) : plan.status === 'draft' ? (
                       <Badge className="border-amber-200 bg-amber-50 text-amber-700 text-[11px]" variant="outline">
-                        Draft
+                        Unpublished
                       </Badge>
                     ) : (
                       <Badge className="border-slate-200 bg-slate-100 text-slate-600 text-[11px]" variant="outline">
@@ -313,6 +321,8 @@ export function PlansBillingPage() {
                       {enabledFeaturesCount} of {KNOWN_FEATURES.length}
                     </span>
                   </div>
+                  <p className="text-xs text-slate-600">{current ? `Effective ${new Date(current.effective_from || '').toLocaleDateString()}` : 'No current effective version'} · {current?.currency ?? 'PKR'} / month</p>
+                  <p className="text-xs font-medium text-slate-700">{plan.allVersions.find((version) => version.subscriber_count !== undefined)?.subscriber_count ?? 0} current subscribers</p>
 
                   {/* Scheduled Future Version Badge */}
                   {upcoming && (
@@ -366,6 +376,7 @@ export function PlansBillingPage() {
         open={manageSheetOpen}
         onOpenChange={setManageSheetOpen}
       />
+      </>}
     </div>
   );
 }

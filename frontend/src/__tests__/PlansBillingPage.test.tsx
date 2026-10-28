@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent } from '@testing-library/react';
 import { toast } from 'sonner';
 import { PlansBillingPage } from '../features/superadmin/pages/PlansBillingPage';
+import { commercialBillingAdminApi } from '../features/superadmin/api/commercialBillingAdminApi';
 import {
   subscriptionBillingAdminApi,
   groupPlanVersions,
@@ -34,6 +35,7 @@ vi.mock('../features/superadmin/api/subscriptionBillingAdminApi', async (importO
       ...actual.subscriptionBillingAdminApi,
       plans: vi.fn(),
       plan: vi.fn(),
+      planSubscribers: vi.fn(),
       createPlan: vi.fn(),
       updatePlan: vi.fn(),
       createVersion: vi.fn(),
@@ -42,6 +44,10 @@ vi.mock('../features/superadmin/api/subscriptionBillingAdminApi', async (importO
       archivePlan: vi.fn(),
     },
   };
+});
+vi.mock('../features/superadmin/api/commercialBillingAdminApi', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../features/superadmin/api/commercialBillingAdminApi')>();
+  return { ...actual, commercialBillingAdminApi: { ...actual.commercialBillingAdminApi, setupPolicy: vi.fn(), businesses: vi.fn(), pricing: vi.fn() } };
 });
 
 // Polyfill ResizeObserver for Radix UI dialogs/sheets in jsdom
@@ -54,6 +60,7 @@ if (typeof window !== 'undefined' && !window.ResizeObserver) {
 }
 
 const api = vi.mocked(subscriptionBillingAdminApi);
+const ppoApi = vi.mocked(commercialBillingAdminApi);
 
 const mockPlanV1: PlanVersion = {
   plan_id: 'plan-starter',
@@ -67,6 +74,7 @@ const mockPlanV1: PlanVersion = {
   features: { ai_bot: true, order_placement: true },
   plan_active: true,
   plan_public: true,
+  subscriber_count: 1,
   effective_from: '2026-01-01T00:00:00Z',
   effective_until: null,
 };
@@ -100,6 +108,7 @@ const mockDetail: AdminPlanDetail = {
   features: { ai_bot: true, order_placement: true },
   is_active: true,
   is_public: true,
+  subscriber_count: 1,
   current_version: mockPlanV1,
   versions: [
     {
@@ -160,6 +169,10 @@ describe('PlansBillingPage — Modern Monthly Plans Management UI', () => {
     root = createRoot(container);
     api.plans.mockResolvedValue([mockPlanV2Future, mockPlanV1]);
     api.plan.mockResolvedValue(mockDetail);
+    api.planSubscribers.mockResolvedValue({ data: [{ business: { id: 'biz-1', name: 'Subscriber Cafe', slug: 'subscriber-cafe' }, status: 'trialing', plan_version: mockPlanV1, current_period_end: '2026-11-01T00:00:00Z' }], meta: { current_page: 1, last_page: 1, per_page: 20, total: 1 } });
+    ppoApi.setupPolicy.mockResolvedValue({ pricing_template: { configured: true, rate_percent: '5%', rate_basis_points: 500, billable_sources: ['whatsapp_ai'], eligible_components: ['items'], discount_treatment: 'after_discount' }, billing_schedule: { frequency: 'weekly', week_start: 'monday', semantics: 'business_local_closed_week', editable: false }, payment_terms_days: 7, pdf_generation_enabled: false, automatic_reminders: { enabled: true, schedule: { bill_ready: 'immediate', pre_due_days: 2, due_date: true, overdue_days: [3, 7] }, editable_schedule: false } });
+    ppoApi.businesses.mockResolvedValue({ data: [], meta: { current_page: 1, last_page: 1, per_page: 20, total: 0 } });
+    ppoApi.pricing.mockResolvedValue([]);
   });
 
   afterEach(() => {
@@ -189,13 +202,14 @@ describe('PlansBillingPage — Modern Monthly Plans Management UI', () => {
   it('accurately groups plan versions and does not display future version as current', async () => {
     await renderPage();
 
-    expect(document.body.textContent).toContain('Subscription Plans');
-    expect(document.body.textContent).toContain('Manage Monthly pricing, features and publication.');
+    expect(document.body.textContent).toContain('Plans & Pricing');
+    expect(document.body.textContent).toContain('Manage Monthly plans and Pay Per Order pricing separately.');
     expect(document.body.textContent).toContain('Starter Tier');
     expect(document.body.textContent).toContain('Rs. 4,999');
     expect(document.body.textContent).toContain('v1');
     expect(document.body.textContent).toContain('v2 scheduled');
     expect(document.body.textContent).toContain('View Monthly Finance');
+    expect(document.body.textContent).toContain('1 current subscribers');
   });
 
   it('correctly handles grouping logic via groupPlanVersions helper', () => {
@@ -269,6 +283,44 @@ describe('PlansBillingPage — Modern Monthly Plans Management UI', () => {
     expect(document.body.textContent).toContain('Create First Plan');
   });
 
+  it('switches to PPO pricing and reads the canonical policy without showing Monthly cards', async () => {
+    await renderPage();
+    await act(async () => { fireEvent.click(Array.from(document.querySelectorAll('[role="tab"]')).find((tab) => tab.textContent === 'Pay Per Order Pricing')!); });
+    await waitForTicks();
+    expect(ppoApi.setupPolicy).toHaveBeenCalled();
+    expect(ppoApi.businesses).toHaveBeenCalledWith({ page: 1, per_page: 20 });
+    expect(document.body.textContent).toContain('5%');
+    expect(document.body.textContent).toContain('Default eligibility policy');
+    expect(document.body.textContent).toContain('WhatsApp AI');
+    expect(document.body.textContent).not.toContain('Starter Tier');
+  });
+
+  it('opens the plan subscriber list with the pinned version and covered boundary', async () => {
+    await renderPage();
+    const manage = Array.from(document.querySelectorAll('button')).find((button) => button.textContent === 'Manage Plan');
+    await act(async () => { fireEvent.click(manage!); });
+    await waitForTicks();
+    const tab = Array.from(document.querySelectorAll('button')).find((button) => button.textContent?.includes('Subscribers (1)'));
+    await act(async () => { fireEvent.click(tab!); });
+    await waitForTicks();
+    expect(api.planSubscribers).toHaveBeenCalledWith('plan-starter', 1);
+    expect(document.body.textContent).toContain('Subscriber Cafe');
+    expect(document.body.textContent).toContain('Pinned v1');
+  });
+
+  it('opens a PPO business pricing history through its real endpoint', async () => {
+    ppoApi.businesses.mockResolvedValue({ data: [{ id: 'biz-ppo', name: 'PPO Cafe', slug: 'ppo-cafe', billing_status: 'active', current_rate: { version: 2, basis_points: 600, percent: '6%' }, billable_orders: 0, eligible_order_value: { minor: 0, formatted: 'Rs. 0', currency: 'PKR' }, estimated_open_charges: { minor: 0, formatted: 'Rs. 0', currency: 'PKR' }, finalized_payable: { minor: 0, formatted: 'Rs. 0', currency: 'PKR' }, collected: { minor: 0, formatted: 'Rs. 0', currency: 'PKR' }, outstanding: { minor: 0, formatted: 'Rs. 0', currency: 'PKR' } }], meta: { current_page: 1, last_page: 1, per_page: 20, total: 1 } });
+    ppoApi.pricing.mockResolvedValue([{ id: 'price-2', version: 2, billing_model: 'pay_per_order', rate_basis_points: 600, percent: '6%', minimum_fee_minor: null, maximum_fee_minor: null, billable_sources: ['whatsapp_ai'], eligible_value_components: ['items'], discount_treatment: 'after_discount', charge_trigger: 'completed_order', billing_cycle: 'weekly', currency: 'PKR', effective_from: '2026-01-01T00:00:00Z', effective_until: null, created_by: null, created_at: null, used: true }]);
+    await renderPage();
+    await act(async () => { fireEvent.click(Array.from(document.querySelectorAll('[role="tab"]')).find((tab) => tab.textContent === 'Pay Per Order Pricing')!); });
+    await waitForTicks();
+    const versionsButton = Array.from(document.querySelectorAll('button')).find((button) => button.textContent === 'View versions');
+    await act(async () => { fireEvent.click(versionsButton!); });
+    await waitForTicks();
+    expect(ppoApi.pricing).toHaveBeenCalledWith('biz-ppo');
+    expect(document.body.textContent).toContain('v2 · 6%');
+  });
+
   it('retains surface substrings Read-only and Disabled while omitting legacy modals', async () => {
     await renderPage();
 
@@ -292,6 +344,7 @@ describe('PlansBillingPage — Modern Monthly Plans Management UI', () => {
       features: { order_placement: true, ai_bot: true },
       is_active: true,
       is_public: false,
+      subscriber_count: 0,
       current_version: null,
       versions: [],
     });
@@ -505,6 +558,7 @@ describe('PlansBillingPage — Modern Monthly Plans Management UI', () => {
     const priceInput = modalInputs.find((i) => i.placeholder === 'e.g. 9999') as HTMLInputElement;
     const staffInput = modalInputs.find((i) => i.type === 'number' && i.value === '3') as HTMLInputElement;
     const reasonInput = modalInputs.find((i) => i.placeholder.includes('Annual pricing adjustment')) as HTMLInputElement;
+    const effectiveInput = modalInputs.find((i) => i.type === 'datetime-local' && i.closest('form') === priceInput?.closest('form')) as HTMLInputElement;
 
     expect(priceInput).toBeTruthy();
     expect(reasonInput).toBeTruthy();
@@ -513,7 +567,20 @@ describe('PlansBillingPage — Modern Monthly Plans Management UI', () => {
       if (priceInput) fireEvent.change(priceInput, { target: { value: '8999' } });
       if (staffInput) fireEvent.change(staffInput, { target: { value: '8' } });
       if (reasonInput) fireEvent.change(reasonInput, { target: { value: 'Q4 Pricing Adjustment' } });
+      if (effectiveInput) fireEvent.change(effectiveInput, { target: { value: '2099-02-01T00:00' } });
     });
+
+    const featureRow = Array.from(document.querySelectorAll('div')).find((element) =>
+      element.className && element.className.includes('cursor-pointer') && element.textContent?.includes('Table Ordering')
+    );
+    expect(featureRow).toBeTruthy();
+    await act(async () => { fireEvent.click(featureRow!); });
+    expect(document.body.textContent).toContain('Version v3');
+    expect(document.body.textContent).toContain(`Effective ${new Date('2099-02-01T00:00').toLocaleString()}. New eligible signups can use it from this date when the plan is published.`);
+    expect(document.body.textContent).toContain('Existing subscribers (1) stay on their assigned plan version; this change does not migrate them.');
+    expect(document.body.textContent).toContain('+ Table Ordering');
+    expect(document.body.textContent).toContain('Rs. 8,999');
+    expect(document.body.textContent).toContain('Staff Limit:');
 
     // Submit modal form
     const modalForm = priceInput.closest('form');

@@ -37,6 +37,7 @@ import {
 } from '../api/subscriptionBillingAdminApi';
 import { CreateVersionModal } from './CreateVersionModal';
 import { ArchivePlanConfirmDialog } from './ArchivePlanConfirmDialog';
+import { Link } from 'react-router-dom';
 
 interface PlanManagementSheetProps {
   planId: string | null;
@@ -47,7 +48,8 @@ interface PlanManagementSheetProps {
 export function PlanManagementSheet({ planId, open, onOpenChange }: PlanManagementSheetProps) {
   const queryClient = useQueryClient();
 
-  const [activeTab, setActiveTab] = useState<'overview' | 'history'>('overview');
+  const [activeTab, setActiveTab] = useState<'overview' | 'history' | 'subscribers'>('overview');
+  const [subscriberPage, setSubscriberPage] = useState(1);
   const [versionModalOpen, setVersionModalOpen] = useState(false);
   const [archiveDialogOpen, setArchiveDialogOpen] = useState(false);
   const [publishConfirmOpen, setPublishConfirmOpen] = useState(false);
@@ -70,6 +72,11 @@ export function PlanManagementSheet({ planId, open, onOpenChange }: PlanManageme
       return subscriptionBillingAdminApi.plan(planId);
     },
     enabled: Boolean(planId) && open,
+  });
+  const subscribers = useQuery({
+    queryKey: ['superadmin', 'subscription-plan-subscribers', planId, subscriberPage],
+    queryFn: () => subscriptionBillingAdminApi.planSubscribers(planId!, subscriberPage),
+    enabled: Boolean(planId) && open && activeTab === 'subscribers',
   });
 
   useEffect(() => {
@@ -171,7 +178,7 @@ export function PlanManagementSheet({ planId, open, onOpenChange }: PlanManageme
                           </Badge>
                         ) : (
                           <Badge className="border-amber-200 bg-amber-50 text-amber-700" variant="outline">
-                            Draft
+                            Unpublished
                           </Badge>
                         )
                       ) : (
@@ -188,6 +195,7 @@ export function PlanManagementSheet({ planId, open, onOpenChange }: PlanManageme
                       <span>
                         {currentVersion ? `Current Active: v${currentVersion.version}` : 'No active version'}
                       </span>
+                      <span>· {planDetail.subscriber_count ?? 0} current subscribers</span>
                     </div>
                   </div>
 
@@ -277,6 +285,7 @@ export function PlanManagementSheet({ planId, open, onOpenChange }: PlanManageme
                       {versionsList.length}
                     </Badge>
                   </button>
+                  <button type="button" onClick={() => setActiveTab('subscribers')} className={`px-3 py-1.5 rounded-lg text-xs font-semibold ${activeTab === 'subscribers' ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-700'}`}>Subscribers ({planDetail.subscriber_count ?? 0})</button>
                 </div>
               </SheetHeader>
 
@@ -430,6 +439,12 @@ export function PlanManagementSheet({ planId, open, onOpenChange }: PlanManageme
                 </div>
               )}
 
+              {activeTab === 'subscribers' && <div className="space-y-3 pt-4">
+                <p className="text-xs text-slate-500">Current Monthly contracts pinned to this plan. Catalog versions never automatically change existing subscriptions.</p>
+                {subscribers.isLoading ? <p className="text-sm text-slate-500">Loading subscribers…</p> : subscribers.isError ? <div className="text-sm text-rose-700">Could not load subscribers. <Button size="sm" variant="outline" onClick={() => subscribers.refetch()}>Retry</Button></div> : subscribers.data?.data.length === 0 ? <p className="text-sm text-slate-500">No current subscribers.</p> : <div className="divide-y divide-slate-100">{subscribers.data?.data.map((row) => <div key={row.business.id} className="flex items-center justify-between gap-3 py-3 text-sm"><div><p className="font-medium">{row.business.name}</p><p className="text-xs text-slate-500">Pinned v{row.plan_version?.version ?? '—'} · {row.status} · Covered until {row.current_period_end ? new Date(row.current_period_end).toLocaleDateString() : 'not set'}</p><p className="text-xs text-slate-500">Scheduled plan changes are not yet available.</p></div><Link to={`/admin/businesses/${row.business.id}`} className="shrink-0 text-xs text-emerald-700 underline">Business 360</Link></div>)}</div>}
+                {(subscribers.data?.meta.last_page ?? 0) > 1 && <div className="flex justify-end items-center gap-2 text-xs"><Button size="sm" variant="outline" disabled={subscriberPage <= 1} onClick={() => setSubscriberPage(subscriberPage - 1)}>Previous</Button>{subscriberPage} / {subscribers.data!.meta.last_page}<Button size="sm" variant="outline" disabled={subscriberPage >= subscribers.data!.meta.last_page} onClick={() => setSubscriberPage(subscriberPage + 1)}>Next</Button></div>}
+              </div>}
+
               {/* Tab 2: Version History */}
               {activeTab === 'history' && (
                 <div className="space-y-4 pt-4">
@@ -552,6 +567,7 @@ export function PlanManagementSheet({ planId, open, onOpenChange }: PlanManageme
           planName={planDetail.name}
           currentVersion={currentVersion}
           latestVersion={versionsList[0] || null}
+          subscriberCount={planDetail.subscriber_count ?? 0}
           open={versionModalOpen}
           onOpenChange={setVersionModalOpen}
           onSuccess={() => refetch()}

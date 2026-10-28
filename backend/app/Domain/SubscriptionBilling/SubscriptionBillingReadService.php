@@ -12,6 +12,7 @@ use App\Models\SubscriptionPlanVersion;
 use Carbon\CarbonImmutable;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Collection;
+use Illuminate\Database\Eloquent\Builder;
 
 final class SubscriptionBillingReadService
 {
@@ -366,12 +367,17 @@ final class SubscriptionBillingReadService
     /** @return array<int, array<string, mixed>> */
     public function adminPlans(): array
     {
+        $counts = $this->currentPlanSubscribers()
+            ->selectRaw('plan_id, COUNT(*) as aggregate')
+            ->groupBy('plan_id')
+            ->pluck('aggregate', 'plan_id');
+
         return SubscriptionPlanVersion::query()
             ->with('plan')
             ->orderBy('plan_id')
             ->orderByDesc('version')
             ->get()
-            ->map(fn (SubscriptionPlanVersion $version): array => $this->planVersion($version, true))
+            ->map(fn (SubscriptionPlanVersion $version): array => $this->planVersion($version, true) + ['subscriber_count' => (int) ($counts[$version->plan_id] ?? 0)])
             ->values()
             ->all();
     }
@@ -404,6 +410,7 @@ final class SubscriptionBillingReadService
             'features' => $currentVersion ? ($currentVersion->features_snapshot ?? []) : [],
             'is_active' => (bool) $plan->is_active,
             'is_public' => (bool) $plan->is_public,
+            'subscriber_count' => $this->currentPlanSubscribers()->where('plan_id', $plan->id)->count(),
             'current_version' => $currentVersion ? $this->planVersion($currentVersion, true) : null,
             'versions' => $versions->map(function (SubscriptionPlanVersion $version): array {
                 return [
@@ -426,6 +433,45 @@ final class SubscriptionBillingReadService
                 ];
             })->values()->all(),
         ];
+    }
+
+    public function adminPlanSubscribers(\App\Models\Plan $plan, int $perPage = 20): LengthAwarePaginator
+    {
+        $page = $this->currentPlanSubscribers()
+            ->where('plan_id', $plan->id)
+            ->with(['business', 'planVersion.plan'])
+            ->orderBy('current_period_end')
+            ->orderBy('id')
+            ->paginate($perPage);
+        $page->setCollection($page->getCollection()->map(fn (BusinessSubscription $subscription): array => [
+            'business' => [
+                'id' => $subscription->business?->id,
+                'name' => $subscription->business?->name,
+                'slug' => $subscription->business?->slug,
+            ],
+            'status' => $subscription->status,
+            'plan_version' => $subscription->planVersion ? $this->planVersion($subscription->planVersion, false) : null,
+            'current_period_end' => $subscription->current_period_end?->toIso8601String(),
+        ]));
+
+        return $page;
+    }
+
+    private function currentPlanSubscribers(): Builder
+    {
+        $now = CarbonImmutable::now();
+
+        return BusinessSubscription::query()
+            ->whereNotNull('current_guard')
+            ->whereIn('status', BusinessSubscription::NON_TERMINAL_STATUSES)
+            ->whereExists(function ($query) use ($now): void {
+                $query->selectRaw('1')
+                    ->from('business_billing_contracts')
+                    ->whereColumn('business_billing_contracts.business_id', 'business_subscriptions.business_id')
+                    ->where('business_billing_contracts.billing_model', BusinessBillingContract::MODEL_MONTHLY_SUBSCRIPTION)
+                    ->where('business_billing_contracts.effective_from', '<=', $now)
+                    ->where(fn ($q) => $q->whereNull('business_billing_contracts.effective_until')->orWhere('business_billing_contracts.effective_until', '>', $now));
+            });
     }
 
     /** @return array<string, mixed> */

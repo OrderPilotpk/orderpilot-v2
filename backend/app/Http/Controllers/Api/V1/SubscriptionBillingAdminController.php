@@ -38,6 +38,7 @@ final class SubscriptionBillingAdminController
     public function payments(Request $request): JsonResponse { $data=$request->validate(['business_id'=>['nullable','uuid'],'status'=>['nullable','in:pending_verification,verified,rejected,reversed'],'payment_method'=>['nullable','in:bank_transfer,easypaisa,jazzcash,raast'],'submitted_from'=>['nullable','date'],'submitted_to'=>['nullable','date','after_or_equal:submitted_from'],'search'=>['nullable','string','max:160'],'per_page'=>['nullable','integer','min:1','max:100']]); $page=$this->read->adminPayments($data); return ApiResponse::success($page->items(),['current_page'=>$page->currentPage(),'last_page'=>$page->lastPage(),'per_page'=>$page->perPage(),'total'=>$page->total()]); }
     public function plans(): JsonResponse { return ApiResponse::success($this->billingRead->adminPlans()); }
     public function plan(Plan $plan): JsonResponse { return ApiResponse::success($this->billingRead->adminPlanDetail($plan)); }
+    public function planSubscribers(Request $request, Plan $plan): JsonResponse { $data=$request->validate(['per_page'=>['nullable','integer','min:1','max:100']]); $page=$this->billingRead->adminPlanSubscribers($plan,(int)($data['per_page']??20)); return ApiResponse::success($page->items(),['current_page'=>$page->currentPage(),'last_page'=>$page->lastPage(),'per_page'=>$page->perPage(),'total'=>$page->total()]); }
 
     public function storePlan(Request $request): JsonResponse
     {
@@ -65,9 +66,9 @@ final class SubscriptionBillingAdminController
 
     public function updatePlan(Request $request, Plan $plan): JsonResponse
     {
-        if ($request->hasAny(['price_minor', 'staff_limit', 'features', 'features_snapshot', 'currency'])) {
+        if ($request->hasAny(['price_minor', 'staff_limit', 'features', 'features_snapshot', 'currency', 'is_active', 'is_public'])) {
             return response()->json([
-                'message' => 'SUBSCRIPTION_PLAN_IMMUTABLE: Price, currency, staff limit, and features cannot be updated directly on historical plans. Create a new plan version instead.',
+                'message' => 'SUBSCRIPTION_PLAN_IMMUTABLE: Financial terms require a new version; availability requires publish, unpublish, or archive actions.',
             ], 422);
         }
 
@@ -93,7 +94,7 @@ final class SubscriptionBillingAdminController
             'currency' => ['nullable', 'string', 'in:PKR,pkr'],
             'staff_limit' => ['required', 'integer', 'min:1'],
             'features' => ['required', 'array'],
-            'effective_from' => ['nullable', 'date'],
+            'effective_from' => ['required', 'date'],
             'reason' => ['required', 'string', 'min:1', 'max:500'],
         ]);
 
@@ -107,8 +108,12 @@ final class SubscriptionBillingAdminController
 
     public function publishPlan(Request $request, Plan $plan): JsonResponse
     {
-        $plan = $this->planAdmin->publish($plan, (string) $request->user()->id);
-        return ApiResponse::success($this->billingRead->adminPlanDetail($plan));
+        try {
+            $plan = $this->planAdmin->publish($plan, (string) $request->user()->id);
+            return ApiResponse::success($this->billingRead->adminPlanDetail($plan));
+        } catch (LogicException $e) {
+            return response()->json(['message' => $e->getMessage()], 422);
+        }
     }
 
     public function unpublishPlan(Request $request, Plan $plan): JsonResponse

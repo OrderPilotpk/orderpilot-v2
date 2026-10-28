@@ -30,6 +30,7 @@ interface CreateVersionModalProps {
   planName: string;
   currentVersion: PlanVersion | null;
   latestVersion: AdminPlanVersionItem | null;
+  subscriberCount: number;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onSuccess?: () => void;
@@ -40,6 +41,7 @@ export function CreateVersionModal({
   planName,
   currentVersion,
   latestVersion,
+  subscriberCount,
   open,
   onOpenChange,
   onSuccess,
@@ -113,6 +115,10 @@ export function CreateVersionModal({
   // Compute diffs for review summary
   const oldPriceMinor = draftSource?.price_minor ?? null;
   const oldStaffLimit = draftSource?.staff_limit ?? null;
+  const nextVersion = (latestVersion?.version ?? 0) + 1;
+  const previewEffectiveDate = effectiveFrom && !Number.isNaN(new Date(effectiveFrom).getTime())
+    ? new Date(effectiveFrom).toLocaleString()
+    : 'Select an effective date';
 
   const addedFeatures: string[] = [];
   const removedFeatures: string[] = [];
@@ -132,7 +138,7 @@ export function CreateVersionModal({
       return;
     }
 
-    if (!staffLimit || staffLimit < 1) {
+    if (!Number.isInteger(staffLimit) || staffLimit < 1) {
       setFormError('Staff limit must be a positive integer.');
       return;
     }
@@ -140,6 +146,10 @@ export function CreateVersionModal({
     const trimmedReason = reason.trim();
     if (!trimmedReason) {
       setFormError('A version reason explaining the change is mandatory.');
+      return;
+    }
+    if (!effectiveFrom || Number.isNaN(new Date(effectiveFrom).getTime())) {
+      setFormError('Select an explicit effective date and time.');
       return;
     }
 
@@ -153,7 +163,7 @@ export function CreateVersionModal({
       currency: 'PKR',
       staff_limit: staffLimit,
       features: featuresSnapshot,
-      effective_from: effectiveFrom ? new Date(effectiveFrom).toISOString() : undefined,
+      effective_from: new Date(effectiveFrom).toISOString(),
       reason: trimmedReason,
     };
 
@@ -193,7 +203,7 @@ export function CreateVersionModal({
           <div className="space-y-0.5">
             <p className="font-semibold">Subscriber Preservation Guarantee</p>
             <p className="text-[11px] text-amber-800">
-              Existing subscribers keep their assigned plan version. Changes apply to future eligible subscriptions.
+              {subscriberCount} current subscriber{subscriberCount === 1 ? '' : 's'} keep their assigned plan version. Changes apply to future eligible subscriptions.
             </p>
           </div>
         </div>
@@ -239,14 +249,15 @@ export function CreateVersionModal({
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div className="space-y-1.5">
-              <label className="text-xs font-semibold text-slate-700">Effective Date & Time</label>
+              <label className="text-xs font-semibold text-slate-700">Effective Date & Time *</label>
               <Input
                 type="datetime-local"
+                required
                 value={effectiveFrom}
                 onChange={(e) => setEffectiveFrom(e.target.value)}
                 className="h-9 text-xs"
               />
-              <p className="text-[10px] text-slate-400">Leave blank for immediate activation upon supersession.</p>
+              <p className="text-[10px] text-slate-400">Choose when this catalog version becomes available for new subscriptions.</p>
             </div>
 
             <div className="space-y-1.5">
@@ -302,6 +313,7 @@ export function CreateVersionModal({
           {/* Review / Confirmation Summary */}
           <div className="p-3 rounded-xl bg-slate-50 border border-slate-200/90 space-y-2 text-xs">
             <h5 className="font-bold text-slate-900 uppercase tracking-wider text-[10px]">Change Impact Review</h5>
+            <p className="text-[11px] text-slate-600">Version v{nextVersion} · Effective {previewEffectiveDate}. New eligible signups can use it from this date when the plan is published.</p>
             <div className="grid grid-cols-2 gap-2 text-[11px]">
               <div>
                 <span className="text-slate-500">Price Change:</span>
@@ -335,6 +347,10 @@ export function CreateVersionModal({
                 ))}
               </div>
             )}
+            {addedFeatures.length === 0 && removedFeatures.length === 0 && (
+              <p className="border-t border-slate-200 pt-2 text-[10px] text-slate-500">No feature changes.</p>
+            )}
+            <p className="border-t border-slate-200 pt-2 text-[11px] text-slate-600">Existing subscribers ({subscriberCount}) stay on their assigned plan version; this change does not migrate them.</p>
           </div>
 
           <DialogFooter className="gap-2 sm:gap-0 pt-2 border-t border-slate-100">

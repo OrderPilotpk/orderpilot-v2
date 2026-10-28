@@ -175,6 +175,7 @@ Route::prefix('v1')->group(function () {
                 Route::get('plans', [SubscriptionBillingAdminController::class, 'plans']);
                 Route::post('plans', [SubscriptionBillingAdminController::class, 'storePlan']);
                 Route::get('plans/{plan}', [SubscriptionBillingAdminController::class, 'plan']);
+                Route::get('plans/{plan}/subscribers', [SubscriptionBillingAdminController::class, 'planSubscribers']);
                 Route::patch('plans/{plan}', [SubscriptionBillingAdminController::class, 'updatePlan']);
                 Route::post('plans/{plan}/versions', [SubscriptionBillingAdminController::class, 'createPlanVersion']);
                 Route::post('plans/{plan}/publish', [SubscriptionBillingAdminController::class, 'publishPlan']);

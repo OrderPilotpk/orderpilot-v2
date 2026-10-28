@@ -92,6 +92,9 @@ class SubscriptionPlanAdminTest extends TestCase
         $this->actingAs($user, 'sanctum')
             ->postJson('/api/v1/superadmin/subscription-billing/plans', $payload)
             ->assertStatus(403);
+        $plan = Plan::create(['id' => 'plan-read-guard', 'name' => 'Read Guard', 'slug' => 'read-guard', 'price_monthly' => 0, 'currency' => 'PKR', 'max_staff_users' => 1, 'features' => []]);
+        $this->getJson("/api/v1/superadmin/subscription-billing/plans/{$plan->id}/subscribers")
+            ->assertStatus(403);
     }
 
     public function test_invalid_price_or_staff_limit_or_features_rejected(): void
@@ -212,6 +215,17 @@ class SubscriptionPlanAdminTest extends TestCase
             ->json('data');
 
         $this->assertNotContains($planId, collect($publicCatalogArchived)->pluck('plan_id')->all());
+        $this->postJson("/api/v1/superadmin/subscription-billing/plans/{$planId}/publish")
+            ->assertStatus(422);
+        $this->postJson("/api/v1/superadmin/subscription-billing/plans/{$planId}/versions", [
+            'price_minor' => 1600000,
+            'staff_limit' => 10,
+            'features' => ['ai_bot' => true],
+            'effective_from' => CarbonImmutable::now()->addDay()->toIso8601String(),
+            'reason' => 'Must reject archived reference',
+        ])->assertStatus(422);
+        $this->patchJson("/api/v1/superadmin/subscription-billing/plans/{$planId}", ['is_active' => true])
+            ->assertStatus(422);
     }
 
     public function test_updating_non_financial_metadata_succeeds_and_financial_edit_on_plan_is_rejected(): void
@@ -250,7 +264,7 @@ class SubscriptionPlanAdminTest extends TestCase
             ])
             ->assertStatus(422)
             ->assertJsonFragment([
-                'message' => 'SUBSCRIPTION_PLAN_IMMUTABLE: Price, currency, staff limit, and features cannot be updated directly on historical plans. Create a new plan version instead.',
+                'message' => 'SUBSCRIPTION_PLAN_IMMUTABLE: Financial terms require a new version; availability requires publish, unpublish, or archive actions.',
             ]);
     }
 
@@ -312,6 +326,14 @@ class SubscriptionPlanAdminTest extends TestCase
         $v2Id = $v2Response->json('data.current_version.version_id');
         $this->assertNotSame($v1Id, $v2Id);
         $this->assertSame(2, $v2Response->json('data.current_version.version'));
+        $this->postJson("/api/v1/superadmin/subscription-billing/plans/{$planId}/versions", [
+            'price_minor' => 650000,
+            'staff_limit' => 4,
+            'features' => ['ai_bot' => true],
+            'effective_from' => '2026-06-01 00:00:00',
+            'reason' => 'Concurrent boundary collision',
+        ])->assertStatus(422);
+        $this->assertSame(2, SubscriptionPlanVersion::query()->where('plan_id', $planId)->count());
 
         // 4. Inspect plan detail endpoint returns both versions in history
         $detailResponse = $this->actingAs($admin, 'sanctum')
@@ -322,7 +344,18 @@ class SubscriptionPlanAdminTest extends TestCase
             ->assertJsonPath('data.versions.0.version', 2)
             ->assertJsonPath('data.versions.0.price_minor', 650000)
             ->assertJsonPath('data.versions.1.version', 1)
-            ->assertJsonPath('data.versions.1.price_minor', 500000);
+            ->assertJsonPath('data.versions.1.price_minor', 500000)
+            ->assertJsonPath('data.subscriber_count', 1);
+
+        $this->getJson('/api/v1/superadmin/subscription-billing/plans')
+            ->assertOk()
+            ->assertJsonPath('data.0.subscriber_count', 1);
+        $this->getJson("/api/v1/superadmin/subscription-billing/plans/{$planId}/subscribers")
+            ->assertOk()
+            ->assertJsonPath('meta.total', 1)
+            ->assertJsonPath('data.0.business.id', $business->id)
+            ->assertJsonPath('data.0.plan_version.version_id', $v1Id)
+            ->assertJsonPath('data.0.plan_version.version', 1);
 
         // 5. Existing subscriber remains bound to Version 1 terms (immutable)
         $business->refresh();
@@ -416,6 +449,7 @@ class SubscriptionPlanAdminTest extends TestCase
                 'price_minor' => 750000,
                 'staff_limit' => 8,
                 'features' => ['ai_bot' => true, 'table_ordering' => true, 'whatsapp_gateway' => true],
+                'effective_from' => CarbonImmutable::now()->toIso8601String(),
                 'reason' => 'Version 2 with table ordering and higher staff limit',
             ])
             ->assertStatus(201);
@@ -499,6 +533,7 @@ class SubscriptionPlanAdminTest extends TestCase
                 'price_minor' => 600000,
                 'staff_limit' => 10,
                 'features' => ['ai_bot' => true, 'table_ordering' => true],
+                'effective_from' => CarbonImmutable::now()->toIso8601String(),
                 'reason' => 'Version 2 with table ordering',
             ])
             ->assertStatus(201);

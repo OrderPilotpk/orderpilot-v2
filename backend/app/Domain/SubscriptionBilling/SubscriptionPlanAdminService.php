@@ -161,14 +161,6 @@ final class SubscriptionPlanAdminService
             $plan->description = $desc;
         }
 
-        if (array_key_exists('is_public', $data) && $data['is_public'] !== null) {
-            $plan->is_public = (bool) $data['is_public'];
-        }
-
-        if (array_key_exists('is_active', $data) && $data['is_active'] !== null) {
-            $plan->is_active = (bool) $data['is_active'];
-        }
-
         $plan->save();
 
         return $plan;
@@ -181,6 +173,9 @@ final class SubscriptionPlanAdminService
      */
     public function createVersion(Plan $plan, array $data, string $actorId): SubscriptionPlanVersion
     {
+        if (! $plan->is_active) {
+            throw new LogicException('SUBSCRIPTION_PLAN_ARCHIVED: Archived plans cannot receive new versions.');
+        }
         if (! is_int($data['price_minor'] ?? null) || $data['price_minor'] < 0) {
             throw new InvalidArgumentException('SUBSCRIPTION_PLAN_PRICE_INVALID: Price must be a non-negative integer minor-unit amount.');
         }
@@ -234,12 +229,15 @@ final class SubscriptionPlanAdminService
 
     public function publish(Plan $plan, string $actorId): Plan
     {
-        $plan->update([
-            'is_public' => true,
-            'is_active' => true,
-        ]);
+        return DB::transaction(function () use ($plan): Plan {
+            $locked = Plan::query()->whereKey($plan->id)->lockForUpdate()->firstOrFail();
+            if (! $locked->is_active) {
+                throw new LogicException('SUBSCRIPTION_PLAN_ARCHIVED: Archived plans cannot be republished.');
+            }
+            $locked->update(['is_public' => true]);
 
-        return $plan;
+            return $locked;
+        });
     }
 
     public function unpublish(Plan $plan, string $actorId): Plan
@@ -253,12 +251,12 @@ final class SubscriptionPlanAdminService
 
     public function archive(Plan $plan, string $actorId): Plan
     {
-        $plan->update([
-            'is_active' => false,
-            'is_public' => false,
-        ]);
+        return DB::transaction(function () use ($plan): Plan {
+            $locked = Plan::query()->whereKey($plan->id)->lockForUpdate()->firstOrFail();
+            $locked->update(['is_active' => false, 'is_public' => false]);
 
-        return $plan;
+            return $locked;
+        });
     }
 
     /**

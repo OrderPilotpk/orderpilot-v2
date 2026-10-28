@@ -7,6 +7,7 @@ export interface PlanVersion {
   plan_id: string; version_id: string; version: number; name: string | null; description: string | null;
   price_minor: number; currency: string; staff_limit: number; features: Record<string, unknown>;
   plan_active: boolean; plan_public: boolean; effective_from: string | null; effective_until: string | null;
+  subscriber_count?: number;
 }
 export type PlanSummary = Pick<PlanVersion, 'plan_id' | 'version_id' | 'version' | 'name' | 'description' | 'price_minor' | 'currency' | 'staff_limit' | 'features'>;
 export interface SubscriptionSummary {
@@ -75,6 +76,7 @@ export const subscriptionBillingAdminApi = {
   invoice: async (businessId: string, invoiceId: string) => (await apiClient<{ data: SubscriptionInvoice }>(`/superadmin/subscription-billing/businesses/${businessId}/invoices/${invoiceId}`)).data,
   plans: async () => (await apiClient<{ data: PlanVersion[] }>('/superadmin/subscription-billing/plans')).data,
   plan: async (planId: string) => (await apiClient<{ data: AdminPlanDetail }>(`/superadmin/subscription-billing/plans/${planId}`)).data,
+  planSubscribers: async (planId: string, page = 1) => apiClient<Page<PlanSubscriber>>(`/superadmin/subscription-billing/plans/${planId}/subscribers?${query({ page, per_page: 20 })}`),
   createPlan: async (payload: CreatePlanPayload) => (await apiClient<{ data: AdminPlanDetail }>('/superadmin/subscription-billing/plans', { method: 'POST', body: JSON.stringify(payload) })).data,
   updatePlan: async (planId: string, payload: UpdatePlanPayload) => (await apiClient<{ data: AdminPlanDetail }>(`/superadmin/subscription-billing/plans/${planId}`, { method: 'PATCH', body: JSON.stringify(payload) })).data,
   createVersion: async (planId: string, payload: CreatePlanVersionPayload) => (await apiClient<{ data: AdminPlanDetail }>(`/superadmin/subscription-billing/plans/${planId}/versions`, { method: 'POST', body: JSON.stringify(payload) })).data,
@@ -121,6 +123,7 @@ export interface AdminPlanDetail {
   features: Record<string, boolean>;
   is_active: boolean;
   is_public: boolean;
+  subscriber_count: number;
   current_version: PlanVersion | null;
   versions: AdminPlanVersionItem[];
 }
@@ -137,6 +140,12 @@ export interface CreatePlanPayload {
   is_active?: boolean;
   effective_from?: string;
   reason: string;
+}
+export interface PlanSubscriber {
+  business: { id: string; name: string; slug: string };
+  status: SubscriptionSummary['status'];
+  plan_version: PlanVersion | null;
+  current_period_end: string | null;
 }
 
 export interface UpdatePlanPayload {

@@ -41,7 +41,10 @@ final class SubscriptionPlanVersionService
         }
 
         return DB::transaction(function () use ($planId, $terms, $effectiveFrom, $reason, $actorId): SubscriptionPlanVersion {
-            Plan::query()->whereKey($planId)->lockForUpdate()->firstOrFail();
+            $plan = Plan::query()->whereKey($planId)->lockForUpdate()->firstOrFail();
+            if (! $plan->is_active) {
+                throw new LogicException('SUBSCRIPTION_PLAN_ARCHIVED: Archived plans cannot receive new versions.');
+            }
             $current = SubscriptionPlanVersion::query()->where('plan_id', $planId)->whereNull('effective_until')->orderByDesc('effective_from')->lockForUpdate()->first();
             if ($current === null || $effectiveFrom->lessThanOrEqualTo($current->effective_from)) {
                 throw new LogicException('SUBSCRIPTION_PLAN_VERSION_SUPERSESSION_INVALID: An earlier open-ended version is required.');
