@@ -23,10 +23,10 @@ for p in P0 P1 P2; do for s in OPEN WIP BRANCH DECISION DONE WONTFIX; do printf 
 
 | | OPEN | WIP | BRANCH | DECISION | DONE | Total |
 |---|---|---|---|---|---|---|
-| **P0** | 4 | 0 | 9 | 3 | 0 | 16 |
+| **P0** | 3 | 0 | 10 | 3 | 0 | 16 |
 | **P1** | 39 | 0 | 3 | 2 | 0 | 44 |
 | **P2** | 33 | 0 | 3 | 0 | 0 | 36 |
-| **All** | 76 | 0 | 15 | 5 | 0 | **96** |
+| **All** | 75 | 0 | 16 | 5 | 0 | **96** |
 
 ## Already finished before this audit (merged into `develop`)
 
@@ -71,7 +71,7 @@ Not merged yet: routing fix `a4fe904` (SES-1), Phase A local tooling + local rec
 | BOT-E1 | P0 | High | S | BRANCH | VERIFIED | Outbound send failures are silent, never retried, owner not alerted | `fix/bot-e1-send-retry` @ `b309870` |
 | BOT-E2 | P0 | High | M | BRANCH | VERIFIED | A job retry reruns the whole Kernel turn (duplicate cart changes, or silence) | `fix/bot-e2-crash-retry` @ `7c27034` (in `release/qa-batch-2`) |
 | BOT-E5 | P0 | Medium | S-M | BRANCH | VERIFIED | English orders ("I want 2 chicken biryani") are detected as Roman Urdu | `fix/bot-e5-language-detection` @ `50d5acb` |
-| BOT-E7 | P0 | High | M | OPEN | VERIFIED | No per-business or per-customer limit on managed AI usage | |
+| BOT-E7 | P0 | High | M | BRANCH | VERIFIED | No per-business or per-customer limit on managed AI usage | `feat/bot-e7-ai-limits` @ `f6b3c0f` (in `release/qa-batch-2`) |
 | SEC-A3 | P1 | Medium | M | OPEN | AUDITOR | No per-account login lockout; superadmin has no 2FA | |
 | SEC-A4 | P1 | Medium | S-M | OPEN | AUDITOR | Account enumeration on signup; login timing differs for unknown users | |
 | SEC-A5 | P1 | Medium | S | OPEN | AUDITOR | Reset-code lockout can be used against a victim; no per-email throttle on forgot-password | |
@@ -217,7 +217,7 @@ Format: **Where** · **Problem** · **Fix**. File paths are under `backend/` unl
 
 **BOT-E5 Language detection.** Where: `app/Domain/AI/Services/CustomerLanguageResolver.php:218-260`, switch rule in `app/Domain/Agent/ConversationLanguage.php`. Verified by running it: "I want 2 chicken biryani please", "can I order a karahi", "add 2 biryani and a naan" all return `roman_urdu`. Problem: food names (biryani, karahi, naan…) are counted as Roman Urdu markers and ties go to Roman Urdu; the Kernel switches language on any message of 3+ words and stores it. Fix: remove food names and ambiguous words from the markers, add English function words, break ties toward the previous language. **Fixed on branch `fix/bot-e5-language-detection` (@ `50d5acb`):** dish names and English homographs (`main`, `per`, `sir`, `boss`, `ham`) are no longer markers, English markers gain everyday ordering words, clear Roman Urdu words added, a tie keeps the conversation's current language (no context: Roman Urdu as before). Short real-chat markers (`de`, `do`, `da`, `ap`, `ha`, `han`) deliberately stay because existing staging regression tests need them. 25 new tests (11 fail on the old code), 474 related tests pass. Also explains why live scenario `q02` failed (SES-8). Known limit: a one-word English message in an established Roman Urdu chat does not switch (3-word rule, unchanged). Needs: review and merge.
 
-**BOT-E7 AI usage limits.** Problem: one Kernel turn can make up to 7 Sonnet calls plus a classifier call; inbound text length is not capped; there is no per-customer rate limit and no per-business token cap. Fix: per-conversation message rate limit, inbound length cap, per-business daily call/token budget with a graceful notice. Related: DAT-H1.
+**BOT-E7 AI usage limits.** Problem: one Kernel turn can make up to 7 Sonnet calls plus a classifier call; inbound text length is not capped; there is no per-customer rate limit and no per-business token cap. Fix: per-conversation message rate limit, inbound length cap, per-business daily call/token budget with a graceful notice. Related: DAT-H1. **Fixed on branch `feat/bot-e7-ai-limits` (@ `f6b3c0f`, in `release/qa-batch-2`):** new `agent.limits` config, all checked before any model call: the model reads at most `max_inbound_chars` (2000) of one message and of each history message (stored text untouched); more than `conversation_messages` (20) customer messages in `conversation_window_minutes` (10) give one notice per window and no bot turn (0 = off); `business_daily_turns` (default 0 = off) stops the bot for the day, sends the owner fallback message once an hour per chat and flags the chat. Env: `AGENT_MAX_INBOUND_CHARS`, `AGENT_CONVERSATION_MESSAGES`, `AGENT_CONVERSATION_WINDOW_MINUTES`, `AGENT_BUSINESS_DAILY_TURNS`. 8 tests (6 fail without it), suite 2005 passed. Not done: token-based budget and AI spend hard-stop (DAT-H1, owner decision); the consent classifier call still reads the uncapped text. Found on the way: FEAT-H2 closed-hours notice crashed ("Array to string") when the chat language was recorded by the bot and the owner had no fallback message; fixed in `release/qa-batch-2` @ `2bca879` with a regression test.
 
 ### P1
 
@@ -326,3 +326,4 @@ Format: **Where** · **Problem** · **Fix**. File paths are under `backend/` unl
 | 2026-10-29 | OPS-F3 fixed on branch `fix/ops-f3-frontend-deploy-gate` @ `53eb117` (production frontend deploy runs tests, concurrency group). Owner allowed Claude to merge PR 1 and PR 2 after 2026-11-01. |
 | 2026-10-29 | BOT-E2 fixed on branch `fix/bot-e2-crash-retry` @ `7c27034` (crashed worker no longer repeats a turn that changed the cart); now part of `release/qa-batch-2` @ `7c27034`. |
 | 2026-10-29 | Local test branch `test/local-qa-batch-2` @ `38565c4` (local branch + release batch + `local:dashboard-user` / `local:chat`), guide `docs/LOCAL_TEST_QA_BATCH_2.md` on that branch. Backend suite 2010 passed. |
+| 2026-10-30 | BOT-E7 (AI usage limits) on `feat/bot-e7-ai-limits` @ `f6b3c0f`; FEAT-H2 closed-notice language bug fixed @ `2bca879`; `release/qa-batch-2` now at `f6b3c0f`. |
