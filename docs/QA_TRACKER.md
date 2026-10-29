@@ -325,3 +325,4 @@ Format: **Where** · **Problem** · **Fix**. File paths are under `backend/` unl
 | 2026-10-29 | `docs/PR_MERGE_ORDER.md` added: 2 PRs only (`ci/save-actions-minutes`, then `release/qa-batch-2` @ `718c7f7`, all fixes combined, backend 1989 / frontend 710 passed). |
 | 2026-10-29 | OPS-F3 fixed on branch `fix/ops-f3-frontend-deploy-gate` @ `53eb117` (production frontend deploy runs tests, concurrency group). Owner allowed Claude to merge PR 1 and PR 2 after 2026-11-01. |
 | 2026-10-29 | BOT-E2 fixed on branch `fix/bot-e2-crash-retry` @ `7c27034` (crashed worker no longer repeats a turn that changed the cart); now part of `release/qa-batch-2` @ `7c27034`. |
+| 2026-10-29 | Local test branch `test/local-qa-batch-2` @ `38565c4` (local branch + release batch + `local:dashboard-user` / `local:chat`), guide `docs/LOCAL_TEST_QA_BATCH_2.md` on that branch. Backend suite 2010 passed. |
