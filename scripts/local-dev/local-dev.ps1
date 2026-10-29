@@ -98,7 +98,21 @@ switch ($Action) {
 
         New-Item -ItemType Directory -Force $stateDir | Out-Null
         $api = Start-Process php -ArgumentList 'artisan', 'serve', '--host=127.0.0.1', '--port=8000' -WorkingDirectory $backend -PassThru -WindowStyle Hidden -RedirectStandardOutput (Join-Path $stateDir 'api.log') -RedirectStandardError (Join-Path $stateDir 'api.err.log')
+        # Meta fetches menu flyers from the link the worker puts in the message, so the worker (only) gets the
+        # public tunnel address as ASSET_URL. The API keeps local URLs, which the dashboard can load; ngrok's
+        # browser warning page would break images in the browser.
+        $publicAssetUrl = $null
+        if ($Tunnel) {
+            $cfg = if ($NgrokConfig) { $NgrokConfig } else { Join-Path (Split-Path $repo -Parent) 'WhatsappAgent
+grok.yml' }
+            if (Test-Path $cfg) {
+                $d = ((Get-Content $cfg | Where-Object { $_ -match '^\s*domain:' } | Select-Object -First 1) -replace '^\s*domain:\s*', '').Trim()
+                if ($d) { $publicAssetUrl = "https://$d" }
+            }
+        }
+        if ($publicAssetUrl) { $env:ASSET_URL = $publicAssetUrl }
         $worker = Start-Process php -ArgumentList 'artisan', 'queue:work', '--sleep=1', '--tries=1', '--timeout=120' -WorkingDirectory $backend -PassThru -WindowStyle Hidden -RedirectStandardOutput (Join-Path $stateDir 'worker.log') -RedirectStandardError (Join-Path $stateDir 'worker.err.log')
+        Remove-Item Env:ASSET_URL -ErrorAction SilentlyContinue
         $record = [ordered]@{ api = $api.Id; worker = $worker.Id; ngrok = $null }
 
         if ($Tunnel) {
