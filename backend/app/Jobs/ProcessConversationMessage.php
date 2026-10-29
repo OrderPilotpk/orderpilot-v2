@@ -1297,7 +1297,7 @@ class ProcessConversationMessage implements ShouldQueue
         $open = $status['today_open_time'] ?? null;
         $close = $status['today_close_time'] ?? null;
         $hasTimes = filled($open) && filled($close);
-        $language = (string) (($conversation->metadata ?? [])[ConversationLanguage::METADATA_KEY] ?? '');
+        $language = (string) ConversationLanguage::storedFor($conversation);
 
         return match ($language) {
             'english' => $hasTimes
