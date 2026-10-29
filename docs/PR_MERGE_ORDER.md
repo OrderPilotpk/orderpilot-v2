@@ -1,13 +1,13 @@
 # PR banane aur merge karne ka order
 
-Last updated: 2026-10-29. Roman Urdu mein, simple steps. Har step ka kaam aap ka hai (PR banana aur merge karna). Claude PR merge ya deploy nahi karta.
+Last updated: 2026-10-29. `release/qa-batch-2` ab `7b23af8` par hai. Roman Urdu mein, simple steps. Aap ne 2026-10-29 ko ijazat di hai ke **1 November ke baad Claude khud PR 1 phir PR 2 develop mein merge karega** (sirf ye do; production, Meta webhook aur AWS ko haath nahi lagayega). Agar aap khud merge karna chahein to neeche ke steps wohi hain.
 
 ## Pehle ye samajh lein
 
 - GitHub Actions ke minutes **1 November** ko reset honge. Us se pehle sirf 10% (~197 min) bache hain, aur budget `$0` hai, is liye minutes khatam hone par Actions ruk jayega (koi bill nahi).
 - Har PR par CI chalti hai, aur har merge ke baad staging deploy chalta hai (~20 min). Isliye maine saare fixes **sirf 2 PR** mein jama kar diye hain.
 - Dono PR ka base **`develop`** hona chahiye.
-- Local par maine in dono ko `develop` ke upar merge karke poori tests chalayi hain: backend **1989 pass**, frontend **710 pass**, TypeScript clean. Koi conflict nahi.
+- Local par maine in dono ko `develop` ke upar merge karke poori tests chalayi hain: backend **1989 pass** (+3 static tests OPS-F3 ke), frontend **710 pass**, TypeScript clean. Koi conflict nahi.
 
 ## Order (1 November ke baad)
 
@@ -19,7 +19,7 @@ Kya karta hai: CI ke minutes bachata hai (purani run cancel, docs-only change pa
 2. **CI green hone ka intezar karein, phir Merge karein.**
 3. **Staging deploy ki zaroorat nahi** (sirf CI file badli hai, backend/frontend nahi). Agar deploy chale to chalne dein.
 
-### PR 2: `release/qa-batch-2` (bada, 9 fixes ek saath)
+### PR 2: `release/qa-batch-2` (bada, 10 fixes ek saath)
 
 Kya shamil hai (saare ek hi PR mein):
 
@@ -32,6 +32,7 @@ Kya shamil hai (saare ek hi PR mein):
 | BOT-E1 | WhatsApp send fail hone par retry aur chat flag |
 | SEC-B1 | Logo/flyer upload ki extension content se, nginx rule |
 | OPS-F4 | `.dockerignore` aur worker `stopTimeout` 120 |
+| OPS-F3 | Production frontend deploy se pehle `npm test`, aur deploys ek saath nahi chalte |
 | BUG-H1 | Opening/closing time ab save hota hai, time box sahi dikhta hai |
 | FEAT-H2 | Naya option: "Reply only during opening hours" (default OFF) |
 
