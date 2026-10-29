@@ -122,9 +122,24 @@ class AiOnlyDuringOpenHoursTest extends TestCase
         $this->assertStringContainsString('10:00 PM', $reply->content);
 
         $english = $this->restaurant(['ai_only_during_open_hours' => true]);
-        $english->conversation->update(['metadata' => array_merge($english->conversation->metadata ?? [], [ConversationLanguage::METADATA_KEY => 'english'])]);
+        $english->conversation->update(['metadata' => array_merge($english->conversation->metadata ?? [], [ConversationLanguage::METADATA_KEY => ['language' => 'english', 'message_id' => 'x']])]);
         [$reply] = $this->turn($english->conversation, 'Are you open?');
         $this->assertStringStartsWith('We are closed right now.', $reply->content);
+    }
+
+    public function test_the_default_notice_works_with_the_language_the_bot_itself_recorded(): void
+    {
+        $fixture = $this->restaurant(['ai_only_during_open_hours' => true]);
+        $this->at(self::OPEN_AT);
+        $this->turn($fixture->conversation, 'Do you have pizza and what are your timings please?');
+        $this->assertIsArray($fixture->conversation->fresh()->metadata[ConversationLanguage::METADATA_KEY], 'The bot stores the language as an array.');
+
+        Carbon::setTestNow(Carbon::parse(self::CLOSED_AT, 'Asia/Karachi')->addDay());
+        [$reply, $llm] = $this->turn($fixture->conversation, 'Are you open now?');
+
+        $this->assertSame('closed_hours_notice', $reply->metadata['error_type']);
+        $this->assertStringStartsWith('We are closed right now.', $reply->content);
+        $this->assertSame([], $llm->requests);
     }
 
     public function test_when_on_and_open_the_bot_answers_normally(): void
