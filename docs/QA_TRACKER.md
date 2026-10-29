@@ -322,3 +322,4 @@ Format: **Where** · **Problem** · **Fix**. File paths are under `backend/` unl
 | 2026-10-29 | SEC-B1 re-rated P0 to P2 (Laravel already blocks PHP names) and fixed on branch `fix/sec-b1-upload-extension` @ `3af2c1f`. |
 | 2026-10-29 | OPS-F4 part 1 fixed on branch `fix/ops-f4-container-hardening` @ `53ee480` (.dockerignore, worker stopTimeout 120). OPS-F4b (non-root) added as DECISION. |
 | 2026-10-29 | BUG-H1 (business hours do not save) fixed on `fix/business-hours-save` @ `f3b34ca`; FEAT-H2 (AI only while open, default off) on `feat/ai-only-during-open-hours` @ `f13b9a2`, stacked on BUG-H1. |
+| 2026-10-29 | `docs/PR_MERGE_ORDER.md` added: 2 PRs only (`ci/save-actions-minutes`, then `release/qa-batch-2` @ `718c7f7`, all fixes combined, backend 1989 / frontend 710 passed). |
