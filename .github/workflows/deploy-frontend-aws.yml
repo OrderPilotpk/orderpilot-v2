@@ -13,6 +13,11 @@ permissions:
   id-token: write
   contents: read
 
+# Two production deploys must never write to the bucket at the same time.
+concurrency:
+  group: orderpilot-frontend-prod
+  cancel-in-progress: false
+
 env:
   AWS_REGION: ap-south-1
   S3_BUCKET: orderpilot-frontend-prod-074494041605
@@ -38,6 +43,10 @@ jobs:
       - name: Install dependencies
         working-directory: frontend
         run: npm ci
+
+      - name: Run frontend tests
+        working-directory: frontend
+        run: npm test
 
       - name: Build frontend
         working-directory: frontend
