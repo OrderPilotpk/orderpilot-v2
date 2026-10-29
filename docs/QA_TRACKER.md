@@ -23,10 +23,10 @@ for p in P0 P1 P2; do for s in OPEN WIP BRANCH DECISION DONE WONTFIX; do printf 
 
 | | OPEN | WIP | BRANCH | DECISION | DONE | Total |
 |---|---|---|---|---|---|---|
-| **P0** | 5 | 0 | 8 | 3 | 0 | 16 |
+| **P0** | 4 | 0 | 9 | 3 | 0 | 16 |
 | **P1** | 39 | 0 | 3 | 2 | 0 | 44 |
 | **P2** | 33 | 0 | 3 | 0 | 0 | 36 |
-| **All** | 77 | 0 | 14 | 5 | 0 | **96** |
+| **All** | 76 | 0 | 15 | 5 | 0 | **96** |
 
 ## Already finished before this audit (merged into `develop`)
 
@@ -69,7 +69,7 @@ Not merged yet: routing fix `a4fe904` (SES-1), Phase A local tooling + local rec
 | FEAT-H2 | P2 | Low | M | BRANCH | VERIFIED | Optional setting: AI answers only while the business is open (default off) | `feat/ai-only-during-open-hours` @ `f13b9a2` (stacked on BUG-H1) |
 | OPS-F3 | P0 | High | S | BRANCH | VERIFIED | Frontend deploy runs build only: no tests, no CI gate | `fix/ops-f3-frontend-deploy-gate` @ `53eb117` |
 | BOT-E1 | P0 | High | S | BRANCH | VERIFIED | Outbound send failures are silent, never retried, owner not alerted | `fix/bot-e1-send-retry` @ `b309870` |
-| BOT-E2 | P0 | High | M | OPEN | AUDITOR | A job retry reruns the whole Kernel turn (duplicate cart changes, or silence) | |
+| BOT-E2 | P0 | High | M | BRANCH | VERIFIED | A job retry reruns the whole Kernel turn (duplicate cart changes, or silence) | `fix/bot-e2-crash-retry` @ `7c27034` (in `release/qa-batch-2`) |
 | BOT-E5 | P0 | Medium | S-M | BRANCH | VERIFIED | English orders ("I want 2 chicken biryani") are detected as Roman Urdu | `fix/bot-e5-language-detection` @ `50d5acb` |
 | BOT-E7 | P0 | High | M | OPEN | VERIFIED | No per-business or per-customer limit on managed AI usage | |
 | SEC-A3 | P1 | Medium | M | OPEN | AUDITOR | No per-account login lockout; superadmin has no 2FA | |
@@ -213,7 +213,7 @@ Format: **Where** · **Problem** · **Fix**. File paths are under `backend/` unl
 
 **BOT-E1 Silent send failures.** Where: `MetaCloudGateway.php:223-260` returns `success=false` on any error; `SendWhatsAppMessage.php:195-216` marks the message `failed` without throwing. Observed live this session: one failure, no retry, no alert. Fix: throw on retryable errors (429, 5xx, timeout) so `$tries/$backoff` apply; on final failure flag the conversation and alert the owner. **Fixed on branch `fix/bot-e1-send-retry` (@ `b309870`):** the Meta gateway marks 429, 5xx and connection failures `retryable`; the send job hands itself back with the existing 2/5/10 s backoff (message stays queued), and the last attempt or a permanent failure marks it failed and sets the chat to `needs_attention` (also for disconnected WhatsApp and disabled transport). A reply that follows a checkout summary waits while the summary is being retried. 12 new tests (7 fail on the old code), 199 related tests pass. Trade-off: after a timeout Meta may rarely have accepted the message, so a retry can duplicate it. Not done: a push/email alert to the owner (only the existing `needs_attention` flag); the log lines still contain phone numbers (BOT-E14, SEC-B3). Needs: review and merge.
 
-**BOT-E2 Retry reruns a turn.** *Partly mitigated by PRF-D2 (a timed-out or failed turn is no longer re-run); the idempotency key for draft changes is still open.* Problem: if a worker dies after a cart change, the retry re-executes the turn on the same inbound; `add_to_order` has no idempotency key, so "2 biryani" can become 4; if all tries fail the AiRun stays `running`. Fix: key draft changes on inbound id + call id; set timeouts (PRF-D2/D3); add `failed()`. Check prod `retry_after`.
+**BOT-E2 Retry reruns a turn.** *Partly mitigated by PRF-D2 (a timed-out or failed turn is no longer re-run); the idempotency key for draft changes is still open.* Problem: if a worker dies after a cart change, the retry re-executes the turn on the same inbound; `add_to_order` has no idempotency key, so "2 biryani" can become 4; if all tries fail the AiRun stays `running`. Fix: key draft changes on inbound id + call id; set timeouts (PRF-D2/D3); add `failed()`. Check prod `retry_after`. **Fixed on branch `fix/bot-e2-crash-retry` (@ `7c27034`, stacked on `release/qa-batch-2` because it uses PRF-D2's `failed()`):** reproduced (retry made "2 zinger" into 4 in the cart). The tracker's idea of a key on the model's tool-call id would not work, since those ids differ on every attempt. Instead, before the bot runs, a leftover `running` AiRun for the same message (the conversation lock proves it is a dead attempt) is checked: if the cart or order draft was touched after it started, the turn is not repeated, the customer gets the fallback reply and the chat is flagged `needs_attention`; if nothing changed, the dead run is closed and the message is answered normally. No migration. 4 tests (2 fail on old code), backend suite 1996 passed. Limit: staff continues the chat; the bot does not resume mid-order by itself.
 
 **BOT-E5 Language detection.** Where: `app/Domain/AI/Services/CustomerLanguageResolver.php:218-260`, switch rule in `app/Domain/Agent/ConversationLanguage.php`. Verified by running it: "I want 2 chicken biryani please", "can I order a karahi", "add 2 biryani and a naan" all return `roman_urdu`. Problem: food names (biryani, karahi, naan…) are counted as Roman Urdu markers and ties go to Roman Urdu; the Kernel switches language on any message of 3+ words and stores it. Fix: remove food names and ambiguous words from the markers, add English function words, break ties toward the previous language. **Fixed on branch `fix/bot-e5-language-detection` (@ `50d5acb`):** dish names and English homographs (`main`, `per`, `sir`, `boss`, `ham`) are no longer markers, English markers gain everyday ordering words, clear Roman Urdu words added, a tie keeps the conversation's current language (no context: Roman Urdu as before). Short real-chat markers (`de`, `do`, `da`, `ap`, `ha`, `han`) deliberately stay because existing staging regression tests need them. 25 new tests (11 fail on the old code), 474 related tests pass. Also explains why live scenario `q02` failed (SES-8). Known limit: a one-word English message in an established Roman Urdu chat does not switch (3-word rule, unchanged). Needs: review and merge.
 
@@ -324,3 +324,4 @@ Format: **Where** · **Problem** · **Fix**. File paths are under `backend/` unl
 | 2026-10-29 | BUG-H1 (business hours do not save) fixed on `fix/business-hours-save` @ `f3b34ca`; FEAT-H2 (AI only while open, default off) on `feat/ai-only-during-open-hours` @ `f13b9a2`, stacked on BUG-H1. |
 | 2026-10-29 | `docs/PR_MERGE_ORDER.md` added: 2 PRs only (`ci/save-actions-minutes`, then `release/qa-batch-2` @ `718c7f7`, all fixes combined, backend 1989 / frontend 710 passed). |
 | 2026-10-29 | OPS-F3 fixed on branch `fix/ops-f3-frontend-deploy-gate` @ `53eb117` (production frontend deploy runs tests, concurrency group). Owner allowed Claude to merge PR 1 and PR 2 after 2026-11-01. |
+| 2026-10-29 | BOT-E2 fixed on branch `fix/bot-e2-crash-retry` @ `7c27034` (crashed worker no longer repeats a turn that changed the cart); now part of `release/qa-batch-2` @ `7c27034`. |
