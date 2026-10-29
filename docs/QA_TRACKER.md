@@ -23,10 +23,10 @@ for p in P0 P1 P2; do for s in OPEN WIP BRANCH DECISION DONE WONTFIX; do printf 
 
 | | OPEN | WIP | BRANCH | DECISION | DONE | Total |
 |---|---|---|---|---|---|---|
-| **P0** | 6 | 0 | 7 | 3 | 0 | 16 |
+| **P0** | 5 | 0 | 8 | 3 | 0 | 16 |
 | **P1** | 39 | 0 | 3 | 2 | 0 | 44 |
 | **P2** | 33 | 0 | 3 | 0 | 0 | 36 |
-| **All** | 78 | 0 | 13 | 5 | 0 | **96** |
+| **All** | 77 | 0 | 14 | 5 | 0 | **96** |
 
 ## Already finished before this audit (merged into `develop`)
 
@@ -67,7 +67,7 @@ Not merged yet: routing fix `a4fe904` (SES-1), Phase A local tooling + local rec
 | OPS-F5 | P1 | Medium | S | BRANCH | VERIFIED | GitHub Actions minutes at 90% (1,803 of 2,000): every merged PR runs the same tests 3 to 4 times | `ci/save-actions-minutes` @ `0363009` |
 | BUG-H1 | P1 | Medium | S | BRANCH | VERIFIED | Opening/closing time in Settings never saves, and the time boxes show `--:--` | `fix/business-hours-save` @ `f3b34ca` |
 | FEAT-H2 | P2 | Low | M | BRANCH | VERIFIED | Optional setting: AI answers only while the business is open (default off) | `feat/ai-only-during-open-hours` @ `f13b9a2` (stacked on BUG-H1) |
-| OPS-F3 | P0 | High | S | OPEN | VERIFIED | Frontend deploy runs build only: no tests, no CI gate | |
+| OPS-F3 | P0 | High | S | BRANCH | VERIFIED | Frontend deploy runs build only: no tests, no CI gate | `fix/ops-f3-frontend-deploy-gate` @ `53eb117` |
 | BOT-E1 | P0 | High | S | BRANCH | VERIFIED | Outbound send failures are silent, never retried, owner not alerted | `fix/bot-e1-send-retry` @ `b309870` |
 | BOT-E2 | P0 | High | M | OPEN | AUDITOR | A job retry reruns the whole Kernel turn (duplicate cart changes, or silence) | |
 | BOT-E5 | P0 | Medium | S-M | BRANCH | VERIFIED | English orders ("I want 2 chicken biryani") are detected as Roman Urdu | `fix/bot-e5-language-detection` @ `50d5acb` |
@@ -209,7 +209,7 @@ Format: **Where** · **Problem** · **Fix**. File paths are under `backend/` unl
 
 **OPS-F2b Laravel 12.** Laravel 11 is end of life: every open advisory (critical TokenGuard bypass, high/low/medium mail, signed URL, debug page XSS) is fixed only in 12.69+ or 13.30+. The critical TokenGuard one does not apply to us (Sanctum is used, see OPS-F1), the rest are low exposure. Decision pending from owner: when to schedule the 11 to 12 upgrade (own branch, full regression, staging soak). After it, add `composer audit --locked` to CI.
 
-**OPS-F3 Frontend deploy.** Where: `.github/workflows/deploy-frontend-aws.yml`. Problem: on push it runs `npm ci` and `npm run build` only, then syncs to S3 and invalidates CloudFront; no tests, no dependency on CI, no concurrency group. Fix: add `npm test` and `tsc`, require CI to pass, add `concurrency`, use an approval environment.
+**OPS-F3 Frontend deploy.** Where: `.github/workflows/deploy-frontend-aws.yml`. Problem: on push it runs `npm ci` and `npm run build` only, then syncs to S3 and invalidates CloudFront; no tests, no dependency on CI, no concurrency group. Fix: add `npm test` and `tsc`, require CI to pass, add `concurrency`, use an approval environment. **Fixed on branch `fix/ops-f3-frontend-deploy-gate` (@ `53eb117`):** production workflow now runs `npm test` before the build and has a `concurrency` group (no cancel). `tsc` was already part of `npm run build`. Staging unchanged (saves Actions minutes). 3 static tests (2 fail on the old workflow). Not done: GitHub approval environment (owner can add required reviewers under Settings > Environments, then add `environment: production` to the job) and a hard dependency on the CI workflow. Will first run on the next push to `main`.
 
 **BOT-E1 Silent send failures.** Where: `MetaCloudGateway.php:223-260` returns `success=false` on any error; `SendWhatsAppMessage.php:195-216` marks the message `failed` without throwing. Observed live this session: one failure, no retry, no alert. Fix: throw on retryable errors (429, 5xx, timeout) so `$tries/$backoff` apply; on final failure flag the conversation and alert the owner. **Fixed on branch `fix/bot-e1-send-retry` (@ `b309870`):** the Meta gateway marks 429, 5xx and connection failures `retryable`; the send job hands itself back with the existing 2/5/10 s backoff (message stays queued), and the last attempt or a permanent failure marks it failed and sets the chat to `needs_attention` (also for disconnected WhatsApp and disabled transport). A reply that follows a checkout summary waits while the summary is being retried. 12 new tests (7 fail on the old code), 199 related tests pass. Trade-off: after a timeout Meta may rarely have accepted the message, so a retry can duplicate it. Not done: a push/email alert to the owner (only the existing `needs_attention` flag); the log lines still contain phone numbers (BOT-E14, SEC-B3). Needs: review and merge.
 
@@ -323,3 +323,4 @@ Format: **Where** · **Problem** · **Fix**. File paths are under `backend/` unl
 | 2026-10-29 | OPS-F4 part 1 fixed on branch `fix/ops-f4-container-hardening` @ `53ee480` (.dockerignore, worker stopTimeout 120). OPS-F4b (non-root) added as DECISION. |
 | 2026-10-29 | BUG-H1 (business hours do not save) fixed on `fix/business-hours-save` @ `f3b34ca`; FEAT-H2 (AI only while open, default off) on `feat/ai-only-during-open-hours` @ `f13b9a2`, stacked on BUG-H1. |
 | 2026-10-29 | `docs/PR_MERGE_ORDER.md` added: 2 PRs only (`ci/save-actions-minutes`, then `release/qa-batch-2` @ `718c7f7`, all fixes combined, backend 1989 / frontend 710 passed). |
+| 2026-10-29 | OPS-F3 fixed on branch `fix/ops-f3-frontend-deploy-gate` @ `53eb117` (production frontend deploy runs tests, concurrency group). Owner allowed Claude to merge PR 1 and PR 2 after 2026-11-01. |
