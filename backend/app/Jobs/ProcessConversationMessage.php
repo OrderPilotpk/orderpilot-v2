@@ -5,6 +5,7 @@ namespace App\Jobs;
 use App\Domain\Agent\ConversationLanguage;
 use App\Domain\Agent\Integration\AgentKernelConversationHandler;
 use App\Domain\Agent\Integration\AgentKernelRouting;
+use App\Domain\Agent\Integration\AgentUsageLimits;
 use App\Domain\AI\Contracts\ChatbotEngine;
 use App\Domain\AI\Metering\AiMeteringUnavailableException;
 use App\Domain\AI\Metering\AiProviderAttemptFinalizationException;
@@ -228,6 +229,11 @@ class ProcessConversationMessage implements ShouldQueue
 
             // Optional owner setting: outside opening hours the bot stays quiet and sends one closed notice.
             if ($this->answerWithClosedNotice($conversation, $message)) {
+                return;
+            }
+
+            // Cost guards: too many messages from one chat, or the business used up its daily bot budget.
+            if ($this->answerWithLimitNotice($conversation, $message)) {
                 return;
             }
 
@@ -1244,6 +1250,50 @@ class ProcessConversationMessage implements ShouldQueue
         $this->failed(new RuntimeException('Previous attempt stopped after changing the order draft; not repeating the turn.'));
 
         return true;
+    }
+
+    /**
+     * Stops the bot before any model call when one chat floods it or the business reached its daily budget.
+     * A notice goes out at most once per window; messages in between get no reply.
+     *
+     * @return bool true when the message is handled here and the bot must not run
+     */
+    private function answerWithLimitNotice(Conversation $conversation, Message $message): bool
+    {
+        $limits = app(AgentUsageLimits::class);
+
+        if ($limits->conversationRateExceeded($conversation, $message)) {
+            $window = max(1, (int) Config::get('agent.limits.conversation_window_minutes', 10));
+            Log::warning("ProcessConversationMessage: conversation {$conversation->id} exceeded the message rate limit; the bot is not run.");
+            if (! $limits->noticeAlreadySent($conversation, AgentUsageLimits::NOTICE_RATE, $window)) {
+                $this->sendDeterministicReply($conversation, $limits->noticeText($conversation, AgentUsageLimits::NOTICE_RATE), [
+                    'error_type' => AgentUsageLimits::NOTICE_RATE,
+                    'is_deterministic' => true,
+                    'source_message_id' => (string) $message->id,
+                    'reply_to_message_id' => (string) $message->id,
+                ]);
+            }
+
+            return true;
+        }
+
+        if ($conversation->business && $limits->businessBudgetReached($conversation->business)) {
+            Log::warning("ProcessConversationMessage: business {$conversation->business_id} reached its daily bot budget; the bot is not run.");
+            $conversation->update(['ai_status' => 'needs_attention']);
+            if (! $limits->noticeAlreadySent($conversation, AgentUsageLimits::NOTICE_BUDGET, 60)) {
+                $owner = ($conversation->business->metadata ?? [])['fallback_message'] ?? null;
+                $this->sendDeterministicReply($conversation, $limits->noticeText($conversation, AgentUsageLimits::NOTICE_BUDGET, $owner), [
+                    'error_type' => AgentUsageLimits::NOTICE_BUDGET,
+                    'is_deterministic' => true,
+                    'source_message_id' => (string) $message->id,
+                    'reply_to_message_id' => (string) $message->id,
+                ]);
+            }
+
+            return true;
+        }
+
+        return false;
     }
 
     /**

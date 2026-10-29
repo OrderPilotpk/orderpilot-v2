@@ -5,6 +5,7 @@ namespace App\Domain\Agent;
 use App\Domain\Agent\Capabilities\CapabilityRegistry;
 use App\Domain\Agent\Capabilities\ProvidesConversationState;
 use App\Domain\Agent\Capabilities\ResolvedCapabilities;
+use App\Domain\Agent\Integration\AgentUsageLimits;
 use App\Domain\AI\DTOs\AiMessage;
 use App\Domain\AI\DTOs\AiMessagePart;
 use App\Domain\AI\Services\ConversationSessionManager;
@@ -150,7 +151,7 @@ class ContextBuilder
                     'image' => $role === 'user' ? '[The customer sent an image]' : '[An image was sent to the customer]',
                     'document' => $role === 'user' ? '[The customer sent a document]' : '[A document was sent to the customer]',
                     'audio', 'voice' => '[Voice message]',
-                    default => trim((string) $m->content),
+                    default => app(AgentUsageLimits::class)->cap(trim((string) $m->content)),
                 };
 
                 return $text === '' ? null : new AiMessage($role, [AiMessagePart::text($text)]);

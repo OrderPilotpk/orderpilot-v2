@@ -39,6 +39,27 @@ return [
 
     /*
     |--------------------------------------------------------------------------
+    | Usage limits (cost guards, applied before any model call)
+    |--------------------------------------------------------------------------
+    |
+    | max_inbound_chars: the model reads at most this much of one customer message
+    |   (the stored message is untouched).
+    | conversation_messages / conversation_window_minutes: more customer messages than
+    |   this in the window get one polite notice and no bot reply. 0 turns it off.
+    | business_daily_turns: bot turns per business per day (business time zone).
+    |   0 (default) = no daily budget. Reaching it sends one notice an hour per chat and
+    |   flags the chat for staff.
+    |
+    */
+    'limits' => [
+        'max_inbound_chars' => (int) env('AGENT_MAX_INBOUND_CHARS', 2000),
+        'conversation_messages' => (int) env('AGENT_CONVERSATION_MESSAGES', 20),
+        'conversation_window_minutes' => (int) env('AGENT_CONVERSATION_WINDOW_MINUTES', 10),
+        'business_daily_turns' => (int) env('AGENT_BUSINESS_DAILY_TURNS', 0),
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
     | Restaurant ordering pack (Phase 2: transactional, test conversations only)
     |--------------------------------------------------------------------------
     |
