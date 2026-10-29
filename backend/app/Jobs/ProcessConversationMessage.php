@@ -24,6 +24,7 @@ use App\Domain\Restaurant\Services\PaymentMethodResolver;
 use App\Domain\Restaurant\Services\RestaurantCartService;
 use App\Events\ConversationUpdated;
 use App\Events\MessageCreated;
+use App\Models\AgentTransaction;
 use App\Models\AiRun;
 use App\Models\Cart;
 use App\Models\Conversation;
@@ -45,6 +46,7 @@ use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
+use RuntimeException;
 use Throwable;
 
 class ProcessConversationMessage implements ShouldQueue
@@ -215,6 +217,12 @@ class ProcessConversationMessage implements ShouldQueue
             if ($existingRun || $alreadyAnswered) {
                 Log::info("Duplicate AI run/reply skipped for message: {$message->id}");
 
+                return;
+            }
+
+            // A worker that died mid-turn leaves its run 'running'. If that turn already changed the order
+            // draft, running the turn again could add the same items twice: hand the chat to staff instead.
+            if ($this->previousAttemptChangedTheOrder($conversation, $message)) {
                 return;
             }
 
@@ -1202,6 +1210,40 @@ class ProcessConversationMessage implements ShouldQueue
         }
 
         return $aiMessage;
+    }
+
+    /**
+     * The conversation lock guarantees nobody else is running this conversation, so a run for this message
+     * that is still 'running' belongs to an attempt that died (deploy, out of memory). When the cart or the
+     * order draft was touched after that run started, the model would repeat the same changes on retry.
+     *
+     * @return bool true when the message was handed over (fallback sent, chat flagged) and must not run again
+     */
+    private function previousAttemptChangedTheOrder(Conversation $conversation, Message $message): bool
+    {
+        $stale = AiRun::where('conversation_id', $conversation->id)
+            ->where('message_id', $message->id)
+            ->where('status', 'running')
+            ->oldest('created_at')
+            ->first();
+        if (! $stale) {
+            return false;
+        }
+
+        $changed = AgentTransaction::where('conversation_id', $conversation->id)->where('updated_at', '>=', $stale->created_at)->exists()
+            || Cart::where('conversation_id', $conversation->id)->where('updated_at', '>=', $stale->created_at)->exists();
+
+        if (! $changed) {
+            // Nothing happened before it died: safe to answer from scratch.
+            AiRun::where('conversation_id', $conversation->id)->where('message_id', $message->id)->where('status', 'running')
+                ->update(['status' => 'failed', 'error_message' => 'Worker stopped before changing anything; message retried.']);
+
+            return false;
+        }
+
+        $this->failed(new RuntimeException('Previous attempt stopped after changing the order draft; not repeating the turn.'));
+
+        return true;
     }
 
     /**
