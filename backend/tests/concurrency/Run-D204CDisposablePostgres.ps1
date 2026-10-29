@@ -32,6 +32,13 @@ function Invoke-D204CDocker { param([string[]]$Arguments)
     if ($LASTEXITCODE -ne 0) { throw "Docker command failed: $($Arguments[0]) $($Arguments[1]) - $output" }
     return ($output | Out-String).Trim()
 }
+function Get-D204CRunLabel { param([string]$Container)
+    # Avoid nested quotes inside a Go template: Windows PowerShell's native
+    # argument quoting can strip them before Docker's template parser sees them.
+    $labelsJson = Invoke-D204CDocker -Arguments @('inspect','--format','{{json .Config.Labels}}',$Container)
+    $labels = $labelsJson | ConvertFrom-Json
+    return [string]$labels.'orderpilot.d204c.run'
+}
 function Invoke-D204CPhp { param([string[]]$Arguments)
     & php @Arguments 2>&1 | Tee-Object -FilePath $logPath -Append
     if ($LASTEXITCODE -ne 0) { throw "PHP validation failed: $($Arguments[0])" }
@@ -46,7 +53,7 @@ try {
         '--env','POSTGRES_HOST_AUTH_METHOD=trust',$image)
     if ($containerId -notmatch '^[a-f0-9]{64}$') { throw 'New container did not return a full container ID.' }
     $verifiedId = Invoke-D204CDocker -Arguments @('inspect','--format','{{.Id}}',$containerName)
-    $label = Invoke-D204CDocker -Arguments @('inspect','--format','{{index .Config.Labels "orderpilot.d204c.run"}}',$containerName)
+    $label = Get-D204CRunLabel -Container $containerName
     if ($verifiedId -ne $containerId -or $label -ne $runId) { throw 'New disposable container identity mismatch.' }
     $imageId = Invoke-D204CDocker -Arguments @('inspect','--format','{{.Image}}',$containerName)
     $serverAddress = Invoke-D204CDocker -Arguments @('inspect','--format','{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}',$containerName)
@@ -80,7 +87,10 @@ try {
     $env:DB_PORT = $hostPort
     $env:DB_DATABASE = $dbName
     $env:DB_USERNAME = $roleName
-    $env:DB_PASSWORD = ''
+    # .env files can repopulate an unset DB_PASSWORD on Windows. Use this
+    # run-specific sentinel; the disposable PostgreSQL role uses local trust
+    # auth and has no password, so this value is never an actual credential.
+    $env:DB_PASSWORD = $nonce
     $env:MAIL_MAILER = 'array'
     $env:QUEUE_CONNECTION = 'sync'
     $env:D204C_DISPOSABLE_PG = '1'
@@ -98,6 +108,7 @@ try {
     # PHPUnit RefreshDatabase recreates the disposable schema and removes the
     # run-specific identity table. Run guarded concurrency before PHPUnit.
     Invoke-D204CPhp -Arguments @('tests/concurrency/D204CModelSwitchConcurrency.php','run')
+    Invoke-D204CPhp -Arguments @('tests/concurrency/D204CModelSwitchConcurrency.php','hold-run')
 
     # The tracked PHPUnit configuration forces SQLite. This disposable copy forces PostgreSQL.
     $xml = Get-Content -LiteralPath (Join-Path $backendRoot 'phpunit.xml') -Raw
@@ -105,10 +116,10 @@ try {
     $xml = $xml.Replace('<env name="DB_DATABASE" value=":memory:" force="true"/>',"<env name=`"DB_DATABASE`" value=`"$dbName`" force=`"true`"/>")
     if ($xml -match 'value="sqlite"|value=":memory:"') { throw 'Temporary PHPUnit configuration still selects SQLite.' }
     Set-Content -LiteralPath $configPath -Value $xml -Encoding utf8
-    $featureFiles = @('BillingModelSwitchTest.php','NoTrialMonthlySubscriptionTest.php','CommercialCutoffReconciliationTest.php','TrialExtensionAdminTest.php','SubscriptionPlanChangeTest.php','SubscriptionPaymentLifecycleTest.php','SubscriptionLifecycleTest.php','SubscriptionBillingApiFoundationTest.php') |
+    $featureFiles = @('BillingModelSwitchTest.php','NoTrialMonthlySubscriptionTest.php','CommercialCutoffReconciliationTest.php','TrialExtensionAdminTest.php','SubscriptionPlanChangeTest.php','SubscriptionPaymentLifecycleTest.php','SubscriptionLifecycleTest.php','SubscriptionBillingApiFoundationTest.php','MonthlyBillingRecoveryAccessTest.php','MonthlyFeatureEntitlementTest.php','MonthlyPrepaidAccessEnforcementTest.php') |
         ForEach-Object { "tests/Feature/$_" }
     Invoke-D204CPhp -Arguments (@('vendor/bin/phpunit','--configuration',$configPath) + $featureFiles)
-    Write-Output "D2.04C PASS - focused PostgreSQL tests and ten concurrency scenarios. Log: $logPath"
+    Write-Output "D2.05 PASS - focused PostgreSQL tests, D2.04C regressions and operational-hold concurrency scenarios. Log: $logPath"
 } catch {
     Write-Error "D2.04C FAIL - $($_.Exception.Message). Log: $logPath" -ErrorAction Continue
     $failed = $true
@@ -118,7 +129,7 @@ try {
     if (Test-Path -LiteralPath $markerPath) { Remove-Item -LiteralPath $markerPath -Force }
     try {
         $currentId = Invoke-D204CDocker -Arguments @('inspect','--format','{{.Id}}',$containerName)
-        $currentLabel = Invoke-D204CDocker -Arguments @('inspect','--format','{{index .Config.Labels "orderpilot.d204c.run"}}',$containerName)
+        $currentLabel = Get-D204CRunLabel -Container $containerName
         if ($currentId -match '^[a-f0-9]{64}$' -and $currentLabel -eq $runId -and
             ($containerId -notmatch '^[a-f0-9]{64}$' -or $containerId -eq $currentId)) {
             $null = Invoke-D204CDocker -Arguments @('rm','--force',$currentId)

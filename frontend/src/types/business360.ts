@@ -92,6 +92,8 @@ export interface Business360FeatureAccess {
   planAccess: boolean | null;
   adminOverride: boolean | null;
   finalAccess: boolean;
+  configuredEntitlement?: boolean | null;
+  runtimeAccess?: { state: 'allowed' | 'blocked' | 'configuration_only' | 'not_available'; allowed: boolean | null; reason_code: string | null; reason_codes?: string[]; gate: string };
   overrideReason?: string;
 }
 

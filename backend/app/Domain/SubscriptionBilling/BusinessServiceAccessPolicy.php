@@ -18,61 +18,59 @@ final class BusinessServiceAccessPolicy
 
     public function __construct(private readonly BillingContractResolver $contracts, private readonly SubscriptionLifecycleService $lifecycle) {}
 
-    /** @return array{allowed:bool,reason_code:?string,safe_message:?string} */
+    /** @return array{allowed:bool,reason_code:?string,restriction_codes:array<int,string>,safe_message:?string} */
     public function decide(Business $business, string $capability, ?\Carbon\CarbonInterface $at = null): array
     {
         $at = $at !== null ? CarbonImmutable::instance($at) : CarbonImmutable::now();
         $contract = $this->contracts->resolveForBusinessAt($business->id, $at);
 
         if (! in_array($capability, [self::CAPABILITY_NEW_MANAGED_ORDER, self::CAPABILITY_AI_AUTOMATION], true)) {
-            return ['allowed' => true, 'reason_code' => null, 'safe_message' => null];
-        }
-
-        if (! $business->is_active) {
-            return [
-                'allowed' => false,
-                'reason_code' => 'BUSINESS_SUSPENDED',
-                'safe_message' => MonthlySubscriptionAccessDeniedException::SAFE_MESSAGE,
-            ];
+            return ['allowed' => true, 'reason_code' => null, 'restriction_codes' => [], 'safe_message' => null];
         }
 
         $metadata = $business->metadata ?? [];
         if (is_string($metadata)) {
             $metadata = json_decode($metadata, true) ?? [];
         }
-        $isFinancialHold = ($metadata['operational_hold'] ?? null) === 'financial'
-            || ($metadata['suspension_type'] ?? null) === 'financial'
+        $operationalHold = ($metadata['operational_hold'] ?? null) === 'financial';
+        $isFinancialHold = ($metadata['suspension_type'] ?? null) === 'financial'
             || ($metadata['financial_hold'] ?? false) === true;
-
+        $restrictions = [];
+        if (! $business->is_active) $restrictions[] = 'BUSINESS_SUSPENDED';
+        if ($operationalHold) $restrictions[] = 'OPERATIONAL_HOLD';
         if ($isFinancialHold) {
-            return [
-                'allowed' => false,
-                'reason_code' => $contract?->billing_model === BusinessBillingContract::MODEL_MONTHLY_SUBSCRIPTION
-                    ? 'MONTHLY_PAYMENT_REQUIRED'
-                    : 'FINANCIAL_HOLD',
-                'safe_message' => MonthlySubscriptionAccessDeniedException::SAFE_MESSAGE,
-            ];
+            $restrictions[] = $contract?->billing_model === BusinessBillingContract::MODEL_MONTHLY_SUBSCRIPTION
+                ? 'MONTHLY_PAYMENT_REQUIRED'
+                : 'FINANCIAL_HOLD';
         }
 
         // Contractless and PPO businesses retain their established behavior. They are
         // never inferred to be Monthly from legacy trial/subscription columns.
-        if ($contract?->billing_model !== BusinessBillingContract::MODEL_MONTHLY_SUBSCRIPTION) {
-            return ['allowed' => true, 'reason_code' => null, 'safe_message' => null];
+        if ($contract?->billing_model === BusinessBillingContract::MODEL_MONTHLY_SUBSCRIPTION) {
+            $subscription = BusinessSubscription::query()
+                ->where('business_id', $business->id)
+                ->whereIn('status', BusinessSubscription::NON_TERMINAL_STATUSES)
+                ->orderByDesc('created_at')
+                ->first();
+
+            if (! $subscription || ! $this->hasCurrentMonthlyAccess($subscription, $at)) {
+                $restrictions[] = self::reasonFor($subscription?->status);
+            }
         }
 
-        $subscription = BusinessSubscription::query()
-            ->where('business_id', $business->id)
-            ->whereIn('status', BusinessSubscription::NON_TERMINAL_STATUSES)
-            ->orderByDesc('created_at')
-            ->first();
+        $restrictions = array_values(array_unique($restrictions));
+        if ($restrictions === []) return ['allowed' => true, 'reason_code' => null, 'restriction_codes' => [], 'safe_message' => null];
 
-        if ($subscription && $this->hasCurrentMonthlyAccess($subscription, $at)) {
-            return ['allowed' => true, 'reason_code' => null, 'safe_message' => null];
-        }
-
+        // Preserve the established payment code when payment is genuinely due;
+        // otherwise report an independent operational hold or financial restriction.
+        $reason = in_array('BUSINESS_SUSPENDED', $restrictions, true) ? 'BUSINESS_SUSPENDED'
+            : (in_array('MONTHLY_PAYMENT_REQUIRED', $restrictions, true) ? 'MONTHLY_PAYMENT_REQUIRED'
+                : (in_array('MONTHLY_SUBSCRIPTION_REQUIRED', $restrictions, true) ? 'MONTHLY_SUBSCRIPTION_REQUIRED'
+                    : ($operationalHold ? 'OPERATIONAL_HOLD' : 'FINANCIAL_HOLD')));
         return [
             'allowed' => false,
-            'reason_code' => self::reasonFor($subscription?->status),
+            'reason_code' => $reason,
+            'restriction_codes' => $restrictions,
             'safe_message' => MonthlySubscriptionAccessDeniedException::SAFE_MESSAGE,
         ];
     }

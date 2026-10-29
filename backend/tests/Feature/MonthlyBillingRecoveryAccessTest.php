@@ -212,6 +212,8 @@ class MonthlyBillingRecoveryAccessTest extends TestCase
         $decision = $policy->decide($business, BusinessServiceAccessPolicy::CAPABILITY_NEW_MANAGED_ORDER);
         $this->assertFalse($decision['allowed']);
         $this->assertSame('MONTHLY_PAYMENT_REQUIRED', $decision['reason_code']);
+        $this->assertContains('OPERATIONAL_HOLD', $decision['restriction_codes']);
+        $this->assertContains('MONTHLY_PAYMENT_REQUIRED', $decision['restriction_codes']);
     }
 
     public function test_superadmin_payment_issue_suspension_without_structured_hold_is_strictly_blocked(): void
@@ -269,11 +271,11 @@ class MonthlyBillingRecoveryAccessTest extends TestCase
 
         $orderDecision = $policy->decide($business, BusinessServiceAccessPolicy::CAPABILITY_NEW_MANAGED_ORDER);
         $this->assertFalse($orderDecision['allowed']);
-        $this->assertSame('FINANCIAL_HOLD', $orderDecision['reason_code']);
+        $this->assertSame('OPERATIONAL_HOLD', $orderDecision['reason_code']);
 
         $aiDecision = $policy->decide($business, BusinessServiceAccessPolicy::CAPABILITY_AI_AUTOMATION);
         $this->assertFalse($aiDecision['allowed']);
-        $this->assertSame('FINANCIAL_HOLD', $aiDecision['reason_code']);
+        $this->assertSame('OPERATIONAL_HOLD', $aiDecision['reason_code']);
     }
 
     private function monthlyBusiness(string $suffix, array $attributes = []): Business

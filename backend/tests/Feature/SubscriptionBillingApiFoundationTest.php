@@ -10,14 +10,17 @@ use App\Models\BusinessBillingContract;
 use App\Models\BusinessMember;
 use App\Models\BusinessSubscription;
 use App\Models\CommercialReceivingAccount;
+use App\Models\CommercialAuditRecord;
 use App\Models\Plan;
 use App\Models\SubscriptionInvoice;
 use App\Models\SubscriptionPayment;
 use App\Models\SubscriptionPaymentProof;
+use App\Models\SubscriptionAuditRecord;
 use App\Models\SubscriptionPlanVersion;
 use App\Models\User;
 use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Str;
 use Tests\TestCase;
 
 class SubscriptionBillingApiFoundationTest extends TestCase
@@ -81,6 +84,11 @@ class SubscriptionBillingApiFoundationTest extends TestCase
                 ->assertJsonPath('data.billing_model', $model)
                 ->assertJsonPath('data.subscription', null)
                 ->assertJsonPath('data.payment_submission.eligible', false);
+            $admin = User::factory()->create(['is_superadmin' => true]);
+            $this->actingAs($admin, 'sanctum')->getJson('/api/v1/superadmin/subscription-billing/businesses/'.$business->id)
+                ->assertOk()
+                ->assertJsonPath('data.billing_model', $model)
+                ->assertJsonPath('data.billing_status', null);
         }
     }
 
@@ -163,7 +171,139 @@ class SubscriptionBillingApiFoundationTest extends TestCase
         $this->actingAs($admin, 'sanctum')->getJson('/api/v1/superadmin/subscription-billing/businesses?status=suspended&search=admin-suspended')
             ->assertOk()->assertJsonPath('meta.total', 1)->assertJsonPath('data.0.business.id', $suspendedBusiness->id);
         $this->actingAs($admin, 'sanctum')->getJson('/api/v1/superadmin/subscription-billing/businesses/'.$activeBusiness->id)
-            ->assertOk()->assertJsonPath('data.billing_model', BusinessBillingContract::MODEL_MONTHLY_SUBSCRIPTION);
+            ->assertOk()
+            ->assertJsonPath('data.billing_model', BusinessBillingContract::MODEL_MONTHLY_SUBSCRIPTION)
+            ->assertJsonPath('data.active_staff_count', 0)
+            ->assertJsonStructure(['data' => ['current_contract' => ['id', 'effective_from', 'effective_until'], 'billing_status' => ['state', 'state_label', 'due_today_minor'], 'access' => ['new_managed_orders_allowed', 'restriction_reason'], 'recent_subscription_activity']]);
+    }
+
+    public function test_operational_hold_is_audited_idempotent_and_never_clears_security_or_monthly_payment_gate(): void
+    {
+        $ppo = $this->business('hold-ppo');
+        $other = $this->business('hold-other');
+        app(BillingContractService::class)->create($ppo->id, BusinessBillingContract::MODEL_PAY_PER_ORDER, CarbonImmutable::parse('2026-01-01 UTC'), 'Hold test');
+        [$monthly, , $monthlyInvoice] = $this->monthly('hold-monthly');
+        $invoiceFields = ['invoice_status', 'collection_status', 'final_payable_minor', 'settled_minor', 'outstanding_minor', 'due_at'];
+        $invoiceSnapshot = $monthlyInvoice->only($invoiceFields);
+        $owner = $this->member($ppo, 'owner');
+        $admin = User::factory()->create(['is_superadmin' => true]);
+        $base = '/api/v1/superadmin/subscription-billing/businesses/'.$ppo->id.'/operational-hold/';
+
+        $this->actingAs($owner, 'sanctum')->postJson($base.'preview', ['hold' => true])->assertForbidden();
+        $preview = $this->actingAs($admin, 'sanctum')->postJson($base.'preview', ['hold' => true])
+            ->assertOk()->assertJsonPath('data.current_access.allowed', true)
+            ->assertJsonPath('data.proposed_access.allowed', false)
+            ->assertJsonPath('data.proposed_ai_access.allowed', false)->json('data');
+        $key = (string) Str::uuid();
+        $body = ['hold' => true, 'reason' => 'Manual financial review', 'idempotency_key' => $key, 'state_version' => $preview['state_version']];
+        $this->postJson($base.'confirm', $body)->assertOk()->assertJsonPath('data.held', true)
+            ->assertJsonPath('data.access.allowed', false)->assertJsonPath('data.idempotent_replay', false);
+        $this->postJson($base.'confirm', $body)->assertOk()->assertJsonPath('data.idempotent_replay', true);
+        $this->postJson($base.'confirm', [...$body, 'reason' => 'Different request'])->assertStatus(409);
+        $this->assertSame('financial', $ppo->fresh()->metadata['operational_hold']);
+        $this->assertNull($other->fresh()->metadata['operational_hold'] ?? null);
+        $this->assertSame(1, SubscriptionAuditRecord::query()->where('business_id', $ppo->id)->where('event_type', 'operational_hold_applied')->count());
+        $this->assertDatabaseHas('subscription_audit_records', ['business_id' => $ppo->id, 'event_type' => 'operational_hold_applied', 'actor_id' => $admin->id]);
+
+        $ppo->fresh()->update(['is_active' => false]);
+        $release = $this->postJson($base.'preview', ['hold' => false])->assertOk()
+            ->assertJsonPath('data.security_suspended', true)->assertJsonPath('data.proposed_access.allowed', false)->json('data');
+        $this->postJson($base.'confirm', ['hold' => false, 'reason' => 'Review complete', 'idempotency_key' => (string) Str::uuid(), 'state_version' => $release['state_version']])
+            ->assertOk()->assertJsonPath('data.access.allowed', false);
+        $this->assertFalse((bool) $ppo->fresh()->is_active);
+        $this->assertNull($ppo->fresh()->metadata['operational_hold'] ?? null);
+
+        $monthlyBase = '/api/v1/superadmin/subscription-billing/businesses/'.$monthly->id.'/operational-hold/';
+        $monthlyPreview = $this->postJson($monthlyBase.'preview', ['hold' => true])->assertOk()
+            ->assertJsonPath('data.proposed_access.reason_code', 'MONTHLY_PAYMENT_REQUIRED')
+            ->assertJsonFragment(['restriction_codes' => ['OPERATIONAL_HOLD', 'MONTHLY_PAYMENT_REQUIRED']])->json('data');
+        $this->postJson($monthlyBase.'confirm', ['hold' => true, 'reason' => 'Monthly review', 'idempotency_key' => (string) Str::uuid(), 'state_version' => $monthlyPreview['state_version']])->assertOk();
+        $monthlyOwner = $this->member($monthly, 'owner');
+        $this->actingAs($monthlyOwner, 'sanctum')->withHeader('X-Business-Id', $monthly->id)
+            ->getJson('/api/v1/subscription-billing/overview')->assertOk();
+        $this->actingAs($admin, 'sanctum');
+        $monthlyRelease = $this->postJson($monthlyBase.'preview', ['hold' => false])->assertOk()
+            ->assertJsonPath('data.proposed_access.allowed', false)
+            ->assertJsonFragment(['restriction_codes' => ['MONTHLY_PAYMENT_REQUIRED']])->json('data');
+        $this->postJson($monthlyBase.'confirm', ['hold' => false, 'reason' => 'Monthly review complete', 'idempotency_key' => (string) Str::uuid(), 'state_version' => $monthlyRelease['state_version']])
+            ->assertOk()->assertJsonPath('data.access.allowed', false);
+        $this->assertEquals($invoiceSnapshot, $monthlyInvoice->fresh()->only($invoiceFields));
+    }
+
+    public function test_operational_hold_requires_fresh_preview_and_reason(): void
+    {
+        $business = $this->business('hold-stale');
+        $admin = User::factory()->create(['is_superadmin' => true]);
+        $base = '/api/v1/superadmin/subscription-billing/businesses/'.$business->id.'/operational-hold/';
+        $preview = $this->actingAs($admin, 'sanctum')->postJson($base.'preview', ['hold' => true])->assertOk()->json('data');
+        $body = ['hold' => true, 'reason' => 'Review', 'idempotency_key' => (string) Str::uuid(), 'state_version' => $preview['state_version']];
+        $this->postJson($base.'confirm', [...$body, 'reason' => ' '])->assertUnprocessable();
+        $business->metadata = ['review_note' => 'changed'];
+        $business->save();
+        $this->postJson($base.'confirm', $body)->assertStatus(409);
+        $this->assertDatabaseCount('subscription_audit_records', 0);
+        $this->assertNull($business->fresh()->metadata['operational_hold'] ?? null);
+
+        $fresh = $this->postJson($base.'preview', ['hold' => true])->assertOk()->json('data');
+        $this->postJson($base.'confirm', [...$body, 'state_version' => $fresh['state_version']])->assertOk()->assertJsonPath('data.access.allowed', false);
+        $release = $this->postJson($base.'preview', ['hold' => false])->assertOk()->assertJsonPath('data.proposed_access.allowed', true)->json('data');
+        $this->postJson($base.'confirm', ['hold' => false, 'reason' => 'Review complete', 'idempotency_key' => (string) Str::uuid(), 'state_version' => $release['state_version']])
+            ->assertOk()->assertJsonPath('data.access.allowed', true);
+    }
+
+    public function test_business_billing_activity_merges_authoritative_ledgers_with_pagination_and_business_isolation(): void
+    {
+        $business = $this->business('audit-feed');
+        $other = $this->business('audit-feed-other');
+        $admin = User::factory()->create(['is_superadmin' => true]);
+        $actor = User::factory()->create(['name' => 'Billing Reviewer']);
+        $path = '/api/v1/superadmin/subscription-billing/businesses/'.$business->id.'/audit';
+
+        $switch = CommercialAuditRecord::create(['business_id' => $business->id, 'action' => 'billing_model_switch_confirmed', 'auditable_type' => 'billing_contract', 'auditable_id' => 'contract-1', 'actor_type' => 'user', 'actor_id' => $actor->id, 'reason' => 'Approved cutoff', 'old_values' => ['model' => 'pay_per_order'], 'new_values' => ['model' => 'monthly_subscription']]);
+        $paymentEvent = SubscriptionAuditRecord::create(['business_id' => $business->id, 'event_type' => 'subscription_payment_verified', 'actor_id' => $actor->id, 'metadata' => ['reason' => 'Receipt verified']]);
+        $holdEvent = SubscriptionAuditRecord::create(['business_id' => $business->id, 'event_type' => 'operational_hold_applied', 'metadata' => ['reason' => 'Risk review']]);
+        $otherEvent = SubscriptionAuditRecord::create(['business_id' => $other->id, 'event_type' => 'subscription_payment_verified', 'metadata' => ['reason' => 'Other tenant']]);
+        foreach ([[$switch, '2026-10-01 09:00:00'], [$paymentEvent, '2026-10-02 09:00:00'], [$holdEvent, '2026-10-03 09:00:00'], [$otherEvent, '2026-10-04 09:00:00']] as [$record, $timestamp]) {
+            \Illuminate\Support\Facades\DB::table($record->getTable())->where('id', $record->id)->update(['created_at' => $timestamp, 'updated_at' => $timestamp]);
+        }
+
+        $this->actingAs($admin, 'sanctum')->getJson($path.'?page=1&per_page=1')->assertOk()
+            ->assertJsonPath('meta.total', 3)->assertJsonPath('meta.current_page', 1)
+            ->assertJsonPath('data.0.action', 'operational_hold_applied')
+            ->assertJsonPath('data.0.source', 'subscription');
+        $this->getJson($path.'?page=2&per_page=1')->assertOk()
+            ->assertJsonPath('meta.current_page', 2)->assertJsonPath('data.0.action', 'subscription_payment_verified')
+            ->assertJsonPath('data.0.actor.name', 'Billing Reviewer');
+        $this->getJson($path.'?page=3&per_page=1')->assertOk()
+            ->assertJsonPath('data.0.action', 'billing_model_switch_confirmed')
+            ->assertJsonPath('data.0.reason', 'Approved cutoff');
+        $this->getJson('/api/v1/superadmin/subscription-billing/businesses/'.$business->id.'/audit?page=999999&per_page=1')
+            ->assertOk()->assertJsonPath('meta.current_page', 3)->assertJsonPath('meta.total', 3);
+        $this->actingAs($this->member($business, 'owner'), 'sanctum')->getJson($path)->assertForbidden();
+    }
+
+    public function test_business360_separates_configured_entitlement_from_authoritative_runtime_restrictions(): void
+    {
+        [$business, $subscription] = $this->monthly('feature-truth', 'suspended');
+        $admin = User::factory()->create(['is_superadmin' => true]);
+        $path = '/api/v1/superadmin/businesses/'.$business->id;
+
+        $this->actingAs($admin, 'sanctum')->getJson($path)->assertOk()
+            ->assertJsonPath('data.feature_access.2.featureKey', 'ai_bot')
+            ->assertJsonPath('data.feature_access.2.configuredEntitlement', true)
+            ->assertJsonPath('data.feature_access.2.runtimeAccess.state', 'blocked')
+            ->assertJsonPath('data.feature_access.2.runtimeAccess.reason_code', 'MONTHLY_PAYMENT_REQUIRED');
+
+        $business->update(['metadata' => ['operational_hold' => 'financial']]);
+        $this->getJson($path)->assertOk()
+            ->assertJsonPath('data.feature_access.2.runtimeAccess.reason_code', 'OPERATIONAL_HOLD');
+
+        $business->update(['is_active' => false]);
+        $this->getJson($path)->assertOk()
+            ->assertJsonPath('data.feature_access.2.runtimeAccess.reason_code', 'SECURITY_SUSPENSION')
+            ->assertJsonPath('data.feature_access.7.runtimeAccess.state', 'configuration_only');
+
+        $this->assertSame('suspended', $subscription->fresh()->status);
     }
 
     public function test_superadmin_can_list_filter_and_paginate_business_invoices(): void

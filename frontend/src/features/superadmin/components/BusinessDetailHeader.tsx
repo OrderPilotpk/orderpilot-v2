@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   ArrowLeft,
   ShieldAlert,
@@ -15,7 +15,6 @@ import {
   AlertCircle,
 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
-import { StatusBadge } from './StatusBadge';
 import { BusinessTypeBadge } from './BusinessTypeBadge';
 import { useSuperAdminMutations } from '../../../hooks/useSuperAdmin';
 
@@ -36,6 +35,10 @@ interface BusinessHeaderModel {
 
 interface BusinessDetailHeaderProps {
   business: BusinessHeaderModel;
+  billingModel?: 'pay_per_order' | 'monthly_subscription' | 'unclassified';
+  lifecycleLabel?: string;
+  lifecycleTitle?: string;
+  access?: { new_managed_orders_allowed: boolean; restriction_reason: string | null };
   onSuspendClick: () => void;
   onApproveClick?: () => void;
   onArchiveClick?: () => void;
@@ -45,6 +48,10 @@ interface BusinessDetailHeaderProps {
 
 export function BusinessDetailHeader({
   business,
+  billingModel,
+  lifecycleLabel,
+  lifecycleTitle,
+  access,
   onSuspendClick,
   onApproveClick,
   onArchiveClick,
@@ -57,6 +64,12 @@ export function BusinessDetailHeader({
   const [isImpersonatingLocal, setIsImpersonatingLocal] = useState(false);
   const [impersonateError, setImpersonateError] = useState<string | null>(null);
   const [isMoreActionsOpen, setIsMoreActionsOpen] = useState(false);
+  const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    const closeOnEscape = (event: KeyboardEvent) => { if (event.key === 'Escape') setIsMoreActionsOpen(false); };
+    window.addEventListener('keydown', closeOnEscape);
+    return () => window.removeEventListener('keydown', closeOnEscape);
+  }, []);
 
   const isOperationallyActive =
     business.isActive !== undefined
@@ -87,21 +100,6 @@ export function BusinessDetailHeader({
     }
   };
 
-  const handleMainActionButtonClick = () => {
-    if (business.status === 'pending' && onApproveClick) {
-      onApproveClick();
-    } else {
-      onSuspendClick();
-    }
-  };
-
-  const planLabel =
-    !business.plan || business.plan === 'Unassigned' || business.plan === 'No active plan'
-      ? 'No active plan'
-      : business.plan.includes('Plan') || business.plan.includes('Trial')
-      ? business.plan
-      : `${business.plan} Plan`;
-
   return (
     <div className="bg-white rounded-2xl border border-brand-border/80 p-5 shadow-xs space-y-4 mb-6">
       {/* Back button & Title Row */}
@@ -118,10 +116,10 @@ export function BusinessDetailHeader({
             <div className="flex flex-wrap items-center gap-2">
               <h1 className="text-xl sm:text-2xl font-bold text-brand-navy tracking-tight">{business.name}</h1>
               <BusinessTypeBadge type={business.type as any} />
-              <StatusBadge status={business.status} />
-              <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-purple-100 text-purple-700 border border-purple-200">
-                {planLabel}
-              </span>
+              <span className="rounded-full border border-slate-200 bg-slate-50 px-2.5 py-0.5 text-xs font-semibold text-slate-700">{billingModel === 'pay_per_order' ? 'Pay Per Order' : billingModel === 'monthly_subscription' ? 'Monthly Subscription' : billingModel === 'unclassified' ? 'Billing model needs review' : 'Billing model loading'}</span>
+              {lifecycleLabel && <span className="rounded-full border border-indigo-200 bg-indigo-50 px-2.5 py-0.5 text-xs font-semibold text-indigo-800">{lifecycleTitle || 'Lifecycle'}: {lifecycleLabel.replace(/_/g, ' ')}</span>}
+              <span className={`rounded-full border px-2.5 py-0.5 text-xs font-semibold ${isOperationallyActive ? 'border-emerald-200 bg-emerald-50 text-emerald-800' : 'border-rose-200 bg-rose-50 text-rose-800'}`}>{isOperationallyActive ? 'Security active' : 'Security suspended'}</span>
+              <span className={`rounded-full border px-2.5 py-0.5 text-xs font-semibold ${access?.new_managed_orders_allowed ? 'border-emerald-200 bg-emerald-50 text-emerald-800' : 'border-amber-200 bg-amber-50 text-amber-900'}`}>{access ? access.new_managed_orders_allowed ? 'Operations allowed' : `Operations restricted${access.restriction_reason ? `: ${access.restriction_reason.replace(/_/g, ' ').toLowerCase()}` : ''}` : 'Access unavailable'}</span>
             </div>
             <p className="text-xs text-brand-muted mt-1 font-medium">{business.address}</p>
           </div>
@@ -144,27 +142,8 @@ export function BusinessDetailHeader({
             View as Business
           </button>
 
-          {/* Secondary Action: Suspend / Reactivate */}
-          <button
-            onClick={handleMainActionButtonClick}
-            className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold rounded-xl shadow-xs transition-colors ${
-              business.status === 'pending'
-                ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
-                : isOperationallyActive
-                ? 'bg-rose-50 text-rose-700 border border-rose-200 hover:bg-rose-100'
-                : 'bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100'
-            }`}
-          >
-            <ShieldAlert className="w-3.5 h-3.5" />
-            {business.status === 'pending'
-              ? 'Approve Registration'
-              : isOperationallyActive
-              ? 'Suspend Business'
-              : 'Reactivate Business'}
-          </button>
-
           {/* Overflow / More Actions */}
-          {(onArchiveClick || onPurgeClick) && (
+          {(onArchiveClick || onPurgeClick || business.status !== 'pending') && (
             <div className="relative">
               <button
                 type="button"
@@ -179,6 +158,7 @@ export function BusinessDetailHeader({
 
               {isMoreActionsOpen && (
                 <div className="absolute right-0 mt-1.5 w-48 bg-white rounded-xl shadow-lg border border-brand-border py-1 z-30">
+                  {business.status !== 'pending' && <button type="button" onClick={() => { setIsMoreActionsOpen(false); onSuspendClick(); }} className="w-full text-left flex items-center gap-2 px-3.5 py-2 text-xs font-medium text-brand-navy hover:bg-brand-bg"><ShieldAlert className="h-3.5 w-3.5" />{isOperationallyActive ? 'Security suspend' : 'Review reactivation'}</button>}
                   {onArchiveClick && (
                     <button
                       type="button"
@@ -237,7 +217,8 @@ export function BusinessDetailHeader({
             </span>
           </div>
           <button
-            onClick={onApproveClick || handleMainActionButtonClick}
+            onClick={onApproveClick}
+            disabled={!onApproveClick}
             className="px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs shadow-xs transition-colors shrink-0"
           >
             Approve Registration
@@ -272,7 +253,7 @@ export function BusinessDetailHeader({
 
         <div>
           <span className="text-brand-muted font-medium block mb-0.5">Business ID</span>
-          <span className="font-mono font-semibold text-brand-navy block">{business.id}</span>
+          <button type="button" className="font-mono font-semibold text-brand-navy block break-all text-left hover:underline" onClick={async () => { try { await navigator.clipboard.writeText(business.id); setCopied(true); } catch { setCopied(false); } }} aria-label="Copy business ID">{business.id}</button>{copied && <span role="status" className="text-emerald-700">Copied</span>}
         </div>
 
         <div>

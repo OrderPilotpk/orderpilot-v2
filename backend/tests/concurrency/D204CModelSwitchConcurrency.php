@@ -9,6 +9,7 @@ $app->make(Illuminate\Contracts\Console\Kernel::class)->bootstrap();
 
 use App\Domain\Billing\BillingContractService;
 use App\Domain\SubscriptionBilling\BusinessServiceAccessPolicy;
+use App\Domain\SubscriptionBilling\BusinessOperationalHoldService;
 use App\Domain\SubscriptionBilling\BusinessStaffSeatService;
 use App\Domain\SubscriptionBilling\BusinessSubscriptionService;
 use App\Domain\SubscriptionBilling\CalendarBillingAnchor;
@@ -73,14 +74,24 @@ function d204cSafeDatabase(): void
     if (trim((string) getenv('DB_URL')) !== '' || trim((string) env('DB_URL')) !== '' || trim((string) ($pgsql['url'] ?? '')) !== '') {
         d204cFail('D204C safety: DB_URL is forbidden.');
     }
-    if (getenv('DB_CONNECTION') !== 'pgsql' || config('database.default') !== 'pgsql'
-        || ($pgsql['driver'] ?? null) !== 'pgsql' || getenv('DB_HOST') !== '127.0.0.1'
-        || ($pgsql['host'] ?? null) !== '127.0.0.1' || getenv('DB_PORT') !== (string) $marker['host_port']
-        || (string) ($pgsql['port'] ?? '') !== (string) $marker['host_port']
-        || getenv('DB_DATABASE') !== $database || ($pgsql['database'] ?? null) !== $database
-        || getenv('DB_USERNAME') !== $role || ($pgsql['username'] ?? null) !== $role
-        || trim((string) getenv('DB_PASSWORD')) !== '') {
-        d204cFail('D204C safety: effective Laravel configuration is not the approved local test connection.');
+    $connectionChecks = [
+        'process_driver' => getenv('DB_CONNECTION') === 'pgsql',
+        'laravel_default' => config('database.default') === 'pgsql',
+        'configured_driver' => ($pgsql['driver'] ?? null) === 'pgsql',
+        'process_host' => getenv('DB_HOST') === '127.0.0.1',
+        'configured_host' => ($pgsql['host'] ?? null) === '127.0.0.1',
+        'process_port' => getenv('DB_PORT') === (string) $marker['host_port'],
+        'configured_port' => (string) ($pgsql['port'] ?? '') === (string) $marker['host_port'],
+        'process_database' => getenv('DB_DATABASE') === $database,
+        'configured_database' => ($pgsql['database'] ?? null) === $database,
+        'process_role' => getenv('DB_USERNAME') === $role,
+        'configured_role' => ($pgsql['username'] ?? null) === $role,
+        'run_password_sentinel' => hash_equals((string) $marker['nonce'], (string) getenv('DB_PASSWORD'))
+            && hash_equals((string) $marker['nonce'], (string) ($pgsql['password'] ?? '')),
+    ];
+    $failedChecks = array_keys(array_filter($connectionChecks, static fn (bool $passed): bool => ! $passed));
+    if ($failedChecks !== []) {
+        d204cFail('D204C safety: effective Laravel configuration is not the approved local test connection (failed checks: '.implode(', ', $failedChecks).').');
     }
     if (($marker['database'] ?? null) !== $database || ($marker['role'] ?? null) !== $role
         || getenv('D204C_TEST_CONTAINER_ID') !== $marker['container_id']
@@ -93,7 +104,8 @@ function d204cSafeDatabase(): void
     $effective = $connection->getConfig();
     if (trim((string) ($effective['url'] ?? '')) !== '' || ($effective['host'] ?? null) !== '127.0.0.1'
         || (string) ($effective['port'] ?? '') !== (string) $marker['host_port']
-        || ($effective['database'] ?? null) !== $database || ($effective['username'] ?? null) !== $role) {
+        || ($effective['database'] ?? null) !== $database || ($effective['username'] ?? null) !== $role
+        || ! hash_equals((string) $marker['nonce'], (string) ($effective['password'] ?? ''))) {
         d204cFail('D204C safety: resolved PostgreSQL connection differs from the approved settings.');
     }
     $actual = $connection->selectOne('SELECT current_database() AS database_name, current_user AS role_name, host(inet_server_addr()) AS server_address, inet_server_port() AS server_port, current_setting(\'transaction_isolation\') AS isolation');
@@ -286,7 +298,15 @@ function d204cWork(string $op, array $payload): array
         return [
             'allowed' => $decision['allowed'],
             'reason_code' => $decision['reason_code'],
+            'restriction_codes' => $decision['restriction_codes'],
         ];
+    }
+
+    if ($op === 'operational_hold') {
+        return app(BusinessOperationalHoldService::class)->confirm(
+            Business::findOrFail($payload['business_id']), $payload['hold'], $payload['reason'],
+            $payload['idempotency_key'], $payload['state_version'], $payload['admin_id']
+        );
     }
 
     if ($op === 'lifecycle') {
@@ -625,4 +645,85 @@ if ($mode === 'run') {
     echo "D204C_APPLICATION_CONCURRENCY_PASS\n";
     exit(0);
 }
+if ($mode === 'hold-run') {
+    d205RunOperationalHoldScenarios();
+    echo "D205_OPERATIONAL_HOLD_CONCURRENCY_PASS\n";
+    exit(0);
+}
 d204cFail('Unknown mode.');
+
+function d205RunOperationalHoldScenarios(): void
+{
+    $fixture = d204cPpoFixture('D205-HOLD');
+    $otherFixture = d204cPpoFixture('D205-HOLD-OTHER');
+    $business = Business::findOrFail($fixture['business_id']);
+    $service = app(BusinessOperationalHoldService::class);
+    $preview = $service->preview($business, true);
+    $apply = ['business_id' => $business->id, 'hold' => true, 'reason' => 'D205 concurrency validation',
+        'idempotency_key' => (string) Str::uuid(), 'state_version' => $preview['state_version'], 'admin_id' => $fixture['admin_id']];
+    [$first, $duplicate] = d204cPair('operational_hold', $apply, 'operational_hold', $apply, 'd205-hold-duplicate');
+    d204cAssert($first['ok'] && $duplicate['ok'] && ($first['result']['held'] ?? false) && ($duplicate['result']['held'] ?? false), 'Concurrent duplicate hold confirmation failed: '.json_encode([$first, $duplicate]));
+    d204cAssert(SubscriptionAuditRecord::where('business_id', $business->id)->where('event_type', 'operational_hold_applied')->count() === 1, 'Duplicate hold produced more than one audit event.');
+    d204cAssert(($business->fresh()->metadata['operational_hold'] ?? null) === 'financial', 'Concurrent hold was not persisted.');
+    d204cAssert(! app(BusinessServiceAccessPolicy::class)->decide($business->fresh(), BusinessServiceAccessPolicy::CAPABILITY_NEW_MANAGED_ORDER)['allowed'], 'Operational hold did not restrict PPO order access.');
+    d204cReport('D205_1_duplicate_hold_confirmation', ['audit_events' => 1, 'held' => true]);
+
+    $releasePreview = $service->preview($business->fresh(), false);
+    $releaseA = ['business_id' => $business->id, 'hold' => false, 'reason' => 'D205 release race A',
+        'idempotency_key' => (string) Str::uuid(), 'state_version' => $releasePreview['state_version'], 'admin_id' => $fixture['admin_id']];
+    $releaseB = $releaseA; $releaseB['reason'] = 'D205 release race B'; $releaseB['idempotency_key'] = (string) Str::uuid();
+    [$a, $b] = d204cPair('operational_hold', $releaseA, 'operational_hold', $releaseB, 'd205-hold-release');
+    d204cAssert((int) $a['ok'] + (int) $b['ok'] === 1, 'Concurrent stale release confirmations did not serialize to one winner: '.json_encode([$a, $b]));
+    d204cAssert(($business->fresh()->metadata['operational_hold'] ?? null) === null, 'Successful release left the operational hold in place.');
+    d204cAssert(SubscriptionAuditRecord::where('business_id', $business->id)->whereIn('event_type', ['operational_hold_applied', 'operational_hold_released'])->count() === 2, 'Hold release audit history is missing or duplicated.');
+    d204cReport('D205_2_concurrent_stale_release', ['successful_confirmations' => 1, 'audit_events' => 2]);
+
+    $business->update(['is_active' => false]);
+    $suspendedPreview = $service->preview($business->fresh(), true);
+    $service->confirm($business->fresh(), true, 'D205 security check', (string) Str::uuid(), $suspendedPreview['state_version'], $fixture['admin_id']);
+    $release = $service->preview($business->fresh(), false);
+    $released = $service->confirm($business->fresh(), false, 'D205 release while suspended', (string) Str::uuid(), $release['state_version'], $fixture['admin_id']);
+    d204cAssert(! $released['access']['allowed'] && $released['access']['reason_code'] === 'BUSINESS_SUSPENDED', 'Releasing a hold bypassed global security suspension.');
+    d204cAssert(! app(BusinessServiceAccessPolicy::class)->decide($business->fresh(), BusinessServiceAccessPolicy::CAPABILITY_AI_AUTOMATION)['allowed'], 'Security suspension did not block AI after hold release.');
+    d204cReport('D205_3_security_suspension_survives_resume', ['access' => $released['access']['reason_code']]);
+
+    $monthly = d204cPaidMonthlyFixture('D205-MONTHLY-HOLD-PAYMENT-RACE');
+    $monthlyBusiness = Business::findOrFail($monthly['business_id']);
+    $monthlyPreview = $service->preview($monthlyBusiness, true);
+    $service->confirm($monthlyBusiness, true, 'D205 monthly operational hold', (string) Str::uuid(), $monthlyPreview['state_version'], $monthly['admin_id']);
+    $releasePreview = $service->preview($monthlyBusiness->fresh(), false);
+    $release = ['business_id' => $monthlyBusiness->id, 'hold' => false, 'reason' => 'D205 release concurrent with payment reversal',
+        'idempotency_key' => (string) Str::uuid(), 'state_version' => $releasePreview['state_version'], 'admin_id' => $monthly['admin_id']];
+    [$releaseResult, $reversalResult] = d204cPair('operational_hold', $release,
+        'reverse_payment', ['payment_id' => $monthly['payment_id'], 'admin_id' => $monthly['admin_id']], 'd205-hold-payment-reversal');
+    d204cAssert($releaseResult['ok'] && $reversalResult['ok'], 'Concurrent Monthly hold release/payment reversal failed: '.json_encode([$releaseResult, $reversalResult]));
+    d204cAssert(($monthlyBusiness->fresh()->metadata['operational_hold'] ?? null) === null, 'Monthly operational hold did not release.');
+    d204cAssert(SubscriptionPayment::findOrFail($monthly['payment_id'])->status === SubscriptionPayment::STATUS_REVERSED, 'Monthly payment reversal was not persisted.');
+    $monthlyAccess = app(BusinessServiceAccessPolicy::class)->decide($monthlyBusiness->fresh(), BusinessServiceAccessPolicy::CAPABILITY_NEW_MANAGED_ORDER);
+    d204cAssert(! $monthlyAccess['allowed'] && $monthlyAccess['reason_code'] === 'MONTHLY_PAYMENT_REQUIRED', 'Releasing operational hold bypassed reversed Monthly payment restriction: '.json_encode($monthlyAccess));
+    d204cReport('D205_5_hold_release_vs_monthly_payment_reversal', ['access' => $monthlyAccess['reason_code']]);
+
+    $monthly = d204cPaidMonthlyFixture('D205-PAYMENT-ACCESS-RACE');
+    [$reversalResult, $accessDuringRace] = d204cPair('reverse_payment', ['payment_id' => $monthly['payment_id'], 'admin_id' => $monthly['admin_id']],
+        'decide_access', ['business_id' => $monthly['business_id']], 'd205-payment-access');
+    d204cAssert($reversalResult['ok'], 'Payment reversal racing access evaluation failed: '.json_encode($reversalResult));
+    $accessAfterReversal = app(BusinessServiceAccessPolicy::class)->decide(Business::findOrFail($monthly['business_id']), BusinessServiceAccessPolicy::CAPABILITY_NEW_MANAGED_ORDER);
+    d204cAssert(! $accessAfterReversal['allowed'] && $accessAfterReversal['reason_code'] === 'MONTHLY_PAYMENT_REQUIRED', 'Access remained allowed after payment reversal: '.json_encode([$accessDuringRace, $accessAfterReversal]));
+    d204cReport('D205_6_payment_reversal_vs_access_decision', ['concurrent_decision' => $accessDuringRace['result']['reason_code'] ?? null, 'final_access' => $accessAfterReversal['reason_code']]);
+
+    $business->update(['is_active' => true, 'metadata' => []]);
+    $rollbackPreview = $service->preview($business->fresh(), true);
+    $rollback = ['business_id' => $business->id, 'hold' => true, 'reason' => 'D205 injected rollback',
+        'idempotency_key' => (string) Str::uuid(), 'state_version' => $rollbackPreview['state_version'], 'admin_id' => $fixture['admin_id']];
+    try {
+        DB::transaction(function () use ($service, $business, $rollback): void {
+            $service->confirm($business->fresh(), true, $rollback['reason'], $rollback['idempotency_key'], $rollback['state_version'], $rollback['admin_id']);
+            throw new RuntimeException('D205_INJECTED_HOLD_ROLLBACK');
+        });
+        d204cFail('Operational hold rollback did not throw.');
+    } catch (RuntimeException $exception) { if ($exception->getMessage() !== 'D205_INJECTED_HOLD_ROLLBACK') throw $exception; }
+    d204cAssert(($business->fresh()->metadata['operational_hold'] ?? null) === null, 'Rolled-back hold persisted metadata.');
+    d204cAssert(SubscriptionAuditRecord::where('business_id', $business->id)->where('event_type', 'operational_hold_applied')->count() === 2, 'Rolled-back hold persisted its audit record.');
+    d204cAssert(Business::whereKey($fixture['business_id'])->exists() && (Business::findOrFail($otherFixture['business_id'])->metadata['operational_hold'] ?? null) === null, 'Hold test affected a different business.');
+    d204cReport('D205_4_hold_rollback_and_tenant_isolation', ['rolled_back' => true]);
+}

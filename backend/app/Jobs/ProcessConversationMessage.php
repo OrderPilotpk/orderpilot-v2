@@ -91,6 +91,18 @@ class ProcessConversationMessage implements ShouldQueue
                 return;
             }
 
+            // Billing/hold eligibility is checked before the AI toggle so an expired or
+            // held Monthly account is silently gated; it must not receive an AI-disabled
+            // fallback message that looks like an ordinary runtime/configuration failure.
+            $accessPolicy = app(BusinessServiceAccessPolicy::class);
+            $accessDecision = $accessPolicy->decide($conversation->business, BusinessServiceAccessPolicy::CAPABILITY_AI_AUTOMATION);
+            if (! $accessDecision['allowed']) {
+                Log::info("Skipping AI: Business {$conversation->business_id} is operationally restricted.", [
+                    'restriction_codes' => $accessDecision['restriction_codes'],
+                ]);
+                return;
+            }
+
             if (! $conversation->business->isAiEnabled()) {
                 Log::warning("ProcessConversationMessage: Business {$conversation->business_id} has AI disabled/unconfigured. Setting needs_attention and sending fallback.");
                 $conversation->update(['ai_status' => 'needs_attention']);
@@ -126,14 +138,6 @@ class ProcessConversationMessage implements ShouldQueue
                     'source_message_id' => (string) $message->id,
                     'reply_to_message_id' => (string) $message->id,
                 ]);
-
-                return;
-            }
-
-            $accessPolicy = app(BusinessServiceAccessPolicy::class);
-            $accessDecision = $accessPolicy->decide($conversation->business, BusinessServiceAccessPolicy::CAPABILITY_AI_AUTOMATION);
-            if (! $accessDecision['allowed']) {
-                Log::info("Skipping AI: Business {$conversation->business_id} lacks monthly AI automation access ({$accessDecision['reason_code']}).");
 
                 return;
             }

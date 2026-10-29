@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api\V1;
 
 use App\Domain\Billing\BillingContractService;
 use App\Domain\SubscriptionBilling\BusinessSubscriptionService;
+use App\Domain\SubscriptionBilling\BusinessServiceAccessPolicy;
 use App\Domain\AI\Clients\GeminiLlmClient;
 use App\Domain\AI\Runtime\BusinessAiRuntimePolicyResolver;
 use App\Domain\AI\Runtime\GlobalAiModelService;
@@ -55,6 +56,7 @@ class SuperAdminController extends Controller
     public function __construct(
         private readonly BillingContractService $billingContracts,
         private readonly BusinessSubscriptionService $monthlySubscriptions,
+        private readonly BusinessServiceAccessPolicy $serviceAccess,
     ) {}
 
     /**
@@ -675,6 +677,10 @@ class SuperAdminController extends Controller
             $adminOverride = $isMonthlyBusiness
                 ? $business->getExplicitAdminFeatureOverride($key)
                 : $business->getFeatureOverride($key);
+            $legacyPlan = $business->plan ?: data_get($business->metadata ?? [], 'plan');
+            $configuredEntitlement = $adminOverride !== null
+                ? $adminOverride
+                : ($planAccess !== null ? (bool) $planAccess : (! $isMonthlyBusiness && $legacyPlan ? (bool) $business->hasFeature($key) : null));
 
             return [
                 'featureKey' => $key,
@@ -682,10 +688,48 @@ class SuperAdminController extends Controller
                 'description' => $feat['description'],
                 'planAccess' => $planAccess,
                 'adminOverride' => $adminOverride,
+                'configuredEntitlement' => $configuredEntitlement,
                 'finalAccess' => (bool) $business->hasFeature($key),
                 'overrideReason' => $business->getFeatureOverrideReason($key),
+                'runtimeAccess' => ['state' => $configuredEntitlement === null ? 'not_available' : 'configuration_only', 'allowed' => null, 'reason_code' => null,
+                    'gate' => 'Feature entitlement is checked in selected request paths; full operational and billing eligibility is not centrally evaluated for this feature.'],
             ];
         }, $featuresCatalog);
+
+        foreach ($featureAccess as &$feature) {
+            $key = $feature['featureKey'];
+            if (! in_array($key, ['ai_bot', 'order_placement'], true)) {
+                continue;
+            }
+            if ($feature['configuredEntitlement'] === null) {
+                $feature['runtimeAccess'] = ['state' => 'not_available', 'allowed' => null, 'reason_code' => 'CONFIGURATION_UNKNOWN',
+                    'gate' => 'No authoritative plan entitlement is available, so effective feature access cannot be determined.'];
+                continue;
+            }
+            $capability = $key === 'ai_bot'
+                ? BusinessServiceAccessPolicy::CAPABILITY_AI_AUTOMATION
+                : BusinessServiceAccessPolicy::CAPABILITY_NEW_MANAGED_ORDER;
+            $billingDecision = $this->serviceAccess->decide($business, $capability);
+            $configured = (bool) $feature['configuredEntitlement'];
+            $aiEnabled = $key !== 'ai_bot' || $business->isAiEnabled();
+            $metadata = is_array($business->metadata) ? $business->metadata : (json_decode((string) $business->metadata, true) ?: []);
+            $reasonCodes = [];
+            if (! $business->is_active) $reasonCodes[] = 'SECURITY_SUSPENSION';
+            if (($metadata['operational_hold'] ?? null) === 'financial') $reasonCodes[] = 'OPERATIONAL_HOLD';
+            if (! $configured) $reasonCodes[] = 'FEATURE_NOT_ENTITLED';
+            foreach ($billingDecision['restriction_codes'] as $code) $reasonCodes[] = $code;
+            if ($key === 'ai_bot' && $configured && $billingDecision['allowed'] && ! $aiEnabled) $reasonCodes[] = 'AI_DISABLED';
+            $reasonCodes = array_values(array_unique($reasonCodes));
+            $allowed = $reasonCodes === [];
+            $feature['runtimeAccess'] = [
+                'state' => $allowed ? 'allowed' : 'blocked',
+                'allowed' => $allowed,
+                'reason_code' => $allowed ? null : $reasonCodes[0],
+                'reason_codes' => $reasonCodes,
+                'gate' => $key === 'ai_bot' ? 'Authoritative AI capability, business AI setting, security status and Monthly paid/trial access checks.' : 'Authoritative new managed-order, security and Monthly paid/trial access checks; individual order tools also check configured entitlement.',
+            ];
+        }
+        unset($feature);
 
         return ApiResponse::success([
             'id' => (string) $business->id,

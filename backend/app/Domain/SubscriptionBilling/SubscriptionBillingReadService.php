@@ -7,6 +7,7 @@ use App\Models\Business;
 use App\Models\BusinessBillingContract;
 use App\Models\BusinessSubscription;
 use App\Models\SubscriptionInvoice;
+use App\Models\SubscriptionAuditRecord;
 use App\Models\SubscriptionPayment;
 use App\Models\SubscriptionPlanVersion;
 use Carbon\CarbonImmutable;
@@ -19,6 +20,7 @@ final class SubscriptionBillingReadService
     public function __construct(
         private readonly BillingContractResolver $contracts,
         private readonly BusinessServiceAccessPolicy $access,
+        private readonly BusinessStaffSeatService $staffSeats,
     ) {}
 
     /** @return array<int, array<string, mixed>> */
@@ -70,6 +72,7 @@ final class SubscriptionBillingReadService
                 'new_managed_orders_allowed' => $decision['allowed'],
                 'ai_automation_allowed' => $this->access->decide($business, BusinessServiceAccessPolicy::CAPABILITY_AI_AUTOMATION, $at)['allowed'],
                 'restriction_reason' => $decision['reason_code'],
+                'restriction_codes' => $decision['restriction_codes'],
             ],
             'payment_submission' => [
                 'eligible' => $isMonthly && $outstanding > 0,
@@ -365,10 +368,31 @@ final class SubscriptionBillingReadService
             ->orderByDesc('id')
             ->first();
         $contract = $this->contracts->resolveForBusinessAt($business->id, CarbonImmutable::now());
+        $overview = $this->tenantOverview($business);
 
         return [
             'business' => ['id' => $business->id, 'name' => $business->name, 'slug' => $business->slug],
             'billing_model' => $contract?->billing_model ?? 'unclassified',
+            'current_contract' => $contract ? [
+                'id' => $contract->id,
+                'effective_from' => $contract->effective_from?->toIso8601String(),
+                'effective_until' => $contract->effective_until?->toIso8601String(),
+            ] : null,
+            'billing_status' => $contract?->billing_model === BusinessBillingContract::MODEL_MONTHLY_SUBSCRIPTION
+                ? $overview['billing_status'] : null,
+            'access' => $overview['access'],
+            'operational_hold' => ($business->metadata['operational_hold'] ?? null) === 'financial',
+            'active_staff_count' => $this->staffSeats->getActiveStaffCount($business),
+            'staff_seat_limit' => $this->staffSeats->getStaffLimit($business),
+            'recent_subscription_activity' => SubscriptionAuditRecord::query()
+                ->where('business_id', $business->id)->latest()->limit(20)->get()
+                ->map(fn (SubscriptionAuditRecord $record): array => [
+                    'id' => $record->id,
+                    'action' => $record->event_type,
+                    'actor_id' => $record->actor_id,
+                    'reason' => $record->metadata['reason'] ?? null,
+                    'created_at' => $record->created_at?->toIso8601String(),
+                ])->all(),
             'subscription' => $subscription ? $this->adminSubscription($subscription) : null,
             'pending_verification_payments' => SubscriptionPayment::query()->where('business_id', $business->id)->where('status', SubscriptionPayment::STATUS_PENDING)->count(),
             'outstanding_balances' => $this->outstandingByCurrency($business->id)->values()->all(),

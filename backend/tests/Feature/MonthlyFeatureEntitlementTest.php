@@ -272,6 +272,7 @@ class MonthlyFeatureEntitlementTest extends TestCase
 
     public function test_new_plan_version_does_not_mutate_existing_subscribers_entitlements(): void
     {
+        $referenceAt = CarbonImmutable::now()->startOfDay();
         $plan = Plan::create([
             'id' => 'dynamic-plan-v1',
             'name' => 'Standard Monthly',
@@ -293,7 +294,7 @@ class MonthlyFeatureEntitlementTest extends TestCase
                 'staff_limit' => 2,
                 'features_snapshot' => ['table_ordering' => false, 'ai_bot' => true],
             ],
-            CarbonImmutable::parse('2026-01-01 UTC'),
+            $referenceAt,
             'Initial Version'
         );
 
@@ -306,14 +307,14 @@ class MonthlyFeatureEntitlementTest extends TestCase
         app(BillingContractService::class)->create(
             $business->id,
             BusinessBillingContract::MODEL_MONTHLY_SUBSCRIPTION,
-            CarbonImmutable::parse('2026-01-01 UTC'),
+            $referenceAt,
             'Monthly'
         );
 
         app(BusinessSubscriptionService::class)->startTrial(
             $business->id,
             $v1->id,
-            CarbonImmutable::parse('2026-01-01 UTC')
+            $referenceAt
         );
 
         $this->assertFalse($business->hasFeature('table_ordering'));
@@ -327,7 +328,7 @@ class MonthlyFeatureEntitlementTest extends TestCase
                 'staff_limit' => 3,
                 'features_snapshot' => ['table_ordering' => true, 'ai_bot' => true],
             ],
-            CarbonImmutable::parse('2026-06-01 UTC'),
+            $referenceAt->addMonth(),
             'Version 2 with Table Ordering'
         );
 

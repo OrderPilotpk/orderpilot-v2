@@ -23,6 +23,13 @@ export interface SubscriptionBusiness extends SubscriptionSummary {
 export interface SubscriptionBusinessDetail {
   business: { id: string; name: string; slug: string };
   billing_model: 'monthly_subscription' | 'pay_per_order' | 'unclassified';
+  current_contract?: { id: string; effective_from: string | null; effective_until: string | null } | null;
+  billing_status?: { state: string; state_label: string; billed_minor: number; collected_minor: number; outstanding_minor: number; due_today_minor: number; upcoming_minor: number; currency: string; paid_through_at: string | null; next_payment_due_at: string | null; current_invoice: { id: string; invoice_number: string; outstanding_minor: number; due_at: string | null } | null; pending_payment: { id: string; status: string } | null; policy_version: string | null } | null;
+  access?: { new_managed_orders_allowed: boolean; ai_automation_allowed: boolean; restriction_reason: string | null; restriction_codes?: string[] };
+  operational_hold?: boolean;
+  active_staff_count?: number;
+  staff_seat_limit?: number;
+  recent_subscription_activity?: Array<{ id: string; action: string; actor_id: string | null; reason: string | null; created_at: string | null }>;
   subscription: SubscriptionBusiness | null;
   pending_verification_payments: number;
   outstanding_balances: MoneyBalance[];
@@ -72,6 +79,21 @@ export interface BillingModelSwitchPreview {
   ppo_cutoff?: { period_start?: string; cutoff_exclusive?: string; candidate_order_ids?: string[]; missing_entry_order_ids?: string[]; unresolved_entry_order_ids?: string[]; proposed_statement_payable_minor?: number | null; existing_finalized_balances?: unknown[] } | null;
   ppo_outstanding?: Array<{ currency: string; outstanding_minor: number }>; monthly_outstanding?: Array<{ invoice_id: string; currency: string; outstanding_minor: number }>;
 }
+export interface OperationalHoldPreview {
+  business_id: string; billing_model: string; currently_held: boolean; proposed_held: boolean;
+  previewed_at: string; effective_rule: string;
+  current_access: { allowed: boolean; reason_code: string | null; restriction_codes?: string[] };
+  proposed_access: { allowed: boolean; reason_code: string | null; restriction_codes?: string[] };
+  current_ai_access: { allowed: boolean; reason_code: string | null; restriction_codes?: string[] };
+  proposed_ai_access: { allowed: boolean; reason_code: string | null; restriction_codes?: string[] };
+  security_suspended: boolean; can_confirm: boolean; blocking_reason: string | null; state_version: string;
+}
+export interface BusinessBillingAuditEvent {
+  id: string; source: 'commercial' | 'subscription'; action: string;
+  actor: { id: string | null; name: string | null; email: string | null };
+  reason: string | null; effective_at: string | null; created_at: string | null;
+  before: Record<string, unknown> | null; after: Record<string, unknown> | null;
+}
 
 const query = (values: Record<string, unknown>) => {
   const params = new URLSearchParams();
@@ -90,6 +112,9 @@ export const subscriptionBillingAdminApi = {
   overview: async () => (await apiClient<{ data: SubscriptionOverview }>('/superadmin/subscription-billing/overview')).data,
   businesses: async (filters: SubscriptionBusinessFilters = {}) => apiClient<Page<SubscriptionBusiness>>(`/superadmin/subscription-billing/businesses?${query({ ...filters, per_page: filters.per_page ?? 20 })}`),
   business: async (businessId: string) => (await apiClient<{ data: SubscriptionBusinessDetail }>(`/superadmin/subscription-billing/businesses/${businessId}`)).data,
+  previewOperationalHold: async (businessId: string, hold: boolean) => (await apiClient<{ data: OperationalHoldPreview }>(`/superadmin/subscription-billing/businesses/${businessId}/operational-hold/preview`, { method: 'POST', body: JSON.stringify({ hold }) })).data,
+  confirmOperationalHold: async (businessId: string, body: { hold: boolean; reason: string; idempotency_key: string; state_version: string }) => (await apiClient<{ data: { idempotent_replay: boolean; held: boolean; access: { allowed: boolean; reason_code: string | null }; ai_access: { allowed: boolean; reason_code: string | null } } }>(`/superadmin/subscription-billing/businesses/${businessId}/operational-hold/confirm`, { method: 'POST', body: JSON.stringify(body) })).data,
+  billingAudit: async (businessId: string, page = 1, perPage = 20) => apiClient<Page<BusinessBillingAuditEvent>>(`/superadmin/subscription-billing/businesses/${businessId}/audit?page=${page}&per_page=${perPage}`),
   previewTrialExtension: async (businessId: string, newTrialEndsOn: string) => (await apiClient<{ data: TrialExtensionPreview }>(`/superadmin/subscription-billing/businesses/${businessId}/trial-extension/preview`, { method: 'POST', body: JSON.stringify({ new_trial_ends_on: newTrialEndsOn }) })).data,
   confirmTrialExtension: async (businessId: string, payload: { new_trial_ends_on: string; reason: string; idempotency_key: string; state_version: string }) => (await apiClient<{ data: { idempotent_replay: boolean; subscription_id: string; trial_ends_at: string } }>(`/superadmin/subscription-billing/businesses/${businessId}/trial-extension/confirm`, { method: 'POST', body: JSON.stringify(payload) })).data,
   pendingPlanChange: async (businessId: string) => (await apiClient<{ data: PlanChangeRecord | null }>(`/superadmin/subscription-billing/businesses/${businessId}/plan-change`)).data,

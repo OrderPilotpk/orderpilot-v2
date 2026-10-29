@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Business360DetailPage } from '../features/superadmin/pages/Business360DetailPage';
 import { superAdminApi } from '../api/superadmin.api';
 import { commercialBillingAdminApi } from '../features/superadmin/api/commercialBillingAdminApi';
+import { subscriptionBillingAdminApi } from '../features/superadmin/api/subscriptionBillingAdminApi';
 import { adminAiApi } from '../features/superadmin/ai/api/adminAiApi';
 
 vi.mock('../api/superadmin.api', () => ({
@@ -24,6 +25,19 @@ vi.mock('../api/superadmin.api', () => ({
 vi.mock('../features/superadmin/api/commercialBillingAdminApi', () => ({
   commercialBillingAdminApi: {
     business: vi.fn(),
+    statements: vi.fn(),
+    payments: vi.fn(),
+    audit: vi.fn(),
+  },
+}));
+vi.mock('../features/superadmin/api/subscriptionBillingAdminApi', () => ({
+  subscriptionBillingAdminApi: {
+    business: vi.fn(),
+    invoices: vi.fn(),
+    payments: vi.fn(),
+    previewOperationalHold: vi.fn(),
+    confirmOperationalHold: vi.fn(),
+    billingAudit: vi.fn(),
   },
 }));
 
@@ -43,6 +57,7 @@ vi.mock('../features/superadmin/ai/api/adminAiApi', () => ({
 
 const mockedSuperAdminApi = vi.mocked(superAdminApi);
 const mockedCommercialApi = vi.mocked(commercialBillingAdminApi);
+const mockedSubscriptionApi = vi.mocked(subscriptionBillingAdminApi);
 const mockedAiApi = vi.mocked(adminAiApi);
 
 const createMockBusinessDetail = (overrides: Record<string, any> = {}) => ({
@@ -232,6 +247,20 @@ const createMockCommercialSummary = (overrides: Record<string, any> = {}) => ({
   pricing_versions: [],
   ...overrides,
 });
+const createMockSubscriptionDetail = (overrides: Record<string, any> = {}) => ({
+  business: { id: 'biz-1', name: 'Burger Haven', slug: 'burger-haven' },
+  billing_model: 'pay_per_order' as const,
+  current_contract: { id: 'contract-1', effective_from: '2026-01-01T00:00:00Z', effective_until: null },
+  billing_status: null,
+  access: { new_managed_orders_allowed: true, ai_automation_allowed: true, restriction_reason: null },
+  active_staff_count: 1,
+  staff_seat_limit: 5,
+  recent_subscription_activity: [],
+  subscription: null,
+  pending_verification_payments: 0,
+  outstanding_balances: [],
+  ...overrides,
+});
 
 describe('Business360TruthAndNavigation.test.tsx', () => {
   let container: HTMLDivElement;
@@ -267,6 +296,14 @@ describe('Business360TruthAndNavigation.test.tsx', () => {
 
     mockedSuperAdminApi.getBusinessDetail.mockResolvedValue(createMockBusinessDetail());
     mockedCommercialApi.business.mockResolvedValue(createMockCommercialSummary());
+    mockedCommercialApi.statements.mockResolvedValue({ data: [], meta: { current_page: 1, last_page: 1, per_page: 5, total: 0 } });
+    mockedCommercialApi.payments.mockResolvedValue({ data: [], meta: { current_page: 1, last_page: 1, per_page: 5, total: 0 } });
+    mockedCommercialApi.audit.mockResolvedValue({ data: [] } as any);
+    mockedSubscriptionApi.business.mockResolvedValue(createMockSubscriptionDetail() as any);
+    mockedSubscriptionApi.invoices.mockResolvedValue({ data: [], meta: { current_page: 1, last_page: 1, per_page: 5, total: 0 } });
+    mockedSubscriptionApi.payments.mockResolvedValue({ data: [], meta: { current_page: 1, last_page: 1, per_page: 5, total: 0 } });
+    mockedSubscriptionApi.billingAudit.mockResolvedValue({ data: [], meta: { current_page: 1, last_page: 1, per_page: 20, total: 0 } });
+    mockedSubscriptionApi.previewOperationalHold.mockResolvedValue({ business_id: 'biz-1', billing_model: 'pay_per_order', currently_held: false, proposed_held: true, previewed_at: '2026-10-29T08:00:00Z', effective_rule: 'Immediately on confirmation', current_access: { allowed: true, reason_code: null }, proposed_access: { allowed: false, reason_code: 'FINANCIAL_HOLD' }, current_ai_access: { allowed: true, reason_code: null }, proposed_ai_access: { allowed: false, reason_code: 'FINANCIAL_HOLD' }, security_suspended: false, can_confirm: true, blocking_reason: null, state_version: 'a'.repeat(64) });
     mockedAiApi.getBusinessUsage.mockResolvedValue({
       business: { id: 'biz-1', name: 'Burger Haven' },
       ai: {
@@ -299,6 +336,7 @@ describe('Business360TruthAndNavigation.test.tsx', () => {
       root.unmount();
     });
     container.remove();
+    vi.unstubAllGlobals();
   });
 
   const renderComponent = async (initialEntries = ['/admin/businesses/biz-1']) => {
@@ -316,7 +354,7 @@ describe('Business360TruthAndNavigation.test.tsx', () => {
 
     await act(async () => {
       await Promise.resolve();
-      await new Promise((resolve) => setTimeout(resolve, 10));
+      await new Promise((resolve) => setTimeout(resolve, 60));
     });
   };
 
@@ -325,7 +363,7 @@ describe('Business360TruthAndNavigation.test.tsx', () => {
 
     // Check rendered tab buttons
     const tabButtons = Array.from(container.querySelectorAll('button')).filter((b) =>
-      ['Overview', 'Users', 'WhatsApp', 'AI & Knowledge', 'Plan & Access', 'Activity', 'Settings'].includes(
+      ['Overview', 'Users', 'WhatsApp', 'AI & Knowledge', 'Billing & Access', 'Activity', 'Settings'].includes(
         b.textContent?.trim() || ''
       )
     );
@@ -336,7 +374,7 @@ describe('Business360TruthAndNavigation.test.tsx', () => {
       'Users',
       'WhatsApp',
       'AI & Knowledge',
-      'Plan & Access',
+      'Billing & Access',
       'Activity',
       'Settings',
     ]);
@@ -351,11 +389,11 @@ describe('Business360TruthAndNavigation.test.tsx', () => {
 
   it('normalizes legacy features and subscription tabs to plan_access', async () => {
     await renderComponent(['/admin/businesses/biz-1?tab=features']);
-    expect(container.textContent).toContain('Subscription & Plan Entitlement');
-    expect(container.textContent).toContain('Feature Access & Overrides');
+    expect(container.textContent).toContain('Current contract & entitlements');
+    expect(container.textContent).toContain('Feature access & overrides');
 
     await renderComponent(['/admin/businesses/biz-1?tab=subscription']);
-    expect(container.textContent).toContain('Subscription & Plan Entitlement');
+    expect(container.textContent).toContain('Current contract & entitlements');
   });
 
   it('normalizes legacy commercial_billing to overview', async () => {
@@ -376,7 +414,7 @@ describe('Business360TruthAndNavigation.test.tsx', () => {
     expect(container.textContent).toContain('Provider Mode');
   });
 
-  it('renders Plan & Access using API data and renders "No active plan" when no active plan exists', async () => {
+  it('renders an unclassified contract without inventing a plan or offering billing actions', async () => {
     mockedSuperAdminApi.getBusinessDetail.mockResolvedValue(
       createMockBusinessDetail({
         plan: null,
@@ -399,12 +437,13 @@ describe('Business360TruthAndNavigation.test.tsx', () => {
         ],
       })
     );
+    mockedSubscriptionApi.business.mockResolvedValue(createMockSubscriptionDetail({ billing_model: 'unclassified', current_contract: null, access: { new_managed_orders_allowed: false, ai_automation_allowed: false, restriction_reason: 'NO_CONTRACT' } }) as any);
 
     await renderComponent(['/admin/businesses/biz-1?tab=plan_access']);
 
-    expect(container.textContent).toContain('No active plan');
-    expect(container.textContent).toContain('Pending Requested Plan:');
-    expect(container.textContent).toContain('Enterprise Tier');
+    expect(container.textContent).toContain('Billing model needs review');
+    expect(container.textContent).not.toContain('Enterprise Tier');
+    expect(container.textContent).not.toContain('Switch to Monthly');
   });
 
   it('proves truthful users role, status, and null lastLoginAt renders "Not available"', async () => {
@@ -421,6 +460,20 @@ describe('Business360TruthAndNavigation.test.tsx', () => {
 
     // lastLoginAt was null => displays "Not available"
     expect(container.textContent).toContain('Not available');
+  });
+
+  it('uses safe date placeholders and copies the business ID', async () => {
+    mockedSuperAdminApi.getBusinessDetail.mockResolvedValue(createMockBusinessDetail({ joinedAt: 'invalid', lastActiveAt: null }));
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
+    await renderComponent();
+    expect(container.textContent).toContain('CreatedNot available');
+    expect(container.textContent).toContain('Last ActiveNot available');
+    const copy = container.querySelector('button[aria-label="Copy business ID"]') as HTMLButtonElement;
+    expect(copy).not.toBeNull();
+    await act(async () => { copy.click(); });
+    expect(writeText).toHaveBeenCalledWith('biz-1');
+    expect(container.textContent).toContain('Copied');
   });
 
   it('proves missing WhatsApp connection method renders "Not configured"', async () => {
@@ -451,18 +504,96 @@ describe('Business360TruthAndNavigation.test.tsx', () => {
 
   it('proves Overview renders compact OrderPilot Billing summary with exact Open in Finance CTA', async () => {
     await renderComponent(['/admin/businesses/biz-1?tab=overview']);
+    await vi.waitFor(() => expect(container.textContent).not.toContain('Loading billing facts…'));
 
     expect(container.textContent).toContain('OrderPilot Billing Summary');
-    expect(container.textContent).toContain('Current Fee Rate');
+    expect(container.textContent).toContain('Current commission');
     expect(container.textContent).toContain('2.5%');
-    expect(container.textContent).toContain('Fees This Week');
-    expect(container.textContent).toContain('Amount Due');
+    expect(container.textContent).toContain('Estimated fees this week');
+    expect(container.textContent).toContain('Finalized due');
 
     const financeCta = container.querySelector('a[href*="/admin/finance?section=restaurants"]');
     expect(financeCta).not.toBeNull();
     expect(financeCta?.getAttribute('href')).toBe(
       '/admin/finance?section=restaurants&business_id=biz-1&detail_tab=overview'
     );
+  });
+
+  it('shows Monthly coverage and actions without PPO fees or pricing reads', async () => {
+    mockedSubscriptionApi.business.mockResolvedValue(createMockSubscriptionDetail({
+      billing_model: 'monthly_subscription',
+      subscription: {
+        id: 'monthly-1', status: 'trialing', plan: { plan_id: 'plan-1', version_id: 'version-2', version: 2, name: 'Growth', description: null, price_minor: 450000, currency: 'PKR', staff_limit: 8, features: {} },
+        trial_started_at: '2026-10-01T00:00:00Z', trial_ends_at: '2026-11-01T00:00:00Z', current_period_start: '2026-10-01T00:00:00Z', current_period_end: '2026-11-01T00:00:00Z', grace_ends_at: null, cancel_at_period_end: false,
+      },
+      billing_status: {
+        state: 'free_trial', state_label: 'Free trial until 01 Nov · Rs 0 due today', billed_minor: 0, collected_minor: 0, outstanding_minor: 0, due_today_minor: 0, upcoming_minor: 450000, currency: 'PKR', paid_through_at: '2026-11-01T00:00:00Z', next_payment_due_at: '2026-11-01T00:00:00Z', current_invoice: null, pending_payment: null, policy_version: 'v1_prorated_signup_anchor',
+      },
+      active_staff_count: 3, staff_seat_limit: 8,
+    }) as any);
+    await renderComponent(['/admin/businesses/biz-1?tab=plan_access']);
+    expect(container.textContent).toContain('Growth · v2');
+    expect(container.textContent).toContain('3 active / 8 in plan');
+    expect(container.textContent).toContain('Extend trial');
+    expect(container.textContent).toContain('Change Monthly plan');
+    expect(container.textContent).toContain('Switch to PPO');
+    expect(container.textContent).not.toContain('Estimated fees this week');
+    expect(mockedCommercialApi.business).toHaveBeenCalledWith('biz-1');
+    expect(container.querySelector('a[href*="section=monthly"]')).not.toBeNull();
+  });
+
+  it('keeps PPO pricing, statements and historical Monthly debt in their own ledgers', async () => {
+    mockedSubscriptionApi.business.mockResolvedValue(createMockSubscriptionDetail({ outstanding_balances: [{ currency: 'PKR', outstanding_minor: 12500 }] }) as any);
+    await renderComponent(['/admin/businesses/biz-1?tab=plan_access']);
+    expect(container.textContent).toContain('Current contract & entitlements');
+    expect(container.textContent).toContain('Payment & operational status');
+    expect(container.textContent).toContain('Manage business billing');
+    expect(container.textContent).toContain('Financial & contract history');
+    expect(container.textContent).toContain('Historical Monthly debt: PKR 125');
+    expect(container.textContent).toContain('Manage commission');
+    expect(container.textContent).toContain('View weekly statements');
+    expect(container.textContent).toContain('Switch to Monthly');
+    expect(container.textContent).not.toContain('Change Monthly plan');
+    expect(container.querySelector('a[href*="detail_tab=bills"]')).not.toBeNull();
+  });
+
+  it('opens the server-backed operational hold preview from Billing & Access', async () => {
+    vi.stubGlobal('crypto', { randomUUID: () => 'key-1' });
+    await renderComponent(['/admin/businesses/biz-1?tab=plan_access']);
+    const pause = Array.from(container.querySelectorAll('button')).find(button => button.textContent === 'Pause operations');
+    expect(pause).toBeDefined();
+    await act(async () => { pause?.click(); });
+    await vi.waitFor(() => expect(mockedSubscriptionApi.previewOperationalHold).toHaveBeenCalledWith('biz-1', true));
+    expect(container.textContent).toContain('Financial operational hold');
+  });
+
+  it('shows a restricted Monthly account without claiming operational access', async () => {
+    mockedSubscriptionApi.business.mockResolvedValue(createMockSubscriptionDetail({
+      billing_model: 'monthly_subscription',
+      access: { new_managed_orders_allowed: false, ai_automation_allowed: false, restriction_reason: 'PAYMENT_REQUIRED' },
+      billing_status: { state: 'restricted', state_label: 'Subscription paused · submit payment', billed_minor: 450000, collected_minor: 0, outstanding_minor: 450000, due_today_minor: 450000, upcoming_minor: 0, currency: 'PKR', paid_through_at: null, next_payment_due_at: '2026-10-01T00:00:00Z', current_invoice: { id: 'inv-1', invoice_number: 'INV-1', outstanding_minor: 450000, due_at: '2026-10-01T00:00:00Z' }, pending_payment: null, policy_version: 'v1_prorated_signup_anchor' },
+    }) as any);
+    await renderComponent(['/admin/businesses/biz-1?tab=plan_access']);
+    expect(container.textContent).toContain('Operations restricted');
+    expect(container.textContent).toContain('Payment required');
+    expect(container.textContent).toContain('INV-1');
+    expect(container.textContent).not.toContain('Operations allowed');
+  });
+
+  it('distinguishes configured entitlement from current runtime access', async () => {
+    const detail: any = createMockBusinessDetail();
+    detail.feature_access[0].configuredEntitlement = true;
+    detail.feature_access[0].runtimeAccess = { state: 'blocked', allowed: false, reason_code: 'MONTHLY_PAYMENT_REQUIRED', reason_codes: ['MONTHLY_PAYMENT_REQUIRED'], gate: 'Paid coverage required.' };
+    detail.feature_access[1].configuredEntitlement = true;
+    detail.feature_access[1].runtimeAccess = { state: 'configuration_only', allowed: null, reason_code: null, gate: 'No centralized operational gate.' };
+    mockedSuperAdminApi.getBusinessDetail.mockResolvedValue(detail as any);
+    await renderComponent(['/admin/businesses/biz-1?tab=plan_access']);
+
+    expect(container.textContent).toContain('Plan entitlement');
+    expect(container.textContent).toContain('Effective access now');
+    expect(container.textContent).toContain('Blocked now');
+    expect(container.textContent).toContain('monthly payment required');
+    expect(container.textContent).toContain('Configuration only');
   });
 
   it('proves no Change Pricing / Finalize Statement / Record Payment actions exist in Business360', async () => {
@@ -480,11 +611,12 @@ describe('Business360TruthAndNavigation.test.tsx', () => {
     mockedCommercialApi.business.mockRejectedValue(new Error('Commercial API connection timeout'));
 
     await renderComponent(['/admin/businesses/biz-1?tab=overview']);
+    await vi.waitFor(() => expect(container.textContent).not.toContain('Loading billing facts…'));
 
     // Page must remain rendered and healthy
     expect(container.textContent).toContain('Burger Haven');
     expect(container.textContent).toContain('Operational Performance');
-    expect(container.textContent).toContain('Commercial billing summary is currently unavailable for this business.');
+    expect(container.textContent).toContain('Billing facts are unavailable. Refresh before making a decision.');
   });
 
   it('proves Settings tab has no fake editable Save form', async () => {
@@ -544,16 +676,30 @@ describe('Business360TruthAndNavigation.test.tsx', () => {
     expect(container.textContent).toContain('SuperAdmin token verification failed');
   });
 
-  it('proves Recent Business Activity does not expose raw message content and is not called Audit Log', async () => {
+  it('keeps operational activity separate from authoritative billing activity', async () => {
     await renderComponent(['/admin/businesses/biz-1?tab=activity']);
 
-    expect(container.textContent).toContain('Recent Business Activity');
-    expect(container.textContent).not.toContain('Business Activity Audit Trail');
-    expect(container.textContent).not.toContain('Audit Log');
+    expect(container.textContent).toContain('Business Activity');
+    expect(container.textContent).toContain('Operational');
+    expect(container.textContent).toContain('Billing');
 
     // Customer message received metadata is present, but no raw customer chat text
     expect(container.textContent).toContain('Customer message received');
     expect(container.textContent).toContain('direction = inbound');
+  });
+
+  it('loads paged billing events from the business-scoped audit API', async () => {
+    mockedSubscriptionApi.billingAudit.mockResolvedValue({
+      data: [{ id: 'audit-1', source: 'subscription', action: 'operational_hold_applied', actor: { id: 'admin-1', name: 'Reviewer', email: 'reviewer@example.test' }, reason: 'Risk review', effective_at: null, created_at: '2026-10-03T09:00:00Z', before: null, after: { held: true } }],
+      meta: { current_page: 1, last_page: 2, per_page: 20, total: 21 },
+    } as any);
+    await renderComponent(['/admin/businesses/biz-1?tab=activity']);
+    const billing = Array.from(container.querySelectorAll('button')).find(button => button.textContent?.trim() === 'Billing');
+    await act(async () => { billing?.click(); });
+    await vi.waitFor(() => expect(mockedSubscriptionApi.billingAudit).toHaveBeenCalledWith('biz-1', 1, 20));
+    await vi.waitFor(() => expect(container.textContent).toContain('operational hold applied'));
+    expect(container.textContent).toContain('Risk review');
+    expect(container.textContent).toContain('Page 1 of 2');
   });
 
   it('proves destructive actions remain confirmation-protected in More Actions overflow', async () => {

@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo } from 'react';
-import { useParams, useSearchParams, useNavigate } from 'react-router-dom';
+import { useParams, useSearchParams, useNavigate, Link } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Building2,
@@ -16,7 +16,6 @@ import {
   Loader2,
   QrCode,
   CheckCircle2,
-  ExternalLink,
 } from 'lucide-react';
 import { BusinessDetailHeader } from '../components/BusinessDetailHeader';
 import { StatusBadge } from '../components/StatusBadge';
@@ -41,6 +40,8 @@ import { subscriptionBillingAdminApi } from '../api/subscriptionBillingAdminApi'
 import { TrialExtensionDialog } from '../components/TrialExtensionDialog';
 import { PlanChangeDialog } from '../components/PlanChangeDialog';
 import { BillingModelSwitchDialog } from '../components/BillingModelSwitchDialog';
+import { OperationalHoldDialog } from '../components/OperationalHoldDialog';
+import { Business360BillingAccess, Business360OverviewBilling, billingDate } from '../components/Business360BillingAccess';
 
 const CANONICAL_TABS = [
   'overview',
@@ -158,7 +159,28 @@ export function Business360DetailPage() {
     isPurgingBusiness,
   } = useSuperAdminMutations();
 
-  // Commercial billing summary query (isolated failure)
+  const [activityFilter, setActivityFilter] = useState<'operational' | 'billing'>('operational');
+  const [billingAuditPage, setBillingAuditPage] = useState(1);
+
+  const {
+    data: subscriptionBusiness,
+    isLoading: isSubscriptionLoading,
+    isError: isSubscriptionError,
+  } = useQuery({
+    queryKey: ['superadmin-subscription-business', businessId],
+    queryFn: () => subscriptionBillingAdminApi.business(businessId!),
+    enabled: Boolean(businessId),
+    retry: false,
+  });
+
+  const billingAuditQuery = useQuery({
+    queryKey: ['business360-unified-billing-audit', businessId, billingAuditPage],
+    queryFn: () => subscriptionBillingAdminApi.billingAudit(businessId!, billingAuditPage, 20),
+    enabled: Boolean(businessId) && activeTab === 'activity' && activityFilter === 'billing',
+    retry: false,
+  });
+
+  // PPO facts are read only while PPO is the effective model.
   const {
     data: commercialData,
     isLoading: isCommercialLoading,
@@ -166,7 +188,7 @@ export function Business360DetailPage() {
   } = useQuery({
     queryKey: ['business-commercial-summary', businessId],
     queryFn: () => commercialBillingAdminApi.business(businessId!),
-    enabled: !!businessId,
+    enabled: Boolean(businessId) && (subscriptionBusiness?.billing_model === 'pay_per_order' || (activeTab === 'plan_access' && subscriptionBusiness?.billing_model === 'monthly_subscription')),
     retry: false,
   });
 
@@ -184,13 +206,7 @@ export function Business360DetailPage() {
   const [isTrialExtensionOpen, setIsTrialExtensionOpen] = useState(false);
   const [isPlanChangeOpen, setIsPlanChangeOpen] = useState(false);
   const [isModelSwitchOpen, setIsModelSwitchOpen] = useState(false);
-
-  const { data: subscriptionBusiness } = useQuery({
-    queryKey: ['superadmin-subscription-business', businessId],
-    queryFn: () => subscriptionBillingAdminApi.business(businessId!),
-    enabled: Boolean(businessId) && activeTab === 'plan_access',
-    retry: false,
-  });
+  const [isOperationalHoldOpen, setIsOperationalHoldOpen] = useState(false);
 
   // Derived truthful business object
   const business = useMemo(() => {
@@ -214,8 +230,8 @@ export function Business360DetailPage() {
       whatsappNumber: apiDetail.whatsappNumber || null,
       aiEnabled: Boolean(apiDetail.aiEnabled),
       onboardingStatus: apiDetail.onboardingStatus || 'pending',
-      joinedAt: apiDetail.joinedAt ? new Date(apiDetail.joinedAt).toLocaleDateString() : '—',
-      lastActiveAt: apiDetail.lastActiveAt ? new Date(apiDetail.lastActiveAt).toLocaleDateString() : '—',
+      joinedAt: billingDate(apiDetail.joinedAt, apiDetail.timezone || 'Asia/Karachi'),
+      lastActiveAt: billingDate(apiDetail.lastActiveAt, apiDetail.timezone || 'Asia/Karachi'),
       address: apiDetail.address || '—',
       timezone: apiDetail.timezone || 'UTC',
       currency: apiDetail.currency || 'PKR',
@@ -327,7 +343,9 @@ export function Business360DetailPage() {
         description: fa.description || '',
         planAccess: fa.planAccess !== undefined ? fa.planAccess : null,
         adminOverride: fa.adminOverride !== undefined ? fa.adminOverride : null,
+        configuredEntitlement: fa.configuredEntitlement !== undefined ? fa.configuredEntitlement : null,
         finalAccess: Boolean(fa.finalAccess),
+        runtimeAccess: fa.runtimeAccess || { state: 'not_available', allowed: null, reason_code: null, gate: 'Authoritative runtime access is not available.' },
         overrideReason: fa.overrideReason || '',
       }));
     }
@@ -369,7 +387,7 @@ export function Business360DetailPage() {
     { key: 'users' as const, label: 'Users', icon: Users },
     { key: 'whatsapp' as const, label: 'WhatsApp', icon: MessageSquare },
     { key: 'ai_knowledge' as const, label: 'AI & Knowledge', icon: Cpu },
-    { key: 'plan_access' as const, label: 'Plan & Access', icon: Sliders },
+    { key: 'plan_access' as const, label: 'Billing & Access', icon: Sliders },
     { key: 'activity' as const, label: 'Activity', icon: Activity },
     { key: 'settings' as const, label: 'Settings', icon: Settings },
   ];
@@ -518,35 +536,20 @@ export function Business360DetailPage() {
     }
   };
 
-  const activeSub = apiDetail?.plan_access?.active_subscription;
-
   return (
     <div className="space-y-6">
       {/* 360 Header Banner */}
       <BusinessDetailHeader
         business={business}
+        billingModel={subscriptionBusiness?.billing_model}
+        lifecycleLabel={subscriptionBusiness?.billing_model === 'monthly_subscription' ? subscriptionBusiness.subscription?.status : subscriptionBusiness?.billing_model === 'pay_per_order' ? commercialData?.billing_status : undefined}
+        lifecycleTitle={subscriptionBusiness?.billing_model === 'pay_per_order' ? 'PPO billing' : 'Monthly lifecycle'}
+        access={subscriptionBusiness?.access}
         onSuspendClick={() => setIsSuspendModalOpen(true)}
         onApproveClick={() => setIsApprovalModalOpen(true)}
         onArchiveClick={() => setDeleteModalTarget('archive')}
         onPurgeClick={() => setDeleteModalTarget('purge')}
       />
-
-      {/* Trial Expired Warning Banner */}
-      {apiDetail?.is_trial_expired && apiDetail?.is_active && (
-        <div className="bg-rose-50 border border-rose-200 rounded-xl p-4 flex items-start gap-3 text-rose-900 shadow-xs">
-          <AlertCircle className="w-5 h-5 text-rose-600 shrink-0 mt-0.5" />
-          <div className="space-y-0.5">
-            <h4 className="text-xs font-bold text-rose-800 uppercase tracking-wider">Trial Expired</h4>
-            <p className="text-xs text-rose-700">
-              This business's trial ended on{' '}
-              <span className="font-semibold">
-                {apiDetail.trial_ends_at ? new Date(apiDetail.trial_ends_at).toLocaleDateString() : 'the configured trial period'}
-              </span>
-              . Workspace login is currently blocked.
-            </p>
-          </div>
-        </div>
-      )}
 
       {/* Navigation Tabs Bar — 7 Canonical Tabs */}
       <div className="flex items-center gap-1 overflow-x-auto border-b border-brand-border/80 pb-px">
@@ -609,9 +612,9 @@ export function Business360DetailPage() {
             </div>
 
             <div className="bg-white p-4 rounded-xl border border-brand-border/80 shadow-xs">
-              <span className="text-[11px] font-semibold text-brand-muted uppercase block">Plan & Entitlement</span>
-              <span className="text-sm font-bold text-purple-700 mt-1 block truncate">
-                {activeSub?.plan_name || 'No active plan'}
+              <span className="text-[11px] font-semibold text-brand-muted uppercase block">Billing Model</span>
+              <span className="text-sm font-bold text-brand-navy mt-1 block truncate">
+                {subscriptionBusiness?.billing_model === 'monthly_subscription' ? 'Monthly Subscription' : subscriptionBusiness?.billing_model === 'pay_per_order' ? 'Pay Per Order' : 'Needs review'}
               </span>
             </div>
           </div>
@@ -627,101 +630,14 @@ export function Business360DetailPage() {
             {renderVerticalPerformanceMetrics()}
           </div>
 
-          {/* C. OrderPilot Commercial Billing Summary (Isolated) */}
-          <div className="bg-white rounded-2xl border border-brand-border/80 p-5 shadow-xs space-y-3">
-            <div className="flex items-center justify-between border-b border-brand-border/60 pb-3">
-              <div>
-                <h2 className="text-base font-bold text-brand-navy">OrderPilot Billing Summary</h2>
-                <p className="text-xs text-brand-muted">Commercial fee accruals & receivables overview</p>
-              </div>
-              <a
-                href={`/admin/finance?section=restaurants&business_id=${business.id}&detail_tab=overview`}
-                onClick={(e) => {
-                  e.preventDefault();
-                  navigate(
-                    `/admin/finance?section=restaurants&business_id=${business.id}&detail_tab=overview`
-                  );
-                }}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-brand-primary bg-brand-primary-light/60 hover:bg-brand-primary-light rounded-xl border border-brand-primary/20 transition-colors"
-              >
-                <span>Open in Finance</span>
-                <ExternalLink className="w-3.5 h-3.5" />
-              </a>
-            </div>
-
-            {isCommercialLoading ? (
-              <div className="p-6 flex items-center justify-center gap-2 text-xs text-brand-muted">
-                <Loader2 className="w-4 h-4 animate-spin text-brand-primary" />
-                <span>Loading commercial billing summary...</span>
-              </div>
-            ) : isCommercialError ? (
-              <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-500 flex items-center justify-between">
-                <span>Commercial billing summary is currently unavailable for this business.</span>
-                <a
-                  href={`/admin/finance?section=restaurants&business_id=${business.id}&detail_tab=overview`}
-                  onClick={(e) => {
-                    e.preventDefault();
-                    navigate(
-                      `/admin/finance?section=restaurants&business_id=${business.id}&detail_tab=overview`
-                    );
-                  }}
-                  className="text-brand-primary font-semibold hover:underline shrink-0 ml-2"
-                >
-                  Open in Finance &rarr;
-                </a>
-              </div>
-            ) : (
-              <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 text-xs">
-                <div className="bg-brand-bg/50 p-3 rounded-xl border border-brand-border/60">
-                  <span className="text-brand-muted block font-medium">Billing Status</span>
-                  <span className="font-bold text-brand-navy mt-1 block uppercase">
-                    {commercialData?.billing_status || '—'}
-                  </span>
-                </div>
-
-                <div className="bg-brand-bg/50 p-3 rounded-xl border border-brand-border/60">
-                  <span className="text-brand-muted block font-medium">Current Fee Rate</span>
-                  <span className="font-bold text-brand-navy mt-1 block">
-                    {commercialData?.overview?.current_fee_rate?.configured
-                      ? commercialData.overview.current_fee_rate.percent ??
-                        `${(commercialData.overview.current_fee_rate.basis_points ?? 0) / 100}%`
-                      : 'Not configured'}
-                  </span>
-                </div>
-
-                <div className="bg-brand-bg/50 p-3 rounded-xl border border-brand-border/60">
-                  <span className="text-brand-muted block font-medium">Fees This Week</span>
-                  <span className="font-bold text-brand-navy mt-1 block">
-                    {commercialData?.overview?.current_week?.estimated_fee?.formatted ??
-                      (commercialData?.overview?.current_week?.estimated_fee?.minor !== undefined
-                        ? `Rs. ${(commercialData.overview.current_week.estimated_fee.minor / 100).toFixed(2)}`
-                        : '—')}
-                  </span>
-                </div>
-
-                <div className="bg-amber-50 p-3 rounded-xl border border-amber-200">
-                  <span className="text-amber-800 block font-medium">Amount Due</span>
-                  <span className="font-bold text-amber-900 mt-1 block">
-                    {commercialData?.overview?.receivables?.amount_due?.formatted ??
-                      (commercialData?.overview?.receivables?.amount_due?.minor !== undefined
-                        ? `Rs. ${(commercialData.overview.receivables.amount_due.minor / 100).toFixed(2)}`
-                        : '—')}
-                  </span>
-                </div>
-
-                <div className="bg-rose-50 p-3 rounded-xl border border-rose-200">
-                  <span className="text-rose-800 block font-medium">Overdue</span>
-                  <span className="font-bold text-rose-900 mt-1 block">
-                    {commercialData?.overview?.receivables?.overdue?.formatted ??
-                      (commercialData?.overview?.receivables?.overdue?.minor !== undefined
-                        ? `Rs. ${(commercialData.overview.receivables.overdue.minor / 100).toFixed(2)}`
-                        : '—')}
-                  </span>
-                </div>
-              </div>
-            )}
-          </div>
-
+          {/* C. Model-specific OrderPilot billing summary */}
+          <Business360OverviewBilling
+            detail={subscriptionBusiness}
+            commercial={commercialData}
+            timezone={business.timezone}
+            loading={isSubscriptionLoading || (subscriptionBusiness?.billing_model === 'pay_per_order' && isCommercialLoading)}
+            failed={isSubscriptionError || (subscriptionBusiness?.billing_model === 'pay_per_order' && isCommercialError)}
+          />
           {/* D. Recent Operations & Summaries */}
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
             <div className="lg:col-span-2 bg-white rounded-2xl border border-brand-border/80 p-5 shadow-xs space-y-4">
@@ -846,6 +762,7 @@ export function Business360DetailPage() {
             <div>
               <h2 className="text-base font-bold text-brand-navy">Business Users & Membership</h2>
               <p className="text-xs text-brand-muted">Authorized staff members and access roles for {business.name}</p>
+              {subscriptionBusiness?.billing_model === 'monthly_subscription' && subscriptionBusiness.subscription?.plan && <p className="mt-1 text-xs font-semibold text-brand-primary">Staff seats: {subscriptionBusiness.active_staff_count ?? 'Not available'} active / {subscriptionBusiness.subscription.plan.staff_limit} in the pinned plan</p>}
             </div>
           </div>
 
@@ -918,6 +835,7 @@ export function Business360DetailPage() {
       {/* TAB 3: WHATSAPP */}
       {activeTab === 'whatsapp' && (
         <div className="space-y-6">
+          <p className="rounded-xl border border-brand-border bg-white p-3 text-xs text-brand-slate">Gateway connection is transport status. Plan inclusion and payment or security access are shown in <button type="button" className="font-semibold text-brand-primary underline" onClick={() => handleTabChange('plan_access')}>Billing & Access</button>.</p>
           <div className="bg-white rounded-2xl border border-brand-border/80 p-5 shadow-xs space-y-4">
             <div className="flex items-center justify-between border-b border-brand-border/60 pb-3">
               <div>
@@ -1099,6 +1017,7 @@ export function Business360DetailPage() {
       {/* TAB 4: AI & KNOWLEDGE */}
       {activeTab === 'ai_knowledge' && (
         <div className="space-y-6">
+          <p className="rounded-xl border border-brand-border bg-white p-3 text-xs text-brand-slate">AI configuration and usage are separate from plan inclusion. Billing and security gate: <strong>{subscriptionBusiness?.access ? subscriptionBusiness.access.ai_automation_allowed ? 'Operationally allowed' : 'Operationally blocked' : 'Not available'}</strong>. <button type="button" className="font-semibold text-brand-primary underline" onClick={() => handleTabChange('plan_access')}>Review Billing & Access</button> for entitlements and restrictions.</p>
           <div className="flex w-fit max-w-full items-center gap-1 overflow-x-auto rounded-xl border border-brand-border bg-white p-1 shadow-xs">
             {([
               ['overview', 'AI Overview'],
@@ -1236,157 +1155,47 @@ export function Business360DetailPage() {
         </div>
       )}
 
-      {/* TAB 5: PLAN & ACCESS */}
+      {/* TAB 5: BILLING & ACCESS */}
       {activeTab === 'plan_access' && (
-        <div className="space-y-6">
-          {/* Top Subscription Summary */}
-          <div className="bg-white rounded-2xl border border-brand-border/80 p-5 shadow-xs space-y-4">
-            <div className="flex items-center justify-between border-b border-brand-border/60 pb-3">
-              <div>
-                <h2 className="text-base font-bold text-brand-navy">Subscription & Plan Entitlement</h2>
-                <p className="text-xs text-brand-muted">Active tier parameters and core feature access</p>
-                <p className="text-xs font-semibold text-brand-primary">Billing model: {subscriptionBusiness?.billing_model === 'pay_per_order' ? 'Pay Per Order' : subscriptionBusiness?.billing_model === 'monthly_subscription' ? 'Monthly Subscription' : 'Unclassified'}</p>
-              </div>
-              {(apiDetail?.approval_status === 'pending' || !activeSub) && apiDetail?.plan_access?.requested_plan && (
-                <span className="inline-flex items-center gap-1 px-3 py-1 rounded-xl text-xs font-semibold bg-amber-50 text-amber-800 border border-amber-200">
-                  <span>Pending Requested Plan:</span>
-                  <strong>{apiDetail.plan_access.requested_plan}</strong>
-                </span>
-              )}
-              {subscriptionBusiness?.billing_model === 'monthly_subscription' && subscriptionBusiness.subscription?.status === 'trialing' && (
-                <button type="button" onClick={() => setIsTrialExtensionOpen(true)} className="rounded-lg bg-brand-primary px-3 py-2 text-xs font-semibold text-white hover:bg-brand-primary-hover">
-                  Extend Trial
-                </button>
-              )}
-              {subscriptionBusiness?.billing_model === 'monthly_subscription' && (
-                <button type="button" onClick={() => setIsPlanChangeOpen(true)} className="rounded-lg border border-brand-primary px-3 py-2 text-xs font-semibold text-brand-primary">Change Plan</button>
-              )}
-              {(subscriptionBusiness?.billing_model === 'monthly_subscription' || subscriptionBusiness?.billing_model === 'pay_per_order') && (
-                <button type="button" onClick={() => setIsModelSwitchOpen(true)} className="rounded-lg border border-brand-primary px-3 py-2 text-xs font-semibold text-brand-primary">Switch Billing Model</button>
-              )}
-            </div>
-
-            <div className="grid grid-cols-2 sm:grid-cols-5 gap-4 text-xs">
-              <div className="bg-brand-bg/50 p-4 rounded-xl border border-brand-border/60">
-                <span className="text-brand-muted font-medium block">Current Plan</span>
-                <span className="text-lg font-bold text-purple-700 mt-1 block">
-                  {activeSub?.plan_name || 'No active plan'}
-                </span>
-              </div>
-
-              <div className="bg-brand-bg/50 p-4 rounded-xl border border-brand-border/60">
-                <span className="text-brand-muted font-medium block">Access Status</span>
-                <span className="text-lg font-bold text-brand-navy mt-1 block capitalize">
-                  {activeSub?.status || '—'}
-                </span>
-              </div>
-
-              <div className="bg-brand-bg/50 p-4 rounded-xl border border-brand-border/60">
-                <span className="text-brand-muted font-medium block">Billing Cycle</span>
-                <span className="text-lg font-bold text-brand-navy mt-1 block capitalize">
-                  {activeSub?.billing_cycle || '—'}
-                </span>
-              </div>
-
-              <div className="bg-brand-bg/50 p-4 rounded-xl border border-brand-border/60">
-                <span className="text-brand-muted font-medium block">Subscription Amount</span>
-                <span className="text-lg font-bold text-brand-navy mt-1 block">
-                  {activeSub?.amount !== undefined
-                    ? activeSub.amount === 0
-                      ? 'Free (Rs. 0)'
-                      : `${activeSub.currency || 'PKR'} ${Number(activeSub.amount).toLocaleString()}`
-                    : '—'}
-                </span>
-              </div>
-
-              <div className="bg-brand-bg/50 p-4 rounded-xl border border-brand-border/60">
-                <span className="text-brand-muted font-medium block">Trial / Period Ends</span>
-                <span className="text-lg font-bold text-emerald-700 mt-1 block">
-                  {activeSub?.trial_ends_at
-                    ? new Date(activeSub.trial_ends_at).toLocaleDateString()
-                    : apiDetail?.plan_access?.business_trial_ends_at
-                    ? new Date(apiDetail.plan_access.business_trial_ends_at).toLocaleDateString()
-                    : activeSub?.current_period_ends_at
-                    ? new Date(activeSub.current_period_ends_at).toLocaleDateString()
-                    : '—'}
-                </span>
-              </div>
-            </div>
-          </div>
-
-          {/* Feature Access & Overrides */}
-          <div className="bg-white rounded-2xl border border-brand-border/80 p-5 shadow-xs space-y-4">
-            <div className="flex items-center justify-between border-b border-brand-border/60 pb-3">
-              <div>
-                <h2 className="text-base font-bold text-brand-navy">Feature Access & Overrides</h2>
-                <p className="text-xs text-brand-muted">
-                  Effective Access = plan entitlement after explicit SuperAdmin override.
-                </p>
-              </div>
-            </div>
-
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs">
-                <thead>
-                  <tr className="border-b border-brand-border text-[11px] font-bold uppercase text-brand-muted">
-                    <th className="py-3 px-4">Feature</th>
-                    <th className="py-3 px-4">Plan Access ({activeSub?.plan_name || 'No active plan'})</th>
-                    <th className="py-3 px-4">Admin Override</th>
-                    <th className="py-3 px-4">Effective Access</th>
-                    <th className="py-3 px-4">Override Reason</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {featureAccessState.map((fa) => (
-                    <FeatureAccessRow
-                      key={fa.featureKey}
-                      featureKey={fa.featureKey}
-                      featureName={fa.featureName}
-                      description={fa.description}
-                      planAccess={fa.planAccess}
-                      adminOverride={fa.adminOverride}
-                      finalAccess={fa.finalAccess}
-                      overrideReason={fa.overrideReason}
-                      onToggleOverride={async (override) => {
-                        if (business?.id) {
-                          await updateFeatureOverride({
-                            id: business.id,
-                            featureKey: fa.featureKey,
-                            adminOverride: override,
-                            reason: fa.overrideReason,
-                          });
-                        }
-                      }}
-                      onReasonChange={async (reason) => {
-                        if (business?.id) {
-                          await updateFeatureOverride({
-                            id: business.id,
-                            featureKey: fa.featureKey,
-                            adminOverride: fa.adminOverride,
-                            reason,
-                          });
-                        }
-                      }}
-                    />
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        </div>
+        isSubscriptionLoading ? <p role="status" className="rounded-xl border bg-white p-6 text-sm text-brand-muted">Loading billing and access…</p> :
+        isSubscriptionError || !subscriptionBusiness ? <div role="alert" className="rounded-xl border border-rose-200 bg-rose-50 p-6 text-sm text-rose-700">Billing facts are unavailable. <button type="button" className="font-semibold underline" onClick={() => queryClient.invalidateQueries({ queryKey: ['superadmin-subscription-business', businessId] })}>Retry</button></div> :
+        <Business360BillingAccess
+          detail={subscriptionBusiness}
+          commercial={commercialData}
+          commercialLoading={isCommercialLoading}
+          commercialFailed={isCommercialError}
+          timezone={business.timezone}
+          onTrial={() => setIsTrialExtensionOpen(true)}
+          onPlan={() => setIsPlanChangeOpen(true)}
+          onSwitch={() => setIsModelSwitchOpen(true)}
+          onHold={() => setIsOperationalHoldOpen(true)}
+          featureTable={featureAccessState.length > 0 ? <div className="space-y-2">
+            <h3 className="text-sm font-semibold text-brand-navy">Feature access & overrides</h3>
+            <p className="text-xs text-brand-muted">Configured entitlements are shown here. Payment and security restrictions are reported separately above.</p>
+            <p className="text-xs text-brand-slate">AI automation operational gate: <strong>{subscriptionBusiness.access ? subscriptionBusiness.access.ai_automation_allowed ? 'Allowed' : 'Blocked' : 'Not available'}</strong>{subscriptionBusiness.access?.ai_automation_allowed === false && subscriptionBusiness.access.restriction_reason ? ` · ${subscriptionBusiness.access.restriction_reason.replace(/_/g, ' ').toLowerCase()}` : ''}. This gate does not override configured feature inclusion.</p>
+            <div className="overflow-x-auto"><table className="w-full text-left text-xs">
+              <thead><tr className="border-b border-brand-border text-[11px] font-bold uppercase text-brand-muted"><th className="py-3 px-4">Feature</th><th className="py-3 px-4">Plan entitlement</th><th className="py-3 px-4">Admin override</th><th className="py-3 px-4">Configured entitlement</th><th className="py-3 px-4">Effective access now</th><th className="py-3 px-4">Override reason</th></tr></thead>
+              <tbody>{featureAccessState.map(fa => <FeatureAccessRow key={fa.featureKey} featureKey={fa.featureKey} featureName={fa.featureName} description={fa.description} planAccess={fa.planAccess} adminOverride={fa.adminOverride} configuredEntitlement={fa.configuredEntitlement ?? null} runtimeAccess={fa.runtimeAccess} overrideReason={fa.overrideReason} onToggleOverride={async override => { await updateFeatureOverride({ id: business.id, featureKey: fa.featureKey, adminOverride: override, reason: fa.overrideReason }); }} onReasonChange={async reason => { await updateFeatureOverride({ id: business.id, featureKey: fa.featureKey, adminOverride: fa.adminOverride, reason }); }} />)}</tbody>
+            </table></div>
+          </div> : <p className="text-sm text-brand-muted">No configured feature entitlements are available.</p>}
+        />
       )}
-
       {/* TAB 6: ACTIVITY */}
       {activeTab === 'activity' && (
         <div className="bg-white rounded-2xl border border-brand-border/80 p-5 shadow-xs space-y-4">
           <div className="flex items-center justify-between border-b border-brand-border/60 pb-3">
             <div>
-              <h2 className="text-base font-bold text-brand-navy">Recent Business Activity</h2>
-              <p className="text-xs text-brand-muted">Recent operational activity and event log for {business.name}</p>
+              <h2 className="text-base font-bold text-brand-navy">Business Activity</h2>
+              <p className="text-xs text-brand-muted">Operational and billing records for {business.name}</p>
             </div>
           </div>
 
-          {activityLogsList.length === 0 ? (
+          <div role="group" aria-label="Activity filter" className="flex flex-wrap gap-2">
+            <button type="button" aria-pressed={activityFilter === 'operational'} className={`rounded-lg px-3 py-2 text-sm font-semibold focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-primary ${activityFilter === 'operational' ? 'bg-brand-navy text-white' : 'border border-brand-border text-brand-navy'}`} onClick={() => setActivityFilter('operational')}>Operational</button>
+            <button type="button" aria-pressed={activityFilter === 'billing'} className={`rounded-lg px-3 py-2 text-sm font-semibold focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-primary ${activityFilter === 'billing' ? 'bg-brand-navy text-white' : 'border border-brand-border text-brand-navy'}`} onClick={() => { setActivityFilter('billing'); setBillingAuditPage(1); }}>Billing</button>
+          </div>
+
+          {activityFilter === 'operational' && (activityLogsList.length === 0 ? (
             <p className="text-xs text-brand-muted py-6 text-center">
               No recent activity recorded for this business yet.
             </p>
@@ -1413,6 +1222,37 @@ export function Business360DetailPage() {
                 </div>
               ))}
             </div>
+          ))}
+
+          {activityFilter === 'billing' && billingAuditQuery.isLoading && <p role="status" className="py-6 text-center text-sm text-brand-muted">Loading billing activity…</p>}
+          {activityFilter === 'billing' && billingAuditQuery.isError && <div role="alert" className="rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-800"><p>Billing activity could not be loaded.</p><button type="button" className="mt-2 font-semibold underline" onClick={() => void billingAuditQuery.refetch()}>Try again</button></div>}
+          {activityFilter === 'billing' && billingAuditQuery.isSuccess && billingAuditQuery.data.data.length === 0 && <p className="py-6 text-center text-sm text-brand-muted">No billing events have been recorded for this business.</p>}
+          {activityFilter === 'billing' && billingAuditQuery.isSuccess && billingAuditQuery.data.data.length > 0 && (
+            <>
+              <ol aria-label="Billing events, newest first" className="space-y-3">
+                {billingAuditQuery.data.data.map((event) => {
+                  const when = event.effective_at || event.created_at;
+                  const destination = event.source === 'commercial'
+                    ? `/admin/finance?section=restaurants&business_id=${encodeURIComponent(businessId || '')}&detail_tab=overview`
+                    : `/admin/finance?section=monthly&sub_tab=restaurants&sub_business_id=${encodeURIComponent(businessId || '')}`;
+                  return <li key={`${event.source}-${event.id}`} className="rounded-xl border border-brand-border/70 bg-brand-bg/40 p-4">
+                    <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
+                      <div className="min-w-0">
+                        <p className="font-semibold text-brand-navy">{event.action.replace(/_/g, ' ')}</p>
+                        <p className="mt-1 text-xs text-brand-muted">{event.source === 'commercial' ? 'PPO billing' : 'Monthly subscription'}{event.actor.name ? ` · ${event.actor.name}` : ''}</p>
+                        {event.reason && <p className="mt-2 break-words text-sm text-brand-muted">Reason: {event.reason}</p>}
+                      </div>
+                      <time className="shrink-0 text-xs text-brand-muted" dateTime={when || undefined}>{when ? new Date(when).toLocaleString() : 'Time unavailable'}</time>
+                    </div>
+                    <Link className="mt-3 inline-block text-sm font-semibold text-brand-primary underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2" to={destination}>View billing records</Link>
+                  </li>;
+                })}
+              </ol>
+              <div className="flex items-center justify-between gap-3 border-t border-brand-border/60 pt-3 text-sm">
+                <span aria-live="polite" className="text-brand-muted">Page {billingAuditQuery.data.meta.current_page} of {billingAuditQuery.data.meta.last_page} · {billingAuditQuery.data.meta.total} events</span>
+                <div className="flex gap-2"><button type="button" disabled={billingAuditQuery.data.meta.current_page <= 1} onClick={() => setBillingAuditPage((page) => Math.max(1, page - 1))} className="rounded-lg border px-3 py-2 disabled:opacity-50">Previous</button><button type="button" disabled={billingAuditQuery.data.meta.current_page >= billingAuditQuery.data.meta.last_page} onClick={() => setBillingAuditPage((page) => page + 1)} className="rounded-lg border px-3 py-2 disabled:opacity-50">Next</button></div>
+              </div>
+            </>
           )}
         </div>
       )}
@@ -1504,6 +1344,15 @@ export function Business360DetailPage() {
             queryClient.invalidateQueries({ queryKey: ['business-commercial-summary', business.id] }),
             queryClient.invalidateQueries({ queryKey: ['admin-subscription-overview'] }),
             queryClient.invalidateQueries({ queryKey: ['admin-subscription-business', business.id] }),
+          ]);
+        }} />}
+      {isOperationalHoldOpen && business && subscriptionBusiness && <OperationalHoldDialog
+        businessId={business.id} businessName={business.name} hold={!subscriptionBusiness.operational_hold}
+        onClose={() => setIsOperationalHoldOpen(false)} onComplete={() => {
+          setIsOperationalHoldOpen(false);
+          void Promise.all([
+            queryClient.invalidateQueries({ queryKey: ['superadmin-subscription-business', business.id] }),
+            queryClient.invalidateQueries({ queryKey: ['business360-billing-audit', business.id] }),
           ]);
         }} />}
       <ApproveBusinessModal
