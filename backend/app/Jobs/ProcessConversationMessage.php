@@ -2,6 +2,7 @@
 
 namespace App\Jobs;
 
+use App\Domain\Agent\ConversationLanguage;
 use App\Domain\Agent\Integration\AgentKernelConversationHandler;
 use App\Domain\Agent\Integration\AgentKernelRouting;
 use App\Domain\AI\Contracts\ChatbotEngine;
@@ -23,28 +24,48 @@ use App\Domain\Restaurant\Services\PaymentMethodResolver;
 use App\Domain\Restaurant\Services\RestaurantCartService;
 use App\Events\ConversationUpdated;
 use App\Events\MessageCreated;
+use App\Models\AgentTransaction;
 use App\Models\AiRun;
 use App\Models\Cart;
 use App\Models\Conversation;
 use App\Models\MenuItem;
 use App\Models\Message;
 use App\Models\RestaurantOrder;
+use App\Services\BusinessOperatingHoursService;
 use App\Services\BusinessPaymentMethodService;
 use App\Services\PaymentReceiptStorageService;
 use App\Services\SensitiveDataRedactor;
 use Illuminate\Bus\Queueable;
+use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
 use Illuminate\Queue\InteractsWithQueue;
 use Illuminate\Queue\SerializesModels;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
+use RuntimeException;
+use Throwable;
 
 class ProcessConversationMessage implements ShouldQueue
 {
     use Dispatchable, InteractsWithQueue, Queueable, SerializesModels;
+
+    /**
+     * A turn can call the model several times, so it gets more time than the worker default but always
+     * less than the queue's retry_after (see config/queue.php), and a timed-out turn is failed, not re-run:
+     * running it again could repeat cart changes. Waiting for the conversation lock may be retried;
+     * the first real exception fails the job and failed() tells the customer.
+     */
+    public int $timeout = 150;
+
+    public bool $failOnTimeout = true;
+
+    public int $tries = 3;
+
+    public int $maxExceptions = 1;
 
     public function __construct(
         public string $conversationId,
@@ -53,10 +74,60 @@ class ProcessConversationMessage implements ShouldQueue
 
     public function handle(ChatbotEngine $engine): void
     {
+        try {
+            $this->handleLocked($engine);
+        } catch (LockTimeoutException) {
+            // Another turn for this conversation is still running: try again shortly instead of failing this message.
+            Log::info("ProcessConversationMessage: conversation {$this->conversationId} is busy; message {$this->messageId} will be retried.");
+            $this->release(10);
+        }
+    }
+
+    /**
+     * Runs when the job has failed for good (timeout, exception, attempts used up). The customer must
+     * never be left in silence: unless a reply already exists for this message, send the fallback and
+     * flag the conversation so the restaurant sees it.
+     */
+    public function failed(Throwable $e): void
+    {
+        Log::error('ProcessConversationMessage failed', [
+            'conversation_id' => $this->conversationId,
+            'message_id' => $this->messageId,
+            'error' => class_basename($e).': '.SensitiveDataRedactor::redact($e->getMessage()),
+        ]);
+
+        $conversation = Conversation::find($this->conversationId);
+        if (! $conversation) {
+            return;
+        }
+
+        AiRun::where('conversation_id', $conversation->id)->where('message_id', $this->messageId)->where('status', 'running')->update(['status' => 'failed']);
+
+        $alreadyAnswered = Message::where('conversation_id', $conversation->id)
+            ->where('direction', 'outbound')
+            ->whereIn('sender_type', ['ai', 'agent'])
+            ->where(fn ($q) => $q->where('metadata->source_message_id', $this->messageId)->orWhere('metadata->reply_to_message_id', $this->messageId))
+            ->exists();
+
+        $conversation->update(['ai_status' => 'needs_attention']);
+        if ($alreadyAnswered) {
+            return;
+        }
+
+        $this->sendDeterministicReply($conversation, (string) Config::get('agent.kernel.fallback_reply'), [
+            'error_type' => 'job_failed',
+            'source_message_id' => $this->messageId,
+            'reply_to_message_id' => $this->messageId,
+            'is_deterministic' => true,
+        ]);
+    }
+
+    private function handleLocked(ChatbotEngine $engine): void
+    {
         $lockKey = "lock:conversation:{$this->conversationId}";
 
         // Use atomic lock to serialize messages per conversation
-        Cache::lock($lockKey, 120)->block(30, function () use ($engine) {
+        Cache::lock($lockKey, (int) Config::get('queue.conversation_lock.ttl', 170))->block((int) Config::get('queue.conversation_lock.wait', 30), function () use ($engine) {
             $conversation = Conversation::with(['business', 'customer'])->find($this->conversationId);
             $message = Message::find($this->messageId);
 
@@ -153,6 +224,17 @@ class ProcessConversationMessage implements ShouldQueue
             if ($existingRun || $alreadyAnswered) {
                 Log::info("Duplicate AI run/reply skipped for message: {$message->id}");
 
+                return;
+            }
+
+            // A worker that died mid-turn leaves its run 'running'. If that turn already changed the order
+            // draft, running the turn again could add the same items twice: hand the chat to staff instead.
+            if ($this->previousAttemptChangedTheOrder($conversation, $message)) {
+                return;
+            }
+
+            // Optional owner setting: outside opening hours the bot stays quiet and sends one closed notice.
+            if ($this->answerWithClosedNotice($conversation, $message)) {
                 return;
             }
 
@@ -1135,6 +1217,106 @@ class ProcessConversationMessage implements ShouldQueue
         }
 
         return $aiMessage;
+    }
+
+    /**
+     * The conversation lock guarantees nobody else is running this conversation, so a run for this message
+     * that is still 'running' belongs to an attempt that died (deploy, out of memory). When the cart or the
+     * order draft was touched after that run started, the model would repeat the same changes on retry.
+     *
+     * @return bool true when the message was handed over (fallback sent, chat flagged) and must not run again
+     */
+    private function previousAttemptChangedTheOrder(Conversation $conversation, Message $message): bool
+    {
+        $stale = AiRun::where('conversation_id', $conversation->id)
+            ->where('message_id', $message->id)
+            ->where('status', 'running')
+            ->oldest('created_at')
+            ->first();
+        if (! $stale) {
+            return false;
+        }
+
+        $changed = AgentTransaction::where('conversation_id', $conversation->id)->where('updated_at', '>=', $stale->created_at)->exists()
+            || Cart::where('conversation_id', $conversation->id)->where('updated_at', '>=', $stale->created_at)->exists();
+
+        if (! $changed) {
+            // Nothing happened before it died: safe to answer from scratch.
+            AiRun::where('conversation_id', $conversation->id)->where('message_id', $message->id)->where('status', 'running')
+                ->update(['status' => 'failed', 'error_message' => 'Worker stopped before changing anything; message retried.']);
+
+            return false;
+        }
+
+        $this->failed(new RuntimeException('Previous attempt stopped after changing the order draft; not repeating the turn.'));
+
+        return true;
+    }
+
+    /**
+     * When the owner turned on "bot only while open" and the business is closed right now, send the owner's
+     * fallback message (or a short default) instead of running the bot, at most once an hour per chat.
+     * Unknown or invalid hours never block the bot.
+     *
+     * @return bool true when this message is handled here and the bot must not run
+     */
+    private function answerWithClosedNotice(Conversation $conversation, Message $message): bool
+    {
+        $business = $conversation->business;
+        $metadata = $business?->metadata ?? [];
+        if (! $business || empty($metadata['ai_only_during_open_hours'])) {
+            return false;
+        }
+
+        $status = app(BusinessOperatingHoursService::class)->resolve($business);
+        if (($status['is_open'] ?? null) !== false) {
+            return false;
+        }
+
+        $recentNotice = Message::where('conversation_id', $conversation->id)
+            ->where('sender_type', 'ai')
+            ->where('metadata->error_type', 'closed_hours_notice')
+            ->where('created_at', '>=', now()->subHour())
+            ->exists();
+        if ($recentNotice) {
+            Log::info("ProcessConversationMessage: business {$conversation->business_id} is closed; closed notice already sent to conversation {$conversation->id}, staying silent.");
+
+            return true;
+        }
+
+        $this->sendDeterministicReply($conversation, $this->closedNoticeText($conversation, $metadata, $status), [
+            'error_type' => 'closed_hours_notice',
+            'is_deterministic' => true,
+            'source_message_id' => (string) $message->id,
+            'reply_to_message_id' => (string) $message->id,
+        ]);
+
+        return true;
+    }
+
+    private function closedNoticeText(Conversation $conversation, array $metadata, array $status): string
+    {
+        $custom = trim((string) ($metadata['fallback_message'] ?? ''));
+        if ($custom !== '') {
+            return $custom;
+        }
+
+        $open = $status['today_open_time'] ?? null;
+        $close = $status['today_close_time'] ?? null;
+        $hasTimes = filled($open) && filled($close);
+        $language = (string) (($conversation->metadata ?? [])[ConversationLanguage::METADATA_KEY] ?? '');
+
+        return match ($language) {
+            'english' => $hasTimes
+                ? "We are closed right now. Our hours today are {$open} to {$close}. Please message us then. Thank you! 🙏"
+                : 'We are closed right now. Please message us when we open. Thank you! 🙏',
+            'urdu' => $hasTimes
+                ? "ہم اس وقت بند ہیں۔ آج ہمارا وقت {$open} سے {$close} تک ہے۔ برائے مہربانی اس وقت پیغام کریں۔ شکریہ! 🙏"
+                : 'ہم اس وقت بند ہیں۔ برائے مہربانی کھلنے کے وقت پیغام کریں۔ شکریہ! 🙏',
+            default => $hasTimes
+                ? "Hum abhi band hain. Aaj hamari timing {$open} se {$close} tak hai. Meharbani karke us waqt message karein. Shukriya! 🙏"
+                : 'Hum abhi band hain. Meharbani karke khulne ke waqt message karein. Shukriya! 🙏',
+        };
     }
 
     private function sendDeterministicReply(Conversation $conversation, string $replyText, array $metadata = []): void

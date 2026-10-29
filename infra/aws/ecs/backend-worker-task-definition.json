@@ -13,6 +13,7 @@
       "name": "orderpilot-worker",
       "image": "AWS_ACCOUNT_ID.dkr.ecr.AWS_REGION.amazonaws.com/ECR_REPOSITORY:IMAGE_TAG",
       "essential": true,
+      "stopTimeout": 120,
       "command": [
         "php",
         "artisan",

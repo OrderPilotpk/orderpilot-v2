@@ -154,6 +154,17 @@ class SendWhatsAppMessage implements ShouldQueue
                     ->whereIn('status', ['sent', 'delivered', 'read'])
                     ->count();
                 if ($accepted !== count($required)) {
+                    $stillQueued = Message::where('business_id', $this->businessId)
+                        ->where('conversation_id', $messageModel->conversation_id)
+                        ->whereIn('id', $required)
+                        ->where('status', 'queued')
+                        ->exists();
+                    if ($stillQueued && $this->attempts() < $this->tries) {
+                        // The summary this message follows is still being (re)sent: wait for it.
+                        $this->release($this->retryDelaySeconds());
+
+                        return;
+                    }
                     $kernelSuppression = 'prerequisite_message_not_sent';
                 }
             }
@@ -186,6 +197,7 @@ class SendWhatsAppMessage implements ShouldQueue
                         'failed_at' => now()->toIso8601String(),
                     ]),
                 ]);
+                $this->flagForAttention($conversation, $messageModel);
             }
 
             return;
@@ -202,6 +214,7 @@ class SendWhatsAppMessage implements ShouldQueue
                         'failed_at' => now()->toIso8601String(),
                     ]),
                 ]);
+                $this->flagForAttention($conversation, $messageModel);
             }
 
             return;
@@ -209,6 +222,18 @@ class SendWhatsAppMessage implements ShouldQueue
 
         $target = $this->options['to_jid'] ?? $this->toPhone;
         $result = $gateway->sendMessage($connection, $target, $this->content, $this->options);
+
+        // A temporary failure (rate limit, Meta error, connection problem) is tried again after the backoff;
+        // the message stays queued meanwhile. Only the last attempt, or a failure that will not change,
+        // marks the message failed.
+        if (empty($result['success']) && ($result['retryable'] ?? false) === true && $this->attempts() < $this->tries) {
+            Log::warning("SendWhatsAppMessage: temporary send failure for business {$this->businessId} (attempt {$this->attempts()} of {$this->tries}); retrying.", [
+                'status_code' => $result['status_code'] ?? null,
+            ]);
+            $this->release($this->retryDelaySeconds());
+
+            return;
+        }
 
         if ($messageModel) {
             if (! empty($result['success'])) {
@@ -228,8 +253,25 @@ class SendWhatsAppMessage implements ShouldQueue
                             'failed_at' => now()->toIso8601String(),
                         ]),
                     ]);
+                    $this->flagForAttention($conversation, $messageModel);
                 }
             }
+        }
+    }
+
+    private function retryDelaySeconds(): int
+    {
+        return (int) ($this->backoff[$this->attempts() - 1] ?? end($this->backoff));
+    }
+
+    /**
+     * A reply the customer will never receive must not go unnoticed: flag the chat so the restaurant
+     * sees it. Operator-written messages already show their failed state to the operator who sent them.
+     */
+    private function flagForAttention(?\App\Models\Conversation $conversation, Message $message): void
+    {
+        if ($conversation && in_array($message->sender_type, ['ai', 'agent', 'system'], true)) {
+            $conversation->update(['ai_status' => 'needs_attention']);
         }
     }
 }
