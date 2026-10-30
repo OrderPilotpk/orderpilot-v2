@@ -210,7 +210,7 @@ class ContextBuilder
         $supported = ConversationLanguage::enabledLabels($business->metadata['ai_languages'] ?? null);
         $lines = ['LANGUAGE'];
         $lines[] = $language !== null
-            ? '- Reply in '.ConversationLanguage::describe($language).'. This is the customer\'s language in this conversation: write the whole reply in it, including questions and confirmations.'
+            ? '- Reply in '.ConversationLanguage::describe($language).'. This is the customer\'s language in this conversation: write the whole reply in it, including greetings, questions and confirmations (no "Ji zaroor" or "Jee" in an English reply).'
             : '- Reply in the language and script of the customer\'s latest message (for example English, Urdu or Roman Urdu).';
         $lines[] = '- Write each reply once, in that one language. Never add a translation or repeat the message in a second language.';
         if ($supported !== []) {
