@@ -1,6 +1,6 @@
 # PR banane aur merge karne ka order
 
-Last updated: 2026-10-29. `release/qa-batch-2` ab `f6b3c0f` par hai. Roman Urdu mein, simple steps. Aap ne 2026-10-29 ko ijazat di hai ke **1 November ke baad Claude khud PR 1 phir PR 2 develop mein merge karega** (sirf ye do; production, Meta webhook aur AWS ko haath nahi lagayega). Agar aap khud merge karna chahein to neeche ke steps wohi hain.
+Last updated: 2026-10-29. `release/qa-batch-2` ab `9e2a62c` par hai. Roman Urdu mein, simple steps. Aap ne 2026-10-29 ko ijazat di hai ke **1 November ke baad Claude khud PR 1 phir PR 2 develop mein merge karega** (sirf ye do; production, Meta webhook aur AWS ko haath nahi lagayega). Agar aap khud merge karna chahein to neeche ke steps wohi hain.
 
 ## Pehle ye samajh lein
 
@@ -19,7 +19,7 @@ Kya karta hai: CI ke minutes bachata hai (purani run cancel, docs-only change pa
 2. **CI green hone ka intezar karein, phir Merge karein.**
 3. **Staging deploy ki zaroorat nahi** (sirf CI file badli hai, backend/frontend nahi). Agar deploy chale to chalne dein.
 
-### PR 2: `release/qa-batch-2` (bada, 12 fixes ek saath)
+### PR 2: `release/qa-batch-2` (bada, 13 fixes ek saath)
 
 Kya shamil hai (saare ek hi PR mein):
 
@@ -35,6 +35,7 @@ Kya shamil hai (saare ek hi PR mein):
 | OPS-F3 | Production frontend deploy se pehle `npm test`, aur deploys ek saath nahi chalte |
 | BOT-E2 | Worker beech mein mar jaye to retry cart mein same cheez dobara nahi daalta (staff ko flag) |
 | BOT-E7 | AI kharch ke guard: bohat lamba message kaat diya jata hai, ek chat 10 minute mein 20 se zyada messages nahi, aur (optional) business ka daily budget |
+| BOT-C1 | Bedrock calls ka kharch (dollar) hisaab mein aata hai, default band (`AI_BEDROCK_PRICING_ENABLED`) |
 | BUG-H1 | Opening/closing time ab save hota hai, time box sahi dikhta hai |
 | FEAT-H2 | Naya option: "Reply only during opening hours" (default OFF) |
 
