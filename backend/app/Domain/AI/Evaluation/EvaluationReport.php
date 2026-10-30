@@ -55,7 +55,7 @@ class EvaluationReport
         $latencies = [];
         $llmCalls = 0;
         $turns = 0;
-        $tokens = ['input' => 0, 'output' => 0, 'cached_input' => 0];
+        $tokens = ['input' => 0, 'output' => 0, 'cached_input' => 0, 'cache_write' => 0];
         $stopReasons = [];
         $paths = [];
         $harnessErrors = 0;
@@ -80,6 +80,7 @@ class EvaluationReport
                     $tokens['input'] += $call['input_tokens'];
                     $tokens['output'] += $call['output_tokens'];
                     $tokens['cached_input'] += $call['cached_input_tokens'];
+                    $tokens['cache_write'] += $call['cache_write_input_tokens'] ?? 0;
                     $reason = (string) ($call['stop_reason'] ?? 'unknown');
                     $stopReasons[$reason] = ($stopReasons[$reason] ?? 0) + 1;
                     if ($call['status'] !== 'success') {
@@ -102,7 +103,7 @@ class EvaluationReport
         }
 
         $passed = count(array_filter($results, fn (ScenarioResult $r) => $r->passed()));
-        $cost = $this->costs->estimateUsd($model, $tokens['input'], $tokens['output'], $tokens['cached_input']);
+        $cost = $this->costs->estimateUsd($model, $tokens['input'], $tokens['output'], $tokens['cached_input'], $tokens['cache_write']);
 
         return [
             'scenario_runs' => count($results),
@@ -174,6 +175,7 @@ class EvaluationReport
             $lines[] = "| Turn latency p50 / p95 | {$s['latency_ms']['p50']} / {$s['latency_ms']['p95']} ms |";
             $lines[] = "| LLM calls per turn | {$s['llm_calls_per_turn']} |";
             $lines[] = "| Tokens in / out / cached | {$s['tokens']['input']} / {$s['tokens']['output']} / {$s['tokens']['cached_input']} |";
+            $lines[] = '| Cache-write tokens | '.($s['tokens']['cache_write'] ?? 0).' |';
             $lines[] = '| Estimated cost | '.($s['estimated_cost_usd'] === null ? 'unpriced' : '$'.$s['estimated_cost_usd']).' |';
             $lines[] = "| Harness errors | {$s['harness_errors']} |";
             $lines[] = '';
