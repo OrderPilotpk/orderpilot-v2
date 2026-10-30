@@ -52,6 +52,9 @@ class CustomerLanguageEnglishOrderingTest extends TestCase
             'order kar dein' => 'order kar dein',
             'g confirm kr dain' => 'g confirm kr dain',
             'theek hai pickup karunga' => 'theek hai pickup karunga',
+            'mutton karahi milegi aaj?' => 'mutton karahi milegi aaj?',
+            'kal subah delivery hogi?' => 'kal subah delivery hogi?',
+            'biryani sirf itna lagega?' => 'biryani sirf itna lagega?',
         ]);
     }
 
