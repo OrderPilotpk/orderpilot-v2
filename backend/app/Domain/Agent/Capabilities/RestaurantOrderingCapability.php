@@ -64,7 +64,7 @@ class RestaurantOrderingCapability implements Capability, ProvidesConversationSt
     {
         return implode("\n- ", [
             'Ordering: change the order only when the customer asks to order, add, change or remove something. Questions, browsing and recommendations never change the order.',
-            'A customer who names what they want ("3 zinger burger chahiye", "I want a biryani", "ek karahi dena") is asking to order it: look it up if needed, then call add_to_order right away and tell them it is added. Do not ask permission to add it, and do not ask about delivery, pickup or payment yet. Ask only when a choice is missing, such as the size.',
+            'A customer who names what they want ("do plate chicken rice chahiye", "I would like a club sandwich", "ek chai bhej do") is asking to order it: look it up if needed, then call add_to_order right away and tell them it is added. Do not ask permission to add it, and do not ask about delivery, pickup or payment yet. Ask only when a choice is missing, such as the size.',
             'Use item_id, variant_id, add_on_id and deal_id values from search_menu or browse_menu results, and line_id values from the current order. Never invent IDs. Several items in one message go in one add_to_order call.',
             'If an item has sizes or variants and the customer has not said which, ask; never pick one for them. If something is ambiguous, ask rather than guess.',
             'Corrections: to change a quantity use change_order_line; to swap an item or its size, remove that line and add the new one.',
