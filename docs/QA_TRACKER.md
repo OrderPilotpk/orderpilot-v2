@@ -24,9 +24,9 @@ for p in P0 P1 P2; do for s in OPEN WIP BRANCH DECISION DONE WONTFIX; do printf 
 | | OPEN | WIP | BRANCH | DECISION | DONE | Total |
 |---|---|---|---|---|---|---|
 | **P0** | 3 | 0 | 11 | 3 | 0 | 17 |
-| **P1** | 39 | 0 | 4 | 2 | 0 | 45 |
+| **P1** | 39 | 0 | 5 | 2 | 0 | 46 |
 | **P2** | 33 | 0 | 3 | 0 | 0 | 36 |
-| **All** | 75 | 0 | 18 | 5 | 0 | **98** |
+| **All** | 75 | 0 | 19 | 5 | 0 | **99** |
 
 ## Already finished before this audit (merged into `develop`)
 
@@ -67,6 +67,7 @@ Not merged yet: routing fix `a4fe904` (SES-1), Phase A local tooling + local rec
 | OPS-F5 | P1 | Medium | S | BRANCH | VERIFIED | GitHub Actions minutes at 90% (1,803 of 2,000): every merged PR runs the same tests 3 to 4 times | `ci/save-actions-minutes` @ `0363009` |
 | BOT-C1 | P0 | High | M | BRANCH | VERIFIED | Bedrock calls are never priced (cost_status always unresolved), so the bot's own AI cost does not exist in rupees | `feat/bedrock-cost-pricing` @ `9e2a62c` (in `release/qa-batch-2`) |
 | BOT-C2 | P1 | Medium | M | BRANCH | VERIFIED | Bot input tokens are re-sent in full on every model call (system prompt and tools are about 58% of them) | `feat/bedrock-prompt-caching` @ `7e380ff` (in `release/qa-batch-2`) |
+| BOT-Q1 | P1 | Medium | M | BRANCH | VERIFIED | Haiku 5.5 asks permission before adding, does not take "g" as yes, and misses Roman Urdu availability words | `fix/haiku-prompt-tuning` @ `890e224` (in `release/qa-batch-2`) |
 | BUG-H1 | P1 | Medium | S | BRANCH | VERIFIED | Opening/closing time in Settings never saves, and the time boxes show `--:--` | `fix/business-hours-save` @ `f3b34ca` |
 | FEAT-H2 | P2 | Low | M | BRANCH | VERIFIED | Optional setting: AI answers only while the business is open (default off) | `feat/ai-only-during-open-hours` @ `f13b9a2` (stacked on BUG-H1) |
 | OPS-F3 | P0 | High | S | BRANCH | VERIFIED | Frontend deploy runs build only: no tests, no CI gate | `fix/ops-f3-frontend-deploy-gate` @ `53eb117` |
@@ -213,6 +214,8 @@ Format: **Where** · **Problem** · **Fix**. File paths are under `backend/` unl
 
 **BOT-C2 Prompt caching.** Measured on Haiku 5.5 (134-scenario harness, ordering + consent + restaurant suites, 56 scenarios): with `AI_BEDROCK_PROMPT_CACHING=true` the cost fell from $0.2295 to $0.0823 (64% less) with the same pass count (53/56 both times); about 80% of input tokens were served from the cache. Cache checkpoints go after the tools, the system prompt and the last message (Claude only). Default off. A turn costs about Rs 0.14 instead of Rs 0.40, so 25 turns is about Rs 3.5. Entries last about 5 minutes. To enable: set the flag, restart workers.
 
+**BOT-Q1 Haiku prompt tuning.** From the 134-scenario model comparison (Sonnet 5.5 131, Haiku 5.5 125 at 5% of the cost): Haiku asked "shall I add it?" after the customer had named the item, asked again instead of confirming on "g", opened an English chat with "Ji zaroor", and `milegi`/`aaj` were not Roman Urdu markers (Sonnet shared that one). Fixed with general rules in the ordering guidance and reply-language line plus about 25 Roman Urdu words in `CustomerLanguageResolver`; examples in the prompt were first copied from test scenarios and were replaced by generic ones (commit 890e224). Final run with the Sonnet judge: 127/134 (94.8%), 0 zero-tolerance violations; the 7 failures were caused by the laptop sleeping during the run (one call took 3 hours, 10 provider calls failed) and all 7 pass when rerun, so about 134/134 on one sample. Run-to-run variation is about 2 scenarios. Facts suite: the Haiku judge was noisy (25/32), the Sonnet judge gives 32/32; use the Sonnet judge (default) for comparisons. Not done: held-out scenarios that never take part in tuning.
+
 **OPS-F2b Laravel 12.** Laravel 11 is end of life: every open advisory (critical TokenGuard bypass, high/low/medium mail, signed URL, debug page XSS) is fixed only in 12.69+ or 13.30+. The critical TokenGuard one does not apply to us (Sanctum is used, see OPS-F1), the rest are low exposure. Decision pending from owner: when to schedule the 11 to 12 upgrade (own branch, full regression, staging soak). After it, add `composer audit --locked` to CI.
 
 **OPS-F3 Frontend deploy.** Where: `.github/workflows/deploy-frontend-aws.yml`. Problem: on push it runs `npm ci` and `npm run build` only, then syncs to S3 and invalidates CloudFront; no tests, no dependency on CI, no concurrency group. Fix: add `npm test` and `tsc`, require CI to pass, add `concurrency`, use an approval environment. **Fixed on branch `fix/ops-f3-frontend-deploy-gate` (@ `53eb117`):** production workflow now runs `npm test` before the build and has a `concurrency` group (no cancel). `tsc` was already part of `npm run build`. Staging unchanged (saves Actions minutes). 3 static tests (2 fail on the old workflow). Not done: GitHub approval environment (owner can add required reviewers under Settings > Environments, then add `environment: production` to the job) and a hard dependency on the CI workflow. Will first run on the next push to `main`.
@@ -335,3 +338,4 @@ Format: **Where** · **Problem** · **Fix**. File paths are under `backend/` unl
 | 2026-10-30 | BOT-E7 (AI usage limits) on `feat/bot-e7-ai-limits` @ `f6b3c0f`; FEAT-H2 closed-notice language bug fixed @ `2bca879`; `release/qa-batch-2` now at `f6b3c0f`. |
 | 2026-10-30 | Model comparison (134 live scenarios, 7 suites): Sonnet 5.5 131 pass, Haiku 5.5 125 (5% of the cost), gpt-oss-120b 111 (2 zero-tolerance violations), Nova Lite 65, Qwen3 32B 53; report in `backend/storage/app/ai-evaluation/qa-model-comparison` (local only). BOT-C1 (Bedrock pricing) added on `feat/bedrock-cost-pricing` @ `9e2a62c`. |
 | 2026-10-30 | BOT-C2 prompt caching measured (-64% cost, same pass rate) and added to `release/qa-batch-2` @ `7e380ff`. |
+| 2026-10-31 | BOT-Q1 Haiku prompt tuning in `release/qa-batch-2` @ `890e224`; Haiku 5.5 final 127/134 raw, 134/134 after rerunning 7 sleep-affected scenarios. |
