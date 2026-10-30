@@ -44,6 +44,12 @@ return [
         // retried (it may already have been processed); the turn fails and the customer gets the fallback.
         'connect_timeout'       => (float) env('BEDROCK_CONNECT_TIMEOUT', 5),
         'timeout'               => (float) env('BEDROCK_TIMEOUT', 60),
+        // Prompt caching for Claude models on Converse. Off by default. When on, cache checkpoints are added after
+        // the tool definitions, after the system prompt and after the last message, so the part of the prompt
+        // that repeats on every call (and, in a longer chat, the earlier turns) is billed at the cache-read
+        // rate. Claude only; other model families never get cache points. Entries live for about 5 minutes.
+        'prompt_caching'        => (bool) env('AI_BEDROCK_PROMPT_CACHING', false),
+
         // Dollar cost of Converse calls. Off by default: a call then stays 'unresolved', as before. When on,
         // every finalized call is priced from the table below and flows into the existing PKR/fee pipeline.
         // Rates are USD per million tokens, copied from the AWS Bedrock price list; a model that is not in the

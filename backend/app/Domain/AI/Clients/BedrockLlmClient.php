@@ -109,6 +109,39 @@ class BedrockLlmClient implements AiLlmClient
         ];
     }
 
+    /**
+     * Adds Converse cache checkpoints (tools, system, last message) for Claude models when
+     * ai.bedrock.prompt_caching is on. Anything else is returned unchanged. Converse caches in the order
+     * tools, system, messages, and allows four checkpoints; this uses three.
+     *
+     * @param  array<string, mixed>  $params
+     * @return array<string, mixed>
+     */
+    public static function withPromptCaching(array $params): array
+    {
+        if (! Config::get('ai.bedrock.prompt_caching')
+            || BedrockModelProfile::familyFor((string) ($params['modelId'] ?? '')) !== BedrockModelProfile::FAMILY_ANTHROPIC) {
+            return $params;
+        }
+
+        $checkpoint = ['cachePoint' => ['type' => 'default']];
+
+        if (! empty($params['toolConfig']['tools'])) {
+            $params['toolConfig']['tools'][] = $checkpoint;
+        }
+        if (! empty($params['system'])) {
+            $params['system'][] = $checkpoint;
+        }
+        if (! empty($params['messages'])) {
+            $last = array_key_last($params['messages']);
+            if (is_array($params['messages'][$last]['content'] ?? null) && $params['messages'][$last]['content'] !== []) {
+                $params['messages'][$last]['content'][] = $checkpoint;
+            }
+        }
+
+        return $params;
+    }
+
     public function generateContent(
         array $messages,
         array $tools = [],
@@ -148,6 +181,8 @@ class BedrockLlmClient implements AiLlmClient
                 'tools' => $bedrockTools,
             ];
         }
+
+        $params = self::withPromptCaching($params);
 
         // Bounded retries of the provider call only, on the same model and never on another
         // provider. Each attempt is prepared and finalized on its own; once Bedrock has
