@@ -3,6 +3,51 @@ import { apiBlob, apiClient } from './http';
 export type SubscriptionPaymentStatus = 'pending_verification' | 'verified' | 'rejected' | 'reversed';
 export type SubscriptionPaymentMethod = 'bank_transfer' | 'easypaisa' | 'jazzcash' | 'raast';
 
+export type BillingStatusState =
+  | 'FREE_TRIAL'
+  | 'UPCOMING'
+  | 'DUE'
+  | 'OVERDUE'
+  | 'AWAITING_VERIFICATION'
+  | 'PAID'
+  | 'RESTRICTED';
+
+export interface BillingStatusBreakdown {
+  billed_minor: number;
+  collected_minor: number;
+  outstanding_minor: number;
+  due_today_minor: number;
+  upcoming_minor: number;
+}
+
+export interface BillingStatusPendingPayment {
+  id: string;
+  amount_minor: number;
+  currency: string;
+  payment_method: SubscriptionPaymentMethod;
+  status: string;
+  submitted_at: string | null;
+}
+
+export interface BillingStatus {
+  state: BillingStatusState | string;
+  state_label: string;
+  is_restricted: boolean;
+  billed_minor: number;
+  collected_minor: number;
+  outstanding_minor: number;
+  due_today_minor: number;
+  upcoming_minor: number;
+  currency: string;
+  paid_through_at: string | null;
+  next_payment_due_at: string | null;
+  trial_ends_at: string | null;
+  breakdown: BillingStatusBreakdown;
+  current_invoice: SubscriptionInvoice | null;
+  pending_payment: BillingStatusPendingPayment | null;
+  policy_version: string | null;
+}
+
 export interface SubscriptionPlanSummary extends PublicSubscriptionPlanVersion {}
 
 export interface SubscriptionBillingOverview {
@@ -18,11 +63,17 @@ export interface SubscriptionBillingOverview {
     grace_ends_at: string | null;
     cancel_at_period_end: boolean;
   } | null;
+  billing_status?: BillingStatus | null;
   next_payment_due_at: string | null;
   currency: string | null;
   outstanding_minor: number;
   outstanding_balances: Array<{ currency: string; outstanding_minor: number }>;
-  access: { new_managed_orders_allowed: boolean; ai_automation_allowed: boolean; restriction_reason: string | null };
+  access: {
+    new_managed_orders_allowed: boolean;
+    ai_automation_allowed: boolean;
+    restriction_reason: string | null;
+    restriction_codes?: string[];
+  };
   payment_submission: { eligible: boolean; reason_code: string | null };
 }
 
@@ -39,8 +90,8 @@ export interface SubscriptionInvoice {
   settled_minor: number;
   outstanding_minor: number;
   currency: string;
-  invoice_status: 'finalized' | 'void' | string;
-  collection_status: 'unpaid' | 'partial' | 'paid' | string;
+  invoice_status: 'finalized' | 'void' | 'superseded' | string;
+  collection_status: 'unpaid' | 'partial' | 'paid' | 'superseded' | string;
   issued_at: string | null;
   due_at: string | null;
   finalized_at: string | null;

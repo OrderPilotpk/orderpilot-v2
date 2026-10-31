@@ -3270,3 +3270,13 @@
 - **Root cause**: The tests faked requests for `http://localhost:3001`, but did not pin `services.whatsapp_gateway.url`; this local environment resolved the configured hostname as `127.0.0.1`, so the requests bypassed the fakes and returned unsuccessful results.
 - **Resolution [SUCCESS]**: Pinned `services.whatsapp_gateway.url` to `http://localhost:3001` in both affected test classes. Production gateway code is unchanged.
 - **Validation [PASS]**: The three previously failing cases passed; both complete feature test files passed (17 tests / 61 assertions).
+
+### [2026-10-31] Entry ID: ERR-043 | Component: @w-frontend
+- **Symptom / Verbatim Error**:
+  ```
+  Contradictory lifecycle badge (Trial active) and operational restriction warning (Operations restricted) displayed simultaneously when subscription status lagged behind authoritative billing status. Raw JSON string dump rendered in invoice drawer.
+  ```
+- **Attempted Fix**: Refactored MonthlyBillingSettings to consume authoritative backend billing_status DTO, separated lifecycle from operational access badges, removed raw JSON dumps and built structured drawer with proration explanations, and disabled payment actions on superseded invoices.
+- **Root Cause**: Frontend previously inspected subscription.status instead of billing_status DTO. Invoice drawer lacked structured snapshot parser.
+- **Resolution [SUCCESS]**: All 19 frontend unit/integration tests passed, TypeScript and Vite build passed, backend PHPUnit tests passed.
+- **Anti-Pattern / Rule Learned**: Never rely on subscription.status for operational gate checks; always consume authoritative backend billing_status DTO. Never render raw JSON in customer-facing drawers.
