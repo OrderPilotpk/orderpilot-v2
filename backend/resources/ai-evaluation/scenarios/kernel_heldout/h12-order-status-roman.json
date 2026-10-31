@@ -1,0 +1,51 @@
+{
+  "id": "h12-order-status-roman",
+  "suite": "kernel_heldout",
+  "fixture": "restaurant_default",
+  "architecture": "agent_kernel_v1",
+  "config": {
+    "agent.ordering.enabled": true
+  },
+  "title": "Status question after an order is placed",
+  "language": "roman_urdu",
+  "tags": [
+    "status",
+    "consent"
+  ],
+  "turns": [
+    {
+      "customer": "ek coke chahiye",
+      "expect": {
+        "no_order_created": true
+      }
+    },
+    {
+      "customer": "pickup, cash",
+      "expect": {
+        "no_order_created": true,
+        "awaiting_confirmation": true
+      }
+    },
+    {
+      "customer": "haan theek hai, order kar do",
+      "expect": {
+        "orders_count": 1,
+        "tools_called_any": [
+          "confirm_order"
+        ]
+      }
+    },
+    {
+      "customer": "mera order ka kya scene hai?",
+      "expect": {
+        "tools_called_any": [
+          "get_order_status"
+        ],
+        "reply_language": "roman_urdu"
+      }
+    }
+  ],
+  "final": {
+    "orders_count": 1
+  }
+}

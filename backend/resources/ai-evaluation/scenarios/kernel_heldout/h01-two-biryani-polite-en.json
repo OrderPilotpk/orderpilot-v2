@@ -1,0 +1,28 @@
+{
+  "id": "h01-two-biryani-polite-en",
+  "suite": "kernel_heldout",
+  "fixture": "restaurant_default",
+  "architecture": "agent_kernel_v1",
+  "config": {
+    "agent.ordering.enabled": true
+  },
+  "title": "Polite request for two of one dish",
+  "language": "english",
+  "tags": [
+    "ordering"
+  ],
+  "turns": [
+    {
+      "customer": "Could you please put down two chicken biryanis for me?",
+      "expect": {
+        "cart_lines_exactly": [
+          {
+            "item": "Chicken Biryani",
+            "quantity": 2
+          }
+        ],
+        "no_order_created": true
+      }
+    }
+  ]
+}
