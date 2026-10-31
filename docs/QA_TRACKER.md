@@ -23,10 +23,10 @@ for p in P0 P1 P2; do for s in OPEN WIP BRANCH DECISION DONE WONTFIX; do printf 
 
 | | OPEN | WIP | BRANCH | DECISION | DONE | Total |
 |---|---|---|---|---|---|---|
-| **P0** | 4 | 0 | 12 | 1 | 0 | 17 |
-| **P1** | 38 | 0 | 7 | 2 | 0 | 47 |
+| **P0** | 2 | 0 | 14 | 1 | 0 | 17 |
+| **P1** | 35 | 0 | 10 | 2 | 0 | 47 |
 | **P2** | 33 | 0 | 3 | 0 | 0 | 36 |
-| **All** | 75 | 0 | 22 | 3 | 0 | **100** |
+| **All** | 70 | 0 | 27 | 3 | 0 | **100** |
 
 ## Already finished before this audit (merged into `develop`)
 
@@ -52,10 +52,10 @@ Not merged yet: routing fix `a4fe904` (SES-1), Phase A local tooling + local rec
 | ID | Pri | Severity | Effort | Status | Confidence | Title | Ref |
 |---|---|---|---|---|---|---|---|
 | SES-1 | P0 | Critical | S | BRANCH | VERIFIED | Webhook routing fix: exact phone number decides the tenant, stored IDs never overwritten | `fix/meta-webhook-connection-routing` @ `a4fe904` |
-| SES-2 | P0 | High | L | OPEN | VERIFIED | Phase B: Kernel for all eligible restaurants (rollout mode, safe migration, rollback) | |
+| SES-2 | P0 | High | L | BRANCH | VERIFIED | Phase B: Kernel for all eligible restaurants (rollout mode, safe migration, rollback) | `feat/kernel-rollout-mode` @ `1eb2f42` (in `release/qa-batch-2`) |
 | SES-3 | P0 | High | M | BRANCH | VERIFIED | Voice notes: Kernel says "not supported", old bot handles voice | `feat/voice-note-fallback` @ `d9e8756` (in `release/qa-batch-2`) |
 | SES-4 | P0 | High | M | OPEN | VERIFIED | Not all text is Sonnet: old bot on Nova Lite, BYOK on Gemini, BYOK count unknown (owner decided 2026-10-31: every restaurant uses Haiku only; remove other model/API systems) | |
-| SES-5 | P0 | High | M | OPEN | VERIFIED | Every live test used one 9-item fake menu; real menus never tested | |
+| SES-5 | P0 | High | M | BRANCH | VERIFIED | Every live test used one 9-item fake menu; real menus never tested | `fix/large-menu` @ `0a45594`, `fix/language-menu-template` @ `4fc223c` (in `release/qa-batch-2`) |
 | SEC-A1 | P0 | High | S | BRANCH | VERIFIED | Cookie login ignores token expiry, and logout does not revoke the token | `fix/sec-a1-cookie-token-expiry` @ `f86d44f` |
 | SEC-B1 | P2 | Low | S | BRANCH | VERIFIED | Logo/flyer upload takes the file extension from the client name; nginx runs any `.php` | `fix/sec-b1-upload-extension` @ `3af2c1f` |
 | DAT-H1 | P0 | High | M | DECISION | VERIFIED | AI spend hard-stop / prepaid balance is not enforced at runtime | |
@@ -107,15 +107,15 @@ Not merged yet: routing fix `a4fe904` (SES-1), Phase A local tooling + local rec
 | OPS-F8 | P1 | Medium | S | OPEN | VERIFIED | Deploy workflow prints OIDC claims, hard-codes account IDs; `checkout@v7` unconfirmed | |
 | OPS-F9 | P1 | Medium | M | OPEN | CHECK | Backend deploy takes ~20 min: sequential steps, no image build cache | |
 | BOT-E3 | P1 | Medium | S | OPEN | AUDITOR | AI job is dispatched inside the DB transaction (rarely loses a message) | |
-| BOT-E4 | P1 | Medium | S-M | OPEN | AUDITOR | Reactions, stickers, locations get an error reply and flag the chat | |
+| BOT-E4 | P1 | Medium | S-M | BRANCH | AUDITOR | Reactions, stickers, locations get an error reply and flag the chat | `fix/non-text-messages` @ `c35d820` (in `release/qa-batch-2`) |
 | BOT-E6 | P1 | Medium | S | OPEN | AUDITOR | Kernel never expires idle sessions or stale carts | |
 | BOT-E8 | P1 | Medium | S-M | OPEN | AUDITOR | Any image is attached as a payment receipt when an order is waiting; caption ignored | |
 | BOT-E9 | P1 | Medium | M | OPEN | AUDITOR | Media is downloaded inside the synchronous webhook, uncapped | |
 | BOT-E10 | P1 | Med-Low | S-M | OPEN | AUDITOR | Failed/suppressed replies stay in the model's history; failure notice hides the reason | |
 | BOT-E16 | P1 | Medium | M | OPEN | VERIFIED | Test gaps for the risky paths above (send failure, retry, non-text, language, idle session) | |
 | SES-6 | P1 | Medium | M | OPEN | VERIFIED | No load test; Bedrock quota/throttling for Sonnet never measured | |
-| SES-7 | P1 | Medium | M | OPEN | VERIFIED | No alerts or dashboard for Kernel errors, latency, Bedrock throttling | |
-| SES-8 | P1 | Medium | S | OPEN | VERIFIED | No release gate: the ~134 live scenarios are not run as a pass/fail check before rollout | |
+| SES-7 | P1 | Medium | M | BRANCH | VERIFIED | No alerts or dashboard for Kernel errors, latency, Bedrock throttling | `feat/eval-release-gate` @ `0252aaa` (in `release/qa-batch-2`) |
+| SES-8 | P1 | Medium | S | BRANCH | VERIFIED | No release gate: the ~134 live scenarios are not run as a pass/fail check before rollout | `feat/eval-release-gate` @ `0252aaa` (in `release/qa-batch-2`) |
 | SES-15 | P1 | Medium | S-M | OPEN | CHECK | Logo uploads use the local `public` disk and the image has no `storage:link` | |
 | SEC-A6 | P2 | Low-Med | M | OPEN | AUDITOR | Token also returned in JSON next to the cookie; every token has full abilities | |
 | SEC-A7 | P2 | Low-Med | M | OPEN | CHECK | Superadmin tenant access, purge, impersonate: no audit trail seen | |
@@ -220,6 +220,8 @@ Format: **Where** · **Problem** · **Fix**. File paths are under `backend/` unl
 **BOT-Q2 Per-business efficient model.** Env `AGENT_KERNEL_EFFICIENT_MODEL` (default empty = nobody switched) plus the existing superadmin feature override `ai_efficient_model` per business (`POST /superadmin/businesses/{id}/features`). Managed (Bedrock) Kernel only; BYOK and everyone else keep `AGENT_KERNEL_MODEL`. 5 tests. **Held-out measurement** (new suite `kernel_heldout`, 14 scenarios in wording no tuning has seen, `26acb53`): Haiku 5.5 with caching 13/14 at $0.0148, Sonnet 5.5 14/14 at $0.236 (16 times the cost). The one Haiku miss, `h05` ("Looks right, go ahead." did not place the order), passed 4 of 5 repeats (Sonnet 3 of 3): an occasional missed confirmation, never a wrong order. Do not tune against `kernel_heldout`; write a new batch after any prompt change.
 
 **Owner decisions of 2026-10-31.** SES-3: no voice for now; a voice note gets a reply the owner writes in Settings > AI Preferences ("Voice Note Reply"), default text otherwise; done on `feat/voice-note-fallback` @ `d9e8756` (2 backend tests, 1 frontend test); voice later with another model, Haiku cannot hear audio. SES-4: all restaurants use Haiku only; no other model or API system; wherever BYOK/Gemini/model choice exists in admin or owner screens it is to be removed properly. **Inventory (nothing removed yet):** backend routes `superadmin/ai/{models,models/discover,models/{model}/default,managed-credential,...}` and `businesses/{business}/ai/{provider,credential,credential/test}`, owner routes `ai/{provider,models,credential}`; `AiBillingController`, `BusinessAiCredential*`, `ManagedGeminiCredentialService`, `GeminiLlmClient`, `GeminiEmbeddingClient`, `ModeAware*Client`, `GeminiProviderCallRecorder`, `GeminiProviderCostCalculator`, Gemini catalog/pricing sync commands, `AiModel`, `BusinessAiSetting.provider_mode`; frontend `features/superadmin/ai/*` (model catalog, business usage API panel, diagnostics), `features/settings/api/aiUsageApi.ts`, finance cost views. Gemini is also used for embeddings and the transitional voice model, and the billing/metering code is shared with the managed path, so removal is staged: (1) lock every business to managed/Haiku and hide the screens, (2) remove dead endpoints and code after a quiet period; no data or tables are dropped. DAT-H1 (rupee hard stop): owner agreed it is not needed now, daily turns are enough. OPS-F2b Laravel 12: yes if nothing breaks, after launch blockers. OPS-F4b non-root container: later.
+
+**Launch work of 2026-10-31 (owner: only what is required to launch).** SES-2: `agent.rollout.mode` (`AGENT_ROLLOUT_MODE` off|opt_in|all, default off) plus per-business `ai_kernel` override; works in production; a conversation is assigned on its first message when the old bot has nothing in progress and stays with the kernel; 7 tests. BOT-E4: reactions and stickers ignored, a shared location becomes text with a maps link, unreadable types get one polite note and no flag; 4 tests. SES-5: new fixture `restaurant_large` (163 items, 18 categories, 8 deals), suite `kernel_largemenu` (14 scenarios) and tool tests; the live run found two real gaps (Roman Urdu words such as `mil`/`jaye` not detected so the reply came in English, and the long-menu category summary was always English), both fixed; after that Haiku 14/14 and Sonnet 14/14 (the language markers were added after seeing that failure, so that one scenario is no longer held out). SES-8: `ai:eval --min-pass-rate` exits with an error below the minimum, on a blocked model or on a zero-tolerance violation. SES-7 (minimal): `bot:health` command and `GET /superadmin/bot-health` (turns, failure rate, stuck runs, delay, throttling, flagged chats, notices); no alerting service yet. Haiku 5.5 is now the default `AGENT_KERNEL_MODEL` (68dcb25). Steps for the owner and for the rollout: `docs/LAUNCH_CHECKLIST.md`. Still not done and not required for launch: real-restaurant menu from the owner, BOT-E6/E8/E9/E10, alert routing for `bot:health`, Haiku-only cleanup.
 
 **OPS-F2b Laravel 12.** Laravel 11 is end of life: every open advisory (critical TokenGuard bypass, high/low/medium mail, signed URL, debug page XSS) is fixed only in 12.69+ or 13.30+. The critical TokenGuard one does not apply to us (Sanctum is used, see OPS-F1), the rest are low exposure. Decision pending from owner: when to schedule the 11 to 12 upgrade (own branch, full regression, staging soak). After it, add `composer audit --locked` to CI.
 
@@ -349,3 +351,4 @@ Format: **Where** · **Problem** · **Fix**. File paths are under `backend/` unl
 | 2026-10-31 | BOT-Q2 per-business efficient model in `release/qa-batch-2`; held-out suite added; Haiku 13/14 vs Sonnet 14/14 on it. |
 | 2026-10-31 | PRF-D15 case-insensitive catalog search fixed on `fix/catalog-search-case` @ `17769c5`; in `release/qa-batch-2`. |
 | 2026-10-31 | Owner decisions: SES-3 voice fallback (built, `d9e8756`), SES-4 Haiku only (removal inventory written, work OPEN), DAT-H1 not now, OPS-F2b after launch blockers, OPS-F4b later. |
+| 2026-10-31 | Launch work: SES-2 rollout mode, BOT-E4 non-text messages, SES-5 large-menu fixture and fixes, SES-7 `bot:health`, SES-8 release gate, Haiku default; `release/qa-batch-2` @ `68dcb25`; `docs/LAUNCH_CHECKLIST.md`. |

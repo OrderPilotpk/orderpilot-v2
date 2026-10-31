@@ -1,6 +1,6 @@
 # PR banane aur merge karne ka order
 
-Last updated: 2026-10-29. `release/qa-batch-2` ab `d9e8756` par hai. Roman Urdu mein, simple steps. Aap ne 2026-10-29 ko ijazat di hai ke **1 November ke baad Claude khud PR 1 phir PR 2 develop mein merge karega** (sirf ye do; production, Meta webhook aur AWS ko haath nahi lagayega). Agar aap khud merge karna chahein to neeche ke steps wohi hain.
+Last updated: 2026-10-29. `release/qa-batch-2` ab `68dcb25` par hai. Roman Urdu mein, simple steps. Aap ne 2026-10-29 ko ijazat di hai ke **1 November ke baad Claude khud PR 1 phir PR 2 develop mein merge karega** (sirf ye do; production, Meta webhook aur AWS ko haath nahi lagayega). Agar aap khud merge karna chahein to neeche ke steps wohi hain.
 
 ## Pehle ye samajh lein
 
@@ -19,7 +19,7 @@ Kya karta hai: CI ke minutes bachata hai (purani run cancel, docs-only change pa
 2. **CI green hone ka intezar karein, phir Merge karein.**
 3. **Staging deploy ki zaroorat nahi** (sirf CI file badli hai, backend/frontend nahi). Agar deploy chale to chalne dein.
 
-### PR 2: `release/qa-batch-2` (bada, 18 fixes ek saath)
+### PR 2: `release/qa-batch-2` (bada, 25 fixes ek saath)
 
 Kya shamil hai (saare ek hi PR mein):
 
@@ -41,6 +41,11 @@ Kya shamil hai (saare ek hi PR mein):
 | BOT-Q2 | Sasta Haiku model ek ek restaurant ke liye on karna (superadmin feature `ai_efficient_model`), default band |
 | PRF-D15 | Menu/category/add-on/deal ki search ab bade-chhote harf ka farq nahi karti (PostgreSQL par "biryani" ab "Chicken Biryani" milti hai) |
 | SES-3 | Voice note aaye to owner ka likha jawab (Settings > AI Preferences > Voice Note Reply), warna default text |
+| SES-2 | Naye bot (Kernel) ko real customers ke liye on karne ka switch `AGENT_ROLLOUT_MODE` (default band) |
+| BOT-E4 | Sticker/reaction ignore, location pin address ban kar bot ko, unreadable type par naram note |
+| SES-5 | Bade menu (163 items) ka fixture aur test, Roman Urdu lafz aur menu summary ki zabaan theek |
+| SES-7, SES-8 | `bot:health` (bot theek hai?) aur `ai:eval --min-pass-rate` (release gate) |
+| Haiku default | `AGENT_KERNEL_MODEL` ka default ab Haiku 5.5 |
 | BUG-H1 | Opening/closing time ab save hota hai, time box sahi dikhta hai |
 | FEAT-H2 | Naya option: "Reply only during opening hours" (default OFF) |
 
