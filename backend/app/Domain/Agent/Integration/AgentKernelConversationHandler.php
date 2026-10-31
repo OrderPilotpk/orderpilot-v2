@@ -349,7 +349,7 @@ class AgentKernelConversationHandler
                 ],
             ]);
         } else {
-            $text = $this->menus->textMenu($business);
+            $text = $this->menus->textMenu($business, (string) (ConversationLanguage::storedFor($conversation) ?? 'english'));
             if ($text === null) {
                 return null;
             }
