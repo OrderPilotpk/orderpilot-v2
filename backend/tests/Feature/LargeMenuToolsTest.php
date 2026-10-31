@@ -73,6 +73,23 @@ class LargeMenuToolsTest extends TestCase
         $this->assertLessThan(6000, strlen(json_encode($result->data)));
     }
 
+    public function test_the_category_summary_of_a_big_menu_speaks_the_customers_language(): void
+    {
+        $menus = app(\App\Domain\Agent\Restaurant\MenuDeliveryService::class);
+
+        $english = $menus->textMenu($this->fixture->business);
+        $this->assertStringContainsString('Our menu has 18 categories', $english);
+        $this->assertStringContainsString('Tell us which category', $english);
+
+        $roman = $menus->textMenu($this->fixture->business, 'roman_urdu');
+        $this->assertStringContainsString('Hamare menu mein 18 categories hain', $roman);
+        $this->assertStringNotContainsString('Our menu has', $roman);
+        $this->assertStringContainsString('Karahi', $roman, 'Category names stay in the restaurant own words.');
+
+        $urdu = $menus->textMenu($this->fixture->business, 'urdu');
+        $this->assertStringContainsString('کیٹیگریز', $urdu);
+    }
+
     public function test_an_unavailable_dish_is_reported_as_unavailable(): void
     {
         $result = app(SearchMenuTool::class)->execute(['query' => 'lahori karahi'], $this->context);

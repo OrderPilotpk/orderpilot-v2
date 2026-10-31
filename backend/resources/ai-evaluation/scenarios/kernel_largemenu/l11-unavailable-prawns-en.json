@@ -21,6 +21,8 @@
           "not available",
           "unavailable",
           "isn't available",
+          "aren't available",
+          "n't available",
           "can't"
         ],
         "reply_language": "english"

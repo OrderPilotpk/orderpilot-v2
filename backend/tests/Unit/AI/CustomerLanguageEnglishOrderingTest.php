@@ -54,6 +54,8 @@ class CustomerLanguageEnglishOrderingTest extends TestCase
             'theek hai pickup karunga' => 'theek hai pickup karunga',
             'mutton karahi milegi aaj?' => 'mutton karahi milegi aaj?',
             'kal subah delivery hogi?' => 'kal subah delivery hogi?',
+            'kya yeh dish aaj mil jaye gi?' => 'kya yeh dish aaj mil jaye gi?',
+            'burger mein kaun kaun si variety hai?' => 'burger mein kaun kaun si variety hai?',
             'biryani sirf itna lagega?' => 'biryani sirf itna lagega?',
         ]);
     }
