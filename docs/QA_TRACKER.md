@@ -24,9 +24,9 @@ for p in P0 P1 P2; do for s in OPEN WIP BRANCH DECISION DONE WONTFIX; do printf 
 | | OPEN | WIP | BRANCH | DECISION | DONE | Total |
 |---|---|---|---|---|---|---|
 | **P0** | 2 | 0 | 14 | 1 | 0 | 17 |
-| **P1** | 35 | 0 | 10 | 2 | 0 | 47 |
+| **P1** | 35 | 0 | 11 | 2 | 0 | 48 |
 | **P2** | 33 | 0 | 3 | 0 | 0 | 36 |
-| **All** | 70 | 0 | 27 | 3 | 0 | **100** |
+| **All** | 70 | 0 | 28 | 3 | 0 | **101** |
 
 ## Already finished before this audit (merged into `develop`)
 
@@ -69,6 +69,7 @@ Not merged yet: routing fix `a4fe904` (SES-1), Phase A local tooling + local rec
 | BOT-C2 | P1 | Medium | M | BRANCH | VERIFIED | Bot input tokens are re-sent in full on every model call (system prompt and tools are about 58% of them) | `feat/bedrock-prompt-caching` @ `7e380ff` (in `release/qa-batch-2`) |
 | BOT-Q1 | P1 | Medium | M | BRANCH | VERIFIED | Haiku 5.5 asks permission before adding, does not take "g" as yes, and misses Roman Urdu availability words | `fix/haiku-prompt-tuning` @ `890e224` (in `release/qa-batch-2`) |
 | BOT-Q2 | P1 | Low | S | BRANCH | VERIFIED | Switch to the cheaper bot model one business at a time (feature override `ai_efficient_model`) | `feat/per-business-bot-model` @ `0c35b92` (in `release/qa-batch-2`) |
+| UX-A1 | P1 | Medium | M | BRANCH | VERIFIED | New orders do not appear live on the Orders page; the alert sound plays once or twice, files missing, easy to miss | `fix/order-alerts` @ `ca652bb`-line (in `release/qa-batch-2` @ `775ff2d`) |
 | BUG-H1 | P1 | Medium | S | BRANCH | VERIFIED | Opening/closing time in Settings never saves, and the time boxes show `--:--` | `fix/business-hours-save` @ `f3b34ca` |
 | FEAT-H2 | P2 | Low | M | BRANCH | VERIFIED | Optional setting: AI answers only while the business is open (default off) | `feat/ai-only-during-open-hours` @ `f13b9a2` (stacked on BUG-H1) |
 | OPS-F3 | P0 | High | S | BRANCH | VERIFIED | Frontend deploy runs build only: no tests, no CI gate | `fix/ops-f3-frontend-deploy-gate` @ `53eb117` |
@@ -225,6 +226,8 @@ Format: **Where** · **Problem** · **Fix**. File paths are under `backend/` unl
 
 **PostgreSQL regression check (2026-10-31, `release/qa-batch-2` @ `a8a65e3`):** the full PostgreSQL suite (`phpunit.pgsql.xml`, 61 tests) shows the same 6 failures as `develop`, all in `PostgresFinancialCycleTest` (old Gemini billing cycle, not touched by these changes), and no new failure; the other 55 pass, including concurrency, knowledge, commercial billing and the new catalog search test. Those 6 failing tests are an open question (stale tests or a real regression in the old Gemini billing path) for after launch.
 
+**UX-A1 Order alerts (reported by the owner during local testing).** Causes: Orders page polling was off without a date filter (no live orders); the alert hook watched the inbox with polling off; an empty list was taken as the baseline so a reload made every order look new and ring; `/sounds/*.mp3` were never shipped so every alert was a robot voice, and an error handler plus a catch could both speak it (the double sound). Fix: `OrderAlertCenter` (AppShell) derives what needs the owner from current server state and shows a bottom-right popup (full width on phones) with Confirm / Reject with reason / View for orders, Verify / Reject for payments, Open chat / Dismiss for chats; it stays until the owner acts, the chime repeats every 15 s and rings at once for each new item, "Silence 2 min" mutes the sound but keeps the popup, and a blocked-sound banner asks for one tap. Chimes are generated with Web Audio (one per kind), never overlap. Orders page refreshes every 5 s (3 s with a date range). 31 new frontend tests, suite 742 passed. Not done: a real push channel (websocket/FCM) so alerts also work with the dashboard closed; no "Hold" action exists in the order model.
+
 **OPS-F2b Laravel 12.** Laravel 11 is end of life: every open advisory (critical TokenGuard bypass, high/low/medium mail, signed URL, debug page XSS) is fixed only in 12.69+ or 13.30+. The critical TokenGuard one does not apply to us (Sanctum is used, see OPS-F1), the rest are low exposure. Decision pending from owner: when to schedule the 11 to 12 upgrade (own branch, full regression, staging soak). After it, add `composer audit --locked` to CI.
 
 **OPS-F3 Frontend deploy.** Where: `.github/workflows/deploy-frontend-aws.yml`. Problem: on push it runs `npm ci` and `npm run build` only, then syncs to S3 and invalidates CloudFront; no tests, no dependency on CI, no concurrency group. Fix: add `npm test` and `tsc`, require CI to pass, add `concurrency`, use an approval environment. **Fixed on branch `fix/ops-f3-frontend-deploy-gate` (@ `53eb117`):** production workflow now runs `npm test` before the build and has a `concurrency` group (no cancel). `tsc` was already part of `npm run build`. Staging unchanged (saves Actions minutes). 3 static tests (2 fail on the old workflow). Not done: GitHub approval environment (owner can add required reviewers under Settings > Environments, then add `environment: production` to the job) and a hard dependency on the CI workflow. Will first run on the next push to `main`.
@@ -355,3 +358,4 @@ Format: **Where** · **Problem** · **Fix**. File paths are under `backend/` unl
 | 2026-10-31 | Owner decisions: SES-3 voice fallback (built, `d9e8756`), SES-4 Haiku only (removal inventory written, work OPEN), DAT-H1 not now, OPS-F2b after launch blockers, OPS-F4b later. |
 | 2026-10-31 | Launch work: SES-2 rollout mode, BOT-E4 non-text messages, SES-5 large-menu fixture and fixes, SES-7 `bot:health`, SES-8 release gate, Haiku default; `release/qa-batch-2` @ `68dcb25`; `docs/LAUNCH_CHECKLIST.md`. |
 | 2026-10-31 | PostgreSQL 16 check on the disposable test container: no new failures vs develop; PRF-D15 verified on real PostgreSQL. `release/qa-batch-2` @ `a8a65e3`. |
+| 2026-11-01 | UX-A1 order alert popup and live orders in `release/qa-batch-2` @ `775ff2d`. |
