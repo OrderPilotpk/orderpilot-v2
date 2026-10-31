@@ -24,9 +24,9 @@ for p in P0 P1 P2; do for s in OPEN WIP BRANCH DECISION DONE WONTFIX; do printf 
 | | OPEN | WIP | BRANCH | DECISION | DONE | Total |
 |---|---|---|---|---|---|---|
 | **P0** | 3 | 0 | 11 | 3 | 0 | 17 |
-| **P1** | 39 | 0 | 6 | 2 | 0 | 47 |
+| **P1** | 38 | 0 | 7 | 2 | 0 | 47 |
 | **P2** | 33 | 0 | 3 | 0 | 0 | 36 |
-| **All** | 75 | 0 | 20 | 5 | 0 | **100** |
+| **All** | 74 | 0 | 21 | 5 | 0 | **100** |
 
 ## Already finished before this audit (merged into `develop`)
 
@@ -98,7 +98,7 @@ Not merged yet: routing fix `a4fe904` (SES-1), Phase A local tooling + local rec
 | PRF-D7 | P1 | Medium | S | OPEN | CHECK | `ShouldBroadcast` events queue wasted jobs while no broadcaster is configured | |
 | PRF-D9 | P1 | Medium | S | OPEN | CHECK | Cache, session and queue default to the database driver; confirm production uses Redis | |
 | PRF-D12 | P1 | Low-Med | S | OPEN | AUDITOR | php-fpm untuned (default 5 workers); `event:cache` and gzip missing | |
-| PRF-D15 | P1 | Medium | S-M | OPEN | AUDITOR | Catalog `LIKE` is case-sensitive on PostgreSQL, so searches can miss items; no index | |
+| PRF-D15 | P1 | Medium | S-M | BRANCH | AUDITOR | Catalog `LIKE` is case-sensitive on PostgreSQL, so searches can miss items; no index | `fix/catalog-search-case` @ `17769c5` (in `release/qa-batch-2`) |
 | OPS-F4 | P1 | Medium | S | BRANCH | VERIFIED | Backend image has no `.dockerignore`, worker has no `stopTimeout` | `fix/ops-f4-container-hardening` @ `53ee480` |
 | OPS-F4b | P1 | Medium | S | DECISION | VERIFIED | Backend image runs supervisor, entrypoint and the queue worker as root | |
 | OPS-F5 | P1 | Medium | S | OPEN | AUDITOR | No health check on worker/scheduler; no read-only filesystem; API sized 512 CPU / 1 GB | |
@@ -256,6 +256,8 @@ Format: **Where** · **Problem** · **Fix**. File paths are under `backend/` unl
 **PRF-D9** `config/cache.php` / `config/queue.php` default to `database`; prod values are secrets. Check, then switch to Redis if needed.
 **PRF-D12** `docker/supervisord.conf` starts bare `php-fpm`; default `pm.max_children` is small (5), which polling can exhaust; entrypoint lacks `event:cache`; no gzip. Fix: tune the pool and size the task.
 **PRF-D15** `CatalogSearchService.php:37-55`, `AddToCartTool.php:385-397`, `AddDealToCartTool.php:156-158`: `LIKE '%q%'` is case-sensitive on PostgreSQL (SQLite hides this in tests) and unescaped. Fix: `ILIKE` + trigram index, or in-memory search of the cached menu. (Merges DAT-L1.)
+
+**PRF-D15 fixed on branch `fix/catalog-search-case` (@ `17769c5`, in `release/qa-batch-2`):** menu, category, add-on and deal lookups now use `App\Support\CaseInsensitiveLike` (`LOWER(CAST(col AS TEXT)) LIKE`), valid on PostgreSQL JSON columns and case-insensitive everywhere. Tests run SQLite in PostgreSQL's case-sensitive LIKE mode: 3 of 5 fail on the old code (category, add-on and plain item search missed). Not run against a real PostgreSQL server; confirm on staging: search "biryani" in lower case, and a category in lower case.
 **OPS-F4** `Dockerfile.aws` has no `USER`; no `.dockerignore`; worker has no `stopTimeout` so 90 s jobs are killed at deploy. In CI the checkout has no `.env`, so a baked-in secret is unlikely; the root user and missing ignore file are the real issues. Fix: `.dockerignore`, `USER www-data`, `stopTimeout` 120. **Part 1 fixed on branch `fix/ops-f4-container-hardening` (@ `53ee480`):** `backend/.dockerignore` (no `.env*`, `.git`, local `vendor`, logs, caches, tests in the image) and worker `stopTimeout` 120 (Fargate maximum). 3 static tests (fail on old files), full suite 1908 passed. **OPS-F4b (non-root) deliberately not done:** nginx and php-fpm workers already run as `www-data`; only supervisor, the entrypoint (`chown`, `artisan` caches, migrations) and the queue worker/scheduler are root. Switching to `USER www-data` touches all of those and cannot be tested here (no Docker), so a mistake would break a production deploy. Do it once Docker is available or as a staging-only trial. Needs: merge; no manual test needed except that the next staging deploy still goes green.
 **OPS-F5** Worker and scheduler have no health check; no read-only root filesystem; API is 512 CPU / 1 GB for nginx + FPM. Fix: `pgrep` checks, explicit FPM pool, resize.
 **OPS-F6** `frontend/package.json` has no `lint`/`typecheck` scripts; ESLint 9 finds no config (confirmed); `noUnusedLocals` off; many `any`. Also confirm the GitHub default branch matches the CI branch filters (`main`/`develop`).
@@ -343,3 +345,4 @@ Format: **Where** · **Problem** · **Fix**. File paths are under `backend/` unl
 | 2026-10-30 | BOT-C2 prompt caching measured (-64% cost, same pass rate) and added to `release/qa-batch-2` @ `7e380ff`. |
 | 2026-10-31 | BOT-Q1 Haiku prompt tuning in `release/qa-batch-2` @ `890e224`; Haiku 5.5 final 127/134 raw, 134/134 after rerunning 7 sleep-affected scenarios. |
 | 2026-10-31 | BOT-Q2 per-business efficient model in `release/qa-batch-2`; held-out suite added; Haiku 13/14 vs Sonnet 14/14 on it. |
+| 2026-10-31 | PRF-D15 case-insensitive catalog search fixed on `fix/catalog-search-case` @ `17769c5`; in `release/qa-batch-2`. |
