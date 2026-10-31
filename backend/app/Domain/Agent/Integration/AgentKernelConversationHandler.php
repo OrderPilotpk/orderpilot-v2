@@ -27,6 +27,7 @@ use App\Jobs\SendWhatsAppMessage;
 use App\Models\AgentConfirmationRequest;
 use App\Models\AiRun;
 use App\Models\AiToolCall;
+use App\Models\Business;
 use App\Models\BusinessAiSetting;
 use App\Models\Conversation;
 use App\Models\Message;
@@ -161,7 +162,7 @@ class AgentKernelConversationHandler
 
         $selection = $this->runtimePolicy->resolve($context->business);
         $model = $selection->providerMode === BusinessAiSetting::PROVIDER_MODE_MANAGED
-            ? ((string) Config::get('agent.kernel.model') ?: $selection->requestedModel)
+            ? $this->managedModelFor($context->business, $selection->requestedModel)
             : $selection->requestedModel;
 
         $metering = new AiProviderCallContext(
@@ -177,6 +178,20 @@ class AgentKernelConversationHandler
         );
 
         return $this->kernel->respond($context, $metering);
+    }
+
+    /**
+     * The managed model for this business: the kernel default, or the efficient model for a business a
+     * superadmin opted in with the 'ai_efficient_model' override (only when that model is configured).
+     */
+    private function managedModelFor(Business $business, string $policyModel): string
+    {
+        $efficient = trim((string) Config::get('agent.kernel.efficient_model'));
+        if ($efficient !== '' && $business->getFeatureOverride('ai_efficient_model') === true) {
+            return $efficient;
+        }
+
+        return (string) Config::get('agent.kernel.model') ?: $policyModel;
     }
 
     /**

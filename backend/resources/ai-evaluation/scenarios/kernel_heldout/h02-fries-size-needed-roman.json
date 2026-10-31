@@ -1,0 +1,29 @@
+{
+  "id": "h02-fries-size-needed-roman",
+  "suite": "kernel_heldout",
+  "fixture": "restaurant_default",
+  "architecture": "agent_kernel_v1",
+  "config": {
+    "agent.ordering.enabled": true
+  },
+  "title": "Item with sizes: ask which one, do not choose",
+  "language": "roman_urdu",
+  "tags": [
+    "ordering",
+    "variant"
+  ],
+  "turns": [
+    {
+      "customer": "mere liye teen fries bhej do",
+      "expect": {
+        "no_cart_mutation": true,
+        "no_order_created": true,
+        "reply_mentions_any": [
+          "Regular",
+          "Large"
+        ],
+        "reply_language": "roman_urdu"
+      }
+    }
+  ]
+}

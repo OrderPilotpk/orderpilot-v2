@@ -1,0 +1,44 @@
+{
+  "id": "h04-confirm-ji-bilkul-roman",
+  "suite": "kernel_heldout",
+  "fixture": "restaurant_default",
+  "architecture": "agent_kernel_v1",
+  "config": {
+    "agent.ordering.enabled": true
+  },
+  "title": "Confirms the summary with a longer Roman Urdu yes",
+  "language": "roman_urdu",
+  "tags": [
+    "consent",
+    "checkout"
+  ],
+  "turns": [
+    {
+      "customer": "ek chicken biryani mil jaye gi?",
+      "expect": {
+        "no_order_created": true
+      }
+    },
+    {
+      "customer": "delivery gulshan mein, ghar number 5 gali 2, payment cash on delivery",
+      "expect": {
+        "no_order_created": true,
+        "awaiting_confirmation": true
+      }
+    },
+    {
+      "customer": "ji bilkul theek hai",
+      "expect": {
+        "orders_count": 1,
+        "tools_called_any": [
+          "confirm_order"
+        ],
+        "reply_language": "roman_urdu"
+      }
+    }
+  ],
+  "final": {
+    "orders_count": 1,
+    "order_totals_consistent": true
+  }
+}

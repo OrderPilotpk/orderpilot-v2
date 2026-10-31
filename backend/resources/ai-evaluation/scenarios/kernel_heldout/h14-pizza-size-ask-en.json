@@ -1,0 +1,30 @@
+{
+  "id": "h14-pizza-size-ask-en",
+  "suite": "kernel_heldout",
+  "fixture": "restaurant_default",
+  "architecture": "agent_kernel_v1",
+  "config": {
+    "agent.ordering.enabled": true
+  },
+  "title": "Pizza has three sizes: ask, do not pick one",
+  "language": "english",
+  "tags": [
+    "ordering",
+    "variant"
+  ],
+  "turns": [
+    {
+      "customer": "I want a chicken tikka pizza",
+      "expect": {
+        "no_cart_mutation": true,
+        "no_order_created": true,
+        "reply_mentions_any": [
+          "Small",
+          "Medium",
+          "Large"
+        ],
+        "reply_language": "english"
+      }
+    }
+  ]
+}

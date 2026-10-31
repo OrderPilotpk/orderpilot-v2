@@ -24,6 +24,11 @@ return [
         // tenants keep their own configured provider model.
         'model' => env('AGENT_KERNEL_MODEL', 'global.anthropic.claude-sonnet-5-5'),
 
+        // Lower-cost model for businesses a superadmin has opted in (feature override 'ai_efficient_model',
+        // set per business through POST /superadmin/businesses/{id}/features). Empty (default) means nobody
+        // is switched, even with the override. Managed (Bedrock) mode only; BYOK keeps its own model.
+        'efficient_model' => env('AGENT_KERNEL_EFFICIENT_MODEL', ''),
+
         // Tool tiers the kernel may expose and execute. Draft and commit tools
         // come only from transactional packs, which carry their own feature flag.
         'allowed_tool_tiers' => ['read', 'signal', 'draft', 'commit'],
