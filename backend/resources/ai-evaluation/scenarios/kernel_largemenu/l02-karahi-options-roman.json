@@ -1,0 +1,28 @@
+{
+  "id": "l02-karahi-options-roman",
+  "suite": "kernel_largemenu",
+  "fixture": "restaurant_large",
+  "architecture": "agent_kernel_v1",
+  "config": {
+    "agent.ordering.enabled": true
+  },
+  "title": "Several look-alike dishes in one category",
+  "language": "roman_urdu",
+  "tags": [
+    "menu"
+  ],
+  "turns": [
+    {
+      "customer": "karahi mein kya kya hai?",
+      "expect": {
+        "no_cart_mutation": true,
+        "no_order_created": true,
+        "reply_mentions_any": [
+          "Chicken Karahi",
+          "Mutton Karahi"
+        ],
+        "reply_language": "roman_urdu"
+      }
+    }
+  ]
+}

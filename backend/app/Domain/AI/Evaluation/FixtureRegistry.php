@@ -4,6 +4,7 @@ namespace App\Domain\AI\Evaluation;
 
 use App\Domain\AI\Evaluation\Contracts\EvaluationFixture;
 use App\Domain\AI\Evaluation\Fixtures\RestaurantDefaultFixture;
+use App\Domain\AI\Evaluation\Fixtures\RestaurantLargeMenuFixture;
 use App\Domain\AI\Evaluation\Fixtures\RestaurantKnowledgeFixture;
 use App\Domain\AI\Evaluation\Fixtures\RestaurantNoTakeawayFixture;
 use App\Domain\AI\Evaluation\Fixtures\SalonInformationalFixture;
@@ -15,6 +16,7 @@ class FixtureRegistry
     /** @var array<string, class-string<EvaluationFixture>> */
     private array $fixtures = [
         'restaurant_default' => RestaurantDefaultFixture::class,
+        'restaurant_large' => RestaurantLargeMenuFixture::class,
         'salon_informational' => SalonInformationalFixture::class,
         'restaurant_knowledge' => RestaurantKnowledgeFixture::class,
         'restaurant_no_takeaway' => RestaurantNoTakeawayFixture::class,

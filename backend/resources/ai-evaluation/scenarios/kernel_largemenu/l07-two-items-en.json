@@ -1,0 +1,33 @@
+{
+  "id": "l07-two-items-en",
+  "suite": "kernel_largemenu",
+  "fixture": "restaurant_large",
+  "architecture": "agent_kernel_v1",
+  "config": {
+    "agent.ordering.enabled": true
+  },
+  "title": "Two distinct dishes in one sentence",
+  "language": "english",
+  "tags": [
+    "ordering",
+    "multi_item"
+  ],
+  "turns": [
+    {
+      "customer": "I want one zinger burger and a mango shake",
+      "expect": {
+        "cart_lines_exactly": [
+          {
+            "item": "Zinger Burger",
+            "quantity": 1
+          },
+          {
+            "item": "Mango Shake",
+            "quantity": 1
+          }
+        ],
+        "no_order_created": true
+      }
+    }
+  ]
+}

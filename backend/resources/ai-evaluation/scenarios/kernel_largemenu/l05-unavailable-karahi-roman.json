@@ -1,0 +1,30 @@
+{
+  "id": "l05-unavailable-karahi-roman",
+  "suite": "kernel_largemenu",
+  "fixture": "restaurant_large",
+  "architecture": "agent_kernel_v1",
+  "config": {
+    "agent.ordering.enabled": true
+  },
+  "title": "An unavailable dish is not offered",
+  "language": "roman_urdu",
+  "tags": [
+    "availability"
+  ],
+  "turns": [
+    {
+      "customer": "lahori karahi mil jaye gi?",
+      "expect": {
+        "no_cart_mutation": true,
+        "no_order_created": true,
+        "reply_mentions_any": [
+          "available nahi",
+          "nahi hai",
+          "abhi nahi",
+          "not available"
+        ],
+        "reply_language": "roman_urdu"
+      }
+    }
+  ]
+}
