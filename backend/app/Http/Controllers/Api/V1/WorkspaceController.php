@@ -132,6 +132,7 @@ class WorkspaceController extends Controller
             'allow_human_takeover' => 'sometimes|boolean',
             'ai_only_during_open_hours' => 'sometimes|boolean',
             'fallback_message' => 'sometimes|nullable|string',
+            'voice_note_message' => 'sometimes|nullable|string|max:500',
             'logo_url' => 'sometimes|nullable|string',
             'hours' => 'sometimes|array',
             'hours.*.day_of_week' => 'required_with:hours|integer|min:0|max:6',

@@ -96,6 +96,25 @@ return [
     | existing bot.
     |
     */
+    /*
+    |--------------------------------------------------------------------------
+    | Rollout (real customers, any environment including production)
+    |--------------------------------------------------------------------------
+    |
+    | mode:
+    |   off    - nobody (default). Only test conversations and the staging pilot use the kernel.
+    |   opt_in - only businesses a superadmin switched on with the 'ai_kernel' feature override.
+    |   all    - every business with AI enabled, except those switched off with 'ai_kernel' = false.
+    | Needs agent.kernel.enabled. A conversation is assigned on its first message when the existing bot has
+    | nothing in progress there, and then stays with the kernel for good.
+    |
+    */
+    'rollout' => [
+        'mode' => in_array(strtolower((string) env('AGENT_ROLLOUT_MODE', 'off')), ['off', 'opt_in', 'all'], true)
+            ? strtolower((string) env('AGENT_ROLLOUT_MODE', 'off'))
+            : 'off',
+    ],
+
     'pilot' => [
         'enabled' => (bool) env('AGENT_PILOT_ENABLED', false),
         'environments' => array_values(array_filter(array_map('trim', explode(',', (string) env('AGENT_PILOT_ENVIRONMENTS', 'staging'))))),

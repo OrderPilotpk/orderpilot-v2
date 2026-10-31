@@ -140,7 +140,10 @@ class AgentKernelConversationHandler
 
         // Voice notes are not transcribed; the kernel never guesses their content.
         if ($this->isVoice($inbound)) {
-            return new AgentTurnResult(CustomerNotices::text('voice_unsupported', $language), [], 0, null);
+            // The owner can write this reply in Settings; otherwise the built-in text in the customer's language.
+            $custom = trim((string) (($conversation->business?->metadata ?? [])['voice_note_message'] ?? ''));
+
+            return new AgentTurnResult($custom !== '' ? $custom : CustomerNotices::text('voice_unsupported', $language), [], 0, null);
         }
 
         $business = $conversation->business()->firstOrFail();
@@ -157,7 +160,8 @@ class AgentKernelConversationHandler
         $context = $this->contexts->build($conversation, $inbound);
 
         if (strtolower((string) $inbound->message_type) !== 'text' && trim((string) $inbound->content) === '') {
-            return new AgentTurnResult((string) Config::get('agent.kernel.fallback_reply'), [], 0, null, 'unsupported_modality');
+            // Contacts and other types the bot cannot read: a polite note, not a failure, so the chat is not flagged.
+            return new AgentTurnResult(CustomerNotices::text('unsupported_message', $language), [], 0, null);
         }
 
         $selection = $this->runtimePolicy->resolve($context->business);

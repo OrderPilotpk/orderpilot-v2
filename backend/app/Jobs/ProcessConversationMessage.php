@@ -248,6 +248,7 @@ class ProcessConversationMessage implements ShouldQueue
             // assigned by the staging pilot (flag-gated, off by default, never in production).
             // Runs after the lock, block, takeover, AI-enabled and duplicate checks above.
             AgentKernelRouting::assignPilot($conversation, AgentKernelRouting::pilotConnection($conversation));
+            AgentKernelRouting::assignRollout($conversation, AgentKernelRouting::rolloutConnection($conversation));
             if (AgentKernelRouting::handles($conversation)) {
                 app(AgentKernelConversationHandler::class)->handle($conversation, $message);
 

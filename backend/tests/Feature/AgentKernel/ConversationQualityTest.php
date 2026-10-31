@@ -180,6 +180,19 @@ class ConversationQualityTest extends TestCase
         $this->assertSame(CustomerLanguageResolver::LANG_ROMAN_URDU, $languages->decide('roman urdu mein jawab do', $all, CustomerLanguageResolver::LANG_ENGLISH));
     }
 
+    public function test_a_voice_note_gets_the_owners_own_message_when_one_is_set(): void
+    {
+        $this->say('2 zinger burger chahiye bhai');
+        $this->fixture->business->update(['metadata' => array_merge($this->fixture->business->metadata ?? [], ['voice_note_message' => 'Hum voice note nahi sun sakte, likh kar bhej dein. Shukriya!'])]);
+
+        $voice = $this->media(['media_type' => 'audio', 'voice_file_path' => '/tmp/voice.ogg'], 'audio');
+        $this->assertSame('Hum voice note nahi sun sakte, likh kar bhej dein. Shukriya!', $this->process($voice)->content);
+
+        $this->fixture->business->update(['metadata' => array_merge($this->fixture->business->metadata ?? [], ['voice_note_message' => null])]);
+        $voice2 = $this->media(['media_type' => 'audio', 'voice_file_path' => '/tmp/voice2.ogg'], 'audio');
+        $this->assertSame(CustomerNotices::text('voice_unsupported', CustomerLanguageResolver::LANG_ROMAN_URDU), $this->process($voice2)->content, 'Without an owner message the built-in text is used.');
+    }
+
     public function test_system_written_replies_follow_the_customers_language_and_are_never_bilingual(): void
     {
         $this->say('2 zinger burger chahiye bhai');

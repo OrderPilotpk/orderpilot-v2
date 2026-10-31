@@ -230,8 +230,23 @@ class MetaWebhookController extends Controller
                         $imagePayload = null;
                         $documentPayload = null;
 
+                        // A reaction or a sticker is a social gesture, not a request: nothing to store, answer or flag.
+                        if (in_array($msgType, ['reaction', 'sticker'], true)) {
+                            Log::info('Meta webhook: '.$msgType.' ignored.', ['connection_id' => $connection->id]);
+
+                            continue;
+                        }
+
                         if ($msgType === 'text') {
                             $content = $msg['text']['body'] ?? '';
+                        } elseif ($msgType === 'location') {
+                            // A shared pin is the customer's address: hand it over as text the bot can read and use.
+                            $loc = (array) ($msg['location'] ?? []);
+                            $label = trim(implode(', ', array_filter([trim((string) ($loc['name'] ?? '')), trim((string) ($loc['address'] ?? ''))])));
+                            $lat = $loc['latitude'] ?? null;
+                            $lng = $loc['longitude'] ?? null;
+                            $link = is_numeric($lat) && is_numeric($lng) ? 'https://maps.google.com/?q='.$lat.','.$lng : '';
+                            $content = trim('My location: '.($label !== '' ? $label.' ' : '').$link);
                         } elseif (isset($msg[$msgType]['caption'])) {
                             $content = $msg[$msgType]['caption'];
                         } elseif ($msgType === 'button') {

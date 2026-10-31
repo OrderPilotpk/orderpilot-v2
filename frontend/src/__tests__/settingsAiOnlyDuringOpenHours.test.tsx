@@ -139,4 +139,20 @@ describe('AI preference: reply only during opening hours', () => {
     await waitFor(() => expect(workspaceApi.updateWorkspace).toHaveBeenCalled());
     expect((workspaceApi.updateWorkspace as any).mock.calls[0][0].aiOnlyDuringOpenHours).toBe(true);
   });
+
+  it('sends the voice note reply when it is typed and saved, and null when it is left empty', async () => {
+    renderSettings('/?tab=ai');
+    const field = (await screen.findByLabelText(/Voice Note Reply/i)) as HTMLTextAreaElement;
+    expect(field.value).toBe('');
+
+    fireEvent.change(field, { target: { value: '  Please type your order. ' } });
+    fireEvent.click(screen.getByRole('button', { name: /Save AI Preferences/i }));
+    await waitFor(() => expect(workspaceApi.updateWorkspace).toHaveBeenCalledTimes(1));
+    expect((workspaceApi.updateWorkspace as any).mock.calls[0][0].voiceNoteMessage).toBe('Please type your order.');
+
+    fireEvent.change(field, { target: { value: '   ' } });
+    fireEvent.click(screen.getByRole('button', { name: /Save AI Preferences/i }));
+    await waitFor(() => expect(workspaceApi.updateWorkspace).toHaveBeenCalledTimes(2));
+    expect((workspaceApi.updateWorkspace as any).mock.calls[1][0].voiceNoteMessage).toBeNull();
+  });
 });
