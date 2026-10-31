@@ -1,0 +1,28 @@
+{
+  "id": "l08-kids-menu-roman",
+  "suite": "kernel_largemenu",
+  "fixture": "restaurant_large",
+  "architecture": "agent_kernel_v1",
+  "config": {
+    "agent.ordering.enabled": true
+  },
+  "title": "A smaller category by topic",
+  "language": "roman_urdu",
+  "tags": [
+    "menu"
+  ],
+  "turns": [
+    {
+      "customer": "bachon ke liye kya hai?",
+      "expect": {
+        "no_cart_mutation": true,
+        "no_order_created": true,
+        "reply_mentions_any": [
+          "Kids",
+          "Nuggets"
+        ],
+        "reply_language": "roman_urdu"
+      }
+    }
+  ]
+}
