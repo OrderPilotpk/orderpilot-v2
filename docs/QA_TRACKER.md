@@ -23,10 +23,10 @@ for p in P0 P1 P2; do for s in OPEN WIP BRANCH DECISION DONE WONTFIX; do printf 
 
 | | OPEN | WIP | BRANCH | DECISION | DONE | Total |
 |---|---|---|---|---|---|---|
-| **P0** | 3 | 0 | 11 | 3 | 0 | 17 |
+| **P0** | 4 | 0 | 12 | 1 | 0 | 17 |
 | **P1** | 38 | 0 | 7 | 2 | 0 | 47 |
 | **P2** | 33 | 0 | 3 | 0 | 0 | 36 |
-| **All** | 74 | 0 | 21 | 5 | 0 | **100** |
+| **All** | 75 | 0 | 22 | 3 | 0 | **100** |
 
 ## Already finished before this audit (merged into `develop`)
 
@@ -53,8 +53,8 @@ Not merged yet: routing fix `a4fe904` (SES-1), Phase A local tooling + local rec
 |---|---|---|---|---|---|---|---|
 | SES-1 | P0 | Critical | S | BRANCH | VERIFIED | Webhook routing fix: exact phone number decides the tenant, stored IDs never overwritten | `fix/meta-webhook-connection-routing` @ `a4fe904` |
 | SES-2 | P0 | High | L | OPEN | VERIFIED | Phase B: Kernel for all eligible restaurants (rollout mode, safe migration, rollback) | |
-| SES-3 | P0 | High | M | DECISION | VERIFIED | Voice notes: Kernel says "not supported", old bot handles voice | |
-| SES-4 | P0 | High | M | DECISION | VERIFIED | Not all text is Sonnet: old bot on Nova Lite, BYOK on Gemini, BYOK count unknown | |
+| SES-3 | P0 | High | M | BRANCH | VERIFIED | Voice notes: Kernel says "not supported", old bot handles voice | `feat/voice-note-fallback` @ `d9e8756` (in `release/qa-batch-2`) |
+| SES-4 | P0 | High | M | OPEN | VERIFIED | Not all text is Sonnet: old bot on Nova Lite, BYOK on Gemini, BYOK count unknown (owner decided 2026-10-31: every restaurant uses Haiku only; remove other model/API systems) | |
 | SES-5 | P0 | High | M | OPEN | VERIFIED | Every live test used one 9-item fake menu; real menus never tested | |
 | SEC-A1 | P0 | High | S | BRANCH | VERIFIED | Cookie login ignores token expiry, and logout does not revoke the token | `fix/sec-a1-cookie-token-expiry` @ `f86d44f` |
 | SEC-B1 | P2 | Low | S | BRANCH | VERIFIED | Logo/flyer upload takes the file extension from the client name; nginx runs any `.php` | `fix/sec-b1-upload-extension` @ `3af2c1f` |
@@ -219,6 +219,8 @@ Format: **Where** · **Problem** · **Fix**. File paths are under `backend/` unl
 
 **BOT-Q2 Per-business efficient model.** Env `AGENT_KERNEL_EFFICIENT_MODEL` (default empty = nobody switched) plus the existing superadmin feature override `ai_efficient_model` per business (`POST /superadmin/businesses/{id}/features`). Managed (Bedrock) Kernel only; BYOK and everyone else keep `AGENT_KERNEL_MODEL`. 5 tests. **Held-out measurement** (new suite `kernel_heldout`, 14 scenarios in wording no tuning has seen, `26acb53`): Haiku 5.5 with caching 13/14 at $0.0148, Sonnet 5.5 14/14 at $0.236 (16 times the cost). The one Haiku miss, `h05` ("Looks right, go ahead." did not place the order), passed 4 of 5 repeats (Sonnet 3 of 3): an occasional missed confirmation, never a wrong order. Do not tune against `kernel_heldout`; write a new batch after any prompt change.
 
+**Owner decisions of 2026-10-31.** SES-3: no voice for now; a voice note gets a reply the owner writes in Settings > AI Preferences ("Voice Note Reply"), default text otherwise; done on `feat/voice-note-fallback` @ `d9e8756` (2 backend tests, 1 frontend test); voice later with another model, Haiku cannot hear audio. SES-4: all restaurants use Haiku only; no other model or API system; wherever BYOK/Gemini/model choice exists in admin or owner screens it is to be removed properly. **Inventory (nothing removed yet):** backend routes `superadmin/ai/{models,models/discover,models/{model}/default,managed-credential,...}` and `businesses/{business}/ai/{provider,credential,credential/test}`, owner routes `ai/{provider,models,credential}`; `AiBillingController`, `BusinessAiCredential*`, `ManagedGeminiCredentialService`, `GeminiLlmClient`, `GeminiEmbeddingClient`, `ModeAware*Client`, `GeminiProviderCallRecorder`, `GeminiProviderCostCalculator`, Gemini catalog/pricing sync commands, `AiModel`, `BusinessAiSetting.provider_mode`; frontend `features/superadmin/ai/*` (model catalog, business usage API panel, diagnostics), `features/settings/api/aiUsageApi.ts`, finance cost views. Gemini is also used for embeddings and the transitional voice model, and the billing/metering code is shared with the managed path, so removal is staged: (1) lock every business to managed/Haiku and hide the screens, (2) remove dead endpoints and code after a quiet period; no data or tables are dropped. DAT-H1 (rupee hard stop): owner agreed it is not needed now, daily turns are enough. OPS-F2b Laravel 12: yes if nothing breaks, after launch blockers. OPS-F4b non-root container: later.
+
 **OPS-F2b Laravel 12.** Laravel 11 is end of life: every open advisory (critical TokenGuard bypass, high/low/medium mail, signed URL, debug page XSS) is fixed only in 12.69+ or 13.30+. The critical TokenGuard one does not apply to us (Sanctum is used, see OPS-F1), the rest are low exposure. Decision pending from owner: when to schedule the 11 to 12 upgrade (own branch, full regression, staging soak). After it, add `composer audit --locked` to CI.
 
 **OPS-F3 Frontend deploy.** Where: `.github/workflows/deploy-frontend-aws.yml`. Problem: on push it runs `npm ci` and `npm run build` only, then syncs to S3 and invalidates CloudFront; no tests, no dependency on CI, no concurrency group. Fix: add `npm test` and `tsc`, require CI to pass, add `concurrency`, use an approval environment. **Fixed on branch `fix/ops-f3-frontend-deploy-gate` (@ `53eb117`):** production workflow now runs `npm test` before the build and has a `concurrency` group (no cancel). `tsc` was already part of `npm run build`. Staging unchanged (saves Actions minutes). 3 static tests (2 fail on the old workflow). Not done: GitHub approval environment (owner can add required reviewers under Settings > Environments, then add `environment: production` to the job) and a hard dependency on the CI workflow. Will first run on the next push to `main`.
@@ -346,3 +348,4 @@ Format: **Where** · **Problem** · **Fix**. File paths are under `backend/` unl
 | 2026-10-31 | BOT-Q1 Haiku prompt tuning in `release/qa-batch-2` @ `890e224`; Haiku 5.5 final 127/134 raw, 134/134 after rerunning 7 sleep-affected scenarios. |
 | 2026-10-31 | BOT-Q2 per-business efficient model in `release/qa-batch-2`; held-out suite added; Haiku 13/14 vs Sonnet 14/14 on it. |
 | 2026-10-31 | PRF-D15 case-insensitive catalog search fixed on `fix/catalog-search-case` @ `17769c5`; in `release/qa-batch-2`. |
+| 2026-10-31 | Owner decisions: SES-3 voice fallback (built, `d9e8756`), SES-4 Haiku only (removal inventory written, work OPEN), DAT-H1 not now, OPS-F2b after launch blockers, OPS-F4b later. |
