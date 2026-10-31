@@ -22,7 +22,7 @@ return [
 
         // Managed-mode model for kernel conversations only. Business API (BYOK)
         // tenants keep their own configured provider model.
-        'model' => env('AGENT_KERNEL_MODEL', 'global.anthropic.claude-sonnet-5-5'),
+        'model' => env('AGENT_KERNEL_MODEL', 'global.anthropic.claude-haiku-5-5'),
 
         // Lower-cost model for businesses a superadmin has opted in (feature override 'ai_efficient_model',
         // set per business through POST /superadmin/businesses/{id}/features). Empty (default) means nobody
