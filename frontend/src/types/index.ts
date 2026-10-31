@@ -105,6 +105,8 @@ export interface Workspace {
   fallbackMessage?: string;
   /** When on, the bot answers only while the business is open; otherwise it sends the fallback message. */
   aiOnlyDuringOpenHours?: boolean;
+  /** Reply sent when a customer sends a voice note (the bot cannot listen to them yet). Empty = built-in text. */
+  voiceNoteMessage?: string | null;
   features?: Record<string, boolean>;
 }
 

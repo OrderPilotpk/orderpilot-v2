@@ -493,6 +493,7 @@ export function SettingsPage() {
       }
       if (src.fallbackMessage !== undefined) setFallbackMessage(src.fallbackMessage || '');
       if (src.aiOnlyDuringOpenHours !== undefined) setAiOnlyDuringOpenHours(Boolean(src.aiOnlyDuringOpenHours));
+      if (src.voiceNoteMessage !== undefined) setVoiceNoteMessage(src.voiceNoteMessage || '');
     }
   }, []);
 
@@ -582,6 +583,9 @@ export function SettingsPage() {
   );
   const [aiOnlyDuringOpenHours, setAiOnlyDuringOpenHours] = useState<boolean>(
     Boolean(settings?.aiOnlyDuringOpenHours ?? currentWorkspace.aiOnlyDuringOpenHours ?? false)
+  );
+  const [voiceNoteMessage, setVoiceNoteMessage] = useState<string>(
+    settings?.voiceNoteMessage || currentWorkspace.voiceNoteMessage || ''
   );
   const [fallbackMessage, setFallbackMessage] = useState(
     settings?.fallbackMessage || currentWorkspace.fallbackMessage || ''
@@ -709,6 +713,7 @@ export function SettingsPage() {
       aiActive,
       allowHumanTakeover,
       aiOnlyDuringOpenHours,
+      voiceNoteMessage: voiceNoteMessage.trim() || null,
       fallbackMessage,
     };
 
@@ -2486,6 +2491,25 @@ export function SettingsPage() {
                   onChange={(e) => { setFallbackMessage(e.target.value); setIsAiDirty(true); }}
                   className="w-full text-xs p-3.5 rounded-xl border border-slate-200 bg-white text-slate-900 outline-none focus:border-[#16A34A] focus:ring-1 focus:ring-[#16A34A] shadow-xs"
                 />
+              </div>
+
+              {/* Voice note reply */}
+              <div className="space-y-1.5">
+                <label htmlFor="voice-note-message" className="text-[11px] font-bold uppercase text-slate-500 block">
+                  Voice Note Reply
+                </label>
+                <textarea
+                  id="voice-note-message"
+                  rows={2}
+                  maxLength={500}
+                  value={voiceNoteMessage}
+                  placeholder="Leave empty to use the built-in reply (asks the customer to type instead)."
+                  onChange={(e) => { setVoiceNoteMessage(e.target.value); setIsAiDirty(true); }}
+                  className="w-full text-xs p-3.5 rounded-xl border border-slate-200 bg-white text-slate-900 outline-none focus:border-[#16A34A] focus:ring-1 focus:ring-[#16A34A] shadow-xs"
+                />
+                <span className="text-xs text-slate-500 block">
+                  Sent when a customer sends a voice note. The AI cannot listen to voice notes yet.
+                </span>
               </div>
             </div>
 

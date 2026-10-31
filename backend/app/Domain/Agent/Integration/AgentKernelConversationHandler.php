@@ -140,7 +140,10 @@ class AgentKernelConversationHandler
 
         // Voice notes are not transcribed; the kernel never guesses their content.
         if ($this->isVoice($inbound)) {
-            return new AgentTurnResult(CustomerNotices::text('voice_unsupported', $language), [], 0, null);
+            // The owner can write this reply in Settings; otherwise the built-in text in the customer's language.
+            $custom = trim((string) (($conversation->business?->metadata ?? [])['voice_note_message'] ?? ''));
+
+            return new AgentTurnResult($custom !== '' ? $custom : CustomerNotices::text('voice_unsupported', $language), [], 0, null);
         }
 
         $business = $conversation->business()->firstOrFail();
