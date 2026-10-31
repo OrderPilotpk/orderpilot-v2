@@ -1,6 +1,6 @@
 # PR banane aur merge karne ka order
 
-Last updated: 2026-10-29. `release/qa-batch-2` ab `890e224` par hai. Roman Urdu mein, simple steps. Aap ne 2026-10-29 ko ijazat di hai ke **1 November ke baad Claude khud PR 1 phir PR 2 develop mein merge karega** (sirf ye do; production, Meta webhook aur AWS ko haath nahi lagayega). Agar aap khud merge karna chahein to neeche ke steps wohi hain.
+Last updated: 2026-10-29. `release/qa-batch-2` ab `26acb53` par hai. Roman Urdu mein, simple steps. Aap ne 2026-10-29 ko ijazat di hai ke **1 November ke baad Claude khud PR 1 phir PR 2 develop mein merge karega** (sirf ye do; production, Meta webhook aur AWS ko haath nahi lagayega). Agar aap khud merge karna chahein to neeche ke steps wohi hain.
 
 ## Pehle ye samajh lein
 
@@ -19,7 +19,7 @@ Kya karta hai: CI ke minutes bachata hai (purani run cancel, docs-only change pa
 2. **CI green hone ka intezar karein, phir Merge karein.**
 3. **Staging deploy ki zaroorat nahi** (sirf CI file badli hai, backend/frontend nahi). Agar deploy chale to chalne dein.
 
-### PR 2: `release/qa-batch-2` (bada, 15 fixes ek saath)
+### PR 2: `release/qa-batch-2` (bada, 16 fixes ek saath)
 
 Kya shamil hai (saare ek hi PR mein):
 
@@ -38,6 +38,7 @@ Kya shamil hai (saare ek hi PR mein):
 | BOT-C1 | Bedrock calls ka kharch (dollar) hisaab mein aata hai, default band (`AI_BEDROCK_PRICING_ENABLED`) |
 | BOT-C2 | Prompt caching (default band, `AI_BEDROCK_PROMPT_CACHING`): test mein kharch 64% kam, jawab wohi |
 | BOT-Q1 | Haiku bot ki tuning: seedha add karna, "g" se confirm, Roman Urdu lafz (test ke saath, examples generic) |
+| BOT-Q2 | Sasta Haiku model ek ek restaurant ke liye on karna (superadmin feature `ai_efficient_model`), default band |
 | BUG-H1 | Opening/closing time ab save hota hai, time box sahi dikhta hai |
 | FEAT-H2 | Naya option: "Reply only during opening hours" (default OFF) |
 
