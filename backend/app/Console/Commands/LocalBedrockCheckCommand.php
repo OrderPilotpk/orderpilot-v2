@@ -20,7 +20,7 @@ class LocalBedrockCheckCommand extends Command
 {
     protected $signature = 'local:bedrock-check';
 
-    protected $description = 'Local only: verify AWS identity and one real Bedrock Sonnet call from this PHP runtime';
+    protected $description = 'Local only: verify AWS identity and one real Bedrock call on the configured Kernel model from this PHP runtime';
 
     public function handle(): int
     {
@@ -72,6 +72,7 @@ class LocalBedrockCheckCommand extends Command
         $this->line('Recorded provider/model: '.($call?->provider ?? '?').' / '.($call?->requested_model ?? '?'));
         $this->line('Reply: '.trim((string) $reply->text));
 
-        return $call?->provider === 'bedrock' && str_contains((string) $call->requested_model, 'sonnet') ? self::SUCCESS : self::FAILURE;
+        // The call must be recorded as Bedrock on the model that was asked for (the Kernel model is configurable).
+        return $call?->provider === 'bedrock' && (string) $call->requested_model === $model ? self::SUCCESS : self::FAILURE;
     }
 }

@@ -1,0 +1,14 @@
+Preflight: Bedrock check as profile 'orderpilot-local-bedrock'...
+AWS profile: orderpilot-local-bedrock | region: ap-south-1
+Caller identity: arn:aws:iam::<acct>:user/claude-bedrock-dev
+Requested model: global.anthropic.claude-haiku-5-5
+Recorded provider/model: bedrock / global.anthropic.claude-haiku-5-5
+Reply: BEDROCK_OK
+Bedrock check failed (if the session expired: aws login --profile orderpilot-local-bedrock).
+At E:\op-worktrees\local-dev\scripts\local-dev\local-dev.ps1:95 char:40
++ ... DE -ne 0) { throw 'Bedrock check failed (if the session expired: aws  ...
++                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : OperationStopped: (Bedrock check f...local-bedrock).:String) [], RuntimeException
+    + FullyQualifiedErrorId : Bedrock check failed (if the session expired: aws login --profile orderpilot-local-bedro 
+   ck).
+ 
