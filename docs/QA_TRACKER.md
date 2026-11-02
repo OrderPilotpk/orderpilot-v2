@@ -23,10 +23,10 @@ for p in P0 P1 P2; do for s in OPEN WIP BRANCH DECISION DONE WONTFIX; do printf 
 
 | | OPEN | WIP | BRANCH | DECISION | DONE | Total |
 |---|---|---|---|---|---|---|
-| **P0** | 3 | 0 | 15 | 1 | 0 | 19 |
+| **P0** | 3 | 0 | 16 | 1 | 0 | 20 |
 | **P1** | 28 | 0 | 22 | 2 | 0 | 52 |
 | **P2** | 35 | 0 | 3 | 0 | 0 | 38 |
-| **All** | 66 | 0 | 40 | 3 | 0 | **109** |
+| **All** | 66 | 0 | 41 | 3 | 0 | **110** |
 
 ## Already finished before this audit (merged into `develop`)
 
@@ -72,6 +72,7 @@ Not merged yet: routing fix `a4fe904` (SES-1), Phase A local tooling + local rec
 | UX-A1 | P1 | Medium | M | BRANCH | VERIFIED | New orders do not appear live on the Orders page; the alert sound plays once or twice, files missing, easy to miss | `fix/order-alerts` @ `ca652bb`-line (in `release/qa-batch-2` @ `775ff2d`) |
 | UX-S1 | P1 | Medium | M | BRANCH | VERIFIED | Sign-up showed plan prices that were never charged, asked too much, and hours/days could not be changed after sign-up (Settings had one opening and one closing time for every day) | `fix/signup-and-hours` (in develop, batch 4) |
 | BIL-P1 | P1 | Medium | S | BRANCH | VERIFIED | A newly approved restaurant had no commercial pricing: the platform pricing template was only displayed, so someone had to add the price by hand or its orders stayed 'pricing not configured' | `fix/auto-pricing-on-approval` (in develop, batch 4) |
+| BIL-P2 | P0 | High | S | BRANCH | VERIFIED | Changing a restaurant's commission failed with COMMERCIAL_PRICING_VERSION_IMMUTABLE as soon as it had one billed order (found on White Meat), so the real rate could never be set after launch | `fix/pricing-supersede-used-version` (in develop) |
 | BIL-T1 | P0 | High | S | BRANCH | VERIFIED | A business whose trial expired (White Meat, 29 Oct) still gets WhatsApp bot replies on staging; AI cost is ours | `fix/trial-expired-bot` (in develop) |
 | OPS-FX1 | P0 | High | S | OPEN | VERIFIED | The USD to PKR rate is a manual record (fx:record-rate); staging has 276 until 2026-12-01. After that every new AI call stays unconverted (pkr stays 0, customers are not billed) until a new rate is recorded. Production needs the same before launch; consider auto-fetching the rate or a monthly reminder | not started |
 | BOT-F1 | P2 | Low | S | OPEN | VERIFIED | After a failed AI call (403) the chat keeps the Needs Attention flag and system alert even though later replies succeed | not started |
@@ -381,3 +382,4 @@ Format: **Where** · **Problem** · **Fix**. File paths are under `backend/` unl
 | 2026-11-03 | UX-S1 on branch `fix/signup-and-hours`: owner decisions were no plan cards (free trial only), a short form, a per-day hours editor. Note: Ebad's `codex/monthly-billing-on-develop` also rewrites SignupPage (billing model and monthly plan choice); merging it later needs a manual merge of that page. |
 | 2026-11-03 | Batch 4 pushed to develop (`c176380`): UX-S1 signup and weekly hours, BIL-P1 pricing applied at approval (rate 0 during the trial, template rate after). 2126 backend and 760 frontend tests pass. Next: walk the whole billing cycle on staging with the owner. |
 | 2026-11-03 | UX-S1 follow-up in develop (`253d3a0`): opening hours removed from sign-up by the owner's choice. New accounts start with a flagged default week (12:00 PM to 12:00 AM) because order creation refuses a restaurant with no hours; Settings tells the owner these are starting hours. The old test that forbade default hours was changed on purpose. Backend deploy now takes about 6 minutes (OPS-F9 worked: 26 min before). |
+| 2026-11-03 | BIL-P2 found while testing billing on staging and fixed in develop: a billed pricing version can now be ended (after its last billed order) so supersede works; what was charged stays frozen. |
