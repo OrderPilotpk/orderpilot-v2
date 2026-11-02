@@ -370,6 +370,7 @@ export const commercialBillingAdminApi = {
   order: async (businessId: string, entryId: string) => (await apiClient<{ data: OrderDetail }>(`/superadmin/commercial-billing/businesses/${businessId}/orders/${entryId}`)).data,
   statements: async (id: string, filters: StatementFilters = {}) => apiClient<{ data: Statement[]; meta: Page<Statement>['meta'] }>(`/superadmin/commercial-billing/businesses/${id}/statements?${query({ ...filters, per_page: filters.per_page ?? 20 })}`),
   generateStatement: async (id: string, body: { period_start: string; period_end: string }) => (await apiClient<{ data: Statement }>(`/superadmin/commercial-billing/businesses/${id}/statements`, { method: 'POST', body: JSON.stringify(body) })).data,
+  reconcilePpoCutoff: async (id: string, body: { period_start: string; cutoff: string; reason: string }) => apiClient(`/superadmin/commercial-billing/businesses/${id}/ppo-cutoff/reconcile`, { method: 'POST', body: JSON.stringify(body) }),
   statement: async (businessId: string, statementId: string) => (await apiClient<{ data: Statement }>(`/superadmin/commercial-billing/businesses/${businessId}/statements/${statementId}`)).data,
   finalize: async (businessId: string, statementId: string, reason: string) => apiClient(`/superadmin/commercial-billing/businesses/${businessId}/statements/${statementId}/finalize`, { method: 'POST', body: JSON.stringify({ reason }) }),
   adjustments: async (id: string, page = 1) => apiClient(`/superadmin/commercial-billing/businesses/${id}/adjustments?page=${page}&per_page=20`),

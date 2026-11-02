@@ -34,6 +34,7 @@ class CommercialBillingApiTest extends TestCase
 
     public function test_overview_uses_real_entries_rate_and_exact_estimate_without_internal_ai_fields(): void
     {
+        \Carbon\Carbon::setTestNow('2026-10-15 12:00:00');
         [$owner, $business] = $this->businessWithMember('overview');
         $this->pricing($business);
         $this->chargedOrder($business);
@@ -48,6 +49,7 @@ class CommercialBillingApiTest extends TestCase
         $this->assertStringNotContainsString('provider_cost', $payload);
         $this->assertStringNotContainsString('input_tokens', $payload);
         $this->assertStringNotContainsString('gemini', strtolower($payload));
+        \Carbon\Carbon::setTestNow(null);
     }
 
     public function test_missing_pricing_is_truthful_and_does_not_fabricate_rate_or_charge(): void
@@ -78,7 +80,7 @@ class CommercialBillingApiTest extends TestCase
         $this->pricing($business);
         $this->chargedOrder($business);
         $start = now()->startOfDay();
-        $statement = app(CommercialStatementService::class)->finalize(app(CommercialStatementService::class)->generateDraft($business->id, $start, $start->copy()->addDay()), $owner->id);
+        $statement = app(CommercialStatementService::class)->finalize(app(CommercialStatementService::class)->generateDraft($business->id, $start, now()->subMinute()), $owner->id);
 
         $this->actingAs($owner)->withHeader('X-Business-Id', $business->id)->getJson('/api/v1/billing/statements')->assertOk()
             ->assertJsonPath('data.0.final_payable.minor', $statement->final_payable_minor)
@@ -106,6 +108,7 @@ class CommercialBillingApiTest extends TestCase
     private function businessWithMember(string $suffix): array
     {
         $business = Business::create(['name' => 'Billing API '.$suffix.' '.uniqid(), 'slug' => 'billing-api-'.$suffix.'-'.uniqid(), 'type' => 'restaurant', 'phone' => '+923001234567', 'currency' => 'PKR', 'is_active' => true, 'approval_status' => 'approved']);
+        $this->provisionPayPerOrderContract($business, now()->subYears(2));
         $owner = User::factory()->create();
         BusinessMember::create(['business_id' => $business->id, 'user_id' => $owner->id, 'role' => 'owner', 'is_active' => true]);
 
@@ -123,7 +126,7 @@ class CommercialBillingApiTest extends TestCase
             $this->pricing($business);
         }
         $customer = Customer::create(['business_id' => $business->id, 'name' => 'Billing Customer', 'phone' => '+92300'.random_int(1000000, 9999999)]);
-        $order = RestaurantOrder::create(['business_id' => $business->id, 'customer_id' => $customer->id, 'order_number' => 'BILL-'.uniqid(), 'status' => 'completed', 'fulfillment_type' => 'delivery', 'subtotal' => '100.00', 'delivery_fee' => '20.00', 'discount' => '0.00', 'total' => '120.00', 'payment_method' => 'cod', 'payment_status' => 'pending', 'source' => $billable ? 'web' : 'manual', 'is_test' => false, 'placed_at' => now()->subHour(), 'completed_at' => now()]);
+        $order = RestaurantOrder::create(['business_id' => $business->id, 'customer_id' => $customer->id, 'order_number' => 'BILL-'.uniqid(), 'status' => 'completed', 'fulfillment_type' => 'delivery', 'subtotal' => '100.00', 'delivery_fee' => '20.00', 'discount' => '0.00', 'total' => '120.00', 'payment_method' => 'cod', 'payment_status' => 'pending', 'source' => $billable ? 'web' : 'manual', 'is_test' => false, 'placed_at' => now()->subHours(2), 'completed_at' => now()->subHour()]);
         RestaurantOrderItem::create(['restaurant_order_id' => $order->id, 'item_name_snapshot' => 'Pizza', 'unit_price' => '100.00', 'quantity' => 1, 'variant_price_adjustment' => '0.00', 'line_total' => '100.00']);
         app(CommercialOrderBillingService::class)->process($order->id);
 

@@ -86,6 +86,8 @@ export const authApi = {
     business_name?: string;
     business_type?: string;
     requested_plan?: string;
+    requested_billing_model?: 'pay_per_order' | 'monthly_subscription';
+    requested_plan_version_id?: string;
     city?: string;
     area?: string;
     cuisine?: string;

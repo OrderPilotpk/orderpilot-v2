@@ -9,6 +9,7 @@ use App\Models\Business;
 use App\Models\BusinessBillingStatement;
 use App\Models\BusinessMember;
 use App\Models\CommercialPayment;
+use App\Models\CommercialPaymentProof;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
@@ -85,6 +86,20 @@ class CommercialPaymentApiTest extends TestCase
         $verifiedPayment = $service->submit($business->id, ['amount_minor' => 400, 'currency' => 'PKR', 'payment_method' => 'bank_transfer', 'external_reference' => 'BANK-FILTER'], 'owner-1');
         $rejectedPayment = $service->submit($business->id, ['amount_minor' => 200, 'currency' => 'PKR', 'payment_method' => 'jazzcash', 'external_reference' => 'JAZZ-REJECT'], 'owner-1');
 
+        CommercialPaymentProof::create([
+            'commercial_payment_id' => $verifiedPayment->id,
+            'business_id' => $business->id,
+            'storage_disk' => 'local',
+            'file_path' => 'private/proofs/'.$verifiedPayment->id.'.pdf',
+            'original_name' => 'receipt.pdf',
+            'mime_type' => 'application/pdf',
+            'file_size_bytes' => 1024,
+            'sha256' => hash('sha256', $verifiedPayment->id),
+            'uploaded_at' => now(),
+            'uploaded_by_type' => 'user',
+            'uploaded_by_id' => 'owner-1',
+        ]);
+
         $this->actingAs($admin)->getJson('/api/v1/superadmin/commercial-billing/payments?business_id='.$business->id.'&status=pending_verification&payment_method=bank_transfer&search=BANK-FILTER')
             ->assertOk()->assertJsonPath('meta.total', 1)->assertJsonPath('data.0.business.id', $business->id);
         $this->actingAs($admin)->getJson('/api/v1/superadmin/commercial-billing/payments/'.$verifiedPayment->id)
@@ -115,11 +130,42 @@ class CommercialPaymentApiTest extends TestCase
         $statement = $this->finalizedStatement($business, 200);
         $payment = app(CommercialPaymentService::class)->submit($business->id, ['amount_minor' => 300, 'currency' => 'PKR', 'payment_method' => 'other'], 'owner-1');
 
+        CommercialPaymentProof::create([
+            'commercial_payment_id' => $payment->id,
+            'business_id' => $business->id,
+            'storage_disk' => 'local',
+            'file_path' => 'private/proofs/'.$payment->id.'.pdf',
+            'original_name' => 'receipt.pdf',
+            'mime_type' => 'application/pdf',
+            'file_size_bytes' => 1024,
+            'sha256' => hash('sha256', $payment->id),
+            'uploaded_at' => now(),
+            'uploaded_by_type' => 'user',
+            'uploaded_by_id' => 'owner-1',
+        ]);
+
         $this->actingAs($admin)->postJson('/api/v1/superadmin/commercial-billing/payments/'.$payment->id.'/verify', [
             'allocations' => [['statement_id' => $statement->id, 'amount_minor' => 300]],
         ])->assertStatus(422)->assertJsonPath('message', 'COMMERCIAL_PAYMENT_OVERALLOCATION: Allocation exceeds statement outstanding amount.');
         $this->actingAs($admin)->postJson('/api/v1/superadmin/commercial-billing/payments/'.$payment->id.'/reject', [])->assertStatus(422);
         $this->actingAs($admin)->postJson('/api/v1/superadmin/commercial-billing/payments/'.$payment->id.'/reverse', [])->assertStatus(422);
+    }
+
+    public function test_direct_api_verification_rejects_pending_payment_without_proof(): void
+    {
+        $admin = User::factory()->create(['is_superadmin' => true]);
+        [, $business] = $this->businessWithMember('proof-guard');
+        $statement = $this->finalizedStatement($business, 500);
+        $payment = app(CommercialPaymentService::class)->submit($business->id, [
+            'amount_minor' => 500,
+            'currency' => 'PKR',
+            'payment_method' => 'bank_transfer',
+        ], 'owner-1');
+
+        $this->actingAs($admin)->postJson('/api/v1/superadmin/commercial-billing/payments/'.$payment->id.'/verify', [
+            'allocations' => [['statement_id' => $statement->id, 'amount_minor' => 500]],
+        ])->assertStatus(422)
+          ->assertJsonPath('message', 'COMMERCIAL_PAYMENT_PROOF_REQUIRED: Manual payment verification requires immutable payment proof evidence.');
     }
 
     private function businessWithMember(string $suffix): array
@@ -133,6 +179,7 @@ class CommercialPaymentApiTest extends TestCase
             'is_active' => true,
             'approval_status' => 'approved',
         ]);
+        $this->provisionPayPerOrderContract($business);
         $owner = User::factory()->create();
         BusinessMember::create(['business_id' => $business->id, 'user_id' => $owner->id, 'role' => 'owner', 'is_active' => true]);
 

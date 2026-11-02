@@ -2,11 +2,13 @@
 
 namespace App\Http\Controllers\Api\V1;
 
+use App\Domain\SubscriptionBilling\BusinessServiceAccessPolicy;
 use App\Exceptions\BusinessSuspendedException;
 use App\Exceptions\EmailVerificationRequiredException;
 use App\Http\Controllers\Controller;
 use App\Models\Business;
 use App\Models\User;
+use App\Models\BusinessBillingContract;
 use App\Services\AuthService;
 use App\Services\PlatformSettingsService;
 use App\Support\ApiResponse;
@@ -15,6 +17,8 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\RateLimiter;
+use InvalidArgumentException;
+use LogicException;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\Rules\Password;
 
@@ -101,6 +105,8 @@ class AuthController extends Controller
             ],
             'requested_plan' => 'nullable|string|max:50',
             'plan' => 'nullable|string|max:50',
+            'requested_billing_model' => ['nullable', 'string', Rule::in(BusinessBillingContract::BILLING_MODELS)],
+            'requested_plan_version_id' => ['nullable', 'uuid'],
             'currency' => [
                 'nullable',
                 'string',
@@ -193,6 +199,8 @@ class AuthController extends Controller
                 );
             }
             throw $e;
+        } catch (InvalidArgumentException|LogicException $exception) {
+            return ApiResponse::error($exception->getMessage(), 'The selected subscription billing plan is not currently available.', 422);
         }
 
         if (! empty($result['approval_pending'])) {
@@ -374,7 +382,7 @@ class AuthController extends Controller
             ->where('businesses.is_active', true)
             ->where('businesses.approval_status', 'approved')
             ->get()
-            ->filter(fn ($b) => ! $b->isTrialExpired() || $user->isSuperAdmin())
+            ->filter(fn ($b) => ! $b->isTrialExpired() || $user->isSuperAdmin() || app(BusinessServiceAccessPolicy::class)->usesMonthlyLifecycle($b))
             ->values();
 
         // If Super Admin specified an X-Business-Id or X-Workspace-Id header, include that target business

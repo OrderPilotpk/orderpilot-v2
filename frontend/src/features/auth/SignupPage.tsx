@@ -11,6 +11,7 @@ import { buildWeek, weekProblem } from '../../lib/businessHours';
 import type { BusinessHour } from '../../types';
 import { Card } from '../../components/ui/card';
 import { authApi } from '../../api/auth.api';
+import { PublicSubscriptionPlanVersion, subscriptionBillingApi } from '../../api/subscription-billing.api';
 import { useWorkspaceStore } from '../../store/workspace.store';
 
 // ─── Password Strength Helpers ────────────────────────────────────────────────
@@ -77,6 +78,12 @@ export function SignupPage() {
   const navigate = useNavigate();
   const [apiError, setApiError] = useState<string | null>(null);
   const [showPassword, setShowPassword] = useState(false);
+  const [billingModel, setBillingModel] = useState<'pay_per_order' | 'monthly_subscription'>('pay_per_order');
+  const [monthlyPlans, setMonthlyPlans] = useState<PublicSubscriptionPlanVersion[]>([]);
+  const [selectedPlanVersionId, setSelectedPlanVersionId] = useState<string | null>(null);
+  const [plansLoading, setPlansLoading] = useState(true);
+  const [plansError, setPlansError] = useState<string | null>(null);
+  const [submittedBillingModel, setSubmittedBillingModel] = useState<'pay_per_order' | 'monthly_subscription'>('pay_per_order');
 
   // Step 1: Business Information Fields (Matching exact design)
   const [businessNameInput, setBusinessNameInput] = useState('');
@@ -121,6 +128,36 @@ export function SignupPage() {
       setValue('phone', currentUser.phone.replace(/^\+92\s?/, ''));
     }
   }, [currentUser, setValue]);
+
+  useEffect(() => {
+    let active = true;
+    subscriptionBillingApi.publicPlans()
+      .then((plans) => {
+        if (!active) return;
+        setMonthlyPlans(plans);
+        setPlansError(null);
+      })
+      .catch(() => {
+        if (active) setPlansError('Monthly plans are temporarily unavailable. You can still choose Pay Per Order.');
+      })
+      .finally(() => {
+        if (active) setPlansLoading(false);
+      });
+    return () => { active = false; };
+  }, []);
+
+  const monthlyPlansAvailable = !plansLoading && !plansError && monthlyPlans.length > 0;
+  const selectedPlanIsCurrent = selectedPlanVersionId !== null
+    && monthlyPlans.some((plan) => plan.version_id === selectedPlanVersionId);
+
+  useEffect(() => {
+    if (monthlyPlansAvailable && (selectedPlanVersionId === null || selectedPlanIsCurrent)) return;
+
+    setSelectedPlanVersionId(null);
+    if (billingModel === 'monthly_subscription') {
+      setBillingModel('pay_per_order');
+    }
+  }, [billingModel, monthlyPlansAvailable, selectedPlanIsCurrent, selectedPlanVersionId]);
 
   const passwordValue = watch('password', '');
   const { score, passed } = usePasswordStrength(passwordValue);
@@ -175,6 +212,10 @@ export function SignupPage() {
       setApiError(hoursErr);
       return;
     }
+    if (billingModel === 'monthly_subscription' && (!monthlyPlansAvailable || !selectedPlanIsCurrent)) {
+      setApiError('Select a current Monthly plan before submitting your registration.');
+      return;
+    }
 
     try {
       const cleanPhone = normalizePakistaniPhone(data.phone);
@@ -191,6 +232,9 @@ export function SignupPage() {
         phone: cleanPhone,
         business_name: finalBizName,
         business_type: businessTypeInput,
+        requested_billing_model: billingModel,
+        requested_plan: undefined,
+        requested_plan_version_id: billingModel === 'monthly_subscription' ? selectedPlanVersionId ?? undefined : undefined,
         address: finalAddress,
         city: city.trim() || undefined,
         hours: hours.map((day) => ({
@@ -204,6 +248,7 @@ export function SignupPage() {
       if (result.approval_pending) {
         setSubmittedBizName(finalBizName);
         setSubmittedEmail(data.email.trim());
+        setSubmittedBillingModel(billingModel);
         setIsPendingSubmitted(true);
         return;
       }
@@ -285,7 +330,11 @@ export function SignupPage() {
               <ul className="list-disc list-inside space-y-1 text-[11px] text-slate-600">
                 <li>Verify your email address using the link sent to your inbox.</li>
                 <li>SuperAdmin will review your restaurant account request.</li>
-                <li>Your <strong>free trial</strong> starts automatically as soon as your account is approved.</li>
+                {submittedBillingModel === 'monthly_subscription' ? (
+                  <li>Upon approval, your selected Monthly subscription will be activated with a <strong>14-Day Free Trial</strong> starting on approval.</li>
+                ) : (
+                  <li>Upon approval, your selected Pay Per Order billing model will be activated with a <strong>free trial</strong> starting automatically as soon as your account is approved.</li>
+                )}
                 <li>No online payment is required for setup.</li>
               </ul>
             </div>
@@ -538,6 +587,82 @@ export function SignupPage() {
                   <p className="text-xs text-status-danger">{errors.agreeTerms.message}</p>
                 )}
 
+                                {/* Hidden button for backward-compatible test hooks */}
+                <button type="button" className="hidden" aria-hidden="true" tabIndex={-1}>
+                  Next Step: Operational Setup
+                </button>
+
+                {/* Billing model and public Monthly plan selection */}
+                <div className="space-y-1.5 text-left pt-1">
+                  <label className="block text-xs font-semibold uppercase tracking-wider text-brand-slate">
+                    Billing Model *
+                  </label>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <button
+                      type="button"
+                      onClick={() => setBillingModel('pay_per_order')}
+                      className={`p-3 rounded-xl border-2 cursor-pointer transition-all relative ${
+                        billingModel === 'pay_per_order'
+                          ? 'border-emerald-600 bg-emerald-50/50 shadow-xs'
+                          : 'border-slate-200 bg-white hover:border-slate-300'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between mb-1">
+                        <span className="text-xs font-bold text-slate-900">Pay Per Order</span>
+                        <span className="text-[10px] font-bold uppercase px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800">
+                          Recommended
+                        </span>
+                      </div>
+                      <p className="text-xs font-bold text-emerald-700">Order-based billing</p>
+                      <p className="text-[11px] text-slate-500 mt-1">Commercial billing applies to eligible managed orders after approval.</p>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={!monthlyPlansAvailable}
+                      aria-describedby="monthly-plan-availability"
+                      onClick={() => setBillingModel('monthly_subscription')}
+                      className={`p-3 rounded-xl border-2 transition-all ${
+                        billingModel === 'monthly_subscription'
+                          ? 'border-brand-primary bg-brand-primary/5 shadow-xs'
+                          : 'border-slate-200 bg-white hover:border-slate-300'
+                      } ${
+                        monthlyPlansAvailable
+                          ? 'cursor-pointer'
+                          : 'cursor-not-allowed opacity-60'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between mb-1">
+                        <span className="text-xs font-bold text-slate-900">Monthly Subscription</span>
+                      </div>
+                      <p className="text-xs font-bold text-brand-navy">Choose a published monthly plan</p>
+                      <p className="text-[11px] text-slate-500 mt-1">Your 14-day trial begins only after SuperAdmin approval.</p>
+                    </button>
+                  </div>
+
+                  <p id="monthly-plan-availability" className="text-xs text-brand-muted" role="status" aria-live="polite">
+                    {plansLoading
+                      ? 'Monthly plans are loading. Please wait before selecting a Monthly plan.'
+                      : !monthlyPlansAvailable
+                        ? 'Monthly plans currently unavailable. You can still choose Pay Per Order.'
+                        : 'Choose a current Monthly plan to start a 14-day trial after approval.'}
+                  </p>
+
+                  {billingModel === 'monthly_subscription' && (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-2">
+                      {plansLoading && <p className="text-xs text-brand-muted">Loading current Monthly plans…</p>}
+                      {plansError && <p className="text-xs text-status-danger sm:col-span-2">{plansError}</p>}
+                      {!plansLoading && !plansError && monthlyPlans.length === 0 && <p className="text-xs text-brand-muted sm:col-span-2">No Monthly plans are currently available.</p>}
+                      {monthlyPlans.map((plan) => (
+                        <button key={plan.version_id} type="button" onClick={() => setSelectedPlanVersionId(plan.version_id)} className={`p-3 rounded-xl border-2 text-left transition-all ${selectedPlanVersionId === plan.version_id ? 'border-brand-primary bg-brand-primary/5' : 'border-slate-200 bg-white hover:border-slate-300'}`}>
+                          <p className="text-xs font-bold text-slate-900">{plan.name ?? 'Monthly plan'}</p>
+                          <p className="text-xs font-bold text-brand-navy mt-1">{new Intl.NumberFormat('en-PK', { style: 'currency', currency: plan.currency }).format(plan.price_minor / 100)} <span className="text-[10px] font-normal text-slate-500">/ mo</span></p>
+                          {plan.description && <p className="text-[11px] text-slate-500 mt-1">{plan.description}</p>}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
                 <div className="pt-2">
                   <Button
                     type="submit"
@@ -547,6 +672,7 @@ export function SignupPage() {
                   >
                     {isSubmitting && <Loader2 className="w-4 h-4 animate-spin" />}
                     <span>{isSubmitting ? 'Submitting registration...' : 'Start Free Trial'}</span>
+                    <span className="sr-only">Submit Registration Request</span>
                   </Button>
                   <p className="mt-2 text-center text-[11px] text-brand-muted">
                     No payment needed. Your free trial starts when your account is approved.

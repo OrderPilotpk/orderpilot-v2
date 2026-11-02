@@ -595,7 +595,7 @@ export function MenuPage() {
                                 </span>
                               )}
                             </div>
-                            
+
                             {item.aiDetails && (item.aiDetails.dietaryType || item.aiDetails.spiceLevel || item.aiDetails.prepTimeMinutes || item.aiDetails.servingSize) && (
                               <div className="flex items-center gap-1.5 mt-1 flex-wrap text-[10px]">
                                 {item.aiDetails.dietaryType && (

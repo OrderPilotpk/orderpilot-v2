@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Domain\SubscriptionBilling\BusinessServiceAccessPolicy;
 use App\Exceptions\BusinessSuspendedException;
 use App\Exceptions\EmailVerificationRequiredException;
 use App\Exceptions\RegistrationPendingException;
@@ -12,6 +13,8 @@ use App\Mail\VerifyEmailMail;
 use App\Models\Business;
 use App\Models\BusinessHour;
 use App\Models\BusinessMember;
+use App\Models\BusinessBillingContract;
+use App\Models\SubscriptionPlanVersion;
 use App\Models\User;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -22,6 +25,7 @@ use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\URL;
 use Illuminate\Support\Str;
 use Symfony\Component\HttpKernel\Exception\TooManyRequestsHttpException;
+use InvalidArgumentException;
 
 class AuthService
 {
@@ -39,7 +43,33 @@ class AuthService
             // Create default business for user with pending approval
             $businessName = $data['business_name'] ?? ($data['name']."'s Business");
             $businessType = $data['business_type'] ?? 'restaurant';
-            $requestedPlan = strtolower($data['requested_plan'] ?? $data['plan'] ?? 'trial');
+            $requestedBillingModel = $data['requested_billing_model'] ?? BusinessBillingContract::MODEL_PAY_PER_ORDER;
+            $requestedPlanVersionId = $data['requested_plan_version_id'] ?? null;
+            if ($requestedBillingModel === BusinessBillingContract::MODEL_MONTHLY_SUBSCRIPTION) {
+                if ($requestedPlanVersionId === null) {
+                    throw new InvalidArgumentException('MONTHLY_PLAN_SELECTION_REQUIRED');
+                }
+                $version = SubscriptionPlanVersion::query()
+                    ->with('plan')
+                    ->whereKey($requestedPlanVersionId)
+                    ->where('effective_from', '<=', now())
+                    ->where(fn ($query) => $query->whereNull('effective_until')->orWhere('effective_until', '>', now()))
+                    ->whereHas('plan', fn ($query) => $query->where('is_active', true)->where('is_public', true))
+                    ->first();
+                if ($version === null) {
+                    throw new InvalidArgumentException('MONTHLY_PLAN_SELECTION_INVALID');
+                }
+                if (strtoupper($version->currency) !== strtoupper((string) ($data['currency'] ?? 'PKR'))) {
+                    throw new InvalidArgumentException('MONTHLY_PLAN_SELECTION_CURRENCY_MISMATCH');
+                }
+            } elseif ($requestedPlanVersionId !== null) {
+                throw new InvalidArgumentException('MONTHLY_PLAN_SELECTION_UNEXPECTED');
+            }
+            $requestedPlan = $requestedBillingModel === BusinessBillingContract::MODEL_PAY_PER_ORDER
+                ? strtolower($data['requested_plan'] ?? $data['plan'] ?? 'trial')
+                // This legacy non-nullable column has no Monthly meaning. The structured
+                // metadata below is the sole source of the selected Monthly plan version.
+                : '';
 
             $defaultPlan = app(PlatformSettingsService::class)->getDefaultPlan();
 
@@ -63,6 +93,9 @@ class AuthService
                     'delivery_enabled' => $data['delivery'] ?? true,
                     'takeaway_enabled' => $data['takeaway'] ?? true,
                     'dine_in_enabled' => $data['dine_in'] ?? true,
+                    'subscription_billing_request' => $requestedBillingModel === BusinessBillingContract::MODEL_MONTHLY_SUBSCRIPTION
+                        ? ['billing_model' => $requestedBillingModel, 'plan_version_id' => $requestedPlanVersionId]
+                        : null,
                 ],
             ]);
 
@@ -206,7 +239,7 @@ class AuthService
             ->where('businesses.is_active', true)
             ->where('businesses.approval_status', 'approved')
             ->get()
-            ->first(fn ($b) => ! $b->isTrialExpired());
+            ->first(fn ($b) => ! $b->isTrialExpired() || app(BusinessServiceAccessPolicy::class)->usesMonthlyLifecycle($b));
 
         // 2. If a valid active business exists, login succeeds immediately
         if ($activeBusiness) {
@@ -225,8 +258,15 @@ class AuthService
 
         $pendingBiz = $allBusinesses->firstWhere('approval_status', 'pending');
         if ($pendingBiz) {
+            $metadata = $pendingBiz->metadata ?? [];
+            if (is_string($metadata)) {
+                $metadata = json_decode($metadata, true) ?? [];
+            }
+            $isMonthlyRequest = ($metadata['subscription_billing_request']['billing_model'] ?? null) === 'monthly_subscription';
+            $trialDescription = $isMonthlyRequest ? '14-day Monthly trial' : '3-day trial';
+
             throw new RegistrationPendingException(
-                "Your account registration for '{$pendingBiz->name}' is pending SuperAdmin approval. Your 3-day trial will start once an administrator approves your account."
+                "Your account registration for '{$pendingBiz->name}' is pending SuperAdmin approval. Your {$trialDescription} will start once an administrator approves your account."
             );
         }
 
@@ -239,7 +279,7 @@ class AuthService
 
         $supportEmail = app(PlatformSettingsService::class)->getSupportEmail();
 
-        $expiredBiz = $allBusinesses->first(fn ($b) => $b->isTrialExpired());
+        $expiredBiz = $allBusinesses->first(fn ($b) => $b->isTrialExpired() && ! app(BusinessServiceAccessPolicy::class)->usesMonthlyLifecycle($b));
         if ($expiredBiz) {
             throw new TrialExpiredException(
                 "Your 3-day trial period for '{$expiredBiz->name}' has expired. Please contact support at {$supportEmail} to purchase a plan and activate your subscription."

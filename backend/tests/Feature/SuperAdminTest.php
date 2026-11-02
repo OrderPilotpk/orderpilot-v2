@@ -544,6 +544,7 @@ class SuperAdminTest extends TestCase
                 'phone' => '+923001234567',
                 'currency' => 'PKR',
                 'activate_immediately' => true,
+                'billing_model' => 'pay_per_order',
                 'plan_id' => 'business',
             ]);
 

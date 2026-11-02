@@ -26,8 +26,16 @@ class CommercialAdminReceivablesAndOverviewTest extends TestCase
         $this->admin = User::factory()->create(['is_superadmin' => true]);
     }
 
+    protected function tearDown(): void
+    {
+        Carbon::setTestNow();
+        parent::tearDown();
+    }
+
     public function test_overview_receivables_and_accrued_fee_semantics(): void
     {
+        Carbon::setTestNow(Carbon::parse('2026-10-15 12:00:00', 'UTC'));
+
         // 1. Business A: Has charged entry in October, and finalized overdue statement from August
         $bizA = $this->createBusiness('alpha');
         $this->createPricing($bizA);
@@ -511,7 +519,7 @@ class CommercialAdminReceivablesAndOverviewTest extends TestCase
 
     private function createBusiness(string $slug): Business
     {
-        return Business::create([
+        $business = Business::create([
             'name' => 'Business '.ucfirst($slug).' '.uniqid(),
             'slug' => $slug.'-'.uniqid(),
             'type' => 'restaurant',
@@ -521,6 +529,9 @@ class CommercialAdminReceivablesAndOverviewTest extends TestCase
             'approval_status' => 'approved',
             'commercial_billing_status' => 'active',
         ]);
+        $this->provisionPayPerOrderContract($business, now()->subYears(2));
+
+        return $business;
     }
 
     private function createPricing(Business $business): BusinessBillingPricingVersion

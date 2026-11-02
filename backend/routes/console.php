@@ -75,3 +75,17 @@ Schedule::command('commercial:process-billing-reminders')
     ->withoutOverlapping(15)
     ->onOneServer()
     ->name('commercial-billing-process-reminders');
+
+Schedule::command('subscription:generate-renewal-invoices')
+    ->hourly()
+    ->timezone(config('app.timezone'))
+    ->withoutOverlapping(30)
+    ->onOneServer()
+    ->name('subscription-renewal-invoice-generation');
+
+Schedule::command('subscription:process-lifecycle')
+    ->hourly()
+    ->timezone(config('app.timezone'))
+    ->withoutOverlapping(30)
+    ->onOneServer()
+    ->name('subscription-lifecycle-processing');

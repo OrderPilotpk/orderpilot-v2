@@ -293,4 +293,3 @@ describe('OrderAlertCenter: a popup and a repeating sound until the owner acts',
     expect(screen.queryByRole('button', { name: /silence/i })).toBeNull();
   });
 });
-

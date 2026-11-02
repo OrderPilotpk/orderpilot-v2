@@ -47,6 +47,16 @@ class Plan extends Model
         return $this->hasMany(Subscription::class);
     }
 
+    public function versions(): HasMany
+    {
+        return $this->hasMany(SubscriptionPlanVersion::class);
+    }
+
+    public function resolveRouteBinding($value, $field = null)
+    {
+        return $this->where('id', $value)->orWhere('slug', $value)->firstOrFail();
+    }
+
     public function hasFeature(string $featureKey): bool
     {
         $features = $this->features ?? [];

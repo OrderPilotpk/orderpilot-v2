@@ -93,11 +93,11 @@ final class CommercialPaymentService
     }
 
     /** @param array<int, array{statement_id: string, amount_minor: int}> $allocations */
-    public function verify(string $paymentId, array $allocations, string $actorId): CommercialPayment
+    public function verify(string $paymentId, array $allocations, string $actorId, bool $requireProof = false): CommercialPayment
     {
         $normalized = $this->validateAllocations($allocations);
 
-        return DB::transaction(function () use ($paymentId, $normalized, $actorId): CommercialPayment {
+        return DB::transaction(function () use ($paymentId, $normalized, $actorId, $requireProof): CommercialPayment {
             $payment = CommercialPayment::withoutGlobalScopes()->lockForUpdate()->findOrFail($paymentId);
             if ($payment->status === CommercialPayment::STATUS_VERIFIED) {
                 $stored = CommercialPaymentAllocation::withoutGlobalScopes()
@@ -115,6 +115,9 @@ final class CommercialPaymentService
             }
             if ($payment->status !== CommercialPayment::STATUS_PENDING) {
                 throw new CommercialAccountingException('COMMERCIAL_PAYMENT_NOT_PENDING: Only pending payments can be verified.');
+            }
+            if ($requireProof && ! $payment->proof()->exists()) {
+                throw new CommercialAccountingException('COMMERCIAL_PAYMENT_PROOF_REQUIRED: Manual payment verification requires immutable payment proof evidence.');
             }
             if ($normalized->sum('amount_minor') !== (int) $payment->amount_minor) {
                 throw new CommercialAccountingException('COMMERCIAL_PAYMENT_ALLOCATION_TOTAL_MISMATCH: Allocations must equal the payment amount.');

@@ -71,8 +71,8 @@ describe('Commercial Billing & AI Hardening UI integration', () => {
       expect(financeOverview).toContain('amount_due');
       expect(financeOverview).toContain('overdue');
       expect(financeOverview).toContain('eligible_order_value');
-      expect(financeOverview).toContain('Finalized Payable');
-      expect(financeOverview).toContain('Billable Sales');
+      expect(financeOverview).toContain('Finalized Billed');
+      expect(financeOverview).toContain('Gross Eligible Sales');
     });
 
     it('provides period controls and error retry in Finance Overview without page reload', () => {
@@ -101,7 +101,7 @@ describe('Commercial Billing & AI Hardening UI integration', () => {
 
     it('provides Finance Payments and Setup sections for financial operations', () => {
       expect(financePayments).toContain('Verify Payment');
-      expect(financePayments).toContain('Apply payment to bills');
+      expect(financePayments).toContain('Apply PPO payment to bills');
       expect(financeSetup).toContain('Commercial Billing Setup');
       expect(financeSetup).toContain('Commercial Billing Rules');
     });
@@ -157,7 +157,7 @@ describe('Commercial Billing & AI Hardening UI integration', () => {
 
   describe('Business 360 → Commercial Billing Separation', () => {
     it('separates financial mutation workspaces into Finance while keeping OrderPilot Billing summary in Overview', () => {
-      expect(business360Detail).toContain('OrderPilot Billing');
+      expect(business360Detail).toContain('Business360OverviewBilling');
       expect(business360Detail).not.toContain('Change Pricing');
       expect(business360Detail).not.toContain('Finalize Statement');
       expect(business360Detail).not.toContain('Record Payment');

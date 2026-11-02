@@ -405,6 +405,7 @@ class CommercialStatementPdfDownloadTest extends TestCase
             'is_active' => true,
             'approval_status' => 'approved',
         ]);
+        $this->provisionPayPerOrderContract($business, now()->subYears(2));
         $owner = User::factory()->create();
         BusinessMember::create([
             'business_id' => $business->id,

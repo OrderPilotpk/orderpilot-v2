@@ -60,6 +60,7 @@ export function AdminSidebar({ onNavClick, className }: AdminSidebarProps) {
       title: 'PLATFORM',
       items: [
         { to: '/admin/finance', label: 'Finance', icon: WalletCards },
+        { to: '/admin/plans', label: 'Plans & Pricing', icon: CreditCard },
         { to: '/admin/whatsapp', label: 'WhatsApp', icon: MessageSquare },
         { to: '/admin/ai-monitoring', label: 'AI Monitoring', icon: Cpu },
       ],

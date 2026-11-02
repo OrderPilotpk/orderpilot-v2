@@ -321,6 +321,7 @@ class EmailVerificationTest extends TestCase
 
         $this->actingAs($superAdmin)
             ->postJson("/api/v1/superadmin/businesses/{$business->id}/approve", [
+                'billing_model' => 'pay_per_order',
                 'plan_id' => 'business',
                 'trial_days' => 3,
             ])

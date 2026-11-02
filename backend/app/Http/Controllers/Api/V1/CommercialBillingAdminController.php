@@ -11,6 +11,7 @@ use App\Domain\CommercialBilling\CommercialAdminReadService;
 use App\Domain\CommercialBilling\CommercialAuditService;
 use App\Domain\CommercialBilling\CommercialBillingReminderService;
 use App\Domain\CommercialBilling\CommercialCollectionService;
+use App\Domain\CommercialBilling\CommercialCutoffReconciliationService;
 use App\Domain\CommercialBilling\CommercialPaymentProofService;
 use App\Domain\CommercialBilling\CommercialPaymentProofStorageService;
 use App\Domain\CommercialBilling\CommercialPaymentReadService;
@@ -29,6 +30,7 @@ use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
+use Illuminate\Support\Facades\DB;
 use InvalidArgumentException;
 use LogicException;
 use RuntimeException;
@@ -55,6 +57,7 @@ final class CommercialBillingAdminController
         private readonly CommercialAccountExposureService $exposureService,
         private readonly CommercialAccountLimitService $limitService,
         private readonly CommercialAccountRestrictionService $restrictionService,
+        private readonly CommercialCutoffReconciliationService $cutoffReconciliation,
     ) {}
 
     public function overview(Request $request): JsonResponse
@@ -89,11 +92,16 @@ final class CommercialBillingAdminController
     public function updateStatus(Request $request, Business $business): JsonResponse
     {
         $data = $request->validate(['status' => ['required', 'in:active,paused'], 'reason' => ['required', 'string', 'max:500']]);
-        $old = ['status' => $business->commercial_billing_status ?? 'active'];
-        $business->forceFill(['commercial_billing_status' => $data['status']])->save();
-        $this->audit->record($business->id, 'billing_status_changed', $business, 'user', (string) $request->user()->id, $data['reason'], null, $old, ['status' => $data['status']]);
+        $status = DB::transaction(function () use ($business, $data, $request): string {
+            $lockedBusiness = Business::query()->whereKey($business->id)->lockForUpdate()->firstOrFail();
+            $old = ['status' => $lockedBusiness->commercial_billing_status ?? 'active'];
+            $lockedBusiness->forceFill(['commercial_billing_status' => $data['status']])->save();
+            $this->audit->record($lockedBusiness->id, 'billing_status_changed', $lockedBusiness, 'user', (string) $request->user()->id, $data['reason'], null, $old, ['status' => $data['status']]);
 
-        return ApiResponse::success(['status' => $business->commercial_billing_status]);
+            return (string) $lockedBusiness->commercial_billing_status;
+        });
+
+        return ApiResponse::success(['status' => $status]);
     }
 
     public function pricing(Request $request, Business $business): JsonResponse
@@ -211,7 +219,7 @@ final class CommercialBillingAdminController
             'allocations.*.amount_minor' => ['required', 'integer', 'min:1'],
         ]);
         try {
-            $this->payments->verify($payment, $data['allocations'], (string) $request->user()->id);
+            $this->payments->verify($payment, $data['allocations'], (string) $request->user()->id, true);
 
             return ApiResponse::success($this->paymentRead->adminPayment($payment));
         } catch (InvalidArgumentException|LogicException|CommercialAccountingException $exception) {
@@ -251,6 +259,32 @@ final class CommercialBillingAdminController
 
             return ApiResponse::success($this->read->statement($business, $statement->id), [], 201);
         } catch (InvalidArgumentException|LogicException|CommercialAccountingException $exception) {
+            return response()->json(['message' => $exception->getMessage()], 422);
+        }
+    }
+
+    public function previewPpoCutoff(Request $request, Business $business): JsonResponse
+    {
+        $data = $request->validate(['period_start' => ['required', 'date'], 'cutoff' => ['required', 'date', 'after:period_start']]);
+        try {
+            $start = Carbon::parse($data['period_start'], $business->timezone)->utc();
+            $cutoff = Carbon::parse($data['cutoff'], $business->timezone)->utc();
+            $preview = $this->cutoffReconciliation->preview($business, $start, $cutoff);
+            $this->audit->record($business->id, 'ppo_cutoff_previewed', 'ppo_cutoff', 'user', (string) $request->user()->id, 'Preview cutoff reconciliation', null, null, $preview);
+            return ApiResponse::success($preview);
+        } catch (LogicException|CommercialAccountingException $exception) {
+            return response()->json(['message' => $exception->getMessage()], 422);
+        }
+    }
+
+    public function reconcilePpoCutoff(Request $request, Business $business): JsonResponse
+    {
+        $data = $request->validate(['period_start' => ['required', 'date'], 'cutoff' => ['required', 'date', 'after:period_start'], 'reason' => ['required', 'string', 'max:500']]);
+        try {
+            $start = Carbon::parse($data['period_start'], $business->timezone)->utc();
+            $cutoff = Carbon::parse($data['cutoff'], $business->timezone)->utc();
+            return ApiResponse::success($this->cutoffReconciliation->reconcile($business, $start, $cutoff, (string) $request->user()->id, $data['reason']));
+        } catch (LogicException|CommercialAccountingException $exception) {
             return response()->json(['message' => $exception->getMessage()], 422);
         }
     }

@@ -153,6 +153,7 @@ class CommercialStatementMembershipMigrationTest extends TestCase
             'is_active' => true,
             'approval_status' => 'approved',
         ]);
+        $this->provisionPayPerOrderContract($business, now()->subYears(2));
         app(CommercialPricingVersionService::class)->create($business->id, [
             'billing_model' => 'percentage',
             'rate_basis_points' => 1000,
@@ -179,8 +180,8 @@ class CommercialStatementMembershipMigrationTest extends TestCase
             'payment_status' => 'pending',
             'source' => 'web',
             'is_test' => false,
-            'placed_at' => now()->subHour(),
-            'completed_at' => now(),
+            'placed_at' => now()->subHours(2),
+            'completed_at' => now()->subHour(),
         ]);
         RestaurantOrderItem::create([
             'restaurant_order_id' => $order->id,
@@ -192,7 +193,7 @@ class CommercialStatementMembershipMigrationTest extends TestCase
         ]);
         $entry = app(CommercialOrderBillingService::class)->process($order->id);
         $statement = app(CommercialStatementService::class)->finalize(
-            app(CommercialStatementService::class)->generateDraft($business->id, now()->subDay(), now()->addDay()),
+            app(CommercialStatementService::class)->generateDraft($business->id, now()->subDay(), now()->subMinute()),
             'superadmin-1',
             'Historical close',
         );

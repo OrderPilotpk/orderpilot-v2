@@ -35,6 +35,23 @@ class CommercialOrderBillingReconcileRecoveryTest extends TestCase
         $this->assertSame(1000, $entry->fee_amount_minor);
     }
 
+    public function test_paused_business_completed_order_is_recovered_by_reconciliation(): void
+    {
+        $business = $this->business('paused-recovery');
+        $business->update(['commercial_billing_status' => 'paused']);
+        $pricing = $this->pricing($business);
+        $order = $this->completedOrder($business, now()->subHours(2));
+
+        Artisan::call('commercial:reconcile-order-billing', ['--business' => $business->id]);
+
+        $entry = OrderBillingEntry::withoutGlobalScopes()->where('restaurant_order_id', $order->id)->sole();
+        $this->assertSame(OrderBillingEntry::STATUS_CHARGED, $entry->billing_status);
+        $this->assertSame($pricing->id, $entry->pricing_version_id);
+        $this->assertSame($business->id, $entry->business_id);
+        $this->assertSame($order->id, $entry->restaurant_order_id);
+        $this->assertSame(1000, $entry->fee_amount_minor);
+    }
+
     public function test_an_order_missed_for_days_is_still_recovered_by_default(): void
     {
         $business = $this->business('missed-days');
@@ -195,17 +212,140 @@ class CommercialOrderBillingReconcileRecoveryTest extends TestCase
         $this->assertSame(1000, $entry->fee_amount_minor);
     }
 
+    public function test_ineligible_candidates_before_limit_do_not_starve_eligible_ppo_recovery(): void
+    {
+        $monthly = $this->business('starved-monthly');
+        \App\Models\BusinessBillingContract::withoutGlobalScopes()->where('business_id', $monthly->id)->delete();
+        app(\App\Domain\Billing\BillingContractService::class)->create($monthly->id, \App\Models\BusinessBillingContract::MODEL_MONTHLY_SUBSCRIPTION, now()->subDay(), 'Monthly fixture');
+        for ($i = 0; $i < 3; $i++) {
+            $order = $this->completedOrder($monthly, now()->subHours(2)->subMinutes($i));
+            OrderBillingEntry::create(['business_id' => $monthly->id, 'restaurant_order_id' => $order->id, 'order_number_snapshot' => $order->order_number, 'source_snapshot' => 'web', 'order_value_minor' => 10000, 'eligible_value_minor' => 0, 'fee_amount_minor' => 0, 'currency' => 'PKR', 'billing_status' => OrderBillingEntry::STATUS_PENDING, 'exclusion_reason' => 'missing_pricing']);
+        }
+        $ppo = $this->business('starved-ppo');
+        $this->pricing($ppo);
+        $eligible = $this->completedOrder($ppo, now()->subHour());
+
+        Artisan::call('commercial:reconcile-order-billing', ['--limit' => 1]);
+
+        $this->assertSame(OrderBillingEntry::STATUS_CHARGED, OrderBillingEntry::withoutGlobalScopes()->where('restaurant_order_id', $eligible->id)->sole()->billing_status);
+    }
+
+    public function test_orders_completed_under_monthly_billing_are_excluded_from_reconcile(): void
+    {
+        $monthlyBiz = $this->business('monthly-only');
+        \App\Models\BusinessBillingContract::withoutGlobalScopes()->where('business_id', $monthlyBiz->id)->delete();
+        app(\App\Domain\Billing\BillingContractService::class)->create(
+            $monthlyBiz->id,
+            \App\Models\BusinessBillingContract::MODEL_MONTHLY_SUBSCRIPTION,
+            now()->subDays(5),
+            'Monthly contract'
+        );
+
+        // Completed order while on Monthly
+        $order = $this->completedOrder($monthlyBiz, now()->subHours(2));
+
+        Artisan::call('commercial:reconcile-order-billing');
+
+        // Should not have any commercial billing entry
+        $this->assertNull(OrderBillingEntry::withoutGlobalScopes()->where('restaurant_order_id', $order->id)->first());
+    }
+
+    public function test_historical_ppo_orders_remain_eligible_after_model_switch_to_monthly(): void
+    {
+        $biz = $this->business('switched-model');
+        $this->pricing($biz);
+
+        // Completed order 3 days ago while under PPO
+        $historicalPpoOrder = $this->completedOrder($biz, now()->subDays(3));
+
+        // Switch model to Monthly 1 day ago
+        \App\Models\BusinessBillingContract::withoutGlobalScopes()->where('business_id', $biz->id)->update([
+            'effective_until' => now()->subDay(),
+        ]);
+        app(\App\Domain\Billing\BillingContractService::class)->create(
+            $biz->id,
+            \App\Models\BusinessBillingContract::MODEL_MONTHLY_SUBSCRIPTION,
+            now()->subDay(),
+            'Switched to Monthly'
+        );
+
+        // Completed order today under Monthly
+        $monthlyOrder = $this->completedOrder($biz, now()->subHours(2));
+
+        Artisan::call('commercial:reconcile-order-billing');
+
+        // Historical PPO order was reconciled and charged
+        $ppoEntry = OrderBillingEntry::withoutGlobalScopes()->where('restaurant_order_id', $historicalPpoOrder->id)->first();
+        $this->assertNotNull($ppoEntry);
+        $this->assertSame(OrderBillingEntry::STATUS_CHARGED, $ppoEntry->billing_status);
+
+        // Monthly order was excluded
+        $monthlyEntry = OrderBillingEntry::withoutGlobalScopes()->where('restaurant_order_id', $monthlyOrder->id)->first();
+        $this->assertNull($monthlyEntry);
+    }
+
+    public function test_grace_period_orders_are_not_incorrectly_marked_stale(): void
+    {
+        $business = $this->business('grace-not-stale');
+        $this->pricing($business);
+
+        // Completed 2 minutes ago (within grace window of 10m)
+        $this->completedOrder($business, now()->subMinutes(2));
+        Log::spy();
+
+        $exitCode = Artisan::call('commercial:reconcile-order-billing', ['--grace' => 10, '--stale' => 60]);
+
+        $this->assertSame(0, $exitCode);
+        Log::shouldNotHaveReceived('error');
+    }
+
+    public function test_boundary_timestamps_handled_correctly(): void
+    {
+        $biz = $this->business('boundary-biz');
+        $this->pricing($biz);
+
+        $cutoff = now()->subHours(10);
+        // PPO contract ends exactly at cutoff
+        \App\Models\BusinessBillingContract::withoutGlobalScopes()->where('business_id', $biz->id)->update([
+            'effective_until' => $cutoff,
+        ]);
+        // Monthly contract begins at cutoff
+        app(\App\Domain\Billing\BillingContractService::class)->create(
+            $biz->id,
+            \App\Models\BusinessBillingContract::MODEL_MONTHLY_SUBSCRIPTION,
+            $cutoff,
+            'Boundary Monthly'
+        );
+
+        // Order completed 1 second before cutoff -> PPO
+        $orderPpo = $this->completedOrder($biz, $cutoff->copy()->subSecond());
+        // Order completed exactly at cutoff -> Monthly (effective_until > completed_at for PPO is false)
+        $orderMonthly = $this->completedOrder($biz, $cutoff->copy());
+
+        Artisan::call('commercial:reconcile-order-billing', ['--stale' => 100000]);
+
+        $entryPpo = OrderBillingEntry::withoutGlobalScopes()->where('restaurant_order_id', $orderPpo->id)->first();
+        $this->assertNotNull($entryPpo);
+        $this->assertSame(OrderBillingEntry::STATUS_CHARGED, $entryPpo->billing_status);
+
+        $entryMonthly = OrderBillingEntry::withoutGlobalScopes()->where('restaurant_order_id', $orderMonthly->id)->first();
+        $this->assertNull($entryMonthly);
+    }
+
     private function business(string $suffix): Business
     {
-        return Business::create([
+        $business = Business::create([
             'name' => 'Reconcile '.$suffix.' '.uniqid(),
             'slug' => 'reconcile-'.$suffix.'-'.uniqid(),
             'type' => 'restaurant',
-            'phone' => '+923001234567',
+            'phone' => '+92300'.random_int(1000000, 9999999),
             'currency' => 'PKR',
             'is_active' => true,
             'approval_status' => 'approved',
         ]);
+        $this->provisionPayPerOrderContract($business);
+
+        return $business;
     }
 
     private function pricing(Business $business): BusinessBillingPricingVersion

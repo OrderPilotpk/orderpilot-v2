@@ -60,7 +60,7 @@ import { KitchenDisplaysSection } from './KitchenDisplaysSection';
 import { WeeklyHoursEditor } from '../../components/shared/WeeklyHoursEditor';
 import { buildWeek, weekProblem } from '../../lib/businessHours';
 import { soundAlertService } from '../../services/soundAlert.service';
-import { BillingUsageSettings } from './components/BillingUsageSettings';
+import { BillingUsageRouter } from './components/BillingUsageRouter';
 import { StorefrontCustomDomainSection } from './StorefrontCustomDomainSection';
 
 export function SettingsPage() {
@@ -2656,7 +2656,7 @@ export function SettingsPage() {
         </TabsContent>
 
         <TabsContent value="billing_usage" className="pt-4">
-          <BillingUsageSettings />
+          <BillingUsageRouter />
         </TabsContent>
       </Tabs>
     </div>

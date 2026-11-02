@@ -23,6 +23,8 @@ use App\Domain\CommercialBilling\CommercialOrderIntakeGuard;
 use App\Domain\Restaurant\Services\MenuFlyerService;
 use App\Domain\Restaurant\Services\PaymentMethodResolver;
 use App\Domain\Restaurant\Services\RestaurantCartService;
+use App\Domain\Restaurant\Services\RestaurantOrderService;
+use App\Domain\SubscriptionBilling\BusinessServiceAccessPolicy;
 use App\Events\ConversationUpdated;
 use App\Events\MessageCreated;
 use App\Models\AgentTransaction;
@@ -158,6 +160,18 @@ class ProcessConversationMessage implements ShouldQueue
             if (! $conversation->business || ! $conversation->business->is_active) {
                 Log::info("Skipping AI: Business {$conversation->business_id} is suspended or inactive.");
 
+                return;
+            }
+
+            // Billing/hold eligibility is checked before the AI toggle so an expired or
+            // held Monthly account is silently gated; it must not receive an AI-disabled
+            // fallback message that looks like an ordinary runtime/configuration failure.
+            $accessPolicy = app(BusinessServiceAccessPolicy::class);
+            $accessDecision = $accessPolicy->decide($conversation->business, BusinessServiceAccessPolicy::CAPABILITY_AI_AUTOMATION);
+            if (! $accessDecision['allowed']) {
+                Log::info("Skipping AI: Business {$conversation->business_id} is operationally restricted.", [
+                    'restriction_codes' => $accessDecision['restriction_codes'],
+                ]);
                 return;
             }
 

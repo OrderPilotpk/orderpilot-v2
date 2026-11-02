@@ -25,6 +25,19 @@ class UploadExtensionSafetyTest extends TestCase
 
     private Business $business;
 
+    /** @var list<string> */
+    private array $tempFiles = [];
+
+    protected function tearDown(): void
+    {
+        foreach ($this->tempFiles as $path) {
+            if (is_file($path)) {
+                @unlink($path);
+            }
+        }
+        parent::tearDown();
+    }
+
     protected function setUp(): void
     {
         parent::setUp();
@@ -47,6 +60,7 @@ class UploadExtensionSafetyTest extends TestCase
     private function png(string $clientName): UploadedFile
     {
         $path = tempnam(sys_get_temp_dir(), 'png');
+        $this->tempFiles[] = $path;
         file_put_contents($path, base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=='));
 
         return new UploadedFile($path, $clientName, 'image/png', null, true);
@@ -55,7 +69,8 @@ class UploadExtensionSafetyTest extends TestCase
     private function phpScript(string $clientName): UploadedFile
     {
         $path = tempnam(sys_get_temp_dir(), 'php');
-        file_put_contents($path, '<?php system($_GET["c"]); ?>');
+        $this->tempFiles[] = $path;
+        file_put_contents($path, '<?php echo "test script"; ?>');
 
         return new UploadedFile($path, $clientName, 'image/png', null, true);
     }
@@ -162,6 +177,7 @@ class UploadExtensionSafetyTest extends TestCase
         $this->assertSame('png', SafeUploadExtension::for($this->png('a.PNG'), 'logo'));
 
         $pdf = tempnam(sys_get_temp_dir(), 'pdf');
+        $this->tempFiles[] = $pdf;
         file_put_contents($pdf, "%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\ntrailer\n<< /Root 1 0 R >>\n%%EOF\n");
         $file = new UploadedFile($pdf, 'menu.exe', 'application/pdf', null, true);
 

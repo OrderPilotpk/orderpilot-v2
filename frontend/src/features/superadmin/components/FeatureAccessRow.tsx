@@ -8,7 +8,8 @@ interface FeatureAccessRowProps {
   description?: string;
   planAccess: boolean | string | null;
   adminOverride: boolean | null;
-  finalAccess: boolean;
+  configuredEntitlement: boolean | null;
+  runtimeAccess?: { state: 'allowed' | 'blocked' | 'configuration_only' | 'not_available'; allowed: boolean | null; reason_code: string | null; reason_codes?: string[]; gate: string };
   overrideReason?: string;
   onToggleOverride: (override: boolean | null) => void;
   onReasonChange?: (reason: string) => void;
@@ -20,7 +21,8 @@ export function FeatureAccessRow({
   description,
   planAccess,
   adminOverride,
-  finalAccess,
+  configuredEntitlement,
+  runtimeAccess,
   overrideReason = '',
   onToggleOverride,
   onReasonChange,
@@ -86,6 +88,7 @@ export function FeatureAccessRow({
         <div className="inline-flex rounded-xl p-0.5 bg-slate-100 border border-slate-200 text-xs">
           <button
             type="button"
+            aria-pressed={adminOverride === null}
             onClick={() => onToggleOverride(null)}
             className={cn(
               'px-2.5 py-1 rounded-lg font-semibold transition-all text-[11px]',
@@ -99,6 +102,7 @@ export function FeatureAccessRow({
           </button>
           <button
             type="button"
+            aria-pressed={adminOverride === true}
             onClick={() => onToggleOverride(true)}
             className={cn(
               'px-2.5 py-1 rounded-lg font-semibold transition-all text-[11px]',
@@ -112,6 +116,7 @@ export function FeatureAccessRow({
           </button>
           <button
             type="button"
+            aria-pressed={adminOverride === false}
             onClick={() => onToggleOverride(false)}
             className={cn(
               'px-2.5 py-1 rounded-lg font-semibold transition-all text-[11px]',
@@ -126,19 +131,19 @@ export function FeatureAccessRow({
         </div>
       </td>
 
-      {/* Final Access Badge */}
+      {/* Configured entitlement */}
       <td className="px-4 py-3.5 whitespace-nowrap">
         <div className="flex flex-col gap-0.5">
           <span
             className={cn(
               'inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md text-xs font-bold border w-fit',
-              finalAccess
+              configuredEntitlement === true
                 ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
                 : 'bg-slate-100 text-slate-500 border-slate-200'
             )}
           >
-            {finalAccess ? <CheckCircle2 className="w-3.5 h-3.5" /> : <XCircle className="w-3.5 h-3.5" />}
-            {finalAccess ? 'Enabled' : 'Disabled'}
+            {configuredEntitlement === null ? null : configuredEntitlement ? <CheckCircle2 className="w-3.5 h-3.5" /> : <XCircle className="w-3.5 h-3.5" />}
+            {configuredEntitlement === null ? 'Not available' : configuredEntitlement ? 'Configured on' : 'Configured off'}
           </span>
           <span className="text-[10px] text-slate-400 font-medium">
             {adminOverride === true
@@ -150,10 +155,22 @@ export function FeatureAccessRow({
         </div>
       </td>
 
+      {/* Effective runtime decision */}
+      <td className="px-4 py-3.5 min-w-48">
+        {runtimeAccess?.state === 'allowed' || runtimeAccess?.state === 'blocked' ? <>
+          <span className={cn('inline-flex rounded-md border px-2 py-0.5 text-xs font-bold', runtimeAccess.allowed ? 'border-emerald-200 bg-emerald-50 text-emerald-700' : 'border-amber-200 bg-amber-50 text-amber-900')}>
+            {runtimeAccess.allowed ? 'Allowed now' : 'Blocked now'}
+          </span>
+          {(runtimeAccess.reason_codes?.length ? runtimeAccess.reason_codes : runtimeAccess.reason_code ? [runtimeAccess.reason_code] : []).map(code => <span key={code} className="mt-1 block text-[10px] text-brand-muted">{code.replace(/_/g, ' ').toLowerCase()}</span>)}
+        </> : <span className="inline-flex rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-xs font-medium text-slate-700">{runtimeAccess?.state === 'configuration_only' ? 'Configuration only' : 'Not available'}</span>}
+        {runtimeAccess?.gate && <p className="mt-1 max-w-xs whitespace-normal text-[10px] leading-snug text-brand-muted">{runtimeAccess.gate}</p>}
+      </td>
+
       {/* Override Reason Field */}
       <td className="px-4 py-3.5">
         <input
           type="text"
+          aria-label={`${featureName} override reason`}
           value={overrideReason}
           disabled={adminOverride === null}
           onChange={(e) => onReasonChange && onReasonChange(e.target.value)}

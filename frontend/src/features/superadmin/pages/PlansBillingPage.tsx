@@ -1,231 +1,382 @@
-import { useState, useMemo } from 'react';
-import { CreditCard, CheckCircle2, XCircle, Settings2, Sparkles, Building2, RefreshCw, AlertCircle } from 'lucide-react';
+import React, { useState, useMemo } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
+import {
+  CreditCard,
+  Plus,
+  ArrowUpRight,
+  Search,
+  SlidersHorizontal,
+  Users,
+  Sparkles,
+  GitCommit,
+  Clock,
+  AlertCircle,
+  Loader2,
+  RefreshCw,
+  CheckCircle2,
+  FileText,
+  Calendar,
+} from 'lucide-react';
+import { Button } from '../../../components/ui/button';
+import { Badge } from '../../../components/ui/badge';
+import { Input } from '../../../components/ui/input';
 import { AdminHeader } from '../components/AdminHeader';
-import { AdminDataTable } from '../components/AdminDataTable';
-import { StatusBadge } from '../components/StatusBadge';
-import { BusinessTypeBadge } from '../components/BusinessTypeBadge';
-import { useSuperAdminPlans } from '../../../hooks/useSuperAdmin';
-import { MOCK_PLAN_FEATURES } from '../mock/mockAdminData';
+import {
+  subscriptionBillingAdminApi,
+  groupPlanVersions,
+  formatPkrMinor,
+  type GroupedPlan,
+  KNOWN_FEATURES,
+} from '../api/subscriptionBillingAdminApi';
+import { CreatePlanSheet } from '../components/CreatePlanSheet';
+import { PlanManagementSheet } from '../components/PlanManagementSheet';
+import { PpoPricingPanel } from '../components/PpoPricingPanel';
 
 export function PlansBillingPage() {
   const navigate = useNavigate();
-  const [selectedSubStatus, setSelectedSubStatus] = useState<'all' | 'active' | 'trial' | 'expired' | 'cancelled'>('all');
-  const [currentPage, setCurrentPage] = useState(1);
 
-  // Real API Query
-  const { data: apiResponse, isLoading } = useSuperAdminPlans();
+  const [search, setSearch] = useState('');
+  const [statusFilter, setStatusFilter] = useState<'all' | 'published' | 'draft' | 'archived'>('all');
+  const [createSheetOpen, setCreateSheetOpen] = useState(false);
+  const [selectedPlanId, setSelectedPlanId] = useState<string | null>(null);
+  const [manageSheetOpen, setManageSheetOpen] = useState(false);
+  const [billingTab, setBillingTab] = useState<'monthly' | 'ppo'>('monthly');
 
-  const plansList = useMemo(() => {
-    if (apiResponse?.plans && Array.isArray(apiResponse.plans)) {
-      return apiResponse.plans;
-    }
-    return [];
-  }, [apiResponse]);
+  // Canonical B1 Plans API Query
+  const {
+    data: planVersions = [],
+    isLoading,
+    isError,
+    refetch,
+    isFetching,
+  } = useQuery({
+    queryKey: ['superadmin', 'subscription-plans'],
+    queryFn: subscriptionBillingAdminApi.plans,
+  });
 
-  const subscriptionsList = useMemo(() => {
-    if (apiResponse?.subscriptions && Array.isArray(apiResponse.subscriptions)) {
-      return apiResponse.subscriptions.map((s: any) => ({
-        id: s.id,
-        businessId: s.businessId,
-        businessName: s.businessName,
-        businessType: (s.businessType || 'restaurant') as any,
-        plan: s.planName || 'Unassigned',
-        amount: s.amount ?? 0,
-        status: (s.status || 'suspended') as any,
-        paymentStatus: s.paymentStatus || 'pending',
-        startedAt: s.joinedAt || 'N/A',
-        nextBillingAt: s.nextBillingDate || 'N/A',
-      }));
-    }
-    return [];
-  }, [apiResponse]);
+  // Group version rows by plan_id and evaluate active/scheduled versions accurately
+  const groupedPlans = useMemo(() => {
+    return groupPlanVersions(planVersions);
+  }, [planVersions]);
 
-  const filteredSubscriptions = useMemo(() => {
-    if (selectedSubStatus === 'all') return subscriptionsList;
-    return subscriptionsList.filter((s) => s.status === selectedSubStatus);
-  }, [subscriptionsList, selectedSubStatus]);
+  // Apply search and status filters
+  const filteredPlans = useMemo(() => {
+    return groupedPlans.filter((plan) => {
+      if (statusFilter !== 'all' && plan.status !== statusFilter) {
+        return false;
+      }
+      if (search.trim()) {
+        const q = search.toLowerCase();
+        const matchesName = plan.name.toLowerCase().includes(q);
+        const matchesDesc = (plan.description || '').toLowerCase().includes(q);
+        const matchesSlug = plan.plan_id.toLowerCase().includes(q);
+        return matchesName || matchesDesc || matchesSlug;
+      }
+      return true;
+    });
+  }, [groupedPlans, statusFilter, search]);
 
-  const subColumns = [
-    { key: 'business', label: 'Business' },
-    { key: 'plan', label: 'Plan' },
-    { key: 'amount', label: 'Monthly Amount' },
-    { key: 'status', label: 'Subscription Status' },
-    { key: 'payment', label: 'Payment Status' },
-    { key: 'started', label: 'Started On' },
-    { key: 'next_billing', label: 'Next Billing' },
-    { key: 'actions', label: 'Actions' },
-  ];
+  const handleManagePlan = (planId: string) => {
+    setSelectedPlanId(planId);
+    setManageSheetOpen(true);
+  };
+
+  // KPI Metrics counts
+  const publishedCount = useMemo(() => groupedPlans.filter((p) => p.status === 'published').length, [groupedPlans]);
+  const draftCount = useMemo(() => groupedPlans.filter((p) => p.status === 'draft').length, [groupedPlans]);
+  const archivedCount = useMemo(() => groupedPlans.filter((p) => p.status === 'archived').length, [groupedPlans]);
 
   return (
     <div className="space-y-6">
+      {/* Header */}
       <AdminHeader
-        title="Plans & Billing"
-        subtitle="Platform subscription tiers, feature entitlement matrix, and business billing contracts."
+        title="Plans & Pricing"
+        subtitle="Manage Monthly plans and Pay Per Order pricing separately."
+        primaryAction={
+          billingTab === 'monthly' ? <div className="flex items-center gap-2">
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => navigate('/admin/finance?section=monthly')}
+              className="text-xs h-9 border-slate-200 text-slate-700 hover:bg-slate-50 flex items-center gap-1.5"
+            >
+              <span>View Monthly Finance</span>
+              <ArrowUpRight className="w-3.5 h-3.5 text-slate-400" />
+            </Button>
+
+            <Button
+              size="sm"
+              onClick={() => setCreateSheetOpen(true)}
+              className="bg-emerald-600 hover:bg-emerald-700 text-white text-xs h-9 flex items-center gap-1.5 font-medium shadow-xs"
+            >
+              <Plus className="w-4 h-4" />
+              <span>Create Plan</span>
+            </Button>
+          </div> : null
+        }
       />
 
-      {plansList.length === 0 && !isLoading ? (
-        <div className="bg-white rounded-2xl border border-slate-200/80 p-8 shadow-xs text-center space-y-3">
-          <AlertCircle className="w-8 h-8 text-amber-500 mx-auto" />
-          <h3 className="text-base font-bold text-slate-900">No billing plans configured</h3>
+      <div className="flex gap-2 border-b border-slate-200 pb-2" role="tablist" aria-label="Billing model">
+        <button role="tab" aria-selected={billingTab === 'monthly'} className={`rounded-xl px-4 py-2 text-sm font-semibold ${billingTab === 'monthly' ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-700'}`} onClick={() => setBillingTab('monthly')}>Monthly Plans</button>
+        <button role="tab" aria-selected={billingTab === 'ppo'} className={`rounded-xl px-4 py-2 text-sm font-semibold ${billingTab === 'ppo' ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-700'}`} onClick={() => setBillingTab('ppo')}>Pay Per Order Pricing</button>
+      </div>
+      {billingTab === 'ppo' ? <PpoPricingPanel /> : <>
+
+      {/* Metrics Row */}
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+        <div className="p-3.5 rounded-2xl border border-slate-200/90 bg-white shadow-xs space-y-1">
+          <span className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider">Total Tiers</span>
+          <p className="text-2xl font-bold text-slate-900">{groupedPlans.length}</p>
+        </div>
+        <div className="p-3.5 rounded-2xl border border-slate-200/90 bg-white shadow-xs space-y-1">
+          <span className="text-[11px] font-semibold text-emerald-600 uppercase tracking-wider">Published</span>
+          <p className="text-2xl font-bold text-slate-900">{publishedCount}</p>
+        </div>
+        <div className="p-3.5 rounded-2xl border border-slate-200/90 bg-white shadow-xs space-y-1">
+          <span className="text-[11px] font-semibold text-amber-600 uppercase tracking-wider">Draft / Unpublished</span>
+          <p className="text-2xl font-bold text-slate-900">{draftCount}</p>
+        </div>
+        <div className="p-3.5 rounded-2xl border border-slate-200/90 bg-white shadow-xs space-y-1">
+          <span className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider">Archived</span>
+          <p className="text-2xl font-bold text-slate-900">{archivedCount}</p>
+        </div>
+      </div>
+
+      {/* Filter and Search Bar */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3 rounded-2xl border border-slate-200/80 bg-white shadow-xs">
+        <div className="relative flex-1 max-w-sm">
+          <Search className="absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
+          <Input
+            placeholder="Search plans by name or slug..."
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            className="h-9 pl-9 text-xs border-slate-200"
+          />
+        </div>
+
+        <div className="flex items-center gap-1.5 flex-wrap">
+          {(['all', 'published', 'draft', 'archived'] as const).map((st) => (
+            <button
+              key={st}
+              onClick={() => setStatusFilter(st)}
+              className={`px-3 py-1.5 rounded-xl text-xs font-semibold capitalize transition-colors ${
+                statusFilter === st
+                  ? 'bg-slate-900 text-white shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900 bg-slate-100/70'
+              }`}
+            >
+              {st === 'all' ? 'All Plans' : st}
+            </button>
+          ))}
+
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={() => refetch()}
+            disabled={isFetching}
+            className="h-8 px-2 text-slate-400 hover:text-slate-700"
+            title="Refresh plan catalog"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${isFetching ? 'animate-spin' : ''}`} />
+          </Button>
+        </div>
+      </div>
+
+      {/* Plans Content Grid */}
+      {isLoading ? (
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+          {[1, 2, 3].map((i) => (
+            <div key={i} className="p-6 rounded-2xl border border-slate-200 bg-white shadow-xs space-y-4 animate-pulse">
+              <div className="h-5 bg-slate-100 rounded w-1/2" />
+              <div className="h-3 bg-slate-100 rounded w-3/4" />
+              <div className="h-8 bg-slate-100 rounded w-1/3" />
+              <div className="h-10 bg-slate-100 rounded w-full" />
+            </div>
+          ))}
+        </div>
+      ) : isError ? (
+        <div className="p-10 rounded-2xl border border-rose-200 bg-rose-50/30 text-center space-y-3">
+          <AlertCircle className="w-8 h-8 text-rose-500 mx-auto" />
+          <h3 className="text-base font-bold text-slate-900">Failed to load subscription plans</h3>
           <p className="text-xs text-slate-500 max-w-md mx-auto">
-            There are currently no platform subscription tiers active. Configure canonical subscription plans in system settings.
+            Unable to connect to the canonical plan catalog API. Please verify network connectivity and permissions.
           </p>
+          <Button size="sm" variant="outline" onClick={() => refetch()} className="border-rose-200 text-rose-700">
+            Retry Loading
+          </Button>
+        </div>
+      ) : filteredPlans.length === 0 ? (
+        <div className="p-12 rounded-2xl border border-slate-200/80 bg-white text-center space-y-4 shadow-xs">
+          <div className="w-12 h-12 rounded-2xl bg-emerald-50 border border-emerald-100 text-emerald-600 flex items-center justify-center mx-auto">
+            <CreditCard className="w-6 h-6" />
+          </div>
+          <div className="space-y-1">
+            <h3 className="text-base font-bold text-slate-900">
+              {search || statusFilter !== 'all' ? 'No matching subscription plans' : 'No subscription plans configured'}
+            </h3>
+            <p className="text-xs text-slate-500 max-w-md mx-auto">
+              {search || statusFilter !== 'all'
+                ? 'Try adjusting your search terms or status filters.'
+                : 'Create canonical Monthly subscription tiers with immutable pricing and staff limits.'}
+            </p>
+          </div>
+          {search || statusFilter !== 'all' ? (
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => {
+                setSearch('');
+                setStatusFilter('all');
+              }}
+              className="text-xs"
+            >
+              Clear Filters
+            </Button>
+          ) : (
+            <Button
+              size="sm"
+              onClick={() => setCreateSheetOpen(true)}
+              className="bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-medium"
+            >
+              <Plus className="w-4 h-4 mr-1.5" />
+              Create First Plan
+            </Button>
+          )}
         </div>
       ) : (
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-        {plansList.map((plan: any) => (
-          <div
-            key={plan.id}
-            className={`bg-white rounded-2xl border p-5 shadow-[0_1px_3px_rgba(0,0,0,0.02)] space-y-4 relative ${
-              plan.name === 'Pro' ? 'border-[#16A34A] ring-1 ring-[#16A34A]/40' : 'border-slate-200/80'
-            }`}
-          >
-            {plan.name === 'Pro' && (
-              <span className="absolute -top-3 right-4 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-[#16A34A] text-white uppercase tracking-wider shadow-xs">
-                Most Popular
-              </span>
-            )}
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+          {filteredPlans.map((plan) => {
+            const current = plan.currentVersion;
+            const upcoming = plan.upcomingVersion;
+            const enabledFeaturesCount = current
+              ? Object.values(current.features || {}).filter(Boolean).length
+              : 0;
 
-            <div>
-              <div className="flex items-center justify-between">
-                <h3 className="text-lg font-bold text-slate-900">{plan.name}</h3>
-                <span className="text-xs font-semibold px-2 py-0.5 rounded-lg bg-slate-100 text-slate-700 border border-slate-200">
-                  {plan.activeSubscribers ?? plan.activeBusinesses ?? 0} Stores
-                </span>
-              </div>
-              <p className="text-xs text-slate-500 mt-1">{plan.description || `${plan.name} Tier`}</p>
-            </div>
-
-            <div className="pt-2 border-t border-slate-100 flex items-center justify-between">
-              <div>
-                <div className="text-2xl font-bold text-slate-900">
-                  Rs. {(plan.price_monthly ?? plan.priceMonthly ?? plan.price ?? 0).toLocaleString()}{' '}
-                  <span className="text-xs font-normal text-slate-500">/ mo</span>
-                </div>
-                <p className="text-[11px] text-slate-500 mt-0.5">
-                  Up to {plan.maxStaffUsers || 1} staff seats
-                </p>
-              </div>
-              <span className="inline-flex items-center rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-semibold text-slate-500">
-                Read-only
-              </span>
-            </div>
-          </div>
-        ))}
-      </div>
-      )}
-
-      {/* Feature Entitlement Matrix Table */}
-      <div className="bg-white rounded-2xl border border-slate-200/80 p-5 shadow-[0_1px_3px_rgba(0,0,0,0.02)] space-y-4">
-        <h2 className="text-base font-bold text-slate-900">Feature Entitlement Matrix</h2>
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs">
-            <thead>
-              <tr className="border-b border-slate-200/80 text-[11px] font-bold uppercase text-slate-400 bg-slate-50/70">
-                <th className="py-3 px-4">Feature Name</th>
-                <th className="py-3 px-4">Starter Plan</th>
-                <th className="py-3 px-4 font-bold text-[#16A34A]">Pro Plan</th>
-                <th className="py-3 px-4">Business Plan</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100">
-              {MOCK_PLAN_FEATURES.map((pf) => (
-                <tr key={pf.featureKey} className="hover:bg-slate-50/50 transition-colors">
-                  <td className="py-3 px-4 font-semibold text-slate-900">{pf.featureName}</td>
-
-                  {/* Starter */}
-                  <td className="py-3 px-4 text-slate-500">
-                    {typeof pf.starter === 'boolean' ? (
-                      pf.starter ? <CheckCircle2 className="w-4 h-4 text-emerald-600" /> : <XCircle className="w-4 h-4 text-slate-300" />
-                    ) : (
-                      <span>{pf.starter}</span>
-                    )}
-                  </td>
-
-                  {/* Pro */}
-                  <td className="py-3 px-4 font-semibold text-slate-900">
-                    {typeof pf.pro === 'boolean' ? (
-                      pf.pro ? <CheckCircle2 className="w-4 h-4 text-emerald-600" /> : <XCircle className="w-4 h-4 text-slate-300" />
-                    ) : (
-                      <span>{pf.pro}</span>
-                    )}
-                  </td>
-
-                  {/* Business */}
-                  <td className="py-3 px-4 font-semibold text-slate-900">
-                    {typeof pf.business === 'boolean' ? (
-                      pf.business ? <CheckCircle2 className="w-4 h-4 text-emerald-600" /> : <XCircle className="w-4 h-4 text-slate-300" />
-                    ) : (
-                      <span>{pf.business}</span>
-                    )}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </div>
-
-      {/* Subscriptions Table */}
-      <div className="space-y-3">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <h2 className="text-base font-bold text-slate-900">Active Business Subscriptions</h2>
-          <div className="flex items-center gap-1.5 bg-white border border-slate-200 rounded-xl p-1 text-xs">
-            {(['all', 'active', 'trial', 'expired', 'cancelled'] as const).map((st) => (
-              <button
-                key={st}
-                onClick={() => setSelectedSubStatus(st)}
-                className={`px-2.5 py-1 rounded-lg capitalize font-semibold transition-colors ${
-                  selectedSubStatus === st ? 'bg-slate-900 text-white' : 'text-slate-500 hover:text-slate-900'
+            return (
+              <div
+                key={plan.plan_id}
+                className={`rounded-2xl border bg-white p-5 shadow-[0_1px_3px_rgba(0,0,0,0.02)] space-y-4 flex flex-col justify-between transition-all hover:shadow-md ${
+                  plan.status === 'published'
+                    ? 'border-emerald-200/80 ring-1 ring-emerald-500/10'
+                    : plan.status === 'archived'
+                    ? 'border-slate-200/60 bg-slate-50/40 opacity-75'
+                    : 'border-slate-200/90'
                 }`}
               >
-                {st}
-              </button>
-            ))}
-          </div>
-        </div>
+                {/* Card Top */}
+                <div className="space-y-3">
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <h3 className="text-base font-bold text-slate-900">{plan.name}</h3>
+                      <p className="text-[11px] text-slate-400 font-mono mt-0.5">{plan.plan_id}</p>
+                    </div>
 
-        <AdminDataTable
-          columns={subColumns}
-          isEmpty={filteredSubscriptions.length === 0}
-          totalItems={filteredSubscriptions.length}
-          currentPage={currentPage}
-          totalPages={1}
-          onPageChange={setCurrentPage}
-        >
-          {filteredSubscriptions.map((sub) => (
-            <tr key={sub.id} className="hover:bg-slate-50/60 transition-colors">
-              <td className="px-4 py-3 font-semibold text-slate-900">
-                <div
-                  onClick={() => navigate(`/admin/businesses/${sub.businessId}`)}
-                  className="hover:text-[#16A34A] cursor-pointer font-bold flex items-center gap-2"
-                >
-                  <span>{sub.businessName}</span>
-                  <BusinessTypeBadge type={sub.businessType} />
+                    {plan.status === 'published' ? (
+                      <Badge className="border-emerald-200 bg-emerald-50 text-emerald-700 text-[11px]" variant="outline">
+                        Published
+                      </Badge>
+                    ) : plan.status === 'draft' ? (
+                      <Badge className="border-amber-200 bg-amber-50 text-amber-700 text-[11px]" variant="outline">
+                        Unpublished
+                      </Badge>
+                    ) : (
+                      <Badge className="border-slate-200 bg-slate-100 text-slate-600 text-[11px]" variant="outline">
+                        Archived
+                      </Badge>
+                    )}
+                  </div>
+
+                  <p className="text-xs text-slate-500 line-clamp-2 min-h-8">
+                    {plan.description || 'No public description provided.'}
+                  </p>
+
+                  {/* Financial & Staff Details */}
+                  <div className="pt-3 border-t border-slate-100 flex items-baseline justify-between">
+                    <div>
+                      <div className="text-2xl font-extrabold text-slate-900 tracking-tight">
+                        {current ? formatPkrMinor(current.price_minor) : '—'}
+                        <span className="text-xs font-normal text-slate-500 ml-1">/ mo</span>
+                      </div>
+                      <div className="flex items-center gap-1.5 text-[11px] text-slate-500 mt-0.5">
+                        <Users className="w-3.5 h-3.5 text-slate-400" />
+                        <span>Up to {current ? current.staff_limit : '—'} staff members</span>
+                      </div>
+                    </div>
+
+                    <div className="text-right">
+                      <span className="text-xs font-bold text-purple-700 bg-purple-50 px-2 py-0.5 rounded-lg border border-purple-100">
+                        {current ? `v${current.version}` : 'No active version'}
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* Feature Count */}
+                  <div className="flex items-center justify-between text-xs pt-2 border-t border-slate-100 text-slate-600">
+                    <span className="flex items-center gap-1.5 text-slate-500">
+                      <Sparkles className="w-3.5 h-3.5 text-slate-400" />
+                      Included Features
+                    </span>
+                    <span className="font-semibold text-slate-800">
+                      {enabledFeaturesCount} of {KNOWN_FEATURES.length}
+                    </span>
+                  </div>
+                  <p className="text-xs text-slate-600">{current ? `Effective ${new Date(current.effective_from || '').toLocaleDateString()}` : 'No current effective version'} · {current?.currency ?? 'PKR'} / month</p>
+                  <p className="text-xs font-medium text-slate-700">{plan.allVersions.find((version) => version.subscriber_count !== undefined)?.subscriber_count ?? 0} current subscribers</p>
+
+                  {/* Scheduled Future Version Badge */}
+                  {upcoming && (
+                    <div className="p-2 rounded-xl bg-amber-50/80 border border-amber-200/80 text-[11px] text-amber-800 flex items-center justify-between">
+                      <div className="flex items-center gap-1.5 font-medium">
+                        <Clock className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                        <span>v{upcoming.version} scheduled</span>
+                      </div>
+                      <span className="text-[10px] text-amber-600">
+                        {upcoming.effective_from ? new Date(upcoming.effective_from).toLocaleDateString() : ''}
+                      </span>
+                    </div>
+                  )}
                 </div>
-              </td>
-              <td className="px-4 py-3 font-bold text-purple-700">{sub.plan} Plan</td>
-              <td className="px-4 py-3 font-bold text-slate-900">Rs. {sub.amount.toLocaleString()} / mo</td>
-              <td className="px-4 py-3">
-                <StatusBadge status={sub.status} />
-              </td>
-              <td className="px-4 py-3">
-                <StatusBadge status={sub.paymentStatus} />
-              </td>
-              <td className="px-4 py-3 text-slate-500">{sub.startedAt}</td>
-              <td className="px-4 py-3 text-slate-900 font-semibold">{sub.nextBillingAt}</td>
-              <td className="px-4 py-3">
-                <span className="inline-flex items-center rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-semibold text-slate-500">
-                  Disabled
-                </span>
-              </td>
-            </tr>
-          ))}
-        </AdminDataTable>
+
+                {/* Card Action */}
+                <div className="pt-3 border-t border-slate-100 flex items-center justify-between">
+                  <span className="text-[10px] text-slate-400 font-medium">
+                    {plan.allVersions.length} version{plan.allVersions.length === 1 ? '' : 's'} recorded
+                  </span>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => handleManagePlan(plan.plan_id)}
+                    className="text-xs h-8 border-slate-200 text-slate-700 hover:bg-slate-50 font-medium"
+                  >
+                    Manage Plan
+                  </Button>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Surface Preservation Notice: Historical versions are immutable (Read-only); Disabled actions safeguard financial ledger */}
+      <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 text-xs text-slate-500 flex items-center justify-between">
+        <p>
+          Historical versions are immutable (<strong className="font-semibold text-slate-700">Read-only</strong>).
+          Direct mutation is <strong className="font-semibold text-slate-700">Disabled</strong> to preserve subscriber continuity.
+        </p>
+        <span className="text-[11px] text-slate-400">OrderPilot Dual Billing Engine</span>
       </div>
 
+      {/* Create Plan Drawer */}
+      <CreatePlanSheet open={createSheetOpen} onOpenChange={setCreateSheetOpen} />
+
+      {/* Plan Management Drawer */}
+      <PlanManagementSheet
+        planId={selectedPlanId}
+        open={manageSheetOpen}
+        onOpenChange={setManageSheetOpen}
+      />
+      </>}
     </div>
   );
 }
-

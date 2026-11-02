@@ -5,11 +5,13 @@ namespace App\Domain\CommercialBilling;
 use App\Jobs\GenerateCommercialStatementPdf;
 use App\Models\BillingAdjustment;
 use App\Models\Business;
+use App\Models\BusinessBillingContract;
 use App\Models\BusinessBillingStatement;
 use App\Models\BusinessBillingStatementItem;
 use App\Models\CommercialBillingCollection;
 use App\Models\CommercialPayment;
 use App\Models\CommercialPaymentAllocation;
+use App\Models\RestaurantOrder;
 use App\Models\OrderBillingEntry;
 use Carbon\CarbonInterface;
 use Illuminate\Database\Eloquent\Collection;
@@ -36,7 +38,7 @@ final class CommercialStatementService
         }
 
         return DB::transaction(function () use ($businessId, $periodStart, $periodEnd, $actorId): BusinessBillingStatement {
-            Business::query()->whereKey($businessId)->lockForUpdate()->firstOrFail();
+            app(CommercialFinancialBarrier::class)->lockBusiness($businessId);
             $statement = BusinessBillingStatement::withoutGlobalScopes()
                 ->where('business_id', $businessId)
                 ->where('period_start', $periodStart)
@@ -49,6 +51,9 @@ final class CommercialStatementService
             }
 
             if (! $statement) {
+                if (! $this->hasPpoContractDuringPeriod($businessId, $periodStart, $periodEnd)) {
+                    throw new CommercialAccountingException('COMMERCIAL_STATEMENT_PERIOD_NOT_PPO: New commercial statements require historical PPO eligibility in the requested period.');
+                }
                 try {
                     $statement = BusinessBillingStatement::withoutGlobalScopes()->create([
                         'business_id' => $businessId,
@@ -92,13 +97,29 @@ final class CommercialStatementService
 
         try {
             return DB::transaction(function () use ($statementId, $businessId, $actorId, $reason, $actorType): BusinessBillingStatement {
-                Business::query()->whereKey($businessId)->lockForUpdate()->firstOrFail();
+                $barrier = app(CommercialFinancialBarrier::class);
+                $barrier->assertReadCommitted();
+                $barrier->lockBusiness($businessId);
+                $metadata = BusinessBillingStatement::withoutGlobalScopes()->findOrFail($statementId);
+                if ($metadata->statement_status === BusinessBillingStatement::STATUS_FINALIZED) {
+                    return $metadata;
+                }
+                if (now()->lessThan($metadata->period_end)) {
+                    throw new CommercialAccountingException('COMMERCIAL_STATEMENT_PERIOD_NOT_ELAPSED: A PPO statement cannot be finalized before its exclusive period end.');
+                }
+
+                // Match the shared PPO lock order: Business -> Orders -> Billing Entries -> Statement.
+                // The business lock serializes this scan with completion and billing workers.
+                $this->lockAndValidateOrderBillingDispositions($businessId, $metadata->period_start, $metadata->period_end);
                 $current = BusinessBillingStatement::withoutGlobalScopes()->lockForUpdate()->findOrFail($statementId);
                 if ($current->statement_status === BusinessBillingStatement::STATUS_FINALIZED) {
                     return $current;
                 }
                 if ($current->statement_status !== BusinessBillingStatement::STATUS_OPEN) {
                     throw new CommercialAccountingException('COMMERCIAL_STATEMENT_NOT_OPEN: Only open statements can be finalized.');
+                }
+                if (! $this->hasPpoContractDuringPeriod($businessId, $current->period_start, $current->period_end)) {
+                    throw new CommercialAccountingException('COMMERCIAL_STATEMENT_PERIOD_NOT_PPO: Open commercial statements require historical PPO eligibility before finalization.');
                 }
 
                 $entries = $this->entriesForPeriod($current, false, true);
@@ -254,12 +275,23 @@ final class CommercialStatementService
     {
         $query = OrderBillingEntry::withoutGlobalScopes()
             ->with('order')
-            ->where('business_id', $statement->business_id)
-            ->where('billing_status', OrderBillingEntry::STATUS_CHARGED)
-            ->whereHas('order', function ($query) use ($statement) {
-                $query->where('business_id', $statement->business_id)
-                    ->where('completed_at', '>=', $statement->period_start)
-                    ->where('completed_at', '<', $statement->period_end);
+            ->select('order_billing_entries.*')
+            ->join('restaurant_orders', 'restaurant_orders.id', '=', 'order_billing_entries.restaurant_order_id')
+            ->where('order_billing_entries.business_id', $statement->business_id)
+            ->where('order_billing_entries.billing_status', OrderBillingEntry::STATUS_CHARGED)
+            ->where('restaurant_orders.business_id', $statement->business_id)
+            ->where('restaurant_orders.completed_at', '>=', $statement->period_start)
+            ->where('restaurant_orders.completed_at', '<', $statement->period_end)
+            ->whereExists(function ($contractQuery): void {
+                $contractQuery->selectRaw('1')
+                    ->from('business_billing_contracts')
+                    ->whereColumn('business_billing_contracts.business_id', 'order_billing_entries.business_id')
+                    ->where('business_billing_contracts.billing_model', BusinessBillingContract::MODEL_PAY_PER_ORDER)
+                    ->whereColumn('business_billing_contracts.effective_from', '<=', 'restaurant_orders.completed_at')
+                    ->where(function ($periodQuery): void {
+                        $periodQuery->whereNull('business_billing_contracts.effective_until')
+                            ->orWhereColumn('business_billing_contracts.effective_until', '>', 'restaurant_orders.completed_at');
+                    });
             });
         if ($excludeClaimed) {
             $query->whereDoesntHave('statementItem');
@@ -269,6 +301,63 @@ final class CommercialStatementService
         }
 
         return $query->get();
+    }
+
+    private function lockAndValidateOrderBillingDispositions(string $businessId, CarbonInterface $periodStart, CarbonInterface $periodEnd): void
+    {
+        if (RestaurantOrder::withoutGlobalScopes()->where('business_id', $businessId)
+            ->where('status', 'completed')->whereNull('completed_at')->exists()) {
+            throw new CommercialAccountingException('COMMERCIAL_STATEMENT_COMPLETION_TIMESTAMP_MISSING: A completed order has no authoritative completion timestamp; the period cannot be finalized safely.');
+        }
+
+        if (RestaurantOrder::withoutGlobalScopes()->where('business_id', $businessId)
+            ->where('status', '!=', 'completed')->whereNotNull('completed_at')
+            ->where('completed_at', '>=', $periodStart)->where('completed_at', '<', $periodEnd)->exists()) {
+            throw new CommercialAccountingException('COMMERCIAL_STATEMENT_COMPLETION_STATE_INCONSISTENT: An order has a completion timestamp but is not completed.');
+        }
+
+        $orderIds = RestaurantOrder::withoutGlobalScopes()
+            ->where('business_id', $businessId)->where('status', 'completed')->whereNotNull('completed_at')
+            ->where('completed_at', '>=', $periodStart)->where('completed_at', '<', $periodEnd)
+            ->whereExists(function ($contractQuery): void {
+                $contractQuery->selectRaw('1')->from('business_billing_contracts')
+                    ->whereColumn('business_billing_contracts.business_id', 'restaurant_orders.business_id')
+                    ->where('business_billing_contracts.billing_model', BusinessBillingContract::MODEL_PAY_PER_ORDER)
+                    ->whereColumn('business_billing_contracts.effective_from', '<=', 'restaurant_orders.completed_at')
+                    ->where(function ($periodQuery): void {
+                        $periodQuery->whereNull('business_billing_contracts.effective_until')
+                            ->orWhereColumn('business_billing_contracts.effective_until', '>', 'restaurant_orders.completed_at');
+                    });
+            })
+            ->orderBy('id')->lockForUpdate()->pluck('id');
+
+        if ($orderIds->isEmpty()) {
+            return;
+        }
+
+        $entries = OrderBillingEntry::withoutGlobalScopes()->whereIn('restaurant_order_id', $orderIds)
+            ->orderBy('id')->lockForUpdate()->get(['id', 'business_id', 'restaurant_order_id', 'billing_status'])
+            ->groupBy('restaurant_order_id');
+        foreach ($orderIds as $orderId) {
+            $orderEntries = $entries->get($orderId, collect());
+            if ($orderEntries->count() !== 1 || (string) $orderEntries->first()->business_id !== $businessId
+                || ! in_array($orderEntries->first()->billing_status, [OrderBillingEntry::STATUS_CHARGED, OrderBillingEntry::STATUS_EXCLUDED], true)) {
+                throw new CommercialAccountingException('COMMERCIAL_STATEMENT_BILLING_ENTRIES_INCOMPLETE: Every completed PPO order must have exactly one charged or explicitly excluded billing entry before statement finalization.');
+            }
+        }
+    }
+
+    private function hasPpoContractDuringPeriod(string $businessId, CarbonInterface $periodStart, CarbonInterface $periodEnd): bool
+    {
+        return BusinessBillingContract::withoutGlobalScopes()
+            ->where('business_id', $businessId)
+            ->where('billing_model', BusinessBillingContract::MODEL_PAY_PER_ORDER)
+            ->where('effective_from', '<', $periodEnd)
+            ->where(function ($query) use ($periodStart): void {
+                $query->whereNull('effective_until')
+                    ->orWhere('effective_until', '>', $periodStart);
+            })
+            ->exists();
     }
 
     private function nextStatementNumber(string $businessId, CarbonInterface $periodStart): string

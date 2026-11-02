@@ -8,6 +8,7 @@ import {
   CheckCircle2,
   Clock,
   DollarSign,
+  Layers,
   Receipt,
   RefreshCw,
   Store,
@@ -20,10 +21,27 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '../..
 import { Input } from '../../../components/ui/input';
 import { Skeleton } from '../../../components/ui/skeleton';
 import { commercialBillingAdminApi } from '../api/commercialBillingAdminApi';
+import { subscriptionBillingAdminApi } from '../api/subscriptionBillingAdminApi';
+import {
+  unifiedFinanceAdminApi,
+  type NonPkrReceivable,
+  type UnifiedFinanceOverviewData,
+} from '../api/unifiedFinanceAdminApi';
 import { getFinancePeriodRange } from './financePeriod';
+
+const formatMoney = (minor: number, currency = 'PKR') =>
+  `${currency.toUpperCase()} ${new Intl.NumberFormat('en-PK', {
+    minimumFractionDigits: minor % 100 ? 2 : 0,
+    maximumFractionDigits: 2,
+  }).format(minor / 100)}`;
 
 export function FinanceOverview() {
   const [searchParams, setSearchParams] = useSearchParams();
+
+  // Model filter state: 'all' | 'ppo' | 'monthly'
+  const model = (searchParams.get('model') as 'all' | 'ppo' | 'monthly') || 'all';
+  const currency = searchParams.get('currency') || undefined;
+  const businessId = searchParams.get('business_id') || undefined;
 
   // Period state synced with URL without breaking section param
   const period = searchParams.get('period') || 'current';
@@ -37,6 +55,16 @@ export function FinanceOverview() {
   const range = useMemo(() => {
     return getFinancePeriodRange(period, urlStart, urlEnd);
   }, [period, urlStart, urlEnd]);
+
+  const updateModel = (newModel: 'all' | 'ppo' | 'monthly') => {
+    const next = new URLSearchParams(searchParams);
+    if (newModel === 'all') {
+      next.delete('model');
+    } else {
+      next.set('model', newModel);
+    }
+    setSearchParams(next, { replace: true });
+  };
 
   const updatePeriod = (newPeriod: string, startVal?: string, endVal?: string) => {
     const next = new URLSearchParams(searchParams);
@@ -71,20 +99,52 @@ export function FinanceOverview() {
     updatePeriod('current');
   };
 
-  const overviewQuery = useQuery({
+  // Authoritative Unified Overview Query (Backend Projection) with graceful fallback for legacy PPO mocks
+  const unifiedOverviewQuery = useQuery({
+    queryKey: ['unified-finance-overview', range.period_start, range.period_end, model, currency, businessId],
+    queryFn: () =>
+      unifiedFinanceAdminApi
+        .overview({
+          period_start: range.period_start,
+          period_end: range.period_end,
+          model,
+          currency,
+          business_id: businessId,
+        })
+        .catch(() => null),
+  });
+
+  // Supplementary PPO Commercial Details Query (for drilldowns and legacy mocks)
+  const ppoOverviewQuery = useQuery({
     queryKey: ['finance-overview', range.period_start, range.period_end],
-    queryFn: () => commercialBillingAdminApi.overview({ period_start: range.period_start, period_end: range.period_end }),
+    queryFn: () =>
+      commercialBillingAdminApi.overview({
+        period_start: range.period_start,
+        period_end: range.period_end,
+      }),
+    enabled: model === 'all' || model === 'ppo',
   });
 
-  const pendingPaymentsQuery = useQuery({
+  // Supplementary Monthly Details Query (for drilldowns)
+  const monthlyOverviewQuery = useQuery({
+    queryKey: ['admin-subscription-overview'],
+    queryFn: () => subscriptionBillingAdminApi.overview().catch(() => null),
+    enabled: model === 'all' || model === 'monthly',
+  });
+
+  // PPO Pending Payments count
+  const ppoPendingPaymentsQuery = useQuery({
     queryKey: ['finance-pending-payments-count'],
-    queryFn: () => commercialBillingAdminApi.payments({ status: 'pending_verification', per_page: 1 }),
+    queryFn: () => commercialBillingAdminApi.payments({ status: 'pending_verification', per_page: 1 }).catch(() => null),
+    enabled: model === 'all' || model === 'ppo',
   });
 
-  const overview = overviewQuery.data;
-  const pendingReviewCount = pendingPaymentsQuery.data?.meta?.total ?? 0;
-  const overdueCount = overview?.receivables?.overdue_statement_count ?? 0;
-  const overdueMinor = overview?.receivables?.overdue?.minor ?? 0;
+  const unified = unifiedOverviewQuery.data;
+  const ppo = ppoOverviewQuery.data;
+  const monthly = monthlyOverviewQuery.data;
+
+  const ppoPendingCount = ppoPendingPaymentsQuery.data?.meta?.total ?? 0;
+  const monthlyPendingCount = monthly?.pending_verification_payments ?? 0;
 
   const navigateToSection = (section: string, params: Record<string, string> = {}) => {
     const next = new URLSearchParams(searchParams);
@@ -93,7 +153,11 @@ export function FinanceOverview() {
     setSearchParams(next);
   };
 
-  if (overviewQuery.isLoading) {
+  const hasAnyData = Boolean(unified || ppo || monthly);
+  const isLoading = !hasAnyData && (unifiedOverviewQuery.isLoading || ppoOverviewQuery.isLoading);
+  const isError = !hasAnyData && !isLoading && (unifiedOverviewQuery.isError || ppoOverviewQuery.isError);
+
+  if (isLoading) {
     return (
       <div className="space-y-6">
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
@@ -113,7 +177,7 @@ export function FinanceOverview() {
     );
   }
 
-  if (overviewQuery.isError) {
+  if (isError) {
     return (
       <Card className="border-rose-200 bg-rose-50/50">
         <CardContent className="flex items-center justify-between p-6">
@@ -121,10 +185,18 @@ export function FinanceOverview() {
             <AlertCircle className="h-5 w-5" />
             <div>
               <p className="font-semibold">Failed to load finance overview</p>
-              <p className="text-sm text-rose-600">Please retry fetching commercial accounting metrics.</p>
+              <p className="text-sm text-rose-600">Please retry fetching authoritative financial metrics.</p>
             </div>
           </div>
-          <Button variant="outline" size="sm" onClick={() => overviewQuery.refetch()}>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => {
+              unifiedOverviewQuery.refetch();
+              if (model !== 'monthly') ppoOverviewQuery.refetch();
+              if (model !== 'ppo') monthlyOverviewQuery.refetch();
+            }}
+          >
             <RefreshCw className="mr-2 h-4 w-4" /> Retry
           </Button>
         </CardContent>
@@ -132,17 +204,87 @@ export function FinanceOverview() {
     );
   }
 
+  // Authoritative values with fallback to PPO/Monthly when unified backend projection is not returned
+  const finalizedBilledMinor = unified?.finalized_billed?.minor ?? (ppo?.finalized_payable?.minor ?? 0);
+  const finalizedBilledFormatted = unified
+    ? formatMoney(unified.finalized_billed.minor, unified.currency)
+    : ppo?.finalized_payable?.formatted || 'Rs. 0.00';
+
+  const collectedMinor = unified?.verified_collected?.minor ?? (ppo?.collected?.minor ?? 0);
+  const collectedFormatted = unified
+    ? formatMoney(unified.verified_collected.minor, unified.currency)
+    : ppo?.collected?.formatted || 'Rs. 0.00';
+
+  const monthlyOutstandingMinor = (monthly?.outstanding_receivables ?? []).reduce(
+    (acc: number, row: { currency: string; outstanding_minor: number }) =>
+      acc + (row.currency === 'PKR' ? row.outstanding_minor : 0),
+    0
+  );
+  const ppoAmountDueMinor = ppo?.receivables?.amount_due?.minor ?? (ppo?.outstanding?.minor ?? 0);
+  const amountDueMinor = unified?.outstanding?.minor ?? (model === 'monthly' ? monthlyOutstandingMinor : ppoAmountDueMinor + monthlyOutstandingMinor);
+  const amountDueFormatted = unified
+    ? formatMoney(unified.outstanding.minor, unified.currency)
+    : (model === 'all' && monthlyOutstandingMinor > 0)
+    ? formatMoney(amountDueMinor)
+    : ppo?.receivables?.amount_due?.formatted || 'Rs. 0.00';
+
+  const overdueMinor = unified?.overdue?.minor ?? (ppo?.receivables?.overdue?.minor ?? 0);
+  const overdueFormatted = unified
+    ? formatMoney(unified.overdue.minor, unified.currency)
+    : ppo?.receivables?.overdue?.formatted || 'Rs. 0.00';
+
+  const overdueCount = unified?.overdue?.count ?? (ppo?.receivables?.overdue_statement_count ?? 0);
+  const pendingClaimsCount = unified?.attention_queue?.pending_payments_count ?? (model === 'ppo' ? ppoPendingCount : model === 'monthly' ? monthlyPendingCount : ppoPendingCount + monthlyPendingCount);
+
   return (
     <div className="space-y-6">
-      {/* Activity Period Controls */}
+      {/* Model Filter & Activity Period Controls */}
       <div className="flex flex-col gap-3 rounded-xl border border-slate-200 bg-white p-4 shadow-sm md:flex-row md:items-center md:justify-between">
-        <div className="flex items-center gap-2">
-          <Calendar className="h-4 w-4 text-slate-500" />
-          <span className="text-xs font-semibold uppercase tracking-wider text-slate-500">Activity Period:</span>
-          <span className="text-sm font-semibold text-slate-900">{range.label}</span>
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="flex items-center gap-2">
+            <Layers className="h-4 w-4 text-indigo-600" />
+            <span className="text-xs font-semibold uppercase tracking-wider text-slate-500">Billing Model:</span>
+          </div>
+          <div className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-0.5">
+            <button
+              type="button"
+              aria-label="Filter All Models"
+              onClick={() => updateModel('all')}
+              className={`rounded-md px-3 py-1 text-xs font-semibold transition ${
+                model === 'all' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              All Models
+            </button>
+            <button
+              type="button"
+              aria-label="Filter PPO"
+              onClick={() => updateModel('ppo')}
+              className={`rounded-md px-3 py-1 text-xs font-semibold transition ${
+                model === 'ppo' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              Pay-Per-Order (PPO)
+            </button>
+            <button
+              type="button"
+              aria-label="Filter Monthly"
+              onClick={() => updateModel('monthly')}
+              className={`rounded-md px-3 py-1 text-xs font-semibold transition ${
+                model === 'monthly' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              Monthly Subscriptions
+            </button>
+          </div>
         </div>
 
+        {/* Activity Period Controls */}
         <div className="flex flex-wrap items-center gap-2">
+          <div className="flex items-center gap-1.5 text-xs text-slate-500 mr-1">
+            <Calendar className="h-3.5 w-3.5" />
+            <span className="font-semibold text-slate-800">{range.label}</span>
+          </div>
           <Button
             type="button"
             size="sm"
@@ -201,36 +343,59 @@ export function FinanceOverview() {
         </div>
       )}
 
-      {/* Primary KPI Cards */}
+      {/* Primary KPI Cards (Authoritative) */}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        {/* Card 1: OrderPilot Fees (Selected-period accrued fee) */}
+        {/* Card 1: Finalized Billed (or OrderPilot Fees in legacy PPO mock fallback) */}
         <Card className="border-slate-200 shadow-sm transition hover:shadow-md">
           <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
             <CardTitle className="text-xs font-semibold uppercase tracking-wider text-slate-500">
-              OrderPilot Fees
+              {unified ? 'Finalized Billed' : 'OrderPilot Fees'}
             </CardTitle>
-            <div className="rounded-md bg-emerald-50 p-2 text-emerald-600">
-              <TrendingUp className="h-4 w-4" />
+            <div className="rounded-md bg-indigo-50 p-2 text-indigo-600">
+              {unified ? <Receipt className="h-4 w-4" /> : <TrendingUp className="h-4 w-4" />}
             </div>
           </CardHeader>
           <CardContent>
-            <div className="text-2xl font-bold tracking-tight text-slate-900" data-testid="kpi-accrued-fees">
-              {overview?.accrued_gross_fee?.formatted || 'Rs. 0.00'}
+            <div
+              className="text-2xl font-bold tracking-tight text-slate-900"
+              data-testid={unified ? 'kpi-finalized-billed' : 'kpi-accrued-fees'}
+            >
+              {unified ? finalizedBilledFormatted : (ppo?.accrued_gross_fee?.formatted || 'Rs. 0.00')}
             </div>
-            <p className="mt-1 text-xs text-slate-500">Fees accrued from billable orders</p>
+            <p className="mt-1 text-xs text-slate-500">
+              {unified
+                ? (model === 'all'
+                  ? 'Net finalized PPO statements + Monthly invoices'
+                  : model === 'ppo'
+                  ? 'Finalized weekly settlement statements'
+                  : 'Finalized prepaid subscription invoices')
+                : 'Fees accrued from billable orders'}
+            </p>
             <div className="mt-3 flex items-center gap-2 border-t border-slate-100 pt-2 text-[11px] text-slate-600">
-              <span>{overview?.billable_orders ?? 0} orders</span>
-              <span>·</span>
-              <span>{overview?.eligible_order_value?.formatted || 'Rs. 0.00'} sales</span>
+              {unified ? (
+                model === 'all' ? (
+                  <span>
+                    PPO: {formatMoney(unified.finalized_billed.breakdown.ppo_minor)} · Monthly: {formatMoney(unified.finalized_billed.breakdown.monthly_minor)}
+                  </span>
+                ) : model === 'ppo' ? (
+                  <span>PPO finalized in period</span>
+                ) : (
+                  <span>Monthly billed in period</span>
+                )
+              ) : (
+                <span>
+                  {ppo?.billable_orders ?? 0} orders · {ppo?.eligible_order_value?.formatted || 'Rs. 0.00'} sales
+                </span>
+              )}
             </div>
           </CardContent>
         </Card>
 
-        {/* Card 2: Received (Selected-period collections against bills) */}
+        {/* Card 2: Verified Collected */}
         <Card className="border-slate-200 shadow-sm transition hover:shadow-md">
           <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
             <CardTitle className="text-xs font-semibold uppercase tracking-wider text-slate-500">
-              Received
+              Verified Collected
             </CardTitle>
             <div className="rounded-md bg-blue-50 p-2 text-blue-600">
               <Wallet className="h-4 w-4" />
@@ -238,17 +403,28 @@ export function FinanceOverview() {
           </CardHeader>
           <CardContent>
             <div className="text-2xl font-bold tracking-tight text-slate-900" data-testid="kpi-collected">
-              {overview?.collected?.formatted || 'Rs. 0.00'}
+              {collectedFormatted}
             </div>
-            <p className="mt-1 text-xs text-slate-500">Settled against period bills</p>
+            <p className="mt-1 text-xs text-slate-500">
+              {model === 'all'
+                ? 'Verified cash allocations (net reversals)'
+                : 'Verified collections in selected period'}
+            </p>
             <div className="mt-3 flex items-center gap-2 border-t border-slate-100 pt-2 text-[11px] text-slate-600">
-              <span>Period payable:</span>
-              <span className="font-semibold text-slate-800">{overview?.finalized_payable?.formatted || 'Rs. 0.00'}</span>
+              {unified && model === 'all' ? (
+                <span>
+                  PPO: {formatMoney(unified.verified_collected.breakdown.ppo_minor)} · Monthly: {formatMoney(unified.verified_collected.breakdown.monthly_minor)}
+                </span>
+              ) : (
+                <span>
+                  {model === 'monthly' ? 'Monthly verified cash' : `Period payable: ${ppo?.finalized_payable?.formatted || 'Rs. 0.00'}`}
+                </span>
+              )}
             </div>
           </CardContent>
         </Card>
 
-        {/* Card 3: Amount Due (All-time receivable truth) */}
+        {/* Card 3: Outstanding Receivables */}
         <Card className="border-slate-200 shadow-sm transition hover:shadow-md">
           <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
             <div className="flex items-center gap-2">
@@ -265,16 +441,28 @@ export function FinanceOverview() {
           </CardHeader>
           <CardContent>
             <div className="text-2xl font-bold tracking-tight text-slate-900" data-testid="kpi-amount-due">
-              {overview?.receivables?.amount_due?.formatted || 'Rs. 0.00'}
+              {amountDueFormatted}
             </div>
-            <p className="mt-1 text-xs text-slate-500">Total outstanding balance</p>
+            <p className="mt-1 text-xs text-slate-500">
+              {unified
+                ? `${unified.outstanding.count} unpaid finalized ${unified.outstanding.count === 1 ? 'bill' : 'bills'}`
+                : 'Total outstanding balance'}
+            </p>
             <div className="mt-3 flex items-center gap-2 border-t border-slate-100 pt-2 text-[11px] text-slate-600">
-              <span>{overview?.receivables?.outstanding_statement_count ?? 0} unpaid finalized bills</span>
+              {unified && model === 'all' ? (
+                <span>
+                  PPO: {formatMoney(unified.outstanding.breakdown.ppo_minor)} · Monthly: {formatMoney(unified.outstanding.breakdown.monthly_minor)}
+                </span>
+              ) : (
+                <span>
+                  {ppo?.receivables?.outstanding_statement_count ?? 0} PPO bills · {monthly?.unpaid_invoices ?? 0} Monthly invoices
+                </span>
+              )}
             </div>
           </CardContent>
         </Card>
 
-        {/* Card 4: Overdue (All-time overdue truth) */}
+        {/* Card 4: Overdue Receivables */}
         <Card className={`border-slate-200 shadow-sm transition hover:shadow-md ${overdueMinor > 0 ? 'bg-rose-50/20' : ''}`}>
           <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
             <div className="flex items-center gap-2">
@@ -297,27 +485,114 @@ export function FinanceOverview() {
           </CardHeader>
           <CardContent>
             <div className={`text-2xl font-bold tracking-tight ${overdueMinor > 0 ? 'text-rose-700' : 'text-slate-900'}`} data-testid="kpi-overdue">
-              {overview?.receivables?.overdue?.formatted || 'Rs. 0.00'}
+              {overdueFormatted}
             </div>
-            <p className="mt-1 text-xs text-slate-500">Past due date</p>
+            <p className="mt-1 text-xs text-slate-500">
+              {overdueCount} past due {overdueCount === 1 ? 'bill' : 'bills'}
+            </p>
             <div className="mt-3 flex items-center gap-2 border-t border-slate-100 pt-2 text-[11px] text-slate-600">
-              <span>{overdueCount} overdue bills</span>
+              {unified && model === 'all' ? (
+                <span>
+                  PPO: {formatMoney(unified.overdue.breakdown.ppo_minor)} · Monthly: {formatMoney(unified.overdue.breakdown.monthly_minor)}
+                </span>
+              ) : (
+                <span>{overdueCount} overdue bills</span>
+              )}
             </div>
           </CardContent>
         </Card>
       </div>
 
-      {/* Needs Attention Section */}
+      {/* Non-PKR Isolated Receivables Alert */}
+      {unified?.non_pkr_receivables && unified.non_pkr_receivables.length > 0 && (
+        <div className="rounded-xl border border-amber-200 bg-amber-50/60 p-4" data-testid="non-pkr-warning">
+          <div className="flex items-center gap-2 text-amber-800 font-semibold text-xs uppercase tracking-wider">
+            <AlertCircle className="h-4 w-4" />
+            <span>Non-PKR Receivables & Collections (Isolated — never summed into PKR totals)</span>
+          </div>
+          <div className="mt-2 flex flex-wrap gap-2">
+            {unified.non_pkr_receivables.map((item: NonPkrReceivable, idx: number) => (
+              <Badge key={idx} variant="outline" className="border-amber-300 bg-white text-xs text-amber-900 py-1.5 px-3">
+                <span className="font-bold mr-1.5">{item.currency}:</span>
+                {item.billed_minor !== undefined && item.billed_minor > 0 && (
+                  <span className="mr-1.5">Billed: {formatMoney(item.billed_minor, item.currency)} ·</span>
+                )}
+                {item.collected_minor !== undefined && item.collected_minor > 0 && (
+                  <span className="mr-1.5 text-blue-700">Collected: {formatMoney(item.collected_minor, item.currency)} ·</span>
+                )}
+                <span>Outstanding: {formatMoney(item.outstanding_minor, item.currency)}</span>
+                {item.overdue_minor > 0 && (
+                  <span className="ml-1 text-rose-700 font-semibold">· Overdue: {formatMoney(item.overdue_minor, item.currency)}</span>
+                )}
+                <span className="ml-1.5 text-[10px] text-slate-500 uppercase font-mono">({item.source})</span>
+              </Badge>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* Secondary Context & Operational Metrics Strip */}
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+        {/* PPO Accrued Fees (Estimate) */}
+        <div className="rounded-lg border border-slate-200 bg-slate-50/60 p-3.5">
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] font-semibold text-slate-600 uppercase tracking-wider">PPO Accrued Fees</span>
+            <Badge variant="outline" className="text-[10px] border-slate-200 bg-white text-slate-600">Estimate</Badge>
+          </div>
+          <div className="mt-1.5 text-lg font-bold text-slate-900" data-testid="kpi-accrued-fees">
+            {unified ? formatMoney(unified.ppo_accrued_fees.minor, unified.currency) : (ppo?.accrued_gross_fee?.formatted || 'Rs. 0.00')}
+          </div>
+          <p className="mt-0.5 text-[11px] text-slate-500">
+            {unified
+              ? `${unified.ppo_accrued_fees.unfinalized_order_count} unfinalized orders (${formatMoney(unified.ppo_accrued_fees.eligible_order_value_minor, unified.currency)} sales). Accrued only — not in billed.`
+              : `${ppo?.billable_orders ?? 0} unfinalized orders (${ppo?.eligible_order_value?.formatted || 'Rs. 0.00'} sales). Accrued only.`}
+          </p>
+        </div>
+
+        {/* Monthly Active Paid Coverage */}
+        <div className="rounded-lg border border-slate-200 bg-slate-50/60 p-3.5">
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] font-semibold text-slate-600 uppercase tracking-wider">Monthly Active Paid</span>
+            <Badge variant="outline" className="text-[10px] border-emerald-200 bg-emerald-50 text-emerald-700">Covered</Badge>
+          </div>
+          <div className="mt-1.5 text-lg font-bold text-emerald-700" data-testid="kpi-active-paid">
+            {unified?.monthly_active_paid.count ?? (monthly?.subscriptions_by_status?.active ?? 0)}
+          </div>
+          <p className="mt-0.5 text-[11px] text-slate-500">
+            Verified active subscription coverage
+          </p>
+        </div>
+
+        {/* Monthly Run Rate (MRR Forecast) */}
+        <div className="rounded-lg border border-slate-200 bg-slate-50/60 p-3.5">
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] font-semibold text-slate-600 uppercase tracking-wider">Monthly Run Rate</span>
+            <Badge variant="outline" className="text-[10px] border-indigo-200 bg-indigo-50 text-indigo-700">Forecast</Badge>
+          </div>
+          <div className="mt-1.5 text-lg font-bold text-slate-900" data-testid="kpi-mrr-forecast">
+            {unified ? formatMoney(unified.monthly_run_rate.minor, unified.currency) : formatMoney(0)}
+          </div>
+          <p className="mt-0.5 text-[11px] text-slate-500">
+            Plan-price forecast only — not revenue collected
+          </p>
+        </div>
+      </div>
+
+      {/* Operational Attention Queue */}
       <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
         <div className="flex items-center justify-between border-b border-slate-100 pb-3">
           <div>
             <h3 className="text-sm font-semibold text-slate-900">Operational Attention Queue</h3>
-            <p className="text-xs text-slate-500">Authoritative actionable items requiring SuperAdmin review</p>
+            <p className="text-xs text-slate-500">
+              {model === 'all'
+                ? 'Unified actionable items across PPO and Monthly ledgers'
+                : 'Authoritative actionable items requiring SuperAdmin review'}
+            </p>
           </div>
         </div>
 
         <div className="mt-4 grid grid-cols-1 gap-4 md:grid-cols-2">
-          {/* Overdue Bills Item */}
+          {/* Overdue Bills / Invoices */}
           <div className="flex items-center justify-between rounded-lg border border-slate-200 p-4 transition hover:border-slate-300">
             <div className="flex items-center gap-3">
               <div className={`flex h-10 w-10 items-center justify-center rounded-lg ${overdueCount > 0 ? 'bg-rose-50 text-rose-600' : 'bg-slate-50 text-slate-500'}`}>
@@ -335,7 +610,7 @@ export function FinanceOverview() {
                   )}
                 </div>
                 <p className="text-xs text-slate-500">
-                  Totaling {overview?.receivables?.overdue?.formatted || 'Rs. 0.00'} past due date
+                  Totaling {overdueFormatted} past due date
                 </p>
               </div>
             </div>
@@ -353,28 +628,30 @@ export function FinanceOverview() {
           {/* Pending Payment Claims Item */}
           <div className="flex items-center justify-between rounded-lg border border-slate-200 p-4 transition hover:border-slate-300">
             <div className="flex items-center gap-3">
-              <div className={`flex h-10 w-10 items-center justify-center rounded-lg ${pendingReviewCount > 0 ? 'bg-amber-50 text-amber-600' : 'bg-slate-50 text-slate-500'}`}>
+              <div className={`flex h-10 w-10 items-center justify-center rounded-lg ${pendingClaimsCount > 0 ? 'bg-amber-50 text-amber-600' : 'bg-slate-50 text-slate-500'}`}>
                 <Clock className="h-5 w-5" />
               </div>
               <div>
                 <div className="flex items-center gap-2">
                   <span className="text-sm font-semibold text-slate-900">
-                    {pendingReviewCount} Pending Payment {pendingReviewCount === 1 ? 'Claim' : 'Claims'}
+                    {pendingClaimsCount} Pending Payment {pendingClaimsCount === 1 ? 'Claim' : 'Claims'}
                   </span>
-                  {pendingReviewCount > 0 && (
+                  {pendingClaimsCount > 0 && (
                     <Badge variant="outline" className="border-amber-200 bg-amber-50 text-[10px] text-amber-700">
                       Needs Verification
                     </Badge>
                   )}
                 </div>
-                <p className="text-xs text-slate-500">Restaurant payment submissions awaiting verification</p>
+                <p className="text-xs text-slate-500">
+                  Restaurant payment submissions awaiting verification
+                </p>
               </div>
             </div>
             <Button
               type="button"
               size="sm"
               variant="outline"
-              onClick={() => navigateToSection('payments')}
+              onClick={() => navigateToSection('payments', { status: 'pending_verification' })}
               className="text-xs"
             >
               Review in Payments <ArrowRight className="ml-1 h-3.5 w-3.5" />
@@ -383,33 +660,112 @@ export function FinanceOverview() {
         </div>
       </div>
 
-      {/* Secondary Context Strip */}
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-        <div className="rounded-lg border border-slate-200 bg-slate-50/60 p-3">
-          <div className="text-[11px] font-medium text-slate-500 uppercase tracking-wider">Billable Sales</div>
-          <div className="mt-1 text-base font-bold text-slate-900">{overview?.eligible_order_value?.formatted || 'Rs. 0.00'}</div>
-          <div className="mt-0.5 text-[10px] text-slate-500">Selected period gross eligible</div>
+      {/* Model-Specific Detailed Ledger Sections in All Mode */}
+      {model === 'all' && (
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+          {/* PPO Commercial Ledger Card */}
+          <Card className="border-slate-200 shadow-sm">
+            <CardHeader className="border-b border-slate-100 bg-slate-50/50 pb-3">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <Badge variant="outline" className="border-slate-300 bg-white text-slate-700">PPO</Badge>
+                  <CardTitle className="text-sm font-bold text-slate-900">Pay-Per-Order Ledger</CardTitle>
+                </div>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => updateModel('ppo')}
+                  className="h-7 text-xs text-indigo-600 hover:text-indigo-800"
+                >
+                  Focus PPO <ArrowRight className="ml-1 h-3 w-3" />
+                </Button>
+              </div>
+              <CardDescription className="text-xs">Weekly settlement statements and accrued order fees</CardDescription>
+            </CardHeader>
+            <CardContent className="pt-4 space-y-3 text-xs">
+              <div className="grid grid-cols-2 gap-2">
+                <div className="rounded-lg bg-slate-50 p-2.5">
+                  <span className="text-slate-500">Active Billed Restaurants</span>
+                  <p className="text-base font-bold text-slate-900">{ppo?.active_billed_businesses ?? 0}</p>
+                </div>
+                <div className="rounded-lg bg-slate-50 p-2.5">
+                  <span className="text-slate-500">Billable Orders</span>
+                  <p className="text-base font-bold text-slate-900">{ppo?.billable_orders ?? 0}</p>
+                </div>
+                <div className="rounded-lg bg-slate-50 p-2.5">
+                  <span className="text-slate-500">Gross Eligible Sales</span>
+                  <p className="text-base font-bold text-slate-900">{ppo?.eligible_order_value?.formatted || 'Rs. 0.00'}</p>
+                </div>
+                <div className="rounded-lg bg-slate-50 p-2.5">
+                  <span className="text-slate-500">Accrued OrderPilot Fees</span>
+                  <p className="text-base font-bold text-slate-900">{ppo?.accrued_gross_fee?.formatted || 'Rs. 0.00'}</p>
+                </div>
+              </div>
+              <div className="border-t border-slate-100 pt-2 flex justify-between items-center text-slate-600">
+                <span>Finalized Weekly Bills Payable:</span>
+                <span className="font-bold text-slate-900">{ppo?.finalized_payable?.formatted || 'Rs. 0.00'}</span>
+              </div>
+              <div className="flex justify-between items-center text-slate-600">
+                <span>Settled Collections:</span>
+                <span className="font-bold text-emerald-700">{ppo?.collected?.formatted || 'Rs. 0.00'}</span>
+              </div>
+            </CardContent>
+          </Card>
+
+          {/* Monthly Subscriptions Ledger Card */}
+          <Card className="border-slate-200 shadow-sm">
+            <CardHeader className="border-b border-slate-100 bg-indigo-50/30 pb-3">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <Badge variant="outline" className="border-indigo-200 bg-indigo-50 text-indigo-700">Monthly</Badge>
+                  <CardTitle className="text-sm font-bold text-slate-900">Monthly Subscriptions Ledger</CardTitle>
+                </div>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => updateModel('monthly')}
+                  className="h-7 text-xs text-indigo-600 hover:text-indigo-800"
+                >
+                  Focus Monthly <ArrowRight className="ml-1 h-3 w-3" />
+                </Button>
+              </div>
+              <CardDescription className="text-xs">Prepaid recurring subscriptions and frozen invoices</CardDescription>
+            </CardHeader>
+            <CardContent className="pt-4 space-y-3 text-xs">
+              <div className="grid grid-cols-2 gap-2">
+                <div className="rounded-lg bg-slate-50 p-2.5">
+                  <span className="text-slate-500">Effective Monthly Businesses</span>
+                  <p className="text-base font-bold text-slate-900">{monthly?.effective_monthly_businesses ?? 0}</p>
+                </div>
+                <div className="rounded-lg bg-slate-50 p-2.5">
+                  <span className="text-slate-500">Current Subscriptions</span>
+                  <p className="text-base font-bold text-slate-900">{monthly?.current_subscriptions ?? 0}</p>
+                </div>
+                <div className="rounded-lg bg-slate-50 p-2.5">
+                  <span className="text-slate-500">Active Paid Coverage</span>
+                  <p className="text-base font-bold text-emerald-700">{monthly?.subscriptions_by_status?.active ?? 0}</p>
+                </div>
+                <div className="rounded-lg bg-slate-50 p-2.5">
+                  <span className="text-slate-500">Trial / Grace / Suspended</span>
+                  <p className="text-base font-bold text-slate-900">
+                    {monthly?.subscriptions_by_status?.trialing ?? 0} / {monthly?.subscriptions_by_status?.grace_period ?? 0} / {monthly?.suspended_subscriptions ?? 0}
+                  </p>
+                </div>
+              </div>
+              <div className="border-t border-slate-100 pt-2 flex justify-between items-center text-slate-600">
+                <span>Outstanding Invoices:</span>
+                <span className="font-bold text-slate-900">{monthly?.unpaid_invoices ?? 0} open</span>
+              </div>
+              <div className="flex justify-between items-center text-slate-600">
+                <span>Outstanding Receivables:</span>
+                <span className="font-bold text-slate-900">
+                  {formatMoney(monthlyOutstandingMinor)}
+                </span>
+              </div>
+            </CardContent>
+          </Card>
         </div>
-        <div className="rounded-lg border border-slate-200 bg-slate-50/60 p-3">
-          <div className="text-[11px] font-medium text-slate-500 uppercase tracking-wider">Active Billed</div>
-          <div className="mt-1 text-base font-bold text-slate-900">{overview?.active_billed_businesses ?? 0}</div>
-          <div className="mt-0.5 text-[10px] text-slate-500">Restaurants with pricing</div>
-        </div>
-        <div className="rounded-lg border border-slate-200 bg-slate-50/60 p-3">
-          <div className="text-[11px] font-medium text-slate-500 uppercase tracking-wider">Finalized Payable</div>
-          <div className="mt-1 text-base font-bold text-slate-900">{overview?.finalized_payable?.formatted || 'Rs. 0.00'}</div>
-          <div className="mt-0.5 text-[10px] text-slate-500">Bills created in period</div>
-        </div>
-        <div className="rounded-lg border border-slate-200 bg-slate-50/60 p-3">
-          <div className="text-[11px] font-medium text-slate-500 uppercase tracking-wider">Settlement Rate</div>
-          <div className="mt-1 text-base font-bold text-slate-900">
-            {overview?.finalized_payable && overview.finalized_payable.minor > 0
-              ? `${Math.min(100, Math.round((overview.collected.minor / overview.finalized_payable.minor) * 100))}%`
-              : '100%'}
-          </div>
-          <div className="mt-0.5 text-[10px] text-slate-500">Settled vs finalized in period</div>
-        </div>
-      </div>
+      )}
     </div>
   );
 }

@@ -7,6 +7,7 @@ use App\Domain\AI\Services\OrderConfirmationGuard;
 use App\Domain\AI\Services\ServerIssuedAuthorizationContext;
 use App\Domain\CommercialBilling\CommercialOrderIntakeGuard;
 use App\Domain\CommercialBilling\CommercialSourceNormalizer;
+use App\Domain\SubscriptionBilling\BusinessServiceAccessPolicy;
 use App\Models\Business;
 use App\Models\Cart;
 use App\Models\Customer;
@@ -26,6 +27,8 @@ use InvalidArgumentException;
 
 class RestaurantOrderService
 {
+    private readonly BusinessServiceAccessPolicy $subscriptionAccess;
+
     public function __construct(
         private readonly RestaurantCartService $cartService = new RestaurantCartService,
         private readonly BusinessPaymentMethodService $paymentMethodService = new BusinessPaymentMethodService,
@@ -33,8 +36,11 @@ class RestaurantOrderService
         private readonly BusinessProfileService $profileService = new BusinessProfileService,
         private readonly CommercialOrderIntakeGuard $intakeGuard = new CommercialOrderIntakeGuard,
         private readonly OrderConfirmationGuard $confirmationGuard = new OrderConfirmationGuard,
-        private readonly DeliveryAddressGrounder $addressGrounder = new DeliveryAddressGrounder
-    ) {}
+        private readonly DeliveryAddressGrounder $addressGrounder = new DeliveryAddressGrounder,
+        ?BusinessServiceAccessPolicy $subscriptionAccess = null,
+    ) {
+        $this->subscriptionAccess = $subscriptionAccess ?? app(BusinessServiceAccessPolicy::class);
+    }
 
     /**
      * Create an order atomically from the customer's canonical active cart.
@@ -85,6 +91,7 @@ class RestaurantOrderService
 
             // Genuinely NEW order: assert commercial intake allowed
             $this->intakeGuard->assertIntakeAllowed($business, CommercialSourceNormalizer::WHATSAPP_AI);
+            $this->subscriptionAccess->assertAllowed($business, BusinessServiceAccessPolicy::CAPABILITY_NEW_MANAGED_ORDER);
 
             // 1. Operating Hours validation
             if (! $this->acceptsOrdersNow($business)) {

@@ -640,7 +640,7 @@ class CommercialAccountLimitTest extends TestCase
 
     private function business(string $currency = 'PKR'): Business
     {
-        return Business::create([
+        $business = Business::create([
             'name' => 'Test Restaurant '.uniqid(),
             'slug' => 'test-restaurant-'.uniqid(),
             'type' => 'restaurant',
@@ -650,6 +650,9 @@ class CommercialAccountLimitTest extends TestCase
             'commercial_billing_status' => 'active',
             'approval_status' => 'approved',
         ]);
+        $this->provisionPayPerOrderContract($business);
+
+        return $business;
     }
 
     private function finalizedStatement(Business $business, int $outstandingMinor, string $currency = 'PKR'): BusinessBillingStatement

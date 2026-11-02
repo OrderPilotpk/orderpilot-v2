@@ -3,10 +3,12 @@
 namespace Tests\Feature;
 
 use App\Domain\CommercialBilling\CommercialOrderBillingService;
+use App\Domain\CommercialBilling\CommercialOrderIntakeGuard;
 use App\Domain\CommercialBilling\CommercialPricingVersionService;
 use App\Models\BillingAdjustment;
 use App\Models\Business;
 use App\Models\BusinessBillingPricingVersion;
+use App\Models\CommercialAuditRecord;
 use App\Models\Customer;
 use App\Models\RestaurantOrder;
 use App\Models\RestaurantOrderItem;
@@ -79,7 +81,16 @@ class CommercialBillingAdminApiTest extends TestCase
 
         $admin = User::factory()->create(['is_superadmin' => true]);
         $this->actingAs($admin)->patchJson('/api/v1/superadmin/commercial-billing/businesses/'.$business->id.'/billing-status', ['status' => 'paused', 'reason' => 'Collections review'])->assertOk()->assertJsonPath('data.status', 'paused');
-        $this->assertDatabaseHas('commercial_audit_records', ['business_id' => $business->id, 'action' => 'billing_status_changed', 'reason' => 'Collections review']);
+        $this->assertSame('paused', $business->fresh()->commercial_billing_status);
+        $this->assertTrue($business->fresh()->is_active);
+        $this->assertFalse(app(CommercialOrderIntakeGuard::class)->isRestricted($business->fresh()));
+        $audit = CommercialAuditRecord::withoutGlobalScopes()
+            ->where('business_id', $business->id)
+            ->where('action', 'billing_status_changed')
+            ->where('reason', 'Collections review')
+            ->sole();
+        $this->assertSame(['status' => 'active'], $audit->old_values);
+        $this->assertSame(['status' => 'paused'], $audit->new_values);
     }
 
     public function test_pricing_creation_is_versioned_and_overlap_is_rejected(): void
@@ -146,14 +157,17 @@ class CommercialBillingAdminApiTest extends TestCase
     {
         $admin = User::factory()->create(['is_superadmin' => true]);
         $business = $this->business('financial-semantics');
-        $this->pricing($business);
+        $statementEnd = now()->startOfMonth();
+        $statementStart = $statementEnd->copy()->subMonth();
+        $completedAt = $statementEnd->copy()->subDays(3);
+        $this->pricing($business, now()->subMonths(2)->toDateTimeString());
 
         $customer = Customer::create(['business_id' => $business->id, 'name' => 'Financial Customer', 'phone' => '+923001234567']);
         $order = RestaurantOrder::create([
             'business_id' => $business->id, 'customer_id' => $customer->id, 'order_number' => 'FIN-'.uniqid(),
             'status' => 'completed', 'fulfillment_type' => 'delivery', 'subtotal' => '150.00', 'delivery_fee' => '15.00',
             'discount' => '0.00', 'total' => '165.00', 'payment_method' => 'cod', 'payment_status' => 'paid',
-            'source' => 'web', 'is_test' => false, 'placed_at' => now()->subHour(), 'completed_at' => now(),
+            'source' => 'web', 'is_test' => false, 'placed_at' => $completedAt->copy()->subHour(), 'completed_at' => $completedAt,
         ]);
         RestaurantOrderItem::create([
             'restaurant_order_id' => $order->id, 'item_name_snapshot' => 'Meal', 'unit_price' => '150.00', 'quantity' => 1,
@@ -161,8 +175,8 @@ class CommercialBillingAdminApiTest extends TestCase
         ]);
         app(CommercialOrderBillingService::class)->process($order->id);
 
-        $start = now()->startOfMonth()->toIso8601String();
-        $end = now()->startOfMonth()->addMonth()->toIso8601String();
+        $start = $statementStart->toIso8601String();
+        $end = $statementEnd->toIso8601String();
         $qStart = urlencode($start);
         $qEnd = urlencode($end);
 
@@ -301,11 +315,14 @@ class CommercialBillingAdminApiTest extends TestCase
 
     private function business(string $suffix): Business
     {
-        return Business::create(['name' => 'Admin '.$suffix.' '.uniqid(), 'slug' => 'admin-'.$suffix.'-'.uniqid(), 'type' => 'restaurant', 'phone' => '+923001234567', 'currency' => 'PKR', 'is_active' => true, 'approval_status' => 'approved']);
+        $business = Business::create(['name' => 'Admin '.$suffix.' '.uniqid(), 'slug' => 'admin-'.$suffix.'-'.uniqid(), 'type' => 'restaurant', 'phone' => '+923001234567', 'currency' => 'PKR', 'is_active' => true, 'approval_status' => 'approved']);
+        $this->provisionPayPerOrderContract($business);
+
+        return $business;
     }
 
-    private function pricing(Business $business): BusinessBillingPricingVersion
+    private function pricing(Business $business, ?string $effectiveFrom = null): BusinessBillingPricingVersion
     {
-        return app(CommercialPricingVersionService::class)->create($business->id, ['rate_basis_points' => 1000, 'billable_sources' => ['web', 'table_qr'], 'eligible_value_components' => ['items', 'delivery'], 'discount_treatment' => 'after_discount', 'currency' => 'PKR', 'effective_from' => now()->subDay()]);
+        return app(CommercialPricingVersionService::class)->create($business->id, ['rate_basis_points' => 1000, 'billable_sources' => ['web', 'table_qr'], 'eligible_value_components' => ['items', 'delivery'], 'discount_treatment' => 'after_discount', 'currency' => 'PKR', 'effective_from' => $effectiveFrom ?? now()->subDay()]);
     }
 }
