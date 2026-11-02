@@ -93,7 +93,7 @@ Not merged yet: routing fix `a4fe904` (SES-1), Phase A local tooling + local rec
 | SEC-B7 | P1 | Medium | S | OPEN | AUDITOR | Missing throttle on public menu GETs and both webhook endpoints | |
 | SEC-B9 | P1 | Low | S | OPEN | AUDITOR | Meta `permissions`/`catalog` callbacks point at `/api/webhooks/whatsapp`, which does not exist | |
 | DAT-H2 | P1 | High | S-M | OPEN | AUDITOR | AI balance snapshot loads every provider-call row into PHP inside a lock | |
-| DAT-H3 | P1 | High | S | OPEN | AUDITOR | Commercial fee is lost if the billing job is missed for more than 72 h | |
+| DAT-H3 | P1 | High | S | BRANCH | VERIFIED | Commercial fee is lost if the billing job is missed for more than 72 h | `fix/dat-h3-billing-watermark` (in develop) |
 | DAT-M1 | P1 | Medium | M | OPEN | AUDITOR | Cancelling a paid order leaves `payment_status=paid`, no refund state | |
 | DAT-M2 | P1 | Medium | S-M | OPEN | AUDITOR | COD orders never become `paid`; reports re-derive it with special SQL | |
 | DAT-M3 | P1 | Medium | S | OPEN | AUDITOR | Web orders skip the restaurant minimum order; idempotency key optional | |
