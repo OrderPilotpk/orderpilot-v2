@@ -24,9 +24,9 @@ for p in P0 P1 P2; do for s in OPEN WIP BRANCH DECISION DONE WONTFIX; do printf 
 | | OPEN | WIP | BRANCH | DECISION | DONE | Total |
 |---|---|---|---|---|---|---|
 | **P0** | 3 | 0 | 15 | 1 | 0 | 19 |
-| **P1** | 33 | 0 | 14 | 2 | 0 | 49 |
+| **P1** | 32 | 0 | 15 | 2 | 0 | 49 |
 | **P2** | 35 | 0 | 3 | 0 | 0 | 38 |
-| **All** | 71 | 0 | 32 | 3 | 0 | **106** |
+| **All** | 70 | 0 | 33 | 3 | 0 | **106** |
 
 ## Already finished before this audit (merged into `develop`)
 
@@ -92,7 +92,7 @@ Not merged yet: routing fix `a4fe904` (SES-1), Phase A local tooling + local rec
 | SEC-B6 | P1 | Medium | S | OPEN | AUDITOR | Order-tracking throttle ignores web orders; token also accepted in the query string | |
 | SEC-B7 | P1 | Medium | S | OPEN | AUDITOR | Missing throttle on public menu GETs and both webhook endpoints | |
 | SEC-B9 | P1 | Low | S | OPEN | AUDITOR | Meta `permissions`/`catalog` callbacks point at `/api/webhooks/whatsapp`, which does not exist | |
-| DAT-H2 | P1 | High | S-M | OPEN | AUDITOR | AI balance snapshot loads every provider-call row into PHP inside a lock | |
+| DAT-H2 | P1 | High | S-M | BRANCH | VERIFIED | AI balance snapshot loads every provider-call row into PHP inside a lock | `fix/dat-h2-ai-balance` (in develop) |
 | DAT-H3 | P1 | High | S | BRANCH | VERIFIED | Commercial fee is lost if the billing job is missed for more than 72 h | `fix/dat-h3-billing-watermark` (in develop) |
 | DAT-M1 | P1 | Medium | M | OPEN | AUDITOR | Cancelling a paid order leaves `payment_status=paid`, no refund state | |
 | DAT-M2 | P1 | Medium | S-M | OPEN | AUDITOR | COD orders never become `paid`; reports re-derive it with special SQL | |
@@ -369,3 +369,4 @@ Format: **Where** · **Problem** · **Fix**. File paths are under `backend/` unl
 | 2026-11-03 | Staging FX rate recorded (1 USD = 276 PKR, 2026-10-01 to 2026-12-01); pkr cost now fills in (43+ messages = about 6 PKR). 104 older calls (before 1 Oct) stay unresolved_fx, test data only. Added OPS-FX1. |
 | 2026-11-03 | DAT-H3 in develop: reconcile recovers all completed orders without a billing entry (90 day window, oldest first, every 15 min) and fails loudly on any still unbilled after 60 min. Retention for messages decided: 90 days (for SEC-B2). |
 | 2026-11-03 | SEC-B2 in develop (`7aca307`): audit events and logs no longer hold customer text, names, raw objects or full phones; 90 day message retention (scrub, rows kept). After deploy run once: `php artisan whatsapp:scrub-gateway-events`. Still open under DAT-L2: AI logs (prompts/replies), receipts and payment proofs have no retention yet. |
+| 2026-11-03 | DAT-H2 in develop: AI balance snapshot uses SQL SUM plus an index; same queries for 3 or 300 calls; checked on SQLite and PostgreSQL. |
