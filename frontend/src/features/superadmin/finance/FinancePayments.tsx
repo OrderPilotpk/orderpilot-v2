@@ -814,7 +814,9 @@ function FinancePaymentsContent({
                         Proof attached
                       </Badge>
                     ) : (
-                      <span className="text-slate-400">No proof</span>
+                      <Badge variant="outline" className="border-amber-200 bg-amber-50 text-amber-700">
+                        No proof
+                      </Badge>
                     )}
                   </td>
                   <td className="p-4">
@@ -901,7 +903,9 @@ function FinancePaymentsContent({
                         <p className="mt-2 text-xs text-amber-700">Evidence only — confirm against the receiving account.</p>
                       </div>
                     ) : (
-                      <p className="text-sm text-slate-500">No proof attached.</p>
+                      <div className="mt-2 rounded-lg border border-amber-200 bg-amber-50 p-2.5 text-xs text-amber-800">
+                        No proof attached. Manual payment verification requires immutable receipt evidence.
+                      </div>
                     )}
                   </section>
                   <section>
@@ -1011,7 +1015,9 @@ function FinancePaymentsContent({
                           ))}
                       </div>
                     ) : (
-                      <p className="text-sm text-slate-500">No proof attached.</p>
+                      <div className="mt-2 rounded-lg border border-amber-200 bg-amber-50 p-2.5 text-xs text-amber-800">
+                        No proof attached. Manual payment verification requires immutable receipt evidence.
+                      </div>
                     )}
                     <p className="mt-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
                       <ShieldCheck className="mr-1 inline h-4 w-4" />
@@ -1176,7 +1182,11 @@ function FinancePaymentsContent({
               disabled={!ppoReason.trim() || ppoRejectReverse.isPending}
               onClick={() => ppoRejectReverse.mutate()}
             >
-              {ppoReasonMode === 'reject' ? 'Reject payment' : 'Reverse verification'}
+              {ppoRejectReverse.isPending
+                ? 'Processing…'
+                : ppoReasonMode === 'reject'
+                ? 'Reject payment'
+                : 'Reverse verification'}
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -1213,7 +1223,11 @@ function FinancePaymentsContent({
               disabled={!monthlyReason.trim() || monthlyRejectReverse.isPending}
               onClick={() => monthlyRejectReverse.mutate()}
             >
-              Confirm {monthlyReasonMode}
+              {monthlyRejectReverse.isPending
+                ? 'Processing…'
+                : monthlyReasonMode === 'reject'
+                ? 'Confirm reject'
+                : 'Confirm reverse'}
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -1345,7 +1359,12 @@ function MonthlyAllocationSection({
         <input type="checkbox" checked={confirm} onChange={(e) => setConfirm(e.target.checked)} />
         I independently confirmed the transfer in OrderPilot&apos;s receiving account and reviewed the exact invoice allocations.
       </label>
-      <Button disabled={!validation.isValid || !confirm || pending || loading || error} onClick={submit}>
+      {!payment.has_proof && (
+        <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800" role="alert">
+          <strong>Receipt evidence required:</strong> This payment claim cannot be verified without uploaded proof. The restaurant must upload proof before it can be verified.
+        </div>
+      )}
+      <Button disabled={!validation.isValid || !confirm || pending || loading || error || !payment.has_proof} onClick={submit}>
         {pending ? 'Verifying…' : 'Verify payment'}
       </Button>
     </section>

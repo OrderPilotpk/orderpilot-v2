@@ -8,6 +8,7 @@ use App\Models\BusinessBillingContract;
 use App\Models\BusinessBillingStatement;
 use App\Models\BusinessSubscription;
 use App\Models\CommercialPayment;
+use App\Models\CommercialPaymentProof;
 use App\Models\OrderBillingEntry;
 use App\Models\Plan;
 use App\Models\RestaurantOrder;
@@ -599,6 +600,20 @@ class UnifiedFinanceAdminApiTest extends TestCase
             'status' => 'pending_verification',
             'submitted_at' => $now,
             'submitted_by_type' => 'business_user',
+        ]);
+
+        CommercialPaymentProof::create([
+            'commercial_payment_id' => $ppoPay->id,
+            'business_id' => $bizA->id,
+            'storage_disk' => 'local',
+            'file_path' => 'private/test/' . $ppoPay->id . '.pdf',
+            'original_name' => 'receipt.pdf',
+            'mime_type' => 'application/pdf',
+            'file_size_bytes' => 1024,
+            'sha256' => hash('sha256', $ppoPay->id),
+            'uploaded_at' => $now,
+            'uploaded_by_type' => 'business_user',
+            'uploaded_by_id' => null,
         ]);
 
         $this->actingAs($this->superadmin)

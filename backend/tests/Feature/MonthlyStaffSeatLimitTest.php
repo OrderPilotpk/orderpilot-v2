@@ -97,12 +97,14 @@ class MonthlyStaffSeatLimitTest extends TestCase
             'features' => [],
         ]);
 
+        $now = CarbonImmutable::now();
+
         $vHigh = $planVersionService->create($plan->id, [
             'price_minor' => 1000000,
             'currency' => 'PKR',
             'staff_limit' => 5,
             'features_snapshot' => ['orders' => true],
-        ], CarbonImmutable::parse('2026-01-01 UTC'), 'High limit');
+        ], $now->subMonth(), 'High limit');
 
         $business = Business::create([
             'name' => 'Downgrade Biz',
@@ -110,8 +112,8 @@ class MonthlyStaffSeatLimitTest extends TestCase
             'type' => 'restaurant',
             'is_active' => true,
         ]);
-        app(BillingContractService::class)->create($business->id, BusinessBillingContract::MODEL_MONTHLY_SUBSCRIPTION, CarbonImmutable::parse('2026-01-01 UTC'), 'Monthly');
-        $sub = app(BusinessSubscriptionService::class)->startTrial($business->id, $vHigh->id, CarbonImmutable::parse('2026-01-01 UTC'));
+        app(BillingContractService::class)->create($business->id, BusinessBillingContract::MODEL_MONTHLY_SUBSCRIPTION, $now->subMonth(), 'Monthly');
+        $sub = app(BusinessSubscriptionService::class)->startTrial($business->id, $vHigh->id, $now);
 
         // Add 4 active members (within limit of 5)
         for ($i = 0; $i < 4; $i++) {
@@ -126,7 +128,7 @@ class MonthlyStaffSeatLimitTest extends TestCase
             'currency' => 'PKR',
             'staff_limit' => 2,
             'features_snapshot' => ['orders' => true],
-        ], CarbonImmutable::parse('2026-02-01 UTC'), 'Low limit');
+        ], $now, 'Low limit');
 
         $sub->update(['plan_version_id' => $vLow->id]);
 

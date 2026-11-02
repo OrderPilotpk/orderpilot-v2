@@ -1,5 +1,50 @@
 # Verbatim Error & Failed Attempt Drawer (DEBUG_LOG)
 
+### [2026-11-02] Entry ID: DUAL-BILLING-PAYMENTS-STAFF-001 | Component: @w-backend / @w-frontend / @w-superadmin / @w-finance
+- **Task**: D2.08 Payments & Staff: Hardened cross-ledger payment review lifecycle (PPO and Monthly), enforced server-side proof requirements and duplicate-action protection, verified staff-seat quota enforcement with downgrade semantics and concurrency row locks, and documented staff invitation delivery boundaries.
+- **Invariants Enforced**:
+  1. *Payment Proof Verification Gate*: Manual Monthly and PPO payment verification strictly requires immutable payment proof (`SUBSCRIPTION_PAYMENT_PROOF_REQUIRED` / `COMMERCIAL_PAYMENT_PROOF_REQUIRED`). Bypassing the SuperAdmin UI via direct API POST without proof is blocked with HTTP 422. Idempotency is preserved: re-verifying an already-verified payment replays successfully without error. The SuperAdmin Finance UI disables verification when proof is missing and alerts the administrator to guide the restaurant to upload proof from Settings → Billing.
+  2. *Multi-Ledger Allocation Integrity*: Allocation sums must strictly equal the payment amount (`ALLOCATION_TOTAL_MISMATCH`). Allocations exceeding statement or invoice outstanding balances are rejected (`OVERALLOCATION`). Cross-currency allocations are forbidden (`CURRENCY_MISMATCH`). Cross-tenant references are strictly blocked (`CROSS_TENANT_REFERENCE`). Monthly payments cannot allocate to PPO statements and PPO payments cannot allocate to Monthly invoices.
+  3. *Review Lifecycle & Double-Click Protection*: Rejection and reversal strictly require non-empty reasons (`REASON_REQUIRED`). Reversal restores outstanding balances and collection statuses (`unpaid`/`partial`), cancels unfunded scheduled model switches, and preserves audit logs. All SuperAdmin action dialogs disable submission buttons and show loading states (`Processing…`) to eliminate duplicate clicks.
+  4. *Staff Seat Quotas & Concurrency Locks*: Monthly businesses enforce staff seat limits from active plan versions via `BusinessStaffSeatService` under `Business::lockForUpdate()` database row locks. Inactive staff members do not consume seat quotas until activated. Note: local SQLite test runner lacks multi-process row locking harness; row-level lock concurrency is reported as UNVERIFIED.
+  5. *Plan Downgrade Semantics*: Downgrading to a plan with fewer seats preserves existing active staff members (`is_active = true`), but blocks additional additions/activations (`STAFF_LIMIT_EXCEEDED`) until active count falls below the new limit.
+  6. *Billing Model Isolation*: PPO businesses are exempt from Monthly version staff quotas and fall back to legacy plan/metadata limits.
+  7. *Staff Invitation Boundary Truth*: Tenant-facing staff invite endpoints (`/api/v1/staff/invite`, `/api/v1/business/members/invite`) do not exist and return 404. Fake invitation UI was not invented; staff invitation management is explicitly marked as NOT DELIVERED — out of current scope.
+- **Root Cause & Fix**:
+  1. `backend/app/Domain/CommercialBilling/CommercialPaymentService.php` & `CommercialBillingAdminController.php`:
+     - Added `$requireProof = true` parameter to `CommercialPaymentService::verify()`. When `$payment->status === CommercialPayment::STATUS_PENDING` and `$requireProof && ! $payment->proof()->exists()`, throws `CommercialAccountingException('COMMERCIAL_PAYMENT_PROOF_REQUIRED: Manual payment verification requires immutable payment proof evidence.')`.
+     - Direct API calls to `POST /api/v1/superadmin/commercial-billing/payments/{payment}/verify` enforce this guard and return HTTP 422.
+  2. `frontend/src/features/superadmin/finance/FinancePayments.tsx`:
+     - Added `No proof` badge to the unified payments table queue.
+     - Added missing proof notices to both PPO and Monthly payment review drawers.
+     - Enforced `disabled` state on the "Verify payment" button in `MonthlyAllocationSection` when `!payment.has_proof` alongside a clear guidance notice.
+     - Added double-click protection (`Processing…` label and disabled button state) during `isPending` in PPO and Monthly reject/reverse dialogs.
+  3. `backend/tests/Feature/MonthlyStaffSeatLimitTest.php`:
+     - Fixed pre-existing hardcoded January 2026 date in `test_downgrade_preserves_existing_members_but_blocks_additional_seats` to use `$now = CarbonImmutable::now()`, preventing trial expiry conflict with `BusinessServiceAccessPolicy::hasCurrentMonthlyAccess()`.
+  4. `backend/tests/Feature/UnifiedFinanceAdminApiTest.php`:
+     - Attached proof record to `$ppoPay` fixture in cross-model historical debt test so it satisfies the server-side proof guard.
+  5. `backend/tests/Feature/DualBillingPaymentReviewAndStaffTest.php`:
+     - Comprehensive feature test suite with 6 tests and 61 assertions covering:
+       - Monthly and PPO verification requiring proof via direct API and service, with idempotency on re-verification.
+       - Rejection of cross-model allocations (Monthly to PPO, PPO to Monthly).
+       - Allocation integrity guards (sum mismatch, cross-tenant, overallocation, currency mismatch).
+       - Rejection and reversal lifecycle with reason enforcement, state restoration, and audit logging.
+       - Staff seat limits (below limit, at capacity, inactive member activation, downgrade preservation, PPO isolation).
+       - Explicit verification that staff invitation endpoints are not delivered (404).
+- **Validation [PASS]**:
+  - `DualBillingPaymentReviewAndStaffTest.php`: 6/6 passed (61 assertions).
+  - `CommercialPaymentApiTest.php`: 6/6 passed (46 assertions).
+  - `MonthlyStaffSeatLimitTest.php`: 6/6 passed (30 assertions).
+  - `SubscriptionPaymentLifecycleTest.php`: 8/8 passed (36 assertions).
+  - `CommercialPaymentLifecycleTest.php`: 14/14 passed (63 assertions).
+  - `CommercialPaymentProofTest.php`: 7/7 passed (66 assertions).
+  - `UnifiedFinanceAdminApiTest.php`: 10/10 passed (116 assertions).
+  - `FinancePayments.interaction.test.tsx`: 6/6 passed.
+  - `FinanceUnifiedSuperadmin.test.tsx`: 12/12 passed.
+  - Production TypeScript & Vite build (`tsc && vite build`): PASS (0 errors, 54.65s).
+  - Whitespace check (`git diff --check`): PASS.
+- **Status**: SUCCESS / ACCEPTANCE GATE COMPLETE (READY FOR COMMIT).
+
 ### [2026-10-31] Entry ID: DUAL-BILLING-FINANCE-UNIFIED-001 | Component: @w-backend / @w-frontend / @w-superadmin / @w-finance
 - **Task**: D2.07 Unified Finance: Deliver one unified SuperAdmin Finance workspace with `All | PPO | Monthly` model filtering, authoritative multi-ledger financial totals, database-level pagination, and isolated model-aware payment reviews.
 - **Symptom / Invariants Enforced**:

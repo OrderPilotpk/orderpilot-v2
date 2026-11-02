@@ -219,7 +219,7 @@ final class CommercialBillingAdminController
             'allocations.*.amount_minor' => ['required', 'integer', 'min:1'],
         ]);
         try {
-            $this->payments->verify($payment, $data['allocations'], (string) $request->user()->id);
+            $this->payments->verify($payment, $data['allocations'], (string) $request->user()->id, true);
 
             return ApiResponse::success($this->paymentRead->adminPayment($payment));
         } catch (InvalidArgumentException|LogicException|CommercialAccountingException $exception) {
