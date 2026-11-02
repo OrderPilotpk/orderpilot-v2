@@ -49,7 +49,7 @@ Schedule::command('orderpilot:repair-knowledge')
     ->name('knowledge-state-reconciliation');
 
 Schedule::command('commercial:reconcile-order-billing')
-    ->hourly()
+    ->everyFifteenMinutes()
     ->timezone(config('app.timezone'))
     ->withoutOverlapping(15)
     ->onOneServer()
