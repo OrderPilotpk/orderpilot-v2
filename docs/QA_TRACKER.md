@@ -24,9 +24,9 @@ for p in P0 P1 P2; do for s in OPEN WIP BRANCH DECISION DONE WONTFIX; do printf 
 | | OPEN | WIP | BRANCH | DECISION | DONE | Total |
 |---|---|---|---|---|---|---|
 | **P0** | 3 | 0 | 15 | 1 | 0 | 19 |
-| **P1** | 32 | 0 | 15 | 2 | 0 | 49 |
+| **P1** | 31 | 0 | 16 | 2 | 0 | 49 |
 | **P2** | 35 | 0 | 3 | 0 | 0 | 38 |
-| **All** | 70 | 0 | 33 | 3 | 0 | **106** |
+| **All** | 69 | 0 | 34 | 3 | 0 | **106** |
 
 ## Already finished before this audit (merged into `develop`)
 
@@ -99,7 +99,7 @@ Not merged yet: routing fix `a4fe904` (SES-1), Phase A local tooling + local rec
 | DAT-M3 | P1 | Medium | S | OPEN | AUDITOR | Web orders skip the restaurant minimum order; idempotency key optional | |
 | DAT-L2 | P1 | Low-Med | M | OPEN | AUDITOR | No retention for messages, AI logs, receipts (only gateway events are pruned) | |
 | PRF-D1 | P1 | High | M | OPEN | VERIFIED | No Anthropic prompt caching on Bedrock (cached tokens = 0) | |
-| PRF-D4 | P1 | High | M | OPEN | AUDITOR | Menu re-queried on every storefront hit and every bot catalog call, no cache | |
+| PRF-D4 | P1 | High | M | BRANCH | VERIFIED | Menu re-queried on every storefront hit and every bot catalog call, no cache | `fix/prf-d4-menu-cache` (not in develop yet, waiting for the next batch) |
 | PRF-D5 | P1 | Med-High | M | OPEN | AUDITOR | `browse_catalog` returns the whole menu into the model context every time | |
 | PRF-D7 | P1 | Medium | S | OPEN | CHECK | `ShouldBroadcast` events queue wasted jobs while no broadcaster is configured | |
 | PRF-D9 | P1 | Medium | S | OPEN | CHECK | Cache, session and queue default to the database driver; confirm production uses Redis | |
@@ -370,3 +370,4 @@ Format: **Where** · **Problem** · **Fix**. File paths are under `backend/` unl
 | 2026-11-03 | DAT-H3 in develop: reconcile recovers all completed orders without a billing entry (90 day window, oldest first, every 15 min) and fails loudly on any still unbilled after 60 min. Retention for messages decided: 90 days (for SEC-B2). |
 | 2026-11-03 | SEC-B2 in develop (`7aca307`): audit events and logs no longer hold customer text, names, raw objects or full phones; 90 day message retention (scrub, rows kept). After deploy run once: `php artisan whatsapp:scrub-gateway-events`. Still open under DAT-L2: AI logs (prompts/replies), receipts and payment proofs have no retention yet. |
 | 2026-11-03 | DAT-H2 in develop: AI balance snapshot uses SQL SUM plus an index; same queries for 3 or 300 calls; checked on SQLite and PostgreSQL. |
+| 2026-11-03 | PRF-D4 on branch `fix/prf-d4-menu-cache` (menu cache, version token per business). To save Actions minutes, fixes now stay on branches and go to develop in one batch. |
