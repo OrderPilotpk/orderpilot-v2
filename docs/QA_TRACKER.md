@@ -24,9 +24,9 @@ for p in P0 P1 P2; do for s in OPEN WIP BRANCH DECISION DONE WONTFIX; do printf 
 | | OPEN | WIP | BRANCH | DECISION | DONE | Total |
 |---|---|---|---|---|---|---|
 | **P0** | 3 | 0 | 15 | 1 | 0 | 19 |
-| **P1** | 34 | 0 | 13 | 2 | 0 | 49 |
+| **P1** | 33 | 0 | 14 | 2 | 0 | 49 |
 | **P2** | 35 | 0 | 3 | 0 | 0 | 38 |
-| **All** | 72 | 0 | 31 | 3 | 0 | **106** |
+| **All** | 71 | 0 | 32 | 3 | 0 | **106** |
 
 ## Already finished before this audit (merged into `develop`)
 
@@ -85,7 +85,7 @@ Not merged yet: routing fix `a4fe904` (SES-1), Phase A local tooling + local rec
 | SEC-A3 | P1 | Medium | M | OPEN | AUDITOR | No per-account login lockout; superadmin has no 2FA | |
 | SEC-A4 | P1 | Medium | S-M | OPEN | AUDITOR | Account enumeration on signup; login timing differs for unknown users | |
 | SEC-A5 | P1 | Medium | S | OPEN | AUDITOR | Reset-code lockout can be used against a victim; no per-email throttle on forgot-password | |
-| SEC-B2 | P1 | High | M | OPEN | AUDITOR | Raw inbound WhatsApp payloads stored in plaintext; phone numbers logged; no retention | |
+| SEC-B2 | P1 | High | M | BRANCH | VERIFIED | Raw inbound WhatsApp payloads stored in plaintext; phone numbers logged; no retention | `fix/sec-b2-gateway-data` (in develop) |
 | SEC-B3 | P1 | Medium | S | OPEN | AUDITOR | Provider responses (OAuth, Graph, signed media URLs) logged on error | |
 | SEC-B4 | P1 | Medium | S-M | OPEN | AUDITOR | Inbound media: no size cap, no magic-byte check, unsanitised id in file name, audio stored in DB row | |
 | SEC-B5 | P1 | Medium | S | OPEN | AUDITOR | nginx: no security headers, no edge rate limit, 20 MB body limit on every route | |
@@ -368,3 +368,4 @@ Format: **Where** · **Problem** · **Fix**. File paths are under `backend/` unl
 | 2026-11-03 | BIL-T1 fixed in develop (`isAiEnabled()` now checks the trial); staging cost measured: 43 messages = $0.0197 (about 0.13 PKR each). Opening-hours setting verified working (tester error). PKR cost column is 0 in staging (check before production). |
 | 2026-11-03 | Staging FX rate recorded (1 USD = 276 PKR, 2026-10-01 to 2026-12-01); pkr cost now fills in (43+ messages = about 6 PKR). 104 older calls (before 1 Oct) stay unresolved_fx, test data only. Added OPS-FX1. |
 | 2026-11-03 | DAT-H3 in develop: reconcile recovers all completed orders without a billing entry (90 day window, oldest first, every 15 min) and fails loudly on any still unbilled after 60 min. Retention for messages decided: 90 days (for SEC-B2). |
+| 2026-11-03 | SEC-B2 in develop (`7aca307`): audit events and logs no longer hold customer text, names, raw objects or full phones; 90 day message retention (scrub, rows kept). After deploy run once: `php artisan whatsapp:scrub-gateway-events`. Still open under DAT-L2: AI logs (prompts/replies), receipts and payment proofs have no retention yet. |
