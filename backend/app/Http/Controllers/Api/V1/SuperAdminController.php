@@ -894,19 +894,25 @@ class SuperAdminController extends Controller
      */
     public function approveBusiness(Request $request, string $id): JsonResponse
     {
+        $business = Business::query()->whereKey($id)->firstOrFail();
+        $requestMetadata = $business->metadata['subscription_billing_request'] ?? null;
+        $hasMonthlyRequest = is_array($requestMetadata) && (($requestMetadata['billing_model'] ?? null) === BusinessBillingContract::MODEL_MONTHLY_SUBSCRIPTION);
+
         $data = $request->validate([
-            'billing_model' => ['required', 'string', Rule::in(BusinessBillingContract::BILLING_MODELS)],
+            'billing_model' => [$hasMonthlyRequest ? 'required' : 'nullable', 'string', Rule::in(BusinessBillingContract::BILLING_MODELS)],
             'plan_id' => ['nullable', 'string'],
             'plan_version_id' => ['nullable', 'uuid'],
             'trial_days' => ['nullable', 'integer', 'min:0', 'max:365'],
         ]);
 
-        if ($data['billing_model'] === BusinessBillingContract::MODEL_MONTHLY_SUBSCRIPTION) {
+        $billingModel = $data['billing_model'] ?? BusinessBillingContract::MODEL_PAY_PER_ORDER;
+
+        if ($billingModel === BusinessBillingContract::MODEL_MONTHLY_SUBSCRIPTION) {
             return $this->approveMonthlyBusiness($id, $data, (string) $request->user()->id);
         }
 
         try {
-            $result = DB::transaction(function () use ($id, $data, $request): array {
+            $result = DB::transaction(function () use ($id, $data, $billingModel, $request): array {
                 $business = Business::query()->whereKey($id)->lockForUpdate()->firstOrFail();
                 $approvalAt = now();
 
@@ -918,14 +924,23 @@ class SuperAdminController extends Controller
                 if ($business->approval_status === 'approved' && (bool) $business->is_active) {
                     $contract = $this->provisionInitialBillingContract(
                         $business,
-                        $data['billing_model'],
+                        $billingModel,
                         $approvalAt,
                         (string) $request->user()->id,
                         'Initial billing model provisioned during SuperAdmin approval',
                         false,
                     );
 
-                    return ['business' => $business, 'contract' => $contract, 'already_approved' => true];
+                    $pricingResult = app(\App\Domain\CommercialBilling\CommercialPricingProvisioner::class)
+                        ->applyPlatformTemplate($business, $approvalAt, $business->trial_ends_at ?? $approvalAt, (string) $request->user()?->id);
+
+                    return [
+                        'business' => $business,
+                        'contract' => $contract,
+                        'already_approved' => true,
+                        'pricing_result' => $pricingResult,
+                        'trial_days' => 0,
+                    ];
                 }
 
                 if ($business->approval_status !== 'pending' || (bool) $business->is_active) {
@@ -934,7 +949,7 @@ class SuperAdminController extends Controller
 
                 $contract = $this->provisionInitialBillingContract(
                     $business,
-                    $data['billing_model'],
+                    $billingModel,
                     $approvalAt,
                     (string) $request->user()->id,
                     'Initial billing model provisioned during SuperAdmin approval',
@@ -972,7 +987,17 @@ class SuperAdminController extends Controller
                     'trial_ends_at' => $trialEndsAt,
                 ])->save();
 
-                return ['business' => $business, 'contract' => $contract, 'already_approved' => false];
+                // The restaurant gets its commercial pricing now (free during the trial, the platform rate after it).
+                $pricingResult = app(\App\Domain\CommercialBilling\CommercialPricingProvisioner::class)
+                    ->applyPlatformTemplate($business, $approvalAt, $trialEndsAt, (string) $request->user()?->id);
+
+                return [
+                    'business' => $business,
+                    'contract' => $contract,
+                    'already_approved' => false,
+                    'pricing_result' => $pricingResult,
+                    'trial_days' => $trialDays,
+                ];
             });
         } catch (LogicException $exception) {
             if ($exception->getMessage() === 'BILLING_MODEL_MISMATCH') {
@@ -996,6 +1021,18 @@ class SuperAdminController extends Controller
 
         /** @var Business $business */
         $business = $result['business'];
+        $pricingResult = $result['pricing_result'] ?? null;
+        $pricingNote = match ($pricingResult) {
+            \App\Domain\CommercialBilling\CommercialPricingProvisioner::APPLIED => ' Commercial pricing was applied from the platform template.',
+            \App\Domain\CommercialBilling\CommercialPricingProvisioner::TEMPLATE_NOT_CONFIGURED => ' WARNING: the platform pricing template is not configured, so this restaurant has no commercial pricing yet. Set the template or add its pricing by hand.',
+            \App\Domain\CommercialBilling\CommercialPricingProvisioner::FAILED => ' WARNING: commercial pricing could not be applied. Add the pricing of this restaurant by hand.',
+            default => '',
+        };
+
+        $trialDays = $result['trial_days'] ?? 0;
+        $baseMessage = $result['already_approved']
+            ? "Business {$business->name} was already approved with the requested billing model."
+            : "Registration approved! {$trialDays}-day free trial on Business Plan activated for {$business->name}.";
 
         return ApiResponse::success([
             'id' => $business->id,
@@ -1004,9 +1041,8 @@ class SuperAdminController extends Controller
             'is_active' => (bool) $business->is_active,
             'trial_ends_at' => $business->trial_ends_at?->toIso8601String(),
             'billing_model' => $result['contract']->billing_model,
-            'message' => $result['already_approved']
-                ? "Business {$business->name} was already approved with the requested billing model."
-                : "Registration approved and Pay Per Order billing provisioned for {$business->name}.",
+            'commercial_pricing' => $pricingResult,
+            'message' => "{$baseMessage}{$pricingNote}",
         ]);
     }
 

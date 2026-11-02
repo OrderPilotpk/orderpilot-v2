@@ -134,10 +134,15 @@ class WorkspaceController extends Controller
             'fallback_message' => 'sometimes|nullable|string',
             'voice_note_message' => 'sometimes|nullable|string|max:500',
             'logo_url' => 'sometimes|nullable|string',
-            'hours' => 'sometimes|array',
-            'hours.*.day_of_week' => 'required_with:hours|integer|min:0|max:6',
-            'hours.*.open_time' => 'required_with:hours|string',
-            'hours.*.close_time' => 'required_with:hours|string',
+            'hours' => ['sometimes', 'array', 'max:7', function ($attribute, $value, $fail) {
+                // A full week with every day closed would make the restaurant closed forever (orders refused).
+                if (is_array($value) && count($value) === 7 && collect($value)->every(fn ($day) => ! empty($day['is_closed']))) {
+                    $fail('At least one day must be open.');
+                }
+            }],
+            'hours.*.day_of_week' => 'required_with:hours|integer|between:0,6|distinct',
+            'hours.*.open_time' => 'required_with:hours|date_format:H:i,H:i:s',
+            'hours.*.close_time' => 'required_with:hours|date_format:H:i,H:i:s',
             'hours.*.is_closed' => 'required_with:hours|boolean',
         ]);
 

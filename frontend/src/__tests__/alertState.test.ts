@@ -35,8 +35,9 @@ describe('deriveAlerts: what needs the owner right now', () => {
   });
 
   it('is derived from the current state, so a reload does not lose it and nothing is treated as old', () => {
-    const first = deriveAlerts([order()], [], new Set());
-    const afterReload = deriveAlerts([order()], [], new Set());
+    const waiting = order();
+    const first = deriveAlerts([waiting], [], new Set());
+    const afterReload = deriveAlerts([{ ...waiting }], [], new Set());
 
     expect(afterReload).toEqual(first);
   });

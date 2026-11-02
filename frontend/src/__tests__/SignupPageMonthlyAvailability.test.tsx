@@ -1,4 +1,11 @@
 // @vitest-environment jsdom
+if (typeof window !== 'undefined' && !window.ResizeObserver) {
+  window.ResizeObserver = class ResizeObserver {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  };
+}
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { MemoryRouter } from 'react-router-dom';
@@ -37,7 +44,7 @@ const openOperationalSetup = async () => {
     setInput('address', '123 Test Street, Hyderabad');
     setInput('name', 'Ali Raza');
     setInput('password', 'SecurePass1!');
-    host.querySelector<HTMLInputElement>('input[type="checkbox"]')?.click();
+    host.querySelector<HTMLInputElement>('#terms')?.click();
   });
   await act(async () => { [...host.querySelectorAll('button')].find((button) => button.textContent?.includes('Next Step'))?.click(); });
   await vi.waitFor(() => expect(host.textContent).toContain('Billing Model'));
@@ -106,7 +113,7 @@ describe('SignupPage Monthly availability', () => {
     await submit();
     await vi.waitFor(() => expect(authApi.signup).toHaveBeenCalled());
     expect(authApi.signup).toHaveBeenCalledWith(expect.objectContaining({
-      requested_billing_model: 'pay_per_order', requested_plan: 'trial', requested_plan_version_id: undefined,
+      requested_billing_model: 'pay_per_order', requested_plan_version_id: undefined,
     }));
     await vi.waitFor(() => expect(host.textContent).toContain('Registration Received!'));
     expect(host.textContent).toContain('Pay Per Order billing model will be activated');

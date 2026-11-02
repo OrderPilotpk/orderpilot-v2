@@ -113,8 +113,8 @@ class AuthService
                     BusinessHour::create([
                         'business_id' => $business->id,
                         'day_of_week' => $hourData['day_of_week'],
-                        'open_time' => $hourData['open_time'],
-                        'close_time' => $hourData['close_time'],
+                        'open_time' => WorkspaceService::normalizeClockTime($hourData['open_time']) ?? $hourData['open_time'],
+                        'close_time' => WorkspaceService::normalizeClockTime($hourData['close_time']) ?? $hourData['close_time'],
                         'is_closed' => (bool) ($hourData['is_closed'] ?? false),
                     ]);
                 }

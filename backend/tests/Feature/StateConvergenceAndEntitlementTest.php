@@ -214,8 +214,8 @@ class StateConvergenceAndEntitlementTest extends TestCase
         $savedRows = BusinessHour::where('business_id', $business->id)->get();
         $this->assertCount(7, $savedRows);
         foreach ($savedRows as $row) {
-            $this->assertSame('12:00', $row->open_time);
-            $this->assertSame('00:00', $row->close_time);
+            $this->assertSame('12:00:00', $row->open_time);
+            $this->assertSame('00:00:00', $row->close_time);
         }
     }
 
