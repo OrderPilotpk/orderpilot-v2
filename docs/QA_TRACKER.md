@@ -24,9 +24,9 @@ for p in P0 P1 P2; do for s in OPEN WIP BRANCH DECISION DONE WONTFIX; do printf 
 | | OPEN | WIP | BRANCH | DECISION | DONE | Total |
 |---|---|---|---|---|---|---|
 | **P0** | 3 | 0 | 15 | 1 | 0 | 19 |
-| **P1** | 31 | 0 | 16 | 2 | 0 | 49 |
+| **P1** | 30 | 0 | 17 | 2 | 0 | 49 |
 | **P2** | 35 | 0 | 3 | 0 | 0 | 38 |
-| **All** | 69 | 0 | 34 | 3 | 0 | **106** |
+| **All** | 68 | 0 | 35 | 3 | 0 | **106** |
 
 ## Already finished before this audit (merged into `develop`)
 
@@ -111,7 +111,7 @@ Not merged yet: routing fix `a4fe904` (SES-1), Phase A local tooling + local rec
 | OPS-F6 | P1 | Medium | M | OPEN | VERIFIED | Frontend has no ESLint config or lint/typecheck scripts; loose TS settings | |
 | OPS-F7 | P1 | Medium | M | OPEN | AUDITOR | Vulnerable JS dependencies, including `xlsx` with no fix | |
 | OPS-F8 | P1 | Medium | S | OPEN | VERIFIED | Deploy workflow prints OIDC claims, hard-codes account IDs; `checkout@v7` unconfirmed | |
-| OPS-F9 | P1 | Medium | M | OPEN | CHECK | Backend deploy takes ~20 min: sequential steps, no image build cache | |
+| OPS-F9 | P1 | Medium | M | BRANCH | VERIFIED | Backend deploy takes ~20 min: sequential steps, no image build cache | `fix/ops-f9-deploy-speed` (not in develop yet; the first deploy after it is a full build and is the real test) |
 | BOT-E3 | P1 | Medium | S | OPEN | AUDITOR | AI job is dispatched inside the DB transaction (rarely loses a message) | |
 | BOT-E4 | P1 | Medium | S-M | BRANCH | AUDITOR | Reactions, stickers, locations get an error reply and flag the chat | `fix/non-text-messages` @ `c35d820` (in `release/qa-batch-2`) |
 | BOT-E6 | P1 | Medium | S | OPEN | AUDITOR | Kernel never expires idle sessions or stale carts | |
@@ -371,3 +371,4 @@ Format: **Where** · **Problem** · **Fix**. File paths are under `backend/` unl
 | 2026-11-03 | SEC-B2 in develop (`7aca307`): audit events and logs no longer hold customer text, names, raw objects or full phones; 90 day message retention (scrub, rows kept). After deploy run once: `php artisan whatsapp:scrub-gateway-events`. Still open under DAT-L2: AI logs (prompts/replies), receipts and payment proofs have no retention yet. |
 | 2026-11-03 | DAT-H2 in develop: AI balance snapshot uses SQL SUM plus an index; same queries for 3 or 300 calls; checked on SQLite and PostgreSQL. |
 | 2026-11-03 | PRF-D4 on branch `fix/prf-d4-menu-cache` (menu cache, version token per business). To save Actions minutes, fixes now stay on branches and go to develop in one batch. |
+| 2026-11-03 | OPS-F9 on branch `fix/ops-f9-deploy-speed` (backend deploy: no frontend/webui build, composer cache, docker layer cache, one ECS wait). The same changes are still to be copied to the production workflow before launch. |
