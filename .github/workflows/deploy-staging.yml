@@ -46,6 +46,8 @@ permissions:
   contents: read
 
 jobs:
+  # Only the backend is deployed here (see the paths filter above). The frontend and the WebUI have their own
+  # deploy workflows that test and build them, so they are not built again for a backend deploy.
   validation:
     name: Required staging checks
     runs-on: ubuntu-latest
@@ -56,25 +58,20 @@ jobs:
           php-version: '8.3'
           extensions: pdo, pdo_sqlite, mbstring, intl, bcmath, redis
           coverage: none
+      - name: Find the Composer cache folder
+        id: composer-cache
+        run: echo "dir=$(composer config cache-files-dir)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@v4
+        with:
+          path: ${{ steps.composer-cache.outputs.dir }}
+          key: composer-${{ hashFiles('backend/composer.lock') }}
+          restore-keys: composer-
       - name: Backend tests
         working-directory: backend
         env:
           DB_CONNECTION: sqlite
           DB_DATABASE: ':memory:'
         run: composer install --no-interaction --prefer-dist --optimize-autoloader && cp .env.example .env && php artisan key:generate && php artisan test
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 20
-          cache: npm
-          cache-dependency-path: |
-            frontend/package-lock.json
-            webui/package-lock.json
-      - name: Frontend tests and build
-        working-directory: frontend
-        run: npm ci && npm test && npm run build
-      - name: WebUI lint and build
-        working-directory: webui
-        run: npm ci && npm run lint && npm run build
 
   deploy-staging:
     name: Build & Deploy Backend to AWS ECS (Staging)
@@ -668,7 +665,10 @@ jobs:
           ECR_REPOSITORY: ${{ vars.STAGING_ECR_REPOSITORY }}
           IMAGE_TAG: ${{ github.sha }}
         run: |
-          docker build -f backend/Dockerfile.aws -t $ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG -t $ECR_REGISTRY/$ECR_REPOSITORY:staging-latest backend
+          # Reuse the layers of the last pushed image (PHP extensions, Composer packages) instead of building
+          # them again; the first build after this change is a full one and stores the cache information.
+          docker pull $ECR_REGISTRY/$ECR_REPOSITORY:staging-latest || true
+          DOCKER_BUILDKIT=1 docker build --build-arg BUILDKIT_INLINE_CACHE=1 --cache-from $ECR_REGISTRY/$ECR_REPOSITORY:staging-latest -f backend/Dockerfile.aws -t $ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG -t $ECR_REGISTRY/$ECR_REPOSITORY:staging-latest backend
           docker push $ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG
           docker push $ECR_REGISTRY/$ECR_REPOSITORY:staging-latest
           echo "image=$ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG" >> $GITHUB_OUTPUT
@@ -780,11 +780,7 @@ jobs:
             --task-definition "$TASK_DEF_ARN" \
             --force-new-deployment
 
-          echo "Waiting for ECS service stability..."
-          aws ecs wait services-stable \
-            --cluster "$ECS_CLUSTER" \
-            --services "$ECS_API_SERVICE"
-          echo "✅ ECS service successfully updated and stable."
+          echo "API deployment started; stability is checked once for API, worker and scheduler below."
 
       - name: Render Amazon ECS Task Definition for Staging Worker
         id: render-worker-task-def
@@ -811,11 +807,7 @@ jobs:
             --task-definition "$WORKER_TASK_DEF_ARN" \
             --force-new-deployment
 
-          echo "Waiting for Staging Worker ECS service stability..."
-          aws ecs wait services-stable \
-            --cluster "$ECS_CLUSTER" \
-            --services "$ECS_WORKER_SERVICE"
-          echo "✅ Staging Worker ECS service successfully updated and stable."
+          echo "Worker deployment started; stability is checked once below."
 
       - name: Render Amazon ECS Task Definition for Staging Scheduler
         id: render-scheduler-task-def
@@ -831,7 +823,22 @@ jobs:
           task-definition: ${{ steps.render-scheduler-task-def.outputs.task-definition }}
           service: ${{ vars.STAGING_ECS_SCHEDULER_SERVICE }}
           cluster: ${{ vars.STAGING_ECS_CLUSTER }}
-          wait-for-service-stability: true
+          wait-for-service-stability: false
+
+      - name: Wait for API, Worker and Scheduler to be stable
+        env:
+          ECS_CLUSTER: ${{ vars.STAGING_ECS_CLUSTER }}
+          ECS_API_SERVICE: ${{ vars.STAGING_ECS_API_SERVICE }}
+          ECS_WORKER_SERVICE: orderpilot-worker-staging-service
+          ECS_SCHEDULER_SERVICE: ${{ vars.STAGING_ECS_SCHEDULER_SERVICE }}
+        run: |
+          # The three services roll out at the same time; one wait covers all of them (a runner that waits
+          # three times in a row is billed for every minute of it).
+          echo "Waiting for ECS services to be stable..."
+          aws ecs wait services-stable \
+            --cluster "$ECS_CLUSTER" \
+            --services "$ECS_API_SERVICE" "$ECS_WORKER_SERVICE" "$ECS_SCHEDULER_SERVICE"
+          echo "API, Worker and Scheduler are stable."
 
       - name: Enforce a single staging scheduler task
         env:
