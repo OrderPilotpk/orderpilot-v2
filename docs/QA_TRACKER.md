@@ -24,9 +24,9 @@ for p in P0 P1 P2; do for s in OPEN WIP BRANCH DECISION DONE WONTFIX; do printf 
 | | OPEN | WIP | BRANCH | DECISION | DONE | Total |
 |---|---|---|---|---|---|---|
 | **P0** | 3 | 0 | 15 | 1 | 0 | 19 |
-| **P1** | 29 | 0 | 19 | 2 | 0 | 50 |
+| **P1** | 28 | 0 | 20 | 2 | 0 | 50 |
 | **P2** | 35 | 0 | 3 | 0 | 0 | 38 |
-| **All** | 67 | 0 | 37 | 3 | 0 | **107** |
+| **All** | 66 | 0 | 38 | 3 | 0 | **107** |
 
 ## Already finished before this audit (merged into `develop`)
 
@@ -92,7 +92,7 @@ Not merged yet: routing fix `a4fe904` (SES-1), Phase A local tooling + local rec
 | SEC-B6 | P1 | Medium | S | OPEN | AUDITOR | Order-tracking throttle ignores web orders; token also accepted in the query string | |
 | SEC-B7 | P1 | Medium | S | BRANCH | VERIFIED | Missing throttle on public menu GETs and both webhook endpoints | `fix/sec-b7-b5-throttles` (not in develop yet) |
 | SEC-B9 | P1 | Low | S | OPEN | AUDITOR | Meta `permissions`/`catalog` callbacks point at `/api/webhooks/whatsapp`, which does not exist | |
-| SEC-B10 | P1 | Medium | S | OPEN | VERIFIED | `trustProxies(at: '*')` trusts any X-Forwarded-For, so a client can change its address per request and slip past every address-based limit (and the audit trail shows the wrong address). Needs the real front door: ALB only, or Cloudflare/CloudFront in front. Then trust only that range | not started |
+| SEC-B10 | P1 | Medium | S | BRANCH | VERIFIED | `trustProxies(at: '*')` trusts any X-Forwarded-For, so a client can change its address per request and slip past every address-based limit (and the audit trail shows the wrong address). Needs the real front door: ALB only, or Cloudflare/CloudFront in front. Then trust only that range | `fix/sec-b10-trusted-proxies` (built on fix/sec-b7-b5-throttles; DNS shows api and staging-api go straight to the ALB, Cloudflare proxy off). After deploy check the limit is per real client, not shared |
 | DAT-H2 | P1 | High | S-M | BRANCH | VERIFIED | AI balance snapshot loads every provider-call row into PHP inside a lock | `fix/dat-h2-ai-balance` (in develop) |
 | DAT-H3 | P1 | High | S | BRANCH | VERIFIED | Commercial fee is lost if the billing job is missed for more than 72 h | `fix/dat-h3-billing-watermark` (in develop) |
 | DAT-M1 | P1 | Medium | M | OPEN | AUDITOR | Cancelling a paid order leaves `payment_status=paid`, no refund state | |
@@ -374,3 +374,4 @@ Format: **Where** · **Problem** · **Fix**. File paths are under `backend/` unl
 | 2026-11-03 | PRF-D4 on branch `fix/prf-d4-menu-cache` (menu cache, version token per business). To save Actions minutes, fixes now stay on branches and go to develop in one batch. |
 | 2026-11-03 | OPS-F9 on branch `fix/ops-f9-deploy-speed` (backend deploy: no frontend/webui build, composer cache, docker layer cache, one ECS wait). The same changes are still to be copied to the production workflow before launch. |
 | 2026-11-03 | SEC-B7 and SEC-B5 on branch `fix/sec-b7-b5-throttles`. Done: limits on public menu, Meta webhook and the internal route; API-wide ceiling; nginx headers, version hidden, timeouts. Not done on purpose: nginx limit_req (it would count the load balancer as one client until SEC-B10 is solved) and a smaller nginx body limit (several routes need 20 MB uploads; Laravel validates each upload). Added SEC-B10. |
+| 2026-11-03 | SEC-B10 on branch `fix/sec-b10-trusted-proxies`. DNS export confirms api and staging-api are CNAMEs to the ALB with the Cloudflare proxy off, so the real client address is the last entry of X-Forwarded-For. |
