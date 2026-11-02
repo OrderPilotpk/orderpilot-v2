@@ -24,9 +24,9 @@ for p in P0 P1 P2; do for s in OPEN WIP BRANCH DECISION DONE WONTFIX; do printf 
 | | OPEN | WIP | BRANCH | DECISION | DONE | Total |
 |---|---|---|---|---|---|---|
 | **P0** | 3 | 0 | 15 | 1 | 0 | 19 |
-| **P1** | 35 | 0 | 12 | 2 | 0 | 49 |
+| **P1** | 34 | 0 | 13 | 2 | 0 | 49 |
 | **P2** | 35 | 0 | 3 | 0 | 0 | 38 |
-| **All** | 73 | 0 | 30 | 3 | 0 | **106** |
+| **All** | 72 | 0 | 31 | 3 | 0 | **106** |
 
 ## Already finished before this audit (merged into `develop`)
 
@@ -367,3 +367,4 @@ Format: **Where** · **Problem** · **Fix**. File paths are under `backend/` unl
 | 2026-11-02 | Staging deployed from develop (`be0112d`, then `d29745f`); verify-staging all PASS; first live kernel order on staging works with Haiku. Found: BIL-T1, BOT-F1, BOT-F2; IAM role needed Haiku (done in AWS by owner). |
 | 2026-11-03 | BIL-T1 fixed in develop (`isAiEnabled()` now checks the trial); staging cost measured: 43 messages = $0.0197 (about 0.13 PKR each). Opening-hours setting verified working (tester error). PKR cost column is 0 in staging (check before production). |
 | 2026-11-03 | Staging FX rate recorded (1 USD = 276 PKR, 2026-10-01 to 2026-12-01); pkr cost now fills in (43+ messages = about 6 PKR). 104 older calls (before 1 Oct) stay unresolved_fx, test data only. Added OPS-FX1. |
+| 2026-11-03 | DAT-H3 in develop: reconcile recovers all completed orders without a billing entry (90 day window, oldest first, every 15 min) and fails loudly on any still unbilled after 60 min. Retention for messages decided: 90 days (for SEC-B2). |
