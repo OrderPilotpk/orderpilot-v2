@@ -12,7 +12,20 @@ return Application::configure(basePath: dirname(__DIR__))
         health: '/up',
     )
     ->withMiddleware(function (Middleware $middleware) {
-        $middleware->trustProxies(at: '*');
+        // Only the AWS load balancer is trusted to say who the client is. It sits in the VPC (private address
+        // ranges) and adds the real client address at the END of X-Forwarded-For, so the address list a client
+        // sends itself cannot change who it is. Trusting every sender ('*') let a client pick its own address and
+        // walk around every address-based limit. TRUSTED_PROXIES (comma separated) replaces the default ranges;
+        // the loopback entries are for local development behind a tunnel.
+        $middleware->trustProxies(
+            at: array_values(array_filter(array_map('trim', explode(',', (string) env(
+                'TRUSTED_PROXIES',
+                '10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,100.64.0.0/10,127.0.0.1,::1'
+            ))))),
+            headers: \Illuminate\Http\Request::HEADER_X_FORWARDED_AWS_ELB
+        );
+        // A ceiling for every API route, on top of the tighter limits some routes set for themselves ('api' limiter, AppServiceProvider).
+        $middleware->throttleApi('api');
         $middleware->redirectGuestsTo(fn (\Illuminate\Http\Request $request) => null);
         $middleware->prepend(\App\Http\Middleware\StorefrontCustomDomainCors::class);
         $middleware->prepend(\App\Http\Middleware\SetTokenFromCookie::class);

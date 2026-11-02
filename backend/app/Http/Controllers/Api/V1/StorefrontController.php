@@ -6,6 +6,7 @@ use App\Domain\CommercialBilling\CommercialOrderIntakeGuard;
 use App\Domain\CommercialBilling\CommercialOrderRestrictedException;
 use App\Domain\MultiTenancy\CurrentBusinessResolver;
 use App\Domain\Restaurant\Services\CustomerMetricsService;
+use App\Domain\Restaurant\Services\MenuCache;
 use App\Domain\Restaurant\Services\RestaurantOrderChangeRequestService;
 use App\Domain\Restaurant\Services\RestaurantOrderService;
 use App\Domain\Restaurant\Services\RestaurantTableServiceRequestService;
@@ -135,6 +136,26 @@ class StorefrontController extends Controller
                 : (array_key_exists('pickup_enabled', $meta) ? (bool) $meta['pickup_enabled'] : true),
         ];
 
+        // 2-4. Categories, products and deals come from the shared menu cache; a menu change refreshes it.
+        $catalog = MenuCache::remember($business->id, 'storefront', fn () => $this->buildMenuCatalog($business));
+
+        return ApiResponse::success([
+            'restaurant' => $restaurant,
+            'categories' => $catalog['categories'],
+            'products' => $catalog['products'],
+            'deals' => $catalog['deals'],
+        ]);
+    }
+
+    /**
+     * The menu part of the storefront response: active categories with item counts, available products with
+     * variants and add-ons, and deals whose items are all available. Cached per business by menu()
+     * (about a dozen queries otherwise on every visit).
+     *
+     * @return array{categories: array, products: array, deals: array}
+     */
+    private function buildMenuCatalog(Business $business): array
+    {
         // 2. Categories with active item counts
         $categories = MenuCategory::where('business_id', $business->id)
             ->where('is_active', true)
@@ -233,12 +254,11 @@ class StorefrontController extends Controller
                 ];
             })->values();
 
-        return ApiResponse::success([
-            'restaurant' => $restaurant,
-            'categories' => $formattedCategories,
-            'products' => $formattedProducts,
-            'deals' => $deals,
-        ]);
+        return [
+            'categories' => $formattedCategories->all(),
+            'products' => $formattedProducts->all(),
+            'deals' => $deals->all(),
+        ];
     }
 
     /**

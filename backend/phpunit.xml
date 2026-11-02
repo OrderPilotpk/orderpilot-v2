@@ -19,6 +19,7 @@
     </source>
     <php>
         <env name="APP_ENV" value="testing"/>
+        <env name="APP_URL" value="http://localhost"/>
         <!-- Agent flags are off unless a test enables them; never inherit a local .env. -->
         <env name="AGENT_KERNEL_ENABLED" value="false"/>
         <env name="AGENT_ORDERING_ENABLED" value="false"/>

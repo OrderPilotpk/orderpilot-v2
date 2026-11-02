@@ -46,8 +46,9 @@ Route::prefix('v1')->group(function () {
     Route::get('subscription-billing/plans', [SubscriptionBillingController::class, 'plans'])->middleware('throttle:60,1');
 
     // Public Meta WhatsApp Cloud API Webhooks
-    Route::get('whatsapp/meta-webhook', [MetaWebhookController::class, 'verify']);
-    Route::post('whatsapp/meta-webhook', [MetaWebhookController::class, 'handle']);
+    // Meta sends from a small pool of addresses and in bursts: the limits are high, but not unlimited.
+    Route::get('whatsapp/meta-webhook', [MetaWebhookController::class, 'verify'])->middleware('throttle:60,1');
+    Route::post('whatsapp/meta-webhook', [MetaWebhookController::class, 'handle'])->middleware('throttle:1200,1');
 
     // Public Authentication
     Route::prefix('auth')->middleware('throttle:10,1')->group(function () {
@@ -70,8 +71,9 @@ Route::prefix('v1')->group(function () {
 
     // Public Customer Storefront
     Route::prefix('storefront')->group(function () {
-        Route::get('resolve', [StorefrontController::class, 'resolveHost']);
-        Route::get('{slug}/menu', [StorefrontController::class, 'menu']);
+        // Public pages: generous (phones on one mobile network share an address), but a flood is stopped.
+        Route::get('resolve', [StorefrontController::class, 'resolveHost'])->middleware('throttle:120,1');
+        Route::get('{slug}/menu', [StorefrontController::class, 'menu'])->middleware('throttle:240,1');
         Route::get('{slug}/table/validate', [StorefrontController::class, 'validateTableToken'])->middleware('throttle:60,1');
         Route::post('{slug}/table/session/resolve', [StorefrontController::class, 'resolveTableSession'])->middleware('throttle:30,1');
         Route::get('{slug}/table/session', [StorefrontController::class, 'tableSessionHub'])->middleware('throttle:60,1');
@@ -507,5 +509,5 @@ Route::prefix('internal/v1')->group(function () {
     });
 
     // Baileys Gateway Webhooks
-    Route::post('whatsapp/events', [WhatsAppEventWebhookController::class, 'handle']);
+    Route::post('whatsapp/events', [WhatsAppEventWebhookController::class, 'handle'])->middleware('throttle:1200,1');
 });
