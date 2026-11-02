@@ -899,7 +899,7 @@ class SuperAdminController extends Controller
         $hasMonthlyRequest = is_array($requestMetadata) && (($requestMetadata['billing_model'] ?? null) === BusinessBillingContract::MODEL_MONTHLY_SUBSCRIPTION);
 
         $data = $request->validate([
-            'billing_model' => [$hasMonthlyRequest ? 'required' : 'nullable', 'string', Rule::in(BusinessBillingContract::BILLING_MODELS)],
+            'billing_model' => [$hasMonthlyRequest ? 'required' : 'required_without:plan_id', 'nullable', 'string', Rule::in(BusinessBillingContract::BILLING_MODELS)],
             'plan_id' => ['nullable', 'string'],
             'plan_version_id' => ['nullable', 'uuid'],
             'trial_days' => ['nullable', 'integer', 'min:0', 'max:365'],
