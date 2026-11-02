@@ -111,7 +111,7 @@ class CommercialAdminReceivablesAndOverviewTest extends TestCase
             'outstanding_minor' => 4000,
             'currency' => 'PKR',
             'finalized_at' => Carbon::parse('2026-10-08 00:00:00', 'UTC'),
-            'due_at' => Carbon::parse('2026-11-01 00:00:00', 'UTC'), // future due date!
+            'due_at' => now()->addYear(), // future due date, always ahead of today
         ]);
 
         // Create October entries for Business A:
@@ -196,7 +196,7 @@ class CommercialAdminReceivablesAndOverviewTest extends TestCase
         $response->assertJsonPath('data.receivables.outstanding_statement_count', 2);
 
         // 3. Overdue requires finalized, outstanding > 0, due_at < now:
-        // Only August BizA (due 2026-08-15) is overdue (5000 minor). BizB (due 2026-11-01) is future due.
+        // Only August BizA (due 2026-08-15) is overdue (5000 minor). BizB (due a year from now) is future due.
         $response->assertJsonPath('data.receivables.overdue.minor', 5000);
         $response->assertJsonPath('data.receivables.overdue_statement_count', 1);
 
