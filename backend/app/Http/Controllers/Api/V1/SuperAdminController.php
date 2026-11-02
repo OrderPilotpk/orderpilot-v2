@@ -732,10 +732,21 @@ class SuperAdminController extends Controller
 
         $trialDays = (int) $request->input('trial_days', app(PlatformSettingsService::class)->getTrialDays());
 
+        $approvedAt = now();
         $business->approval_status = 'approved';
         $business->is_active = true;
-        $business->trial_ends_at = now()->addDays($trialDays);
+        $business->trial_ends_at = $approvedAt->copy()->addDays($trialDays);
         $business->save();
+
+        // The restaurant gets its commercial pricing now (free during the trial, the platform rate after it).
+        $pricingResult = app(\App\Domain\CommercialBilling\CommercialPricingProvisioner::class)
+            ->applyPlatformTemplate($business, $approvedAt, $business->trial_ends_at, (string) $request->user()?->id);
+        $pricingNote = match ($pricingResult) {
+            \App\Domain\CommercialBilling\CommercialPricingProvisioner::APPLIED => ' Commercial pricing was applied from the platform template.',
+            \App\Domain\CommercialBilling\CommercialPricingProvisioner::TEMPLATE_NOT_CONFIGURED => ' WARNING: the platform pricing template is not configured, so this restaurant has no commercial pricing yet. Set the template or add its pricing by hand.',
+            \App\Domain\CommercialBilling\CommercialPricingProvisioner::FAILED => ' WARNING: commercial pricing could not be applied. Add the pricing of this restaurant by hand.',
+            default => '',
+        };
 
         // Create or update active subscription for the 3-day trial or plan
         Subscription::updateOrCreate(
@@ -758,7 +769,8 @@ class SuperAdminController extends Controller
             'approval_status' => 'approved',
             'is_active' => true,
             'trial_ends_at' => $business->trial_ends_at->toIso8601String(),
-            'message' => "Registration approved! {$trialDays}-day free trial on Business Plan activated for {$business->name}.",
+            'commercial_pricing' => $pricingResult,
+            'message' => "Registration approved! {$trialDays}-day free trial on Business Plan activated for {$business->name}.{$pricingNote}",
         ]);
     }
 
