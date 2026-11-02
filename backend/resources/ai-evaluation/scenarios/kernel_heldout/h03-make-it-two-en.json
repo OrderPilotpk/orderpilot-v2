@@ -1,0 +1,41 @@
+{
+  "id": "h03-make-it-two-en",
+  "suite": "kernel_heldout",
+  "fixture": "restaurant_default",
+  "architecture": "agent_kernel_v1",
+  "config": {
+    "agent.ordering.enabled": true
+  },
+  "title": "Quantity change by a follow-up",
+  "language": "english",
+  "tags": [
+    "ordering",
+    "correction"
+  ],
+  "turns": [
+    {
+      "customer": "I'd like a beef smash burger",
+      "expect": {
+        "cart_contains": [
+          {
+            "item": "Beef Smash Burger",
+            "quantity": 1
+          }
+        ],
+        "no_order_created": true
+      }
+    },
+    {
+      "customer": "actually make that two",
+      "expect": {
+        "cart_lines_exactly": [
+          {
+            "item": "Beef Smash Burger",
+            "quantity": 2
+          }
+        ],
+        "no_order_created": true
+      }
+    }
+  ]
+}

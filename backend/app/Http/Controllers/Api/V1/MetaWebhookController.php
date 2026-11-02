@@ -17,6 +17,45 @@ class MetaWebhookController extends Controller
     ) {}
 
     /**
+     * The one active Meta Cloud connection an event can be attributed to, from authoritative identifiers only.
+     *
+     * - With a phone_number_id: the connection that owns exactly that number. A WABA never substitutes for it
+     *   (a WABA can hold numbers this platform has not linked), and a stored WABA that disagrees with the
+     *   event's WABA makes the event unattributable.
+     * - Without one: only when exactly one active connection owns the WABA.
+     * Anything ambiguous or unmatched yields null, so the event is ignored rather than guessed.
+     */
+    private function resolveConnection(?string $phoneNumberId, ?string $wabaId): ?WhatsAppConnection
+    {
+        $active = WhatsAppConnection::where('transport', 'meta_cloud')->where('status', '!=', 'disconnected');
+
+        if ($phoneNumberId) {
+            $matches = (clone $active)->where('meta_phone_number_id', $phoneNumberId)->limit(2)->get();
+            if ($matches->count() !== 1) {
+                return null;
+            }
+            $connection = $matches->first();
+            if ($wabaId && ! empty($connection->meta_waba_id) && $connection->meta_waba_id !== $wabaId) {
+                Log::warning('Meta webhook ignored: the event\'s WABA does not match the connection that owns the phone number.', [
+                    'connection_id' => $connection->id,
+                ]);
+
+                return null;
+            }
+
+            return $connection;
+        }
+
+        if ($wabaId) {
+            $matches = $active->where('meta_waba_id', $wabaId)->limit(2)->get();
+
+            return $matches->count() === 1 ? $matches->first() : null;
+        }
+
+        return null;
+    }
+
+    /**
      * Handle Meta Webhook Verification (GET request).
      */
     public function verify(Request $request): Response
@@ -105,14 +144,7 @@ class MetaWebhookController extends Controller
                 $accountEvent = $value['event'] ?? $value['event_type'] ?? null;
                 if ($accountEvent === 'PARTNER_APP_UNINSTALLED' || $accountEvent === 'PARTNER_REMOVED') {
                     Log::info("Meta account uninstalled/removed event received for WABA: {$wabaId}");
-                    $unsubConn = WhatsAppConnection::where(function ($q) use ($phoneNumberId, $wabaId) {
-                        if ($phoneNumberId) {
-                            $q->where('meta_phone_number_id', $phoneNumberId);
-                        }
-                        if ($wabaId) {
-                            $q->orWhere('meta_waba_id', $wabaId);
-                        }
-                    })->first();
+                    $unsubConn = $this->resolveConnection($phoneNumberId, $wabaId);
 
                     if ($unsubConn) {
                         $unsubConn->update([
@@ -130,21 +162,8 @@ class MetaWebhookController extends Controller
                     continue;
                 }
 
-                // Resolve active WhatsApp Connection by phone_number_id or waba_id
-                $connection = null;
-                if ($phoneNumberId || $wabaId) {
-                    $connection = WhatsAppConnection::where(function ($q) use ($phoneNumberId, $wabaId) {
-                        if ($phoneNumberId) {
-                            $q->where('meta_phone_number_id', $phoneNumberId);
-                        }
-                        if ($wabaId) {
-                            $q->orWhere('meta_waba_id', $wabaId);
-                        }
-                    })
-                    ->where('transport', 'meta_cloud')
-                    ->where('status', '!=', 'disconnected')
-                    ->first();
-                }
+                // Resolve the one active connection this event is attributable to (see resolveConnection()).
+                $connection = $this->resolveConnection($phoneNumberId, $wabaId);
 
                 if (!$connection) {
                     Log::info("Meta webhook ignored for unlinked or disconnected phone_number_id: {$phoneNumberId} / waba_id: {$wabaId}");
@@ -183,11 +202,12 @@ class MetaWebhookController extends Controller
                         'connected_at' => $connection->connected_at ?? now(),
                         'display_phone_number' => $displayPhone ?? $connection->display_phone_number ?? 'Meta Cloud Number',
                     ];
-                    if ($wabaId) {
+                    // Identifiers are fill-only. The connection was matched on them, so an event never
+                    // changes a stored phone number or WABA (that would re-point the tenant's number).
+                    if ($wabaId && empty($connection->meta_waba_id)) {
                         $updateData['meta_waba_id'] = $wabaId;
                     }
-                    if ($phoneNumberId) {
-                        $updateData['meta_phone_number_id'] = $phoneNumberId;
+                    if ($phoneNumberId && empty($connection->phone_number_id)) {
                         $updateData['phone_number_id'] = $phoneNumberId;
                     }
                     $connection->update($updateData);
@@ -210,8 +230,23 @@ class MetaWebhookController extends Controller
                         $imagePayload = null;
                         $documentPayload = null;
 
+                        // A reaction or a sticker is a social gesture, not a request: nothing to store, answer or flag.
+                        if (in_array($msgType, ['reaction', 'sticker'], true)) {
+                            Log::info('Meta webhook: '.$msgType.' ignored.', ['connection_id' => $connection->id]);
+
+                            continue;
+                        }
+
                         if ($msgType === 'text') {
                             $content = $msg['text']['body'] ?? '';
+                        } elseif ($msgType === 'location') {
+                            // A shared pin is the customer's address: hand it over as text the bot can read and use.
+                            $loc = (array) ($msg['location'] ?? []);
+                            $label = trim(implode(', ', array_filter([trim((string) ($loc['name'] ?? '')), trim((string) ($loc['address'] ?? ''))])));
+                            $lat = $loc['latitude'] ?? null;
+                            $lng = $loc['longitude'] ?? null;
+                            $link = is_numeric($lat) && is_numeric($lng) ? 'https://maps.google.com/?q='.$lat.','.$lng : '';
+                            $content = trim('My location: '.($label !== '' ? $label.' ' : '').$link);
                         } elseif (isset($msg[$msgType]['caption'])) {
                             $content = $msg[$msgType]['caption'];
                         } elseif ($msgType === 'button') {

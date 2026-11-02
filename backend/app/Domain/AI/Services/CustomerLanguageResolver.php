@@ -214,18 +214,27 @@ class CustomerLanguageResolver
                 : self::LANG_ENGLISH;
         }
 
-        // Structural grammatical markers for Roman Urdu vs English
+        // Structural grammatical markers for Roman Urdu vs English. Only words that belong to ONE of the
+        // two languages count. Dish names (biryani, karahi, naan, roti...) are used in English sentences
+        // too, and everyday English words (main, per, sir, boss, ham) say nothing, so none of them is a
+        // marker: "I want 2 chicken biryani please" must not look like Roman Urdu. "do" is also English, so
+        // it is listed on both sides and cancels out unless other Roman Urdu words back it ("menu de do").
         $romanUrduMarkers = [
-            'kya', 'kia', 'aap', 'ap', 'hum', 'ham', 'mein', 'main', 'mai', 'sy', 'se',
-            'per', 'par', 'bhi', 'bhe', 'ho', 'hai', 'hain', 'hen', 'nhi', 'nahi', 'nahin',
-            'kar', 'kr', 'karo', 'karna', 'karte', 'karti', 'karta', 'sakta', 'sakte',
-            'sakti', 'kitni', 'kitna', 'kitne', 'kab', 'kaha', 'kahan', 'kaun', 'konsi',
-            'konsa', 'wala', 'wali', 'wale', 'batao', 'bataen', 'batain', 'de', 'do', 'da',
-            'chahiye', 'chahye', 'ji', 'jee', 'ha', 'haa', 'han', 'hnn', 'dikhao', 'dikhayein', 'dikhain', 'bhejo', 'bhejain',
-            'dedo', 'dedou', 'bhejdo', 'dikhado', 'krdo', 'kardo', 'shukriya', 'madad',
-            'bhai', 'yaar', 'boss', 'sir', 'sahab', 'sahib', 'janab', 'achi', 'achhi',
-            'behtareen', 'mashhoor', 'boti', 'karahi', 'biryani', 'qeema', 'khana', 'peena',
-            'roti', 'naan', 'raita', 'salan', 'peshkash',
+            'kya', 'kia', 'aap', 'ap', 'apka', 'aapka', 'aapki', 'hum', 'mein', 'mai', 'sy', 'se',
+            'par', 'bhi', 'bhe', 'ho', 'hai', 'hain', 'hen', 'nhi', 'nahi', 'nahin',
+            'kar', 'kr', 'karo', 'karna', 'karte', 'karti', 'karta', 'karein', 'karen', 'krein', 'krain', 'krna',
+            'sakta', 'sakte', 'sakti', 'kitni', 'kitna', 'kitne', 'kab', 'kaha', 'kahan', 'kaun', 'konsi',
+            'konsa', 'wala', 'wali', 'wale', 'batao', 'bataen', 'batain', 'bataiye', 'btao',
+            'chahiye', 'chahye', 'chahta', 'chahti', 'chahte', 'mujhe', 'mujh', 'tum', 'mera', 'meri', 'mere',
+            'hamara', 'hamari', 'ji', 'jee', 'ha', 'haa', 'han', 'hnn', 'de', 'do', 'da', 'hun', 'hoon', 'raha', 'rahi', 'rahe', 'thi', 'tha', 'dikhao', 'dikhayein', 'dikhain', 'bhejo', 'bhejain',
+            'dedo', 'dedou', 'bhejdo', 'dikhado', 'krdo', 'kardo', 'krdein', 'krdain', 'dein', 'dena', 'lunga', 'lungi',
+            'shukriya', 'shukria', 'madad', 'bhai', 'yaar', 'sahab', 'sahib', 'janab', 'achi', 'achhi', 'acha', 'accha',
+            'theek', 'thik', 'behtareen', 'mashhoor', 'khana', 'peena', 'salan', 'peshkash',
+            'jawab', 'jawaab', 'aur', 'ek', 'abhi', 'jaldi', 'thora', 'thoda', 'liye', 'lia', 'ka', 'ki', 'ko', 'paise', 'paisay',
+            // Everyday time and availability words (milegi, aaj, kal, lagega...): no English word looks like them.
+            'milegi', 'milega', 'milti', 'milta', 'milay', 'aaj', 'kal', 'parso', 'subah', 'shaam', 'sirf', 'itna', 'itni',
+            'lagega', 'lagegi', 'hoga', 'hogi', 'kuch', 'kyun', 'kyu', 'kaisa', 'kaise', 'kaisi', 'lijiye', 'lijye', 'dekhna', 'bhejna',
+            'mil', 'jaye', 'jaaye', 'jayega', 'jayegi', 'gi', 'bachon', 'bachay', 'kaun', 'kaunsa', 'kaunsi', 'kahan', 'kab', 'kitne', 'kitni',
         ];
 
         $englishMarkers = [
@@ -233,6 +242,11 @@ class CustomerLanguageResolver
             'were', 'the', 'this', 'that', 'these', 'those', 'do', 'does', 'did', 'have',
             'has', 'had', 'can', 'could', 'would', 'should', 'please', 'thank', 'thanks',
             'your', 'our', 'they', 'them', 'their', 'from', 'with', 'about', 'you', 'we', 'us',
+            // Everyday ordering words that were missing: "add 2 biryani and a naan", "I want to order a karahi".
+            'i', 'a', 'an', 'and', 'to', 'of', 'in', 'on', 'at', 'for', 'it', 'its', 'my', 'mine',
+            'want', 'need', 'like', 'give', 'get', 'show', 'tell', 'much', 'many', 'any', 'some',
+            'there', 'here', 'will', 'just', 'also', 'if', 'but', 'be', 'by', 'as', 'than', 'then', 'now',
+            'more', 'less', 'not', 'let', 'let\'s', 'i\'d', 'i\'ll', 'i\'m', 'don\'t', 'can\'t',
         ];
 
         $ruCount = 0;
@@ -255,8 +269,12 @@ class CustomerLanguageResolver
             return self::LANG_ENGLISH;
         }
 
+        // A tie ("thanks bhai") stays in the language the conversation is already in; with no
+        // context it is Roman Urdu, as before.
         if ($ruCount > 0) {
-            return self::LANG_ROMAN_URDU;
+            return (! empty($contextLanguage) && in_array($contextLanguage, [self::LANG_ROMAN_URDU, self::LANG_ENGLISH], true))
+                ? $contextLanguage
+                : self::LANG_ROMAN_URDU;
         }
 
         // Neutral / short text without explicit language markers: preserve context language if available

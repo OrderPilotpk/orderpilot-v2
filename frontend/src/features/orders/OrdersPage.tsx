@@ -88,7 +88,8 @@ export function OrdersPage() {
   const { isDateInFilter, getFilter } = useDateFilterStore();
   const ordersDateFilter = getFilter('orders');
   const { orders, isLoading, error, refetch } = useOrders({
-    pollingInterval: ordersDateFilter.startDate || ordersDateFilter.endDate ? 3000 : false,
+    // Always refresh (the hook pauses it while the tab is hidden): a new order must appear without a reload.
+    pollingInterval: ordersDateFilter.startDate || ordersDateFilter.endDate ? 3000 : 5000,
     startDate: ordersDateFilter.startDate ?? undefined,
     endDate: ordersDateFilter.endDate ?? undefined,
   });

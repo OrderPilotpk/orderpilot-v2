@@ -11,6 +11,7 @@ use App\Models\RestaurantOrder;
 use App\Models\RestaurantOrderItem;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\Log;
 use Tests\TestCase;
 
 class CommercialOrderBillingReconcileRecoveryTest extends TestCase
@@ -51,17 +52,94 @@ class CommercialOrderBillingReconcileRecoveryTest extends TestCase
         $this->assertSame(1000, $entry->fee_amount_minor);
     }
 
-    public function test_historical_order_outside_lookback_is_not_automatically_recovered(): void
+    public function test_an_order_missed_for_days_is_still_recovered_by_default(): void
     {
-        $business = $this->business('historical');
+        $business = $this->business('missed-days');
         $this->pricing($business);
 
-        // Completed 100 hours ago (> default 72h lookback)
+        // A billing job missed for 4 days (100 hours): the old 72 hour window lost this fee for good.
         $order = $this->completedOrder($business, now()->subHours(100));
+
+        $this->assertSame(0, Artisan::call('commercial:reconcile-order-billing'));
+
+        $entry = OrderBillingEntry::withoutGlobalScopes()->where('restaurant_order_id', $order->id)->first();
+        $this->assertNotNull($entry);
+        $this->assertSame(OrderBillingEntry::STATUS_CHARGED, $entry->billing_status);
+    }
+
+    public function test_an_order_older_than_the_90_day_window_needs_an_explicit_since(): void
+    {
+        $business = $this->business('very-old');
+        $this->pricing($business);
+        $order = $this->completedOrder($business, now()->subDays(120));
+
+        Artisan::call('commercial:reconcile-order-billing');
+        $this->assertNull(OrderBillingEntry::withoutGlobalScopes()->where('restaurant_order_id', $order->id)->first());
+
+        Artisan::call('commercial:reconcile-order-billing', ['--since' => now()->subDays(200)->toIso8601String()]);
+        $this->assertNotNull(OrderBillingEntry::withoutGlobalScopes()->where('restaurant_order_id', $order->id)->first());
+    }
+
+    public function test_an_order_completed_a_moment_ago_is_left_to_the_normal_billing_job(): void
+    {
+        $business = $this->business('grace');
+        $this->pricing($business);
+        $fresh = $this->completedOrder($business, now()->subMinutes(2));
+        $older = $this->completedOrder($business, now()->subMinutes(30));
 
         Artisan::call('commercial:reconcile-order-billing');
 
-        $this->assertNull(OrderBillingEntry::withoutGlobalScopes()->where('restaurant_order_id', $order->id)->first());
+        $this->assertNull(OrderBillingEntry::withoutGlobalScopes()->where('restaurant_order_id', $fresh->id)->first());
+        $this->assertNotNull(OrderBillingEntry::withoutGlobalScopes()->where('restaurant_order_id', $older->id)->first());
+    }
+
+    public function test_a_backlog_larger_than_the_limit_is_drained_oldest_first_over_the_following_runs(): void
+    {
+        $business = $this->business('backlog');
+        $this->pricing($business);
+        $oldest = $this->completedOrder($business, now()->subHours(9));
+        $middle = $this->completedOrder($business, now()->subHours(8));
+        $newest = $this->completedOrder($business, now()->subHours(7));
+
+        Artisan::call('commercial:reconcile-order-billing', ['--limit' => 2, '--stale' => 100000]);
+        $billed = fn ($order) => OrderBillingEntry::withoutGlobalScopes()->where('restaurant_order_id', $order->id)->exists();
+        $this->assertTrue($billed($oldest));
+        $this->assertTrue($billed($middle));
+        $this->assertFalse($billed($newest));
+
+        Artisan::call('commercial:reconcile-order-billing', ['--limit' => 2]);
+        $this->assertTrue($billed($newest));
+    }
+
+    public function test_an_order_that_stays_unbilled_is_reported_as_an_error_and_the_run_fails(): void
+    {
+        $business = $this->business('stuck');
+        $this->pricing($business);
+        $order = $this->completedOrder($business, now()->subHours(3));
+
+        // Billing cannot create this order's entry (any failure inside process() behaves the same way).
+        OrderBillingEntry::creating(function () {
+            throw new \RuntimeException('cannot bill');
+        });
+        Log::spy();
+
+        $this->assertSame(1, Artisan::call('commercial:reconcile-order-billing'));
+
+        Log::shouldHaveReceived('error')->withArgs(fn ($message, $context = []) => $message === 'Commercial billing: completed orders still have no billing entry.'
+            && ($context['count'] ?? null) === 1
+            && in_array($order->id, $context['sample_order_ids'] ?? [], true))->once();
+    }
+
+    public function test_a_clean_run_succeeds_and_reports_nothing(): void
+    {
+        $business = $this->business('clean');
+        $this->pricing($business);
+        $this->completedOrder($business, now()->subHours(3));
+        Log::spy();
+
+        $this->assertSame(0, Artisan::call('commercial:reconcile-order-billing'));
+
+        Log::shouldNotHaveReceived('error');
     }
 
     public function test_since_option_can_recover_older_order(): void
@@ -150,6 +228,108 @@ class CommercialOrderBillingReconcileRecoveryTest extends TestCase
         Artisan::call('commercial:reconcile-order-billing', ['--limit' => 1]);
 
         $this->assertSame(OrderBillingEntry::STATUS_CHARGED, OrderBillingEntry::withoutGlobalScopes()->where('restaurant_order_id', $eligible->id)->sole()->billing_status);
+    }
+
+    public function test_orders_completed_under_monthly_billing_are_excluded_from_reconcile(): void
+    {
+        $monthlyBiz = $this->business('monthly-only');
+        \App\Models\BusinessBillingContract::withoutGlobalScopes()->where('business_id', $monthlyBiz->id)->delete();
+        app(\App\Domain\Billing\BillingContractService::class)->create(
+            $monthlyBiz->id,
+            \App\Models\BusinessBillingContract::MODEL_MONTHLY_SUBSCRIPTION,
+            now()->subDays(5),
+            'Monthly contract'
+        );
+
+        // Completed order while on Monthly
+        $order = $this->completedOrder($monthlyBiz, now()->subHours(2));
+
+        Artisan::call('commercial:reconcile-order-billing');
+
+        // Should not have any commercial billing entry
+        $this->assertNull(OrderBillingEntry::withoutGlobalScopes()->where('restaurant_order_id', $order->id)->first());
+    }
+
+    public function test_historical_ppo_orders_remain_eligible_after_model_switch_to_monthly(): void
+    {
+        $biz = $this->business('switched-model');
+        $this->pricing($biz);
+
+        // Completed order 3 days ago while under PPO
+        $historicalPpoOrder = $this->completedOrder($biz, now()->subDays(3));
+
+        // Switch model to Monthly 1 day ago
+        \App\Models\BusinessBillingContract::withoutGlobalScopes()->where('business_id', $biz->id)->update([
+            'effective_until' => now()->subDay(),
+        ]);
+        app(\App\Domain\Billing\BillingContractService::class)->create(
+            $biz->id,
+            \App\Models\BusinessBillingContract::MODEL_MONTHLY_SUBSCRIPTION,
+            now()->subDay(),
+            'Switched to Monthly'
+        );
+
+        // Completed order today under Monthly
+        $monthlyOrder = $this->completedOrder($biz, now()->subHours(2));
+
+        Artisan::call('commercial:reconcile-order-billing');
+
+        // Historical PPO order was reconciled and charged
+        $ppoEntry = OrderBillingEntry::withoutGlobalScopes()->where('restaurant_order_id', $historicalPpoOrder->id)->first();
+        $this->assertNotNull($ppoEntry);
+        $this->assertSame(OrderBillingEntry::STATUS_CHARGED, $ppoEntry->billing_status);
+
+        // Monthly order was excluded
+        $monthlyEntry = OrderBillingEntry::withoutGlobalScopes()->where('restaurant_order_id', $monthlyOrder->id)->first();
+        $this->assertNull($monthlyEntry);
+    }
+
+    public function test_grace_period_orders_are_not_incorrectly_marked_stale(): void
+    {
+        $business = $this->business('grace-not-stale');
+        $this->pricing($business);
+
+        // Completed 2 minutes ago (within grace window of 10m)
+        $this->completedOrder($business, now()->subMinutes(2));
+        Log::spy();
+
+        $exitCode = Artisan::call('commercial:reconcile-order-billing', ['--grace' => 10, '--stale' => 60]);
+
+        $this->assertSame(0, $exitCode);
+        Log::shouldNotHaveReceived('error');
+    }
+
+    public function test_boundary_timestamps_handled_correctly(): void
+    {
+        $biz = $this->business('boundary-biz');
+        $this->pricing($biz);
+
+        $cutoff = now()->subHours(10);
+        // PPO contract ends exactly at cutoff
+        \App\Models\BusinessBillingContract::withoutGlobalScopes()->where('business_id', $biz->id)->update([
+            'effective_until' => $cutoff,
+        ]);
+        // Monthly contract begins at cutoff
+        app(\App\Domain\Billing\BillingContractService::class)->create(
+            $biz->id,
+            \App\Models\BusinessBillingContract::MODEL_MONTHLY_SUBSCRIPTION,
+            $cutoff,
+            'Boundary Monthly'
+        );
+
+        // Order completed 1 second before cutoff -> PPO
+        $orderPpo = $this->completedOrder($biz, $cutoff->copy()->subSecond());
+        // Order completed exactly at cutoff -> Monthly (effective_until > completed_at for PPO is false)
+        $orderMonthly = $this->completedOrder($biz, $cutoff->copy());
+
+        Artisan::call('commercial:reconcile-order-billing', ['--stale' => 100000]);
+
+        $entryPpo = OrderBillingEntry::withoutGlobalScopes()->where('restaurant_order_id', $orderPpo->id)->first();
+        $this->assertNotNull($entryPpo);
+        $this->assertSame(OrderBillingEntry::STATUS_CHARGED, $entryPpo->billing_status);
+
+        $entryMonthly = OrderBillingEntry::withoutGlobalScopes()->where('restaurant_order_id', $orderMonthly->id)->first();
+        $this->assertNull($entryMonthly);
     }
 
     private function business(string $suffix): Business

@@ -34,6 +34,10 @@ return [
     'whatsapp_gateway' => [
         'url' => env('BAILEYS_GATEWAY_URL', 'http://localhost:3001'),
         'secret' => env('GATEWAY_SECRET'),
+        // Retention, in days: audit events (14), failed audit events (90), message text and voice data (90).
+        'event_retention_days' => (int) env('WHATSAPP_EVENT_RETENTION_DAYS', 14),
+        'failed_event_retention_days' => (int) env('WHATSAPP_FAILED_EVENT_RETENTION_DAYS', 90),
+        'message_retention_days' => (int) env('MESSAGE_RETENTION_DAYS', 90),
     ],
 
     'internal_api_secret' => env('INTERNAL_API_SECRET'),

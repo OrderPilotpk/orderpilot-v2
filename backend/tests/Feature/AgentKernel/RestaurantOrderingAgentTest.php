@@ -14,7 +14,6 @@ use App\Domain\AI\Metering\AiProviderCallContext;
 use App\Jobs\ProcessConversationMessage;
 use App\Models\AgentConfirmationRequest;
 use App\Models\AgentTransaction;
-use App\Models\BusinessHour;
 use App\Models\Cart;
 use App\Models\MenuDeal;
 use App\Models\MenuItem;
@@ -409,12 +408,14 @@ class RestaurantOrderingAgentTest extends TestCase
     public function test_business_rules_at_commit_roll_back_the_consumption(): void
     {
         $confirmationId = $this->issuedSummary();
-        BusinessHour::where('business_id', $this->fixture->business->id)->update(['is_closed' => true]);
+        // A rule only createFromCart() enforces. (Closing is handled before consent; see CheckoutConfirmationLoopTest.)
+        $this->fixture->business->forceFill(['metadata' => array_merge($this->fixture->business->metadata, ['takeaway_enabled' => false])])->save();
 
-        $llm = $this->script([ScriptedLlm::tool('confirm_order', ['confirmation_id' => $confirmationId]), ScriptedLlm::text('Sorry, closed.')]);
+        $llm = $this->script([ScriptedLlm::tool('confirm_order', ['confirmation_id' => $confirmationId]), ScriptedLlm::text('Sorry, pickup is off.')]);
         $this->turn('yes');
 
         $this->assertSame('ORDER_REJECTED', $llm->lastToolResults(1)[0]['data']['code']);
+        $this->assertSame('FULFILLMENT_CHANNEL_DISABLED', $llm->lastToolResults(1)[0]['data']['rejection_code']);
         $this->assertSame(0, RestaurantOrder::count());
         $request = AgentConfirmationRequest::findOrFail($confirmationId);
         $this->assertNull($request->consumed_by_message_id, 'A rejected commit leaves no consumed confirmation behind.');

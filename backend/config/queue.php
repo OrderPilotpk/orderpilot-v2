@@ -17,6 +17,20 @@ return [
 
     /*
     |--------------------------------------------------------------------------
+    | Per-conversation lock for the bot job
+    |--------------------------------------------------------------------------
+    |
+    | One turn per conversation at a time. The lock must outlive the job timeout (150 s), otherwise a
+    | slow turn loses its lock and a second turn for the same customer can start next to it. A message
+    | that waits longer than "wait" seconds is put back on the queue instead of failing.
+    */
+    'conversation_lock' => [
+        'ttl' => (int) env('CONVERSATION_LOCK_TTL', 170),
+        'wait' => (int) env('CONVERSATION_LOCK_WAIT', 30),
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
     | Queue Connections
     |--------------------------------------------------------------------------
     |
@@ -39,7 +53,8 @@ return [
             'connection' => env('DB_QUEUE_CONNECTION', null),
             'table' => env('DB_QUEUE_TABLE', 'jobs'),
             'queue' => env('DB_QUEUE', 'default'),
-            'retry_after' => env('DB_QUEUE_RETRY_AFTER', 90),
+            // Must stay above the longest job timeout (the bot turn is 150 s), or a slow job is handed to a second worker.
+            'retry_after' => env('DB_QUEUE_RETRY_AFTER', 180),
             'after_commit' => false,
         ],
 
@@ -67,7 +82,8 @@ return [
             'driver' => 'redis',
             'connection' => env('REDIS_QUEUE_CONNECTION', 'default'),
             'queue' => env('REDIS_QUEUE', 'default'),
-            'retry_after' => env('REDIS_QUEUE_RETRY_AFTER', 90),
+            // Must stay above the longest job timeout (the bot turn is 150 s), or a slow job is handed to a second worker.
+            'retry_after' => env('REDIS_QUEUE_RETRY_AFTER', 180),
             'block_for' => null,
             'after_commit' => false,
         ],

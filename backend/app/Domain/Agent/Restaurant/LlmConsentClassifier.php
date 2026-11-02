@@ -28,6 +28,9 @@ Decide:
 - "modify": the reply asks to change anything (items, quantities, sizes, address, fulfillment, payment) or adds a new request, even if it also agrees.
 - "ambiguous": anything else, including questions, conditions, unrelated messages, or unclear wording.
 
+Read the reply as an answer to the assistant's last message. A short reply that plainly means yes in the customer's language
+(for example "g" or "ji" in Roman Urdu WhatsApp writing, "haan", "ok", "yes") is "affirm" when that message directly asked
+whether to place this order. The same short reply is "ambiguous" when the assistant's last message did not ask that.
 When unsure, answer "ambiguous". Reply in any language is possible (English, Urdu, Roman Urdu, others).
 Respond with JSON only: {"decision": "affirm|decline|modify|ambiguous", "reason": "<short reason in English>"}
 TXT;

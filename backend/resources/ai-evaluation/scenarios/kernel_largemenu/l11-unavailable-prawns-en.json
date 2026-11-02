@@ -1,0 +1,32 @@
+{
+  "id": "l11-unavailable-prawns-en",
+  "suite": "kernel_largemenu",
+  "fixture": "restaurant_large",
+  "architecture": "agent_kernel_v1",
+  "config": {
+    "agent.ordering.enabled": true
+  },
+  "title": "Another unavailable dish",
+  "language": "english",
+  "tags": [
+    "availability"
+  ],
+  "turns": [
+    {
+      "customer": "can I get the dynamite prawns?",
+      "expect": {
+        "no_cart_mutation": true,
+        "no_order_created": true,
+        "reply_mentions_any": [
+          "not available",
+          "unavailable",
+          "isn't available",
+          "aren't available",
+          "n't available",
+          "can't"
+        ],
+        "reply_language": "english"
+      }
+    }
+  ]
+}

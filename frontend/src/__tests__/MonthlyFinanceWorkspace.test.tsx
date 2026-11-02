@@ -4,7 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { FinancePage } from '../features/superadmin/pages/FinancePage';
+import { MonthlyFinanceWorkspace } from '../features/superadmin/finance/MonthlyFinanceWorkspace';
 import { subscriptionBillingAdminApi } from '../features/superadmin/api/subscriptionBillingAdminApi';
 
 vi.mock('../features/superadmin/api/subscriptionBillingAdminApi', async (importOriginal) => ({
@@ -27,7 +27,7 @@ describe('Monthly SuperAdmin finance workspace', () => {
     api.invoice.mockResolvedValue({ id: 'invoice-1', invoice_number: 'SUB-001', subscription_id: 'sub-1', plan_version_id: 'version-1', period_start: '2026-10-01T00:00:00Z', period_end: '2026-11-01T00:00:00Z', amount_minor: 129900, adjustments_minor: 0, final_payable_minor: 129900, settled_minor: 0, outstanding_minor: 129900, currency: 'PKR', invoice_status: 'finalized', collection_status: 'unpaid', issued_at: null, due_at: null, finalized_at: null, plan_snapshot: { version: 2, price_minor: 129900, currency: 'PKR', features: { ai: true } } });
   });
   afterEach(() => { act(() => root.unmount()); container.remove(); });
-  const render = async (url: string) => { await act(async () => { root.render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><MemoryRouter initialEntries={[url]}><Routes><Route path="/admin/finance" element={<FinancePage />} /></Routes></MemoryRouter></QueryClientProvider>); }); for (let i = 0; i < 4; i++) await act(async () => { await new Promise(resolve => setTimeout(resolve, 10)); }); };
+  const render = async (url: string) => { await act(async () => { root.render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><MemoryRouter initialEntries={[url]}><Routes><Route path="/admin/finance" element={<MonthlyFinanceWorkspace />} /></Routes></MemoryRouter></QueryClientProvider>); }); for (let i = 0; i < 4; i++) await act(async () => { await new Promise(resolve => setTimeout(resolve, 10)); }); };
 
   it('renders monthly KPIs from server fields without PPO metrics', async () => { await render('/admin/finance?section=monthly&sub_tab=overview'); expect(document.body.textContent).toContain('Effective Monthly businesses'); expect(document.body.textContent).toContain('PKR 1,299'); expect(document.body.textContent).toContain('Outstanding subscription receivables'); expect(document.body.textContent).not.toContain('Billable Sales'); });
   it('uses namespaced subscription filters and pagination', async () => { await render('/admin/finance?section=monthly&sub_tab=restaurants&sub_status=active&sub_page=2'); expect(api.businesses).toHaveBeenCalledWith(expect.objectContaining({ status: 'active', page: 2 })); expect(document.body.textContent).toContain('Monthly Cafe'); expect(document.body.textContent).toContain('PKR 1,299'); });

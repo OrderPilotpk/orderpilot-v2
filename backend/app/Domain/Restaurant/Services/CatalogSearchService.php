@@ -4,6 +4,7 @@ namespace App\Domain\Restaurant\Services;
 
 use App\Models\MenuDeal;
 use App\Models\MenuItem;
+use App\Support\CaseInsensitiveLike;
 use App\Models\MenuItemAddOn;
 
 class CatalogSearchService
@@ -34,25 +35,25 @@ class CatalogSearchService
             $normalizedTokens = array_values(array_unique($normalizedTokens));
 
             $itemsQuery->where(function ($q) use ($cleanQuery, $normalizedTokens) {
-                $q->where('name', 'like', "%{$cleanQuery}%")
-                    ->orWhere('description', 'like', "%{$cleanQuery}%")
-                    ->orWhere('aliases', 'like', "%{$cleanQuery}%")
-                    ->orWhereHas('addOns', function ($aq) use ($cleanQuery, $normalizedTokens) {
-                        $aq->where('name', 'like', "%{$cleanQuery}%");
-                        foreach ($normalizedTokens as $w) {
-                            $aq->orWhere('name', 'like', "%{$w}%");
-                        }
-                    });
+                CaseInsensitiveLike::where($q, 'name', $cleanQuery);
+                CaseInsensitiveLike::where($q, 'description', $cleanQuery, 'or');
+                CaseInsensitiveLike::where($q, 'aliases', $cleanQuery, 'or');
+                $q->orWhereHas('addOns', function ($aq) use ($cleanQuery, $normalizedTokens) {
+                    CaseInsensitiveLike::where($aq, 'name', $cleanQuery);
+                    foreach ($normalizedTokens as $w) {
+                        CaseInsensitiveLike::where($aq, 'name', $w, 'or');
+                    }
+                });
                 foreach ($normalizedTokens as $w) {
-                    $q->orWhere('name', 'like', "%{$w}%")
-                        ->orWhere('aliases', 'like', "%{$w}%");
+                    CaseInsensitiveLike::where($q, 'name', $w, 'or');
+                    CaseInsensitiveLike::where($q, 'aliases', $w, 'or');
                 }
             });
         }
 
         if (! empty($category)) {
             $itemsQuery->whereHas('category', function ($q) use ($category) {
-                $q->where('name', 'like', "%{$category}%");
+                CaseInsensitiveLike::where($q, 'name', $category);
             });
         }
 
@@ -221,9 +222,9 @@ class CatalogSearchService
             ->with(['item.category']);
 
         $addOnsQuery->where(function ($q) use ($query, $words) {
-            $q->where('name', 'like', "%{$query}%");
+            CaseInsensitiveLike::where($q, 'name', $query);
             foreach ($words as $w) {
-                $q->orWhere('name', 'like', "%{$w}%");
+                CaseInsensitiveLike::where($q, 'name', $w, 'or');
             }
         });
 
@@ -254,7 +255,7 @@ class CatalogSearchService
 
         if (! empty($category)) {
             $query->whereHas('category', function ($q) use ($category) {
-                $q->where('name', 'like', "%{$category}%");
+                CaseInsensitiveLike::where($q, 'name', $category);
             });
         }
 

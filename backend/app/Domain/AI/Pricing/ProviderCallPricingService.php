@@ -4,6 +4,7 @@ namespace App\Domain\AI\Pricing;
 
 use App\Models\AiProviderCall;
 use App\Services\SensitiveDataRedactor;
+use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Log;
 use Throwable;
 
@@ -30,10 +31,22 @@ class ProviderCallPricingService
             }
 
             if ($call->provider === 'bedrock') {
+                if (! Config::get('ai.bedrock.pricing_enabled')) {
+                    return $this->update($call, [
+                        'cost_status' => 'unresolved',
+                        'priced_at' => null,
+                        'pricing_error' => 'Bedrock pricing is not enabled in Phase 2.',
+                    ]);
+                }
+
+                $result = app(BedrockProviderCostCalculator::class)->calculate($call);
+
                 return $this->update($call, [
-                    'cost_status' => 'unresolved',
-                    'priced_at' => null,
-                    'pricing_error' => 'Bedrock pricing is not enabled in Phase 2.',
+                    'provider_cost_usd' => $result->totalUsd,
+                    'cost_status' => 'calculated',
+                    'cost_breakdown' => $result->toBreakdown(),
+                    'priced_at' => now(),
+                    'pricing_error' => null,
                 ]);
             }
 

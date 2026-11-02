@@ -246,6 +246,10 @@ class MetaCloudGateway implements WhatsAppGateway
                 'success' => false,
                 'error' => $response->json('error.message') ?? 'Failed to send Meta Cloud message',
                 'details' => $response->json('error'),
+                'status_code' => $response->status(),
+                // Worth another attempt: rate limited or a Meta-side error. Everything else (bad token, no
+                // permission, outside the 24 h window, invalid number) will fail the same way every time.
+                'retryable' => $response->status() === 429 || $response->status() >= 500,
             ];
         } catch (\Throwable $e) {
             Log::error('Meta Cloud API sendMessage exception', [
@@ -256,6 +260,9 @@ class MetaCloudGateway implements WhatsAppGateway
             return [
                 'success' => false,
                 'error' => $e->getMessage(),
+                // A connection failure or timeout. Meta may rarely have accepted the message, so a retry
+                // can duplicate it; losing a customer's reply is worse.
+                'retryable' => $e instanceof \Illuminate\Http\Client\ConnectionException,
             ];
         }
     }

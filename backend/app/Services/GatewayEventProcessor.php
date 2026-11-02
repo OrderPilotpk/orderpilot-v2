@@ -72,8 +72,8 @@ class GatewayEventProcessor
 
             if (! $this->isDirectPersonJid($remoteJid, $fromPhone)) {
                 Log::info('Gateway event ignored: non-person JID or broadcast received', [
-                    'remote_jid' => $remoteJid,
-                    'phone' => $fromPhone,
+                    'remote_jid' => SensitiveDataRedactor::maskPhone(is_string($remoteJid) ? $remoteJid : null),
+                    'phone' => SensitiveDataRedactor::maskPhone(is_string($fromPhone) ? $fromPhone : null),
                     'event_id' => $eventId,
                 ]);
 
@@ -114,7 +114,7 @@ class GatewayEventProcessor
             }
         }
 
-        // 6. Sanitize payload before audit storage (No raw Base64 or QR image data URLs stored in DB)
+        // 6. Sanitize payload before audit storage (no raw Base64 or QR image data, and no customer text, name or full phone number)
         $sanitizedPayload = $this->sanitizePayload($payload);
 
         try {
@@ -211,7 +211,7 @@ class GatewayEventProcessor
             return ['status' => 'processed'];
         } catch (\Throwable $e) {
             $audit->update(['status' => 'failed']);
-            Log::error('Error processing gateway event', ['event_id' => $eventId, 'error' => $e->getMessage()]);
+            Log::error('Error processing gateway event', ['event_id' => $eventId, 'error' => SensitiveDataRedactor::redactException($e)]);
             throw $e;
         }
     }
@@ -398,7 +398,7 @@ class GatewayEventProcessor
                 $metadata['audio_mime_type'] = $payload['audio']['mimeType'] ?? $payload['mime_type'] ?? 'audio/ogg';
                 $metadata['audio_seconds'] = $payload['audio']['seconds'] ?? 0;
             } catch (\Throwable $e) {
-                Log::warning('Failed to store voice note file', ['error' => $e->getMessage()]);
+                Log::warning('Failed to store voice note file', ['error' => SensitiveDataRedactor::redactException($e)]);
             }
         }
 
@@ -425,7 +425,7 @@ class GatewayEventProcessor
                 $metadata['media_type'] = 'image';
                 $metadata['image_mime_type'] = $mimeType;
             } catch (\Throwable $e) {
-                Log::warning('Failed to store inbound image file', ['error' => $e->getMessage()]);
+                Log::warning('Failed to store inbound image file', ['error' => SensitiveDataRedactor::redactException($e)]);
             }
         }
 
@@ -445,7 +445,7 @@ class GatewayEventProcessor
                 $metadata['doc_mime_type'] = $mimeType;
                 $metadata['file_name'] = $payload['document']['fileName'] ?? $payload['file_name'] ?? 'document.pdf';
             } catch (\Throwable $e) {
-                Log::warning('Failed to store inbound document file', ['error' => $e->getMessage()]);
+                Log::warning('Failed to store inbound document file', ['error' => SensitiveDataRedactor::redactException($e)]);
             }
         }
 
@@ -655,6 +655,41 @@ class GatewayEventProcessor
             $sanitized['raw_qr'] = '[sanitized_raw_qr]';
         }
 
-        return $sanitized;
+        return $this->stripPersonalData($sanitized);
+    }
+
+    /** Customer text, names, captions, the raw Meta object and media links are never kept in the audit trail. */
+    private const AUDIT_DROP_KEYS = [
+        'content', 'text', 'body', 'caption', 'push_name', 'pushName', 'profile_name', 'name', 'raw',
+        'media_url', 'link', 'url', 'file_name', 'fileName', 'filename', 'vcard', 'contacts', 'location',
+    ];
+
+    /** Phone numbers and WhatsApp ids are kept only in masked form. */
+    private const AUDIT_PHONE_KEYS = [
+        'from_phone', 'phone', 'wa_id', 'from', 'to', 'recipient', 'recipient_id', 'remote_jid', 'from_jid',
+        'sender_jid', 'canonical_reply_jid', 'jid',
+    ];
+
+    private function stripPersonalData(array $data): array
+    {
+        $clean = [];
+        foreach ($data as $key => $value) {
+            if (is_string($key) && in_array($key, self::AUDIT_DROP_KEYS, true)) {
+                $clean[$key] = '[removed]';
+
+                continue;
+            }
+            if (is_array($value)) {
+                $clean[$key] = $this->stripPersonalData($value);
+            } elseif (is_string($value)) {
+                $clean[$key] = is_string($key) && in_array($key, self::AUDIT_PHONE_KEYS, true)
+                    ? SensitiveDataRedactor::maskPhone($value)
+                    : SensitiveDataRedactor::maskPhonesIn($value);
+            } else {
+                $clean[$key] = $value;
+            }
+        }
+
+        return $clean;
     }
 }

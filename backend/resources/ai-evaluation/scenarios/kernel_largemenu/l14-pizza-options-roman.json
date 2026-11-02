@@ -1,0 +1,29 @@
+{
+  "id": "l14-pizza-options-roman",
+  "suite": "kernel_largemenu",
+  "fixture": "restaurant_large",
+  "architecture": "agent_kernel_v1",
+  "config": {
+    "agent.ordering.enabled": true
+  },
+  "title": "Several pizzas to choose from",
+  "language": "roman_urdu",
+  "tags": [
+    "menu"
+  ],
+  "turns": [
+    {
+      "customer": "pizza ke kaun kaun se options hain?",
+      "expect": {
+        "no_cart_mutation": true,
+        "no_order_created": true,
+        "reply_mentions_any": [
+          "Fajita",
+          "Pepperoni",
+          "Tikka"
+        ],
+        "reply_language": "roman_urdu"
+      }
+    }
+  ]
+}

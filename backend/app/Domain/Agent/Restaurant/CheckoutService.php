@@ -10,6 +10,7 @@ use App\Models\AgentTransaction;
 use App\Models\Conversation;
 use App\Models\Message;
 use App\Models\RestaurantOrder;
+use App\Services\BusinessOperatingHoursService;
 use App\Services\BusinessPaymentMethodService;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\DB;
@@ -39,6 +40,10 @@ use InvalidArgumentException;
  * new summary at the current prices needs fresh consent. Likewise, every selected
  * item, deal, variant and add-on must still be available at both steps; nothing is
  * dropped or substituted, the customer corrects the order and confirms it again.
+ *
+ * While the restaurant cannot take orders (closed, and not accepting orders when
+ * closed) no summary is issued, and an outstanding one is withdrawn rather than left
+ * open to be confirmed again; the draft is kept for when it opens.
  */
 class CheckoutService
 {
@@ -49,16 +54,24 @@ class CheckoutService
         private readonly RestaurantOrderService $orders,
         private readonly BusinessPaymentMethodService $payments,
         private readonly CommittedOrderVerifier $verifier,
+        private readonly BusinessOperatingHoursService $hours,
     ) {}
 
     /** @throws DraftChangeRejected */
     public function request(ToolContext $context): AgentConfirmationRequest
     {
-        return DB::transaction(function () use ($context) {
+        $request = DB::transaction(function () use ($context) {
             $this->lockConversation($context->conversationId());
             $transaction = $this->drafts->live($context->conversationId(), true);
             if ($transaction === null) {
                 throw new DraftChangeRejected('ORDER_EMPTY', 'There is no order yet. Add items first.');
+            }
+
+            // A summary that cannot be confirmed now would only invite a confirmation that must fail.
+            if (! $this->orders->acceptsOrdersNow($context->business)) {
+                $this->reopen($transaction);
+
+                return $this->closedRejection($context);
             }
 
             $this->assertSelectionsAvailable($transaction, $context);
@@ -87,6 +100,12 @@ class CheckoutService
 
             return $request;
         });
+
+        if ($request instanceof DraftChangeRejected) {
+            throw $request;
+        }
+
+        return $request;
     }
 
     /** Records delivery of the summary. Only the current, not-yet-issued request can be issued. */
@@ -142,6 +161,14 @@ class CheckoutService
         $request = $this->ownedRequest($context, $requestId, false);
         $this->assertConfirmable($context, $request, $inbound);
 
+        // Closed: the reply cannot place an order whatever it says, so consent is not read and the
+        // summary is withdrawn instead of staying open to be confirmed again.
+        if (! $this->orders->acceptsOrdersNow($context->business)) {
+            $this->withdrawWhileClosed($context, $requestId);
+
+            throw $this->closedRejection($context);
+        }
+
         // Independent consent reading, outside any lock (it is a provider call).
         $assistantQuestion = Message::where('conversation_id', $request->conversation_id)
             ->where('direction', 'outbound')->where('sender_type', 'ai')
@@ -157,7 +184,7 @@ class CheckoutService
             throw new DraftChangeRejected('CONSENT_NOT_GIVEN', match ($consent['decision']) {
                 ConsentClassifier::DECLINE => 'The customer did not agree to place the order. The order was not placed and the summary is closed.',
                 ConsentClassifier::MODIFY => 'The customer wants changes. Apply them, then request a new summary.',
-                default => 'The customer\'s reply is not a clear confirmation. Ask them plainly whether to place the order as summarised.',
+                default => 'The customer\'s reply is not a clear confirmation. Ask them once, in their language, whether to place the order as summarised; any clear yes is enough, so never ask for a particular word or phrase.',
             }, ['decision' => $consent['decision']]);
         }
 
@@ -166,6 +193,13 @@ class CheckoutService
             $request = $this->ownedRequest($context, $requestId, true);
             $transaction = AgentTransaction::whereKey($request->transaction_id)->lockForUpdate()->firstOrFail();
             $this->assertConfirmable($context, $request, $inbound);
+
+            // Closed between the check above and this lock: withdraw, keep the draft, consume nothing.
+            if (! $this->orders->acceptsOrdersNow($context->business)) {
+                $this->reopen($transaction);
+
+                return $this->closedRejection($context);
+            }
 
             // A selection that was disabled or deleted after the summary: the summary is
             // withdrawn (committed before the rejection is raised) and the draft is kept as is.
@@ -216,7 +250,8 @@ class CheckoutService
                 );
             } catch (InvalidArgumentException $e) {
                 // Business rules (closed, minimum order, unavailable item) reject the commit; nothing persists.
-                throw new DraftChangeRejected('ORDER_REJECTED', Str::before($e->getMessage(), ':') === $e->getMessage() ? $e->getMessage() : trim(Str::after($e->getMessage(), ':')), ['code' => Str::before($e->getMessage(), ':')]);
+                $code = Str::before($e->getMessage(), ':');
+                throw new DraftChangeRejected('ORDER_REJECTED', $code === $e->getMessage() ? $e->getMessage() : trim(Str::after($e->getMessage(), ':')), ['rejection_code' => $code]);
             }
 
             $order = RestaurantOrder::where('business_id', $context->businessId())
@@ -261,6 +296,34 @@ class CheckoutService
         if ($problems !== []) {
             throw new DraftChangeRejected('SELECTIONS_UNAVAILABLE', 'Nothing was placed: '.implode(' ', array_column($problems, 'message')).' Nothing was removed from the order. Tell the customer, let them choose a replacement or remove it, then request a new summary.', ['problems' => $problems]);
         }
+    }
+
+    /** Withdraws the request's summary (if still outstanding) and keeps the draft, because the restaurant is closed. */
+    private function withdrawWhileClosed(ToolContext $context, string $requestId): void
+    {
+        DB::transaction(function () use ($context, $requestId) {
+            $this->lockConversation($context->conversationId());
+            $request = $this->ownedRequest($context, $requestId, true);
+            $transaction = AgentTransaction::whereKey($request->transaction_id)->lockForUpdate()->first();
+            if ($transaction !== null && $request->active_key === AgentTransaction::ACTIVE) {
+                $this->reopen($transaction);
+            }
+        });
+    }
+
+    private function closedRejection(ToolContext $context): DraftChangeRejected
+    {
+        $hours = $this->hours->resolve($context->business);
+        $today = match (true) {
+            ! empty($hours['is_closed_today']) => ' It is closed for the rest of today.',
+            ! empty($hours['today_open_time']) && ! empty($hours['today_close_time']) => " Today's hours: {$hours['today_open_time']}-{$hours['today_close_time']}.",
+            default => '',
+        };
+
+        return new DraftChangeRejected('BUSINESS_CLOSED', 'The restaurant is closed right now and is not accepting orders, so nothing was placed and no summary is open.'.$today.' The order is kept as it is. Tell the customer this once; do not ask them to confirm, and do not request a new summary until the restaurant is open.', array_filter([
+            'today_open_time' => $hours['today_open_time'] ?? null,
+            'today_close_time' => $hours['today_close_time'] ?? null,
+        ]));
     }
 
     /** Withdraws the outstanding summary and reopens the draft for the customer's correction. */
@@ -351,6 +414,10 @@ class CheckoutService
     private function orderFacts(RestaurantOrder $order, ToolContext $context): array
     {
         $method = collect($this->payments->getEnabledMethods($context->business))->firstWhere('code', $order->payment_method);
+        $receipt = BusinessPaymentMethodService::receiptState($order);
+        // Account details and the owner's note matter only while the customer still has to pay and send a receipt.
+        $payNow = $method !== null && BusinessPaymentMethodService::requiresReceipt($method['code']) && BusinessPaymentMethodService::receiptOutstanding($receipt);
+        $note = $payNow ? trim((string) ($this->payments->resolve($context->business)['instructions'] ?? '')) : '';
 
         return array_filter([
             'order_number' => $order->order_number,
@@ -359,8 +426,12 @@ class CheckoutService
             'fulfillment_type' => $order->fulfillment_type,
             'payment_method' => $method['name'] ?? $order->payment_method,
             'payment_status' => $order->payment_status,
-            'payment_instructions' => $order->payment_status === 'awaiting_receipt' ? ($method['details'] ?? null) : null,
-            'receipt_required' => $order->payment_status === 'awaiting_receipt',
+            'payment_instructions' => $payNow ? ($method['details'] ?: null) : null,
+            // Free text from the restaurant: it never changes the payment facts above or receipt_required.
+            'restaurant_payment_note' => $note !== '' ? $note : null,
+            // Policy for the method, and where this order's receipt actually stands (e.g. on a replayed confirmation).
+            'receipt_required' => BusinessPaymentMethodService::requiresReceipt($order->payment_method),
+            'receipt_status' => $receipt,
         ], fn ($v) => $v !== null);
     }
 }

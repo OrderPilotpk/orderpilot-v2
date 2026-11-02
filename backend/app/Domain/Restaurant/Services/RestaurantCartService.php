@@ -9,6 +9,7 @@ use App\Models\Cart;
 use App\Models\CartItem;
 use App\Models\Conversation;
 use App\Models\MenuDeal;
+use App\Support\CaseInsensitiveLike;
 use App\Models\MenuItem;
 use App\Models\Message;
 use App\Models\RestaurantOrder;
@@ -429,9 +430,9 @@ class RestaurantCartService
             $deal = MenuDeal::where('business_id', $cart->business_id)
                 ->with(['items.menuItem.variants'])
                 ->where(function ($q) use ($dealId) {
-                    $q->where('name', 'like', "%{$dealId}%")
-                        ->orWhere('description', 'like', "%{$dealId}%")
-                        ->orWhere('ai_aliases', 'like', "%{$dealId}%");
+                    CaseInsensitiveLike::where($q, 'name', $dealId);
+                    CaseInsensitiveLike::where($q, 'description', $dealId, 'or');
+                    CaseInsensitiveLike::where($q, 'ai_aliases', $dealId, 'or');
                 })
                 ->first();
         }

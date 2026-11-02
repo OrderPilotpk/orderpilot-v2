@@ -23,6 +23,10 @@ class PruneWhatsAppGatewayEventsCommand extends Command
             ->whereIn('status', ['processed', 'duplicate_ignored', 'ignored'])
             ->delete();
 
+        // Events that failed or never finished are kept longer for debugging, but not forever.
+        $failedDays = (int) config('services.whatsapp_gateway.failed_event_retention_days', 90);
+        $deletedCount += WhatsAppGatewayEvent::where('created_at', '<', now()->subDays($failedDays))->delete();
+
         $this->info("Pruned {$deletedCount} old gateway audit events.");
 
         Log::info("Pruned {$deletedCount} old WhatsApp gateway events older than {$days} days.");

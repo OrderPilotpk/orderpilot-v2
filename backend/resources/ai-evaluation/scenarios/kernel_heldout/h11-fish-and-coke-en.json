@@ -1,0 +1,33 @@
+{
+  "id": "h11-fish-and-coke-en",
+  "suite": "kernel_heldout",
+  "fixture": "restaurant_default",
+  "architecture": "agent_kernel_v1",
+  "config": {
+    "agent.ordering.enabled": true
+  },
+  "title": "Two different items in one casual sentence",
+  "language": "english",
+  "tags": [
+    "ordering",
+    "multi_item"
+  ],
+  "turns": [
+    {
+      "customer": "gimme the fish and chips plus one coke",
+      "expect": {
+        "cart_lines_exactly": [
+          {
+            "item": "Fish and Chips",
+            "quantity": 1
+          },
+          {
+            "item": "Coke",
+            "quantity": 1
+          }
+        ],
+        "no_order_created": true
+      }
+    }
+  ]
+}

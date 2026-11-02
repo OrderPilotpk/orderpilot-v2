@@ -255,9 +255,10 @@ describe('SuperAdmin Trial Visibility & Status Precedence Tests', () => {
     // Warning banner is visible
     expect(screen.getAllByText('Trial Expired').length).toBeGreaterThan(0);
     expect(screen.getByText(/Workspace login is currently blocked/)).toBeDefined();
-    // Action button is "Suspend Business" because is_active is true
-    expect(screen.getByRole('button', { name: /Suspend Business/i })).toBeDefined();
-    expect(screen.queryByRole('button', { name: /Reactivate Business/i })).toBeNull();
+    // Action button in More Actions is "Security suspend" because is_active is true
+    fireEvent.click(screen.getByRole('button', { name: /More Actions/i }));
+    expect(screen.getByRole('button', { name: /Security suspend/i })).toBeDefined();
+    expect(screen.queryByRole('button', { name: /Review reactivation/i })).toBeNull();
     unmountA();
 
     // B) is_active=false -> Suspended, Reactivate Business, no warning banner
@@ -291,9 +292,10 @@ describe('SuperAdmin Trial Visibility & Status Precedence Tests', () => {
 
     // Shows Suspended
     expect(screen.getAllByText('Suspended').length).toBeGreaterThan(0);
-    // Action button is "Reactivate Business"
-    expect(screen.getByRole('button', { name: /Reactivate Business/i })).toBeDefined();
-    expect(screen.queryByRole('button', { name: /Suspend Business/i })).toBeNull();
+    // Action button in More Actions is "Review reactivation"
+    fireEvent.click(screen.getByRole('button', { name: /More Actions/i }));
+    expect(screen.getByRole('button', { name: /Review reactivation/i })).toBeDefined();
+    expect(screen.queryByRole('button', { name: /Security suspend/i })).toBeNull();
     // No active trial expiry banner
     expect(screen.queryByText(/Workspace login is currently blocked/)).toBeNull();
   });

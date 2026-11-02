@@ -4,7 +4,7 @@ import { Eye, ArrowLeft, AlertTriangle } from 'lucide-react';
 import { Sidebar } from './Sidebar';
 import { Topbar } from './Topbar';
 import { RouteLoadingFallback } from '../shared/RouteLoadingFallback';
-import { useSoundAlerts } from '../../hooks/useSoundAlerts';
+import { OrderAlertCenter } from '../../features/alerts/OrderAlertCenter';
 import { useWorkspaceStore } from '../../store/workspace.store';
 import { useSubscription } from '../../hooks/useSubscription';
 
@@ -35,7 +35,6 @@ const InquiryDetailDrawer = lazy(() =>
 );
 
 export function AppShell() {
-  useSoundAlerts();
   const { currentWorkspace, currentUser } = useWorkspaceStore();
   const { subscription } = useSubscription();
   const isImpersonating = Boolean(
@@ -103,6 +102,9 @@ export function AppShell() {
           </Suspense>
         </main>
       </div>
+
+      {/* New orders, payments and customers waiting for staff: stays until the owner acts */}
+      <OrderAlertCenter />
 
       {/* Global Drawers */}
       <Suspense fallback={null}>

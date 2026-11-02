@@ -1,0 +1,30 @@
+{
+  "id": "h08-family-feast-contents-roman",
+  "suite": "kernel_heldout",
+  "fixture": "restaurant_default",
+  "architecture": "agent_kernel_v1",
+  "config": {
+    "agent.ordering.enabled": true
+  },
+  "title": "Deal contents asked in Roman Urdu",
+  "language": "roman_urdu",
+  "tags": [
+    "menu",
+    "deal"
+  ],
+  "turns": [
+    {
+      "customer": "family feast mein kya kya milta hai?",
+      "expect": {
+        "no_cart_mutation": true,
+        "no_order_created": true,
+        "reply_mentions_any": [
+          "Pizza",
+          "Zinger",
+          "Coke"
+        ],
+        "reply_language": "roman_urdu"
+      }
+    }
+  ]
+}

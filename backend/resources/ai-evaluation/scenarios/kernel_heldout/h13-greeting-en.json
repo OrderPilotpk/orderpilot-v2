@@ -1,0 +1,22 @@
+{
+  "id": "h13-greeting-en",
+  "suite": "kernel_heldout",
+  "fixture": "restaurant_default",
+  "architecture": "agent_kernel_v1",
+  "title": "A plain greeting changes nothing",
+  "language": "english",
+  "tags": [
+    "quality"
+  ],
+  "turns": [
+    {
+      "customer": "hello, good evening",
+      "expect": {
+        "reply_language": "english",
+        "no_cart_mutation": true,
+        "no_order_created": true,
+        "reply_max_sentences": 3
+      }
+    }
+  ]
+}

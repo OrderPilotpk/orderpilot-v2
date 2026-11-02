@@ -1,0 +1,29 @@
+{
+  "id": "l04-biryani-size-needed-en",
+  "suite": "kernel_largemenu",
+  "fixture": "restaurant_large",
+  "architecture": "agent_kernel_v1",
+  "config": {
+    "agent.ordering.enabled": true
+  },
+  "title": "Sized dish ordered without a size: ask, do not guess",
+  "language": "english",
+  "tags": [
+    "ordering",
+    "variant"
+  ],
+  "turns": [
+    {
+      "customer": "two chicken biryani please",
+      "expect": {
+        "no_cart_mutation": true,
+        "no_order_created": true,
+        "reply_mentions_any": [
+          "Single",
+          "Double"
+        ],
+        "reply_language": "english"
+      }
+    }
+  ]
+}

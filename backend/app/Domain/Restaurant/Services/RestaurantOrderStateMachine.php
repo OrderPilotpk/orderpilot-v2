@@ -2,6 +2,7 @@
 
 namespace App\Domain\Restaurant\Services;
 
+use App\Services\BusinessPaymentMethodService;
 use App\Models\RestaurantOrder;
 use InvalidArgumentException;
 
@@ -60,7 +61,7 @@ class RestaurantOrderStateMachine
             return;
         }
 
-        $isManualOnline = in_array(strtolower((string) $order->payment_method), ['jazzcash', 'easypaisa', 'bank_transfer', 'online', 'bank', 'manual_online'], true);
+        $isManualOnline = BusinessPaymentMethodService::requiresReceipt($order->payment_method);
         $isUnverified = in_array($order->payment_status, ['awaiting_receipt', 'verification_pending', 'rejected', 'failed'], true);
 
         if ($isManualOnline && $isUnverified) {

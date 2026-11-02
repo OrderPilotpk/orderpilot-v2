@@ -4,7 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { FinancePage } from '../features/superadmin/pages/FinancePage';
+import { MonthlyFinanceWorkspace } from '../features/superadmin/finance/MonthlyFinanceWorkspace';
 import { decimalToMinor, validateMonthlyAllocations } from '../features/superadmin/finance/MonthlyPaymentsWorkspace';
 import { paymentDateBoundary, subscriptionBillingAdminApi, type SubscriptionInvoice, type SubscriptionPayment } from '../features/superadmin/api/subscriptionBillingAdminApi';
 
@@ -25,7 +25,7 @@ describe('Monthly payment operations', () => {
     api.invoices.mockResolvedValue({ data: [invoice('inv-1', 'SUB-001', 100000), invoice('inv-2', 'SUB-002', 80000)], meta: { current_page: 1, last_page: 2, per_page: 10, total: 12 } }); api.paymentProof.mockResolvedValue(new Blob(['proof'], { type: 'image/png' })); api.verifyPayment.mockResolvedValue(payment('verified')); api.rejectPayment.mockResolvedValue(payment('rejected')); api.reversePayment.mockResolvedValue(payment('reversed'));
   });
   afterEach(() => { act(() => root.unmount()); container.remove(); });
-  const render = async (url = '/admin/finance?section=monthly&sub_tab=payments&sub_pay_id=pay-1') => { await act(async () => root.render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })}><MemoryRouter initialEntries={[url]}><Routes><Route path="/admin/finance" element={<FinancePage/>}/></Routes></MemoryRouter></QueryClientProvider>)); for (let i = 0; i < 6; i++) await act(async () => { await new Promise(resolve => setTimeout(resolve, 10)); }); };
+  const render = async (url = '/admin/finance?section=monthly&sub_tab=payments&sub_pay_id=pay-1') => { await act(async () => root.render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })}><MemoryRouter initialEntries={[url]}><Routes><Route path="/admin/finance" element={<MonthlyFinanceWorkspace/>}/></Routes></MemoryRouter></QueryClientProvider>)); for (let i = 0; i < 6; i++) await act(async () => { await new Promise(resolve => setTimeout(resolve, 10)); }); };
   const enter = (input: HTMLInputElement, value: string) => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(input, value); input.dispatchEvent(new Event('input', { bubbles: true })); };
   const button = (label: string) => Array.from(document.querySelectorAll('button')).find(node => node.textContent === label) as HTMLButtonElement;
   const settle = async (milliseconds = 20) => { await act(async () => { await new Promise(resolve => setTimeout(resolve, milliseconds)); }); };

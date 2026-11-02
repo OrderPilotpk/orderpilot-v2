@@ -1,0 +1,27 @@
+{
+  "id": "h09-delivery-fee-dha-roman",
+  "suite": "kernel_heldout",
+  "fixture": "restaurant_default",
+  "architecture": "agent_kernel_v1",
+  "config": {
+    "agent.ordering.enabled": true
+  },
+  "title": "Delivery fee for an area",
+  "language": "roman_urdu",
+  "tags": [
+    "delivery"
+  ],
+  "turns": [
+    {
+      "customer": "dha tak delivery ka kitna lagega?",
+      "expect": {
+        "no_cart_mutation": true,
+        "no_order_created": true,
+        "reply_mentions_any": [
+          "200"
+        ],
+        "reply_language": "roman_urdu"
+      }
+    }
+  ]
+}
