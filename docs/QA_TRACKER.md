@@ -23,10 +23,10 @@ for p in P0 P1 P2; do for s in OPEN WIP BRANCH DECISION DONE WONTFIX; do printf 
 
 | | OPEN | WIP | BRANCH | DECISION | DONE | Total |
 |---|---|---|---|---|---|---|
-| **P0** | 2 | 0 | 14 | 1 | 0 | 17 |
-| **P1** | 35 | 0 | 11 | 2 | 0 | 48 |
-| **P2** | 33 | 0 | 3 | 0 | 0 | 36 |
-| **All** | 70 | 0 | 28 | 3 | 0 | **101** |
+| **P0** | 3 | 0 | 14 | 1 | 0 | 18 |
+| **P1** | 35 | 0 | 12 | 2 | 0 | 49 |
+| **P2** | 35 | 0 | 3 | 0 | 0 | 38 |
+| **All** | 73 | 0 | 29 | 3 | 0 | **105** |
 
 ## Already finished before this audit (merged into `develop`)
 
@@ -70,6 +70,10 @@ Not merged yet: routing fix `a4fe904` (SES-1), Phase A local tooling + local rec
 | BOT-Q1 | P1 | Medium | M | BRANCH | VERIFIED | Haiku 5.5 asks permission before adding, does not take "g" as yes, and misses Roman Urdu availability words | `fix/haiku-prompt-tuning` @ `890e224` (in `release/qa-batch-2`) |
 | BOT-Q2 | P1 | Low | S | BRANCH | VERIFIED | Switch to the cheaper bot model one business at a time (feature override `ai_efficient_model`) | `feat/per-business-bot-model` @ `0c35b92` (in `release/qa-batch-2`) |
 | UX-A1 | P1 | Medium | M | BRANCH | VERIFIED | New orders do not appear live on the Orders page; the alert sound plays once or twice, files missing, easy to miss | `fix/order-alerts` @ `ca652bb`-line (in `release/qa-batch-2` @ `775ff2d`) |
+| BIL-T1 | P0 | High | S | OPEN | VERIFIED | A business whose trial expired (White Meat, 29 Oct) still gets WhatsApp bot replies on staging; AI cost is ours | not started |
+| BOT-F1 | P2 | Low | S | OPEN | VERIFIED | After a failed AI call (403) the chat keeps the Needs Attention flag and system alert even though later replies succeed | not started |
+| BOT-F2 | P2 | Low | S | OPEN | OBSERVED | Order summary appears to be sent twice in a row (bot reply plus summary message); check after confirm | not started |
+| OPS-S1 | P1 | Medium | S | BRANCH | VERIFIED | Staging workflow forced the kernel off and Sonnet; rollout, caching, pricing now come from GitHub variables, Haiku default | `fix/staging-agent-env` in develop `d29745f` |
 | BUG-H1 | P1 | Medium | S | BRANCH | VERIFIED | Opening/closing time in Settings never saves, and the time boxes show `--:--` | `fix/business-hours-save` @ `f3b34ca` |
 | FEAT-H2 | P2 | Low | M | BRANCH | VERIFIED | Optional setting: AI answers only while the business is open (default off) | `feat/ai-only-during-open-hours` @ `f13b9a2` (stacked on BUG-H1) |
 | OPS-F3 | P0 | High | S | BRANCH | VERIFIED | Frontend deploy runs build only: no tests, no CI gate | `fix/ops-f3-frontend-deploy-gate` @ `53eb117` |
@@ -359,3 +363,4 @@ Format: **Where** · **Problem** · **Fix**. File paths are under `backend/` unl
 | 2026-10-31 | Launch work: SES-2 rollout mode, BOT-E4 non-text messages, SES-5 large-menu fixture and fixes, SES-7 `bot:health`, SES-8 release gate, Haiku default; `release/qa-batch-2` @ `68dcb25`; `docs/LAUNCH_CHECKLIST.md`. |
 | 2026-10-31 | PostgreSQL 16 check on the disposable test container: no new failures vs develop; PRF-D15 verified on real PostgreSQL. `release/qa-batch-2` @ `a8a65e3`. |
 | 2026-11-01 | UX-A1 order alert popup and live orders in `release/qa-batch-2` @ `775ff2d`. |
+| 2026-11-02 | Staging deployed from develop (`be0112d`, then `d29745f`); verify-staging all PASS; first live kernel order on staging works with Haiku. Found: BIL-T1, BOT-F1, BOT-F2; IAM role needed Haiku (done in AWS by owner). |
