@@ -88,11 +88,11 @@ Not merged yet: routing fix `a4fe904` (SES-1), Phase A local tooling + local rec
 | SEC-B2 | P1 | High | M | BRANCH | VERIFIED | Raw inbound WhatsApp payloads stored in plaintext; phone numbers logged; no retention | `fix/sec-b2-gateway-data` (in develop) |
 | SEC-B3 | P1 | Medium | S | OPEN | AUDITOR | Provider responses (OAuth, Graph, signed media URLs) logged on error | |
 | SEC-B4 | P1 | Medium | S-M | OPEN | AUDITOR | Inbound media: no size cap, no magic-byte check, unsanitised id in file name, audio stored in DB row | |
-| SEC-B5 | P1 | Medium | S | BRANCH | VERIFIED | nginx: no security headers, no edge rate limit, 20 MB body limit on every route | `fix/sec-b7-b5-throttles` (not in develop yet) |
+| SEC-B5 | P1 | Medium | S | BRANCH | VERIFIED | nginx: no security headers, no edge rate limit, 20 MB body limit on every route | `fix/sec-b7-b5-throttles` (in develop, batch 3) |
 | SEC-B6 | P1 | Medium | S | OPEN | AUDITOR | Order-tracking throttle ignores web orders; token also accepted in the query string | |
-| SEC-B7 | P1 | Medium | S | BRANCH | VERIFIED | Missing throttle on public menu GETs and both webhook endpoints | `fix/sec-b7-b5-throttles` (not in develop yet) |
+| SEC-B7 | P1 | Medium | S | BRANCH | VERIFIED | Missing throttle on public menu GETs and both webhook endpoints | `fix/sec-b7-b5-throttles` (in develop, batch 3) |
 | SEC-B9 | P1 | Low | S | OPEN | AUDITOR | Meta `permissions`/`catalog` callbacks point at `/api/webhooks/whatsapp`, which does not exist | |
-| SEC-B10 | P1 | Medium | S | BRANCH | VERIFIED | `trustProxies(at: '*')` trusts any X-Forwarded-For, so a client can change its address per request and slip past every address-based limit (and the audit trail shows the wrong address). Needs the real front door: ALB only, or Cloudflare/CloudFront in front. Then trust only that range | `fix/sec-b10-trusted-proxies` (built on fix/sec-b7-b5-throttles; DNS shows api and staging-api go straight to the ALB, Cloudflare proxy off). After deploy check the limit is per real client, not shared |
+| SEC-B10 | P1 | Medium | S | BRANCH | VERIFIED | `trustProxies(at: '*')` trusts any X-Forwarded-For, so a client can change its address per request and slip past every address-based limit (and the audit trail shows the wrong address). Needs the real front door: ALB only, or Cloudflare/CloudFront in front. Then trust only that range | `fix/sec-b10-trusted-proxies` (in develop, batch 3). After deploy check the limit is per real client |
 | DAT-H2 | P1 | High | S-M | BRANCH | VERIFIED | AI balance snapshot loads every provider-call row into PHP inside a lock | `fix/dat-h2-ai-balance` (in develop) |
 | DAT-H3 | P1 | High | S | BRANCH | VERIFIED | Commercial fee is lost if the billing job is missed for more than 72 h | `fix/dat-h3-billing-watermark` (in develop) |
 | DAT-M1 | P1 | Medium | M | OPEN | AUDITOR | Cancelling a paid order leaves `payment_status=paid`, no refund state | |
@@ -100,7 +100,7 @@ Not merged yet: routing fix `a4fe904` (SES-1), Phase A local tooling + local rec
 | DAT-M3 | P1 | Medium | S | OPEN | AUDITOR | Web orders skip the restaurant minimum order; idempotency key optional | |
 | DAT-L2 | P1 | Low-Med | M | OPEN | AUDITOR | No retention for messages, AI logs, receipts (only gateway events are pruned) | |
 | PRF-D1 | P1 | High | M | OPEN | VERIFIED | No Anthropic prompt caching on Bedrock (cached tokens = 0) | |
-| PRF-D4 | P1 | High | M | BRANCH | VERIFIED | Menu re-queried on every storefront hit and every bot catalog call, no cache | `fix/prf-d4-menu-cache` (not in develop yet, waiting for the next batch) |
+| PRF-D4 | P1 | High | M | BRANCH | VERIFIED | Menu re-queried on every storefront hit and every bot catalog call, no cache | `fix/prf-d4-menu-cache` (in develop, batch 3) |
 | PRF-D5 | P1 | Med-High | M | OPEN | AUDITOR | `browse_catalog` returns the whole menu into the model context every time | |
 | PRF-D7 | P1 | Medium | S | OPEN | CHECK | `ShouldBroadcast` events queue wasted jobs while no broadcaster is configured | |
 | PRF-D9 | P1 | Medium | S | OPEN | CHECK | Cache, session and queue default to the database driver; confirm production uses Redis | |
@@ -112,7 +112,7 @@ Not merged yet: routing fix `a4fe904` (SES-1), Phase A local tooling + local rec
 | OPS-F6 | P1 | Medium | M | OPEN | VERIFIED | Frontend has no ESLint config or lint/typecheck scripts; loose TS settings | |
 | OPS-F7 | P1 | Medium | M | OPEN | AUDITOR | Vulnerable JS dependencies, including `xlsx` with no fix | |
 | OPS-F8 | P1 | Medium | S | OPEN | VERIFIED | Deploy workflow prints OIDC claims, hard-codes account IDs; `checkout@v7` unconfirmed | |
-| OPS-F9 | P1 | Medium | M | BRANCH | VERIFIED | Backend deploy takes ~20 min: sequential steps, no image build cache | `fix/ops-f9-deploy-speed` (not in develop yet; the first deploy after it is a full build and is the real test) |
+| OPS-F9 | P1 | Medium | M | BRANCH | VERIFIED | Backend deploy takes ~20 min: sequential steps, no image build cache | `fix/ops-f9-deploy-speed` (in develop, batch 3) |
 | BOT-E3 | P1 | Medium | S | OPEN | AUDITOR | AI job is dispatched inside the DB transaction (rarely loses a message) | |
 | BOT-E4 | P1 | Medium | S-M | BRANCH | AUDITOR | Reactions, stickers, locations get an error reply and flag the chat | `fix/non-text-messages` @ `c35d820` (in `release/qa-batch-2`) |
 | BOT-E6 | P1 | Medium | S | OPEN | AUDITOR | Kernel never expires idle sessions or stale carts | |
@@ -375,3 +375,4 @@ Format: **Where** · **Problem** · **Fix**. File paths are under `backend/` unl
 | 2026-11-03 | OPS-F9 on branch `fix/ops-f9-deploy-speed` (backend deploy: no frontend/webui build, composer cache, docker layer cache, one ECS wait). The same changes are still to be copied to the production workflow before launch. |
 | 2026-11-03 | SEC-B7 and SEC-B5 on branch `fix/sec-b7-b5-throttles`. Done: limits on public menu, Meta webhook and the internal route; API-wide ceiling; nginx headers, version hidden, timeouts. Not done on purpose: nginx limit_req (it would count the load balancer as one client until SEC-B10 is solved) and a smaller nginx body limit (several routes need 20 MB uploads; Laravel validates each upload). Added SEC-B10. |
 | 2026-11-03 | SEC-B10 on branch `fix/sec-b10-trusted-proxies`. DNS export confirms api and staging-api are CNAMEs to the ALB with the Cloudflare proxy off, so the real client address is the last entry of X-Forwarded-For. |
+| 2026-11-03 | Batch 3 pushed to develop in one push (`release/qa-batch-3`): PRF-D4, OPS-F9, SEC-B7, SEC-B5, SEC-B10; 2110 backend tests pass. BOT-E8 postponed by the owner (owner verifies payments by hand). |
