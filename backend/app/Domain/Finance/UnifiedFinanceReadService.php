@@ -460,9 +460,10 @@ final class UnifiedFinanceReadService
 
             $unionQuery = $ppoQuery->unionAll($monthlyQuery);
             $total = DB::query()->fromSub($unionQuery, 'combined_payments')->count();
-            // Strictly deterministic sort: submitted_at DESC, id DESC
+            // Strictly deterministic sort: submitted_at DESC, billing_model DESC, id DESC
             $items = DB::query()->fromSub($unionQuery, 'combined_payments')
                 ->orderByDesc('submitted_at')
+                ->orderByDesc('billing_model')
                 ->orderByDesc('id')
                 ->offset(($page - 1) * $perPage)
                 ->limit($perPage)

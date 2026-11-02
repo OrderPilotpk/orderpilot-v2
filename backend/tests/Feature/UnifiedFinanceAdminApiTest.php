@@ -1004,4 +1004,67 @@ class UnifiedFinanceAdminApiTest extends TestCase
             ->assertStatus(422)
             ->assertJsonPath('error.code', 'VALIDATION_ERROR');
     }
+
+    public function test_unified_payments_pagination_with_colliding_ids_and_timestamps_across_page_boundary(): void
+    {
+        $collisionTime = CarbonImmutable::parse('2026-10-22 15:30:00');
+        $biz = $this->createTestBusiness('Collision Cafe');
+
+        $sharedId = '11111111-2222-3333-4444-555555555555';
+
+        // 1. PPO payment with shared ID and identical submitted_at
+        $p1 = new CommercialPayment([
+            'business_id' => $biz->id,
+            'amount_minor' => 10000,
+            'currency' => 'PKR',
+            'payment_method' => 'bank_transfer',
+            'status' => 'pending_verification',
+            'submitted_at' => $collisionTime,
+            'submitted_by_type' => 'business_user',
+        ]);
+        $p1->id = $sharedId;
+        $p1->save();
+
+        // 2. Monthly payment with the EXACT SAME ID and EXACT SAME submitted_at
+        $p2 = new SubscriptionPayment([
+            'business_id' => $biz->id,
+            'amount_minor' => 20000,
+            'currency' => 'PKR',
+            'payment_method' => 'raast',
+            'status' => 'pending_verification',
+            'submitted_at' => $collisionTime,
+            'submitted_by_type' => 'business_user',
+        ]);
+        $p2->id = $sharedId;
+        $p2->save();
+
+        // Query with page boundary: per_page=1, page=1
+        $resPage1 = $this->actingAs($this->superadmin)
+            ->getJson('/api/v1/superadmin/finance/payments?model=all&status=pending_verification&per_page=1&page=1');
+        $resPage1->assertOk();
+        $this->assertSame(2, $resPage1->json('meta.total'));
+        $dataPage1 = $resPage1->json('data');
+        $this->assertCount(1, $dataPage1);
+
+        // Query with page boundary: per_page=1, page=2
+        $resPage2 = $this->actingAs($this->superadmin)
+            ->getJson('/api/v1/superadmin/finance/payments?model=all&status=pending_verification&per_page=1&page=2');
+        $resPage2->assertOk();
+        $this->assertSame(2, $resPage2->json('meta.total'));
+        $dataPage2 = $resPage2->json('data');
+        $this->assertCount(1, $dataPage2);
+
+        // Verify stable, deterministic order discriminated by billing_model:
+        // 'pay_per_order' > 'monthly_subscription'
+        $this->assertSame('pay_per_order', $dataPage1[0]['billing_model']);
+        $this->assertSame($sharedId, $dataPage1[0]['id']);
+        $this->assertSame(10000, $dataPage1[0]['amount_minor']);
+
+        $this->assertSame('monthly_subscription', $dataPage2[0]['billing_model']);
+        $this->assertSame($sharedId, $dataPage2[0]['id']);
+        $this->assertSame(20000, $dataPage2[0]['amount_minor']);
+
+        // Assert no records are duplicated or omitted across the boundary
+        $this->assertNotSame($dataPage1[0]['billing_model'], $dataPage2[0]['billing_model']);
+    }
 }
