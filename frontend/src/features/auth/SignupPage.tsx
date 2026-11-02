@@ -2,10 +2,13 @@ import { useState, useMemo, useEffect } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
-import { AlertCircle, Loader2, Eye, EyeOff, Check, X, ShieldCheck, Clock, Sparkles, ArrowRight, ArrowLeft, Utensils, MapPin, Globe, DollarSign, Mail } from 'lucide-react';
+import { AlertCircle, Loader2, Eye, EyeOff, Check, X, ShieldCheck, Clock, Sparkles, Mail } from 'lucide-react';
 import { signupSchema, SignupFormData, normalizePakistaniPhone } from '../../lib/validations';
 import { Button } from '../../components/ui/button';
 import { Input } from '../../components/ui/input';
+import { WeeklyHoursEditor } from '../../components/shared/WeeklyHoursEditor';
+import { buildWeek, weekProblem } from '../../lib/businessHours';
+import type { BusinessHour } from '../../types';
 import { Card } from '../../components/ui/card';
 import { authApi } from '../../api/auth.api';
 import { useWorkspaceStore } from '../../store/workspace.store';
@@ -30,39 +33,6 @@ const STRENGTH_META: Record<StrengthLevel, { label: string; color: string; barCo
   4: { label: 'Good',      color: 'text-emerald-500',   barColor: 'bg-emerald-400'  },
   5: { label: 'Strong 🔒', color: 'text-emerald-600',   barColor: 'bg-emerald-500'  },
 };
-
-const DAYS_LIST = [
-  { key: 1, label: 'Mon' },
-  { key: 2, label: 'Tue' },
-  { key: 3, label: 'Wed' },
-  { key: 4, label: 'Thu' },
-  { key: 5, label: 'Fri' },
-  { key: 6, label: 'Sat' },
-  { key: 0, label: 'Sun' },
-];
-
-const TIME_OPTIONS = [
-  { value: '08:00:00', label: '08:00 AM' },
-  { value: '09:00:00', label: '09:00 AM' },
-  { value: '10:00:00', label: '10:00 AM' },
-  { value: '11:00:00', label: '11:00 AM' },
-  { value: '12:00:00', label: '12:00 PM' },
-  { value: '13:00:00', label: '01:00 PM' },
-  { value: '14:00:00', label: '02:00 PM' },
-  { value: '15:00:00', label: '03:00 PM' },
-  { value: '16:00:00', label: '04:00 PM' },
-  { value: '17:00:00', label: '05:00 PM' },
-  { value: '18:00:00', label: '06:00 PM' },
-  { value: '19:00:00', label: '07:00 PM' },
-  { value: '20:00:00', label: '08:00 PM' },
-  { value: '21:00:00', label: '09:00 PM' },
-  { value: '22:00:00', label: '10:00 PM' },
-  { value: '23:00:00', label: '11:00 PM' },
-  { value: '00:00:00', label: '12:00 AM Midnight' },
-  { value: '01:00:00', label: '01:00 AM' },
-  { value: '02:00:00', label: '02:00 AM' },
-  { value: '03:00:00', label: '03:00 AM' },
-];
 
 function usePasswordStrength(password: string) {
   return useMemo(() => {
@@ -105,33 +75,19 @@ function generateCryptoPassword(length = 16): string {
 
 export function SignupPage() {
   const navigate = useNavigate();
-  const [step, setStep] = useState<1 | 2>(1);
   const [apiError, setApiError] = useState<string | null>(null);
   const [showPassword, setShowPassword] = useState(false);
-  const [selectedPlan, setSelectedPlan] = useState<'trial' | 'starter' | 'pro' | 'business'>('trial');
 
   // Step 1: Business Information Fields (Matching exact design)
   const [businessNameInput, setBusinessNameInput] = useState('');
   const [businessNameError, setBusinessNameError] = useState<string | null>(null);
   const [address, setAddress] = useState('');
   const [addressError, setAddressError] = useState<string | null>(null);
-  const [openTime, setOpenTime] = useState('12:00:00');
-  const [closeTime, setCloseTime] = useState('00:00:00');
-  const [activeDays, setActiveDays] = useState<number[]>([1, 2, 3, 4, 5, 6, 0]); // Mon-Sun by default
-  const [timezone, setTimezone] = useState('Asia/Karachi');
-  const [currency, setCurrency] = useState('PKR');
-
   // Business type fixed as 'restaurant' by default
   const businessTypeInput = 'restaurant';
 
-  // Step 2 Operational Setup State
   const [city, setCity] = useState('');
-  const [area, setArea] = useState('');
-  const [cuisine, setCuisine] = useState('');
-  const [prepTime, setPrepTime] = useState(20);
-  const [delivery, setDelivery] = useState(true);
-  const [takeaway, setTakeaway] = useState(true);
-  const [dineIn, setDineIn] = useState(true);
+  const [hours, setHours] = useState<BusinessHour[]>(() => buildWeek());
 
   const [isPendingSubmitted, setIsPendingSubmitted] = useState(false);
   const [submittedBizName, setSubmittedBizName] = useState('');
@@ -146,7 +102,6 @@ export function SignupPage() {
     handleSubmit,
     watch,
     setValue,
-    trigger,
     formState: { errors, isSubmitting },
   } = useForm<SignupFormData>({
     resolver: zodResolver(signupSchema),
@@ -207,57 +162,28 @@ export function SignupPage() {
     }
   };
 
-  const toggleDay = (dayKey: number) => {
-    if (activeDays.includes(dayKey)) {
-      if (activeDays.length > 1) {
-        setActiveDays(activeDays.filter(d => d !== dayKey));
-      }
-    } else {
-      setActiveDays([...activeDays, dayKey]);
-    }
-  };
-
-  const handleNextStep = async () => {
-    setApiError(null);
-    const bizErr = validateBusinessName(businessNameInput);
-    const addrErr = validateAddress(address);
-    setBusinessNameError(bizErr);
-    setAddressError(addrErr);
-
-    const isValid = await trigger(['name', 'email', 'phone', 'password', 'agreeTerms']);
-    if (isValid && !bizErr && !addrErr) {
-      setStep(2);
-    }
-  };
-
   const onSubmit = async (data: SignupFormData) => {
     setApiError(null);
     const finalBizName = businessNameInput.trim();
     const finalAddress = address.trim();
     const bizErr = validateBusinessName(finalBizName);
     const addrErr = validateAddress(finalAddress);
-    if (bizErr || addrErr) {
+    const hoursErr = weekProblem(hours);
+    if (bizErr || addrErr || hoursErr) {
       setBusinessNameError(bizErr);
       setAddressError(addrErr);
-      setStep(1);
+      setApiError(hoursErr);
       return;
     }
 
     try {
       const cleanPhone = normalizePakistaniPhone(data.phone);
       if (!cleanPhone) {
-        setStep(1);
         return;
       }
 
-      // Build canonical business hours array for DB
-      const hoursPayload = [0, 1, 2, 3, 4, 5, 6].map((day) => ({
-        day_of_week: day,
-        open_time: openTime,
-        close_time: closeTime,
-        is_closed: !activeDays.includes(day),
-      }));
-
+      // Everything else (cuisine, prep time, delivery / takeaway / dine-in, timezone, currency) is set in Settings
+      // after sign-up, where it can be changed at any time. Every account starts a free trial after approval.
       const result = await authApi.signup({
         name: data.name.trim(),
         email: data.email.trim(),
@@ -265,18 +191,14 @@ export function SignupPage() {
         phone: cleanPhone,
         business_name: finalBizName,
         business_type: businessTypeInput,
-        requested_plan: selectedPlan,
         address: finalAddress,
-        timezone,
-        currency,
-        hours: hoursPayload,
         city: city.trim() || undefined,
-        area: area.trim() || undefined,
-        cuisine: cuisine.trim() || undefined,
-        prep_time: prepTime,
-        delivery,
-        takeaway,
-        dine_in: dineIn,
+        hours: hours.map((day) => ({
+          day_of_week: day.day_of_week,
+          open_time: day.open_time,
+          close_time: day.close_time,
+          is_closed: day.is_closed,
+        })),
       });
 
       if (result.approval_pending) {
@@ -363,7 +285,7 @@ export function SignupPage() {
               <ul className="list-disc list-inside space-y-1 text-[11px] text-slate-600">
                 <li>Verify your email address using the link sent to your inbox.</li>
                 <li>SuperAdmin will review your restaurant account request.</li>
-                <li>Upon approval, your <strong>3-Day Free Trial</strong> on the <strong>Business Plan</strong> will start automatically.</li>
+                <li>Your <strong>free trial</strong> starts automatically as soon as your account is approved.</li>
                 <li>No online payment is required for setup.</li>
               </ul>
             </div>
@@ -398,31 +320,12 @@ export function SignupPage() {
               />
             </Link>
 
-            {step === 1 ? (
-              <>
-                <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-brand-navy mb-1 text-left w-full">
-                  Business Information
-                </h1>
-                <p className="text-xs text-brand-muted text-left w-full">
-                  Tell us about your business in Pakistan. We'll set up your WhatsApp AI assistant with this data.
-                </p>
-              </>
-            ) : (
-              <>
-                <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-brand-navy mb-1 text-left w-full">
-                  Operational Setup & Plan
-                </h1>
-                <p className="text-xs text-brand-muted text-left w-full">
-                  Configure order fulfillment rules, cuisine focus, and select your platform plan.
-                </p>
-              </>
-            )}
-
-            {/* Stepper Progress Bar */}
-            <div className="flex items-center justify-center gap-2 mt-4 w-full">
-              <div className={`h-1.5 flex-1 rounded-full transition-all duration-300 ${step >= 1 ? 'bg-brand-primary' : 'bg-slate-200'}`} />
-              <div className={`h-1.5 flex-1 rounded-full transition-all duration-300 ${step >= 2 ? 'bg-brand-primary' : 'bg-slate-200'}`} />
-            </div>
+            <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-brand-navy mb-1 text-left w-full">
+              Start your free trial
+            </h1>
+            <p className="text-xs text-brand-muted text-left w-full">
+              Tell us about your restaurant. We will set up your WhatsApp AI assistant with this information.
+            </p>
           </header>
 
           {apiError && (
@@ -433,9 +336,7 @@ export function SignupPage() {
           )}
 
           <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
-            {/* ── STEP 1: BUSINESS INFORMATION ── */}
-            {step === 1 && (
-              <>
+            <>
                 <div className="space-y-1 text-left">
                   <label className="block text-xs font-semibold uppercase tracking-wider text-brand-slate" htmlFor="businessName">
                     BUSINESS NAME *
@@ -513,94 +414,19 @@ export function SignupPage() {
                   )}
                 </div>
 
-                {/* OPERATING HOURS & DAYS Section */}
-                <div className="p-3.5 bg-slate-50/80 border border-slate-200/80 rounded-xl space-y-3 text-left">
-                  <label className="block text-xs font-semibold uppercase tracking-wider text-brand-slate">
-                    OPERATING HOURS & DAYS
+                <div className="space-y-1 text-left">
+                  <label className="block text-xs font-semibold uppercase tracking-wider text-brand-slate" htmlFor="city">
+                    CITY
                   </label>
-
-                  <div className="grid grid-cols-2 gap-3">
-                    <div className="space-y-1">
-                      <span className="text-[11px] font-medium text-brand-muted">Opening Time</span>
-                      <select
-                        value={openTime}
-                        onChange={(e) => setOpenTime(e.target.value)}
-                        className="w-full h-10 px-3 text-xs border border-brand-border rounded-xl bg-white focus:outline-none focus:ring-2 focus:ring-brand-primary/20 text-brand-navy font-medium"
-                      >
-                        {TIME_OPTIONS.map((t) => (
-                          <option key={t.value} value={t.value}>{t.label}</option>
-                        ))}
-                      </select>
-                    </div>
-
-                    <div className="space-y-1">
-                      <span className="text-[11px] font-medium text-brand-muted">Closing Time</span>
-                      <select
-                        value={closeTime}
-                        onChange={(e) => setCloseTime(e.target.value)}
-                        className="w-full h-10 px-3 text-xs border border-brand-border rounded-xl bg-white focus:outline-none focus:ring-2 focus:ring-brand-primary/20 text-brand-navy font-medium"
-                      >
-                        {TIME_OPTIONS.map((t) => (
-                          <option key={t.value} value={t.value}>{t.label}</option>
-                        ))}
-                      </select>
-                    </div>
-                  </div>
-
-                  <div className="space-y-1 pt-1">
-                    <span className="text-[11px] font-medium text-brand-muted">Active Days</span>
-                    <div className="flex items-center gap-1.5 flex-wrap">
-                      {DAYS_LIST.map((d) => {
-                        const active = activeDays.includes(d.key);
-                        return (
-                          <button
-                            key={d.key}
-                            type="button"
-                            onClick={() => toggleDay(d.key)}
-                            className={`px-3 py-1.5 text-xs font-semibold rounded-lg border transition-all ${
-                              active
-                                ? 'bg-emerald-50 text-emerald-700 border-emerald-300 font-bold shadow-xs'
-                                : 'bg-white text-slate-400 border-slate-200 hover:bg-slate-50'
-                            }`}
-                          >
-                            {d.label}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
+                  <Input id="city" type="text" placeholder="Hyderabad" value={city} onChange={(e) => setCity(e.target.value)} />
                 </div>
 
-                <div className="grid grid-cols-2 gap-3 text-left">
-                  <div className="space-y-1">
-                    <label className="block text-xs font-semibold uppercase tracking-wider text-brand-slate">
-                      TIMEZONE
-                    </label>
-                    <select
-                      value={timezone}
-                      onChange={(e) => setTimezone(e.target.value)}
-                      className="w-full h-10 px-3 text-xs border border-brand-border rounded-xl bg-white focus:outline-none focus:ring-2 focus:ring-brand-primary/20 text-brand-navy font-medium"
-                    >
-                      <option value="Asia/Karachi">(GMT+05:00) Asia/Karachi</option>
-                      <option value="Asia/Dubai">(GMT+04:00) Asia/Dubai</option>
-                      <option value="UTC">(GMT+00:00) UTC</option>
-                    </select>
-                  </div>
-
-                  <div className="space-y-1">
-                    <label className="block text-xs font-semibold uppercase tracking-wider text-brand-slate">
-                      CURRENCY
-                    </label>
-                    <select
-                      value={currency}
-                      onChange={(e) => setCurrency(e.target.value)}
-                      className="w-full h-10 px-3 text-xs border border-brand-border rounded-xl bg-white focus:outline-none focus:ring-2 focus:ring-brand-primary/20 text-brand-navy font-medium"
-                    >
-                      <option value="PKR">PKR - Pakistani Rupee (Rs)</option>
-                      <option value="AED">AED - UAE Dirham</option>
-                      <option value="USD">USD - US Dollar ($)</option>
-                    </select>
-                  </div>
+                {/* When the restaurant is open: the bot and ordering follow this schedule. It can be changed later in Settings. */}
+                <div className="space-y-2 text-left">
+                  <label className="block text-xs font-semibold uppercase tracking-wider text-brand-slate">
+                    WHEN ARE YOU OPEN?
+                  </label>
+                  <WeeklyHoursEditor value={hours} onChange={setHours} />
                 </div>
 
                 {/* Account Admin Credentials */}
@@ -714,229 +540,19 @@ export function SignupPage() {
 
                 <div className="pt-2">
                   <Button
-                    type="button"
-                    variant="navy"
-                    onClick={handleNextStep}
-                    className="w-full h-11 text-sm font-semibold flex items-center justify-center gap-2"
-                  >
-                    <span>Next Step: Operational Setup</span>
-                    <ArrowRight className="w-4 h-4" />
-                  </Button>
-                </div>
-              </>
-            )}
-
-            {/* ── STEP 2: RESTAURANT OPERATIONS SETUP & PLAN SELECTION ── */}
-            {step === 2 && (
-              <>
-                <div className="p-3 bg-brand-bg/60 border border-brand-border/80 rounded-xl space-y-1 text-left">
-                  <h3 className="text-xs font-bold text-brand-navy flex items-center gap-1.5">
-                    <Utensils className="w-3.5 h-3.5 text-brand-primary" />
-                    <span>Fulfillment & Plan Selection</span>
-                  </h3>
-                  <p className="text-[11px] text-brand-muted">
-                    Configure order fulfillment rules, cuisine focus, and select your platform plan.
-                  </p>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div className="space-y-1 text-left">
-                    <label className="block text-xs font-semibold uppercase tracking-wider text-brand-slate" htmlFor="city">
-                      City
-                    </label>
-                    <Input
-                      id="city"
-                      type="text"
-                      placeholder="e.g. Hyderabad"
-                      value={city}
-                      onChange={(e) => setCity(e.target.value)}
-                    />
-                  </div>
-
-                  <div className="space-y-1 text-left">
-                    <label className="block text-xs font-semibold uppercase tracking-wider text-brand-slate" htmlFor="area">
-                      Area / Neighborhood
-                    </label>
-                    <Input
-                      id="area"
-                      type="text"
-                      placeholder="e.g. Latifabad Unit 7"
-                      value={area}
-                      onChange={(e) => setArea(e.target.value)}
-                    />
-                  </div>
-                </div>
-
-                <div className="space-y-1 text-left">
-                  <label className="block text-xs font-semibold uppercase tracking-wider text-brand-slate" htmlFor="cuisine">
-                    Cuisine / Category Focus
-                  </label>
-                  <Input
-                    id="cuisine"
-                    type="text"
-                    placeholder="e.g. Burgers, Steaks & Fast Food"
-                    value={cuisine}
-                    onChange={(e) => setCuisine(e.target.value)}
-                  />
-                </div>
-
-                <div className="space-y-1 text-left">
-                  <label className="block text-xs font-semibold uppercase tracking-wider text-brand-slate">
-                    Average Preparation Time
-                  </label>
-                  <div className="grid grid-cols-4 gap-2">
-                    {[15, 20, 30, 45].map((mins) => (
-                      <button
-                        key={mins}
-                        type="button"
-                        onClick={() => setPrepTime(mins)}
-                        className={`py-2 text-xs font-semibold rounded-xl border transition-all ${
-                          prepTime === mins
-                            ? 'bg-brand-primary text-white border-brand-primary shadow-xs'
-                            : 'bg-white text-brand-slate border-brand-border hover:bg-brand-bg'
-                        }`}
-                      >
-                        {mins} mins
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                <div className="space-y-1.5 text-left pt-1">
-                  <label className="block text-xs font-semibold uppercase tracking-wider text-brand-slate">
-                    Enabled Service Channels
-                  </label>
-                  <div className="grid grid-cols-3 gap-2">
-                    <label className="flex items-center gap-2 p-2.5 rounded-xl border border-brand-border bg-white cursor-pointer select-none hover:bg-brand-bg/50 transition-colors">
-                      <input
-                        type="checkbox"
-                        checked={delivery}
-                        onChange={(e) => setDelivery(e.target.checked)}
-                        className="rounded border-brand-border text-brand-primary focus:ring-brand-primary/20"
-                      />
-                      <span className="text-xs font-semibold text-brand-slate">Delivery</span>
-                    </label>
-
-                    <label className="flex items-center gap-2 p-2.5 rounded-xl border border-brand-border bg-white cursor-pointer select-none hover:bg-brand-bg/50 transition-colors">
-                      <input
-                        type="checkbox"
-                        checked={takeaway}
-                        onChange={(e) => setTakeaway(e.target.checked)}
-                        className="rounded border-brand-border text-brand-primary focus:ring-brand-primary/20"
-                      />
-                      <span className="text-xs font-semibold text-brand-slate">Takeaway</span>
-                    </label>
-
-                    <label className="flex items-center gap-2 p-2.5 rounded-xl border border-brand-border bg-white cursor-pointer select-none hover:bg-brand-bg/50 transition-colors">
-                      <input
-                        type="checkbox"
-                        checked={dineIn}
-                        onChange={(e) => setDineIn(e.target.checked)}
-                        className="rounded border-brand-border text-brand-primary focus:ring-brand-primary/20"
-                      />
-                      <span className="text-xs font-semibold text-brand-slate">Dine-in</span>
-                    </label>
-                  </div>
-                </div>
-
-                {/* Plan Selection Cards */}
-                <div className="space-y-1.5 text-left pt-1">
-                  <label className="block text-xs font-semibold uppercase tracking-wider text-brand-slate">
-                    Select Platform Plan *
-                  </label>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                    {/* 3-Day Free Trial (Default) */}
-                    <div
-                      onClick={() => setSelectedPlan('trial')}
-                      className={`p-3 rounded-xl border-2 cursor-pointer transition-all relative ${
-                        selectedPlan === 'trial'
-                          ? 'border-emerald-600 bg-emerald-50/50 shadow-xs'
-                          : 'border-slate-200 bg-white hover:border-slate-300'
-                      }`}
-                    >
-                      <div className="flex items-center justify-between mb-1">
-                        <span className="text-xs font-bold text-slate-900">3-Day Free Trial</span>
-                        <span className="text-[10px] font-bold uppercase px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800">
-                          Recommended
-                        </span>
-                      </div>
-                      <p className="text-xs font-bold text-emerald-700">Rs. 0 <span className="text-[10px] font-normal text-slate-500">for 3 days</span></p>
-                      <p className="text-[11px] text-slate-500 mt-1">Full access to Business Plan features upon approval.</p>
-                    </div>
-
-                    {/* Starter Plan */}
-                    <div
-                      onClick={() => setSelectedPlan('starter')}
-                      className={`p-3 rounded-xl border-2 cursor-pointer transition-all ${
-                        selectedPlan === 'starter'
-                          ? 'border-brand-primary bg-brand-primary/5 shadow-xs'
-                          : 'border-slate-200 bg-white hover:border-slate-300'
-                      }`}
-                    >
-                      <div className="flex items-center justify-between mb-1">
-                        <span className="text-xs font-bold text-slate-900">Starter Plan</span>
-                      </div>
-                      <p className="text-xs font-bold text-brand-navy">Rs. 9,999 <span className="text-[10px] font-normal text-slate-500">/ mo</span></p>
-                      <p className="text-[11px] text-slate-500 mt-1">Essential ordering & WhatsApp gateway.</p>
-                    </div>
-
-                    {/* Pro Plan */}
-                    <div
-                      onClick={() => setSelectedPlan('pro')}
-                      className={`p-3 rounded-xl border-2 cursor-pointer transition-all ${
-                        selectedPlan === 'pro'
-                          ? 'border-brand-primary bg-brand-primary/5 shadow-xs'
-                          : 'border-slate-200 bg-white hover:border-slate-300'
-                      }`}
-                    >
-                      <div className="flex items-center justify-between mb-1">
-                        <span className="text-xs font-bold text-slate-900">Pro Plan</span>
-                      </div>
-                      <p className="text-xs font-bold text-brand-navy">Rs. 12,999 <span className="text-[10px] font-normal text-slate-500">/ mo</span></p>
-                      <p className="text-[11px] text-slate-500 mt-1">Smart AI bot & analytics engine.</p>
-                    </div>
-
-                    {/* Business Plan */}
-                    <div
-                      onClick={() => setSelectedPlan('business')}
-                      className={`p-3 rounded-xl border-2 cursor-pointer transition-all ${
-                        selectedPlan === 'business'
-                          ? 'border-brand-primary bg-brand-primary/5 shadow-xs'
-                          : 'border-slate-200 bg-white hover:border-slate-300'
-                      }`}
-                    >
-                      <div className="flex items-center justify-between mb-1">
-                        <span className="text-xs font-bold text-slate-900">Business Plan</span>
-                      </div>
-                      <p className="text-xs font-bold text-brand-navy">Rs. 24,999 <span className="text-[10px] font-normal text-slate-500">/ mo</span></p>
-                      <p className="text-[11px] text-slate-500 mt-1">Enterprise features & voice ordering.</p>
-                    </div>
-                  </div>
-                </div>
-
-                <div className="pt-3 flex items-center justify-between gap-3">
-                  <Button
-                    type="button"
-                    variant="outline"
-                    onClick={() => setStep(1)}
-                    className="h-11 px-4 text-xs font-semibold flex items-center gap-1.5"
-                  >
-                    <ArrowLeft className="w-3.5 h-3.5" />
-                    <span>Back</span>
-                  </Button>
-
-                  <Button
                     type="submit"
                     variant="navy"
                     disabled={isSubmitting}
-                    className="h-11 flex-1 text-sm font-semibold flex items-center justify-center gap-2"
+                    className="w-full h-11 text-sm font-semibold flex items-center justify-center gap-2"
                   >
                     {isSubmitting && <Loader2 className="w-4 h-4 animate-spin" />}
-                    <span>{isSubmitting ? 'Submitting registration...' : 'Submit Registration Request'}</span>
+                    <span>{isSubmitting ? 'Submitting registration...' : 'Start Free Trial'}</span>
                   </Button>
+                  <p className="mt-2 text-center text-[11px] text-brand-muted">
+                    No payment needed. Your free trial starts when your account is approved.
+                  </p>
                 </div>
-              </>
-            )}
+            </>
           </form>
 
           <div className="mt-5 pt-4 border-t border-brand-border text-center">

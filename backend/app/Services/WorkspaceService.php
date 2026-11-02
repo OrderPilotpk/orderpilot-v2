@@ -339,8 +339,8 @@ class WorkspaceService
                         'day_of_week' => $hourData['day_of_week'],
                     ],
                     [
-                        'open_time' => $hourData['open_time'] ?? null,
-                        'close_time' => $hourData['close_time'] ?? null,
+                        'open_time' => self::normalizeClockTime($hourData['open_time'] ?? null) ?? ($hourData['open_time'] ?? null),
+                        'close_time' => self::normalizeClockTime($hourData['close_time'] ?? null) ?? ($hourData['close_time'] ?? null),
                         'is_closed' => (bool) ($hourData['is_closed'] ?? false),
                     ]
                 );

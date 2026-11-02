@@ -57,7 +57,8 @@ import {
 } from '../../lib/tableOrderingState';
 import { MAX_CONFIGURED_TABLES } from '../../lib/tableOrderingLimits';
 import { KitchenDisplaysSection } from './KitchenDisplaysSection';
-import { format12HourTime } from '../../lib/utils';
+import { WeeklyHoursEditor } from '../../components/shared/WeeklyHoursEditor';
+import { buildWeek, weekProblem } from '../../lib/businessHours';
 import { soundAlertService } from '../../services/soundAlert.service';
 import { BillingUsageSettings } from './components/BillingUsageSettings';
 import { StorefrontCustomDomainSection } from './StorefrontCustomDomainSection';
@@ -333,8 +334,15 @@ export function SettingsPage() {
   const [description, setDescription] = useState(
     settings?.description || currentWorkspace.description || ''
   );
-  const [openingTime, setOpeningTime] = useState(settings?.openingTime24h || currentWorkspace.openingTime24h || '');
-  const [closingTime, setClosingTime] = useState(settings?.closingTime24h || currentWorkspace.closingTime24h || '');
+  // The weekly schedule: every day open or closed with its own times. It is sent to the server only after the
+  // owner changes it, so merely saving the profile never invents opening hours for a restaurant that has none.
+  const savedHours = settings?.hours ?? currentWorkspace.hours;
+  const hoursConfigured = (savedHours?.length ?? 0) > 0 || Boolean(settings?.openingTime24h || currentWorkspace.openingTime24h);
+  const [hours, setHours] = useState(() => buildWeek(savedHours, {
+    open: settings?.openingTime24h || currentWorkspace.openingTime24h,
+    close: settings?.closingTime24h || currentWorkspace.closingTime24h,
+  }));
+  const [hoursChanged, setHoursChanged] = useState(false);
   const [deliveryFee, setDeliveryFee] = useState(settings?.deliveryFee ?? currentWorkspace.deliveryFee ?? null);
   const [minOrder, setMinOrder] = useState(settings?.minOrder ?? currentWorkspace.minOrder ?? null);
   const [prepTimeMinutes, setPrepTimeMinutes] = useState<number>(settings?.prepTimeMinutes ?? currentWorkspace.prepTimeMinutes ?? 20);
@@ -437,8 +445,11 @@ export function SettingsPage() {
     setArea(src?.area || srcWorkspace.area);
     setCity(src?.city || srcWorkspace.city);
     setDescription(src?.description !== undefined ? src.description : (srcWorkspace.description || ''));
-    setOpeningTime(src?.openingTime24h !== undefined ? (src.openingTime24h || '') : (srcWorkspace.openingTime24h || ''));
-    setClosingTime(src?.closingTime24h !== undefined ? (src.closingTime24h || '') : (srcWorkspace.closingTime24h || ''));
+    setHours(buildWeek(src?.hours ?? srcWorkspace.hours, {
+      open: src?.openingTime24h !== undefined ? src.openingTime24h : srcWorkspace.openingTime24h,
+      close: src?.closingTime24h !== undefined ? src.closingTime24h : srcWorkspace.closingTime24h,
+    }));
+    setHoursChanged(false);
     setDeliveryFee(src?.deliveryFee !== undefined ? src.deliveryFee : (srcWorkspace.deliveryFee ?? null));
     setMinOrder(src?.minOrder !== undefined ? src.minOrder : (srcWorkspace.minOrder ?? null));
     setPrepTimeMinutes(src?.prepTimeMinutes !== undefined ? Number(src.prepTimeMinutes) : (srcWorkspace.prepTimeMinutes ?? 20));
@@ -597,6 +608,15 @@ export function SettingsPage() {
 
     const isOwner = String(currentUser?.role || '').toLowerCase() === 'owner' || Boolean(currentUser?.is_superadmin);
 
+    const hoursProblem = hoursChanged ? weekProblem(hours) : null;
+    if (hoursProblem) {
+      setSaveError(hoursProblem);
+      toast.error(hoursProblem);
+      setIsSaving(false);
+
+      return;
+    }
+
     const payload: Record<string, any> = {
       phone,
       whatsappPhone,
@@ -605,8 +625,6 @@ export function SettingsPage() {
       area,
       city,
       description,
-      openingTime: openingTime || null,
-      closingTime: closingTime || null,
       deliveryFee: deliveryFee !== null && deliveryFee !== undefined && deliveryFee !== ('' as any) ? Number(deliveryFee) : null,
       minOrder: minOrder !== null && minOrder !== undefined && minOrder !== ('' as any) ? Number(minOrder) : null,
       prepTimeMinutes: Number(prepTimeMinutes),
@@ -614,6 +632,10 @@ export function SettingsPage() {
       takeawayEnabled,
       dineInEnabled,
     };
+
+    if (hoursChanged) {
+      payload.hours = hours;
+    }
 
     if (isOwner) {
       payload.name = businessName;
@@ -1020,41 +1042,21 @@ export function SettingsPage() {
                 />
               </div>
 
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between">
-                  <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block">
-                    Opening Time
-                  </label>
-                  {openingTime && (
-                    <span className="text-[10px] font-bold text-[#16A34A] bg-emerald-50 px-2 py-0.5 rounded-md border border-emerald-200/50">
-                      {format12HourTime(openingTime)}
-                    </span>
-                  )}
-                </div>
-                <Input
-                  type="time"
-                  value={openingTime}
-                  onChange={(e) => { setOpeningTime(e.target.value); setIsProfileDirty(true); }}
-                  className="h-11 px-3.5 rounded-xl border border-slate-200 bg-white text-slate-900 text-sm focus:border-[#16A34A] focus:ring-1 focus:ring-[#16A34A] shadow-xs"
-                />
-              </div>
-
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between">
-                  <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block">
-                    Closing Time
-                  </label>
-                  {closingTime && (
-                    <span className="text-[10px] font-bold text-[#16A34A] bg-emerald-50 px-2 py-0.5 rounded-md border border-emerald-200/50">
-                      {format12HourTime(closingTime)}
-                    </span>
-                  )}
-                </div>
-                <Input
-                  type="time"
-                  value={closingTime}
-                  onChange={(e) => { setClosingTime(e.target.value); setIsProfileDirty(true); }}
-                  className="h-11 px-3.5 rounded-xl border border-slate-200 bg-white text-slate-900 text-sm focus:border-[#16A34A] focus:ring-1 focus:ring-[#16A34A] shadow-xs"
+              <div className="space-y-2 sm:col-span-2">
+                <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block">
+                  Opening hours
+                </label>
+                <p className="text-[11px] leading-snug text-slate-500">
+                  Your assistant tells customers whether you are open from this schedule, and orders are refused while you are closed.
+                </p>
+                {!hoursConfigured && !hoursChanged && (
+                  <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] text-amber-800">
+                    Opening hours are not set yet. Until you save them, your restaurant is treated as always open.
+                  </p>
+                )}
+                <WeeklyHoursEditor
+                  value={hours}
+                  onChange={(week) => { setHours(week); setHoursChanged(true); setIsProfileDirty(true); }}
                 />
               </div>
 
