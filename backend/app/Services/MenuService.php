@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Domain\MultiTenancy\CurrentBusinessResolver;
+use App\Domain\Restaurant\Services\MenuCache;
 use App\Models\MenuCategory;
 use App\Models\MenuDealItem;
 use App\Models\MenuImportLog;
@@ -377,6 +378,9 @@ class MenuService
                 'is_available' => (bool) $item->is_available,
             ]);
 
+            // The deletes above work on the query builder and do not fire model events.
+            MenuCache::bump($item->business_id);
+
             return $item->fresh(['variants', 'addOns.addonItem', 'category']);
         });
     }
@@ -406,7 +410,11 @@ class MenuService
             ]);
         }
 
-        return MenuCategory::whereIn('id', $ids)->delete();
+        $businessIds = MenuCategory::whereIn('id', $ids)->pluck('business_id')->unique();
+        $deleted = MenuCategory::whereIn('id', $ids)->delete();
+        $businessIds->each(fn ($id) => MenuCache::bump($id));
+
+        return $deleted;
     }
 
     public function bulkDeleteMenuItems(array $ids): int
@@ -421,7 +429,11 @@ class MenuService
             ]);
         }
 
-        return MenuItem::whereIn('id', $ids)->delete();
+        $businessIds = MenuItem::whereIn('id', $ids)->pluck('business_id')->unique();
+        $deleted = MenuItem::whereIn('id', $ids)->delete();
+        $businessIds->each(fn ($id) => MenuCache::bump($id));
+
+        return $deleted;
     }
 
     public function detachAddOn(string $addonId, ?string $parentItemId = null): int
@@ -435,10 +447,13 @@ class MenuService
             $query->where('item_id', $parentItemId);
         }
 
-        return $query->where(function ($q) use ($addonId) {
+        $deleted = $query->where(function ($q) use ($addonId) {
             $q->where('id', $addonId)
                 ->orWhere('addon_item_id', $addonId);
         })->delete();
+        MenuCache::bump($businessId);
+
+        return $deleted;
     }
 
     public function attachAddOn(string $addonItemId, array $parentItemIds): array
