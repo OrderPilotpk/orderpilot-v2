@@ -41,6 +41,13 @@ Schedule::command('whatsapp:prune-gateway-events')
     ->onOneServer()
     ->name('whatsapp-gateway-event-pruning');
 
+Schedule::command('messages:scrub-old')
+    ->dailyAt('03:00')
+    ->timezone(config('app.timezone'))
+    ->withoutOverlapping(60)
+    ->onOneServer()
+    ->name('message-retention-scrub');
+
 Schedule::command('orderpilot:repair-knowledge')
     ->hourly()
     ->timezone(config('app.timezone'))

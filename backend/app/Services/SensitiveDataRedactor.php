@@ -45,6 +45,42 @@ class SensitiveDataRedactor
     }
 
     /**
+     * Keep just enough of a phone number or WhatsApp id to tell conversations apart in a log (first 4 and last
+     * 2 digits): 923001234567@s.whatsapp.net -> 9230******67@s.whatsapp.net.
+     */
+    public static function maskPhone(?string $value): string
+    {
+        if ($value === null || trim($value) === '') {
+            return '';
+        }
+
+        if (str_contains($value, '*')) {
+            return $value; // already masked
+        }
+
+        $suffix = '';
+        if (str_contains($value, '@')) {
+            [$value, $domain] = explode('@', $value, 2);
+            $suffix = '@'.$domain;
+        }
+        $digits = preg_replace('/\D/', '', $value) ?? '';
+        if (strlen($digits) < 7) {
+            return '[phone]'.$suffix;
+        }
+
+        return substr($digits, 0, 4).str_repeat('*', strlen($digits) - 6).substr($digits, -2).$suffix;
+    }
+
+    /**
+     * Mask Pakistani-style phone numbers (+923001234567, 923001234567, 03001234567) and ids ending in @domain inside free
+     * text. Other long numbers, such as timestamps, are left alone.
+     */
+    public static function maskPhonesIn(string $text): string
+    {
+        return preg_replace_callback('/\+\d{10,15}(?!\d)|(?<![\d+])(?:92\d{10}|0\d{10})(?!\d)|(?<!\d)\d{10,15}(?=@)/', fn ($m) => self::maskPhone($m[0]), $text) ?? $text;
+    }
+
+    /**
      * Redact message and trace of an exception into a safe string.
      */
     public static function redactException(Throwable $e): string
