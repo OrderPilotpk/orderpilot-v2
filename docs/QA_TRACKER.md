@@ -72,7 +72,7 @@ Not merged yet: routing fix `a4fe904` (SES-1), Phase A local tooling + local rec
 | UX-A1 | P1 | Medium | M | BRANCH | VERIFIED | New orders do not appear live on the Orders page; the alert sound plays once or twice, files missing, easy to miss | `fix/order-alerts` @ `ca652bb`-line (in `release/qa-batch-2` @ `775ff2d`) |
 | BIL-T1 | P0 | High | S | OPEN | VERIFIED | A business whose trial expired (White Meat, 29 Oct) still gets WhatsApp bot replies on staging; AI cost is ours | not started |
 | BOT-F1 | P2 | Low | S | OPEN | VERIFIED | After a failed AI call (403) the chat keeps the Needs Attention flag and system alert even though later replies succeed | not started |
-| BOT-F2 | P2 | Low | S | OPEN | OBSERVED | Order summary appears to be sent twice in a row (bot reply plus summary message); check after confirm | not started |
+| BOT-F2 | P2 | Low | S | OPEN | CHECK | Order summary appears to be sent twice in a row (bot reply plus summary message); check after confirm | not started |
 | OPS-S1 | P1 | Medium | S | BRANCH | VERIFIED | Staging workflow forced the kernel off and Sonnet; rollout, caching, pricing now come from GitHub variables, Haiku default | `fix/staging-agent-env` in develop `d29745f` |
 | BUG-H1 | P1 | Medium | S | BRANCH | VERIFIED | Opening/closing time in Settings never saves, and the time boxes show `--:--` | `fix/business-hours-save` @ `f3b34ca` |
 | FEAT-H2 | P2 | Low | M | BRANCH | VERIFIED | Optional setting: AI answers only while the business is open (default off) | `feat/ai-only-during-open-hours` @ `f13b9a2` (stacked on BUG-H1) |
