@@ -3,6 +3,8 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 
 type FakeState = 'running' | 'suspended';
 
+const buffers: unknown[] = [];
+
 function installAudioContext(initial: FakeState, resumeTo: FakeState = 'running') {
   const oscillators: Array<{ frequency: number }> = [];
   class FakeAudioContext {
@@ -11,6 +13,12 @@ function installAudioContext(initial: FakeState, resumeTo: FakeState = 'running'
     destination = {};
     async resume() {
       this.state = resumeTo;
+    }
+    decodeAudioData = vi.fn(async () => ({ duration: 3.02 }));
+    createBufferSource() {
+      const source = { buffer: null as unknown, connect() {}, start: () => buffers.push(source.buffer) };
+
+      return source;
     }
     createGain() {
       return { gain: { setValueAtTime() {}, exponentialRampToValueAtTime() {} }, connect: () => ({ connect() {} }) };
@@ -39,6 +47,8 @@ async function freshService() {
 }
 
 beforeEach(() => {
+  buffers.length = 0;
+  vi.unstubAllGlobals();
   localStorage.clear();
   delete (window as any).speechSynthesis;
 });
@@ -125,5 +135,49 @@ describe('soundAlertService: a chime generated in the browser, no audio files', 
     expect(speak).toHaveBeenCalledTimes(1);
     expect(speak.mock.calls[0][0].text).toBe('New order received!');
     expect(cancel).toHaveBeenCalled();
+  });
+
+  it('a new order plays the recorded sound file, and the other kinds keep the generated chimes', async () => {
+    const oscillators = installAudioContext('running');
+    const fetchMock = vi.fn(async () => ({ ok: true, arrayBuffer: async () => new ArrayBuffer(8) }));
+    vi.stubGlobal('fetch', fetchMock);
+    const service = await freshService();
+    vi.useFakeTimers();
+
+    expect(await service.playAlert('order')).toBe('played');
+    expect(fetchMock).toHaveBeenCalledWith('/sounds/new-order.wav');
+    expect(buffers).toHaveLength(1);
+    expect(oscillators).toHaveLength(0);
+
+    vi.setSystemTime(Date.now() + 10_000);
+    expect(await service.playAlert('order')).toBe('played');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    vi.setSystemTime(Date.now() + 10_000);
+    expect(await service.playAlert('payment')).toBe('played');
+    expect(oscillators.length).toBeGreaterThan(0);
+  });
+
+  it('falls back to the generated chime when the sound file cannot be loaded', async () => {
+    const oscillators = installAudioContext('running');
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false })));
+    const service = await freshService();
+
+    expect(await service.playAlert('order')).toBe('played');
+    expect(buffers).toHaveLength(0);
+    expect(oscillators.length).toBeGreaterThan(0);
+  });
+
+  it('a 3 second sound does not overlap itself at the 5 second repeat', async () => {
+    installAudioContext('running');
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, arrayBuffer: async () => new ArrayBuffer(8) })));
+    const service = await freshService();
+    vi.useFakeTimers();
+
+    expect(await service.playAlert('order')).toBe('played');
+    vi.setSystemTime(Date.now() + 1_000);
+    expect(await service.playAlert('order')).toBe('busy');
+    vi.setSystemTime(Date.now() + 4_000);
+    expect(await service.playAlert('order')).toBe('played');
   });
 });

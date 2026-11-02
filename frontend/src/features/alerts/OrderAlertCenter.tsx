@@ -8,7 +8,7 @@ import { soundAlertService } from '../../services/soundAlert.service';
 import { AlertItem, ChatAlert, OrderAlert, deriveAlerts, loudestKind, needsStaff } from './alertState';
 
 /** The chime repeats this often while something is waiting for the owner. */
-export const ALERT_REPEAT_MS = 15_000;
+export const ALERT_REPEAT_MS = 5_000;
 /** "Silence" mutes the sound for this long; the popup stays. */
 export const ALERT_SILENCE_MS = 2 * 60_000;
 const COLLAPSED_COUNT = 3;

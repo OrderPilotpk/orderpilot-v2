@@ -1,10 +1,10 @@
 /**
  * Sound alerts for the dashboard.
  *
- * The alert sounds are generated with the Web Audio API, so no audio files are needed (the old design
- * looked for /sounds/*.mp3, which were never shipped, and every alert fell back to a robot voice, sometimes
- * twice). A short voice phrase can still follow the chime. Browsers only allow sound after the user has
- * touched the page once; until then playing reports "blocked" so the screen can ask for a tap.
+ * A new order plays the recorded /sounds/new-order.wav; every other alert, and a new order whose file cannot
+ * be loaded, uses a chime generated with the Web Audio API (the old design looked for /sounds/*.mp3, which were
+ * never shipped, and every alert fell back to a robot voice, sometimes twice). A short voice phrase can still follow the sound. Browsers only allow sound after the user
+ * has touched the page once; until then playing reports "blocked" so the screen can ask for a tap.
  */
 
 const SOUND_ALERTS_KEY = 'orderpilot_sound_alerts_enabled';
@@ -26,8 +26,35 @@ const PHRASES: Record<AlertSoundKind, string> = {
   chat: 'Customer needs attention!',
 };
 
+/** Recorded sound used for a new order; the other kinds keep the generated chimes. */
+const SOUND_FILES: Partial<Record<AlertSoundKind, string>> = {
+  order: '/sounds/new-order.wav',
+};
+
 let audioContext: AudioContext | null = null;
 let chimeEndsAt = 0;
+const fileBuffers = new Map<string, Promise<AudioBuffer | null>>();
+
+/** Fetches and decodes a sound file once. Resolves to null (not an error) if it cannot be loaded. */
+function loadBuffer(ctx: AudioContext, url: string): Promise<AudioBuffer | null> {
+  let cached = fileBuffers.get(url);
+  if (!cached) {
+    cached = (async () => {
+      try {
+        if (typeof fetch !== 'function' || typeof ctx.decodeAudioData !== 'function') return null;
+        const response = await fetch(url);
+        if (!response.ok) return null;
+
+        return await ctx.decodeAudioData(await response.arrayBuffer());
+      } catch {
+        return null;
+      }
+    })();
+    fileBuffers.set(url, cached);
+  }
+
+  return cached;
+}
 
 function getContext(): AudioContext | null {
   if (typeof window === 'undefined') return null;
@@ -114,6 +141,22 @@ export const soundAlertService = {
       return 'blocked';
     }
     if (ctx.state !== 'running') return 'blocked';
+
+    const file = SOUND_FILES[kind];
+    const buffer = file ? await loadBuffer(ctx, file) : null;
+    if (buffer) {
+      const source = ctx.createBufferSource();
+      source.buffer = buffer;
+      source.connect(ctx.destination);
+      source.start();
+      const lengthMs = Math.round(buffer.duration * 1000);
+      chimeEndsAt = Date.now() + lengthMs + 200;
+      if (options.speak) {
+        setTimeout(() => this.speakText(PHRASES[kind]), lengthMs + 150);
+      }
+
+      return 'played';
+    }
 
     const pattern = PATTERNS[kind];
     const start = ctx.currentTime + 0.02;
