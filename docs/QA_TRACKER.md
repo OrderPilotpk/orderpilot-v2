@@ -24,9 +24,9 @@ for p in P0 P1 P2; do for s in OPEN WIP BRANCH DECISION DONE WONTFIX; do printf 
 | | OPEN | WIP | BRANCH | DECISION | DONE | Total |
 |---|---|---|---|---|---|---|
 | **P0** | 3 | 0 | 15 | 1 | 0 | 19 |
-| **P1** | 28 | 0 | 21 | 2 | 0 | 51 |
+| **P1** | 28 | 0 | 22 | 2 | 0 | 52 |
 | **P2** | 35 | 0 | 3 | 0 | 0 | 38 |
-| **All** | 66 | 0 | 39 | 3 | 0 | **108** |
+| **All** | 66 | 0 | 40 | 3 | 0 | **109** |
 
 ## Already finished before this audit (merged into `develop`)
 
@@ -70,7 +70,8 @@ Not merged yet: routing fix `a4fe904` (SES-1), Phase A local tooling + local rec
 | BOT-Q1 | P1 | Medium | M | BRANCH | VERIFIED | Haiku 5.5 asks permission before adding, does not take "g" as yes, and misses Roman Urdu availability words | `fix/haiku-prompt-tuning` @ `890e224` (in `release/qa-batch-2`) |
 | BOT-Q2 | P1 | Low | S | BRANCH | VERIFIED | Switch to the cheaper bot model one business at a time (feature override `ai_efficient_model`) | `feat/per-business-bot-model` @ `0c35b92` (in `release/qa-batch-2`) |
 | UX-A1 | P1 | Medium | M | BRANCH | VERIFIED | New orders do not appear live on the Orders page; the alert sound plays once or twice, files missing, easy to miss | `fix/order-alerts` @ `ca652bb`-line (in `release/qa-batch-2` @ `775ff2d`) |
-| UX-S1 | P1 | Medium | M | BRANCH | VERIFIED | Sign-up showed plan prices that were never charged, asked too much, and hours/days could not be changed after sign-up (Settings had one opening and one closing time for every day) | `fix/signup-and-hours` (not in develop yet) |
+| UX-S1 | P1 | Medium | M | BRANCH | VERIFIED | Sign-up showed plan prices that were never charged, asked too much, and hours/days could not be changed after sign-up (Settings had one opening and one closing time for every day) | `fix/signup-and-hours` (in develop, batch 4) |
+| BIL-P1 | P1 | Medium | S | BRANCH | VERIFIED | A newly approved restaurant had no commercial pricing: the platform pricing template was only displayed, so someone had to add the price by hand or its orders stayed 'pricing not configured' | `fix/auto-pricing-on-approval` (in develop, batch 4) |
 | BIL-T1 | P0 | High | S | BRANCH | VERIFIED | A business whose trial expired (White Meat, 29 Oct) still gets WhatsApp bot replies on staging; AI cost is ours | `fix/trial-expired-bot` (in develop) |
 | OPS-FX1 | P0 | High | S | OPEN | VERIFIED | The USD to PKR rate is a manual record (fx:record-rate); staging has 276 until 2026-12-01. After that every new AI call stays unconverted (pkr stays 0, customers are not billed) until a new rate is recorded. Production needs the same before launch; consider auto-fetching the rate or a monthly reminder | not started |
 | BOT-F1 | P2 | Low | S | OPEN | VERIFIED | After a failed AI call (403) the chat keeps the Needs Attention flag and system alert even though later replies succeed | not started |
@@ -378,3 +379,4 @@ Format: **Where** · **Problem** · **Fix**. File paths are under `backend/` unl
 | 2026-11-03 | SEC-B10 on branch `fix/sec-b10-trusted-proxies`. DNS export confirms api and staging-api are CNAMEs to the ALB with the Cloudflare proxy off, so the real client address is the last entry of X-Forwarded-For. |
 | 2026-11-03 | Batch 3 pushed to develop in one push (`release/qa-batch-3`): PRF-D4, OPS-F9, SEC-B7, SEC-B5, SEC-B10; 2110 backend tests pass. BOT-E8 postponed by the owner (owner verifies payments by hand). |
 | 2026-11-03 | UX-S1 on branch `fix/signup-and-hours`: owner decisions were no plan cards (free trial only), a short form, a per-day hours editor. Note: Ebad's `codex/monthly-billing-on-develop` also rewrites SignupPage (billing model and monthly plan choice); merging it later needs a manual merge of that page. |
+| 2026-11-03 | Batch 4 pushed to develop (`c176380`): UX-S1 signup and weekly hours, BIL-P1 pricing applied at approval (rate 0 during the trial, template rate after). 2126 backend and 760 frontend tests pass. Next: walk the whole billing cycle on staging with the owner. |
