@@ -83,6 +83,15 @@ const workspace = {
   closingTime: '3:00 AM',
   openingTime24h: '12:00',
   closingTime24h: '03:00',
+  hours: [
+    { day_of_week: 1, open_time: '12:00:00', close_time: '03:00:00', is_closed: false },
+    { day_of_week: 2, open_time: '12:00:00', close_time: '03:00:00', is_closed: false },
+    { day_of_week: 3, open_time: '12:00:00', close_time: '03:00:00', is_closed: false },
+    { day_of_week: 4, open_time: '12:00:00', close_time: '03:00:00', is_closed: false },
+    { day_of_week: 5, open_time: '12:00:00', close_time: '03:00:00', is_closed: true },
+    { day_of_week: 6, open_time: '12:00:00', close_time: '03:00:00', is_closed: false },
+    { day_of_week: 0, open_time: '14:00:00', close_time: '23:00:00', is_closed: false },
+  ],
   deliveryFee: 250,
   minOrder: 500,
   deliveryZones: [],
@@ -109,9 +118,10 @@ function renderSettings() {
   );
 }
 
-const timeInputs = () => Array.from(document.querySelectorAll('input[type="time"]')) as HTMLInputElement[];
+const timeBox = (label: string) => screen.getByLabelText(label) as HTMLInputElement;
+const saveButton = () => screen.getByRole('button', { name: /Save Changes/i });
 
-describe('Business Profile opening and closing time', () => {
+describe('Business Profile weekly opening hours', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     useWorkspaceStore.setState({
@@ -129,25 +139,87 @@ describe('Business Profile opening and closing time', () => {
 
   afterEach(() => cleanup());
 
-  it('shows the saved times inside the time boxes instead of --:--', async () => {
+  it('shows every day with its own saved times, a closed day as closed', async () => {
     renderSettings();
-    await waitFor(() => expect(timeInputs()).toHaveLength(2));
+    await screen.findByTestId('weekly-hours-editor');
 
-    expect(timeInputs()[0].value).toBe('12:00');
-    expect(timeInputs()[1].value).toBe('03:00');
+    expect(timeBox('Monday opening time').value).toBe('12:00');
+    expect(timeBox('Monday closing time').value).toBe('03:00');
+    expect(timeBox('Sunday opening time').value).toBe('14:00');
+    expect(timeBox('Sunday closing time').value).toBe('23:00');
+    expect(screen.queryByLabelText('Friday opening time')).toBeNull();
+    expect((screen.getByRole('switch', { name: 'Open on Friday' }) as HTMLElement).getAttribute('aria-checked')).toBe('false');
+    expect((screen.getByRole('switch', { name: 'Open on Monday' }) as HTMLElement).getAttribute('aria-checked')).toBe('true');
   });
 
-  it('sends the edited times when Save Changes is clicked', async () => {
+  it('can switch a closed day back on and change its times, and sends the whole week', async () => {
     renderSettings();
-    await waitFor(() => expect(timeInputs()).toHaveLength(2));
+    await screen.findByTestId('weekly-hours-editor');
 
-    fireEvent.change(timeInputs()[0], { target: { value: '09:30' } });
-    fireEvent.change(timeInputs()[1], { target: { value: '23:15' } });
-    fireEvent.click(screen.getByRole('button', { name: /Save Changes/i }));
+    fireEvent.click(screen.getByRole('switch', { name: 'Open on Friday' }));
+    fireEvent.change(timeBox('Friday opening time'), { target: { value: '15:30' } });
+    fireEvent.change(timeBox('Friday closing time'), { target: { value: '23:45' } });
+    fireEvent.click(saveButton());
 
     await waitFor(() => expect(workspaceApi.updateWorkspace).toHaveBeenCalled());
     const payload = (workspaceApi.updateWorkspace as any).mock.calls[0][0];
-    expect(payload.openingTime).toBe('09:30');
-    expect(payload.closingTime).toBe('23:15');
+    expect(payload.hours).toHaveLength(7);
+    expect(payload.hours.find((d: any) => d.day_of_week === 5)).toEqual({ day_of_week: 5, open_time: '15:30:00', close_time: '23:45:00', is_closed: false });
+    expect(payload.hours.find((d: any) => d.day_of_week === 0)).toMatchObject({ open_time: '14:00:00', is_closed: false });
+    expect(payload.openingTime).toBeUndefined();
+    expect(payload.closingTime).toBeUndefined();
+  });
+
+  it('can close a day', async () => {
+    renderSettings();
+    await screen.findByTestId('weekly-hours-editor');
+
+    fireEvent.click(screen.getByRole('switch', { name: 'Open on Sunday' }));
+    fireEvent.click(saveButton());
+
+    await waitFor(() => expect(workspaceApi.updateWorkspace).toHaveBeenCalled());
+    const payload = (workspaceApi.updateWorkspace as any).mock.calls[0][0];
+    expect(payload.hours.find((d: any) => d.day_of_week === 0).is_closed).toBe(true);
+  });
+
+  it('does not send hours when only another field was edited', async () => {
+    renderSettings();
+    await screen.findByTestId('weekly-hours-editor');
+
+    fireEvent.change(screen.getByDisplayValue('Fresh chicken'), { target: { value: 'Fresh chicken and fish' } });
+    fireEvent.click(saveButton());
+
+    await waitFor(() => expect(workspaceApi.updateWorkspace).toHaveBeenCalled());
+    const payload = (workspaceApi.updateWorkspace as any).mock.calls[0][0];
+    expect(payload.hours).toBeUndefined();
+    expect(payload.description).toBe('Fresh chicken and fish');
+  });
+
+  it('refuses to save a week with every day closed', async () => {
+    renderSettings();
+    await screen.findByTestId('weekly-hours-editor');
+
+    for (const day of ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Saturday', 'Sunday']) {
+      fireEvent.click(screen.getByRole('switch', { name: `Open on ${day}` }));
+    }
+    fireEvent.click(saveButton());
+
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith(expect.stringMatching(/at least one day/i)));
+    expect(workspaceApi.updateWorkspace).not.toHaveBeenCalled();
+  });
+
+  it('tells the owner when hours were never set, without inventing them on save', async () => {
+    const unset = { ...workspace, hours: [], openingTime24h: null, closingTime24h: null, openingTime: null, closingTime: null };
+    useWorkspaceStore.setState({ currentWorkspace: unset as any });
+    (workspaceApi.getWorkspace as any).mockResolvedValue(unset);
+    renderSettings();
+    await screen.findByTestId('weekly-hours-editor');
+
+    expect(screen.getByText(/Opening hours are not set yet/i)).toBeTruthy();
+    fireEvent.change(screen.getByDisplayValue('Fresh chicken'), { target: { value: 'Fresh chicken and fish' } });
+    fireEvent.click(saveButton());
+
+    await waitFor(() => expect(workspaceApi.updateWorkspace).toHaveBeenCalled());
+    expect((workspaceApi.updateWorkspace as any).mock.calls[0][0].hours).toBeUndefined();
   });
 });
