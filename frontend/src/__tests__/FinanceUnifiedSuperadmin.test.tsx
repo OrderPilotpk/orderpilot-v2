@@ -516,11 +516,11 @@ describe('FinanceUnifiedSuperadmin Integration Suite (D2.07)', () => {
 
     await vi.waitFor(() => {
       expect(document.body.textContent).toContain('Apply PPO payment to bills');
+      expect(document.querySelector('input[aria-label="Amount for ST-001"]')).toBeTruthy();
     });
 
     // Enter allocation
     const allocInput = document.querySelector('input[aria-label="Amount for ST-001"]') as HTMLInputElement;
-    expect(allocInput).toBeTruthy();
     await input(allocInput, '1000.00');
 
     // Confirm verification in dialog footer
