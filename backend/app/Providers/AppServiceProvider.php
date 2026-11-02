@@ -86,6 +86,16 @@ class AppServiceProvider extends ServiceProvider
      */
     public function boot(): void
     {
+        // Default ceiling for the whole API: a logged-in client (by its token) gets 600 requests a minute, which
+        // is far above what a dashboard or kitchen screen polls; anything without a token is counted by address.
+        \Illuminate\Support\Facades\RateLimiter::for('api', function (\Illuminate\Http\Request $request) {
+            $token = $request->bearerToken();
+
+            return $token
+                ? \Illuminate\Cache\RateLimiting\Limit::perMinute(600)->by('token:'.sha1($token))
+                : \Illuminate\Cache\RateLimiting\Limit::perMinute(1200)->by('ip:'.$request->ip());
+        });
+
         if (str_starts_with((string) config('app.url'), 'https://') || app()->environment('production', 'staging')) {
             \Illuminate\Support\Facades\URL::forceScheme('https');
         }

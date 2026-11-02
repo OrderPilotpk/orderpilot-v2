@@ -13,6 +13,8 @@ return Application::configure(basePath: dirname(__DIR__))
     )
     ->withMiddleware(function (Middleware $middleware) {
         $middleware->trustProxies(at: '*');
+        // A ceiling for every API route, on top of the tighter limits some routes set for themselves ('api' limiter, AppServiceProvider).
+        $middleware->throttleApi('api');
         $middleware->redirectGuestsTo(fn (\Illuminate\Http\Request $request) => null);
         $middleware->prepend(\App\Http\Middleware\StorefrontCustomDomainCors::class);
         $middleware->prepend(\App\Http\Middleware\SetTokenFromCookie::class);
