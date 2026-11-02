@@ -140,6 +140,7 @@ class WorkspaceService
             'fallback_message' => $metadata['fallback_message'] ?? null,
             'voice_note_message' => $metadata['voice_note_message'] ?? null,
             'ai_only_during_open_hours' => (bool) ($metadata['ai_only_during_open_hours'] ?? false),
+            'hours_are_default' => (bool) ($metadata['hours_are_default'] ?? false),
             'operating_status' => $operatingStatus,
             'hours' => $hours->map(fn (BusinessHour $h) => [
                 'day_of_week' => (int) $h->day_of_week,
@@ -322,6 +323,11 @@ class WorkspaceService
 
         // Remove legacy metadata hours if still present
         unset($updatedMeta['opening_time'], $updatedMeta['closing_time']);
+
+        // The owner has set the hours themselves: they are no longer the sign-up default.
+        if (isset($data['hours']) || (($data['opening_time'] ?? null) !== null && ($data['closing_time'] ?? null) !== null)) {
+            unset($updatedMeta['hours_are_default']);
+        }
 
         $business->update(['metadata' => $updatedMeta]);
 

@@ -88,6 +88,8 @@ export interface Workspace {
   openingTime24h?: string | null;
   closingTime24h?: string | null;
   hours?: BusinessHour[];
+  /** True until the owner saves opening hours themselves: the account started with the default week. */
+  hoursAreDefault?: boolean;
   paymentMethods?: string[];
   paymentSettings?: PaymentSettings;
   aiInstructions?: string;

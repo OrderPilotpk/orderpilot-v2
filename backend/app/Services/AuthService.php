@@ -74,7 +74,23 @@ class AuthService
                 'is_active' => true,
             ]);
 
-            // Only create business hours if explicitly provided by user
+            // Sign-up does not ask for opening hours. Without any schedule a restaurant counts as closed and cannot take
+            // an order, so it starts with the default week (12:00 PM to 12:00 AM, every day), flagged as a default so
+            // the owner is reminded to set the real hours in Settings.
+            if (empty($data['hours']) || ! is_array($data['hours'])) {
+                foreach (range(0, 6) as $day) {
+                    BusinessHour::create([
+                        'business_id' => $business->id,
+                        'day_of_week' => $day,
+                        'open_time' => '12:00:00',
+                        'close_time' => '00:00:00',
+                        'is_closed' => false,
+                    ]);
+                }
+                $business->update(['metadata' => array_merge($business->metadata ?? [], ['hours_are_default' => true])]);
+            }
+
+            // Hours sent by an API client are used as they are
             if (! empty($data['hours']) && is_array($data['hours'])) {
                 foreach ($data['hours'] as $hourData) {
                     BusinessHour::create([

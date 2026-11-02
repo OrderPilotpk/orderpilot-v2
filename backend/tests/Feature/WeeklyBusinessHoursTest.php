@@ -150,6 +150,24 @@ class WeeklyBusinessHoursTest extends TestCase
             ->assertStatus(422);
     }
 
+    public function test_signup_without_hours_starts_the_restaurant_with_the_default_week_so_it_can_take_orders(): void
+    {
+        $this->postJson('/api/v1/auth/signup', [
+            'name' => 'Sara Khan', 'email' => 'sara'.uniqid().'@example.com', 'password' => 'Password123!',
+            'phone' => '+923001239999', 'business_name' => 'Pizza Point', 'address' => 'Main Boulevard, Latifabad, Hyderabad',
+        ])->assertCreated();
+
+        $business = Business::where('name', 'Pizza Point')->firstOrFail();
+        $rows = BusinessHour::where('business_id', $business->id)->orderBy('day_of_week')->get();
+        $this->assertCount(7, $rows);
+        $this->assertTrue($rows->every(fn ($row) => ! $row->is_closed && $row->open_time === '12:00:00' && $row->close_time === '00:00:00'));
+        $this->assertTrue($business->metadata['hours_are_default']);
+
+        $this->business = $business;
+        $this->assertTrue($this->isOpenAt('2026-11-02 15:00:00'), 'open on a Monday afternoon, so orders are accepted');
+        $this->assertFalse($this->isOpenAt('2026-11-02 05:00:00'), 'closed early in the morning');
+    }
+
     public function test_signup_without_the_extra_questions_still_works_and_uses_the_defaults(): void
     {
         $this->postJson('/api/v1/auth/signup', [
@@ -164,5 +182,30 @@ class WeeklyBusinessHoursTest extends TestCase
         $this->assertTrue($business->metadata['delivery_enabled']);
         $this->assertTrue($business->metadata['takeaway_enabled']);
         $this->assertTrue($business->metadata['dine_in_enabled']);
+    }
+
+    public function test_hours_sent_by_a_client_at_signup_are_used_and_are_not_marked_as_default(): void
+    {
+        $this->postJson('/api/v1/auth/signup', [
+            'name' => 'Omar Sheikh', 'email' => 'omar'.uniqid().'@example.com', 'password' => 'Password123!',
+            'phone' => '+923001238888', 'business_name' => 'Grill House', 'address' => 'Main Boulevard, Latifabad, Hyderabad',
+            'hours' => $this->fullWeek('09:00:00', '23:00:00', [5]),
+        ])->assertCreated();
+
+        $business = Business::where('name', 'Grill House')->firstOrFail();
+        $this->assertArrayNotHasKey('hours_are_default', $business->metadata);
+        $this->assertSame('09:00:00', BusinessHour::where('business_id', $business->id)->where('day_of_week', 1)->value('open_time'));
+    }
+
+    public function test_the_workspace_says_when_the_hours_are_still_the_default_and_stops_once_the_owner_saves_hours(): void
+    {
+        $this->business->update(['metadata' => ['hours_are_default' => true]]);
+        $this->assertTrue($this->api()->getJson('/api/v1/workspace')->assertOk()->json('data.hours_are_default'));
+
+        $this->api()->patchJson('/api/v1/workspace', ['description' => 'Fresh chicken'])->assertOk();
+        $this->assertTrue($this->api()->getJson('/api/v1/workspace')->json('data.hours_are_default'), 'other edits do not count as setting the hours');
+
+        $this->api()->patchJson('/api/v1/workspace', ['hours' => $this->fullWeek('10:00:00', '22:00:00')])->assertOk();
+        $this->assertFalse($this->api()->getJson('/api/v1/workspace')->json('data.hours_are_default'));
     }
 }

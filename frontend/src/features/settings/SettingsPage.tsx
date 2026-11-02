@@ -338,6 +338,7 @@ export function SettingsPage() {
   // owner changes it, so merely saving the profile never invents opening hours for a restaurant that has none.
   const savedHours = settings?.hours ?? currentWorkspace.hours;
   const hoursConfigured = (savedHours?.length ?? 0) > 0 || Boolean(settings?.openingTime24h || currentWorkspace.openingTime24h);
+  const hoursAreDefault = Boolean(settings?.hoursAreDefault ?? currentWorkspace.hoursAreDefault);
   const [hours, setHours] = useState(() => buildWeek(savedHours, {
     open: settings?.openingTime24h || currentWorkspace.openingTime24h,
     close: settings?.closingTime24h || currentWorkspace.closingTime24h,
@@ -1049,9 +1050,15 @@ export function SettingsPage() {
                 <p className="text-[11px] leading-snug text-slate-500">
                   Your assistant tells customers whether you are open from this schedule, and orders are refused while you are closed.
                 </p>
+                {hoursAreDefault && !hoursChanged && (
+                  <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] text-amber-800">
+                    These are the starting hours (12:00 PM to 12:00 AM, every day). Set your real opening hours below so your
+                    assistant and your orders follow them.
+                  </p>
+                )}
                 {!hoursConfigured && !hoursChanged && (
                   <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] text-amber-800">
-                    Opening hours are not set yet. Until you save them, your restaurant is treated as always open.
+                    Opening hours are not set yet. Until you save them, customers cannot place new orders.
                   </p>
                 )}
                 <WeeklyHoursEditor

@@ -99,11 +99,19 @@ describe('SignupPage: one short form, free trial, explicit consent', () => {
     expect(screen.queryByText(/Prep/i)).toBeNull();
   });
 
-  it('sends the weekly schedule with a day switched off, and nothing about plans', async () => {
+  it('does not ask for opening hours: those are set later in Settings', () => {
+    const { container } = renderSignup();
+
+    expect(screen.queryByTestId('weekly-hours-editor')).toBeNull();
+    expect(screen.queryByText(/WHEN ARE YOU OPEN/i)).toBeNull();
+    expect(container.querySelectorAll('input[type="time"]')).toHaveLength(0);
+    expect(screen.queryByRole('switch', { name: /Open on/i })).toBeNull();
+  });
+
+  it('sends only the essentials: no hours and nothing about plans', async () => {
     const { container } = renderSignup();
     fillValidForm(container);
     fireEvent.change(container.querySelector('#city')!, { target: { value: 'Hyderabad' } });
-    fireEvent.click(screen.getByRole('switch', { name: 'Open on Friday' }));
     fireEvent.click(container.querySelector('#terms')!);
 
     fireEvent.click(submitButton());
@@ -112,27 +120,10 @@ describe('SignupPage: one short form, free trial, explicit consent', () => {
     const payload = signup.mock.calls[0][0];
     expect(payload.business_name).toBe('Burger House Latifabad');
     expect(payload.city).toBe('Hyderabad');
+    expect(payload.hours).toBeUndefined();
     expect(payload.requested_plan).toBeUndefined();
     expect(payload.timezone).toBeUndefined();
     expect(payload.cuisine).toBeUndefined();
-    expect(payload.hours).toHaveLength(7);
-    expect(payload.hours.find((d: any) => d.day_of_week === 5).is_closed).toBe(true);
-    expect(payload.hours.find((d: any) => d.day_of_week === 1)).toMatchObject({ is_closed: false, open_time: '12:00:00', close_time: '00:00:00' });
-  });
-
-  it('will not submit a week with every day closed', async () => {
-    const { container } = renderSignup();
-    fillValidForm(container);
-    fireEvent.click(container.querySelector('#terms')!);
-    for (const day of ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday']) {
-      fireEvent.click(screen.getByRole('switch', { name: `Open on ${day}` }));
-    }
-
-    expect(screen.getAllByText(/Choose at least one day/i).length).toBeGreaterThan(0);
-    fireEvent.click(submitButton());
-
-    await waitFor(() => expect(screen.getAllByText(/Choose at least one day/i).length).toBeGreaterThan(0));
-    expect(signup).not.toHaveBeenCalled();
   });
 
   it('after a successful request tells the owner the free trial starts on approval', async () => {

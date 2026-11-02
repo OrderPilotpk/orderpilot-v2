@@ -208,6 +208,26 @@ describe('Business Profile weekly opening hours', () => {
     expect(workspaceApi.updateWorkspace).not.toHaveBeenCalled();
   });
 
+  it('tells a new restaurant that its hours are only the starting default, until it saves its own', async () => {
+    const starting = { ...workspace, hoursAreDefault: true };
+    useWorkspaceStore.setState({ currentWorkspace: starting as any });
+    (workspaceApi.getWorkspace as any).mockResolvedValue(starting);
+    renderSettings();
+    await screen.findByTestId('weekly-hours-editor');
+
+    expect(screen.getByText(/These are the starting hours/i)).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('switch', { name: 'Open on Sunday' }));
+    expect(screen.queryByText(/These are the starting hours/i)).toBeNull();
+  });
+
+  it('shows no starting-hours note once the owner has set the hours', async () => {
+    renderSettings();
+    await screen.findByTestId('weekly-hours-editor');
+
+    expect(screen.queryByText(/These are the starting hours/i)).toBeNull();
+  });
+
   it('tells the owner when hours were never set, without inventing them on save', async () => {
     const unset = { ...workspace, hours: [], openingTime24h: null, closingTime24h: null, openingTime: null, closingTime: null };
     useWorkspaceStore.setState({ currentWorkspace: unset as any });

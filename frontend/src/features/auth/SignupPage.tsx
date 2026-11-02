@@ -6,9 +6,6 @@ import { AlertCircle, Loader2, Eye, EyeOff, Check, X, ShieldCheck, Clock, Sparkl
 import { signupSchema, SignupFormData, normalizePakistaniPhone } from '../../lib/validations';
 import { Button } from '../../components/ui/button';
 import { Input } from '../../components/ui/input';
-import { WeeklyHoursEditor } from '../../components/shared/WeeklyHoursEditor';
-import { buildWeek, weekProblem } from '../../lib/businessHours';
-import type { BusinessHour } from '../../types';
 import { Card } from '../../components/ui/card';
 import { authApi } from '../../api/auth.api';
 import { useWorkspaceStore } from '../../store/workspace.store';
@@ -87,7 +84,6 @@ export function SignupPage() {
   const businessTypeInput = 'restaurant';
 
   const [city, setCity] = useState('');
-  const [hours, setHours] = useState<BusinessHour[]>(() => buildWeek());
 
   const [isPendingSubmitted, setIsPendingSubmitted] = useState(false);
   const [submittedBizName, setSubmittedBizName] = useState('');
@@ -168,11 +164,9 @@ export function SignupPage() {
     const finalAddress = address.trim();
     const bizErr = validateBusinessName(finalBizName);
     const addrErr = validateAddress(finalAddress);
-    const hoursErr = weekProblem(hours);
-    if (bizErr || addrErr || hoursErr) {
+    if (bizErr || addrErr) {
       setBusinessNameError(bizErr);
       setAddressError(addrErr);
-      setApiError(hoursErr);
       return;
     }
 
@@ -182,8 +176,8 @@ export function SignupPage() {
         return;
       }
 
-      // Everything else (cuisine, prep time, delivery / takeaway / dine-in, timezone, currency) is set in Settings
-      // after sign-up, where it can be changed at any time. Every account starts a free trial after approval.
+      // Opening hours, cuisine, prep time, delivery / takeaway / dine-in, timezone and currency are set in Settings
+      // after sign-up (the server starts the account with default hours). Every account starts a free trial after approval.
       const result = await authApi.signup({
         name: data.name.trim(),
         email: data.email.trim(),
@@ -193,12 +187,6 @@ export function SignupPage() {
         business_type: businessTypeInput,
         address: finalAddress,
         city: city.trim() || undefined,
-        hours: hours.map((day) => ({
-          day_of_week: day.day_of_week,
-          open_time: day.open_time,
-          close_time: day.close_time,
-          is_closed: day.is_closed,
-        })),
       });
 
       if (result.approval_pending) {
@@ -419,14 +407,6 @@ export function SignupPage() {
                     CITY
                   </label>
                   <Input id="city" type="text" placeholder="Hyderabad" value={city} onChange={(e) => setCity(e.target.value)} />
-                </div>
-
-                {/* When the restaurant is open: the bot and ordering follow this schedule. It can be changed later in Settings. */}
-                <div className="space-y-2 text-left">
-                  <label className="block text-xs font-semibold uppercase tracking-wider text-brand-slate">
-                    WHEN ARE YOU OPEN?
-                  </label>
-                  <WeeklyHoursEditor value={hours} onChange={setHours} />
                 </div>
 
                 {/* Account Admin Credentials */}
