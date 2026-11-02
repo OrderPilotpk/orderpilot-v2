@@ -281,6 +281,12 @@ class Business extends Model
             return false;
         }
 
+        // 1b. An expired trial pauses the bot, the same way it blocks the dashboard login. A paid active
+        // subscription, or a business with no trial date, is never affected (see isTrialExpired()).
+        if ($this->isTrialExpired()) {
+            return false;
+        }
+
         // 2. AI bot feature must be entitled and not disabled via admin override
         if (! $this->hasFeature('ai_bot')) {
             return false;
