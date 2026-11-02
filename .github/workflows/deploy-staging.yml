@@ -101,6 +101,9 @@ jobs:
           STAGING_ECS_TASK_ROLE_ARN: ${{ vars.STAGING_ECS_TASK_ROLE_ARN }}
           STAGING_AGENT_PILOT_ENABLED: ${{ vars.STAGING_AGENT_PILOT_ENABLED || 'false' }}
           STAGING_AGENT_PILOT_BUSINESS_ID: ${{ vars.STAGING_AGENT_PILOT_BUSINESS_ID || '' }}
+          STAGING_AGENT_ROLLOUT_MODE: ${{ vars.STAGING_AGENT_ROLLOUT_MODE || 'off' }}
+          STAGING_AI_BEDROCK_PROMPT_CACHING: ${{ vars.STAGING_AI_BEDROCK_PROMPT_CACHING || 'false' }}
+          STAGING_AI_BEDROCK_PRICING_ENABLED: ${{ vars.STAGING_AI_BEDROCK_PRICING_ENABLED || 'false' }}
         run: |
           echo "== VALIDATING STAGING SECRETS & VARIABLES PRESENCE =="
           test -n "$AWS_STAGING_ROLE_ARN" || { echo "::error::AWS_STAGING_ROLE_ARN repository secret is missing"; exit 1; }
@@ -163,10 +166,18 @@ jobs:
               exit 1
               ;;
           esac
+          # Rollout and Bedrock switches: plain variables (never secrets), unset means off.
+          case "$STAGING_AGENT_ROLLOUT_MODE" in off|opt_in|all) ;; *) echo "::error::STAGING_AGENT_ROLLOUT_MODE must be off, opt_in or all."; exit 1 ;; esac
+          case "$STAGING_AI_BEDROCK_PROMPT_CACHING" in true|false) ;; *) echo "::error::STAGING_AI_BEDROCK_PROMPT_CACHING must be true or false."; exit 1 ;; esac
+          case "$STAGING_AI_BEDROCK_PRICING_ENABLED" in true|false) ;; *) echo "::error::STAGING_AI_BEDROCK_PRICING_ENABLED must be true or false."; exit 1 ;; esac
           {
             echo "AGENT_PILOT_MODE=$AGENT_PILOT_MODE"
             echo "AGENT_PILOT_BUSINESS=$AGENT_PILOT_BUSINESS"
+            echo "AGENT_ROLLOUT_MODE=$STAGING_AGENT_ROLLOUT_MODE"
+            echo "AI_BEDROCK_PROMPT_CACHING=$STAGING_AI_BEDROCK_PROMPT_CACHING"
+            echo "AI_BEDROCK_PRICING_ENABLED=$STAGING_AI_BEDROCK_PRICING_ENABLED"
           } >> "$GITHUB_ENV"
+          echo "Agent rollout: $STAGING_AGENT_ROLLOUT_MODE, prompt caching: $STAGING_AI_BEDROCK_PROMPT_CACHING, pricing: $STAGING_AI_BEDROCK_PRICING_ENABLED"
           echo "Agent Kernel staging pilot: $AGENT_PILOT_MODE"
 
           echo "✅ All static configuration assertions passed 100%."
@@ -205,6 +216,9 @@ jobs:
             --arg sfTarget "${{ vars.STAGING_STOREFRONT_CUSTOM_DOMAIN_TARGET || '' }}" \
             --arg pilotMode "$AGENT_PILOT_MODE" \
             --arg pilotBusiness "$AGENT_PILOT_BUSINESS" \
+            --arg rollout "$AGENT_ROLLOUT_MODE" \
+            --arg caching "$AI_BEDROCK_PROMPT_CACHING" \
+            --arg pricing "$AI_BEDROCK_PRICING_ENABLED" \
             '
             def set_env($k; $v):
               if (any(.[]?; .name == $k)) then
@@ -232,12 +246,16 @@ jobs:
               (if $sfTemplateId != "" then set_env("STOREFRONT_CLOUDFRONT_TEMPLATE_DISTRIBUTION_ID"; $sfTemplateId) else . end) |
               (if $sfTarget != "" then set_env("STOREFRONT_CUSTOM_DOMAIN_TARGET"; $sfTarget) else . end) |
               set_env("STOREFRONT_ACM_REGION"; "us-east-1") |
-              ($pilotMode == "enabled" | tostring) as $on |
+              ($pilotMode == "enabled" | tostring) as $pilotOn |
+              (($pilotMode == "enabled" or $rollout != "off") | tostring) as $on |
               set_env("AGENT_KERNEL_ENABLED"; $on) |
               set_env("AGENT_ORDERING_ENABLED"; $on) |
-              set_env("AGENT_PILOT_ENABLED"; $on) |
+              set_env("AGENT_PILOT_ENABLED"; $pilotOn) |
+              set_env("AGENT_ROLLOUT_MODE"; $rollout) |
+              set_env("AI_BEDROCK_PROMPT_CACHING"; $caching) |
+              set_env("AI_BEDROCK_PRICING_ENABLED"; $pricing) |
               set_env("AGENT_PILOT_ENVIRONMENTS"; "staging") |
-              set_env("AGENT_KERNEL_MODEL"; "global.anthropic.claude-sonnet-5-5") |
+              set_env("AGENT_KERNEL_MODEL"; "global.anthropic.claude-haiku-5-5") |
               set_env("BEDROCK_REGION"; "ap-south-1") |
               set_env("AGENT_PILOT_BUSINESS_ID"; (if $pilotMode == "enabled" then $pilotBusiness else "" end)) |
               # Enabled: the tester allowlist comes only from the staging secret (mapped below), never plaintext.
@@ -287,6 +305,9 @@ jobs:
             --arg sfTarget "${{ vars.STAGING_STOREFRONT_CUSTOM_DOMAIN_TARGET || '' }}" \
             --arg pilotMode "$AGENT_PILOT_MODE" \
             --arg pilotBusiness "$AGENT_PILOT_BUSINESS" \
+            --arg rollout "$AGENT_ROLLOUT_MODE" \
+            --arg caching "$AI_BEDROCK_PROMPT_CACHING" \
+            --arg pricing "$AI_BEDROCK_PRICING_ENABLED" \
             '
             def set_env($k; $v):
               if (any(.[]?; .name == $k)) then
@@ -314,12 +335,16 @@ jobs:
               (if $sfTemplateId != "" then set_env("STOREFRONT_CLOUDFRONT_TEMPLATE_DISTRIBUTION_ID"; $sfTemplateId) else . end) |
               (if $sfTarget != "" then set_env("STOREFRONT_CUSTOM_DOMAIN_TARGET"; $sfTarget) else . end) |
               set_env("STOREFRONT_ACM_REGION"; "us-east-1") |
-              ($pilotMode == "enabled" | tostring) as $on |
+              ($pilotMode == "enabled" | tostring) as $pilotOn |
+              (($pilotMode == "enabled" or $rollout != "off") | tostring) as $on |
               set_env("AGENT_KERNEL_ENABLED"; $on) |
               set_env("AGENT_ORDERING_ENABLED"; $on) |
-              set_env("AGENT_PILOT_ENABLED"; $on) |
+              set_env("AGENT_PILOT_ENABLED"; $pilotOn) |
+              set_env("AGENT_ROLLOUT_MODE"; $rollout) |
+              set_env("AI_BEDROCK_PROMPT_CACHING"; $caching) |
+              set_env("AI_BEDROCK_PRICING_ENABLED"; $pricing) |
               set_env("AGENT_PILOT_ENVIRONMENTS"; "staging") |
-              set_env("AGENT_KERNEL_MODEL"; "global.anthropic.claude-sonnet-5-5") |
+              set_env("AGENT_KERNEL_MODEL"; "global.anthropic.claude-haiku-5-5") |
               set_env("BEDROCK_REGION"; "ap-south-1") |
               set_env("AGENT_PILOT_BUSINESS_ID"; (if $pilotMode == "enabled" then $pilotBusiness else "" end)) |
               # Enabled: the tester allowlist comes only from the staging secret (mapped below), never plaintext.
@@ -503,6 +528,8 @@ jobs:
             disabled) EXPECT_ON=false; EXPECT_BUSINESS="" ;;
             *) echo "::error::ASSERTION FAILED: pilot mode was not validated."; exit 1 ;;
           esac
+          # The kernel is on for the pilot or for any rollout mode other than off.
+          if [ "$EXPECT_ON" = "true" ] || [ "$AGENT_ROLLOUT_MODE" != "off" ]; then EXPECT_KERNEL=true; else EXPECT_KERNEL=false; fi
           WORKER_TASK_DEF="$TEMP_DIR/backend-worker-task-definition.json"
           assert_env() {
             local file="$1" name="$2" expected="$3" count actual
@@ -518,12 +545,15 @@ jobs:
           }
           for AGENT_TASK_DEF in "$TEMP_TASK_DEF" "$WORKER_TASK_DEF"; do
             assert_env "$AGENT_TASK_DEF" APP_ENV staging
-            assert_env "$AGENT_TASK_DEF" AGENT_KERNEL_ENABLED "$EXPECT_ON"
-            assert_env "$AGENT_TASK_DEF" AGENT_ORDERING_ENABLED "$EXPECT_ON"
+            assert_env "$AGENT_TASK_DEF" AGENT_KERNEL_ENABLED "$EXPECT_KERNEL"
+            assert_env "$AGENT_TASK_DEF" AGENT_ORDERING_ENABLED "$EXPECT_KERNEL"
             assert_env "$AGENT_TASK_DEF" AGENT_PILOT_ENABLED "$EXPECT_ON"
             assert_env "$AGENT_TASK_DEF" AGENT_PILOT_ENVIRONMENTS staging
             assert_env "$AGENT_TASK_DEF" AGENT_PILOT_BUSINESS_ID "$EXPECT_BUSINESS"
-            assert_env "$AGENT_TASK_DEF" AGENT_KERNEL_MODEL global.anthropic.claude-sonnet-5-5
+            assert_env "$AGENT_TASK_DEF" AGENT_KERNEL_MODEL global.anthropic.claude-haiku-5-5
+            assert_env "$AGENT_TASK_DEF" AGENT_ROLLOUT_MODE "$AGENT_ROLLOUT_MODE"
+            assert_env "$AGENT_TASK_DEF" AI_BEDROCK_PROMPT_CACHING "$AI_BEDROCK_PROMPT_CACHING"
+            assert_env "$AGENT_TASK_DEF" AI_BEDROCK_PRICING_ENABLED "$AI_BEDROCK_PRICING_ENABLED"
             assert_env "$AGENT_TASK_DEF" BEDROCK_REGION ap-south-1
 
             NUMBERS_ENV=$(jq -r '[.containerDefinitions[0].environment[]? | select(.name == "AGENT_PILOT_NUMBERS")] | length' "$AGENT_TASK_DEF")
