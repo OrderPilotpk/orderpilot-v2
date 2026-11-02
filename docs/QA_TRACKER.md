@@ -24,7 +24,7 @@ for p in P0 P1 P2; do for s in OPEN WIP BRANCH DECISION DONE WONTFIX; do printf 
 | | OPEN | WIP | BRANCH | DECISION | DONE | Total |
 |---|---|---|---|---|---|---|
 | **P0** | 3 | 0 | 15 | 1 | 0 | 19 |
-| **P1** | 30 | 0 | 19 | 2 | 0 | 51 |
+| **P1** | 29 | 0 | 19 | 2 | 0 | 50 |
 | **P2** | 35 | 0 | 3 | 0 | 0 | 38 |
 | **All** | 67 | 0 | 37 | 3 | 0 | **107** |
 
