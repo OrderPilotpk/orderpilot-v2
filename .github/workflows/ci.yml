@@ -1,18 +1,31 @@
 name: OrderPilot Repository CI
 
 on:
+  # A pull request is tested when it is opened or updated. After the merge, develop is not tested a
+  # second time here: the staging deploy workflows validate what they ship, and every minute counts
+  # against the included GitHub Actions allowance.
   push:
     branches:
       - main
-      - develop
       - 'deployment/*'
       - feat/ai-bedrock-managed-runtime
+    paths-ignore:
+      - 'docs/**'
+      - '**/*.md'
   pull_request:
     branches:
       - main
       - develop
       - 'deployment/*'
       - feat/ai-bedrock-managed-runtime
+    paths-ignore:
+      - 'docs/**'
+      - '**/*.md'
+
+# A newer push to the same branch or PR makes the older run pointless.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   backend-ci:
