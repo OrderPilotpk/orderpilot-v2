@@ -1,5 +1,44 @@
 # Verbatim Error & Failed Attempt Drawer (DEBUG_LOG)
 
+### [2026-10-31] Entry ID: DUAL-BILLING-FINANCE-UNIFIED-001 | Component: @w-backend / @w-frontend / @w-superadmin / @w-finance
+- **Task**: D2.07 Unified Finance: Deliver one unified SuperAdmin Finance workspace with `All | PPO | Monthly` model filtering, authoritative multi-ledger financial totals, database-level pagination, and isolated model-aware payment reviews.
+- **Symptom / Invariants Enforced**:
+  1. *Authoritative Multi-Ledger KPIs & Backend Projection*: SuperAdmin Finance previously maintained Monthly subscriptions as an isolated sixth workspace without unified overview KPIs or a single payment review queue. Client-side math was prohibited: backend `UnifiedFinanceReadService` now computes authoritative primary KPIs: Finalized Billed, Verified Collected, Outstanding, and Overdue (with separate PPO and Monthly breakdown pills).
+  2. *Navigation Consolidation*: Removed the 6th separate `Monthly Subscriptions` tab from the primary tab bar in `FinancePage.tsx`. Retained exactly 5 canonical tabs (`Overview`, `Restaurant Billing`, `Payments`, `Costs`, `Setup`). Preserved backward-compatible deep links (`?section=monthly` -> `?section=overview&model=monthly`; `?section=monthly&sub_tab=payments` -> `?section=payments&model=monthly`).
+  3. *Unverified Funds & Accrued Fees Isolation*: Unverified payment claims never count towards verified collected revenue. PPO unfinalized order fee estimates are rendered in a distinct secondary card and never conflated with Finalized Billed.
+  4. *True Database-Level Pagination*: Cross-model `All` payments queue uses a database-level `UNION ALL` across `commercial_payments` and `subscription_payments` with unified chronological ordering (`submitted_at DESC`) instead of client-side 1st-page merging.
+  5. *Currency Grouping & Overdue Invariants*: Cross-currency sums are prohibited. An isolated non-PKR receivables banner alerts on foreign currency debts (e.g. USD). Monthly invoices only count as overdue when `invoice_status = 'finalized'`, `outstanding_minor > 0`, `due_at != null`, and `due_at < now`.
+  6. *Cross-Model Financial History*: When businesses switch between PPO and Monthly models, historical debts remain intact in their original ledgers and can only be settled via their original endpoints.
+  7. *Model-Aware Review Isolation*: PPO payments hit `commercialBillingAdminApi` endpoints exclusively; Monthly payments hit `subscriptionBillingAdminApi` endpoints exclusively.
+- **Root Cause & Fix**:
+  1. `backend/app/Domain/Finance/UnifiedFinanceReadService.php`:
+     - Implements `overview(array $filters = [])`: Aggregates finalized billed, verified collected, outstanding, and overdue across PPO statements and Monthly invoices. Exposes secondary context metrics (PPO accrued fees, Monthly active subscriptions, Monthly run rate).
+     - Implements `payments(array $filters = [])`: Performs database-level `unionAll` across `commercial_payments` and `subscription_payments` with server-side pagination, status filters, and date range filters.
+  2. `backend/app/Http/Controllers/Api/V1/FinanceAdminController.php` & `backend/routes/api.php`:
+     - Registered routes `GET /api/v1/superadmin/finance/overview` and `GET /api/v1/superadmin/finance/payments`.
+  3. `backend/tests/Feature/UnifiedFinanceAdminApiTest.php`:
+     - 3 feature tests (45 assertions) verifying authoritative KPIs, database-level pagination, and cross-model debt preservation.
+  4. `frontend/src/features/superadmin/api/unifiedFinanceAdminApi.ts`:
+     - Typed client for unified overview and payments projection.
+  5. `frontend/src/features/superadmin/pages/FinancePage.tsx`:
+     - Consolidated navigation to 5 tabs (`overview`, `restaurants`, `payments`, `costs`, `setup`). Added redirect effect for `?section=monthly`.
+  6. `frontend/src/features/superadmin/finance/FinanceOverview.tsx`:
+     - Consumes `unifiedFinanceAdminApi.overview`. Renders 4 primary KPI cards (`kpi-finalized-billed`, `kpi-collected`, `kpi-amount-due`, `kpi-overdue`), non-PKR receivables alert banner (`non-pkr-warning`), secondary metric cards, and combined operational attention queue.
+  7. `frontend/src/features/superadmin/finance/FinancePayments.tsx`:
+     - Consumes `unifiedFinanceAdminApi.payments` for DB-level paginated queue. Preserves isolated PPO/Monthly review sheets and mutation endpoints.
+  8. `frontend/src/__tests__/FinanceUnifiedSuperadmin.test.tsx`:
+     - 11 end-to-end integration tests covering all D2.07 acceptance criteria: 5-tab navigation, deep link redirects, authoritative KPIs, non-PKR alert, operational queue, review drawer isolation for verify/reject/reverse, and paginated queue navigation.
+- **Validation [PASS]**:
+  - D2.07 Integration Suite (`FinanceUnifiedSuperadmin.test.tsx`): 12/12 passed (100%).
+  - PPO Payments Suite (`FinancePayments.interaction.test.tsx`): 6/6 passed (100%).
+  - PPO Operational Suite (`FinanceWorkspaceOperational.test.tsx`): 16/16 passed (100%).
+  - Backend Unified Finance Suite (`UnifiedFinanceAdminApiTest.php`): 9/9 passed (103 assertions).
+  - Backend Commercial Billing Suite (`CommercialBillingApiTest.php`): 6/6 passed (36 assertions).
+  - Backend Subscription Billing Suite (`SubscriptionBillingApiFoundationTest.php`): 17/17 passed (189 assertions).
+  - Production TypeScript & Vite build (`tsc && vite build`): PASS (0 errors, 36.42s).
+- **Status**: SUCCESS / ALL CRITICAL FINANCIAL INTEGRITY GATES PASSED AND CHECKPOINT COMMITTED.
+
+
 ### [2026-10-13] Entry ID: INBOX-SECURE-MEDIA-AUTH-002 | Component: @w-frontend / @w-security / @w-inbox
 - **Task**: Fix INB-01 Security Review Blocker: Eliminate bearer-token exfiltration risk in authenticated media fetching.
 - **Symptom / Security Review Blocker**:

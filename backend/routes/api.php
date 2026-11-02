@@ -8,6 +8,7 @@ use App\Http\Controllers\Api\V1\CommercialBillingAdminController;
 use App\Http\Controllers\Api\V1\CommercialBillingController;
 use App\Http\Controllers\Api\V1\ConversationController;
 use App\Http\Controllers\Api\V1\CustomerController;
+use App\Http\Controllers\Api\V1\FinanceAdminController;
 use App\Http\Controllers\Api\V1\KnowledgeController;
 use App\Http\Controllers\Api\V1\KdsController;
 use App\Http\Controllers\Api\V1\KitchenStationController;
@@ -123,6 +124,12 @@ Route::prefix('v1')->group(function () {
             Route::post('businesses/{id}/assign-plan', [SuperAdminController::class, 'assignPlan']);
             Route::get('settings', [SuperAdminController::class, 'settings']);
             Route::post('settings', [SuperAdminController::class, 'updateSettings']);
+
+            // Unified SuperAdmin Finance routes (D2.07: V3 Section 08)
+            Route::prefix('finance')->group(function () {
+                Route::get('overview', [FinanceAdminController::class, 'overview']);
+                Route::get('payments', [FinanceAdminController::class, 'payments']);
+            });
 
             // Commercial Billing is separate from internal AI & Platform Costs.
             Route::prefix('commercial-billing')->group(function () {

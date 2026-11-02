@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { Badge } from '../../../components/ui/badge';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '../../../components/ui/tabs';
@@ -7,9 +8,8 @@ import { FinanceOverview } from '../finance/FinanceOverview';
 import { FinancePayments } from '../finance/FinancePayments';
 import { FinanceRestaurantBilling } from '../finance/FinanceRestaurantBilling';
 import { FinanceSetup } from '../finance/FinanceSetup';
-import { MonthlyFinanceWorkspace } from '../finance/MonthlyFinanceWorkspace';
 
-const financeSections = ['overview', 'restaurants', 'payments', 'costs', 'setup', 'monthly'] as const;
+const financeSections = ['overview', 'restaurants', 'payments', 'costs', 'setup'] as const;
 type FinanceSection = (typeof financeSections)[number];
 
 const sectionLabels: Record<FinanceSection, string> = {
@@ -18,12 +18,28 @@ const sectionLabels: Record<FinanceSection, string> = {
   payments: 'Payments',
   costs: 'Costs',
   setup: 'Setup',
-  monthly: 'Monthly Subscriptions',
 };
 
 export function FinancePage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const rawSection = searchParams.get('section');
+
+  // Backward-compatibility: redirect ?section=monthly to consolidated tabs with model=monthly
+  useEffect(() => {
+    if (searchParams.get('section') === 'monthly') {
+      const next = new URLSearchParams(searchParams);
+      const subTab = searchParams.get('sub_tab');
+      if (subTab === 'payments') {
+        next.set('section', 'payments');
+      } else {
+        next.set('section', 'overview');
+      }
+      next.set('model', 'monthly');
+      next.delete('sub_tab');
+      setSearchParams(next, { replace: true });
+    }
+  }, [searchParams, setSearchParams]);
+
   const activeSection: FinanceSection = financeSections.includes(rawSection as FinanceSection)
     ? (rawSection as FinanceSection)
     : 'overview';
@@ -53,7 +69,6 @@ export function FinancePage() {
         <TabsContent value="payments"><FinancePayments /></TabsContent>
         <TabsContent value="costs"><FinanceCosts /></TabsContent>
         <TabsContent value="setup"><FinanceSetup /></TabsContent>
-        <TabsContent value="monthly"><MonthlyFinanceWorkspace /></TabsContent>
       </Tabs>
     </div>
   );

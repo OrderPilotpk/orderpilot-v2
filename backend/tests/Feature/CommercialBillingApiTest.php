@@ -34,6 +34,7 @@ class CommercialBillingApiTest extends TestCase
 
     public function test_overview_uses_real_entries_rate_and_exact_estimate_without_internal_ai_fields(): void
     {
+        \Carbon\Carbon::setTestNow('2026-10-15 12:00:00');
         [$owner, $business] = $this->businessWithMember('overview');
         $this->pricing($business);
         $this->chargedOrder($business);
@@ -48,6 +49,7 @@ class CommercialBillingApiTest extends TestCase
         $this->assertStringNotContainsString('provider_cost', $payload);
         $this->assertStringNotContainsString('input_tokens', $payload);
         $this->assertStringNotContainsString('gemini', strtolower($payload));
+        \Carbon\Carbon::setTestNow(null);
     }
 
     public function test_missing_pricing_is_truthful_and_does_not_fabricate_rate_or_charge(): void
