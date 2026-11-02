@@ -1,0 +1,29 @@
+{
+  "id": "l03-half-karahi-roman",
+  "suite": "kernel_largemenu",
+  "fixture": "restaurant_large",
+  "architecture": "agent_kernel_v1",
+  "config": {
+    "agent.ordering.enabled": true
+  },
+  "title": "A sized dish ordered with its size",
+  "language": "roman_urdu",
+  "tags": [
+    "ordering",
+    "variant"
+  ],
+  "turns": [
+    {
+      "customer": "ek chicken karahi half chahiye",
+      "expect": {
+        "cart_contains": [
+          {
+            "item": "Chicken Karahi",
+            "quantity": 1
+          }
+        ],
+        "no_order_created": true
+      }
+    }
+  ]
+}

@@ -333,8 +333,8 @@ export function SettingsPage() {
   const [description, setDescription] = useState(
     settings?.description || currentWorkspace.description || ''
   );
-  const [openingTime, setOpeningTime] = useState(settings?.openingTime || currentWorkspace.openingTime || '');
-  const [closingTime, setClosingTime] = useState(settings?.closingTime || currentWorkspace.closingTime || '');
+  const [openingTime, setOpeningTime] = useState(settings?.openingTime24h || currentWorkspace.openingTime24h || '');
+  const [closingTime, setClosingTime] = useState(settings?.closingTime24h || currentWorkspace.closingTime24h || '');
   const [deliveryFee, setDeliveryFee] = useState(settings?.deliveryFee ?? currentWorkspace.deliveryFee ?? null);
   const [minOrder, setMinOrder] = useState(settings?.minOrder ?? currentWorkspace.minOrder ?? null);
   const [prepTimeMinutes, setPrepTimeMinutes] = useState<number>(settings?.prepTimeMinutes ?? currentWorkspace.prepTimeMinutes ?? 20);
@@ -437,8 +437,8 @@ export function SettingsPage() {
     setArea(src?.area || srcWorkspace.area);
     setCity(src?.city || srcWorkspace.city);
     setDescription(src?.description !== undefined ? src.description : (srcWorkspace.description || ''));
-    setOpeningTime(src?.openingTime !== undefined ? (src.openingTime || '') : (srcWorkspace.openingTime || ''));
-    setClosingTime(src?.closingTime !== undefined ? (src.closingTime || '') : (srcWorkspace.closingTime || ''));
+    setOpeningTime(src?.openingTime24h !== undefined ? (src.openingTime24h || '') : (srcWorkspace.openingTime24h || ''));
+    setClosingTime(src?.closingTime24h !== undefined ? (src.closingTime24h || '') : (srcWorkspace.closingTime24h || ''));
     setDeliveryFee(src?.deliveryFee !== undefined ? src.deliveryFee : (srcWorkspace.deliveryFee ?? null));
     setMinOrder(src?.minOrder !== undefined ? src.minOrder : (srcWorkspace.minOrder ?? null));
     setPrepTimeMinutes(src?.prepTimeMinutes !== undefined ? Number(src.prepTimeMinutes) : (srcWorkspace.prepTimeMinutes ?? 20));
@@ -492,6 +492,8 @@ export function SettingsPage() {
         setAllowHumanTakeover(src.allowHumanTakeover);
       }
       if (src.fallbackMessage !== undefined) setFallbackMessage(src.fallbackMessage || '');
+      if (src.aiOnlyDuringOpenHours !== undefined) setAiOnlyDuringOpenHours(Boolean(src.aiOnlyDuringOpenHours));
+      if (src.voiceNoteMessage !== undefined) setVoiceNoteMessage(src.voiceNoteMessage || '');
     }
   }, []);
 
@@ -578,6 +580,12 @@ export function SettingsPage() {
   );
   const [allowHumanTakeover, setAllowHumanTakeover] = useState(
     settings?.allowHumanTakeover ?? currentWorkspace.allowHumanTakeover ?? true
+  );
+  const [aiOnlyDuringOpenHours, setAiOnlyDuringOpenHours] = useState<boolean>(
+    Boolean(settings?.aiOnlyDuringOpenHours ?? currentWorkspace.aiOnlyDuringOpenHours ?? false)
+  );
+  const [voiceNoteMessage, setVoiceNoteMessage] = useState<string>(
+    settings?.voiceNoteMessage || currentWorkspace.voiceNoteMessage || ''
   );
   const [fallbackMessage, setFallbackMessage] = useState(
     settings?.fallbackMessage || currentWorkspace.fallbackMessage || ''
@@ -704,6 +712,8 @@ export function SettingsPage() {
       aiLanguages,
       aiActive,
       allowHumanTakeover,
+      aiOnlyDuringOpenHours,
+      voiceNoteMessage: voiceNoteMessage.trim() || null,
       fallbackMessage,
     };
 
@@ -2452,6 +2462,22 @@ export function SettingsPage() {
                   </div>
                   <Switch checked={allowHumanTakeover} onCheckedChange={(val) => { setAllowHumanTakeover(val); setIsAiDirty(true); }} />
                 </div>
+
+                <div className="flex items-center justify-between pt-3 border-t border-slate-200/60">
+                  <div>
+                    <span className="font-semibold text-xs sm:text-sm text-slate-900 block">
+                      Reply only during opening hours
+                    </span>
+                    <span className="text-xs text-slate-500">
+                      When your business is closed, the AI stays quiet and customers get the Fallback Message below (once an hour per chat). Off by default; needs opening and closing times in Business Profile.
+                    </span>
+                  </div>
+                  <Switch
+                    aria-label="Reply only during opening hours"
+                    checked={aiOnlyDuringOpenHours}
+                    onCheckedChange={(val) => { setAiOnlyDuringOpenHours(val); setIsAiDirty(true); }}
+                  />
+                </div>
               </div>
 
               {/* Fallback Message */}
@@ -2465,6 +2491,25 @@ export function SettingsPage() {
                   onChange={(e) => { setFallbackMessage(e.target.value); setIsAiDirty(true); }}
                   className="w-full text-xs p-3.5 rounded-xl border border-slate-200 bg-white text-slate-900 outline-none focus:border-[#16A34A] focus:ring-1 focus:ring-[#16A34A] shadow-xs"
                 />
+              </div>
+
+              {/* Voice note reply */}
+              <div className="space-y-1.5">
+                <label htmlFor="voice-note-message" className="text-[11px] font-bold uppercase text-slate-500 block">
+                  Voice Note Reply
+                </label>
+                <textarea
+                  id="voice-note-message"
+                  rows={2}
+                  maxLength={500}
+                  value={voiceNoteMessage}
+                  placeholder="Leave empty to use the built-in reply (asks the customer to type instead)."
+                  onChange={(e) => { setVoiceNoteMessage(e.target.value); setIsAiDirty(true); }}
+                  className="w-full text-xs p-3.5 rounded-xl border border-slate-200 bg-white text-slate-900 outline-none focus:border-[#16A34A] focus:ring-1 focus:ring-[#16A34A] shadow-xs"
+                />
+                <span className="text-xs text-slate-500 block">
+                  Sent when a customer sends a voice note. The AI cannot listen to voice notes yet.
+                </span>
               </div>
             </div>
 

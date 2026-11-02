@@ -84,6 +84,15 @@ class ConversationLanguage
         return $isArabicScript || $words >= self::MIN_WORDS_TO_SWITCH ? $detected : $previous;
     }
 
+    /** The reply language recorded for this conversation by the last turn, or null before the first turn. */
+    public static function storedFor(Conversation $conversation): ?string
+    {
+        $stored = ($conversation->metadata ?? [])[self::METADATA_KEY] ?? null;
+        $language = is_array($stored) ? ($stored['language'] ?? null) : $stored;
+
+        return is_string($language) && $language !== '' ? $language : null;
+    }
+
     public static function describe(string $language): string
     {
         return self::DESCRIPTIONS[$language] ?? 'English';

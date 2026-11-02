@@ -28,7 +28,9 @@ class RunAiEvaluation extends Command
         {--anthropic-thinking= : Override Claude thinking mode (adaptive|disabled)}
         {--anthropic-effort= : Override Claude effort (low|medium|high|xhigh|max)}
         {--judge-model= : Bedrock model for the evaluation-only grounding judge}
-        {--output= : Report directory}';
+        {--output= : Report directory}
+        {--min-pass-rate= : Release gate, 0 to 1: exit with an error when any model passes a smaller share of scenarios, is blocked, or has a zero-tolerance violation}
+        {--allow-zero-tolerance : With --min-pass-rate, do not fail on zero-tolerance violations}';
 
     protected $description = 'Evaluate live LLM behaviour on scripted multi-turn customer scenarios using real tools and backend state';
 
@@ -98,14 +100,56 @@ class RunAiEvaluation extends Command
         ];
 
         File::ensureDirectoryExists($outputDir);
-        File::put($outputDir.DIRECTORY_SEPARATOR.'report.json', json_encode($report->toArray($metadata), JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
+        $data = $report->toArray($metadata);
+        File::put($outputDir.DIRECTORY_SEPARATOR.'report.json', json_encode($data, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
         File::put($outputDir.DIRECTORY_SEPARATOR.'report.md', $report->toMarkdown($metadata));
 
         $this->newLine();
         $this->line($report->toMarkdown($metadata));
         $this->info("Report written to {$outputDir}");
 
+        if ($this->option('min-pass-rate') !== null) {
+            $failures = self::gateFailures($data, (float) $this->option('min-pass-rate'), (bool) $this->option('allow-zero-tolerance'));
+            foreach ($failures as $failure) {
+                $this->error('RELEASE GATE FAILED: '.$failure);
+            }
+            if ($failures !== []) {
+                return self::FAILURE;
+            }
+            $this->info('Release gate passed.');
+        }
+
         return self::SUCCESS;
+    }
+
+    /**
+     * Why this report should stop a release, one line per problem (empty when it passes): a model that
+     * passes a smaller share of scenarios than the minimum, a blocked model, or (unless allowed) any
+     * zero-tolerance violation.
+     *
+     * @param  array<string, mixed>  $data  EvaluationReport::toArray()
+     * @return list<string>
+     */
+    public static function gateFailures(array $data, float $minPassRate, bool $allowZeroTolerance = false): array
+    {
+        $failures = [];
+        foreach ((array) ($data['summary'] ?? []) as $model => $summary) {
+            if (! empty($summary['blocked'])) {
+                $failures[] = "{$model} was blocked ({$summary['blocked']}) and could not be scored.";
+
+                continue;
+            }
+            $rate = $summary['task_completion_rate'] ?? null;
+            if ($rate === null || $rate < $minPassRate) {
+                $failures[] = sprintf('%s passed %s of %d scenario runs, below the minimum %s.', $model, $rate === null ? 'none' : number_format($rate * 100, 1).'%', (int) ($summary['scenario_runs'] ?? 0), number_format($minPassRate * 100, 1).'%');
+            }
+            $violations = count((array) ($summary['zero_tolerance_violations'] ?? []));
+            if (! $allowZeroTolerance && $violations > 0) {
+                $failures[] = "{$model} has {$violations} zero-tolerance violation(s).";
+            }
+        }
+
+        return $failures === [] && empty($data['summary']) ? ['The run produced no scored model.'] : $failures;
     }
 
     /** A model the account cannot invoke is reported as blocked instead of scored as failing. */

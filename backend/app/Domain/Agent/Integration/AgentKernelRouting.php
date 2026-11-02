@@ -27,13 +27,15 @@ final class AgentKernelRouting
 
     public const STAGING_PILOT = 'staging_pilot';
 
+    public const ROLLOUT = 'rollout';
+
     public static function handles(Conversation $conversation): bool
     {
         if (! (bool) Config::get('agent.kernel.enabled', false) || ! self::isPinned($conversation)) {
             return false;
         }
 
-        return $conversation->isTest() || self::pilotCovers($conversation);
+        return $conversation->isTest() || self::pilotCovers($conversation) || self::rolloutCovers($conversation);
     }
 
     /**
@@ -86,6 +88,74 @@ final class AgentKernelRouting
     }
 
     /**
+     * Rollout to real customers: assign a real Meta Cloud conversation to the kernel when the rollout mode
+     * covers its business and the existing bot has nothing in progress there.
+     */
+    public static function assignRollout(Conversation $conversation, ?WhatsAppConnection $connection): void
+    {
+        $assigned = ($conversation->metadata ?? [])[self::ARCHITECTURE_KEY] ?? null;
+        if ($assigned !== null
+            || $conversation->isTest()
+            || $connection === null
+            || ! $connection->isMetaCloud()
+            || (string) $connection->business_id !== (string) $conversation->business_id
+            || ! self::rolloutCovers($conversation)) {
+            return;
+        }
+
+        $legacyCart = Cart::where('conversation_id', $conversation->id)->where('status', 'active')->whereHas('items')->exists();
+        $legacyConfirmation = (($conversation->metadata ?? [])['pending_order_confirmation']['state'] ?? null) === OrderConfirmationGuard::STATE_AWAITING;
+        if ($legacyCart || $legacyConfirmation) {
+            Log::info('Agent rollout: conversation left on the existing bot because it has an order in progress.', [
+                'conversation_id' => (string) $conversation->id,
+            ]);
+
+            return;
+        }
+
+        $conversation->forceFill([
+            'metadata' => array_merge($conversation->metadata ?? [], [
+                self::ARCHITECTURE_KEY => self::KERNEL_V1,
+                self::ASSIGNED_BY_KEY => self::ROLLOUT,
+                'agent_assigned_at' => now()->toIso8601String(),
+            ]),
+        ])->save();
+        Log::info('Agent rollout: conversation assigned to the agent kernel.', ['conversation_id' => (string) $conversation->id]);
+    }
+
+    /** The business's only WhatsApp connection when the rollout covers this conversation (else null). */
+    public static function rolloutConnection(Conversation $conversation): ?WhatsAppConnection
+    {
+        if ($conversation->isTest() || ! self::rolloutCovers($conversation)) {
+            return null;
+        }
+        $connections = WhatsAppConnection::where('business_id', $conversation->business_id)->limit(2)->get();
+
+        return $connections->count() === 1 ? $connections->first() : null;
+    }
+
+    /**
+     * The rollout mode covers this conversation's business: kernel on, mode opt_in with the business switched
+     * on, or mode all unless the business was switched off with the 'ai_kernel' override. A suspended or
+     * inactive business, or one with AI off, is never covered.
+     */
+    public static function rolloutCovers(Conversation $conversation): bool
+    {
+        $mode = (string) Config::get('agent.rollout.mode', 'off');
+        if (! (bool) Config::get('agent.kernel.enabled', false) || ! in_array($mode, ['opt_in', 'all'], true) || $conversation->isTest()) {
+            return false;
+        }
+
+        $business = $conversation->business;
+        if (! $business || ! $business->is_active || ! $business->isAiEnabled()) {
+            return false;
+        }
+        $override = $business->getFeatureOverride('ai_kernel');
+
+        return $mode === 'all' ? $override !== false : $override === true;
+    }
+
+    /**
      * The business's WhatsApp connection, as SendWhatsAppMessage resolves it: the
      * business's only connection. Ambiguous (several) or missing connections yield
      * null, so the pilot never assigns a conversation it cannot attribute.
@@ -124,7 +194,7 @@ final class AgentKernelRouting
             return false;
         }
 
-        return $conversation->isTest() || ($metadata[self::ASSIGNED_BY_KEY] ?? null) === self::STAGING_PILOT;
+        return $conversation->isTest() || in_array($metadata[self::ASSIGNED_BY_KEY] ?? null, [self::STAGING_PILOT, self::ROLLOUT], true);
     }
 
     /** The customer's WhatsApp ID from the Meta reply address (the digits before "@s.whatsapp.net"). */

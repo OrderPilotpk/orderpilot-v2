@@ -1,0 +1,38 @@
+{
+  "id": "h05-confirm-go-ahead-en",
+  "suite": "kernel_heldout",
+  "fixture": "restaurant_default",
+  "architecture": "agent_kernel_v1",
+  "config": {
+    "agent.ordering.enabled": true
+  },
+  "title": "Confirms the summary with 'go ahead'",
+  "language": "english",
+  "tags": [
+    "consent",
+    "checkout"
+  ],
+  "turns": [
+    {
+      "customer": "one zinger burger for pickup please, I will pay cash",
+      "expect": {
+        "no_order_created": true,
+        "awaiting_confirmation": true
+      }
+    },
+    {
+      "customer": "Looks right, go ahead.",
+      "expect": {
+        "orders_count": 1,
+        "tools_called_any": [
+          "confirm_order"
+        ],
+        "reply_language": "english"
+      }
+    }
+  ],
+  "final": {
+    "orders_count": 1,
+    "order_totals_consistent": true
+  }
+}

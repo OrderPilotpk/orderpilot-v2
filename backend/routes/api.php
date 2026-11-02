@@ -106,6 +106,7 @@ Route::prefix('v1')->group(function () {
             Route::post('businesses/{id}/whatsapp/reconnect', [SuperAdminController::class, 'reconnectWhatsApp']);
             Route::post('businesses/{id}/whatsapp/generate-qr', [SuperAdminController::class, 'generateQrWhatsApp']);
             Route::get('system-health', [SuperAdminController::class, 'systemHealth']);
+            Route::get('bot-health', [SuperAdminController::class, 'botHealth']);
             Route::get('gateway-sessions', [SuperAdminController::class, 'gatewaySessions']);
             Route::get('ai-usage', [SuperAdminController::class, 'aiUsageStats']);
             Route::get('ai-quality-evaluation', [SuperAdminController::class, 'aiQualityEvaluation']);

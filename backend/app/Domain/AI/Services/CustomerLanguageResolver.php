@@ -231,6 +231,10 @@ class CustomerLanguageResolver
             'shukriya', 'shukria', 'madad', 'bhai', 'yaar', 'sahab', 'sahib', 'janab', 'achi', 'achhi', 'acha', 'accha',
             'theek', 'thik', 'behtareen', 'mashhoor', 'khana', 'peena', 'salan', 'peshkash',
             'jawab', 'jawaab', 'aur', 'ek', 'abhi', 'jaldi', 'thora', 'thoda', 'liye', 'lia', 'ka', 'ki', 'ko', 'paise', 'paisay',
+            // Everyday time and availability words (milegi, aaj, kal, lagega...): no English word looks like them.
+            'milegi', 'milega', 'milti', 'milta', 'milay', 'aaj', 'kal', 'parso', 'subah', 'shaam', 'sirf', 'itna', 'itni',
+            'lagega', 'lagegi', 'hoga', 'hogi', 'kuch', 'kyun', 'kyu', 'kaisa', 'kaise', 'kaisi', 'lijiye', 'lijye', 'dekhna', 'bhejna',
+            'mil', 'jaye', 'jaaye', 'jayega', 'jayegi', 'gi', 'bachon', 'bachay', 'kaun', 'kaunsa', 'kaunsi', 'kahan', 'kab', 'kitne', 'kitni',
         ];
 
         $englishMarkers = [

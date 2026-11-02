@@ -1242,6 +1242,12 @@ class SuperAdminController extends Controller
     /**
      * Infrastructure & Service Health Monitor
      */
+    /** How the bot has been doing over the last N hours (default 24): turns, failures, delay, throttling, flagged chats. */
+    public function botHealth(Request $request): JsonResponse
+    {
+        return ApiResponse::success(app(\App\Domain\Agent\BotHealthReport::class)->build((int) $request->query('hours', 24)));
+    }
+
     public function systemHealth(): JsonResponse
     {
         // 1. Database check

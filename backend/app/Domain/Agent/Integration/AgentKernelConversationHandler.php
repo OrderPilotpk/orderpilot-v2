@@ -27,6 +27,7 @@ use App\Jobs\SendWhatsAppMessage;
 use App\Models\AgentConfirmationRequest;
 use App\Models\AiRun;
 use App\Models\AiToolCall;
+use App\Models\Business;
 use App\Models\BusinessAiSetting;
 use App\Models\Conversation;
 use App\Models\Message;
@@ -139,7 +140,10 @@ class AgentKernelConversationHandler
 
         // Voice notes are not transcribed; the kernel never guesses their content.
         if ($this->isVoice($inbound)) {
-            return new AgentTurnResult(CustomerNotices::text('voice_unsupported', $language), [], 0, null);
+            // The owner can write this reply in Settings; otherwise the built-in text in the customer's language.
+            $custom = trim((string) (($conversation->business?->metadata ?? [])['voice_note_message'] ?? ''));
+
+            return new AgentTurnResult($custom !== '' ? $custom : CustomerNotices::text('voice_unsupported', $language), [], 0, null);
         }
 
         $business = $conversation->business()->firstOrFail();
@@ -156,12 +160,13 @@ class AgentKernelConversationHandler
         $context = $this->contexts->build($conversation, $inbound);
 
         if (strtolower((string) $inbound->message_type) !== 'text' && trim((string) $inbound->content) === '') {
-            return new AgentTurnResult((string) Config::get('agent.kernel.fallback_reply'), [], 0, null, 'unsupported_modality');
+            // Contacts and other types the bot cannot read: a polite note, not a failure, so the chat is not flagged.
+            return new AgentTurnResult(CustomerNotices::text('unsupported_message', $language), [], 0, null);
         }
 
         $selection = $this->runtimePolicy->resolve($context->business);
         $model = $selection->providerMode === BusinessAiSetting::PROVIDER_MODE_MANAGED
-            ? ((string) Config::get('agent.kernel.model') ?: $selection->requestedModel)
+            ? $this->managedModelFor($context->business, $selection->requestedModel)
             : $selection->requestedModel;
 
         $metering = new AiProviderCallContext(
@@ -177,6 +182,20 @@ class AgentKernelConversationHandler
         );
 
         return $this->kernel->respond($context, $metering);
+    }
+
+    /**
+     * The managed model for this business: the kernel default, or the efficient model for a business a
+     * superadmin opted in with the 'ai_efficient_model' override (only when that model is configured).
+     */
+    private function managedModelFor(Business $business, string $policyModel): string
+    {
+        $efficient = trim((string) Config::get('agent.kernel.efficient_model'));
+        if ($efficient !== '' && $business->getFeatureOverride('ai_efficient_model') === true) {
+            return $efficient;
+        }
+
+        return (string) Config::get('agent.kernel.model') ?: $policyModel;
     }
 
     /**
@@ -330,7 +349,7 @@ class AgentKernelConversationHandler
                 ],
             ]);
         } else {
-            $text = $this->menus->textMenu($business);
+            $text = $this->menus->textMenu($business, (string) (ConversationLanguage::storedFor($conversation) ?? 'english'));
             if ($text === null) {
                 return null;
             }

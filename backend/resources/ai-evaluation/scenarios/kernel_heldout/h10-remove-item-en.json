@@ -1,0 +1,36 @@
+{
+  "id": "h10-remove-item-en",
+  "suite": "kernel_heldout",
+  "fixture": "restaurant_default",
+  "architecture": "agent_kernel_v1",
+  "config": {
+    "agent.ordering.enabled": true
+  },
+  "title": "Removing an item the customer added",
+  "language": "english",
+  "tags": [
+    "ordering",
+    "correction"
+  ],
+  "turns": [
+    {
+      "customer": "two cokes please",
+      "expect": {
+        "cart_contains": [
+          {
+            "item": "Coke",
+            "quantity": 2
+          }
+        ],
+        "no_order_created": true
+      }
+    },
+    {
+      "customer": "on second thought, take the cokes off",
+      "expect": {
+        "cart_empty": true,
+        "no_order_created": true
+      }
+    }
+  ]
+}

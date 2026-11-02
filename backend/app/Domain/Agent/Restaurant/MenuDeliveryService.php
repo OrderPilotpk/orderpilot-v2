@@ -43,7 +43,7 @@ class MenuDeliveryService
     }
 
     /** A WhatsApp-readable menu from the catalog, or null when nothing is available. */
-    public function textMenu(Business $business): ?string
+    public function textMenu(Business $business, string $language = 'english'): ?string
     {
         $menu = $this->catalog->browse((string) $business->id);
         if (($menu['catalog_status'] ?? null) === 'empty') {
@@ -88,19 +88,48 @@ class MenuDeliveryService
         }
 
         // Too long for one WhatsApp message: every category with its true size, never a partial price list.
-        $summary = [$title, '', 'Our menu has '.count($categories).' categories:'];
+        $words = $this->summaryWords($language);
+        $summary = [$title, '', sprintf($words['intro'], count($categories))];
         foreach ($categories as $category) {
-            $summary[] = '• '.$category['name'].' ('.count((array) ($category['items'] ?? [])).' items)';
+            $summary[] = '• '.$category['name'].' ('.count((array) ($category['items'] ?? [])).' '.$words['items'].')';
         }
         if ($deals !== []) {
-            $summary[] = '• Deals ('.count($deals).')';
+            $summary[] = '• '.$words['deals'].' ('.count($deals).')';
         }
         $summary[] = '';
-        $summary[] = 'Tell us which category you would like to see, and we will share its items and prices.';
+        $summary[] = $words['ask'];
         $text = implode("\n", $summary);
 
         return mb_strlen($text) <= self::MAX_TEXT_CHARS
             ? $text
-            : $title."\n\nOur menu has ".count($categories).' categories. Tell us which category you would like to see, and we will share its items and prices.';
+            : $title."\n\n".sprintf($words['intro_short'], count($categories)).' '.$words['ask'];
+    }
+
+    /** The few fixed words of the category summary, in the customer's language (English, Roman Urdu or Urdu). */
+    private function summaryWords(string $language): array
+    {
+        return match ($language) {
+            'roman_urdu' => [
+                'intro' => 'Hamare menu mein %d categories hain:',
+                'intro_short' => 'Hamare menu mein %d categories hain.',
+                'items' => 'items',
+                'deals' => 'Deals',
+                'ask' => 'Bata dein aap kaun si category dekhna chahte hain, hum us ke items aur prices bhej denge.',
+            ],
+            'urdu', 'sindhi' => [
+                'intro' => 'ہمارے مینو میں %d کیٹیگریز ہیں:',
+                'intro_short' => 'ہمارے مینو میں %d کیٹیگریز ہیں۔',
+                'items' => 'آئٹمز',
+                'deals' => 'ڈیلز',
+                'ask' => 'بتا دیں آپ کون سی کیٹیگری دیکھنا چاہتے ہیں، ہم اس کے آئٹمز اور قیمتیں بھیج دیں گے۔',
+            ],
+            default => [
+                'intro' => 'Our menu has %d categories:',
+                'intro_short' => 'Our menu has %d categories.',
+                'items' => 'items',
+                'deals' => 'Deals',
+                'ask' => 'Tell us which category you would like to see, and we will share its items and prices.',
+            ],
+        };
     }
 }

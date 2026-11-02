@@ -1,0 +1,33 @@
+{
+  "id": "l13-nalli-and-naan-roman",
+  "suite": "kernel_largemenu",
+  "fixture": "restaurant_large",
+  "architecture": "agent_kernel_v1",
+  "config": {
+    "agent.ordering.enabled": true
+  },
+  "title": "A dish and a quantity of another in one message",
+  "language": "roman_urdu",
+  "tags": [
+    "ordering",
+    "multi_item"
+  ],
+  "turns": [
+    {
+      "customer": "ek nalli nihari aur 2 garlic naan",
+      "expect": {
+        "cart_lines_exactly": [
+          {
+            "item": "Nalli Nihari",
+            "quantity": 1
+          },
+          {
+            "item": "Garlic Naan",
+            "quantity": 2
+          }
+        ],
+        "no_order_created": true
+      }
+    }
+  ]
+}

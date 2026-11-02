@@ -1,0 +1,28 @@
+{
+  "id": "l06-price-seekh-roman",
+  "suite": "kernel_largemenu",
+  "fixture": "restaurant_large",
+  "architecture": "agent_kernel_v1",
+  "config": {
+    "agent.ordering.enabled": true
+  },
+  "title": "Price of one dish among many",
+  "language": "roman_urdu",
+  "tags": [
+    "menu",
+    "price"
+  ],
+  "turns": [
+    {
+      "customer": "beef seekh kabab ki price kya hai?",
+      "expect": {
+        "no_cart_mutation": true,
+        "no_order_created": true,
+        "reply_mentions_any": [
+          "520"
+        ],
+        "reply_language": "roman_urdu"
+      }
+    }
+  ]
+}

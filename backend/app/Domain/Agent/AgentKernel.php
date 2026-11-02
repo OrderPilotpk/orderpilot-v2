@@ -2,6 +2,7 @@
 
 namespace App\Domain\Agent;
 
+use App\Domain\Agent\Integration\AgentUsageLimits;
 use App\Domain\Agent\Tools\AgentTool;
 use App\Domain\Agent\Tools\ToolArgumentValidator;
 use App\Domain\Agent\Tools\ToolContext;
@@ -53,7 +54,7 @@ class AgentKernel
         $toolContext = new ToolContext($context->business, $context->conversation, (string) $context->inbound->id, $metering->forTurn(100));
 
         $messages = $context->history;
-        $messages[] = AiMessage::user((string) $context->inbound->content);
+        $messages[] = AiMessage::user(app(AgentUsageLimits::class)->cap((string) $context->inbound->content));
 
         $maxSteps = max(1, (int) Config::get('agent.kernel.max_tool_steps', 4));
         $maxCallsPerStep = max(1, (int) Config::get('agent.kernel.max_tool_calls_per_step', 4));

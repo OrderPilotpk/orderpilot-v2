@@ -86,11 +86,60 @@ class BedrockLlmClient implements AiLlmClient
 
         // The SDK's own retries are off: generateContent() owns the bounded retry policy,
         // so attempts never compound and each one is metered separately.
-        return $this->bedrockClient = new BedrockRuntimeClient([
+        return $this->bedrockClient = new BedrockRuntimeClient(self::sdkClientOptions($this->region));
+    }
+
+    /**
+     * Options for the AWS SDK client: no SDK retries (generateContent() owns the bounded retry policy)
+     * and explicit HTTP limits so a stuck connection cannot hold a queue worker and the conversation
+     * lock until the worker is killed.
+     *
+     * @return array<string, mixed>
+     */
+    public static function sdkClientOptions(string $region): array
+    {
+        return [
             'version' => 'latest',
-            'region' => $this->region,
+            'region' => $region,
             'retries' => 0,
-        ]);
+            'http' => [
+                'connect_timeout' => max(1.0, (float) Config::get('ai.bedrock.connect_timeout', 5)),
+                'timeout' => max(5.0, (float) Config::get('ai.bedrock.timeout', 60)),
+            ],
+        ];
+    }
+
+    /**
+     * Adds Converse cache checkpoints (tools, system, last message) for Claude models when
+     * ai.bedrock.prompt_caching is on. Anything else is returned unchanged. Converse caches in the order
+     * tools, system, messages, and allows four checkpoints; this uses three.
+     *
+     * @param  array<string, mixed>  $params
+     * @return array<string, mixed>
+     */
+    public static function withPromptCaching(array $params): array
+    {
+        if (! Config::get('ai.bedrock.prompt_caching')
+            || BedrockModelProfile::familyFor((string) ($params['modelId'] ?? '')) !== BedrockModelProfile::FAMILY_ANTHROPIC) {
+            return $params;
+        }
+
+        $checkpoint = ['cachePoint' => ['type' => 'default']];
+
+        if (! empty($params['toolConfig']['tools'])) {
+            $params['toolConfig']['tools'][] = $checkpoint;
+        }
+        if (! empty($params['system'])) {
+            $params['system'][] = $checkpoint;
+        }
+        if (! empty($params['messages'])) {
+            $last = array_key_last($params['messages']);
+            if (is_array($params['messages'][$last]['content'] ?? null) && $params['messages'][$last]['content'] !== []) {
+                $params['messages'][$last]['content'][] = $checkpoint;
+            }
+        }
+
+        return $params;
     }
 
     public function generateContent(
@@ -132,6 +181,8 @@ class BedrockLlmClient implements AiLlmClient
                 'tools' => $bedrockTools,
             ];
         }
+
+        $params = self::withPromptCaching($params);
 
         // Bounded retries of the provider call only, on the same model and never on another
         // provider. Each attempt is prepared and finalized on its own; once Bedrock has

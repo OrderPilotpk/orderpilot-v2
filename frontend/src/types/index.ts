@@ -84,6 +84,9 @@ export interface Workspace {
   description?: string | null;
   openingTime?: string | null;
   closingTime?: string | null;
+  /** HH:MM, the format an <input type="time"> needs. */
+  openingTime24h?: string | null;
+  closingTime24h?: string | null;
   hours?: BusinessHour[];
   paymentMethods?: string[];
   paymentSettings?: PaymentSettings;
@@ -100,6 +103,10 @@ export interface Workspace {
   aiDisabledReason?: string | null;
   allowHumanTakeover?: boolean | null;
   fallbackMessage?: string;
+  /** When on, the bot answers only while the business is open; otherwise it sends the fallback message. */
+  aiOnlyDuringOpenHours?: boolean;
+  /** Reply sent when a customer sends a voice note (the bot cannot listen to them yet). Empty = built-in text. */
+  voiceNoteMessage?: string | null;
   features?: Record<string, boolean>;
 }
 

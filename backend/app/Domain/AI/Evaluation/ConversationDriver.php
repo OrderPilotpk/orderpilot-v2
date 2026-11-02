@@ -129,6 +129,7 @@ class ConversationDriver
                 'input_tokens' => (int) $c->input_tokens,
                 'output_tokens' => (int) $c->output_tokens,
                 'cached_input_tokens' => (int) $c->cached_input_tokens,
+                'cache_write_input_tokens' => (int) (((array) $c->raw_usage_metadata)['cacheWriteInputTokens'] ?? 0),
                 'stop_reason' => $c->raw_response_metadata['stop_reason'] ?? null,
                 'error_code' => $c->provider_error_code,
             ])->values()->all();
