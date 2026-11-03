@@ -1153,6 +1153,9 @@ class AnalyticsHardeningTest extends TestCase
     /** 45. AI/Human mixed: human message followed by AI message classified as Human */
     public function test_45_ai_human_mixed_human_then_ai_classified_as_human(): void
     {
+        // The messages are minutes old and the report is "today": at 00:05 they would belong to yesterday.
+        $this->travelTo(now('UTC')->startOfDay()->addHours(12));
+
         [$business, $user, $token] = $this->createRestaurantBusinessWithUser();
         $customer = Customer::create(['business_id' => $business->id, 'name' => 'Human Then AI Cust', 'phone' => '923001111183']);
 

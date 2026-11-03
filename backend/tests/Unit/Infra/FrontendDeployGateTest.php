@@ -45,12 +45,14 @@ class FrontendDeployGateTest extends TestCase
         $this->assertFalse($concurrency['cancel-in-progress'] ?? null, 'A running deploy is finished, not cancelled halfway through the bucket sync.');
     }
 
-    public function test_the_trigger_and_the_aws_steps_are_unchanged(): void
+    public function test_the_deploy_is_manual_and_the_aws_steps_are_unchanged(): void
     {
         $workflow = $this->workflow();
         $on = $workflow['on'] ?? $workflow[true] ?? [];
 
-        $this->assertSame(['main'], $on['push']['branches']);
+        // Production frontend deploys are started by hand, after the production backend release (never by a push).
+        $this->assertArrayHasKey('workflow_dispatch', $on);
+        $this->assertArrayNotHasKey('push', $on);
         $names = $this->stepNames($workflow);
         foreach (['Configure AWS credentials using GitHub OIDC', 'Upload versioned/static files to S3', 'Upload index.html without cache', 'Invalidate CloudFront'] as $step) {
             $this->assertContains($step, $names);
