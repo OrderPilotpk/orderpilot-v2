@@ -24,9 +24,9 @@ for p in P0 P1 P2; do for s in OPEN WIP BRANCH DECISION DONE WONTFIX; do printf 
 | | OPEN | WIP | BRANCH | DECISION | DONE | Total |
 |---|---|---|---|---|---|---|
 | **P0** | 3 | 0 | 17 | 1 | 0 | 21 |
-| **P1** | 28 | 0 | 22 | 2 | 0 | 52 |
+| **P1** | 28 | 0 | 23 | 2 | 0 | 53 |
 | **P2** | 35 | 0 | 3 | 0 | 0 | 38 |
-| **All** | 66 | 0 | 42 | 3 | 0 | **111** |
+| **All** | 66 | 0 | 43 | 3 | 0 | **112** |
 
 ## Already finished before this audit (merged into `develop`)
 
@@ -74,6 +74,7 @@ Not merged yet: routing fix `a4fe904` (SES-1), Phase A local tooling + local rec
 | BIL-P1 | P1 | Medium | S | BRANCH | VERIFIED | A newly approved restaurant had no commercial pricing: the platform pricing template was only displayed, so someone had to add the price by hand or its orders stayed 'pricing not configured' | `fix/auto-pricing-on-approval` (in develop, batch 4) |
 | BIL-P2 | P0 | High | S | BRANCH | VERIFIED | Changing a restaurant's commission failed with COMMERCIAL_PRICING_VERSION_IMMUTABLE as soon as it had one billed order (found on White Meat), so the real rate could never be set after launch | `fix/pricing-supersede-used-version` (in develop) |
 | BOT-W1 | P0 | High | S | BRANCH | VERIFIED | White Meat's Meta token was invalidated (code 190 subcode 460) on 2 Nov evening: every bot reply failed while the WhatsApp tab said Connected and the only sign was a small failed icon. Now the connection is marked META_TOKEN_INVALID, a red banner with Reconnect shows on every page, and the failed-send log has the Meta error and a masked phone | `fix/meta-token-invalid-detection` (in develop) |
+| BOT-L1 | P1 | Medium | S | BRANCH | VERIFIED | The bot answered in English to Roman Urdu customers when their message had no strict marker word (salam; an address order with 'main' and 'or'), even with Roman Urdu enabled | `fix/neutral-language-default` (in develop) |
 | BIL-T1 | P0 | High | S | BRANCH | VERIFIED | A business whose trial expired (White Meat, 29 Oct) still gets WhatsApp bot replies on staging; AI cost is ours | `fix/trial-expired-bot` (in develop) |
 | OPS-FX1 | P0 | High | S | OPEN | VERIFIED | The USD to PKR rate is a manual record (fx:record-rate); staging has 276 until 2026-12-01. After that every new AI call stays unconverted (pkr stays 0, customers are not billed) until a new rate is recorded. Production needs the same before launch; consider auto-fetching the rate or a monthly reminder | not started |
 | BOT-F1 | P2 | Low | S | OPEN | VERIFIED | After a failed AI call (403) the chat keeps the Needs Attention flag and system alert even though later replies succeed | not started |
@@ -385,3 +386,4 @@ Format: **Where** · **Problem** · **Fix**. File paths are under `backend/` unl
 | 2026-11-03 | UX-S1 follow-up in develop (`253d3a0`): opening hours removed from sign-up by the owner's choice. New accounts start with a flagged default week (12:00 PM to 12:00 AM) because order creation refuses a restaurant with no hours; Settings tells the owner these are starting hours. The old test that forbade default hours was changed on purpose. Backend deploy now takes about 6 minutes (OPS-F9 worked: 26 min before). |
 | 2026-11-03 | BIL-P2 found while testing billing on staging and fixed in develop: a billed pricing version can now be ended (after its last billed order) so supersede works; what was charged stays frozen. |
 | 2026-11-03 | BOT-W1 in develop: invalid Meta token is now detected and shown to the owner. Still open: Meta delivery 'failed' statuses (after Meta accepted a message) do not store Meta's reason, because the raw status is removed from audit events; and a way to alert us (not only the owner) when a connection token fails. |
+| 2026-11-03 | BOT-L1 in develop: neutral first messages. Greetings and four or more words without any marker are Roman Urdu (if enabled); one or two neutral words stay English; a guess made without evidence is replaced by the first clear message. WhatsApp token for White Meat was reconnected by the owner (BOT-W1). |
