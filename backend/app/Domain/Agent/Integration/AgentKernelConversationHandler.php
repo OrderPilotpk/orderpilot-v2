@@ -6,6 +6,7 @@ use App\Domain\Agent\AgentKernel;
 use App\Domain\Agent\AgentTurnResult;
 use App\Domain\Agent\Capabilities\RestaurantOrderingCapability;
 use App\Domain\Agent\ContextBuilder;
+use App\Domain\Agent\IdleSessionGuard;
 use App\Domain\Agent\ConversationLanguage;
 use App\Domain\Agent\CustomerNotices;
 use App\Domain\Agent\Restaurant\CheckoutService;
@@ -130,6 +131,10 @@ class AgentKernelConversationHandler
 
     private function runTurn(Conversation $conversation, Message $inbound, string $runId, string $language): AgentTurnResult
     {
+        // After a long silence the conversation starts fresh: older messages are not shown to the model and an
+        // unfinished cart cannot be confirmed any more. Placed orders are untouched.
+        app(IdleSessionGuard::class)->apply($conversation, $inbound);
+
         // Exact reset commands, detected exactly as for the existing bot; no model call.
         if (ConversationSessionManager::isResetCommand($inbound->content)) {
             $this->drafts->resetSession($conversation);

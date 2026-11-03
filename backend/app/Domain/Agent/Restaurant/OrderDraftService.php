@@ -109,9 +109,9 @@ class OrderDraftService
      * orders, payments, the customer and kernel ownership are untouched. Locks the
      * conversation first, then the transaction, like every other writer.
      */
-    public function resetSession(Conversation $conversation): void
+    public function resetSession(Conversation $conversation, ?\Carbon\CarbonInterface $at = null): void
     {
-        DB::transaction(function () use ($conversation) {
+        DB::transaction(function () use ($conversation, $at) {
             $locked = Conversation::whereKey($conversation->id)->lockForUpdate()->firstOrFail();
 
             if ($transaction = $this->live((string) $locked->id, true)) {
@@ -127,8 +127,41 @@ class OrderDraftService
                 ->where('active_key', AgentTransaction::ACTIVE)
                 ->update(['status' => AgentConfirmationRequest::STATUS_SUPERSEDED, 'active_key' => null, 'updated_at' => now()]);
 
-            app(ConversationSessionManager::class)->performSessionRollover($locked, now());
+            app(ConversationSessionManager::class)->performSessionRollover($locked, $at !== null ? \Illuminate\Support\Carbon::instance($at) : now());
             $conversation->metadata = $locked->metadata;
+        });
+    }
+
+    /**
+     * Closes the unfinished draft (and its summaries and cart) when nothing touched it since $olderThan, so a
+     * late "yes" can never confirm a cart the customer left hours ago. A draft changed after that moment, such as
+     * one created by the very message being processed (a retried job), is left alone.
+     */
+    public function expireIdleDraft(Conversation $conversation, \Carbon\CarbonInterface $olderThan): bool
+    {
+        return (bool) DB::transaction(function () use ($conversation, $olderThan) {
+            $locked = Conversation::whereKey($conversation->id)->lockForUpdate()->firstOrFail();
+            $transaction = $this->live((string) $locked->id, true);
+            if ($transaction === null || $transaction->updated_at->greaterThan($olderThan)) {
+                return false;
+            }
+
+            $this->supersedeConfirmations($transaction);
+            $transaction->forceFill([
+                'state' => AgentTransaction::STATE_CANCELLED,
+                'active_key' => null,
+                'version' => $transaction->version + 1,
+            ])->save();
+            if ($transaction->cart_id !== null) {
+                foreach (\App\Models\Cart::whereKey($transaction->cart_id)->where('status', 'active')->get() as $cart) {
+                    $cart->update(['status' => 'abandoned', 'version' => $cart->version + 1]);
+                }
+            }
+            AgentConfirmationRequest::where('conversation_id', $locked->id)
+                ->where('active_key', AgentTransaction::ACTIVE)
+                ->update(['status' => AgentConfirmationRequest::STATUS_SUPERSEDED, 'active_key' => null, 'updated_at' => now()]);
+
+            return true;
         });
     }
 

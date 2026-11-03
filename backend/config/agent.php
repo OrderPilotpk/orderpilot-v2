@@ -37,6 +37,17 @@ return [
         'max_tool_calls_per_step' => 6,
         'max_tool_result_chars' => 12000,
         'history_messages' => 12,
+
+        // Idle windows, in hours (0 switches a window off). After this much silence the assistant forgets the
+        // conversation (it starts a new session: older messages are no longer shown to the model, pending questions
+        // and the unfinished cart are dropped), and an unfinished order draft expires sooner, so "yes" the next
+        // morning can never confirm yesterday's cart. Placed orders, the customer and their address are never
+        // touched: the assistant still reads them from the database when the customer asks.
+        'session_idle_hours' => (int) env('AGENT_SESSION_IDLE_HOURS', 6),
+        'draft_idle_hours' => (int) env('AGENT_DRAFT_IDLE_HOURS', 3),
+        // Only orders placed within this many hours are listed as "active" to a customer; older orders that nobody
+        // closed stay reachable by their order number.
+        'active_orders_hours' => (int) env('AGENT_ACTIVE_ORDERS_HOURS', 24),
         'owner_instruction_chars' => 1500,
 
         'fallback_reply' => "Sorry, I couldn't help with that just now. Our team will get back to you shortly.\nMaazrat, abhi yeh mumkin nahi ho saka. Hamari team jald aap se rabta karegi.",

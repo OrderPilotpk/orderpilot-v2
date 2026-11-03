@@ -70,16 +70,26 @@ class GetOrderStatusTool implements AgentTool
                 : ToolResult::ok(['orders' => [$this->present($order)]]);
         }
 
-        $active = (clone $orders)->whereIn('status', RestaurantOrderStateMachine::activeStatuses())->latest()->limit(5)->get();
+        // "Active" means placed recently. An order that is still open after a day or more was most likely never
+        // closed by the restaurant; listing it as active would only confuse the customer. It stays reachable by its
+        // order number, and the assistant is told how many such orders exist.
+        $hours = max(0, (int) config('agent.kernel.active_orders_hours', 24));
+        $open = (clone $orders)->whereIn('status', RestaurantOrderStateMachine::activeStatuses());
+        $recent = $hours > 0 ? (clone $open)->where('created_at', '>=', now()->subHours($hours)) : (clone $open);
+        $active = $recent->latest()->limit(5)->get();
+        $older = $hours > 0 ? (clone $open)->where('created_at', '<', now()->subHours($hours))->count() : 0;
+        $olderNote = $older > 0
+            ? ['older_open_orders' => $older, 'note' => "{$older} older order(s) are still open at the restaurant and are not listed. Give details only if the customer names an order number; otherwise tell them the restaurant can help with older orders."]
+            : [];
         if ($active->isNotEmpty()) {
-            return ToolResult::ok(['active_orders' => $active->map(fn ($o) => $this->present($o))->all()]);
+            return ToolResult::ok(['active_orders' => $active->map(fn ($o) => $this->present($o))->all()] + $olderNote);
         }
 
         $latest = (clone $orders)->latest()->first();
 
         return $latest === null
             ? ToolResult::notFound('This customer has no placed orders.')
-            : ToolResult::ok(['active_orders' => [], 'most_recent_order' => $this->present($latest)]);
+            : ToolResult::ok(['active_orders' => [], 'most_recent_order' => $this->present($latest)] + $olderNote);
     }
 
     /** @return array<string, mixed> */
