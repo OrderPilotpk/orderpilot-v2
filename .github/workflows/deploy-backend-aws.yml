@@ -388,6 +388,7 @@ jobs:
           echo "Services are stable."
 
       - name: Enforce a single production scheduler task
+        if: ${{ !inputs.dry_run }}
         env:
           ECS_CLUSTER: ${{ vars.ECS_CLUSTER }}
           ECS_SCHEDULER_SERVICE: ${{ vars.ECS_SCHEDULER_SERVICE }}
