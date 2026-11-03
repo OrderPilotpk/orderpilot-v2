@@ -12,7 +12,7 @@ vi.mock('qrcode', () => ({ default: { toDataURL: vi.fn().mockResolvedValue('data
 const session = {
   twoFactorRequired: false as const,
   token: 't',
-  user: { id: 'u1', name: 'Root', email: 'root@x.pk', role: 'owner' as const, avatarUrl: '', is_superadmin: true },
+  user: { id: 'u1', name: 'Root', email: 'root@x.pk', phone: null, role: 'owner' as const, avatarUrl: '', is_superadmin: true },
   business: null,
 };
 
