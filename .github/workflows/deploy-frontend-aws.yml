@@ -1,13 +1,9 @@
 name: Deploy Frontend to AWS S3 + CloudFront
 
 on:
+  # Run by hand, after the production backend release: a new frontend must never reach production by itself
+  # (it would meet an older backend). The deploy role only trusts runs from the main branch.
   workflow_dispatch:
-  push:
-    branches:
-      - main
-    paths:
-      - 'frontend/**'
-      - '.github/workflows/deploy-frontend-aws.yml'
 
 permissions:
   id-token: write
