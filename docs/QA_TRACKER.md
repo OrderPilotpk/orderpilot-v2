@@ -24,9 +24,9 @@ for p in P0 P1 P2; do for s in OPEN WIP BRANCH DECISION DONE WONTFIX; do printf 
 | | OPEN | WIP | BRANCH | DECISION | DONE | Total |
 |---|---|---|---|---|---|---|
 | **P0** | 3 | 0 | 17 | 1 | 0 | 21 |
-| **P1** | 27 | 0 | 24 | 2 | 0 | 53 |
+| **P1** | 27 | 0 | 25 | 2 | 0 | 54 |
 | **P2** | 35 | 0 | 3 | 0 | 0 | 38 |
-| **All** | 65 | 0 | 44 | 3 | 0 | **112** |
+| **All** | 65 | 0 | 45 | 3 | 0 | **113** |
 
 ## Already finished before this audit (merged into `develop`)
 
@@ -71,6 +71,7 @@ Not merged yet: routing fix `a4fe904` (SES-1), Phase A local tooling + local rec
 | BOT-Q2 | P1 | Low | S | BRANCH | VERIFIED | Switch to the cheaper bot model one business at a time (feature override `ai_efficient_model`) | `feat/per-business-bot-model` @ `0c35b92` (in `release/qa-batch-2`) |
 | UX-A1 | P1 | Medium | M | BRANCH | VERIFIED | New orders do not appear live on the Orders page; the alert sound plays once or twice, files missing, easy to miss | `fix/order-alerts` @ `ca652bb`-line (in `release/qa-batch-2` @ `775ff2d`) |
 | UX-S1 | P1 | Medium | M | BRANCH | VERIFIED | Sign-up showed plan prices that were never charged, asked too much, and hours/days could not be changed after sign-up (Settings had one opening and one closing time for every day) | `fix/signup-and-hours` (in develop, batch 4) |
+| UX-O1 | P1 | Medium | M | BRANCH | VERIFIED | The Orders board was complex: payment states hidden behind quick-view tabs, tall always-open cards, and no way to move an order except dragging (confirmed could not go straight to ready) | `fix/orders-board-simplify` (in develop) |
 | BIL-P1 | P1 | Medium | S | BRANCH | VERIFIED | A newly approved restaurant had no commercial pricing: the platform pricing template was only displayed, so someone had to add the price by hand or its orders stayed 'pricing not configured' | `fix/auto-pricing-on-approval` (in develop, batch 4) |
 | BIL-P2 | P0 | High | S | BRANCH | VERIFIED | Changing a restaurant's commission failed with COMMERCIAL_PRICING_VERSION_IMMUTABLE as soon as it had one billed order (found on White Meat), so the real rate could never be set after launch | `fix/pricing-supersede-used-version` (in develop) |
 | BOT-W1 | P0 | High | S | BRANCH | VERIFIED | White Meat's Meta token was invalidated (code 190 subcode 460) on 2 Nov evening: every bot reply failed while the WhatsApp tab said Connected and the only sign was a small failed icon. Now the connection is marked META_TOKEN_INVALID, a red banner with Reconnect shows on every page, and the failed-send log has the Meta error and a masked phone | `fix/meta-token-invalid-detection` (in develop) |
@@ -388,3 +389,4 @@ Format: **Where** · **Problem** · **Fix**. File paths are under `backend/` unl
 | 2026-11-03 | BOT-W1 in develop: invalid Meta token is now detected and shown to the owner. Still open: Meta delivery 'failed' statuses (after Meta accepted a message) do not store Meta's reason, because the raw status is removed from audit events; and a way to alert us (not only the owner) when a connection token fails. |
 | 2026-11-03 | BOT-L1 in develop: neutral first messages. Greetings and four or more words without any marker are Roman Urdu (if enabled); one or two neutral words stay English; a guess made without evidence is replaced by the first clear message. WhatsApp token for White Meat was reconnected by the owner (BOT-W1). |
 | 2026-11-04 | BOT-E6 in develop: owner chose 6 hours (session) and 3 hours (unfinished cart); active orders limited to the last 24 hours. Found on the way: a checkout summary already expired after 15 minutes (AGENT_ORDERING_CONFIRMATION_TTL), so a late yes never confirmed an issued summary; the new window covers carts without a summary. |
+| 2026-11-04 | UX-O1 in develop: payment lanes on the board, compact cards, forward arrows, one View menu. Seen only through tests (792 pass); the owner checks the look on staging. |
