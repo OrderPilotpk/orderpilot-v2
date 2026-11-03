@@ -23,7 +23,8 @@ name: Deploy Backend to AWS ECS Fargate
 #
 # THE DEPLOY ROLE (AWS_ROLE_ARN) MUST ALSO BE ALLOWED to run the one-off migration task, like the staging role:
 #   ecs:RegisterTaskDefinition, ecs:RunTask, ecs:DescribeTasks, ecs:DescribeServices, ecs:UpdateService,
-#   iam:PassRole (execution and task role), logs:DescribeLogStreams, logs:GetLogEvents.
+#   ecs:CreateService (first release only, creates the worker and scheduler), iam:PassRole (execution and task role),
+#   logs:DescribeLogStreams, logs:GetLogEvents.
 #
 # RUN IT FIRST WITH dry_run = true: it builds, checks the settings and renders the task definitions, but does not
 # migrate or deploy anything.
@@ -294,6 +295,32 @@ jobs:
           service: ${{ vars.ECS_API_SERVICE }}
           cluster: ${{ vars.ECS_CLUSTER }}
           wait-for-service-stability: false
+
+      - name: Create the worker and scheduler services if they do not exist yet
+        if: ${{ !inputs.dry_run }}
+        env:
+          IMAGE: ${{ steps.build-image.outputs.image }}
+          ECS_CLUSTER: ${{ vars.ECS_CLUSTER }}
+          ECS_API_SERVICE: ${{ vars.ECS_API_SERVICE }}
+          ECS_WORKER_SERVICE: ${{ vars.ECS_WORKER_SERVICE || 'orderpilot-worker-service' }}
+          ECS_SCHEDULER_SERVICE: ${{ vars.ECS_SCHEDULER_SERVICE }}
+        run: |
+          # First production release only: the queue worker (bot replies, WhatsApp sends, billing) and the scheduler
+          # (statements, cleanups) must run next to the API. Later releases find them and only update them.
+          NETWORK_CONFIG=$(aws ecs describe-services --cluster "$ECS_CLUSTER" --services "$ECS_API_SERVICE" | jq -c '.services[0].networkConfiguration')
+          create_if_missing() {
+            SERVICE="$1"; FILE="$2"
+            STATUS=$(aws ecs describe-services --cluster "$ECS_CLUSTER" --services "$SERVICE" --query 'services[0].status' --output text 2>/dev/null || true)
+            if [ "$STATUS" = "ACTIVE" ]; then echo "$SERVICE already exists."; return 0; fi
+            jq --arg img "$IMAGE" '.containerDefinitions[0].image = $img' "$FILE" > "$FILE.tmp"
+            TASK_DEF_ARN=$(aws ecs register-task-definition --cli-input-json "file://$FILE.tmp" | jq -r '.taskDefinition.taskDefinitionArn')
+            aws ecs create-service --cluster "$ECS_CLUSTER" --service-name "$SERVICE" --task-definition "$TASK_DEF_ARN" \
+              --desired-count 1 --launch-type FARGATE --network-configuration "$NETWORK_CONFIG" \
+              --deployment-configuration "minimumHealthyPercent=0,maximumPercent=100" > /dev/null
+            echo "Created $SERVICE."
+          }
+          create_if_missing "$ECS_WORKER_SERVICE" infra/aws/ecs/backend-worker-task-definition.json
+          create_if_missing "$ECS_SCHEDULER_SERVICE" infra/aws/ecs/backend-scheduler-task-definition.json
 
       - name: Check if Worker Service exists in ECS cluster
         id: check-worker-service
