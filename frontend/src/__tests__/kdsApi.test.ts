@@ -8,7 +8,8 @@ describe('KDS API client', () => {
     const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ data: { station: { id: 's1', name: 'Main', active: true }, business: { id: 'b1', name: 'Cafe' } } }) });
     vi.stubGlobal('fetch', fetchMock);
     await kdsApi.session();
-    expect(fetchMock).toHaveBeenCalledWith('/api/v1/kds/session', expect.objectContaining({ credentials: 'include' }));
+    expect(fetchMock.mock.calls[0][0]).toMatch(/\/api\/v1\/kds\/session$/); // relative locally, absolute when VITE_API_URL is set (production)
+    expect(fetchMock.mock.calls[0][1]).toEqual(expect.objectContaining({ credentials: 'include' }));
     const options = fetchMock.mock.calls[0][1];
     expect(options.headers).not.toHaveProperty('X-Business-Id');
     expect(options.headers).not.toHaveProperty('Authorization');
@@ -18,7 +19,7 @@ describe('KDS API client', () => {
     const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ data: { station: { id: 's1', name: 'Main', active: true }, business: { id: 'b1', name: 'Cafe' } } }) });
     vi.stubGlobal('fetch', fetchMock);
     await kdsApi.pair('ABCDEFGH');
-    expect(fetchMock.mock.calls[0][0]).toBe('/api/v1/kds/pair');
+    expect(fetchMock.mock.calls[0][0]).toMatch(/\/api\/v1\/kds\/pair$/);
     expect(fetchMock.mock.calls[0][1].body).toBe(JSON.stringify({ pairingCode: 'ABCDEFGH' }));
   });
 });
