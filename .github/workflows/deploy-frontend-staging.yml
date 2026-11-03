@@ -147,8 +147,13 @@ jobs:
         env:
           S3_BUCKET: ${{ vars.STAGING_FRONTEND_S3_BUCKET }}
         run: |
+          # Hashed files are never deleted: a tab opened before this deploy still asks for the old file names
+          # (deleting them made "error loading dynamically imported module" appear when moving between pages).
+          aws s3 sync frontend/dist/assets "s3://${S3_BUCKET}/assets" \
+            --cache-control "public,max-age=31536000,immutable"
           aws s3 sync frontend/dist "s3://${S3_BUCKET}" \
             --delete \
+            --exclude "assets/*" \
             --exclude "index.html" \
             --cache-control "public,max-age=31536000,immutable"
 

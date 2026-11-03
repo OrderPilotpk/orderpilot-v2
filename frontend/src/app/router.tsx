@@ -1,5 +1,6 @@
 import { lazy, Suspense } from 'react';
 import { createBrowserRouter, Navigate } from 'react-router-dom';
+import { AppErrorPage } from './AppErrorPage';
 import { AppShell } from '../components/layout/AppShell';
 import { useWorkspaceStore } from '../store/workspace.store';
 import { BusinessVertical } from '../types';
@@ -363,7 +364,12 @@ export function PublicOnlyGuard({ children }: { children: React.ReactElement }) 
 }
 
 
-export const router = createBrowserRouter([
+// One root route carries the error page for every page below it: a page that cannot load, or crashes, shows it (and
+// reloads itself after a deploy) instead of the router's raw "Unexpected Application Error!". The routes are not
+// indented one level deeper on purpose, to keep this change small.
+export const router = createBrowserRouter([{
+  errorElement: <AppErrorPage />,
+  children: [
   {
     path: '/kds',
     element: (
@@ -760,4 +766,4 @@ export const router = createBrowserRouter([
     path: '/superadmin/*',
     element: <Navigate to="/admin" replace />,
   },
-]);
+]}]);
