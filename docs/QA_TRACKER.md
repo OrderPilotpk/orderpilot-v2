@@ -24,9 +24,9 @@ for p in P0 P1 P2; do for s in OPEN WIP BRANCH DECISION DONE WONTFIX; do printf 
 | | OPEN | WIP | BRANCH | DECISION | DONE | Total |
 |---|---|---|---|---|---|---|
 | **P0** | 3 | 0 | 17 | 1 | 0 | 21 |
-| **P1** | 27 | 0 | 25 | 2 | 0 | 54 |
+| **P1** | 27 | 0 | 26 | 2 | 0 | 55 |
 | **P2** | 35 | 0 | 3 | 0 | 0 | 38 |
-| **All** | 65 | 0 | 45 | 3 | 0 | **113** |
+| **All** | 65 | 0 | 46 | 3 | 0 | **114** |
 
 ## Already finished before this audit (merged into `develop`)
 
@@ -72,6 +72,7 @@ Not merged yet: routing fix `a4fe904` (SES-1), Phase A local tooling + local rec
 | UX-A1 | P1 | Medium | M | BRANCH | VERIFIED | New orders do not appear live on the Orders page; the alert sound plays once or twice, files missing, easy to miss | `fix/order-alerts` @ `ca652bb`-line (in `release/qa-batch-2` @ `775ff2d`) |
 | UX-S1 | P1 | Medium | M | BRANCH | VERIFIED | Sign-up showed plan prices that were never charged, asked too much, and hours/days could not be changed after sign-up (Settings had one opening and one closing time for every day) | `fix/signup-and-hours` (in develop, batch 4) |
 | UX-O1 | P1 | Medium | M | BRANCH | VERIFIED | The Orders board was complex: payment states hidden behind quick-view tabs, tall always-open cards, and no way to move an order except dragging (confirmed could not go straight to ready) | `fix/orders-board-simplify` (in develop) |
+| UX-D1 | P1 | Medium | S | BRANCH | VERIFIED | After every deploy, an open tab broke on the next page change (error loading dynamically imported module) because the deploy deleted the old hashed files; the router showed its raw error screen | `fix/stale-chunk-reload` (in develop; also in the production frontend workflow) |
 | BIL-P1 | P1 | Medium | S | BRANCH | VERIFIED | A newly approved restaurant had no commercial pricing: the platform pricing template was only displayed, so someone had to add the price by hand or its orders stayed 'pricing not configured' | `fix/auto-pricing-on-approval` (in develop, batch 4) |
 | BIL-P2 | P0 | High | S | BRANCH | VERIFIED | Changing a restaurant's commission failed with COMMERCIAL_PRICING_VERSION_IMMUTABLE as soon as it had one billed order (found on White Meat), so the real rate could never be set after launch | `fix/pricing-supersede-used-version` (in develop) |
 | BOT-W1 | P0 | High | S | BRANCH | VERIFIED | White Meat's Meta token was invalidated (code 190 subcode 460) on 2 Nov evening: every bot reply failed while the WhatsApp tab said Connected and the only sign was a small failed icon. Now the connection is marked META_TOKEN_INVALID, a red banner with Reconnect shows on every page, and the failed-send log has the Meta error and a masked phone | `fix/meta-token-invalid-detection` (in develop) |
@@ -390,3 +391,4 @@ Format: **Where** · **Problem** · **Fix**. File paths are under `backend/` unl
 | 2026-11-03 | BOT-L1 in develop: neutral first messages. Greetings and four or more words without any marker are Roman Urdu (if enabled); one or two neutral words stay English; a guess made without evidence is replaced by the first clear message. WhatsApp token for White Meat was reconnected by the owner (BOT-W1). |
 | 2026-11-04 | BOT-E6 in develop: owner chose 6 hours (session) and 3 hours (unfinished cart); active orders limited to the last 24 hours. Found on the way: a checkout summary already expired after 15 minutes (AGENT_ORDERING_CONFIRMATION_TTL), so a late yes never confirmed an issued summary; the new window covers carts without a summary. |
 | 2026-11-04 | UX-O1 in develop: payment lanes on the board, compact cards, forward arrows, one View menu. Seen only through tests (792 pass); the owner checks the look on staging. |
+| 2026-11-04 | UX-D1 in develop: hashed files are kept between deploys (frontend staging and production workflows) and an old tab reloads itself once. Note: the S3 bucket now grows with every deploy; clean assets/ older than a few months by hand now and then. |
