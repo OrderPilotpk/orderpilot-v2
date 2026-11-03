@@ -5,6 +5,7 @@ import { Sidebar } from './Sidebar';
 import { Topbar } from './Topbar';
 import { RouteLoadingFallback } from '../shared/RouteLoadingFallback';
 import { OrderAlertCenter } from '../../features/alerts/OrderAlertCenter';
+import { WhatsAppReconnectBanner } from './WhatsAppReconnectBanner';
 import { useWorkspaceStore } from '../../store/workspace.store';
 import { useSubscription } from '../../hooks/useSubscription';
 
@@ -96,6 +97,7 @@ export function AppShell() {
           </div>
         )}
         <Topbar />
+        <WhatsAppReconnectBanner />
         <main className="flex-1 p-4 sm:p-6 max-w-7xl w-full mx-auto">
           <Suspense fallback={<RouteLoadingFallback />}>
             <Outlet />

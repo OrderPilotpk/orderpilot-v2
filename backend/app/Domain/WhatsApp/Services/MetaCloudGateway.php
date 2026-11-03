@@ -4,6 +4,7 @@ namespace App\Domain\WhatsApp\Services;
 
 use App\Domain\WhatsApp\Contracts\WhatsAppGateway;
 use App\Models\WhatsAppConnection;
+use App\Services\SensitiveDataRedactor;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 
@@ -227,6 +228,8 @@ class MetaCloudGateway implements WhatsAppGateway
 
             if ($response->successful()) {
                 $messageId = $response->json('messages.0.id');
+                $this->clearTokenInvalid($connection);
+
                 return [
                     'success' => true,
                     'message_id' => $messageId,
@@ -235,12 +238,22 @@ class MetaCloudGateway implements WhatsAppGateway
                 ];
             }
 
+            $metaError = (array) $response->json('error');
             Log::error('Meta Cloud API sendMessage failed', [
                 'connection_id' => $connection->id,
-                'to' => $cleanPhone,
+                'to' => SensitiveDataRedactor::maskPhone($cleanPhone),
                 'http_status' => $response->status(),
-                'response' => $response->json(),
+                'meta_error_code' => $metaError['code'] ?? null,
+                'meta_error_subcode' => $metaError['error_subcode'] ?? $metaError['subcode'] ?? null,
+                'meta_error_type' => $metaError['type'] ?? null,
+                'meta_error_message' => SensitiveDataRedactor::redact((string) ($metaError['message'] ?? '')),
             ]);
+
+            // Meta no longer accepts this connection's token (expired, or the session was invalidated): every
+            // reply fails until the restaurant reconnects, so say so where the owner will see it.
+            if ((int) ($metaError['code'] ?? 0) === 190 || $response->status() === 401) {
+                $this->markTokenInvalid($connection, (string) ($metaError['message'] ?? 'Authentication Error'));
+            }
 
             return [
                 'success' => false,
@@ -264,6 +277,23 @@ class MetaCloudGateway implements WhatsAppGateway
                 // can duplicate it; losing a customer's reply is worse.
                 'retryable' => $e instanceof \Illuminate\Http\Client\ConnectionException,
             ];
+        }
+    }
+
+    public const TOKEN_INVALID_PREFIX = 'META_TOKEN_INVALID';
+
+    private function markTokenInvalid(WhatsAppConnection $connection, string $metaMessage): void
+    {
+        $error = self::TOKEN_INVALID_PREFIX.': '.SensitiveDataRedactor::redact(mb_substr($metaMessage, 0, 300));
+        if ($connection->exists && $connection->last_error !== $error) {
+            $connection->forceFill(['last_error' => $error])->save();
+        }
+    }
+
+    private function clearTokenInvalid(WhatsAppConnection $connection): void
+    {
+        if ($connection->exists && is_string($connection->last_error) && str_starts_with($connection->last_error, self::TOKEN_INVALID_PREFIX)) {
+            $connection->forceFill(['last_error' => null])->save();
         }
     }
 
