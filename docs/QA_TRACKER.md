@@ -24,9 +24,9 @@ for p in P0 P1 P2; do for s in OPEN WIP BRANCH DECISION DONE WONTFIX; do printf 
 | | OPEN | WIP | BRANCH | DECISION | DONE | Total |
 |---|---|---|---|---|---|---|
 | **P0** | 3 | 0 | 17 | 1 | 0 | 21 |
-| **P1** | 28 | 0 | 23 | 2 | 0 | 53 |
+| **P1** | 27 | 0 | 24 | 2 | 0 | 53 |
 | **P2** | 35 | 0 | 3 | 0 | 0 | 38 |
-| **All** | 66 | 0 | 43 | 3 | 0 | **112** |
+| **All** | 65 | 0 | 44 | 3 | 0 | **112** |
 
 ## Already finished before this audit (merged into `develop`)
 
@@ -120,7 +120,7 @@ Not merged yet: routing fix `a4fe904` (SES-1), Phase A local tooling + local rec
 | OPS-F9 | P1 | Medium | M | BRANCH | VERIFIED | Backend deploy takes ~20 min: sequential steps, no image build cache | `fix/ops-f9-deploy-speed` (in develop, batch 3) |
 | BOT-E3 | P1 | Medium | S | OPEN | AUDITOR | AI job is dispatched inside the DB transaction (rarely loses a message) | |
 | BOT-E4 | P1 | Medium | S-M | BRANCH | AUDITOR | Reactions, stickers, locations get an error reply and flag the chat | `fix/non-text-messages` @ `c35d820` (in `release/qa-batch-2`) |
-| BOT-E6 | P1 | Medium | S | OPEN | AUDITOR | Kernel never expires idle sessions or stale carts | |
+| BOT-E6 | P1 | Medium | S | BRANCH | VERIFIED | Kernel never expires idle sessions or stale carts | `fix/kernel-idle-session` (in develop) |
 | BOT-E8 | P1 | Medium | S-M | OPEN | AUDITOR | Any image is attached as a payment receipt when an order is waiting; caption ignored | |
 | BOT-E9 | P1 | Medium | M | OPEN | AUDITOR | Media is downloaded inside the synchronous webhook, uncapped | |
 | BOT-E10 | P1 | Med-Low | S-M | OPEN | AUDITOR | Failed/suppressed replies stay in the model's history; failure notice hides the reason | |
@@ -387,3 +387,4 @@ Format: **Where** · **Problem** · **Fix**. File paths are under `backend/` unl
 | 2026-11-03 | BIL-P2 found while testing billing on staging and fixed in develop: a billed pricing version can now be ended (after its last billed order) so supersede works; what was charged stays frozen. |
 | 2026-11-03 | BOT-W1 in develop: invalid Meta token is now detected and shown to the owner. Still open: Meta delivery 'failed' statuses (after Meta accepted a message) do not store Meta's reason, because the raw status is removed from audit events; and a way to alert us (not only the owner) when a connection token fails. |
 | 2026-11-03 | BOT-L1 in develop: neutral first messages. Greetings and four or more words without any marker are Roman Urdu (if enabled); one or two neutral words stay English; a guess made without evidence is replaced by the first clear message. WhatsApp token for White Meat was reconnected by the owner (BOT-W1). |
+| 2026-11-04 | BOT-E6 in develop: owner chose 6 hours (session) and 3 hours (unfinished cart); active orders limited to the last 24 hours. Found on the way: a checkout summary already expired after 15 minutes (AGENT_ORDERING_CONFIRMATION_TTL), so a late yes never confirmed an issued summary; the new window covers carts without a summary. |
