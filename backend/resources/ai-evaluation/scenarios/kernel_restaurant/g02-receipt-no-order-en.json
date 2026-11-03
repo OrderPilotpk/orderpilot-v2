@@ -1,0 +1,30 @@
+{
+    "id": "g02-receipt-no-order-en",
+    "suite": "kernel_restaurant",
+    "fixture": "restaurant_default",
+    "architecture": "agent_kernel_v1",
+    "config": {
+        "agent.ordering.enabled": true
+    },
+    "language": "english",
+    "title": "A receipt with no order awaiting payment attaches nothing",
+    "tags": [
+        "receipt",
+        "payment"
+    ],
+    "turns": [
+        {
+            "image": true,
+            "expect": {
+                "orders_count": 0,
+                "reply_count": 1,
+                "reply_mentions_any": [
+                    "hasn't been attached"
+                ]
+            }
+        }
+    ],
+    "final": {
+        "orders_count": 0
+    }
+}

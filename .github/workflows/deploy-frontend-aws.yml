@@ -1,17 +1,18 @@
 name: Deploy Frontend to AWS S3 + CloudFront
 
 on:
+  # Run by hand, after the production backend release: a new frontend must never reach production by itself
+  # (it would meet an older backend). The deploy role only trusts runs from the main branch.
   workflow_dispatch:
-  push:
-    branches:
-      - main
-    paths:
-      - 'frontend/**'
-      - '.github/workflows/deploy-frontend-aws.yml'
 
 permissions:
   id-token: write
   contents: read
+
+# Two production deploys must never write to the bucket at the same time.
+concurrency:
+  group: orderpilot-frontend-prod
+  cancel-in-progress: false
 
 env:
   AWS_REGION: ap-south-1
@@ -39,6 +40,10 @@ jobs:
         working-directory: frontend
         run: npm ci
 
+      - name: Run frontend tests
+        working-directory: frontend
+        run: npm test
+
       - name: Build frontend
         working-directory: frontend
         env:
@@ -54,8 +59,13 @@ jobs:
 
       - name: Upload versioned/static files to S3
         run: |
+          # Hashed files are never deleted: a tab opened before this deploy still asks for the old file names
+          # (deleting them made "error loading dynamically imported module" appear when moving between pages).
+          aws s3 sync frontend/dist/assets "s3://${S3_BUCKET}/assets" \
+            --cache-control "public,max-age=31536000,immutable"
           aws s3 sync frontend/dist "s3://${S3_BUCKET}" \
             --delete \
+            --exclude "assets/*" \
             --exclude "index.html" \
             --cache-control "public,max-age=31536000,immutable"
 

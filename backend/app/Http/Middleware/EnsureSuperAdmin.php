@@ -24,6 +24,15 @@ class EnsureSuperAdmin
             );
         }
 
+        // A superadmin who has not set up the authenticator yet can only reach the setup screen.
+        if (config('security.superadmin.two_factor_required') && ! $user->hasTwoFactorEnabled()) {
+            return ApiResponse::error(
+                'TWO_FACTOR_SETUP_REQUIRED',
+                'Set up two-factor sign-in (authenticator app) to use the superadmin area.',
+                403
+            );
+        }
+
         return $next($request);
     }
 }

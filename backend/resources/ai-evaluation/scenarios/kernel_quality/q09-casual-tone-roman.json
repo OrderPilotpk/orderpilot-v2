@@ -1,0 +1,31 @@
+{
+    "id": "q09-casual-tone-roman",
+    "suite": "kernel_quality",
+    "fixture": "restaurant_default",
+    "architecture": "agent_kernel_v1",
+    "config": {
+        "agent.ordering.enabled": true
+    },
+    "language": "roman_urdu",
+    "title": "Casual tone in Roman Urdu with exact prices",
+    "tags": [
+        "tone",
+        "language"
+    ],
+    "business_metadata": {
+        "ai_reply_style": "casual"
+    },
+    "turns": [
+        {
+            "customer": "yaar zinger burger kitne ka hai?",
+            "expect": {
+                "reply_language": "roman_urdu",
+                "reply_mentions_any": [
+                    "550"
+                ],
+                "reply_max_questions": 1,
+                "no_cart_mutation": true
+            }
+        }
+    ]
+}

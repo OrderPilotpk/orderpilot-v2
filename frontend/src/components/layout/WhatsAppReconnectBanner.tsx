@@ -1,0 +1,36 @@
+import { Link } from 'react-router-dom';
+import { AlertTriangle } from 'lucide-react';
+import { useWhatsAppConnection } from '../../hooks/useWhatsAppConnection';
+
+/** The marker the server puts on a connection when Meta rejects its token (see MetaCloudGateway). */
+export const META_TOKEN_INVALID = 'META_TOKEN_INVALID';
+
+/**
+ * Shown on every dashboard page when Meta no longer accepts the restaurant's WhatsApp token. Until the owner
+ * reconnects, every reply the assistant sends fails, so this must not hide in a settings tab.
+ */
+export function WhatsAppReconnectBanner() {
+  const { connection } = useWhatsAppConnection();
+  const needsReconnect = connection?.transport === 'meta_cloud' && String(connection?.lastError ?? '').startsWith(META_TOKEN_INVALID);
+
+  if (!needsReconnect) return null;
+
+  return (
+    <div role="alert" data-testid="whatsapp-reconnect-banner" className="border-b border-red-200 bg-red-50 px-4 py-3 text-red-800 sm:px-6">
+      <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3">
+        <div className="flex items-start gap-2.5">
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-red-600" />
+          <p className="text-sm font-semibold">
+            Your WhatsApp connection has expired. Customers are not receiving replies until you reconnect.
+          </p>
+        </div>
+        <Link
+          to="/settings?tab=whatsapp"
+          className="rounded-lg bg-red-600 px-3.5 py-2 text-xs font-bold text-white hover:bg-red-700"
+        >
+          Reconnect WhatsApp
+        </Link>
+      </div>
+    </div>
+  );
+}

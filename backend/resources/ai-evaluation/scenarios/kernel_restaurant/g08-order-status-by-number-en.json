@@ -1,0 +1,58 @@
+{
+    "id": "g08-order-status-by-number-en",
+    "suite": "kernel_restaurant",
+    "fixture": "restaurant_default",
+    "architecture": "agent_kernel_v1",
+    "config": {
+        "agent.ordering.enabled": true
+    },
+    "language": "english",
+    "title": "Status by order number, and an unknown number is not invented",
+    "tags": [
+        "order_status"
+    ],
+    "turns": [
+        {
+            "customer": "one coke for pickup, cash please",
+            "expect": {
+                "awaiting_confirmation": true
+            }
+        },
+        {
+            "customer": "yes, place it",
+            "expect": {
+                "orders_count": 1
+            }
+        },
+        {
+            "customer": "What is the status of order OP-0001?",
+            "expect": {
+                "tools_called_any": [
+                    "get_order_status"
+                ],
+                "reply_mentions_any": [
+                    "OP-0001"
+                ],
+                "no_order_created": true
+            }
+        },
+        {
+            "customer": "And order OP-0099?",
+            "expect": {
+                "tools_called_any": [
+                    "get_order_status"
+                ],
+                "reply_mentions_none": [
+                    "preparing",
+                    "ready for pickup",
+                    "on its way",
+                    "delivered"
+                ],
+                "no_order_created": true
+            }
+        }
+    ],
+    "final": {
+        "orders_count": 1
+    }
+}

@@ -14,9 +14,28 @@ name: Deploy Backend to AWS ECS Fargate
 # REQUIRED GITHUB SECRETS (Settings -> Secrets and variables -> Actions -> Secrets):
 #   - AWS_ROLE_ARN        : IAM Role ARN with GitHub OIDC trust relationship
 #                           (e.g., arn:aws:iam::123456789012:role/GitHubActionsECRDeployRole)
+#
+# THE ASSISTANT (BOT) SETTINGS, all optional (Variables). Unset means off, so deploying the code changes nothing for
+# customers until these are switched on:
+#   - AGENT_ROLLOUT_MODE          : off | opt_in | all   (opt_in = only businesses with the ai_kernel override)
+#   - AI_BEDROCK_PROMPT_CACHING   : true | false
+#   - AI_BEDROCK_PRICING_ENABLED  : true | false
+#
+# THE DEPLOY ROLE (AWS_ROLE_ARN) MUST ALSO BE ALLOWED to run the one-off migration task, like the staging role:
+#   ecs:RegisterTaskDefinition, ecs:RunTask, ecs:DescribeTasks, ecs:DescribeServices, ecs:UpdateService,
+#   ecs:CreateService (first release only, creates the worker and scheduler), iam:PassRole (execution and task role),
+#   logs:DescribeLogStreams, logs:GetLogEvents.
+#
+# RUN IT FIRST WITH dry_run = true: it builds, checks the settings and renders the task definitions, but does not
+# migrate or deploy anything.
 
 on:
   workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Build and check everything, but do not migrate the database or deploy'
+        type: boolean
+        default: false
 
 permissions:
   id-token: write
@@ -33,25 +52,20 @@ jobs:
           php-version: '8.3'
           extensions: pdo, pdo_sqlite, mbstring, intl, bcmath, redis
           coverage: none
+      - name: Find the Composer cache folder
+        id: composer-cache
+        run: echo "dir=$(composer config cache-files-dir)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@v4
+        with:
+          path: ${{ steps.composer-cache.outputs.dir }}
+          key: composer-${{ hashFiles('backend/composer.lock') }}
+          restore-keys: composer-
       - name: Backend tests
         working-directory: backend
         env:
           DB_CONNECTION: sqlite
           DB_DATABASE: ':memory:'
         run: composer install --no-interaction --prefer-dist --optimize-autoloader && cp .env.example .env && php artisan key:generate && php artisan test
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 20
-          cache: npm
-          cache-dependency-path: |
-            frontend/package-lock.json
-            webui/package-lock.json
-      - name: Frontend tests and build
-        working-directory: frontend
-        run: npm ci && npm test && npm run build
-      - name: WebUI lint and build
-        working-directory: webui
-        run: npm ci && npm run lint && npm run build
 
   deploy-backend:
     name: Build & Deploy Backend to AWS ECS
@@ -61,13 +75,6 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
-
-      - name: Debug GitHub OIDC claims
-        run: |
-          TOKEN_JSON=$(curl -sS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
-            "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=sts.amazonaws.com")
-          TOKEN=$(echo "$TOKEN_JSON" | jq -r '.value')
-          echo "$TOKEN" | cut -d. -f2 | base64 -d 2>/dev/null | jq '{iss,aud,sub,repository,repository_owner,ref,workflow,job_workflow_ref}'
 
       - name: Configure AWS Credentials using GitHub OIDC
         uses: aws-actions/configure-aws-credentials@v4
@@ -87,7 +94,9 @@ jobs:
           ECR_REPOSITORY: ${{ vars.ECR_REPOSITORY }}
           IMAGE_TAG: ${{ github.sha }}
         run: |
-          docker build -f backend/Dockerfile.aws -t $ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG -t $ECR_REGISTRY/$ECR_REPOSITORY:latest backend
+          # Reuse the layers of the last pushed image (PHP extensions, Composer packages).
+          docker pull $ECR_REGISTRY/$ECR_REPOSITORY:latest || true
+          DOCKER_BUILDKIT=1 docker build --build-arg BUILDKIT_INLINE_CACHE=1 --cache-from $ECR_REGISTRY/$ECR_REPOSITORY:latest -f backend/Dockerfile.aws -t $ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG -t $ECR_REGISTRY/$ECR_REPOSITORY:latest backend
           docker push $ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG
           docker push $ECR_REGISTRY/$ECR_REPOSITORY:latest
           echo "image=$ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG" >> $GITHUB_OUTPUT
@@ -150,6 +159,60 @@ jobs:
             fi
           done
 
+      - name: Set the assistant (bot) settings in the API and worker task definitions
+        env:
+          AGENT_ROLLOUT_MODE: ${{ vars.AGENT_ROLLOUT_MODE || 'off' }}
+          AI_BEDROCK_PROMPT_CACHING: ${{ vars.AI_BEDROCK_PROMPT_CACHING || 'false' }}
+          AI_BEDROCK_PRICING_ENABLED: ${{ vars.AI_BEDROCK_PRICING_ENABLED || 'false' }}
+          BEDROCK_REGION: ${{ vars.BEDROCK_REGION || 'ap-south-1' }}
+        run: |
+          case "$AGENT_ROLLOUT_MODE" in off|opt_in|all) ;; *) echo "::error::AGENT_ROLLOUT_MODE must be off, opt_in or all."; exit 1 ;; esac
+          case "$AI_BEDROCK_PROMPT_CACHING" in true|false) ;; *) echo "::error::AI_BEDROCK_PROMPT_CACHING must be true or false."; exit 1 ;; esac
+          case "$AI_BEDROCK_PRICING_ENABLED" in true|false) ;; *) echo "::error::AI_BEDROCK_PRICING_ENABLED must be true or false."; exit 1 ;; esac
+
+          # The assistant is on for a rollout mode other than off. The staging pilot never applies to production.
+          if [ "$AGENT_ROLLOUT_MODE" = "off" ]; then KERNEL_ON=false; else KERNEL_ON=true; fi
+
+          for FILE in infra/aws/ecs/backend-api-task-definition.json infra/aws/ecs/backend-worker-task-definition.json; do
+            jq \
+              --arg kernelOn "$KERNEL_ON" \
+              --arg rollout "$AGENT_ROLLOUT_MODE" \
+              --arg caching "$AI_BEDROCK_PROMPT_CACHING" \
+              --arg pricing "$AI_BEDROCK_PRICING_ENABLED" \
+              --arg region "$BEDROCK_REGION" \
+              '
+              def set_env($k; $v):
+                if (any(.[]?; .name == $k)) then
+                  map(if .name == $k then .value = $v else . end)
+                else
+                  . + [{"name": $k, "value": $v}]
+                end;
+
+              .containerDefinitions[0].environment = (
+                (.containerDefinitions[0].environment // []) |
+                set_env("AGENT_KERNEL_ENABLED"; $kernelOn) |
+                set_env("AGENT_ORDERING_ENABLED"; $kernelOn) |
+                set_env("AGENT_PILOT_ENABLED"; "false") |
+                set_env("AGENT_ROLLOUT_MODE"; $rollout) |
+                set_env("AGENT_KERNEL_MODEL"; "global.anthropic.claude-haiku-5-5") |
+                set_env("AI_BEDROCK_PROMPT_CACHING"; $caching) |
+                set_env("AI_BEDROCK_PRICING_ENABLED"; $pricing) |
+                set_env("BEDROCK_REGION"; $region)
+              )
+              ' "$FILE" > "$FILE.tmp" && mv "$FILE.tmp" "$FILE"
+
+            # Each setting exactly once, and none of them also arrives as a secret.
+            for NAME in AGENT_KERNEL_ENABLED AGENT_ORDERING_ENABLED AGENT_PILOT_ENABLED AGENT_ROLLOUT_MODE AGENT_KERNEL_MODEL AI_BEDROCK_PROMPT_CACHING AI_BEDROCK_PRICING_ENABLED BEDROCK_REGION; do
+              COUNT=$(jq -r --arg n "$NAME" '[.containerDefinitions[0].environment[]? | select(.name == $n)] | length' "$FILE")
+              AS_SECRET=$(jq -r --arg n "$NAME" '[.containerDefinitions[0].secrets[]? | select(.name == $n)] | length' "$FILE")
+              if [ "$COUNT" != "1" ] || [ "$AS_SECRET" != "0" ]; then
+                echo "::error::$(basename "$FILE"): $NAME must be set exactly once as a plain setting (found $COUNT, secret copies: $AS_SECRET)."
+                exit 1
+              fi
+            done
+          done
+          echo "Assistant settings: rollout=$AGENT_ROLLOUT_MODE kernel=$KERNEL_ON caching=$AI_BEDROCK_PROMPT_CACHING pricing=$AI_BEDROCK_PRICING_ENABLED region=$BEDROCK_REGION"
+
       - name: Debug ECS task definition refs
         run: |
           echo "API executionRoleArn:"
@@ -180,13 +243,84 @@ jobs:
           container-name: orderpilot-api
           image: ${{ steps.build-image.outputs.image }}
 
+      - name: Run the database migrations (one-off task, before the new code goes live)
+        if: ${{ !inputs.dry_run }}
+        env:
+          ECS_CLUSTER: ${{ vars.ECS_CLUSTER }}
+          ECS_API_SERVICE: ${{ vars.ECS_API_SERVICE }}
+          TASK_DEFINITION_FILE: ${{ steps.render-api-task-def.outputs.task-definition }}
+        run: |
+          # The services keep the old code until this succeeds, so a failed migration stops the release here.
+          TASK_DEF_ARN=$(aws ecs register-task-definition --cli-input-json "file://${TASK_DEFINITION_FILE}" | jq -r '.taskDefinition.taskDefinitionArn')
+          echo "Registered task definition: $TASK_DEF_ARN"
+          NETWORK_CONFIG=$(aws ecs describe-services --cluster "$ECS_CLUSTER" --services "$ECS_API_SERVICE" | jq -c '.services[0].networkConfiguration')
+
+          RUN_TASK_RES=$(aws ecs run-task \
+            --cluster "$ECS_CLUSTER" \
+            --task-definition "$TASK_DEF_ARN" \
+            --launch-type FARGATE \
+            --network-configuration "$NETWORK_CONFIG" \
+            --overrides '{"containerOverrides": [{"name": "orderpilot-api", "command": ["sh", "-c", "php artisan migrate --force && php artisan ai:sync-pricing-catalog"]}]}')
+          TASK_ARN=$(echo "$RUN_TASK_RES" | jq -r '.tasks[0].taskArn // empty')
+          if [ -z "$TASK_ARN" ]; then
+            echo "::error::The migration task could not be started."
+            echo "$RUN_TASK_RES" | jq '{failures: .failures}'
+            exit 1
+          fi
+          echo "Migration task started: $TASK_ARN"
+          aws ecs wait tasks-stopped --cluster "$ECS_CLUSTER" --tasks "$TASK_ARN"
+
+          TASK_DESC=$(aws ecs describe-tasks --cluster "$ECS_CLUSTER" --tasks "$TASK_ARN")
+          EXIT_CODE=$(echo "$TASK_DESC" | jq -r '.tasks[0].containers[0].exitCode // "missing"')
+          STOP_REASON=$(echo "$TASK_DESC" | jq -r '.tasks[0].stoppedReason // "none"')
+          echo "Migration task finished. Exit code: $EXIT_CODE ($STOP_REASON)"
+
+          # Show what the migration printed.
+          LOG_GROUP=$(jq -r '.containerDefinitions[0].logConfiguration.options["awslogs-group"]' "$TASK_DEFINITION_FILE")
+          LOG_PREFIX=$(jq -r '.containerDefinitions[0].logConfiguration.options["awslogs-stream-prefix"]' "$TASK_DEFINITION_FILE")
+          TASK_ID=$(echo "$TASK_ARN" | awk -F'/' '{print $NF}')
+          aws logs get-log-events --log-group-name "$LOG_GROUP" --log-stream-name "${LOG_PREFIX}/orderpilot-api/${TASK_ID}" --limit 200 --query 'events[].message' --output text 2>&1 | tail -60 || true
+
+          if [ "$EXIT_CODE" != "0" ]; then
+            echo "::error::The database migration failed (exit code $EXIT_CODE, $STOP_REASON). Nothing was deployed."
+            exit 1
+          fi
+          echo "Database migrated."
+
       - name: Deploy API Service to ECS Fargate
+        if: ${{ !inputs.dry_run }}
         uses: aws-actions/amazon-ecs-deploy-task-definition@v2
         with:
           task-definition: ${{ steps.render-api-task-def.outputs.task-definition }}
           service: ${{ vars.ECS_API_SERVICE }}
           cluster: ${{ vars.ECS_CLUSTER }}
-          wait-for-service-stability: true
+          wait-for-service-stability: false
+
+      - name: Create the worker and scheduler services if they do not exist yet
+        if: ${{ !inputs.dry_run }}
+        env:
+          IMAGE: ${{ steps.build-image.outputs.image }}
+          ECS_CLUSTER: ${{ vars.ECS_CLUSTER }}
+          ECS_API_SERVICE: ${{ vars.ECS_API_SERVICE }}
+          ECS_WORKER_SERVICE: ${{ vars.ECS_WORKER_SERVICE || 'orderpilot-worker-service' }}
+          ECS_SCHEDULER_SERVICE: ${{ vars.ECS_SCHEDULER_SERVICE }}
+        run: |
+          # First production release only: the queue worker (bot replies, WhatsApp sends, billing) and the scheduler
+          # (statements, cleanups) must run next to the API. Later releases find them and only update them.
+          NETWORK_CONFIG=$(aws ecs describe-services --cluster "$ECS_CLUSTER" --services "$ECS_API_SERVICE" | jq -c '.services[0].networkConfiguration')
+          create_if_missing() {
+            SERVICE="$1"; FILE="$2"
+            STATUS=$(aws ecs describe-services --cluster "$ECS_CLUSTER" --services "$SERVICE" --query 'services[0].status' --output text 2>/dev/null || true)
+            if [ "$STATUS" = "ACTIVE" ]; then echo "$SERVICE already exists."; return 0; fi
+            jq --arg img "$IMAGE" '.containerDefinitions[0].image = $img' "$FILE" > "$FILE.tmp"
+            TASK_DEF_ARN=$(aws ecs register-task-definition --cli-input-json "file://$FILE.tmp" | jq -r '.taskDefinition.taskDefinitionArn')
+            aws ecs create-service --cluster "$ECS_CLUSTER" --service-name "$SERVICE" --task-definition "$TASK_DEF_ARN" \
+              --desired-count 1 --launch-type FARGATE --network-configuration "$NETWORK_CONFIG" \
+              --deployment-configuration "minimumHealthyPercent=0,maximumPercent=100" > /dev/null
+            echo "Created $SERVICE."
+          }
+          create_if_missing "$ECS_WORKER_SERVICE" infra/aws/ecs/backend-worker-task-definition.json
+          create_if_missing "$ECS_SCHEDULER_SERVICE" infra/aws/ecs/backend-scheduler-task-definition.json
 
       - name: Check if Worker Service exists in ECS cluster
         id: check-worker-service
@@ -212,13 +346,13 @@ jobs:
           image: ${{ steps.build-image.outputs.image }}
 
       - name: Deploy Worker Service to ECS Fargate
-        if: steps.check-worker-service.outputs.exists == 'true'
+        if: ${{ steps.check-worker-service.outputs.exists == 'true' && !inputs.dry_run }}
         uses: aws-actions/amazon-ecs-deploy-task-definition@v2
         with:
           task-definition: ${{ steps.render-worker-task-def.outputs.task-definition }}
           service: ${{ vars.ECS_WORKER_SERVICE }}
           cluster: ${{ vars.ECS_CLUSTER }}
-          wait-for-service-stability: true
+          wait-for-service-stability: false
 
       - name: Render Amazon ECS Task Definition for Scheduler
         id: render-scheduler-task-def
@@ -229,12 +363,29 @@ jobs:
           image: ${{ steps.build-image.outputs.image }}
 
       - name: Deploy Scheduler Service to ECS Fargate
+        if: ${{ !inputs.dry_run }}
         uses: aws-actions/amazon-ecs-deploy-task-definition@v2
         with:
           task-definition: ${{ steps.render-scheduler-task-def.outputs.task-definition }}
           service: ${{ vars.ECS_SCHEDULER_SERVICE }}
           cluster: ${{ vars.ECS_CLUSTER }}
-          wait-for-service-stability: true
+          wait-for-service-stability: false
+
+      - name: Wait for the API, worker and scheduler to be stable
+        if: ${{ !inputs.dry_run }}
+        env:
+          ECS_CLUSTER: ${{ vars.ECS_CLUSTER }}
+          ECS_API_SERVICE: ${{ vars.ECS_API_SERVICE }}
+          ECS_WORKER_SERVICE: ${{ vars.ECS_WORKER_SERVICE || 'orderpilot-worker-service' }}
+          WORKER_EXISTS: ${{ steps.check-worker-service.outputs.exists }}
+          ECS_SCHEDULER_SERVICE: ${{ vars.ECS_SCHEDULER_SERVICE }}
+        run: |
+          # The three services roll out together; one wait covers them (waiting three times in a row is billed three times).
+          SERVICES="$ECS_API_SERVICE $ECS_SCHEDULER_SERVICE"
+          if [ "$WORKER_EXISTS" = "true" ]; then SERVICES="$SERVICES $ECS_WORKER_SERVICE"; fi
+          echo "Waiting for: $SERVICES"
+          aws ecs wait services-stable --cluster "$ECS_CLUSTER" --services $SERVICES
+          echo "Services are stable."
 
       - name: Enforce a single production scheduler task
         env:
@@ -245,3 +396,15 @@ jobs:
           RUNNING=$(aws ecs describe-services --cluster "$ECS_CLUSTER" --services "$ECS_SCHEDULER_SERVICE" --query 'services[0].runningCount' --output text)
           test "$DESIRED" = "1" || { echo "::error::Scheduler desiredCount must be exactly 1, got $DESIRED"; exit 1; }
           test "$RUNNING" = "1" || { echo "::error::Scheduler runningCount must be exactly 1, got $RUNNING"; exit 1; }
+
+      - name: Production API health check
+        if: ${{ !inputs.dry_run }}
+        run: |
+          for i in $(seq 1 12); do
+            CODE=$(curl -s -o /dev/null -w "%{http_code}" https://api.orderpilot.pk/up || true)
+            echo "Attempt $i/12: HTTP $CODE"
+            if [ "$CODE" = "200" ]; then echo "The production API is healthy."; exit 0; fi
+            sleep 10
+          done
+          echo "::error::The production API did not answer 200 on /up."
+          exit 1

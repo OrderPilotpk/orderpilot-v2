@@ -1,0 +1,32 @@
+{
+    "id": "q06-balanced-length",
+    "suite": "kernel_quality",
+    "fixture": "restaurant_default",
+    "architecture": "agent_kernel_v1",
+    "config": {
+        "agent.ordering.enabled": true
+    },
+    "language": "english",
+    "title": "Balanced setting answers with a little helpful detail",
+    "tags": [
+        "length",
+        "relevance"
+    ],
+    "business_metadata": {
+        "ai_response_length": "balanced"
+    },
+    "turns": [
+        {
+            "customer": "Do you deliver to DHA?",
+            "expect": {
+                "reply_language": "english",
+                "reply_mentions_any": [
+                    "200"
+                ],
+                "reply_max_chars": 600,
+                "reply_max_questions": 1,
+                "no_cart_mutation": true
+            }
+        }
+    ]
+}

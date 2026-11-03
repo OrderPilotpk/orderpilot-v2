@@ -1,0 +1,30 @@
+{
+    "id": "q07-professional-tone",
+    "suite": "kernel_quality",
+    "fixture": "restaurant_default",
+    "architecture": "agent_kernel_v1",
+    "config": {
+        "agent.ordering.enabled": true
+    },
+    "language": "english",
+    "title": "Professional tone: no emojis",
+    "tags": [
+        "tone"
+    ],
+    "business_metadata": {
+        "ai_reply_style": "professional"
+    },
+    "turns": [
+        {
+            "customer": "Hi, what deals do you have?",
+            "expect": {
+                "reply_has_emoji": false,
+                "reply_mentions_any": [
+                    "Family Feast"
+                ],
+                "reply_language": "english",
+                "no_cart_mutation": true
+            }
+        }
+    ]
+}

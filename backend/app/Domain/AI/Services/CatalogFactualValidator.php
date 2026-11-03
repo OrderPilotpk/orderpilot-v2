@@ -224,7 +224,12 @@ class CatalogFactualValidator
                     $authDelivery = $persistedOrder ? (float) $persistedOrder->delivery_fee : (isset($res['delivery_fee']) ? (float) $res['delivery_fee'] : 0.0);
                     $authTotal = $persistedOrder ? (float) $persistedOrder->total : (isset($res['total']) ? (float) $res['total'] : (isset($res['total_amount']) ? (float) $res['total_amount'] : null));
                     $paymentStatus = $persistedOrder ? (string) $persistedOrder->payment_status : (string) ($res['payment_status'] ?? 'pending');
-                    $requiresReceipt = ! empty($res['requires_receipt']) || $paymentStatus === 'awaiting_receipt';
+                    // Enforce receipt wording only while a receipt is outstanding: a replayed order whose payment
+                    // is verified or whose receipt is already under review must not be asked for another one.
+                    $receiptState = $persistedOrder
+                        ? BusinessPaymentMethodService::receiptState($persistedOrder)
+                        : (string) ($res['receipt_status'] ?? ($paymentStatus === 'awaiting_receipt' || ! empty($res['requires_receipt']) ? BusinessPaymentMethodService::RECEIPT_REQUIRED : ''));
+                    $requiresReceipt = BusinessPaymentMethodService::receiptOutstanding($receiptState);
                     $paymentMethod = strtoupper((string) ($persistedOrder ? $persistedOrder->payment_method : ($res['payment_method'] ?? 'COD')));
 
                     if ($displayOrderNum !== '') {

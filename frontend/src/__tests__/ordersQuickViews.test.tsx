@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-import { fireEvent, render, screen } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { OrdersPage } from '../features/orders/OrdersPage';
 import { useOrders } from '../hooks/useOrders';
 import type { Order } from '../types';
@@ -22,29 +22,36 @@ vi.mock('../features/orders/TableRequestsPanel', () => ({ TableRequestsPanel: ()
 describe('Orders quick views', () => {
   const mockUseOrders = vi.mocked(useOrders);
 
+  afterEach(() => cleanup());
+
   beforeEach(() => {
     vi.clearAllMocks();
     mockUseOrders.mockReturnValue({ orders, isLoading: false, error: null, refetch: vi.fn() } as unknown as ReturnType<typeof useOrders>);
   });
 
-  it('keeps payment counts aligned, expands hidden views, and retains an active Cancelled view', () => {
+  it('has no quick view tabs: payment lanes live on the board, rarer lists sit in one View menu', () => {
     render(<OrdersPage />);
 
-    expect(screen.getByText('Awaiting Receipt').parentElement?.textContent).toContain('1');
-    expect(screen.queryByRole('button', { name: /payment rejected/i })).toBeNull();
-    expect(screen.queryByRole('button', { name: /^cancelled/i })).toBeNull();
+    expect(screen.queryByText('Quick Views')).toBeNull();
+    expect(screen.queryByRole('button', { name: /awaiting receipt/i })).toBeNull();
+    expect(screen.queryByRole('button', { name: /verify payment/i })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Show more quick views' })).toBeNull();
+    expect(screen.getByTestId('kanban-view').textContent).toBe('all');
+  });
 
-    fireEvent.click(screen.getByRole('button', { name: 'Show more quick views' }));
-    const cancelled = screen.getByRole('button', { name: /^cancelled/i });
-    expect(screen.getByRole('button', { name: /payment rejected/i })).toBeTruthy();
-    expect(cancelled.textContent).toContain('1');
+  it('lists Cancelled and the payment problems in the View menu, with counts, and selects them', () => {
+    render(<OrdersPage />);
 
-    fireEvent.click(cancelled);
+    fireEvent.click(screen.getByRole('button', { name: /View: All/i }));
+    expect(screen.getByRole('option', { name: 'Cancelled (1)' })).toBeTruthy();
+    expect(screen.getByRole('option', { name: 'Payment rejected (0)' })).toBeTruthy();
+    expect(screen.getByRole('option', { name: 'Payment failed (0)' })).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('option', { name: 'Cancelled (1)' }));
     expect(screen.getByTestId('kanban-view').textContent).toBe('cancelled');
-    expect(screen.getByRole('button', { name: /^cancelled/i })).toBeTruthy();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Hide extra quick views' }));
-    expect(screen.getByRole('button', { name: /^cancelled/i })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Clear Filters' }));
+    expect(screen.getByTestId('kanban-view').textContent).toBe('all');
   });
 
   it('passes the selected Orders date range to the canonical list query', () => {

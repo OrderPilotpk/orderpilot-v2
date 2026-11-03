@@ -35,10 +35,81 @@ return [
         'managed_model'         => env('BEDROCK_MANAGED_MODEL_ID', 'apac.amazon.nova-lite-v1:0'),
         'temperature'           => (float) env('BEDROCK_TEMPERATURE', 0.2),
         'max_tokens'            => (int) env('BEDROCK_MAX_TOKENS', 2048),
+        // Converse attempts per model call, including the first. Only clearly transient
+        // failures (throttling, explicitly retryable service errors) are retried, on the
+        // same model; the SDK's own retries are off for this client, so this is the total.
+        'max_attempts'          => (int) env('BEDROCK_MAX_ATTEMPTS', 3),
+        // HTTP limits per Converse call, in seconds. Without them a stuck connection holds a queue
+        // worker and the conversation lock until the worker is killed. A timed-out call is not
+        // retried (it may already have been processed); the turn fails and the customer gets the fallback.
+        'connect_timeout'       => (float) env('BEDROCK_CONNECT_TIMEOUT', 5),
+        'timeout'               => (float) env('BEDROCK_TIMEOUT', 60),
+        // Prompt caching for Claude models on Converse. Off by default. When on, cache checkpoints are added after
+        // the tool definitions, after the system prompt and after the last message, so the part of the prompt
+        // that repeats on every call (and, in a longer chat, the earlier turns) is billed at the cache-read
+        // rate. Claude only; other model families never get cache points. Entries live for about 5 minutes.
+        'prompt_caching'        => (bool) env('AI_BEDROCK_PROMPT_CACHING', false),
+
+        // Dollar cost of Converse calls. Off by default: a call then stays 'unresolved', as before. When on,
+        // every finalized call is priced from the table below and flows into the existing PKR/fee pipeline.
+        // Rates are USD per million tokens, copied from the AWS Bedrock price list; a model that is not in the
+        // table stays unresolved with a clear message, never a guessed price. Keys are exact model or
+        // inference-profile ids.
+        'pricing_enabled'       => (bool) env('AI_BEDROCK_PRICING_ENABLED', false),
+        'pricing' => [
+            'version' => 'aws-bedrock-price-list-2026-10-30',
+            // Prompts above this many tokens use the model's 'long_context' rates when it has them.
+            'long_context_threshold' => 100000,
+            'rates' => [
+                'global.anthropic.claude-sonnet-5-5' => [
+                    'input' => '2.00', 'output' => '10.00', 'cache_read' => '0.10', 'cache_write' => '2.50',
+                ],
+                'global.anthropic.claude-haiku-5-5' => [
+                    'input' => '0.10', 'output' => '0.50', 'cache_read' => '0.01', 'cache_write' => '0.125',
+                    'long_context' => ['input' => '0.50', 'output' => '2.50', 'cache_read' => '0.05', 'cache_write' => '0.625'],
+                ],
+                // Regional (ap-south-1) prices for the legacy bot's default model.
+                'apac.amazon.nova-lite-v1:0' => [
+                    'input' => '0.071', 'output' => '0.284', 'cache_read' => '0.071', 'cache_write' => '0.071',
+                ],
+                'apac.amazon.nova-micro-v1:0' => [
+                    'input' => '0.041', 'output' => '0.164', 'cache_read' => '0.041', 'cache_write' => '0.041',
+                ],
+            ],
+        ],
         'embedding_model'       => env('BEDROCK_EMBEDDING_MODEL_ID', 'amazon.titan-embed-text-v2:0'),
         'embedding_dimension'   => (int) env('BEDROCK_EMBEDDING_DIMENSION', 1024),
         'embedding_normalize'   => (bool) env('BEDROCK_EMBEDDING_NORMALIZE', true),
         'embedding_concurrency' => (int) env('BEDROCK_EMBEDDING_CONCURRENCY', 5),
+
+        // Applied only when the requested model is an Anthropic Claude model.
+        // Adaptive thinking is incompatible with temperature and its tokens count
+        // toward max_tokens, so Claude gets its own output budget.
+        'anthropic' => [
+            'thinking'   => env('BEDROCK_ANTHROPIC_THINKING', 'adaptive'), // adaptive | disabled
+            'effort'     => env('BEDROCK_ANTHROPIC_EFFORT', 'low'),        // low | medium | high | xhigh | max
+            'max_tokens' => (int) env('BEDROCK_ANTHROPIC_MAX_TOKENS', 8192),
+        ],
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
+    | Live-Model Evaluation Harness (php artisan ai:eval)
+    |--------------------------------------------------------------------------
+    |
+    | The harness runs scenarios against an isolated SQLite database and never
+    | sends WhatsApp messages. Pricing is optional: models without an entry
+    | are reported as unpriced instead of being assigned an assumed rate.
+    | Pricing entries: { "<model id>": { "input_per_million": 0.0,
+    | "output_per_million": 0.0, "cache_read_per_million": 0.0 } } (USD).
+    |
+    */
+    'evaluation' => [
+        'scenario_path' => resource_path('ai-evaluation/scenarios'),
+        'output_path'   => storage_path('app/ai-evaluation'),
+        'pricing_file'  => env('AI_EVAL_PRICING_FILE'),
+        // Evaluation-only grounding judge; never used by the production pipeline.
+        'judge_model'   => env('AI_EVAL_JUDGE_MODEL', 'global.anthropic.claude-sonnet-5-5'),
     ],
 
     /*

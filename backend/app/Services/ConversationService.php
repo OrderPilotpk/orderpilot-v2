@@ -296,28 +296,67 @@ class ConversationService
         return $message;
     }
 
-    public function sendMessage(Conversation $conversation, string $content, string $sender = 'operator'): Message
+    public function sendMessage(Conversation $conversation, string $content, string $sender = 'operator', ?string $clientMessageId = null): Message
     {
         $businessId = $conversation->business_id;
-        $clientMessageId = 'msg_'.(string) Str::uuid();
+        $clientMessageId = $clientMessageId ?: 'msg_'.(string) Str::uuid();
+
+        // Check if message with this client_message_id already exists for this business (including soft-deleted records)
+        $existing = Message::withTrashed()
+            ->where('business_id', $businessId)
+            ->where('client_message_id', $clientMessageId)
+            ->first();
+
+        if ($existing) {
+            // Check for payload / conversation conflict
+            if (
+                $existing->conversation_id !== $conversation->id ||
+                $existing->content !== $content
+            ) {
+                throw new \InvalidArgumentException("Idempotency conflict: message with client_message_id '{$clientMessageId}' already exists with different payload or conversation.");
+            }
+
+            return $existing;
+        }
 
         // Enforce staff sender type to operator server-side
         $senderType = ($sender === 'operator' || ! $conversation->isTest()) ? 'operator' : 'ai';
 
-        // Persist message record with canonical initial status 'queued' (or 'sent' for internal test simulation)
-        $message = Message::create([
-            'business_id' => $businessId,
-            'conversation_id' => $conversation->id,
-            'client_message_id' => $clientMessageId,
-            'direction' => 'outbound',
-            'sender_type' => $senderType,
-            'content' => $content,
-            'message_type' => 'text',
-            'status' => $conversation->isTest() ? 'sent' : 'queued',
-            'metadata' => [
-                'sender_name' => $senderType === 'operator' ? 'Staff Operator' : 'OrderPilot AI',
-            ],
-        ]);
+        try {
+            // Persist message record with canonical initial status 'queued' (or 'sent' for internal test simulation)
+            $message = Message::create([
+                'business_id' => $businessId,
+                'conversation_id' => $conversation->id,
+                'client_message_id' => $clientMessageId,
+                'direction' => 'outbound',
+                'sender_type' => $senderType,
+                'content' => $content,
+                'message_type' => 'text',
+                'status' => $conversation->isTest() ? 'sent' : 'queued',
+                'metadata' => [
+                    'sender_name' => $senderType === 'operator' ? 'Staff Operator' : 'OrderPilot AI',
+                ],
+            ]);
+        } catch (\Illuminate\Database\QueryException $e) {
+            // Concurrent race condition: another request just inserted this (business_id, client_message_id)
+            $existing = Message::withTrashed()
+                ->where('business_id', $businessId)
+                ->where('client_message_id', $clientMessageId)
+                ->first();
+
+            if ($existing) {
+                if (
+                    $existing->conversation_id !== $conversation->id ||
+                    $existing->content !== $content
+                ) {
+                    throw new \InvalidArgumentException("Idempotency conflict: message with client_message_id '{$clientMessageId}' already exists with different payload or conversation.");
+                }
+
+                return $existing;
+            }
+
+            throw $e;
+        }
 
         // Update conversation summary & clear attention flag if staff operator responds
         $conversation->update([

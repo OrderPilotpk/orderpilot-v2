@@ -1,0 +1,296 @@
+// @vitest-environment jsdom
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { render, screen, fireEvent, act, cleanup, within } from '@testing-library/react';
+import { MemoryRouter, useLocation } from 'react-router-dom';
+import type { Order } from '../types';
+
+const state: { orders: Order[]; conversations: any[] } = { orders: [], conversations: [] };
+const confirmOrderAsync = vi.fn();
+const cancelOrderAsync = vi.fn();
+const verifyPaymentAsync = vi.fn();
+const rejectPaymentAsync = vi.fn();
+
+vi.mock('../hooks/useOrders', () => ({
+  useOrders: () => ({ orders: state.orders, confirmOrderAsync, cancelOrderAsync, verifyPaymentAsync, rejectPaymentAsync }),
+}));
+vi.mock('../hooks/useInbox', () => ({
+  useInbox: () => ({ conversations: state.conversations }),
+}));
+
+import { OrderAlertCenter, ALERT_REPEAT_MS, ALERT_SILENCE_MS } from '../features/alerts/OrderAlertCenter';
+import { soundAlertService } from '../services/soundAlert.service';
+import { useUIStore } from '../store/ui.store';
+
+function makeOrder(overrides: Partial<Order> = {}): Order {
+  return {
+    id: 'o1', orderNumber: '#OP-0001', customerId: 'c1', customerName: 'Ali', customerPhone: '+923001234567',
+    deliveryAddress: 'Unit 7', area: 'Latifabad', status: 'new',
+    items: [{ id: 'i1', menuItemId: 'm1', name: 'Zinger Burger', price: 550, quantity: 2 }],
+    subtotal: 1100, deliveryFee: 0, discount: 0, total: 1100, paymentMethod: 'cod', paymentStatus: 'pending',
+    createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(), source: 'whatsapp', fulfillmentType: 'delivery',
+    ...overrides,
+  } as Order;
+}
+
+function Where() {
+  const location = useLocation();
+
+  return <div data-testid="where">{location.pathname + location.search}</div>;
+}
+
+function mount() {
+  return render(
+    <MemoryRouter>
+      <OrderAlertCenter />
+      <Where />
+    </MemoryRouter>
+  );
+}
+
+let play: ReturnType<typeof vi.spyOn>;
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  state.orders = [];
+  state.conversations = [];
+  [confirmOrderAsync, cancelOrderAsync, verifyPaymentAsync, rejectPaymentAsync].forEach((fn) => fn.mockReset().mockResolvedValue({}));
+  sessionStorage.clear();
+  useUIStore.setState({ selectedOrderId: null, orderDetailOpen: false } as any);
+  play = vi.spyOn(soundAlertService, 'playAlert').mockResolvedValue('played');
+  vi.spyOn(soundAlertService, 'isEnabled').mockReturnValue(true);
+});
+
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
+
+const advance = async (ms: number) => {
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(ms);
+  });
+};
+
+describe('OrderAlertCenter: a popup and a repeating sound until the owner acts', () => {
+  it('shows nothing and stays quiet when there is nothing to act on', async () => {
+    mount();
+    await advance(ALERT_REPEAT_MS * 2);
+
+    expect(screen.queryByTestId('order-alert-center')).toBeNull();
+    expect(play).not.toHaveBeenCalled();
+  });
+
+  it('a new order shows a popup with its details and rings at once', async () => {
+    state.orders = [makeOrder()];
+    mount();
+    await advance(0);
+
+    const popup = screen.getByTestId('order-alert-center');
+    expect(popup.textContent).toContain('New order #OP-0001');
+    expect(popup.textContent).toContain('Ali');
+    expect(popup.textContent).toContain('Rs 1,100');
+    expect(popup.textContent).toContain('2 x Zinger Burger');
+    expect(screen.getByRole('button', { name: /confirm/i })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /reject/i })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /view/i })).toBeTruthy();
+    expect(play).toHaveBeenCalledTimes(1);
+    expect(play).toHaveBeenLastCalledWith('order', { speak: true });
+  });
+
+  it('is laid out for phones and desktops: full width at the bottom, a 400px card at the bottom right from sm up', async () => {
+    state.orders = [makeOrder()];
+    mount();
+    await advance(0);
+
+    const classes = screen.getByTestId('order-alert-center').className;
+    expect(classes).toContain('fixed');
+    expect(classes).toContain('inset-x-0');
+    expect(classes).toContain('bottom-0');
+    expect(classes).toContain('sm:right-6');
+    expect(classes).toContain('sm:w-[400px]');
+    expect(classes).toContain('safe-area-inset-bottom');
+  });
+
+  it('keeps ringing every 15 seconds while the order is untouched, and stops once it is handled', async () => {
+    state.orders = [makeOrder()];
+    const view = mount();
+    await advance(0);
+    expect(play).toHaveBeenCalledTimes(1);
+
+    await advance(ALERT_REPEAT_MS);
+    await advance(ALERT_REPEAT_MS);
+    expect(play).toHaveBeenCalledTimes(3);
+    expect(play).toHaveBeenLastCalledWith('order', { speak: false });
+
+    state.orders = [makeOrder({ status: 'confirmed' })];
+    view.rerender(
+      <MemoryRouter>
+        <OrderAlertCenter />
+        <Where />
+      </MemoryRouter>
+    );
+    await advance(ALERT_REPEAT_MS * 3);
+
+    expect(screen.queryByTestId('order-alert-center')).toBeNull();
+    expect(play).toHaveBeenCalledTimes(3);
+  });
+
+  it('an order that was already waiting when the page loaded still rings (no hidden baseline)', async () => {
+    state.orders = [makeOrder({ id: 'old', orderNumber: '#OP-0099' })];
+    mount();
+    await advance(0);
+
+    expect(screen.getByTestId('order-alert-center').textContent).toContain('#OP-0099');
+    expect(play).toHaveBeenCalledTimes(1);
+  });
+
+  it('a second order rings again at once; the same order does not ring twice', async () => {
+    state.orders = [makeOrder()];
+    const view = mount();
+    await advance(0);
+    expect(play).toHaveBeenCalledTimes(1);
+
+    state.orders = [makeOrder(), makeOrder({ id: 'o2', orderNumber: '#OP-0002' })];
+    view.rerender(<MemoryRouter><OrderAlertCenter /><Where /></MemoryRouter>);
+    await advance(0);
+    expect(play).toHaveBeenCalledTimes(2);
+
+    view.rerender(<MemoryRouter><OrderAlertCenter /><Where /></MemoryRouter>);
+    await advance(0);
+    expect(play).toHaveBeenCalledTimes(2);
+  });
+
+  it('Confirm confirms the order', async () => {
+    state.orders = [makeOrder()];
+    mount();
+    await advance(0);
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /confirm/i }));
+    });
+
+    expect(confirmOrderAsync).toHaveBeenCalledWith('o1');
+  });
+
+  it('Reject asks for a reason and then cancels the order with it', async () => {
+    state.orders = [makeOrder()];
+    mount();
+    await advance(0);
+
+    fireEvent.click(screen.getByRole('button', { name: /reject/i }));
+    expect(cancelOrderAsync).not.toHaveBeenCalled();
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Too busy right now' }));
+    });
+
+    expect(cancelOrderAsync).toHaveBeenCalledWith({ id: 'o1', reason: 'Too busy right now' });
+  });
+
+  it('View opens the order', async () => {
+    state.orders = [makeOrder()];
+    mount();
+    await advance(0);
+
+    fireEvent.click(screen.getByRole('button', { name: /view/i }));
+
+    expect(useUIStore.getState().selectedOrderId).toBe('o1');
+    expect(useUIStore.getState().orderDetailOpen).toBe(true);
+  });
+
+  it('shows the error and keeps the order when an action fails', async () => {
+    confirmOrderAsync.mockRejectedValue(new Error('Network down'));
+    state.orders = [makeOrder()];
+    mount();
+    await advance(0);
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /confirm/i }));
+    });
+
+    expect(screen.getByTestId('order-alert-center').textContent).toContain('Network down');
+    expect(screen.getByTestId('alert-order:o1')).toBeTruthy();
+  });
+
+  it('a payment to verify gets its own sound and Verify / Reject', async () => {
+    state.orders = [makeOrder({ paymentMethod: 'jazzcash', paymentStatus: 'verification_pending' })];
+    mount();
+    await advance(0);
+
+    expect(screen.getByTestId('order-alert-center').textContent).toContain('Verify payment #OP-0001');
+    expect(play).toHaveBeenCalledWith('payment', { speak: true });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /^verify$/i }));
+    });
+    expect(verifyPaymentAsync).toHaveBeenCalledWith('o1');
+  });
+
+  it('Silence mutes the sound for two minutes but the popup stays, then the sound returns', async () => {
+    state.orders = [makeOrder()];
+    mount();
+    await advance(0);
+    expect(play).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByRole('button', { name: /silence/i }));
+    await advance(ALERT_REPEAT_MS * 3);
+    expect(play).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId('order-alert-center')).toBeTruthy();
+
+    await advance(ALERT_SILENCE_MS);
+    await advance(ALERT_REPEAT_MS);
+    expect(play.mock.calls.length).toBeGreaterThan(1);
+  });
+
+  it('asks for a tap when the browser blocks the sound, and unlocks it', async () => {
+    play.mockResolvedValue('blocked');
+    const unlock = vi.spyOn(soundAlertService, 'unlock').mockResolvedValue(true);
+    state.orders = [makeOrder()];
+    mount();
+    await advance(0);
+
+    const banner = screen.getByText(/browser is blocking the alert sound/i);
+    await act(async () => {
+      fireEvent.click(banner);
+    });
+
+    expect(unlock).toHaveBeenCalled();
+  });
+
+  it('a customer waiting for staff: Open chat goes to the conversation, Dismiss removes it for good', async () => {
+    state.conversations = [{ id: 'c9', customerName: 'Sara', aiStatus: 'needs_attention' }, { id: 'c8', customerName: 'Omar', aiStatus: 'needs_attention' }];
+    mount();
+    await advance(0);
+
+    expect(screen.getByTestId('order-alert-center').textContent).toContain('Sara');
+    expect(play).toHaveBeenCalledWith('chat', { speak: true });
+
+    fireEvent.click(within(screen.getByTestId('alert-chat:c8')).getByRole('button', { name: /dismiss/i }));
+    expect(screen.queryByTestId('alert-chat:c8')).toBeNull();
+    expect(sessionStorage.getItem('orderpilot_dismissed_chat_alerts')).toContain('c8');
+
+    fireEvent.click(within(screen.getByTestId('alert-chat:c9')).getByRole('button', { name: /open chat/i }));
+    expect(screen.getByTestId('where').textContent).toBe('/inbox?conversation=c9');
+  });
+
+  it('shows three alerts and the rest behind "Show more"', async () => {
+    state.orders = [1, 2, 3, 4, 5].map((n) => makeOrder({ id: `o${n}`, orderNumber: `#OP-000${n}` }));
+    mount();
+    await advance(0);
+
+    expect(screen.getAllByRole('listitem')).toHaveLength(3);
+    fireEvent.click(screen.getByRole('button', { name: /show 2 more/i }));
+    expect(screen.getAllByRole('listitem')).toHaveLength(5);
+  });
+
+  it('shows the popup but plays nothing when sound alerts are switched off in Settings', async () => {
+    vi.spyOn(soundAlertService, 'isEnabled').mockReturnValue(false);
+    play.mockResolvedValue('disabled');
+    state.orders = [makeOrder()];
+    mount();
+    await advance(ALERT_REPEAT_MS);
+
+    expect(screen.getByTestId('order-alert-center')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /silence/i })).toBeNull();
+  });
+});
+

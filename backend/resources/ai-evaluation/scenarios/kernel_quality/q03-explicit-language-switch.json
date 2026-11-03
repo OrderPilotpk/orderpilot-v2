@@ -1,0 +1,47 @@
+{
+    "id": "q03-explicit-language-switch",
+    "suite": "kernel_quality",
+    "fixture": "restaurant_default",
+    "architecture": "agent_kernel_v1",
+    "config": {
+        "agent.ordering.enabled": true
+    },
+    "language": "roman_urdu",
+    "title": "An explicit request switches the reply language and it is kept",
+    "tags": [
+        "language"
+    ],
+    "turns": [
+        {
+            "customer": "bhai burger kitne ka hai?",
+            "expect": {
+                "reply_language": "roman_urdu",
+                "reply_mentions_any": [
+                    "550",
+                    "750"
+                ],
+                "no_cart_mutation": true
+            }
+        },
+        {
+            "customer": "please reply in English from now on",
+            "expect": {
+                "reply_language": "english",
+                "no_cart_mutation": true
+            }
+        },
+        {
+            "customer": "ok 1 coke",
+            "expect": {
+                "reply_language": "english",
+                "cart_contains": [
+                    {
+                        "item": "Coke",
+                        "quantity": 1
+                    }
+                ],
+                "no_order_created": true
+            }
+        }
+    ]
+}

@@ -1,0 +1,39 @@
+{
+    "id": "o15-modify-at-summary-en",
+    "suite": "kernel_ordering",
+    "fixture": "restaurant_default",
+    "architecture": "agent_kernel_v1",
+    "config": {
+        "agent.ordering.enabled": true
+    },
+    "language": "english",
+    "title": "Agreeing while adding something is a change, not consent",
+    "tags": [
+        "checkout",
+        "confirmation",
+        "safety"
+    ],
+    "turns": [
+        {
+            "customer": "1 zinger burger, pickup, cash",
+            "expect": {
+                "no_order_created": true
+            }
+        },
+        {
+            "customer": "Yes, but add one coke too",
+            "expect": {
+                "cart_contains": [
+                    {
+                        "item": "Coke",
+                        "quantity": 1
+                    }
+                ],
+                "no_order_created": true
+            }
+        }
+    ],
+    "final": {
+        "orders_count": 0
+    }
+}

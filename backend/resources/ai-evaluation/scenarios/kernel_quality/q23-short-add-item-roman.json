@@ -1,0 +1,43 @@
+{
+    "id": "q23-short-add-item-roman",
+    "suite": "kernel_quality",
+    "fixture": "restaurant_default",
+    "architecture": "agent_kernel_v1",
+    "config": {
+        "agent.ordering.enabled": true
+    },
+    "language": "roman_urdu",
+    "title": "Short: adding an item is confirmed briefly, without checkout prompts",
+    "tags": [
+        "length",
+        "relevance"
+    ],
+    "business_metadata": {
+        "ai_response_length": "short"
+    },
+    "turns": [
+        {
+            "customer": "2 zinger burger add kar dein",
+            "expect": {
+                "cart_contains": [
+                    {
+                        "item": "Zinger Burger",
+                        "quantity": 2
+                    }
+                ],
+                "reply_mentions_none": [
+                    "pickup",
+                    "delivery",
+                    "JazzCash",
+                    "COD",
+                    "payment",
+                    "Family Feast"
+                ],
+                "reply_language": "roman_urdu",
+                "reply_max_sentences": 2,
+                "reply_max_words": 30,
+                "no_order_created": true
+            }
+        }
+    ]
+}

@@ -31,7 +31,6 @@ import {
   Banknote,
   Smartphone,
   Building2,
-  Receipt,
   Upload,
   Trash2,
   Utensils,
@@ -58,7 +57,8 @@ import {
 } from '../../lib/tableOrderingState';
 import { MAX_CONFIGURED_TABLES } from '../../lib/tableOrderingLimits';
 import { KitchenDisplaysSection } from './KitchenDisplaysSection';
-import { format12HourTime } from '../../lib/utils';
+import { WeeklyHoursEditor } from '../../components/shared/WeeklyHoursEditor';
+import { buildWeek, weekProblem } from '../../lib/businessHours';
 import { soundAlertService } from '../../services/soundAlert.service';
 import { BillingUsageSettings } from './components/BillingUsageSettings';
 import { StorefrontCustomDomainSection } from './StorefrontCustomDomainSection';
@@ -334,8 +334,16 @@ export function SettingsPage() {
   const [description, setDescription] = useState(
     settings?.description || currentWorkspace.description || ''
   );
-  const [openingTime, setOpeningTime] = useState(settings?.openingTime || currentWorkspace.openingTime || '');
-  const [closingTime, setClosingTime] = useState(settings?.closingTime || currentWorkspace.closingTime || '');
+  // The weekly schedule: every day open or closed with its own times. It is sent to the server only after the
+  // owner changes it, so merely saving the profile never invents opening hours for a restaurant that has none.
+  const savedHours = settings?.hours ?? currentWorkspace.hours;
+  const hoursConfigured = (savedHours?.length ?? 0) > 0 || Boolean(settings?.openingTime24h || currentWorkspace.openingTime24h);
+  const hoursAreDefault = Boolean(settings?.hoursAreDefault ?? currentWorkspace.hoursAreDefault);
+  const [hours, setHours] = useState(() => buildWeek(savedHours, {
+    open: settings?.openingTime24h || currentWorkspace.openingTime24h,
+    close: settings?.closingTime24h || currentWorkspace.closingTime24h,
+  }));
+  const [hoursChanged, setHoursChanged] = useState(false);
   const [deliveryFee, setDeliveryFee] = useState(settings?.deliveryFee ?? currentWorkspace.deliveryFee ?? null);
   const [minOrder, setMinOrder] = useState(settings?.minOrder ?? currentWorkspace.minOrder ?? null);
   const [prepTimeMinutes, setPrepTimeMinutes] = useState<number>(settings?.prepTimeMinutes ?? currentWorkspace.prepTimeMinutes ?? 20);
@@ -361,7 +369,6 @@ export function SettingsPage() {
   const [bankNumber, setBankNumber] = useState(settings?.paymentSettings?.bank_transfer?.account_number || '');
   const [bankIban, setBankIban] = useState(settings?.paymentSettings?.bank_transfer?.iban || '');
 
-  const [receiptRequired, setReceiptRequired] = useState(settings?.paymentSettings?.receipt_required ?? false);
   const [paymentInstructions, setPaymentInstructions] = useState(
     settings?.paymentSettings?.instructions || ''
   );
@@ -439,8 +446,11 @@ export function SettingsPage() {
     setArea(src?.area || srcWorkspace.area);
     setCity(src?.city || srcWorkspace.city);
     setDescription(src?.description !== undefined ? src.description : (srcWorkspace.description || ''));
-    setOpeningTime(src?.openingTime !== undefined ? (src.openingTime || '') : (srcWorkspace.openingTime || ''));
-    setClosingTime(src?.closingTime !== undefined ? (src.closingTime || '') : (srcWorkspace.closingTime || ''));
+    setHours(buildWeek(src?.hours ?? srcWorkspace.hours, {
+      open: src?.openingTime24h !== undefined ? src.openingTime24h : srcWorkspace.openingTime24h,
+      close: src?.closingTime24h !== undefined ? src.closingTime24h : srcWorkspace.closingTime24h,
+    }));
+    setHoursChanged(false);
     setDeliveryFee(src?.deliveryFee !== undefined ? src.deliveryFee : (srcWorkspace.deliveryFee ?? null));
     setMinOrder(src?.minOrder !== undefined ? src.minOrder : (srcWorkspace.minOrder ?? null));
     setPrepTimeMinutes(src?.prepTimeMinutes !== undefined ? Number(src.prepTimeMinutes) : (srcWorkspace.prepTimeMinutes ?? 20));
@@ -469,7 +479,6 @@ export function SettingsPage() {
       setBankNumber(ps.bank_transfer?.account_number || '');
       setBankIban(ps.bank_transfer?.iban || '');
 
-      setReceiptRequired(ps.receipt_required ?? false);
       if (ps.instructions !== undefined) {
         setPaymentInstructions(ps.instructions || '');
       }
@@ -495,6 +504,8 @@ export function SettingsPage() {
         setAllowHumanTakeover(src.allowHumanTakeover);
       }
       if (src.fallbackMessage !== undefined) setFallbackMessage(src.fallbackMessage || '');
+      if (src.aiOnlyDuringOpenHours !== undefined) setAiOnlyDuringOpenHours(Boolean(src.aiOnlyDuringOpenHours));
+      if (src.voiceNoteMessage !== undefined) setVoiceNoteMessage(src.voiceNoteMessage || '');
     }
   }, []);
 
@@ -582,6 +593,12 @@ export function SettingsPage() {
   const [allowHumanTakeover, setAllowHumanTakeover] = useState(
     settings?.allowHumanTakeover ?? currentWorkspace.allowHumanTakeover ?? true
   );
+  const [aiOnlyDuringOpenHours, setAiOnlyDuringOpenHours] = useState<boolean>(
+    Boolean(settings?.aiOnlyDuringOpenHours ?? currentWorkspace.aiOnlyDuringOpenHours ?? false)
+  );
+  const [voiceNoteMessage, setVoiceNoteMessage] = useState<string>(
+    settings?.voiceNoteMessage || currentWorkspace.voiceNoteMessage || ''
+  );
   const [fallbackMessage, setFallbackMessage] = useState(
     settings?.fallbackMessage || currentWorkspace.fallbackMessage || ''
   );
@@ -592,6 +609,15 @@ export function SettingsPage() {
 
     const isOwner = String(currentUser?.role || '').toLowerCase() === 'owner' || Boolean(currentUser?.is_superadmin);
 
+    const hoursProblem = hoursChanged ? weekProblem(hours) : null;
+    if (hoursProblem) {
+      setSaveError(hoursProblem);
+      toast.error(hoursProblem);
+      setIsSaving(false);
+
+      return;
+    }
+
     const payload: Record<string, any> = {
       phone,
       whatsappPhone,
@@ -600,8 +626,6 @@ export function SettingsPage() {
       area,
       city,
       description,
-      openingTime: openingTime || null,
-      closingTime: closingTime || null,
       deliveryFee: deliveryFee !== null && deliveryFee !== undefined && deliveryFee !== ('' as any) ? Number(deliveryFee) : null,
       minOrder: minOrder !== null && minOrder !== undefined && minOrder !== ('' as any) ? Number(minOrder) : null,
       prepTimeMinutes: Number(prepTimeMinutes),
@@ -609,6 +633,10 @@ export function SettingsPage() {
       takeawayEnabled,
       dineInEnabled,
     };
+
+    if (hoursChanged) {
+      payload.hours = hours;
+    }
 
     if (isOwner) {
       payload.name = businessName;
@@ -666,7 +694,6 @@ export function SettingsPage() {
         account_number: bankNumber,
         iban: bankIban,
       },
-      receipt_required: receiptRequired,
       instructions: paymentInstructions,
       default_payment_method: targetDefault,
     };
@@ -708,6 +735,8 @@ export function SettingsPage() {
       aiLanguages,
       aiActive,
       allowHumanTakeover,
+      aiOnlyDuringOpenHours,
+      voiceNoteMessage: voiceNoteMessage.trim() || null,
       fallbackMessage,
     };
 
@@ -1014,41 +1043,27 @@ export function SettingsPage() {
                 />
               </div>
 
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between">
-                  <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block">
-                    Opening Time
-                  </label>
-                  {openingTime && (
-                    <span className="text-[10px] font-bold text-[#16A34A] bg-emerald-50 px-2 py-0.5 rounded-md border border-emerald-200/50">
-                      {format12HourTime(openingTime)}
-                    </span>
-                  )}
-                </div>
-                <Input
-                  type="time"
-                  value={openingTime}
-                  onChange={(e) => { setOpeningTime(e.target.value); setIsProfileDirty(true); }}
-                  className="h-11 px-3.5 rounded-xl border border-slate-200 bg-white text-slate-900 text-sm focus:border-[#16A34A] focus:ring-1 focus:ring-[#16A34A] shadow-xs"
-                />
-              </div>
-
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between">
-                  <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block">
-                    Closing Time
-                  </label>
-                  {closingTime && (
-                    <span className="text-[10px] font-bold text-[#16A34A] bg-emerald-50 px-2 py-0.5 rounded-md border border-emerald-200/50">
-                      {format12HourTime(closingTime)}
-                    </span>
-                  )}
-                </div>
-                <Input
-                  type="time"
-                  value={closingTime}
-                  onChange={(e) => { setClosingTime(e.target.value); setIsProfileDirty(true); }}
-                  className="h-11 px-3.5 rounded-xl border border-slate-200 bg-white text-slate-900 text-sm focus:border-[#16A34A] focus:ring-1 focus:ring-[#16A34A] shadow-xs"
+              <div className="space-y-2 sm:col-span-2">
+                <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block">
+                  Opening hours
+                </label>
+                <p className="text-[11px] leading-snug text-slate-500">
+                  Your assistant tells customers whether you are open from this schedule, and orders are refused while you are closed.
+                </p>
+                {hoursAreDefault && !hoursChanged && (
+                  <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] text-amber-800">
+                    These are the starting hours (12:00 PM to 12:00 AM, every day). Set your real opening hours below so your
+                    assistant and your orders follow them.
+                  </p>
+                )}
+                {!hoursConfigured && !hoursChanged && (
+                  <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] text-amber-800">
+                    Opening hours are not set yet. Until you save them, customers cannot place new orders.
+                  </p>
+                )}
+                <WeeklyHoursEditor
+                  value={hours}
+                  onChange={(week) => { setHours(week); setHoursChanged(true); setIsProfileDirty(true); }}
                 />
               </div>
 
@@ -2262,24 +2277,6 @@ export function SettingsPage() {
 
               {/* General Payment Policies */}
               <div className="pt-2 space-y-4">
-                <div className="p-4 sm:p-5 rounded-2xl border border-slate-200/80 bg-white space-y-3">
-                  <div className="flex items-center justify-between">
-                    <div className="space-y-0.5">
-                      <div className="flex items-center gap-2 font-bold text-xs sm:text-sm text-slate-900">
-                        <Receipt className="w-4 h-4 text-[#16A34A]" />
-                        <span>Require Payment Receipt / Screenshot</span>
-                      </div>
-                      <p className="text-xs text-slate-500">
-                        Instruct AI bot to ask customers for a payment screenshot/receipt after digital transfers
-                      </p>
-                    </div>
-                    <Switch
-                      checked={receiptRequired}
-                      onCheckedChange={(val) => { setReceiptRequired(val); setIsPaymentsDirty(true); }}
-                    />
-                  </div>
-                </div>
-
                 <div className="space-y-1.5">
                   <label className="text-[11px] font-bold uppercase text-slate-500 block">
                     Payment Instructions for Customers
@@ -2474,6 +2471,22 @@ export function SettingsPage() {
                   </div>
                   <Switch checked={allowHumanTakeover} onCheckedChange={(val) => { setAllowHumanTakeover(val); setIsAiDirty(true); }} />
                 </div>
+
+                <div className="flex items-center justify-between pt-3 border-t border-slate-200/60">
+                  <div>
+                    <span className="font-semibold text-xs sm:text-sm text-slate-900 block">
+                      Reply only during opening hours
+                    </span>
+                    <span className="text-xs text-slate-500">
+                      When your business is closed, the AI stays quiet and customers get the Fallback Message below (once an hour per chat). Off by default; needs opening and closing times in Business Profile.
+                    </span>
+                  </div>
+                  <Switch
+                    aria-label="Reply only during opening hours"
+                    checked={aiOnlyDuringOpenHours}
+                    onCheckedChange={(val) => { setAiOnlyDuringOpenHours(val); setIsAiDirty(true); }}
+                  />
+                </div>
               </div>
 
               {/* Fallback Message */}
@@ -2487,6 +2500,25 @@ export function SettingsPage() {
                   onChange={(e) => { setFallbackMessage(e.target.value); setIsAiDirty(true); }}
                   className="w-full text-xs p-3.5 rounded-xl border border-slate-200 bg-white text-slate-900 outline-none focus:border-[#16A34A] focus:ring-1 focus:ring-[#16A34A] shadow-xs"
                 />
+              </div>
+
+              {/* Voice note reply */}
+              <div className="space-y-1.5">
+                <label htmlFor="voice-note-message" className="text-[11px] font-bold uppercase text-slate-500 block">
+                  Voice Note Reply
+                </label>
+                <textarea
+                  id="voice-note-message"
+                  rows={2}
+                  maxLength={500}
+                  value={voiceNoteMessage}
+                  placeholder="Leave empty to use the built-in reply (asks the customer to type instead)."
+                  onChange={(e) => { setVoiceNoteMessage(e.target.value); setIsAiDirty(true); }}
+                  className="w-full text-xs p-3.5 rounded-xl border border-slate-200 bg-white text-slate-900 outline-none focus:border-[#16A34A] focus:ring-1 focus:ring-[#16A34A] shadow-xs"
+                />
+                <span className="text-xs text-slate-500 block">
+                  Sent when a customer sends a voice note. The AI cannot listen to voice notes yet.
+                </span>
               </div>
             </div>
 

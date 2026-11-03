@@ -61,6 +61,8 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  Loader2,
+  RefreshCw,
 } from 'lucide-react';
 import { cn } from '../../lib/utils';
 import { useWorkspaceStore } from '../../store/workspace.store';
@@ -132,6 +134,22 @@ export function isExactPhoneMatch(a?: string | null, b?: string | null): boolean
   return normA === normB;
 }
 
+interface FailedMessageDraft {
+  conversationId: string;
+  text: string;
+  image: File | null;
+  replyingTo: ChatMessage | null;
+  failedAt: number;
+  clientMessageId?: string;
+}
+
+function generateClientMessageId(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return 'msg_' + crypto.randomUUID();
+  }
+  return 'msg_' + Date.now() + '_' + Math.random().toString(36).substring(2, 11);
+}
+
 export function WhatsAppInbox() {
   const [searchParams, setSearchParams] = useSearchParams();
   const targetCustomerId = searchParams.get('customer');
@@ -162,6 +180,9 @@ export function WhatsAppInbox() {
     pagination,
     isLoading: isInboxLoading,
     isFetching: isInboxFetching,
+    isError: isInboxError,
+    error: inboxError,
+    refetch: refetchConversations,
     sendMessage,
     createTestConversation,
     isCreatingTest,
@@ -189,9 +210,23 @@ export function WhatsAppInbox() {
 
   const { customers } = useCustomers();
   const { openOrderDetail, openBookingDetail, openAppointmentDetail, openInquiryDetail } = useUIStore();
-  const { currentWorkspace } = useWorkspaceStore();
+  const { currentWorkspace, currentUser, businesses } = useWorkspaceStore();
   const config = getVerticalConfig(currentWorkspace.vertical);
   const customerAdapter = getCustomerContextAdapter(currentWorkspace.vertical);
+
+  // INB-10: Determine permitted role for active workspace
+  // Privileged Inbox permissions are resolved strictly from verified membership matching active workspace ID
+  // If no matching membership exists, deny destructive Inbox UI permissions.
+  // Never fall back to an unrelated workspace's currentUser.role.
+  const isUserInitialized = Boolean(currentUser?.id && currentWorkspace?.id);
+  const activeBizMembership = businesses?.find((b) => b.id === currentWorkspace.id);
+  const resolvedRole = activeBizMembership?.role ?? null;
+
+  const canManageInbox = Boolean(
+    isUserInitialized &&
+    activeBizMembership &&
+    (resolvedRole === 'owner' || resolvedRole === 'manager')
+  );
 
   const [activeConvId, setActiveConvId] = useState<string>('');
   const [showMobileChat, setShowMobileChat] = useState(false);
@@ -228,6 +263,57 @@ export function WhatsAppInbox() {
   const prevActiveConvIdRef = useRef<string>('');
   const prevLastMessageKeyRef = useRef<string>('');
   const seenMessageIdsRef = useRef<Set<string>>(new Set());
+  const contextRequestIdRef = useRef<number>(0);
+  const activeConvIdRef = useRef<string>('');
+  const inputTextRef = useRef<string>('');
+  const selectedImageRef = useRef<File | null>(null);
+  const imagePreviewUrlRef = useRef<string | null>(null);
+  const replyingToRef = useRef<ChatMessage | null>(null);
+  const conversationDraftsRef = useRef<
+    Map<string, { text: string; image: File | null; replyingTo: ChatMessage | null }>
+  >(new Map());
+  const [failedDrafts, setFailedDrafts] = useState<Record<string, FailedMessageDraft>>({});
+  const failedDraftsRef = useRef<Map<string, FailedMessageDraft>>(new Map());
+  const pendingSendsRef = useRef<Set<string>>(new Set());
+  const [pendingSendConvIds, setPendingSendConvIds] = useState<Set<string>>(new Set());
+  const conversationClientMessageIdRef = useRef<Map<string, string>>(new Map());
+  const manuallyUnreadActiveConvIdRef = useRef<string | null>(null);
+
+  const setConversationFailedDraft = (convId: string, draft: FailedMessageDraft | null) => {
+    if (draft) {
+      failedDraftsRef.current.set(convId, draft);
+      setFailedDrafts((prev) => ({ ...prev, [convId]: draft }));
+    } else {
+      failedDraftsRef.current.delete(convId);
+      setFailedDrafts((prev) => {
+        if (!prev[convId]) return prev;
+        const next = { ...prev };
+        delete next[convId];
+        return next;
+      });
+    }
+  };
+
+  // INB-10: Guard against stale selection or modals on role / workspace switch
+  const prevWorkspaceIdRef = useRef(currentWorkspace.id);
+  const prevCanManageInboxRef = useRef(canManageInbox);
+
+  useEffect(() => {
+    const workspaceChanged = prevWorkspaceIdRef.current !== currentWorkspace.id;
+    const canManageChanged = prevCanManageInboxRef.current !== canManageInbox;
+    prevWorkspaceIdRef.current = currentWorkspace.id;
+    prevCanManageInboxRef.current = canManageInbox;
+
+    if (!canManageInbox || workspaceChanged || canManageChanged) {
+      if (!canManageInbox || workspaceChanged) {
+        setClearModalConv(null);
+        setBlockModalData(null);
+        setIsBulkDeleteModalOpen(false);
+        setIsSelectionMode(false);
+        setSelectedMessageIds([]);
+      }
+    }
+  }, [canManageInbox, currentWorkspace.id]);
 
   const hasTargetParam = Boolean(targetCustomerId || targetConvId || targetPhone);
 
@@ -385,6 +471,10 @@ export function WhatsAppInbox() {
     (selectedConv?.id === activeConvId ? selectedConv : null) ||
     (hasTargetParam ? null : conversations[0] || null);
 
+  activeConvIdRef.current = activeConv?.id || '';
+
+  const activeFailedDraft = activeConv?.id ? failedDrafts[activeConv.id] || null : null;
+
   const activeCustomerDetailQuery = useCustomerDetail(
     activeConv?.customerId && !activeConv.isTest ? activeConv.customerId : null
   );
@@ -409,12 +499,19 @@ export function WhatsAppInbox() {
   // Fetch dedicated message thread & merge with loaded historical context messages
   const threadMessagesQuery = useConversationMessages(activeConv?.id || null, { polling: true });
 
-  const allMessagesMap = new Map<string, ChatMessage>();
-  (threadMessagesQuery.data && threadMessagesQuery.data.length > 0
+  // A successfully resolved thread query (even if empty []) is authoritative.
+  // Fall back to activeConv.messages only during initial uninitialized load before query resolves.
+  const threadMessages = threadMessagesQuery.data !== undefined
     ? threadMessagesQuery.data
-    : activeConv?.messages || []
-  ).forEach((m) => allMessagesMap.set(m.id, m));
-  extraMessages.forEach((m) => allMessagesMap.set(m.id, m));
+    : (activeConv?.messages || []);
+
+  const allMessagesMap = new Map<string, ChatMessage>();
+  threadMessages.forEach((m) => allMessagesMap.set(m.id, m));
+  extraMessages.forEach((m) => {
+    if (!m.conversationId || m.conversationId === activeConv?.id) {
+      allMessagesMap.set(m.id, m);
+    }
+  });
   const rawMessages = Array.from(allMessagesMap.values());
 
   // Guarantee chronological ascending order (oldest at top, newest at bottom)
@@ -454,22 +551,35 @@ export function WhatsAppInbox() {
     }
 
     if (!activeConv) return;
+    const targetConvId = activeConv.id;
+    const currentReqId = ++contextRequestIdRef.current;
     try {
-      const context = await conversationsApi.getMessageContext(activeConv.id, targetMsg.id, {
+      const context = await conversationsApi.getMessageContext(targetConvId, targetMsg.id, {
         before: 25,
         after: 25,
       });
 
+      // Guard: Discard late response if thread switched, cleared, or superseded
+      if (contextRequestIdRef.current !== currentReqId || activeConvIdRef.current !== targetConvId) {
+        return;
+      }
+
       setExtraMessages((prev) => {
         const map = new Map<string, ChatMessage>();
         prev.forEach((m) => map.set(m.id, m));
-        context.messages.forEach((m) => map.set(m.id, m));
+        context.messages.forEach((m) => {
+          map.set(m.id, {
+            ...m,
+            conversationId: m.conversationId || targetConvId,
+          });
+        });
         return Array.from(map.values());
       });
       setIsViewingHistoryContext(true);
 
       requestAnimationFrame(() => {
         setTimeout(() => {
+          if (contextRequestIdRef.current !== currentReqId || activeConvIdRef.current !== targetConvId) return;
           setHighlightedMessageId(targetMsg.id);
           const el = document.getElementById(`chat-msg-${targetMsg.id}`);
           if (el) {
@@ -479,7 +589,9 @@ export function WhatsAppInbox() {
         }, 120);
       });
     } catch (err: any) {
-      toast.error(err.message || 'Failed to load message context');
+      if (contextRequestIdRef.current === currentReqId && activeConvIdRef.current === targetConvId) {
+        toast.error(err.message || 'Failed to load message context');
+      }
     }
   };
 
@@ -497,10 +609,12 @@ export function WhatsAppInbox() {
       }
     }
     requestAnimationFrame(() => {
-      messagesEndRef.current?.scrollIntoView({
-        block: 'end',
-        behavior: instant ? 'auto' : 'smooth',
-      });
+      if (typeof messagesEndRef.current?.scrollIntoView === 'function') {
+        messagesEndRef.current.scrollIntoView({
+          block: 'end',
+          behavior: instant ? 'auto' : 'smooth',
+        });
+      }
       requestAnimationFrame(() => {
         if (messagesContainerRef.current) {
           messagesContainerRef.current.scrollTop = messagesContainerRef.current.scrollHeight;
@@ -520,13 +634,18 @@ export function WhatsAppInbox() {
 
     const isThreadChanged = prevActiveConvIdRef.current !== activeConv.id;
     const isNewMessage = prevLastMessageKeyRef.current !== lastMessageKey;
+    const prevConvId = prevActiveConvIdRef.current;
 
     prevActiveConvIdRef.current = activeConv.id;
+    activeConvIdRef.current = activeConv.id;
     prevLastMessageKeyRef.current = lastMessageKey;
 
     if (isThreadChanged) {
+      if (manuallyUnreadActiveConvIdRef.current && manuallyUnreadActiveConvIdRef.current !== activeConv.id) {
+        manuallyUnreadActiveConvIdRef.current = null;
+      }
+      contextRequestIdRef.current++;
       seenMessageIdsRef.current = new Set(sortedMessages.map((m) => m.id));
-      setReplyingTo(null);
       setIsSelectionMode(false);
       setSelectedMessageIds([]);
       setIsMessageSearchOpen(false);
@@ -535,10 +654,122 @@ export function WhatsAppInbox() {
       setIsViewingHistoryContext(false);
       setHighlightedMessageId(null);
       scrollToBottom(true);
+
+      // Save previous conversation draft before switching away
+      if (prevConvId && prevConvId !== activeConv.id) {
+        if (inputTextRef.current.trim() || selectedImageRef.current || replyingToRef.current) {
+          conversationDraftsRef.current.set(prevConvId, {
+            text: inputTextRef.current,
+            image: selectedImageRef.current,
+            replyingTo: replyingToRef.current,
+          });
+        } else {
+          conversationDraftsRef.current.delete(prevConvId);
+        }
+      }
+
+      // Revoke any previous image preview object URL from previous conversation
+      if (imagePreviewUrlRef.current) {
+        URL.revokeObjectURL(imagePreviewUrlRef.current);
+        imagePreviewUrlRef.current = null;
+        setImagePreviewUrl(null);
+      }
+
+      // Check drafts for newly activated conversation
+      const failedDraft = failedDraftsRef.current.get(activeConv.id);
+      const regularDraft = conversationDraftsRef.current.get(activeConv.id);
+
+      const hasFailedDraft = Boolean(
+        failedDraft && (failedDraft.text.trim() || failedDraft.image || failedDraft.replyingTo)
+      );
+      const hasRegularDraft = Boolean(
+        regularDraft && (regularDraft.text.trim() || regularDraft.image || regularDraft.replyingTo)
+      );
+
+      if (hasFailedDraft && hasRegularDraft) {
+        // BOTH exist:
+        // 1. Preserve newer regular draft in composer
+        setInputText(regularDraft!.text || '');
+        inputTextRef.current = regularDraft!.text || '';
+
+        setSelectedImage(regularDraft!.image);
+        selectedImageRef.current = regularDraft!.image;
+        if (regularDraft!.image) {
+          const url = URL.createObjectURL(regularDraft!.image);
+          setImagePreviewUrl(url);
+          imagePreviewUrlRef.current = url;
+        } else {
+          setImagePreviewUrl(null);
+          imagePreviewUrlRef.current = null;
+        }
+
+        setReplyingTo(regularDraft!.replyingTo);
+        replyingToRef.current = regularDraft!.replyingTo;
+
+        // 2. Preserve older failed draft in failedDrafts for explicit recovery affordance (do NOT delete)
+      } else if (hasFailedDraft && !hasRegularDraft) {
+        // ONLY failed draft exists:
+        // Preserve standard recovery behavior: restore into composer and remove from failed store
+        setInputText(failedDraft!.text || '');
+        inputTextRef.current = failedDraft!.text || '';
+
+        setSelectedImage(failedDraft!.image);
+        selectedImageRef.current = failedDraft!.image;
+        if (failedDraft!.image) {
+          const url = URL.createObjectURL(failedDraft!.image);
+          setImagePreviewUrl(url);
+          imagePreviewUrlRef.current = url;
+        } else {
+          setImagePreviewUrl(null);
+          imagePreviewUrlRef.current = null;
+        }
+
+        setReplyingTo(failedDraft!.replyingTo);
+        replyingToRef.current = failedDraft!.replyingTo;
+
+        setConversationFailedDraft(activeConv.id, null);
+      } else if (hasRegularDraft) {
+        // ONLY regular draft exists: restore it
+        setInputText(regularDraft!.text || '');
+        inputTextRef.current = regularDraft!.text || '';
+
+        setSelectedImage(regularDraft!.image);
+        selectedImageRef.current = regularDraft!.image;
+        if (regularDraft!.image) {
+          const url = URL.createObjectURL(regularDraft!.image);
+          setImagePreviewUrl(url);
+          imagePreviewUrlRef.current = url;
+        } else {
+          setImagePreviewUrl(null);
+          imagePreviewUrlRef.current = null;
+        }
+
+        setReplyingTo(regularDraft!.replyingTo);
+        replyingToRef.current = regularDraft!.replyingTo;
+      } else {
+        // Neither exists: clear composer
+        setInputText('');
+        inputTextRef.current = '';
+        setSelectedImage(null);
+        selectedImageRef.current = null;
+        setImagePreviewUrl(null);
+        imagePreviewUrlRef.current = null;
+        setReplyingTo(null);
+        replyingToRef.current = null;
+      }
     } else if (isNewMessage && !isViewingHistoryContext) {
       scrollToBottom(false);
     }
   }, [activeConv?.id, lastMessageKey, sortedMessages.length, isViewingHistoryContext]);
+
+  // Clean up any remaining object URL on unmount
+  useEffect(() => {
+    return () => {
+      if (imagePreviewUrlRef.current) {
+        URL.revokeObjectURL(imagePreviewUrlRef.current);
+      }
+    };
+  }, []);
 
   // Mark rendered messages as seen
   useEffect(() => {
@@ -556,7 +787,19 @@ export function WhatsAppInbox() {
 
   // Mark read when selecting an unread conversation
   useEffect(() => {
-    if (activeConv?.id && (activeConv.unreadCount > 0 || activeConv.isManuallyUnread)) {
+    if (!activeConv?.id) return;
+
+    // Guard: When operator manually marks the active conversation unread, preserve it while active
+    if (manuallyUnreadActiveConvIdRef.current === activeConv.id) {
+      // If a real incoming message arrives (unreadCount > 0), clear suppression and allow auto-read
+      if (activeConv.unreadCount > 0) {
+        manuallyUnreadActiveConvIdRef.current = null;
+      } else {
+        return;
+      }
+    }
+
+    if (activeConv.unreadCount > 0 || activeConv.isManuallyUnread) {
       markAsRead(activeConv.id).catch((err) => {
         console.warn(`[Inbox] Auto markAsRead rejected for conversation ${activeConv.id}:`, err);
       });
@@ -564,9 +807,13 @@ export function WhatsAppInbox() {
   }, [activeConv?.id, activeConv?.unreadCount, activeConv?.isManuallyUnread, markAsRead]);
 
   const handleCreateTest = async () => {
+    if (!canManageInbox) {
+      return;
+    }
     try {
       const newConv = await createTestConversation();
       if (newConv?.id) {
+        activeConvIdRef.current = newConv.id;
         setActiveConvId(newConv.id);
         setShowMobileChat(true);
         setSearchParams({ conversation: newConv.id }, { replace: true });
@@ -580,16 +827,27 @@ export function WhatsAppInbox() {
   const handleImageChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (file) {
+      if (imagePreviewUrlRef.current) {
+        URL.revokeObjectURL(imagePreviewUrlRef.current);
+      }
       setSelectedImage(file);
-      setImagePreviewUrl(URL.createObjectURL(file));
+      selectedImageRef.current = file;
+      const url = URL.createObjectURL(file);
+      setImagePreviewUrl(url);
+      imagePreviewUrlRef.current = url;
     }
   };
 
   const clearImage = () => {
     setSelectedImage(null);
+    selectedImageRef.current = null;
     if (imagePreviewUrl) {
       URL.revokeObjectURL(imagePreviewUrl);
       setImagePreviewUrl(null);
+    }
+    if (imagePreviewUrlRef.current) {
+      URL.revokeObjectURL(imagePreviewUrlRef.current);
+      imagePreviewUrlRef.current = null;
     }
     if (fileInputRef.current) {
       fileInputRef.current.value = '';
@@ -618,30 +876,198 @@ export function WhatsAppInbox() {
     if (!isHumanMode && !activeConv?.isTest) return;
     if ((!inputText.trim() && !selectedImage) || !activeConv) return;
 
-    const text = inputText;
-    const imageToSend = selectedImage;
+    const targetConvId = activeConv.id;
+
+    // Synchronous pending guard to prevent rapid double-click or repeated Enter submissions
+    if (pendingSendsRef.current.has(targetConvId)) {
+      return;
+    }
+    pendingSendsRef.current.add(targetConvId);
+    setPendingSendConvIds(new Set(pendingSendsRef.current));
+
+    // 1. Capture ownership and payload at submission time
+    const textToSend = inputTextRef.current || inputText;
+    const imageToSend = selectedImageRef.current || selectedImage;
+    const replyingToSend = replyingToRef.current || replyingTo;
+
+    // Stable request identity: reuse existing clientMessageId if retrying, else generate fresh
+    const existingFailed = failedDraftsRef.current.get(targetConvId);
+    let clientMsgId = conversationClientMessageIdRef.current.get(targetConvId);
+    if (!clientMsgId) {
+      if (
+        existingFailed &&
+        existingFailed.text === textToSend &&
+        existingFailed.image === imageToSend &&
+        existingFailed.clientMessageId
+      ) {
+        clientMsgId = existingFailed.clientMessageId;
+      } else {
+        clientMsgId = generateClientMessageId();
+      }
+      conversationClientMessageIdRef.current.set(targetConvId, clientMsgId);
+    }
+
+    // Immediately clear active composer and draft store for this conversation
     setInputText('');
+    inputTextRef.current = '';
     clearImage();
     setReplyingTo(null);
+    replyingToRef.current = null;
+
+    conversationDraftsRef.current.delete(targetConvId);
+    // If the message being sent matches the stored failed draft, clear it from failed drafts
+    if (existingFailed && existingFailed.text === textToSend && existingFailed.image === imageToSend) {
+      setConversationFailedDraft(targetConvId, null);
+    }
 
     const sender = isHumanMode ? 'operator' : activeConv.isTest ? 'customer' : 'operator';
 
     try {
       await sendMessage({
-        conversationId: activeConv.id,
-        content: text,
+        conversationId: targetConvId,
+        content: textToSend,
         sender,
         image: imageToSend,
+        clientMessageId: clientMsgId,
       });
-      scrollToBottom(false);
-    } catch (err: any) {
-      setInputText(text);
-      if (imageToSend) {
-        setSelectedImage(imageToSend);
-        setImagePreviewUrl(URL.createObjectURL(imageToSend));
+
+      // Clear stable operation ID on confirmed success so next intentional message gets a new ID
+      conversationClientMessageIdRef.current.delete(targetConvId);
+
+      // 3. Safe successful send: only scroll if operator is still viewing this exact conversation
+      if (activeConvIdRef.current === targetConvId) {
+        scrollToBottom(false);
       }
+    } catch (err: any) {
+      // 2. Safe failure recovery:
+      const isStillActive = activeConvIdRef.current === targetConvId;
+
+      if (isStillActive) {
+        // Operator is still in the same conversation:
+        const hasNewerContent = Boolean(
+          inputTextRef.current.trim() || selectedImageRef.current || replyingToRef.current
+        );
+
+        if (!hasNewerContent) {
+          // No newer content typed: restore directly into composer
+          setInputText(textToSend);
+          inputTextRef.current = textToSend;
+
+          if (imageToSend) {
+            setSelectedImage(imageToSend);
+            selectedImageRef.current = imageToSend;
+            const url = URL.createObjectURL(imageToSend);
+            setImagePreviewUrl(url);
+            imagePreviewUrlRef.current = url;
+          }
+
+          if (replyingToSend) {
+            setReplyingTo(replyingToSend);
+            replyingToRef.current = replyingToSend;
+          }
+
+          setConversationFailedDraft(targetConvId, {
+            conversationId: targetConvId,
+            text: textToSend,
+            image: imageToSend,
+            replyingTo: replyingToSend,
+            failedAt: Date.now(),
+            clientMessageId: clientMsgId,
+          });
+        } else {
+          // Newer text/image exists; preserve failed draft in failed store without overwriting composer
+          setConversationFailedDraft(targetConvId, {
+            conversationId: targetConvId,
+            text: textToSend,
+            image: imageToSend,
+            replyingTo: replyingToSend,
+            failedAt: Date.now(),
+            clientMessageId: clientMsgId,
+          });
+        }
+      } else {
+        // Operator switched to another conversation:
+        // NEVER restore text, image, or reply into the other conversation's composer!
+        // Preserve failed draft for safe retry when original conversation is reopened
+        setConversationFailedDraft(targetConvId, {
+          conversationId: targetConvId,
+          text: textToSend,
+          image: imageToSend,
+          replyingTo: replyingToSend,
+          failedAt: Date.now(),
+          clientMessageId: clientMsgId,
+        });
+      }
+
       toast.error(err.message || 'Failed to send message. Please try again.');
+    } finally {
+      pendingSendsRef.current.delete(targetConvId);
+      setPendingSendConvIds(new Set(pendingSendsRef.current));
     }
+  };
+
+  const handleRestoreFailedDraft = () => {
+    if (!activeConv?.id) return;
+    const failedDraft = failedDraftsRef.current.get(activeConv.id);
+    if (!failedDraft) return;
+
+    const currentComposerText = inputTextRef.current;
+    const currentComposerImage = selectedImageRef.current;
+    const currentComposerReplyingTo = replyingToRef.current;
+    const hasCurrentComposerContent = Boolean(
+      currentComposerText.trim() || currentComposerImage || currentComposerReplyingTo
+    );
+
+    if (imagePreviewUrlRef.current) {
+      URL.revokeObjectURL(imagePreviewUrlRef.current);
+      imagePreviewUrlRef.current = null;
+      setImagePreviewUrl(null);
+    }
+
+    setInputText(failedDraft.text || '');
+    inputTextRef.current = failedDraft.text || '';
+
+    setSelectedImage(failedDraft.image);
+    selectedImageRef.current = failedDraft.image;
+    if (failedDraft.image) {
+      const url = URL.createObjectURL(failedDraft.image);
+      setImagePreviewUrl(url);
+      imagePreviewUrlRef.current = url;
+    } else {
+      setImagePreviewUrl(null);
+      imagePreviewUrlRef.current = null;
+    }
+
+    setReplyingTo(failedDraft.replyingTo);
+    replyingToRef.current = failedDraft.replyingTo;
+
+    if (failedDraft.clientMessageId) {
+      conversationClientMessageIdRef.current.set(activeConv.id, failedDraft.clientMessageId);
+    }
+
+    if (hasCurrentComposerContent) {
+      const alternateDraft: FailedMessageDraft = {
+        conversationId: activeConv.id,
+        text: currentComposerText,
+        image: currentComposerImage,
+        replyingTo: currentComposerReplyingTo,
+        failedAt: Date.now(),
+      };
+      conversationDraftsRef.current.set(activeConv.id, {
+        text: currentComposerText,
+        image: currentComposerImage,
+        replyingTo: currentComposerReplyingTo,
+      });
+      setConversationFailedDraft(activeConv.id, alternateDraft);
+    } else {
+      setConversationFailedDraft(activeConv.id, null);
+    }
+  };
+
+  const handleDismissFailedDraft = () => {
+    if (!activeConv?.id) return;
+    conversationClientMessageIdRef.current.delete(activeConv.id);
+    setConversationFailedDraft(activeConv.id, null);
   };
 
   const handleTakeover = async () => {
@@ -712,9 +1138,17 @@ export function WhatsAppInbox() {
   const handleToggleReadStatus = async (conv: Conversation) => {
     try {
       if (conv.isManuallyUnread || conv.unreadCount > 0) {
+        if (manuallyUnreadActiveConvIdRef.current === conv.id) {
+          manuallyUnreadActiveConvIdRef.current = null;
+        }
+        setSelectedConv((prev) => (prev && prev.id === conv.id ? { ...prev, isManuallyUnread: false, unreadCount: 0 } : prev));
         await markAsRead(conv.id);
         toast.success('Marked as read');
       } else {
+        if (activeConvIdRef.current === conv.id) {
+          manuallyUnreadActiveConvIdRef.current = conv.id;
+        }
+        setSelectedConv((prev) => (prev && prev.id === conv.id ? { ...prev, isManuallyUnread: true } : prev));
         await markAsUnread(conv.id);
         toast.success('Marked as unread');
       }
@@ -724,7 +1158,10 @@ export function WhatsAppInbox() {
   };
 
   const handleConfirmBlock = async () => {
-    if (!blockModalData) return;
+    if (!canManageInbox || !blockModalData) {
+      setBlockModalData(null);
+      return;
+    }
     try {
       if (blockModalData.isBlock) {
         await blockConversation(blockModalData.conv.id);
@@ -741,9 +1178,50 @@ export function WhatsAppInbox() {
   };
 
   const handleConfirmClearChat = async () => {
-    if (!clearModalConv) return;
+    if (!canManageInbox || !clearModalConv) {
+      setClearModalConv(null);
+      return;
+    }
+    const targetConvId = clearModalConv.id;
     try {
-      await clearChat(clearModalConv.id);
+      await clearChat(targetConvId);
+
+      // Invalidate any in-flight historical context fetch
+      contextRequestIdRef.current++;
+
+      // Only reset visible thread state if the cleared conversation is still the active conversation
+      if (activeConvIdRef.current === targetConvId) {
+        setExtraMessages([]);
+        setHighlightedMessageId(null);
+        setIsViewingHistoryContext(false);
+        setSelectedMessageIds([]);
+        setIsSelectionMode(false);
+        setReplyingTo(null);
+        replyingToRef.current = null;
+        setIsMessageSearchOpen(false);
+        setMessageSearchQuery('');
+        setInputText('');
+        inputTextRef.current = '';
+        clearImage();
+      }
+
+      // Delete any saved drafts or failed drafts for this cleared conversation
+      conversationDraftsRef.current.delete(targetConvId);
+      setConversationFailedDraft(targetConvId, null);
+
+      // Update selectedConv metadata if it matches the cleared conversation
+      setSelectedConv((prev) => {
+        if (prev && prev.id === targetConvId) {
+          return {
+            ...prev,
+            messages: [],
+            lastMessage: '',
+            clearedAt: new Date().toISOString(),
+          };
+        }
+        return prev;
+      });
+
       toast.success('Chat history cleared from OrderPilot');
     } catch (err: any) {
       toast.error(err.message || 'Failed to clear chat');
@@ -753,12 +1231,14 @@ export function WhatsAppInbox() {
   };
 
   const handleToggleSelectMessage = (msgId: string) => {
+    if (!canManageInbox) return;
     setSelectedMessageIds((prev) =>
       prev.includes(msgId) ? prev.filter((id) => id !== msgId) : [...prev, msgId]
     );
   };
 
   const handleSelectAllMessages = () => {
+    if (!canManageInbox) return;
     if (selectedMessageIds.length === sortedMessages.length) {
       setSelectedMessageIds([]);
     } else {
@@ -767,7 +1247,12 @@ export function WhatsAppInbox() {
   };
 
   const handleConfirmBulkDelete = async () => {
-    if (!activeConv || selectedMessageIds.length === 0) return;
+    if (!canManageInbox || !activeConv || selectedMessageIds.length === 0) {
+      setIsBulkDeleteModalOpen(false);
+      setIsSelectionMode(false);
+      setSelectedMessageIds([]);
+      return;
+    }
     try {
       const res = await bulkDeleteMessages({
         conversationId: activeConv.id,
@@ -820,17 +1305,19 @@ export function WhatsAppInbox() {
               Chats
             </h2>
             <div className="flex items-center gap-1.5">
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={handleCreateTest}
-                disabled={isCreatingTest}
-                className="h-7 px-2 text-[11px] font-semibold border-slate-200 hover:bg-slate-50 text-slate-700 flex items-center gap-1 rounded-lg"
-                title="Create a local test conversation to test AI, orders and receipts"
-              >
-                <Plus className="w-3 h-3 text-[#16A34A]" />
-                <span>New Test Conv</span>
-              </Button>
+              {canManageInbox && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={handleCreateTest}
+                  disabled={isCreatingTest}
+                  className="h-7 px-2 text-[11px] font-semibold border-slate-200 hover:bg-slate-50 text-slate-700 flex items-center gap-1 rounded-lg"
+                  title="Create a local test conversation to test AI, orders and receipts"
+                >
+                  <Plus className="w-3 h-3 text-[#16A34A]" />
+                  <span>New Test Conv</span>
+                </Button>
+              )}
               <span className="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200/60 shrink-0">
                 {pagination?.total !== undefined ? pagination.total : conversations.length}
               </span>
@@ -871,7 +1358,49 @@ export function WhatsAppInbox() {
 
         {/* Conversation items */}
         <div className="flex-1 overflow-y-auto divide-y divide-slate-100">
-          {conversations.length === 0 ? (
+          {/* Background Polling / Sync Error Banner when conversations are already cached */}
+          {isInboxError && conversations.length > 0 && (
+            <div className="px-3 py-2 bg-amber-50 border-b border-amber-200/60 flex items-center justify-between gap-2 text-xs text-amber-800">
+              <div className="flex items-center gap-1.5 min-w-0">
+                <AlertCircle className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                <span className="truncate text-[11px]">Sync issue: Unable to refresh conversations.</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => refetchConversations()}
+                className="text-[11px] font-semibold text-amber-900 underline hover:no-underline shrink-0"
+              >
+                Retry
+              </button>
+            </div>
+          )}
+
+          {/* Initial Loading State */}
+          {isInboxLoading && conversations.length === 0 ? (
+            <div className="p-8 text-center text-xs text-slate-400 space-y-2 flex flex-col items-center justify-center">
+              <Loader2 className="w-6 h-6 animate-spin text-[#16A34A]" />
+              <p className="font-semibold text-slate-600">Loading conversations...</p>
+            </div>
+          ) : isInboxError && conversations.length === 0 ? (
+            /* API Failure without Cached Data */
+            <div className="p-8 text-center text-xs text-slate-400 space-y-3 flex flex-col items-center justify-center">
+              <AlertCircle className="w-8 h-8 text-amber-500 mx-auto" />
+              <div className="space-y-1">
+                <p className="font-semibold text-slate-700 text-sm">Unable to load conversations.</p>
+                <p className="text-[11px] text-slate-500">Please check your connection and try again.</p>
+              </div>
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => refetchConversations()}
+                className="h-8 px-3 text-xs font-semibold gap-1.5 rounded-lg border-slate-200 hover:bg-slate-50 text-slate-700"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                <span>Retry</span>
+              </Button>
+            </div>
+          ) : conversations.length === 0 ? (
+            /* Successful Empty Response */
             <div className="p-8 text-center text-xs text-slate-400 space-y-1">
               <MessageSquare className="w-6 h-6 mx-auto text-slate-300 mb-1" />
               <p className="font-semibold text-slate-600">
@@ -906,11 +1435,17 @@ export function WhatsAppInbox() {
                   <button
                     type="button"
                     onClick={() => {
+                      const isNewlyOpened = activeConvId !== conv.id;
+                      activeConvIdRef.current = conv.id;
+                      contextRequestIdRef.current++;
                       setActiveConvId(conv.id);
                       setSelectedConv(conv);
                       setShowMobileChat(true);
                       setSearchParams({ conversation: conv.id }, { replace: true });
-                      if (hasUnread) {
+                      if (hasUnread && (isNewlyOpened || manuallyUnreadActiveConvIdRef.current !== conv.id)) {
+                        if (isNewlyOpened) {
+                          manuallyUnreadActiveConvIdRef.current = null;
+                        }
                         markAsRead(conv.id).catch((err) => {
                           console.warn(`[Inbox] markAsRead rejected for conversation ${conv.id}:`, err);
                         });
@@ -1101,46 +1636,50 @@ export function WhatsAppInbox() {
                           )}
                         </button>
 
-                        <div className="my-1 border-t border-slate-100" />
+                        {canManageInbox && (
+                          <>
+                            <div className="my-1 border-t border-slate-100" />
 
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setOpenMenuConvId(null);
-                            setClearModalConv(conv);
-                          }}
-                          className="w-full px-3 py-2 text-left hover:bg-slate-50 flex items-center gap-2 text-slate-700"
-                        >
-                          <Trash2 className="w-3.5 h-3.5 text-slate-500" />
-                          <span>Clear Chat History</span>
-                        </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setOpenMenuConvId(null);
+                                setClearModalConv(conv);
+                              }}
+                              className="w-full px-3 py-2 text-left hover:bg-slate-50 flex items-center gap-2 text-slate-700"
+                            >
+                              <Trash2 className="w-3.5 h-3.5 text-slate-500" />
+                              <span>Clear Chat History</span>
+                            </button>
 
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setOpenMenuConvId(null);
-                            setBlockModalData({
-                              conv,
-                              isBlock: !conv.isBlocked,
-                            });
-                          }}
-                          className={cn(
-                            'w-full px-3 py-2 text-left hover:bg-slate-50 flex items-center gap-2',
-                            conv.isBlocked ? 'text-emerald-700' : 'text-rose-700'
-                          )}
-                        >
-                          {conv.isBlocked ? (
-                            <>
-                              <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
-                              <span>Unblock Contact</span>
-                            </>
-                          ) : (
-                            <>
-                              <Ban className="w-3.5 h-3.5 text-rose-600" />
-                              <span>Block Contact</span>
-                            </>
-                          )}
-                        </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setOpenMenuConvId(null);
+                                setBlockModalData({
+                                  conv,
+                                  isBlock: !conv.isBlocked,
+                                });
+                              }}
+                              className={cn(
+                                'w-full px-3 py-2 text-left hover:bg-slate-50 flex items-center gap-2',
+                                conv.isBlocked ? 'text-emerald-700' : 'text-rose-700'
+                              )}
+                            >
+                              {conv.isBlocked ? (
+                                <>
+                                  <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
+                                  <span>Unblock Contact</span>
+                                </>
+                              ) : (
+                                <>
+                                  <Ban className="w-3.5 h-3.5 text-rose-600" />
+                                  <span>Block Contact</span>
+                                </>
+                              )}
+                            </button>
+                          </>
+                        )}
                       </div>
                     )}
                   </div>
@@ -1268,21 +1807,23 @@ export function WhatsAppInbox() {
                 </Button>
 
                 {/* Multi-Select Toggle */}
-                <Button
-                  size="sm"
-                  variant={isSelectionMode ? 'default' : 'ghost'}
-                  onClick={() => {
-                    setIsSelectionMode((prev) => !prev);
-                    setSelectedMessageIds([]);
-                  }}
-                  className={cn(
-                    'h-8 w-8 p-0 rounded-lg',
-                    isSelectionMode ? 'bg-[#16A34A] text-white' : 'text-slate-600 hover:bg-slate-100'
-                  )}
-                  title="Select messages to delete"
-                >
-                  <CheckSquare className="w-4 h-4" />
-                </Button>
+                {canManageInbox && (
+                  <Button
+                    size="sm"
+                    variant={isSelectionMode ? 'default' : 'ghost'}
+                    onClick={() => {
+                      setIsSelectionMode((prev) => !prev);
+                      setSelectedMessageIds([]);
+                    }}
+                    className={cn(
+                      'h-8 w-8 p-0 rounded-lg',
+                      isSelectionMode ? 'bg-[#16A34A] text-white' : 'text-slate-600 hover:bg-slate-100'
+                    )}
+                    title="Select messages to delete"
+                  >
+                    <CheckSquare className="w-4 h-4" />
+                  </Button>
+                )}
 
                 {/* AI Handling Controls */}
                 {isAiActiveMode && (
@@ -1393,8 +1934,17 @@ export function WhatsAppInbox() {
                         }}
                         className="w-full px-3 py-2 text-left hover:bg-slate-50 flex items-center gap-2 text-slate-700"
                       >
-                        <Mail className="w-3.5 h-3.5 text-blue-600" />
-                        <span>Mark as Unread</span>
+                        {activeConv.isManuallyUnread || activeConv.unreadCount > 0 ? (
+                          <>
+                            <MailCheck className="w-3.5 h-3.5 text-blue-600" />
+                            <span>Mark as Read</span>
+                          </>
+                        ) : (
+                          <>
+                            <Mail className="w-3.5 h-3.5 text-blue-600" />
+                            <span>Mark as Unread</span>
+                          </>
+                        )}
                       </button>
 
                       <button
@@ -1418,46 +1968,50 @@ export function WhatsAppInbox() {
                         )}
                       </button>
 
-                      <div className="my-1 border-t border-slate-100" />
+                      {canManageInbox && (
+                        <>
+                          <div className="my-1 border-t border-slate-100" />
 
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setIsHeaderMenuOpen(false);
-                          setClearModalConv(activeConv);
-                        }}
-                        className="w-full px-3 py-2 text-left hover:bg-slate-50 flex items-center gap-2 text-slate-700"
-                      >
-                        <Trash2 className="w-3.5 h-3.5 text-slate-500" />
-                        <span>Clear Chat History</span>
-                      </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setIsHeaderMenuOpen(false);
+                              setClearModalConv(activeConv);
+                            }}
+                            className="w-full px-3 py-2 text-left hover:bg-slate-50 flex items-center gap-2 text-slate-700"
+                          >
+                            <Trash2 className="w-3.5 h-3.5 text-slate-500" />
+                            <span>Clear Chat History</span>
+                          </button>
 
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setIsHeaderMenuOpen(false);
-                          setBlockModalData({
-                            conv: activeConv,
-                            isBlock: !activeConv.isBlocked,
-                          });
-                        }}
-                        className={cn(
-                          'w-full px-3 py-2 text-left hover:bg-slate-50 flex items-center gap-2',
-                          activeConv.isBlocked ? 'text-emerald-700' : 'text-rose-700'
-                        )}
-                      >
-                        {activeConv.isBlocked ? (
-                          <>
-                            <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
-                            <span>Unblock Contact</span>
-                          </>
-                        ) : (
-                          <>
-                            <Ban className="w-3.5 h-3.5 text-rose-600" />
-                            <span>Block Contact</span>
-                          </>
-                        )}
-                      </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setIsHeaderMenuOpen(false);
+                              setBlockModalData({
+                                conv: activeConv,
+                                isBlock: !activeConv.isBlocked,
+                              });
+                            }}
+                            className={cn(
+                              'w-full px-3 py-2 text-left hover:bg-slate-50 flex items-center gap-2',
+                              activeConv.isBlocked ? 'text-emerald-700' : 'text-rose-700'
+                            )}
+                          >
+                            {activeConv.isBlocked ? (
+                              <>
+                                <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
+                                <span>Unblock Contact</span>
+                              </>
+                            ) : (
+                              <>
+                                <Ban className="w-3.5 h-3.5 text-rose-600" />
+                                <span>Block Contact</span>
+                              </>
+                            )}
+                          </button>
+                        </>
+                      )}
                     </div>
                   )}
                 </div>
@@ -1542,7 +2096,7 @@ export function WhatsAppInbox() {
             )}
 
             {/* Selection Mode Actions Bar */}
-            {isSelectionMode && (
+            {canManageInbox && isSelectionMode && (
               <div className="px-4 py-2 bg-emerald-50 border-b border-emerald-200 flex items-center justify-between gap-2 shrink-0 animate-in slide-in-from-top duration-150">
                 <div className="flex items-center gap-2 text-xs text-emerald-900 font-semibold">
                   <span>{selectedMessageIds.length} message(s) selected</span>
@@ -1588,18 +2142,20 @@ export function WhatsAppInbox() {
                     <strong>CONVERSATION BLOCKED:</strong> AI responses and outbound messaging are disabled.
                   </span>
                 </div>
-                <Button
-                  size="sm"
-                  onClick={() =>
-                    setBlockModalData({
-                      conv: activeConv,
-                      isBlock: false,
-                    })
-                  }
-                  className="h-6 px-2 text-[11px] font-bold bg-rose-600 hover:bg-rose-700 text-white rounded"
-                >
-                  Unblock Contact
-                </Button>
+                {canManageInbox && (
+                  <Button
+                    size="sm"
+                    onClick={() =>
+                      setBlockModalData({
+                        conv: activeConv,
+                        isBlock: false,
+                      })
+                    }
+                    className="h-6 px-2 text-[11px] font-bold bg-rose-600 hover:bg-rose-700 text-white rounded"
+                  >
+                    Unblock Contact
+                  </Button>
+                )}
               </div>
             ) : activeConv.isTest ? (
               <div className="px-4 py-2 text-xs font-medium bg-amber-50 border-b border-amber-200 text-amber-900 flex items-center justify-between shrink-0">
@@ -1681,7 +2237,7 @@ export function WhatsAppInbox() {
                           isNew && 'message-rise-in'
                         )}
                       >
-                        {isSelectionMode && (
+                        {canManageInbox && isSelectionMode && (
                           <button
                             type="button"
                             onClick={() => handleToggleSelectMessage(msg.id)}
@@ -1713,7 +2269,7 @@ export function WhatsAppInbox() {
                           isNew && 'message-rise-in'
                         )}
                       >
-                        {isSelectionMode && (
+                        {canManageInbox && isSelectionMode && (
                           <button
                             type="button"
                             onClick={() => handleToggleSelectMessage(msg.id)}
@@ -1775,7 +2331,7 @@ export function WhatsAppInbox() {
                         isNew && 'message-rise-in'
                       )}
                     >
-                      {isSelectionMode && !isOutbound && (
+                      {canManageInbox && isSelectionMode && !isOutbound && (
                         <button
                           type="button"
                           onClick={() => handleToggleSelectMessage(msg.id)}
@@ -1900,7 +2456,7 @@ export function WhatsAppInbox() {
                         </div>
                       </div>
 
-                      {isSelectionMode && isOutbound && (
+                      {canManageInbox && isSelectionMode && isOutbound && (
                         <button
                           type="button"
                           onClick={() => handleToggleSelectMessage(msg.id)}
@@ -1947,18 +2503,20 @@ export function WhatsAppInbox() {
                     <Ban className="w-4 h-4 text-rose-600 shrink-0" />
                     <span>This conversation is blocked. Unblock contact to send messages.</span>
                   </div>
-                  <Button
-                    size="sm"
-                    onClick={() =>
-                      setBlockModalData({
-                        conv: activeConv,
-                        isBlock: false,
-                      })
-                    }
-                    className="h-7 px-2.5 text-xs font-bold bg-rose-600 hover:bg-rose-700 text-white shrink-0"
-                  >
-                    Unblock Contact
-                  </Button>
+                  {canManageInbox && (
+                    <Button
+                      size="sm"
+                      onClick={() =>
+                        setBlockModalData({
+                          conv: activeConv,
+                          isBlock: false,
+                        })
+                      }
+                      className="h-7 px-2.5 text-xs font-bold bg-rose-600 hover:bg-rose-700 text-white shrink-0"
+                    >
+                      Unblock Contact
+                    </Button>
+                  )}
                 </div>
               ) : (
                 !isHumanMode && (
@@ -1986,6 +2544,41 @@ export function WhatsAppInbox() {
                     </Button>
                   </div>
                 )
+              )}
+
+              {/* Recovery affordance for older failed message */}
+              {activeFailedDraft && (
+                <div
+                  role="region"
+                  aria-label="Failed message recovery"
+                  className="px-3.5 py-2 bg-amber-50/90 border-b border-amber-200/80 flex items-center justify-between gap-3 text-xs"
+                >
+                  <div className="flex items-center gap-2 min-w-0 text-amber-900">
+                    <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+                    <span className="font-medium truncate">
+                      Failed message: <span className="font-normal italic">"{activeFailedDraft.text || (activeFailedDraft.image ? activeFailedDraft.image.name : 'Attachment')}"</span>
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={handleRestoreFailedDraft}
+                      className="h-6 px-2 text-[11px] font-semibold border-amber-300 text-amber-800 hover:bg-amber-100 bg-white shadow-none"
+                    >
+                      Restore Failed Message
+                    </Button>
+                    <button
+                      type="button"
+                      onClick={handleDismissFailedDraft}
+                      aria-label="Dismiss failed message"
+                      className="p-1 text-amber-700 hover:text-amber-900 rounded hover:bg-amber-100 transition-colors"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
               )}
 
               {/* Image Attachment Preview (Test Simulation Mode) */}
@@ -2045,14 +2638,20 @@ export function WhatsAppInbox() {
                   type="text"
                   value={inputText}
                   disabled={isBlocked || (!isHumanMode && !activeConv.isTest)}
-                  onChange={(e) => setInputText(e.target.value)}
+                  onChange={(e) => {
+                    if (e.target.value !== inputTextRef.current) {
+                      conversationClientMessageIdRef.current.delete(activeConv?.id || '');
+                    }
+                    inputTextRef.current = e.target.value;
+                    setInputText(e.target.value);
+                  }}
                   placeholder={
                     isBlocked
                       ? 'Conversation is blocked'
                       : !isHumanMode && !activeConv.isTest
                       ? isAiPausedMode
-                        ? 'AI is paused. Take over to reply manually'
-                        : 'Replies are disabled while AI is handling this conversation'
+                          ? 'AI is paused. Take over to reply manually'
+                          : 'Replies are disabled while AI is handling this conversation'
                       : isHumanMode
                       ? 'Type your message...'
                       : 'Simulate customer message (e.g. Mujhe 2 burgers chahiye)...'
@@ -2065,7 +2664,8 @@ export function WhatsAppInbox() {
                   disabled={
                     isBlocked ||
                     (!isHumanMode && !activeConv.isTest) ||
-                    (!inputText.trim() && !selectedImage)
+                    (!inputText.trim() && !selectedImage) ||
+                    (activeConv ? pendingSendConvIds.has(activeConv.id) : false)
                   }
                   className="h-10 px-4 font-semibold gap-1.5 disabled:opacity-40"
                 >
@@ -2214,7 +2814,7 @@ export function WhatsAppInbox() {
 
       {/* MODAL: Clear Chat History Confirmation */}
       <ConfirmModal
-        isOpen={Boolean(clearModalConv)}
+        isOpen={Boolean(canManageInbox && clearModalConv)}
         onClose={() => setClearModalConv(null)}
         onConfirm={handleConfirmClearChat}
         title="Clear Chat History?"
@@ -2225,7 +2825,7 @@ export function WhatsAppInbox() {
 
       {/* MODAL: Block / Unblock Confirmation */}
       <ConfirmModal
-        isOpen={Boolean(blockModalData)}
+        isOpen={Boolean(canManageInbox && blockModalData)}
         onClose={() => setBlockModalData(null)}
         onConfirm={handleConfirmBlock}
         title={
@@ -2244,7 +2844,7 @@ export function WhatsAppInbox() {
 
       {/* MODAL: Bulk Delete Selected Messages Confirmation */}
       <ConfirmModal
-        isOpen={isBulkDeleteModalOpen}
+        isOpen={Boolean(canManageInbox && isBulkDeleteModalOpen)}
         onClose={() => setIsBulkDeleteModalOpen(false)}
         onConfirm={handleConfirmBulkDelete}
         title="Delete Selected Messages?"

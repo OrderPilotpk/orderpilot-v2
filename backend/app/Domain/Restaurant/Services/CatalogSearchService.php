@@ -4,6 +4,7 @@ namespace App\Domain\Restaurant\Services;
 
 use App\Models\MenuDeal;
 use App\Models\MenuItem;
+use App\Support\CaseInsensitiveLike;
 use App\Models\MenuItemAddOn;
 
 class CatalogSearchService
@@ -34,25 +35,25 @@ class CatalogSearchService
             $normalizedTokens = array_values(array_unique($normalizedTokens));
 
             $itemsQuery->where(function ($q) use ($cleanQuery, $normalizedTokens) {
-                $q->where('name', 'like', "%{$cleanQuery}%")
-                    ->orWhere('description', 'like', "%{$cleanQuery}%")
-                    ->orWhere('aliases', 'like', "%{$cleanQuery}%")
-                    ->orWhereHas('addOns', function ($aq) use ($cleanQuery, $normalizedTokens) {
-                        $aq->where('name', 'like', "%{$cleanQuery}%");
-                        foreach ($normalizedTokens as $w) {
-                            $aq->orWhere('name', 'like', "%{$w}%");
-                        }
-                    });
+                CaseInsensitiveLike::where($q, 'name', $cleanQuery);
+                CaseInsensitiveLike::where($q, 'description', $cleanQuery, 'or');
+                CaseInsensitiveLike::where($q, 'aliases', $cleanQuery, 'or');
+                $q->orWhereHas('addOns', function ($aq) use ($cleanQuery, $normalizedTokens) {
+                    CaseInsensitiveLike::where($aq, 'name', $cleanQuery);
+                    foreach ($normalizedTokens as $w) {
+                        CaseInsensitiveLike::where($aq, 'name', $w, 'or');
+                    }
+                });
                 foreach ($normalizedTokens as $w) {
-                    $q->orWhere('name', 'like', "%{$w}%")
-                        ->orWhere('aliases', 'like', "%{$w}%");
+                    CaseInsensitiveLike::where($q, 'name', $w, 'or');
+                    CaseInsensitiveLike::where($q, 'aliases', $w, 'or');
                 }
             });
         }
 
         if (! empty($category)) {
             $itemsQuery->whereHas('category', function ($q) use ($category) {
-                $q->where('name', 'like', "%{$category}%");
+                CaseInsensitiveLike::where($q, 'name', $category);
             });
         }
 
@@ -221,9 +222,9 @@ class CatalogSearchService
             ->with(['item.category']);
 
         $addOnsQuery->where(function ($q) use ($query, $words) {
-            $q->where('name', 'like', "%{$query}%");
+            CaseInsensitiveLike::where($q, 'name', $query);
             foreach ($words as $w) {
-                $q->orWhere('name', 'like', "%{$w}%");
+                CaseInsensitiveLike::where($q, 'name', $w, 'or');
             }
         });
 
@@ -248,46 +249,9 @@ class CatalogSearchService
      */
     public function browse(string $businessId, ?string $category = null): array
     {
-        $query = MenuItem::where('business_id', $businessId)
-            ->where('is_available', true)
-            ->with(['category', 'variants', 'addOns']);
-
-        if (! empty($category)) {
-            $query->whereHas('category', function ($q) use ($category) {
-                $q->where('name', 'like', "%{$category}%");
-            });
-        }
-
-        $items = $query->get();
-
-        $grouped = [];
-        foreach ($items->groupBy(fn ($i) => $i->category?->name ?? 'Specialties') as $catName => $catItems) {
-            $grouped[] = [
-                'name' => (string) $catName,
-                'items' => $catItems->map(fn (MenuItem $item) => [
-                    'id' => (string) $item->id,
-                    'name' => (string) $item->name,
-                    'price' => (float) $item->price,
-                    'description' => (string) ($item->description ?? ''),
-                    'is_available' => (bool) $item->is_available,
-                    'spice_level' => $item->spice_level ?? null,
-                    'dietary_type' => $item->dietary_type ?? null,
-                    'serving_size' => $item->serving_size ?? null,
-                    'prep_time_minutes' => $item->prep_time_minutes !== null ? (int) $item->prep_time_minutes : null,
-                    'variants' => $item->variants->filter(fn ($v) => $v->is_available !== false)->map(fn ($v) => [
-                        'id' => (string) $v->id,
-                        'name' => (string) $v->name,
-                        'price' => (float) ($v->price_override ?? $item->price),
-                    ])->values()->all(),
-                    'add_ons' => $item->addOns->where('is_available', true)->map(fn ($a) => [
-                        'id' => (string) $a->id,
-                        'name' => (string) $a->name,
-                        'price' => (float) $a->price,
-                        'is_available' => (bool) $a->is_available,
-                    ])->values()->all(),
-                ])->values()->all(),
-            ];
-        }
+        // The grouped menu is cached per business and category; a menu change refreshes it. Flyers are read
+        // fresh below because their storage can change without touching the menu tables.
+        $grouped = MenuCache::remember($businessId, 'browse:'.mb_strtolower(trim((string) $category)), fn () => $this->groupedMenu($businessId, $category));
 
         // Fetch uploaded menu flyers for business (verified persistent storage)
         $flyerService = app(MenuFlyerService::class);
@@ -307,39 +271,11 @@ class CatalogSearchService
             'file_size' => (int) $f->file_size,
         ])->values()->all();
 
-        // Fetch active deals & combos grouped by group_name with serving fields (P0-64)
-        $deals = MenuDeal::where('business_id', $businessId)
-            ->where('is_available', true)
-            ->with(['items.menuItem'])
-            ->get();
+        // Active deals and combos grouped by group_name, cached like the items.
+        $groupedDeals = MenuCache::remember($businessId, 'browse-deals', fn () => $this->groupedDeals($businessId));
 
-        $groupedDeals = [];
-        foreach ($deals->groupBy(fn ($d) => $d->group_name ?: 'Special Deals') as $groupName => $groupDeals) {
-            $groupedDeals[] = [
-                'group_name' => (string) $groupName,
-                'deals' => $groupDeals->map(function (MenuDeal $deal) {
-                    $itemSummary = $deal->items->map(fn ($i) => "{$i->quantity}x ".($i->menuItem?->name ?? 'Item'))->implode(', ');
-                    $savings = ($deal->original_price && $deal->original_price > $deal->price) ? round($deal->original_price - $deal->price, 2) : 0;
-
-                    return [
-                        'id' => (string) $deal->id,
-                        'name' => (string) $deal->name,
-                        'price' => (float) $deal->price,
-                        'original_price' => $deal->original_price ? (float) $deal->original_price : null,
-                        'savings' => (float) $savings,
-                        'serves_min' => $deal->serves_min,
-                        'serves_max' => $deal->serves_max,
-                        'serving_label' => $deal->serving_label,
-                        'description' => (string) ($deal->description ?: $itemSummary),
-                        'items_included' => $itemSummary,
-                        'aliases' => $deal->ai_aliases ?? [],
-                    ];
-                })->values()->all(),
-            ];
-        }
-
-        $totalItems = $items->count();
-        $totalDeals = $deals->count();
+        $totalItems = array_sum(array_map(fn (array $cat) => count($cat['items']), $grouped));
+        $totalDeals = array_sum(array_map(fn (array $group) => count($group['deals']), $groupedDeals));
         $isEmpty = ! $hasFlyers && $totalItems === 0 && $totalDeals === 0;
         $catalogStatus = $isEmpty ? 'empty' : 'available';
 
@@ -394,5 +330,88 @@ class CatalogSearchService
             'deal_groups' => $groupedDeals,
             'instruction' => $instruction,
         ];
+    }
+
+    /** @return array<int, array<string, mixed>> available items grouped by category, with variants and add-ons */
+    private function groupedMenu(string $businessId, ?string $category): array
+    {
+        $query = MenuItem::where('business_id', $businessId)
+            ->where('is_available', true)
+            ->with(['category', 'variants', 'addOns']);
+
+        if (! empty($category)) {
+            $query->whereHas('category', function ($q) use ($category) {
+                CaseInsensitiveLike::where($q, 'name', $category);
+            });
+        }
+
+        $items = $query->get();
+
+        $grouped = [];
+        foreach ($items->groupBy(fn ($i) => $i->category?->name ?? 'Specialties') as $catName => $catItems) {
+            $grouped[] = [
+                'name' => (string) $catName,
+                'items' => $catItems->map(fn (MenuItem $item) => [
+                    'id' => (string) $item->id,
+                    'name' => (string) $item->name,
+                    'price' => (float) $item->price,
+                    'description' => (string) ($item->description ?? ''),
+                    'is_available' => (bool) $item->is_available,
+                    'spice_level' => $item->spice_level ?? null,
+                    'dietary_type' => $item->dietary_type ?? null,
+                    'serving_size' => $item->serving_size ?? null,
+                    'prep_time_minutes' => $item->prep_time_minutes !== null ? (int) $item->prep_time_minutes : null,
+                    'variants' => $item->variants->filter(fn ($v) => $v->is_available !== false)->map(fn ($v) => [
+                        'id' => (string) $v->id,
+                        'name' => (string) $v->name,
+                        'price' => (float) ($v->price_override ?? $item->price),
+                    ])->values()->all(),
+                    'add_ons' => $item->addOns->where('is_available', true)->map(fn ($a) => [
+                        'id' => (string) $a->id,
+                        'name' => (string) $a->name,
+                        'price' => (float) $a->price,
+                        'is_available' => (bool) $a->is_available,
+                    ])->values()->all(),
+                ])->values()->all(),
+            ];
+        }
+
+        return $grouped;
+    }
+
+    /** @return array<int, array<string, mixed>> active deals grouped by group_name, with serving fields (P0-64) */
+    private function groupedDeals(string $businessId): array
+    {
+        $deals = MenuDeal::where('business_id', $businessId)
+            ->where('is_available', true)
+            ->with(['items.menuItem'])
+            ->get();
+
+        $groupedDeals = [];
+        foreach ($deals->groupBy(fn ($d) => $d->group_name ?: 'Special Deals') as $groupName => $groupDeals) {
+            $groupedDeals[] = [
+                'group_name' => (string) $groupName,
+                'deals' => $groupDeals->map(function (MenuDeal $deal) {
+                    $itemSummary = $deal->items->map(fn ($i) => "{$i->quantity}x ".($i->menuItem?->name ?? 'Item'))->implode(', ');
+                    $savings = ($deal->original_price && $deal->original_price > $deal->price) ? round($deal->original_price - $deal->price, 2) : 0;
+
+                    return [
+                        'id' => (string) $deal->id,
+                        'name' => (string) $deal->name,
+                        'price' => (float) $deal->price,
+                        'original_price' => $deal->original_price ? (float) $deal->original_price : null,
+                        'savings' => (float) $savings,
+                        'serves_min' => $deal->serves_min,
+                        'serves_max' => $deal->serves_max,
+                        'serving_label' => $deal->serving_label,
+                        'description' => (string) ($deal->description ?: $itemSummary),
+                        'items_included' => $itemSummary,
+                        'aliases' => $deal->ai_aliases ?? [],
+                    ];
+                })->values()->all(),
+            ];
+        }
+
+        return $groupedDeals;
     }
 }

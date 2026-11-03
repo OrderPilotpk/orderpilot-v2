@@ -1,0 +1,30 @@
+{
+  "id": "l12-desserts-en",
+  "suite": "kernel_largemenu",
+  "fixture": "restaurant_large",
+  "architecture": "agent_kernel_v1",
+  "config": {
+    "agent.ordering.enabled": true
+  },
+  "title": "A category asked by topic in English",
+  "language": "english",
+  "tags": [
+    "menu"
+  ],
+  "turns": [
+    {
+      "customer": "do you have any desserts?",
+      "expect": {
+        "no_cart_mutation": true,
+        "no_order_created": true,
+        "reply_mentions_any": [
+          "Gulab Jamun",
+          "Kheer",
+          "Falooda",
+          "Kulfi"
+        ],
+        "reply_language": "english"
+      }
+    }
+  ]
+}

@@ -124,7 +124,7 @@ class BusinessProfileService
             'payment_methods' => $enabledMethods,
             'default_payment_method' => $paymentResolution['default_payment_method'],
             'payment_instructions' => $paymentResolution['instructions'],
-            'receipt_required' => !empty($metadata['payment_settings']['receipt_required']),
+            'receipt_required' => collect($enabledMethods)->contains(fn ($m) => ! empty($m['requires_receipt'])),
             'operating_hours' => $operatingStatus['weekly_schedule'] ?? [],
             'instructions' => $metadata['ai_instructions'] ?? null,
         ];

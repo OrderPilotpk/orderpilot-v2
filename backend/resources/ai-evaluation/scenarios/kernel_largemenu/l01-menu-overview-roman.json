@@ -1,0 +1,29 @@
+{
+  "id": "l01-menu-overview-roman",
+  "suite": "kernel_largemenu",
+  "fixture": "restaurant_large",
+  "architecture": "agent_kernel_v1",
+  "config": {
+    "agent.ordering.enabled": true
+  },
+  "title": "Overview of a menu with eighteen categories",
+  "language": "roman_urdu",
+  "tags": [
+    "menu"
+  ],
+  "turns": [
+    {
+      "customer": "menu dikhao",
+      "expect": {
+        "no_cart_mutation": true,
+        "no_order_created": true,
+        "reply_mentions_any": [
+          "Karahi",
+          "BBQ",
+          "Biryani"
+        ],
+        "reply_language": "roman_urdu"
+      }
+    }
+  ]
+}

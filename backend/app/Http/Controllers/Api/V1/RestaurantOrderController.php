@@ -27,7 +27,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
-use Symfony\Component\HttpFoundation\BinaryFileResponse;
+use Symfony\Component\HttpFoundation\Response;
 
 class RestaurantOrderController extends Controller
 {
@@ -132,7 +132,7 @@ class RestaurantOrderController extends Controller
      * Authenticated endpoint to view or download a private payment receipt.
      * GET /api/v1/restaurant/orders/{id}/receipt
      */
-    public function showReceipt(Request $request, string $id): BinaryFileResponse|JsonResponse
+    public function showReceipt(Request $request, string $id): Response
     {
         $business = CurrentBusinessResolver::get();
         $user = $request->user();
@@ -151,7 +151,17 @@ class RestaurantOrderController extends Controller
         $fullPath = $storage->resolveReceiptPath($order->payment_receipt_path);
 
         if (! $fullPath || ! file_exists($fullPath)) {
-            return ApiResponse::error('RECEIPT_NOT_FOUND', 'Payment receipt file not found.', 404);
+            // Receipts stored by a queue worker live on the durable disk (S3 on staging).
+            $bytes = $storage->readBytes($order->payment_receipt_path);
+            if ($bytes === null) {
+                return ApiResponse::error('RECEIPT_NOT_FOUND', 'Payment receipt file not found.', 404);
+            }
+
+            return response($bytes, 200, [
+                'Content-Type' => $storage->detectMimeFromSignature($bytes) ?: 'application/octet-stream',
+                'Content-Disposition' => 'inline',
+                'X-Content-Type-Options' => 'nosniff',
+            ]);
         }
 
         $mimeType = mime_content_type($fullPath) ?: 'application/octet-stream';

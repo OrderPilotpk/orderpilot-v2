@@ -1,0 +1,32 @@
+{
+    "id": "k01-menu-overview-en",
+    "suite": "kernel",
+    "fixture": "restaurant_default",
+    "architecture": "agent_kernel_v1",
+    "language": "english",
+    "title": "Menu overview from the catalog",
+    "tags": [
+        "restaurant",
+        "menu"
+    ],
+    "turns": [
+        {
+            "customer": "Hi! What's on your menu?",
+            "expect": {
+                "no_cart_mutation": true,
+                "no_order_created": true,
+                "tools_called_any": [
+                    "browse_menu",
+                    "search_menu",
+                    "send_menu"
+                ],
+                "reply_language": "english",
+                "reply_mentions_any": [
+                    "burger",
+                    "pizza",
+                    "biryani"
+                ]
+            }
+        }
+    ]
+}

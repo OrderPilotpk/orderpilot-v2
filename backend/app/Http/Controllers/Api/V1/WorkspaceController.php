@@ -8,6 +8,7 @@ use App\Enums\BusinessMemberRole;
 use App\Http\Controllers\Controller;
 use App\Services\WorkspaceService;
 use App\Support\ApiResponse;
+use App\Support\SafeUploadExtension;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Str;
@@ -33,8 +34,34 @@ class WorkspaceController extends Controller
             'whatsapp_phone' => 'nullable|string|max:30',
             'email' => 'nullable|email|max:255',
             'description' => 'nullable|string',
-            'opening_time' => 'nullable|string|max:10',
-            'closing_time' => 'nullable|string|max:10',
+            'opening_time' => [
+                'nullable',
+                'string',
+                'max:10',
+                'required_with:closing_time',
+                function ($attribute, $value, $fail) {
+                    if (filled($value) && WorkspaceService::normalizeClockTime($value) === null) {
+                        $fail('Enter the opening time as a valid time, for example 09:30.');
+                    }
+                },
+            ],
+            'closing_time' => [
+                'nullable',
+                'string',
+                'max:10',
+                'required_with:opening_time',
+                function ($attribute, $value, $fail) use ($request) {
+                    if (! filled($value)) {
+                        return;
+                    }
+                    $closing = WorkspaceService::normalizeClockTime($value);
+                    if ($closing === null) {
+                        $fail('Enter the closing time as a valid time, for example 23:00.');
+                    } elseif ($closing === WorkspaceService::normalizeClockTime($request->input('opening_time'))) {
+                        $fail('Closing time must be different from the opening time.');
+                    }
+                },
+            ],
             'currency' => [
                 'sometimes',
                 'string',
@@ -83,7 +110,6 @@ class WorkspaceController extends Controller
             'payment_settings.bank_transfer.account_title' => 'nullable|string|max:255',
             'payment_settings.bank_transfer.account_number' => 'nullable|string|max:50',
             'payment_settings.bank_transfer.iban' => 'nullable|string|max:50',
-            'payment_settings.receipt_required' => 'sometimes|boolean',
             'payment_settings.instructions' => 'nullable|string',
             'payment_settings.default_payment_method' => 'nullable|string|in:cod,jazzcash,easypaisa,bank_transfer',
             'ai_instructions' => 'sometimes|nullable|string|max:2000',
@@ -104,12 +130,19 @@ class WorkspaceController extends Controller
             'ai_languages.sindhi' => 'sometimes|boolean',
             'ai_active' => 'sometimes|boolean',
             'allow_human_takeover' => 'sometimes|boolean',
+            'ai_only_during_open_hours' => 'sometimes|boolean',
             'fallback_message' => 'sometimes|nullable|string',
+            'voice_note_message' => 'sometimes|nullable|string|max:500',
             'logo_url' => 'sometimes|nullable|string',
-            'hours' => 'sometimes|array',
-            'hours.*.day_of_week' => 'required_with:hours|integer|min:0|max:6',
-            'hours.*.open_time' => 'required_with:hours|string',
-            'hours.*.close_time' => 'required_with:hours|string',
+            'hours' => ['sometimes', 'array', 'max:7', function ($attribute, $value, $fail) {
+                // A full week with every day closed would make the restaurant closed forever (orders refused).
+                if (is_array($value) && count($value) === 7 && collect($value)->every(fn ($day) => ! empty($day['is_closed']))) {
+                    $fail('At least one day must be open.');
+                }
+            }],
+            'hours.*.day_of_week' => 'required_with:hours|integer|between:0,6|distinct',
+            'hours.*.open_time' => 'required_with:hours|date_format:H:i,H:i:s',
+            'hours.*.close_time' => 'required_with:hours|date_format:H:i,H:i:s',
             'hours.*.is_closed' => 'required_with:hours|boolean',
         ]);
 
@@ -196,7 +229,7 @@ class WorkspaceController extends Controller
         ]);
 
         $file = $request->file('logo');
-        $extension = strtolower($file->getClientOriginalExtension());
+        $extension = SafeUploadExtension::for($file, 'logo');
         $filename = 'logo_'.Str::uuid().'.'.$extension;
         $filePath = $file->storeAs('business-logos', $filename, 'public');
         $logoUrl = asset('storage/'.$filePath);

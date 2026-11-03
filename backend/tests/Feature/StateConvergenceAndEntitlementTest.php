@@ -130,10 +130,12 @@ class StateConvergenceAndEntitlementTest extends TestCase
     }
 
     /**
-     * Requirement D & E: Canonical operating hours in business_hours, no fake 09:00-22:00 signup rows,
-     * settings save updates business_hours, and legacy metadata cannot override.
+     * Requirement D & E: Canonical operating hours in business_hours, settings save updates business_hours, and
+     * legacy metadata cannot override. Sign-up no longer asks for hours (owner decision, 2026-11-03): the account
+     * starts with an openly flagged starting week (12:00 PM to 12:00 AM) so it can take orders, and the owner is
+     * told to set the real hours in Settings. There are no hidden 09:00-22:00 rows.
      */
-    public function test_no_default_hours_created_on_signup(): void
+    public function test_signup_without_hours_starts_with_the_flagged_default_week(): void
     {
         $response = $this->postJson('/api/v1/auth/signup', [
             'name' => 'No Hours Biz',
@@ -150,12 +152,13 @@ class StateConvergenceAndEntitlementTest extends TestCase
         $business = Business::where('name', 'Empty Hours Bistro')->first();
         $this->assertNotNull($business);
 
-        $hoursCount = BusinessHour::where('business_id', $business->id)->count();
-        $this->assertSame(0, $hoursCount, 'New signup must not create default 09:00-22:00 business_hours rows');
+        $rows = BusinessHour::where('business_id', $business->id)->get();
+        $this->assertCount(7, $rows);
+        $this->assertTrue($rows->every(fn ($row) => $row->open_time === '12:00:00' && $row->close_time === '00:00:00' && ! $row->is_closed), 'the starting week is 12:00 PM to 12:00 AM, not the old 09:00-22:00');
+        $this->assertTrue($business->metadata['hours_are_default'], 'and it is marked as a default so Settings can tell the owner');
 
-        $hoursService = app(BusinessOperatingHoursService::class);
-        $summary = $hoursService->resolve($business);
-        $this->assertSame('NOT_CONFIGURED', $summary['status']);
+        $summary = app(BusinessOperatingHoursService::class)->resolve($business);
+        $this->assertSame('business_hours', $summary['source']);
     }
 
     public function test_settings_save_updates_business_hours_and_metadata_cannot_override(): void
@@ -214,8 +217,8 @@ class StateConvergenceAndEntitlementTest extends TestCase
         $savedRows = BusinessHour::where('business_id', $business->id)->get();
         $this->assertCount(7, $savedRows);
         foreach ($savedRows as $row) {
-            $this->assertSame('12:00', $row->open_time);
-            $this->assertSame('00:00', $row->close_time);
+            $this->assertSame('12:00:00', $row->open_time);
+            $this->assertSame('00:00:00', $row->close_time);
         }
     }
 

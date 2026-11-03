@@ -46,6 +46,8 @@ interface LoginApiResponse {
       features?: Record<string, boolean>;
     } | null;
     token: string;
+    two_factor_required?: boolean;
+    challenge?: string;
   };
 }
 
@@ -60,6 +62,8 @@ interface MeApiResponse {
       avatar_url?: string | null;
       avatarUrl?: string | null;
       is_superadmin?: boolean;
+      two_factor_enabled?: boolean;
+      two_factor_setup_required?: boolean;
     };
     businesses: Array<{
       id: string;
@@ -73,7 +77,7 @@ interface MeApiResponse {
 }
 
 let inFlightMeRequest: Promise<{
-  user: { id: string; name: string; email: string; phone?: string | null; role: any; avatarUrl: string; is_superadmin: boolean };
+  user: { id: string; name: string; email: string; phone?: string | null; role: any; avatarUrl: string; is_superadmin: boolean; two_factor_setup_required: boolean };
   businesses: MeApiResponse['data']['businesses'];
 }> | null = null;
 
@@ -140,7 +144,38 @@ export const authApi = {
       body: JSON.stringify({ email, password, remember_me: rememberMe }),
     });
 
-    const { token, user, business } = res.data;
+    // A superadmin with an authenticator gets no session yet: only a ticket to present with the code.
+    if (res.data.two_factor_required && res.data.challenge) {
+      return { twoFactorRequired: true as const, challenge: res.data.challenge };
+    }
+
+    return authApi.finishLogin(res.data);
+  },
+
+  verifyTwoFactor: async (challenge: string, code: string) => {
+    const res = await apiClient<LoginApiResponse>('/auth/2fa/verify', {
+      method: 'POST',
+      body: JSON.stringify({ challenge, code }),
+    });
+
+    return authApi.finishLogin(res.data);
+  },
+
+  twoFactorSetup: async () => {
+    const res = await apiClient<{ data: { secret: string; otpauth_uri: string } }>('/auth/2fa/setup', { method: 'POST' });
+    return res.data;
+  },
+
+  twoFactorEnable: async (code: string) => {
+    const res = await apiClient<{ data: { recovery_codes: string[] } }>('/auth/2fa/enable', {
+      method: 'POST',
+      body: JSON.stringify({ code }),
+    });
+    return res.data.recovery_codes;
+  },
+
+  finishLogin: (data: LoginApiResponse['data']) => {
+    const { token, user, business } = data;
     const isSuperAdmin = Boolean(user?.is_superadmin);
 
     purgeTenantState();
@@ -158,6 +193,7 @@ export const authApi = {
     }
 
     return {
+      twoFactorRequired: false as const,
       token,
       user: {
         id: user.id,
@@ -212,6 +248,7 @@ export const authApi = {
           role: (activeBiz?.role || 'owner') as any,
           avatarUrl: user.avatar_url || '',
           is_superadmin: Boolean(user.is_superadmin),
+          two_factor_setup_required: Boolean(user.two_factor_setup_required),
         },
         businesses,
       };

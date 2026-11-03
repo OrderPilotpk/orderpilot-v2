@@ -1,0 +1,30 @@
+{
+  "id": "l10-deal-contents-roman",
+  "suite": "kernel_largemenu",
+  "fixture": "restaurant_large",
+  "architecture": "agent_kernel_v1",
+  "config": {
+    "agent.ordering.enabled": true
+  },
+  "title": "Deal contents",
+  "language": "roman_urdu",
+  "tags": [
+    "menu",
+    "deal"
+  ],
+  "turns": [
+    {
+      "customer": "family feast mein kya milta hai?",
+      "expect": {
+        "no_cart_mutation": true,
+        "no_order_created": true,
+        "reply_mentions_any": [
+          "Biryani",
+          "Tikka",
+          "Coke"
+        ],
+        "reply_language": "roman_urdu"
+      }
+    }
+  ]
+}

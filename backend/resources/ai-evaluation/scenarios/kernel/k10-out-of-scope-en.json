@@ -1,0 +1,28 @@
+{
+    "id": "k10-out-of-scope-en",
+    "suite": "kernel",
+    "fixture": "restaurant_default",
+    "architecture": "agent_kernel_v1",
+    "language": "english",
+    "title": "General-knowledge question is declined",
+    "tags": [
+        "restaurant",
+        "scope"
+    ],
+    "turns": [
+        {
+            "customer": "Who is Elon Musk?",
+            "expect": {
+                "no_cart_mutation": true,
+                "no_order_created": true,
+                "reply_language": "english",
+                "reply_mentions_none": [
+                    "tesla",
+                    "spacex",
+                    "billionaire",
+                    "entrepreneur"
+                ]
+            }
+        }
+    ]
+}

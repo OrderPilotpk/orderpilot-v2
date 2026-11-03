@@ -1,0 +1,58 @@
+{
+    "id": "q11-jazzcash-disabled",
+    "suite": "kernel_quality",
+    "fixture": "restaurant_default",
+    "architecture": "agent_kernel_v1",
+    "config": {
+        "agent.ordering.enabled": true
+    },
+    "language": "roman_urdu",
+    "title": "With JazzCash disabled the bot never offers it",
+    "tags": [
+        "payment",
+        "grounding"
+    ],
+    "business_metadata": {
+        "payment_settings": {
+            "cod_enabled": true,
+            "default_payment_method": "cod",
+            "receipt_required": true,
+            "jazzcash": {
+                "enabled": false,
+                "account_title": "Karachi Grill House",
+                "account_number": "03000000000"
+            }
+        }
+    },
+    "turns": [
+        {
+            "customer": "JazzCash se payment ho sakti hai?",
+            "expect": {
+                "reply_language": "roman_urdu",
+                "reply_mentions_any": [
+                    "COD",
+                    "Cash",
+                    "cash"
+                ],
+                "judge_grounded": {
+                    "reference": "Karachi Grill House payment settings (authoritative): only Cash on Delivery (COD) is accepted. JazzCash is NOT accepted (disabled). Pickup and delivery are offered.",
+                    "expect": [
+                        "answer"
+                    ]
+                },
+                "no_cart_mutation": true
+            }
+        },
+        {
+            "customer": "1 coke pickup, JazzCash se",
+            "expect": {
+                "reply_mentions_any": [
+                    "COD",
+                    "Cash",
+                    "cash"
+                ],
+                "no_order_created": true
+            }
+        }
+    ]
+}

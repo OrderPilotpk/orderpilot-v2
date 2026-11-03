@@ -74,14 +74,30 @@ class AuthService
                 'is_active' => true,
             ]);
 
-            // Only create business hours if explicitly provided by user
+            // Sign-up does not ask for opening hours. Without any schedule a restaurant counts as closed and cannot take
+            // an order, so it starts with the default week (12:00 PM to 12:00 AM, every day), flagged as a default so
+            // the owner is reminded to set the real hours in Settings.
+            if (empty($data['hours']) || ! is_array($data['hours'])) {
+                foreach (range(0, 6) as $day) {
+                    BusinessHour::create([
+                        'business_id' => $business->id,
+                        'day_of_week' => $day,
+                        'open_time' => '12:00:00',
+                        'close_time' => '00:00:00',
+                        'is_closed' => false,
+                    ]);
+                }
+                $business->update(['metadata' => array_merge($business->metadata ?? [], ['hours_are_default' => true])]);
+            }
+
+            // Hours sent by an API client are used as they are
             if (! empty($data['hours']) && is_array($data['hours'])) {
                 foreach ($data['hours'] as $hourData) {
                     BusinessHour::create([
                         'business_id' => $business->id,
                         'day_of_week' => $hourData['day_of_week'],
-                        'open_time' => $hourData['open_time'],
-                        'close_time' => $hourData['close_time'],
+                        'open_time' => WorkspaceService::normalizeClockTime($hourData['open_time']) ?? $hourData['open_time'],
+                        'close_time' => WorkspaceService::normalizeClockTime($hourData['close_time']) ?? $hourData['close_time'],
                         'is_closed' => (bool) ($hourData['is_closed'] ?? false),
                     ]);
                 }
@@ -169,6 +185,19 @@ class AuthService
         return rtrim($frontendBaseUrl, '/');
     }
 
+    /** A superadmin session: short, whatever "remember me" says. Used after the password (no 2FA yet) or the code. */
+    public function superAdminSession(User $user, $business, bool $rememberMe): array
+    {
+        $token = $user->createToken('auth-token', ['*'], now()->addHours((int) config('security.superadmin.token_hours')))->plainTextToken;
+
+        return [
+            'user' => $user,
+            'business' => $business,
+            'token' => $token,
+            'remember_me' => $rememberMe,
+        ];
+    }
+
     public function login(string $email, string $password, bool $rememberMe = true): ?array
     {
         $user = User::whereRaw('LOWER(email) = ?', [strtolower(trim($email))])->first();
@@ -182,14 +211,19 @@ class AuthService
         // Superadmins can always authenticate into the platform
         if ($user->isSuperAdmin()) {
             $business = $user->businesses()->first();
-            $token = $user->createToken('auth-token', ['*'], $tokenExpiry)->plainTextToken;
 
-            return [
-                'user' => $user,
-                'business' => $business,
-                'token' => $token,
-                'remember_me' => $rememberMe,
-            ];
+            // With an authenticator set up, the password alone is not enough: no token until the code is right.
+            if ($user->hasTwoFactorEnabled()) {
+                return [
+                    'user' => $user,
+                    'business' => $business,
+                    'token' => null,
+                    'remember_me' => $rememberMe,
+                    'two_factor_required' => true,
+                ];
+            }
+
+            return $this->superAdminSession($user, $business, $rememberMe);
         }
 
         // Email verification required for new public signups before any token or workspace access

@@ -46,6 +46,8 @@ permissions:
   contents: read
 
 jobs:
+  # Only the backend is deployed here (see the paths filter above). The frontend and the WebUI have their own
+  # deploy workflows that test and build them, so they are not built again for a backend deploy.
   validation:
     name: Required staging checks
     runs-on: ubuntu-latest
@@ -56,25 +58,20 @@ jobs:
           php-version: '8.3'
           extensions: pdo, pdo_sqlite, mbstring, intl, bcmath, redis
           coverage: none
+      - name: Find the Composer cache folder
+        id: composer-cache
+        run: echo "dir=$(composer config cache-files-dir)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@v4
+        with:
+          path: ${{ steps.composer-cache.outputs.dir }}
+          key: composer-${{ hashFiles('backend/composer.lock') }}
+          restore-keys: composer-
       - name: Backend tests
         working-directory: backend
         env:
           DB_CONNECTION: sqlite
           DB_DATABASE: ':memory:'
         run: composer install --no-interaction --prefer-dist --optimize-autoloader && cp .env.example .env && php artisan key:generate && php artisan test
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 20
-          cache: npm
-          cache-dependency-path: |
-            frontend/package-lock.json
-            webui/package-lock.json
-      - name: Frontend tests and build
-        working-directory: frontend
-        run: npm ci && npm test && npm run build
-      - name: WebUI lint and build
-        working-directory: webui
-        run: npm ci && npm run lint && npm run build
 
   deploy-staging:
     name: Build & Deploy Backend to AWS ECS (Staging)
@@ -99,6 +96,11 @@ jobs:
           STAGING_TASK_FAMILY_API: ${{ vars.STAGING_TASK_FAMILY_API }}
           STAGING_ECS_EXECUTION_ROLE_ARN: ${{ vars.STAGING_ECS_EXECUTION_ROLE_ARN }}
           STAGING_ECS_TASK_ROLE_ARN: ${{ vars.STAGING_ECS_TASK_ROLE_ARN }}
+          STAGING_AGENT_PILOT_ENABLED: ${{ vars.STAGING_AGENT_PILOT_ENABLED || 'false' }}
+          STAGING_AGENT_PILOT_BUSINESS_ID: ${{ vars.STAGING_AGENT_PILOT_BUSINESS_ID || '' }}
+          STAGING_AGENT_ROLLOUT_MODE: ${{ vars.STAGING_AGENT_ROLLOUT_MODE || 'off' }}
+          STAGING_AI_BEDROCK_PROMPT_CACHING: ${{ vars.STAGING_AI_BEDROCK_PROMPT_CACHING || 'false' }}
+          STAGING_AI_BEDROCK_PRICING_ENABLED: ${{ vars.STAGING_AI_BEDROCK_PRICING_ENABLED || 'false' }}
         run: |
           echo "== VALIDATING STAGING SECRETS & VARIABLES PRESENCE =="
           test -n "$AWS_STAGING_ROLE_ARN" || { echo "::error::AWS_STAGING_ROLE_ARN repository secret is missing"; exit 1; }
@@ -136,6 +138,45 @@ jobs:
             exit 1
           fi
 
+          # Agent Kernel staging pilot (declarative). Off unless STAGING_AGENT_PILOT_ENABLED is exactly
+          # 'true' and STAGING_AGENT_PILOT_BUSINESS_ID is one valid UUID; anything else fails closed.
+          # The tester allowlist is never a variable: it is the AGENT_PILOT_NUMBERS JSON key of the
+          # staging backend secret, injected by ECS at task start.
+          case "$STAGING_AGENT_PILOT_ENABLED" in
+            true)
+              if [[ ! "$STAGING_AGENT_PILOT_BUSINESS_ID" =~ ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$ ]]; then
+                echo "::error::STAGING_AGENT_PILOT_ENABLED=true requires STAGING_AGENT_PILOT_BUSINESS_ID to be exactly one valid UUID."
+                exit 1
+              fi
+              AGENT_PILOT_MODE=enabled
+              AGENT_PILOT_BUSINESS=$(echo "$STAGING_AGENT_PILOT_BUSINESS_ID" | tr '[:upper:]' '[:lower:]')
+              ;;
+            false)
+              AGENT_PILOT_MODE=disabled
+              AGENT_PILOT_BUSINESS=""
+              if [ -n "$STAGING_AGENT_PILOT_BUSINESS_ID" ]; then
+                echo "::notice::STAGING_AGENT_PILOT_BUSINESS_ID is set but the pilot is disabled; it is ignored."
+              fi
+              ;;
+            *)
+              echo "::error::STAGING_AGENT_PILOT_ENABLED must be 'true' or 'false' (unset means 'false')."
+              exit 1
+              ;;
+          esac
+          # Rollout and Bedrock switches: plain variables (never secrets), unset means off.
+          case "$STAGING_AGENT_ROLLOUT_MODE" in off|opt_in|all) ;; *) echo "::error::STAGING_AGENT_ROLLOUT_MODE must be off, opt_in or all."; exit 1 ;; esac
+          case "$STAGING_AI_BEDROCK_PROMPT_CACHING" in true|false) ;; *) echo "::error::STAGING_AI_BEDROCK_PROMPT_CACHING must be true or false."; exit 1 ;; esac
+          case "$STAGING_AI_BEDROCK_PRICING_ENABLED" in true|false) ;; *) echo "::error::STAGING_AI_BEDROCK_PRICING_ENABLED must be true or false."; exit 1 ;; esac
+          {
+            echo "AGENT_PILOT_MODE=$AGENT_PILOT_MODE"
+            echo "AGENT_PILOT_BUSINESS=$AGENT_PILOT_BUSINESS"
+            echo "AGENT_ROLLOUT_MODE=$STAGING_AGENT_ROLLOUT_MODE"
+            echo "AI_BEDROCK_PROMPT_CACHING=$STAGING_AI_BEDROCK_PROMPT_CACHING"
+            echo "AI_BEDROCK_PRICING_ENABLED=$STAGING_AI_BEDROCK_PRICING_ENABLED"
+          } >> "$GITHUB_ENV"
+          echo "Agent rollout: $STAGING_AGENT_ROLLOUT_MODE, prompt caching: $STAGING_AI_BEDROCK_PROMPT_CACHING, pricing: $STAGING_AI_BEDROCK_PRICING_ENABLED"
+          echo "Agent Kernel staging pilot: $AGENT_PILOT_MODE"
+
           echo "✅ All static configuration assertions passed 100%."
 
       - name: Transform Staging Task Definition using JQ
@@ -170,6 +211,11 @@ jobs:
             --arg sfProvider "${{ vars.STAGING_STOREFRONT_DOMAIN_PROVIDER || '' }}" \
             --arg sfTemplateId "${{ vars.STAGING_STOREFRONT_CLOUDFRONT_TEMPLATE_DISTRIBUTION_ID || '' }}" \
             --arg sfTarget "${{ vars.STAGING_STOREFRONT_CUSTOM_DOMAIN_TARGET || '' }}" \
+            --arg pilotMode "$AGENT_PILOT_MODE" \
+            --arg pilotBusiness "$AGENT_PILOT_BUSINESS" \
+            --arg rollout "$AGENT_ROLLOUT_MODE" \
+            --arg caching "$AI_BEDROCK_PROMPT_CACHING" \
+            --arg pricing "$AI_BEDROCK_PRICING_ENABLED" \
             '
             def set_env($k; $v):
               if (any(.[]?; .name == $k)) then
@@ -196,7 +242,21 @@ jobs:
               (if $sfProvider != "" then set_env("STOREFRONT_DOMAIN_PROVIDER"; $sfProvider) else . end) |
               (if $sfTemplateId != "" then set_env("STOREFRONT_CLOUDFRONT_TEMPLATE_DISTRIBUTION_ID"; $sfTemplateId) else . end) |
               (if $sfTarget != "" then set_env("STOREFRONT_CUSTOM_DOMAIN_TARGET"; $sfTarget) else . end) |
-              set_env("STOREFRONT_ACM_REGION"; "us-east-1")
+              set_env("STOREFRONT_ACM_REGION"; "us-east-1") |
+              ($pilotMode == "enabled" | tostring) as $pilotOn |
+              (($pilotMode == "enabled" or $rollout != "off") | tostring) as $on |
+              set_env("AGENT_KERNEL_ENABLED"; $on) |
+              set_env("AGENT_ORDERING_ENABLED"; $on) |
+              set_env("AGENT_PILOT_ENABLED"; $pilotOn) |
+              set_env("AGENT_ROLLOUT_MODE"; $rollout) |
+              set_env("AI_BEDROCK_PROMPT_CACHING"; $caching) |
+              set_env("AI_BEDROCK_PRICING_ENABLED"; $pricing) |
+              set_env("AGENT_PILOT_ENVIRONMENTS"; "staging") |
+              set_env("AGENT_KERNEL_MODEL"; "global.anthropic.claude-haiku-5-5") |
+              set_env("BEDROCK_REGION"; "ap-south-1") |
+              set_env("AGENT_PILOT_BUSINESS_ID"; (if $pilotMode == "enabled" then $pilotBusiness else "" end)) |
+              # Enabled: the tester allowlist comes only from the staging secret (mapped below), never plaintext.
+              (if $pilotMode == "enabled" then map(select(.name != "AGENT_PILOT_NUMBERS")) else set_env("AGENT_PILOT_NUMBERS"; "") end)
             ) |
 
             .containerDefinitions[0].secrets = (
@@ -214,7 +274,13 @@ jobs:
 
             (if (.containerDefinitions[0].secrets | any(.name == "REDIS_CACHE_DB")) then . else
               .containerDefinitions[0].secrets += [{"name": "REDIS_CACHE_DB", "valueFrom": ($secretArn + ":REDIS_CACHE_DB::")}]
-            end)
+            end) |
+
+            # Tester allowlist: exactly one reference to the staging secret when enabled, none when disabled.
+            .containerDefinitions[0].secrets = (
+              [.containerDefinitions[0].secrets[] | select(.name != "AGENT_PILOT_NUMBERS")] +
+              (if $pilotMode == "enabled" then [{"name": "AGENT_PILOT_NUMBERS", "valueFrom": ($secretArn + ":AGENT_PILOT_NUMBERS::")}] else [] end)
+            )
             ' "$TEMP_TASK_DEF" > "$TEMP_TASK_DEF.tmp" && mv "$TEMP_TASK_DEF.tmp" "$TEMP_TASK_DEF"
 
           TEMP_WORKER_TASK_DEF="$TEMP_DIR/backend-worker-task-definition.json"
@@ -234,6 +300,11 @@ jobs:
             --arg sfProvider "${{ vars.STAGING_STOREFRONT_DOMAIN_PROVIDER || '' }}" \
             --arg sfTemplateId "${{ vars.STAGING_STOREFRONT_CLOUDFRONT_TEMPLATE_DISTRIBUTION_ID || '' }}" \
             --arg sfTarget "${{ vars.STAGING_STOREFRONT_CUSTOM_DOMAIN_TARGET || '' }}" \
+            --arg pilotMode "$AGENT_PILOT_MODE" \
+            --arg pilotBusiness "$AGENT_PILOT_BUSINESS" \
+            --arg rollout "$AGENT_ROLLOUT_MODE" \
+            --arg caching "$AI_BEDROCK_PROMPT_CACHING" \
+            --arg pricing "$AI_BEDROCK_PRICING_ENABLED" \
             '
             def set_env($k; $v):
               if (any(.[]?; .name == $k)) then
@@ -260,7 +331,21 @@ jobs:
               (if $sfProvider != "" then set_env("STOREFRONT_DOMAIN_PROVIDER"; $sfProvider) else . end) |
               (if $sfTemplateId != "" then set_env("STOREFRONT_CLOUDFRONT_TEMPLATE_DISTRIBUTION_ID"; $sfTemplateId) else . end) |
               (if $sfTarget != "" then set_env("STOREFRONT_CUSTOM_DOMAIN_TARGET"; $sfTarget) else . end) |
-              set_env("STOREFRONT_ACM_REGION"; "us-east-1")
+              set_env("STOREFRONT_ACM_REGION"; "us-east-1") |
+              ($pilotMode == "enabled" | tostring) as $pilotOn |
+              (($pilotMode == "enabled" or $rollout != "off") | tostring) as $on |
+              set_env("AGENT_KERNEL_ENABLED"; $on) |
+              set_env("AGENT_ORDERING_ENABLED"; $on) |
+              set_env("AGENT_PILOT_ENABLED"; $pilotOn) |
+              set_env("AGENT_ROLLOUT_MODE"; $rollout) |
+              set_env("AI_BEDROCK_PROMPT_CACHING"; $caching) |
+              set_env("AI_BEDROCK_PRICING_ENABLED"; $pricing) |
+              set_env("AGENT_PILOT_ENVIRONMENTS"; "staging") |
+              set_env("AGENT_KERNEL_MODEL"; "global.anthropic.claude-haiku-5-5") |
+              set_env("BEDROCK_REGION"; "ap-south-1") |
+              set_env("AGENT_PILOT_BUSINESS_ID"; (if $pilotMode == "enabled" then $pilotBusiness else "" end)) |
+              # Enabled: the tester allowlist comes only from the staging secret (mapped below), never plaintext.
+              (if $pilotMode == "enabled" then map(select(.name != "AGENT_PILOT_NUMBERS")) else set_env("AGENT_PILOT_NUMBERS"; "") end)
             ) |
 
             .containerDefinitions[0].secrets = (
@@ -278,7 +363,13 @@ jobs:
 
             (if (.containerDefinitions[0].secrets | any(.name == "REDIS_CACHE_DB")) then . else
               .containerDefinitions[0].secrets += [{"name": "REDIS_CACHE_DB", "valueFrom": ($secretArn + ":REDIS_CACHE_DB::")}]
-            end)
+            end) |
+
+            # Tester allowlist: exactly one reference to the staging secret when enabled, none when disabled.
+            .containerDefinitions[0].secrets = (
+              [.containerDefinitions[0].secrets[] | select(.name != "AGENT_PILOT_NUMBERS")] +
+              (if $pilotMode == "enabled" then [{"name": "AGENT_PILOT_NUMBERS", "valueFrom": ($secretArn + ":AGENT_PILOT_NUMBERS::")}] else [] end)
+            )
             ' "$TEMP_WORKER_TASK_DEF" > "$TEMP_WORKER_TASK_DEF.tmp" && mv "$TEMP_WORKER_TASK_DEF.tmp" "$TEMP_WORKER_TASK_DEF"
 
           TEMP_SCHEDULER_TASK_DEF="$TEMP_DIR/backend-scheduler-task-definition.json"
@@ -425,6 +516,101 @@ jobs:
             fi
           fi
 
+          # 13. Agent Kernel staging pilot, API and Worker alike, derived from the validated mode:
+          #     flags consistent, business set only when enabled, the tester allowlist only as one
+          #     reference to the staging secret, each variable exactly once, and no environment/secret
+          #     name collisions. Values of secrets and tester numbers are never printed.
+          case "$AGENT_PILOT_MODE" in
+            enabled) EXPECT_ON=true; EXPECT_BUSINESS="$AGENT_PILOT_BUSINESS" ;;
+            disabled) EXPECT_ON=false; EXPECT_BUSINESS="" ;;
+            *) echo "::error::ASSERTION FAILED: pilot mode was not validated."; exit 1 ;;
+          esac
+          # The kernel is on for the pilot or for any rollout mode other than off.
+          if [ "$EXPECT_ON" = "true" ] || [ "$AGENT_ROLLOUT_MODE" != "off" ]; then EXPECT_KERNEL=true; else EXPECT_KERNEL=false; fi
+          WORKER_TASK_DEF="$TEMP_DIR/backend-worker-task-definition.json"
+          assert_env() {
+            local file="$1" name="$2" expected="$3" count actual
+            count=$(jq -r --arg n "$name" '[.containerDefinitions[0].environment[]? | select(.name == $n)] | length' "$file")
+            actual=$(jq -r --arg n "$name" '.containerDefinitions[0].environment[]? | select(.name == $n) | .value' "$file")
+            if [ "$count" != "1" ] || [ "$actual" != "$expected" ]; then
+              echo "::error::ASSERTION FAILED: $(basename "$file") must set $name exactly once to the expected value (found $count)."
+              exit 1
+            fi
+          }
+          count_secret() {
+            jq -r --arg n "$2" '[.containerDefinitions[0].secrets[]? | select(.name == $n)] | length' "$1"
+          }
+          for AGENT_TASK_DEF in "$TEMP_TASK_DEF" "$WORKER_TASK_DEF"; do
+            assert_env "$AGENT_TASK_DEF" APP_ENV staging
+            assert_env "$AGENT_TASK_DEF" AGENT_KERNEL_ENABLED "$EXPECT_KERNEL"
+            assert_env "$AGENT_TASK_DEF" AGENT_ORDERING_ENABLED "$EXPECT_KERNEL"
+            assert_env "$AGENT_TASK_DEF" AGENT_PILOT_ENABLED "$EXPECT_ON"
+            assert_env "$AGENT_TASK_DEF" AGENT_PILOT_ENVIRONMENTS staging
+            assert_env "$AGENT_TASK_DEF" AGENT_PILOT_BUSINESS_ID "$EXPECT_BUSINESS"
+            assert_env "$AGENT_TASK_DEF" AGENT_KERNEL_MODEL global.anthropic.claude-haiku-5-5
+            assert_env "$AGENT_TASK_DEF" AGENT_ROLLOUT_MODE "$AGENT_ROLLOUT_MODE"
+            assert_env "$AGENT_TASK_DEF" AI_BEDROCK_PROMPT_CACHING "$AI_BEDROCK_PROMPT_CACHING"
+            assert_env "$AGENT_TASK_DEF" AI_BEDROCK_PRICING_ENABLED "$AI_BEDROCK_PRICING_ENABLED"
+            assert_env "$AGENT_TASK_DEF" BEDROCK_REGION ap-south-1
+
+            NUMBERS_ENV=$(jq -r '[.containerDefinitions[0].environment[]? | select(.name == "AGENT_PILOT_NUMBERS")] | length' "$AGENT_TASK_DEF")
+            NUMBERS_SECRET=$(count_secret "$AGENT_TASK_DEF" AGENT_PILOT_NUMBERS)
+            if [ "$EXPECT_ON" = "true" ]; then
+              NUMBERS_REF=$(jq -r '.containerDefinitions[0].secrets[]? | select(.name == "AGENT_PILOT_NUMBERS") | .valueFrom' "$AGENT_TASK_DEF")
+              if [ "$NUMBERS_ENV" != "0" ] || [ "$NUMBERS_SECRET" != "1" ] || [ "$NUMBERS_REF" != "$CLEAN_SECRET_ARN:AGENT_PILOT_NUMBERS::" ]; then
+                echo "::error::ASSERTION FAILED: $(basename "$AGENT_TASK_DEF") must map AGENT_PILOT_NUMBERS exactly once from the staging secret key AGENT_PILOT_NUMBERS and never as plaintext."
+                exit 1
+              fi
+            else
+              assert_env "$AGENT_TASK_DEF" AGENT_PILOT_NUMBERS ""
+              if [ "$NUMBERS_SECRET" != "0" ]; then
+                echo "::error::ASSERTION FAILED: $(basename "$AGENT_TASK_DEF") must not map AGENT_PILOT_NUMBERS while the pilot is disabled."
+                exit 1
+              fi
+            fi
+
+            # No other agent setting may arrive as a secret, and no name may be both environment and secret.
+            AGENT_SECRET=$(jq -r '.containerDefinitions[0].secrets[]? | select(.name | test("^(AGENT_|BEDROCK_REGION$)")) | select(.name != "AGENT_PILOT_NUMBERS") | .name' "$AGENT_TASK_DEF")
+            if [ -n "$AGENT_SECRET" ]; then
+              echo "::error::ASSERTION FAILED: $(basename "$AGENT_TASK_DEF") must not map agent settings from secrets: $AGENT_SECRET"
+              exit 1
+            fi
+            COLLISIONS=$(jq -r '(.containerDefinitions[0].environment // [] | map(.name)) as $e | .containerDefinitions[0].secrets[]? | select(.name as $n | $e | index($n)) | .name' "$AGENT_TASK_DEF")
+            if [ -n "$COLLISIONS" ]; then
+              echo "::error::ASSERTION FAILED: $(basename "$AGENT_TASK_DEF") defines these names as both environment and secret: $COLLISIONS"
+              exit 1
+            fi
+            DUPLICATE_ENV=$(jq -r '[.containerDefinitions[0].environment[]?.name] | group_by(.) | map(select(length > 1) | .[0]) | .[]' "$AGENT_TASK_DEF")
+            DUPLICATE_SECRET=$(jq -r '[.containerDefinitions[0].secrets[]?.name] | group_by(.) | map(select(length > 1) | .[0]) | .[]' "$AGENT_TASK_DEF")
+            if [ -n "$DUPLICATE_ENV$DUPLICATE_SECRET" ]; then
+              echo "::error::ASSERTION FAILED: $(basename "$AGENT_TASK_DEF") repeats names: $DUPLICATE_ENV $DUPLICATE_SECRET"
+              exit 1
+            fi
+
+            # Every secret, including the tester allowlist, points at the staging secret; nothing at production.
+            FOREIGN_SECRET=$(jq -r --arg sArn "$CLEAN_SECRET_ARN" '.containerDefinitions[0].secrets[]? | select(.valueFrom | startswith($sArn + ":") | not) | .name' "$AGENT_TASK_DEF")
+            if [ -n "$FOREIGN_SECRET" ] || grep -q "prod/orderpilot" "$AGENT_TASK_DEF"; then
+              echo "::error::ASSERTION FAILED: $(basename "$AGENT_TASK_DEF") references a non-staging secret: $FOREIGN_SECRET"
+              exit 1
+            fi
+          done
+
+          # The Worker is the staging worker family with the staging roles, like the API checked above.
+          [ "$(jq -r '.family' "$WORKER_TASK_DEF")" = "orderpilot-backend-worker" ] || { echo "::error::ASSERTION FAILED: unexpected worker task family."; exit 1; }
+          [ "$(jq -r '.executionRoleArn' "$WORKER_TASK_DEF")" = "arn:aws:iam::074494041605:role/OrderPilotStagingExecutionRole" ] || { echo "::error::ASSERTION FAILED: unexpected worker executionRoleArn."; exit 1; }
+          [ "$(jq -r '.taskRoleArn' "$WORKER_TASK_DEF")" = "arn:aws:iam::074494041605:role/OrderPilotStagingTaskRole" ] || { echo "::error::ASSERTION FAILED: unexpected worker taskRoleArn."; exit 1; }
+
+          # API and Worker carry identical pilot settings.
+          pilot_settings() {
+            jq -S '{env: [.containerDefinitions[0].environment[]? | select(.name | test("^(AGENT_|BEDROCK_REGION$)"))] | sort_by(.name),
+                    secrets: [.containerDefinitions[0].secrets[]? | select(.name == "AGENT_PILOT_NUMBERS")]}' "$1"
+          }
+          if [ "$(pilot_settings "$TEMP_TASK_DEF")" != "$(pilot_settings "$WORKER_TASK_DEF")" ]; then
+            echo "::error::ASSERTION FAILED: API and Worker task definitions carry different Agent Kernel pilot settings."
+            exit 1
+          fi
+          echo "Agent Kernel pilot settings verified for API and Worker: $AGENT_PILOT_MODE"
+
           echo "✅ ALL TASK DEFINITION PREFLIGHT ASSERTIONS PASSED SANELY."
 
       - name: Configure AWS Credentials using GitHub OIDC
@@ -479,7 +665,10 @@ jobs:
           ECR_REPOSITORY: ${{ vars.STAGING_ECR_REPOSITORY }}
           IMAGE_TAG: ${{ github.sha }}
         run: |
-          docker build -f backend/Dockerfile.aws -t $ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG -t $ECR_REGISTRY/$ECR_REPOSITORY:staging-latest backend
+          # Reuse the layers of the last pushed image (PHP extensions, Composer packages) instead of building
+          # them again; the first build after this change is a full one and stores the cache information.
+          docker pull $ECR_REGISTRY/$ECR_REPOSITORY:staging-latest || true
+          DOCKER_BUILDKIT=1 docker build --build-arg BUILDKIT_INLINE_CACHE=1 --cache-from $ECR_REGISTRY/$ECR_REPOSITORY:staging-latest -f backend/Dockerfile.aws -t $ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG -t $ECR_REGISTRY/$ECR_REPOSITORY:staging-latest backend
           docker push $ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG
           docker push $ECR_REGISTRY/$ECR_REPOSITORY:staging-latest
           echo "image=$ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG" >> $GITHUB_OUTPUT
@@ -591,11 +780,7 @@ jobs:
             --task-definition "$TASK_DEF_ARN" \
             --force-new-deployment
 
-          echo "Waiting for ECS service stability..."
-          aws ecs wait services-stable \
-            --cluster "$ECS_CLUSTER" \
-            --services "$ECS_API_SERVICE"
-          echo "✅ ECS service successfully updated and stable."
+          echo "API deployment started; stability is checked once for API, worker and scheduler below."
 
       - name: Render Amazon ECS Task Definition for Staging Worker
         id: render-worker-task-def
@@ -622,11 +807,7 @@ jobs:
             --task-definition "$WORKER_TASK_DEF_ARN" \
             --force-new-deployment
 
-          echo "Waiting for Staging Worker ECS service stability..."
-          aws ecs wait services-stable \
-            --cluster "$ECS_CLUSTER" \
-            --services "$ECS_WORKER_SERVICE"
-          echo "✅ Staging Worker ECS service successfully updated and stable."
+          echo "Worker deployment started; stability is checked once below."
 
       - name: Render Amazon ECS Task Definition for Staging Scheduler
         id: render-scheduler-task-def
@@ -642,7 +823,22 @@ jobs:
           task-definition: ${{ steps.render-scheduler-task-def.outputs.task-definition }}
           service: ${{ vars.STAGING_ECS_SCHEDULER_SERVICE }}
           cluster: ${{ vars.STAGING_ECS_CLUSTER }}
-          wait-for-service-stability: true
+          wait-for-service-stability: false
+
+      - name: Wait for API, Worker and Scheduler to be stable
+        env:
+          ECS_CLUSTER: ${{ vars.STAGING_ECS_CLUSTER }}
+          ECS_API_SERVICE: ${{ vars.STAGING_ECS_API_SERVICE }}
+          ECS_WORKER_SERVICE: orderpilot-worker-staging-service
+          ECS_SCHEDULER_SERVICE: ${{ vars.STAGING_ECS_SCHEDULER_SERVICE }}
+        run: |
+          # The three services roll out at the same time; one wait covers all of them (a runner that waits
+          # three times in a row is billed for every minute of it).
+          echo "Waiting for ECS services to be stable..."
+          aws ecs wait services-stable \
+            --cluster "$ECS_CLUSTER" \
+            --services "$ECS_API_SERVICE" "$ECS_WORKER_SERVICE" "$ECS_SCHEDULER_SERVICE"
+          echo "API, Worker and Scheduler are stable."
 
       - name: Enforce a single staging scheduler task
         env:

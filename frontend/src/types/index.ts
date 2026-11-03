@@ -14,6 +14,7 @@ export interface User {
   role: 'owner' | 'manager' | 'operator';
   avatarUrl?: string;
   is_superadmin?: boolean;
+  two_factor_setup_required?: boolean;
 }
 
 export interface DeliveryZone {
@@ -49,7 +50,6 @@ export interface PaymentSettings {
   jazzcash: JazzCashSettings;
   easypaisa: EasyPaisaSettings;
   bank_transfer: BankTransferSettings;
-  receipt_required: boolean;
   instructions?: string | null;
   default_payment_method?: 'cod' | 'jazzcash' | 'easypaisa' | 'bank_transfer' | null;
 }
@@ -85,7 +85,12 @@ export interface Workspace {
   description?: string | null;
   openingTime?: string | null;
   closingTime?: string | null;
+  /** HH:MM, the format an <input type="time"> needs. */
+  openingTime24h?: string | null;
+  closingTime24h?: string | null;
   hours?: BusinessHour[];
+  /** True until the owner saves opening hours themselves: the account started with the default week. */
+  hoursAreDefault?: boolean;
   paymentMethods?: string[];
   paymentSettings?: PaymentSettings;
   aiInstructions?: string;
@@ -101,6 +106,10 @@ export interface Workspace {
   aiDisabledReason?: string | null;
   allowHumanTakeover?: boolean | null;
   fallbackMessage?: string;
+  /** When on, the bot answers only while the business is open; otherwise it sends the fallback message. */
+  aiOnlyDuringOpenHours?: boolean;
+  /** Reply sent when a customer sends a voice note (the bot cannot listen to them yet). Empty = built-in text. */
+  voiceNoteMessage?: string | null;
   features?: Record<string, boolean>;
 }
 

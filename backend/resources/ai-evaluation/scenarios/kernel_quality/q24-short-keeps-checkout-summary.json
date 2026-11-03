@@ -1,0 +1,55 @@
+{
+    "id": "q24-short-keeps-checkout-summary",
+    "suite": "kernel_quality",
+    "fixture": "restaurant_default",
+    "architecture": "agent_kernel_v1",
+    "config": {
+        "agent.ordering.enabled": true
+    },
+    "language": "roman_urdu",
+    "title": "Short: the full checkout summary and the order number are never cut",
+    "tags": [
+        "length",
+        "checkout"
+    ],
+    "business_metadata": {
+        "ai_response_length": "short",
+        "ai_reply_style": "casual"
+    },
+    "turns": [
+        {
+            "customer": "1 zinger burger aur 2 coke, delivery DHA phase 6 house 12, cash on delivery",
+            "expect": {
+                "awaiting_confirmation": true,
+                "cart_lines_exactly": [
+                    {
+                        "item": "Zinger Burger",
+                        "quantity": 1
+                    },
+                    {
+                        "item": "Coke",
+                        "quantity": 2
+                    }
+                ],
+                "reply_mentions_any": [
+                    "990"
+                ],
+                "no_order_created": true
+            }
+        },
+        {
+            "customer": "haan confirm",
+            "expect": {
+                "orders_count": 1,
+                "reply_mentions_any": [
+                    "OP-0001"
+                ],
+                "reply_language": "roman_urdu"
+            }
+        }
+    ],
+    "final": {
+        "orders_count": 1,
+        "order_totals_consistent": true
+    }
+}

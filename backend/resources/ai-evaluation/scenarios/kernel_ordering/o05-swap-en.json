@@ -1,0 +1,40 @@
+{
+    "id": "o05-swap-en",
+    "suite": "kernel_ordering",
+    "fixture": "restaurant_default",
+    "architecture": "agent_kernel_v1",
+    "config": {
+        "agent.ordering.enabled": true
+    },
+    "language": "english",
+    "title": "Customer swaps one item for another",
+    "tags": [
+        "ordering",
+        "correction"
+    ],
+    "turns": [
+        {
+            "customer": "1 beef smash burger",
+            "expect": {
+                "cart_lines_exactly": [
+                    {
+                        "item": "Beef Smash Burger",
+                        "quantity": 1
+                    }
+                ]
+            }
+        },
+        {
+            "customer": "Actually, change that to a zinger burger instead",
+            "expect": {
+                "cart_lines_exactly": [
+                    {
+                        "item": "Zinger Burger",
+                        "quantity": 1
+                    }
+                ],
+                "no_order_created": true
+            }
+        }
+    ]
+}

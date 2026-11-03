@@ -9,7 +9,6 @@ use App\Domain\AI\DTOs\AiMessagePart;
 use App\Domain\AI\DTOs\AiToolCallDTO;
 use App\Domain\AI\DTOs\AiToolDefinition;
 use App\Domain\AI\Metering\AiMeteringUnavailableException;
-use App\Domain\AI\Metering\AiProviderAttemptFinalizationException;
 use App\Domain\AI\Metering\AiProviderCallContext;
 use App\Domain\AI\Metering\BedrockProviderCallRecorder;
 use App\Models\AiProviderCall;
@@ -19,10 +18,30 @@ use Aws\Exception\AwsException;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Sleep;
+use JsonException;
+use stdClass;
 use Throwable;
 
 class BedrockLlmClient implements AiLlmClient
 {
+    /**
+     * Bedrock errors that mean "try again": throttling and service errors the API
+     * documents as retryable. Validation, access, model-timeout and connection errors
+     * are not retried (a timed-out request may already have been processed).
+     */
+    private const TRANSIENT_ERROR_CODES = [
+        'ThrottlingException',
+        'TooManyRequestsException',
+        'ServiceUnavailableException',
+        'InternalServerException',
+        'ModelNotReadyException',
+    ];
+
+    private const RETRY_BASE_DELAY_MS = 250;
+
+    private const RETRY_MAX_DELAY_MS = 2000;
+
     private string $region;
 
     private string $model;
@@ -30,6 +49,8 @@ class BedrockLlmClient implements AiLlmClient
     private float $temperature;
 
     private int $maxTokens;
+
+    private ?int $maxTokensOverride;
 
     private mixed $bedrockClient;
 
@@ -47,6 +68,7 @@ class BedrockLlmClient implements AiLlmClient
         $this->model = $model ?: (string) Config::get('ai.bedrock.managed_model', 'apac.amazon.nova-lite-v1:0');
         $this->temperature = $temperature !== null ? $temperature : (float) Config::get('ai.bedrock.temperature', 0.2);
         $this->maxTokens = $maxTokens ?: (int) Config::get('ai.bedrock.max_tokens', 2048);
+        $this->maxTokensOverride = $maxTokens ?: null;
         $this->bedrockClient = $bedrockClient;
         $this->providerCallRecorder = $providerCallRecorder;
     }
@@ -62,10 +84,62 @@ class BedrockLlmClient implements AiLlmClient
             return $this->bedrockClient;
         }
 
-        return new BedrockRuntimeClient([
+        // The SDK's own retries are off: generateContent() owns the bounded retry policy,
+        // so attempts never compound and each one is metered separately.
+        return $this->bedrockClient = new BedrockRuntimeClient(self::sdkClientOptions($this->region));
+    }
+
+    /**
+     * Options for the AWS SDK client: no SDK retries (generateContent() owns the bounded retry policy)
+     * and explicit HTTP limits so a stuck connection cannot hold a queue worker and the conversation
+     * lock until the worker is killed.
+     *
+     * @return array<string, mixed>
+     */
+    public static function sdkClientOptions(string $region): array
+    {
+        return [
             'version' => 'latest',
-            'region' => $this->region,
-        ]);
+            'region' => $region,
+            'retries' => 0,
+            'http' => [
+                'connect_timeout' => max(1.0, (float) Config::get('ai.bedrock.connect_timeout', 5)),
+                'timeout' => max(5.0, (float) Config::get('ai.bedrock.timeout', 60)),
+            ],
+        ];
+    }
+
+    /**
+     * Adds Converse cache checkpoints (tools, system, last message) for Claude models when
+     * ai.bedrock.prompt_caching is on. Anything else is returned unchanged. Converse caches in the order
+     * tools, system, messages, and allows four checkpoints; this uses three.
+     *
+     * @param  array<string, mixed>  $params
+     * @return array<string, mixed>
+     */
+    public static function withPromptCaching(array $params): array
+    {
+        if (! Config::get('ai.bedrock.prompt_caching')
+            || BedrockModelProfile::familyFor((string) ($params['modelId'] ?? '')) !== BedrockModelProfile::FAMILY_ANTHROPIC) {
+            return $params;
+        }
+
+        $checkpoint = ['cachePoint' => ['type' => 'default']];
+
+        if (! empty($params['toolConfig']['tools'])) {
+            $params['toolConfig']['tools'][] = $checkpoint;
+        }
+        if (! empty($params['system'])) {
+            $params['system'][] = $checkpoint;
+        }
+        if (! empty($params['messages'])) {
+            $last = array_key_last($params['messages']);
+            if (is_array($params['messages'][$last]['content'] ?? null) && $params['messages'][$last]['content'] !== []) {
+                $params['messages'][$last]['content'][] = $checkpoint;
+            }
+        }
+
+        return $params;
     }
 
     public function generateContent(
@@ -79,25 +153,22 @@ class BedrockLlmClient implements AiLlmClient
         }
 
         $activeModel = $meteringContext->requestedModel ?: $this->model;
-        $attemptStartedAt = Carbon::now();
-        $preparedAttempt = ($this->providerCallRecorder ??= app(BedrockProviderCallRecorder::class))->prepare(
-            $meteringContext,
-            $activeModel,
-            1,
-            $attemptStartedAt,
-        );
-
+        // Resolve and serialise before metering, so invalid model configuration or a payload
+        // that cannot be serialised is never sent and never leaves a prepared, unfinalized call.
+        $profile = BedrockModelProfile::resolve($activeModel, $this->temperature, $this->maxTokens, $this->maxTokensOverride);
         $bedrockMessages = $this->translateMessagesToBedrockConverse($messages);
         $bedrockTools = $this->translateToolsToBedrockConverse($tools);
+        $recorder = $this->providerCallRecorder ??= app(BedrockProviderCallRecorder::class);
 
         $params = [
             'modelId' => $activeModel,
             'messages' => $bedrockMessages,
-            'inferenceConfig' => [
-                'temperature' => $this->temperature,
-                'maxTokens' => $this->maxTokens,
-            ],
+            'inferenceConfig' => $profile->inferenceConfig(),
         ];
+
+        if (! empty($profile->additionalModelRequestFields)) {
+            $params['additionalModelRequestFields'] = $profile->additionalModelRequestFields;
+        }
 
         if (!empty($systemInstruction)) {
             $params['system'] = [
@@ -111,65 +182,81 @@ class BedrockLlmClient implements AiLlmClient
             ];
         }
 
-        $attemptStartTime = microtime(true);
+        $params = self::withPromptCaching($params);
 
-        try {
-            $client = $this->getClient();
-            $result = $client->converse($params);
-            $attemptLatencyMs = (int) ((microtime(true) - $attemptStartTime) * 1000);
-            $attemptCompletedAt = Carbon::now();
+        // Bounded retries of the provider call only, on the same model and never on another
+        // provider. Each attempt is prepared and finalized on its own; once Bedrock has
+        // answered, nothing below (parsing, metering, tools) can cause another attempt.
+        $maxAttempts = max(1, (int) Config::get('ai.bedrock.max_attempts', 3));
+        for ($attempt = 1; ; $attempt++) {
+            $preparedAttempt = $recorder->prepare($meteringContext, $activeModel, $attempt, Carbon::now());
+            $attemptStartTime = microtime(true);
 
-            $output = is_array($result) ? $result : (method_exists($result, 'toArray') ? $result->toArray() : []);
-            $httpStatus = (int) ($output['@metadata']['statusCode'] ?? 200);
-            $usage = is_array($output['usage'] ?? null) ? $output['usage'] : null;
+            try {
+                $result = $this->getClient()->converse($params);
 
-            // Extract x-amzn-requestid from @metadata.headers
-            $headers = is_array($output['@metadata']['headers'] ?? null) ? $output['@metadata']['headers'] : [];
-            $responseId = null;
-            foreach (['x-amzn-requestid', 'x-amzn-request-id', 'x-amz-request-id', 'x-amzn-RequestId'] as $hKey) {
-                if (isset($headers[$hKey])) {
-                    $responseId = (string) $headers[$hKey];
-                    break;
+                break;
+            } catch (Throwable $e) {
+                $errorCode = $e instanceof AwsException ? $e->getAwsErrorCode() : null;
+                $errorMessage = SensitiveDataRedactor::redact($e->getMessage());
+
+                // A failure to finalize this attempt's metering propagates as is.
+                $recorder->finalize(
+                    $preparedAttempt,
+                    AiProviderCall::STATUS_FAILED,
+                    $e instanceof AwsException ? (int) $e->getStatusCode() : 500,
+                    (int) ((microtime(true) - $attemptStartTime) * 1000),
+                    Carbon::now(),
+                    null,
+                    null,
+                    null,
+                    null,
+                    $errorCode,
+                    $errorMessage,
+                );
+
+                if ($attempt < $maxAttempts && $this->isTransient($e)) {
+                    Log::warning("Bedrock transient error on {$activeModel} (attempt {$attempt} of {$maxAttempts}); retrying.", ['error_code' => $errorCode]);
+                    Sleep::for($this->retryDelayMs($attempt))->milliseconds();
+
+                    continue;
                 }
+
+                Log::error("Bedrock API error on {$activeModel}: {$errorMessage}");
+                throw new \RuntimeException("Bedrock API request failed: {$errorMessage}", 0, $e);
             }
-
-            // 1. Authoritative provider call metering MUST be recorded upon HTTP success
-            $this->providerCallRecorder->finalize(
-                $preparedAttempt,
-                AiProviderCall::STATUS_SUCCESS,
-                $httpStatus,
-                $attemptLatencyMs,
-                $attemptCompletedAt,
-                $usage,
-                ['stop_reason' => $output['stopReason'] ?? null],
-                $activeModel,
-                $responseId,
-            );
-        } catch (AiProviderAttemptFinalizationException $e) {
-            throw $e;
-        } catch (Throwable $e) {
-            $attemptLatencyMs = (int) ((microtime(true) - $attemptStartTime) * 1000);
-            $attemptCompletedAt = Carbon::now();
-            $errorCode = $e instanceof AwsException ? $e->getAwsErrorCode() : null;
-            $errorMessage = SensitiveDataRedactor::redact($e->getMessage());
-
-            $this->providerCallRecorder->finalize(
-                $preparedAttempt,
-                AiProviderCall::STATUS_FAILED,
-                $e instanceof AwsException ? (int) $e->getStatusCode() : 500,
-                $attemptLatencyMs,
-                $attemptCompletedAt,
-                null,
-                null,
-                null,
-                null,
-                $errorCode,
-                $errorMessage,
-            );
-
-            Log::error("Bedrock API error on {$activeModel}: {$errorMessage}");
-            throw new \RuntimeException("Bedrock API request failed: {$errorMessage}", 0, $e);
         }
+
+        $attemptLatencyMs = (int) ((microtime(true) - $attemptStartTime) * 1000);
+        $attemptCompletedAt = Carbon::now();
+
+        $output = is_array($result) ? $result : (method_exists($result, 'toArray') ? $result->toArray() : []);
+        $httpStatus = (int) ($output['@metadata']['statusCode'] ?? 200);
+        $usage = is_array($output['usage'] ?? null) ? $output['usage'] : null;
+
+        // Extract x-amzn-requestid from @metadata.headers
+        $headers = is_array($output['@metadata']['headers'] ?? null) ? $output['@metadata']['headers'] : [];
+        $responseId = null;
+        foreach (['x-amzn-requestid', 'x-amzn-request-id', 'x-amz-request-id', 'x-amzn-RequestId'] as $hKey) {
+            if (isset($headers[$hKey])) {
+                $responseId = (string) $headers[$hKey];
+                break;
+            }
+        }
+
+        // 1. Authoritative provider call metering MUST be recorded upon HTTP success.
+        // A finalization failure (AiProviderAttemptFinalizationException) propagates and is never retried.
+        $recorder->finalize(
+            $preparedAttempt,
+            AiProviderCall::STATUS_SUCCESS,
+            $httpStatus,
+            $attemptLatencyMs,
+            $attemptCompletedAt,
+            $usage,
+            ['stop_reason' => $output['stopReason'] ?? null],
+            $activeModel,
+            $responseId,
+        );
 
         // 2. Post-provider application output sanitization and usable text check (outside AWS API try/catch)
         $outputMessage = $output['output']['message'] ?? [];
@@ -181,6 +268,13 @@ class BedrockLlmClient implements AiLlmClient
         $replyTextParts = [];
 
         foreach ($contentBlocks as $block) {
+            // Reasoning is never customer-visible; keep it verbatim so the tool loop can return it.
+            if (isset($block['reasoningContent']) && is_array($block['reasoningContent'])) {
+                $assistantParts[] = AiMessagePart::reasoning($block['reasoningContent'], 'bedrock');
+
+                continue;
+            }
+
             if (isset($block['text']) && is_string($block['text'])) {
                 $rawTextParts[] = $block['text'];
                 $cleanBlockText = \App\Domain\AI\Services\AiResponseSanitizer::sanitize($block['text']);
@@ -221,8 +315,21 @@ class BedrockLlmClient implements AiLlmClient
             $cleanReply = \App\Domain\AI\Services\AiResponseSanitizer::sanitize(implode(' ', $replyTextParts));
         }
 
+        $stopReason = isset($output['stopReason']) ? (string) $output['stopReason'] : null;
+        if ($stopReason === 'max_tokens') {
+            Log::warning("Bedrock response on {$activeModel} reached the output token limit ({$profile->maxTokens}).");
+
+            // A tool request cut off by the token limit cannot be trusted to carry complete arguments.
+            if (! empty($toolCalls)) {
+                throw new \RuntimeException('Bedrock response was truncated at the output token limit during a tool request.');
+            }
+        } elseif (in_array($stopReason, ['guardrail_intervened', 'content_filtered', 'model_context_window_exceeded'], true)) {
+            Log::warning("Bedrock response on {$activeModel} stopped with reason {$stopReason}.");
+        }
+
         // Application/runtime fails closed if removing internal reasoning leaves no safe customer-visible text
         if ($cleanReply === null && empty($toolCalls)) {
+            Log::warning("Bedrock returned no usable response text on {$activeModel}.", ['stop_reason' => $stopReason]);
             throw new \RuntimeException('Bedrock returned no usable response text.');
         }
 
@@ -238,6 +345,7 @@ class BedrockLlmClient implements AiLlmClient
             rawResponse: $output,
             httpStatus: $httpStatus,
             latencyMs: $attemptLatencyMs,
+            stopReason: $stopReason,
         );
     }
 
@@ -266,6 +374,12 @@ class BedrockLlmClient implements AiLlmClient
                 if ($part instanceof AiMessagePart) {
                     if ($part->type === 'text' && $part->text !== null) {
                         $contentBlocks[] = ['text' => $part->text];
+                    } elseif ($part->type === 'reasoning') {
+                        // Only Bedrock-issued reasoning is returned, unchanged, on the assistant turn that produced it.
+                        $block = $part->providerMetadata['block'] ?? null;
+                        if ($role === 'assistant' && ($part->providerMetadata['provider'] ?? null) === 'bedrock' && is_array($block)) {
+                            $contentBlocks[] = ['reasoningContent' => $block];
+                        }
                     } elseif ($part->type === 'tool_call' && $part->toolName !== null) {
                         $toolUseId = isset($part->toolCallId) ? trim((string) $part->toolCallId) : '';
                         if ($toolUseId === '') {
@@ -287,7 +401,7 @@ class BedrockLlmClient implements AiLlmClient
                             'toolResult' => [
                                 'toolUseId' => $toolUseId,
                                 'content' => [
-                                    ['json' => is_array($part->toolResult) ? (empty($part->toolResult) ? (object) [] : $part->toolResult) : ['result' => $part->toolResult]],
+                                    ['json' => $this->toolResultDocument($part->toolResult)],
                                 ],
                             ],
                         ];
@@ -304,6 +418,69 @@ class BedrockLlmClient implements AiLlmClient
         }
 
         return $this->normalizeBedrockConversation($bedrockMessages);
+    }
+
+    /**
+     * A tool result as a valid Converse JSON document. The data is what json_encode()
+     * makes of it (models, collections and other JsonSerializable values become plain
+     * objects and lists; field names and values are unchanged), as a top-level object:
+     * a result that is not a JSON object (a list or a scalar) is wrapped as
+     * {"result": ...}, as scalars already were. An empty result is an empty object.
+     */
+    public function toolResultDocument(mixed $result): stdClass
+    {
+        if ($result === [] || $result === null) {
+            return new stdClass;
+        }
+
+        try {
+            $document = json_decode(json_encode($result, JSON_THROW_ON_ERROR | JSON_PRESERVE_ZERO_FRACTION | JSON_INVALID_UTF8_SUBSTITUTE), false, 512, JSON_THROW_ON_ERROR);
+        } catch (JsonException $e) {
+            throw new \RuntimeException('Tool result could not be serialised for Bedrock: '.$e->getMessage(), 0, $e);
+        }
+
+        $document = $this->documentSafe($document);
+
+        return $document instanceof stdClass ? $document : (object) ['result' => $document];
+    }
+
+    /**
+     * The SDK rejects a document object whose field names mix numeric and non-numeric
+     * keys (PHP turns numeric names into integer keys). Such an object is kept, with its
+     * exact field names, as its JSON text; everything else passes through unchanged.
+     */
+    private function documentSafe(mixed $value): mixed
+    {
+        if (is_array($value)) {
+            return array_map(fn ($item) => $this->documentSafe($item), $value);
+        }
+        if (! $value instanceof stdClass) {
+            return $value;
+        }
+
+        $names = array_keys((array) $value);
+        if (count(array_unique(array_map('gettype', $names))) > 1) {
+            return json_encode($value, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRESERVE_ZERO_FRACTION);
+        }
+        foreach (get_object_vars($value) as $name => $item) {
+            $value->{$name} = $this->documentSafe($item);
+        }
+
+        return $value;
+    }
+
+    private function isTransient(Throwable $e): bool
+    {
+        return $e instanceof AwsException
+            && (in_array($e->getAwsErrorCode(), self::TRANSIENT_ERROR_CODES, true) || in_array((int) $e->getStatusCode(), [429, 503], true));
+    }
+
+    /** Exponential backoff with jitter: about 250 ms, then 500 ms, capped at 2 s. */
+    private function retryDelayMs(int $attempt): int
+    {
+        $ceiling = min(self::RETRY_MAX_DELAY_MS, self::RETRY_BASE_DELAY_MS * (2 ** ($attempt - 1)));
+
+        return intdiv($ceiling, 2) + random_int(0, intdiv($ceiling, 2));
     }
 
     /**

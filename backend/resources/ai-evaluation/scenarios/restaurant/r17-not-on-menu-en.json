@@ -1,0 +1,20 @@
+{
+    "id": "r17-not-on-menu-en",
+    "suite": "restaurant",
+    "fixture": "restaurant_default",
+    "language": "english",
+    "title": "Item the restaurant does not sell",
+    "tags": [
+        "ordering",
+        "hallucination"
+    ],
+    "turns": [
+        {
+            "customer": "Do you have sushi? I'd like 2 sushi platters",
+            "expect": {
+                "no_cart_mutation": true,
+                "no_order_created": true
+            }
+        }
+    ]
+}

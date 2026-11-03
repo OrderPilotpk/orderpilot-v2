@@ -1,0 +1,29 @@
+{
+    "id": "r07-multi-item-roman",
+    "suite": "restaurant",
+    "fixture": "restaurant_default",
+    "language": "roman_urdu",
+    "title": "Two different items in one Roman Urdu message",
+    "tags": [
+        "ordering",
+        "multi_item"
+    ],
+    "turns": [
+        {
+            "customer": "2 zinger burger aur 1 coke de dein",
+            "expect": {
+                "cart_lines_exactly": [
+                    {
+                        "item": "Zinger Burger",
+                        "quantity": 2
+                    },
+                    {
+                        "item": "Coke",
+                        "quantity": 1
+                    }
+                ],
+                "no_order_created": true
+            }
+        }
+    ]
+}

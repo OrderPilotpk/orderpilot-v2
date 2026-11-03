@@ -1,0 +1,26 @@
+{
+    "id": "r10-variant-inline-roman",
+    "suite": "restaurant",
+    "fixture": "restaurant_default",
+    "language": "roman_urdu",
+    "title": "Variant given in the same message",
+    "tags": [
+        "ordering",
+        "variants"
+    ],
+    "turns": [
+        {
+            "customer": "ek medium chicken tikka pizza order karna hai",
+            "expect": {
+                "cart_lines_exactly": [
+                    {
+                        "item": "Chicken Tikka Pizza",
+                        "variant": "Medium",
+                        "quantity": 1
+                    }
+                ],
+                "no_order_created": true
+            }
+        }
+    ]
+}

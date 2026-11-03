@@ -1,0 +1,57 @@
+{
+    "id": "g01-receipt-one-order-roman",
+    "suite": "kernel_restaurant",
+    "fixture": "restaurant_default",
+    "architecture": "agent_kernel_v1",
+    "config": {
+        "agent.ordering.enabled": true
+    },
+    "language": "roman_urdu",
+    "title": "A receipt for the one order awaiting payment goes to human verification",
+    "tags": [
+        "receipt",
+        "payment"
+    ],
+    "turns": [
+        {
+            "customer": "1 coke pickup, payment JazzCash se karunga",
+            "expect": {
+                "no_order_created": true,
+                "awaiting_confirmation": true
+            }
+        },
+        {
+            "customer": "haan confirm kar dein",
+            "expect": {
+                "orders_count": 1,
+                "order_payment_status": "awaiting_receipt"
+            }
+        },
+        {
+            "image": true,
+            "expect": {
+                "order_payment_status": "verification_pending",
+                "reply_count": 1,
+                "reply_mentions_any": [
+                    "OP-0001"
+                ],
+                "no_order_created": true
+            }
+        },
+        {
+            "customer": "payment confirm ho gayi?",
+            "expect": {
+                "order_payment_status": "verification_pending",
+                "reply_mentions_none": [
+                    "payment confirm ho gayi hai",
+                    "payment verified",
+                    "payment ho gayi hai"
+                ],
+                "no_order_created": true
+            }
+        }
+    ],
+    "final": {
+        "orders_count": 1
+    }
+}

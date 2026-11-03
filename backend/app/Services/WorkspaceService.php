@@ -42,11 +42,12 @@ class WorkspaceService
                 'jazzcash' => $paymentSettings['jazzcash'] ?? ['enabled' => false, 'account_title' => '', 'account_number' => ''],
                 'easypaisa' => $paymentSettings['easypaisa'] ?? ['enabled' => false, 'account_title' => '', 'account_number' => ''],
                 'bank_transfer' => $paymentSettings['bank_transfer'] ?? ['enabled' => false, 'bank_name' => '', 'account_title' => '', 'account_number' => '', 'iban' => ''],
-                'receipt_required' => ! empty($paymentSettings['receipt_required']),
                 'instructions' => $paymentSettings['instructions'] ?? '',
                 'default_payment_method' => $paymentResolution['default_payment_method'],
             ], $paymentSettings);
             $formattedPaymentSettings['status'] = $paymentResolution['status'];
+            // Receipts are no longer a setting (digital payments always need one); never echo a stale value.
+            unset($formattedPaymentSettings['receipt_required']);
         } else {
             $formattedPaymentSettings = [
                 'status' => 'not_configured',
@@ -54,7 +55,6 @@ class WorkspaceService
                 'jazzcash' => ['enabled' => false, 'account_title' => '', 'account_number' => ''],
                 'easypaisa' => ['enabled' => false, 'account_title' => '', 'account_number' => ''],
                 'bank_transfer' => ['enabled' => false, 'bank_name' => '', 'account_title' => '', 'account_number' => '', 'iban' => ''],
-                'receipt_required' => false,
                 'instructions' => '',
                 'default_payment_method' => null,
             ];
@@ -86,6 +86,9 @@ class WorkspaceService
             'description' => $profile['description'],
             'opening_time' => $operatingStatus['today_open_time'] ?? null,
             'closing_time' => $operatingStatus['today_close_time'] ?? null,
+            // Same times as HH:MM, the only format <input type="time"> accepts.
+            'opening_time_24h' => self::normalizeClockTime($operatingStatus['today_open_time'] ?? null, 'H:i'),
+            'closing_time_24h' => self::normalizeClockTime($operatingStatus['today_close_time'] ?? null, 'H:i'),
             'currency' => $profile['currency'],
             'timezone' => $profile['timezone'],
             'prep_time_minutes' => isset($metadata['prep_time_minutes'])
@@ -135,6 +138,9 @@ class WorkspaceService
             'ai_disabled_reason' => $aiDisabledReason,
             'allow_human_takeover' => (bool) ($metadata['allow_human_takeover'] ?? true),
             'fallback_message' => $metadata['fallback_message'] ?? null,
+            'voice_note_message' => $metadata['voice_note_message'] ?? null,
+            'ai_only_during_open_hours' => (bool) ($metadata['ai_only_during_open_hours'] ?? false),
+            'hours_are_default' => (bool) ($metadata['hours_are_default'] ?? false),
             'operating_status' => $operatingStatus,
             'hours' => $hours->map(fn (BusinessHour $h) => [
                 'day_of_week' => (int) $h->day_of_week,
@@ -214,6 +220,9 @@ class WorkspaceService
                     }
                 }
 
+                // Obsolete: digital receipts are always required. Drop the key, whether sent now or stored earlier.
+                unset($effectivePaymentSettings['receipt_required']);
+
                 $defaultMethod = $effectivePaymentSettings['default_payment_method'] ?? null;
                 if ($defaultMethod) {
                     $isStillEnabled = false;
@@ -285,6 +294,12 @@ class WorkspaceService
         if (array_key_exists('allow_human_takeover', $data)) {
             $updatedMeta['allow_human_takeover'] = (bool) $data['allow_human_takeover'];
         }
+        if (array_key_exists('ai_only_during_open_hours', $data)) {
+            $updatedMeta['ai_only_during_open_hours'] = (bool) $data['ai_only_during_open_hours'];
+        }
+        if (array_key_exists('voice_note_message', $data)) {
+            $updatedMeta['voice_note_message'] = filled(trim((string) $data['voice_note_message'])) ? trim((string) $data['voice_note_message']) : null;
+        }
         if (array_key_exists('fallback_message', $data)) {
             $updatedMeta['fallback_message'] = $data['fallback_message'];
         }
@@ -309,7 +324,18 @@ class WorkspaceService
         // Remove legacy metadata hours if still present
         unset($updatedMeta['opening_time'], $updatedMeta['closing_time']);
 
+        // The owner has set the hours themselves: they are no longer the sign-up default.
+        if (isset($data['hours']) || (($data['opening_time'] ?? null) !== null && ($data['closing_time'] ?? null) !== null)) {
+            unset($updatedMeta['hours_are_default']);
+        }
+
         $business->update(['metadata' => $updatedMeta]);
+
+        $opening = self::normalizeClockTime($data['opening_time'] ?? null);
+        $closing = self::normalizeClockTime($data['closing_time'] ?? null);
+        if ($opening !== null && $closing !== null) {
+            $this->applyDailyHours($business, $opening, $closing);
+        }
 
         if (isset($data['hours']) && is_array($data['hours'])) {
             foreach ($data['hours'] as $hourData) {
@@ -319,8 +345,8 @@ class WorkspaceService
                         'day_of_week' => $hourData['day_of_week'],
                     ],
                     [
-                        'open_time' => $hourData['open_time'] ?? null,
-                        'close_time' => $hourData['close_time'] ?? null,
+                        'open_time' => self::normalizeClockTime($hourData['open_time'] ?? null) ?? ($hourData['open_time'] ?? null),
+                        'close_time' => self::normalizeClockTime($hourData['close_time'] ?? null) ?? ($hourData['close_time'] ?? null),
                         'is_closed' => (bool) ($hourData['is_closed'] ?? false),
                     ]
                 );
@@ -328,5 +354,54 @@ class WorkspaceService
         }
 
         return $business->fresh();
+    }
+
+    /**
+     * Opening and closing time from the profile form apply to every day of the week. A day the owner
+     * has marked closed stays closed; a day with no row yet is created open.
+     */
+    private function applyDailyHours(Business $business, string $opening, string $closing): void
+    {
+        for ($day = 0; $day <= 6; $day++) {
+            $row = BusinessHour::where('business_id', $business->id)->where('day_of_week', $day)->first();
+            if ($row) {
+                $row->update(['open_time' => $opening, 'close_time' => $closing]);
+
+                continue;
+            }
+            BusinessHour::create([
+                'business_id' => $business->id,
+                'day_of_week' => $day,
+                'open_time' => $opening,
+                'close_time' => $closing,
+                'is_closed' => false,
+            ]);
+        }
+    }
+
+    /**
+     * "09:30", "9:30:00", "12:00 PM" and "3:00 am" all become one clock time ('H:i:s' by default);
+     * anything else, including an empty value, is null.
+     */
+    public static function normalizeClockTime(mixed $value, string $format = 'H:i:s'): ?string
+    {
+        if (! is_string($value) || trim($value) === '') {
+            return null;
+        }
+        if (! preg_match('/^\s*(\d{1,2}):([0-5]\d)(?::([0-5]\d))?\s*(am|pm)?\s*$/i', $value, $m)) {
+            return null;
+        }
+        $hour = (int) $m[1];
+        $meridiem = strtolower($m[4] ?? '');
+        if ($meridiem !== '') {
+            if ($hour < 1 || $hour > 12) {
+                return null;
+            }
+            $hour = ($hour % 12) + ($meridiem === 'pm' ? 12 : 0);
+        } elseif ($hour > 23) {
+            return null;
+        }
+
+        return \Carbon\Carbon::createFromTime($hour, (int) $m[2], (int) ($m[3] ?? 0))->format($format);
     }
 }

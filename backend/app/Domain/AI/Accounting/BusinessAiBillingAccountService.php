@@ -42,20 +42,19 @@ class BusinessAiBillingAccountService
         if ($cycle['start'] !== null) {
             $query->where('started_at', '>=', $cycle['start'])->where('started_at', '<', $cycle['end']);
         }
-        $consumed = '0.000000000000';
-        foreach ($query->get(['billable_ai_total_pkr']) as $call) {
-            $consumed = DecimalMath::add($consumed, (string) $call->billable_ai_total_pkr);
-        }
+        // One SUM in the database. Loading every call of the business into PHP made each spend check slower as
+        // the history grew, and it ran inside the spend lock, so one slow check held up the others.
+        $consumed = $this->sumDecimal($query, 'billable_ai_total_pkr');
         $remaining = DecimalMath::subtract($allocated, $consumed);
         $limit = $setting?->postpaid_spend_limit_minor === null
             ? null
             : bcdiv((string) $setting->postpaid_spend_limit_minor, '100', DecimalMath::SCALE);
         $accrued = $billingType === BusinessAiBillingSetting::BILLING_TYPE_POSTPAID ? $consumed : '0.000000000000';
         $remainingLimit = $limit === null ? null : DecimalMath::subtract($limit, $accrued);
-        $active = '0.000000000000';
-        foreach (AiSpendReservation::query()->where('business_id', $businessId)->where('status', AiSpendReservation::STATUS_ACTIVE)->get(['reserved_amount_pkr']) as $reservation) {
-            $active = DecimalMath::add($active, (string) $reservation->reserved_amount_pkr);
-        }
+        $active = $this->sumDecimal(
+            AiSpendReservation::query()->where('business_id', $businessId)->where('status', AiSpendReservation::STATUS_ACTIVE),
+            'reserved_amount_pkr'
+        );
         $available = $billingType === BusinessAiBillingSetting::BILLING_TYPE_PREPAID
             ? DecimalMath::subtract($remaining, $active)
             : ($remainingLimit === null ? null : DecimalMath::subtract($remainingLimit, $active));
@@ -117,6 +116,20 @@ class BusinessAiBillingAccountService
             ->whereNotNull('expires_at')->where('expires_at', '<=', $at ?: now())
             ->whereDoesntHave('providerCalls', fn ($query) => $query->whereIn('metering_state', [AiProviderCall::METERING_STATE_PREPARED, AiProviderCall::METERING_STATE_INCOMPLETE]))
             ->update(['status' => AiSpendReservation::STATUS_EXPIRED, 'released_at' => now()]);
+    }
+
+    /**
+     * SUM of a money column as a 12 decimal string. PostgreSQL returns the exact numeric as a string; SQLite (tests)
+     * returns a float, which is formatted without scientific notation.
+     */
+    private function sumDecimal($query, string $column): string
+    {
+        $total = $query->sum($column);
+        if ($total === null || $total === '') {
+            return '0.000000000000';
+        }
+
+        return DecimalMath::normalize(is_float($total) ? number_format($total, DecimalMath::SCALE, '.', '') : (string) $total);
     }
 
     /** @return array<int, int> */

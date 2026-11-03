@@ -350,3 +350,31 @@ export function getOrderActions(
 
   return { primaryAction, secondaryActions, dangerActions };
 }
+
+export type BoardAdvanceKey = 'confirm' | 'start_preparing' | 'mark_ready' | 'complete';
+
+/**
+ * The one forward step shown as an arrow on a board card: the next stage of the kitchen flow. Orders that are
+ * finished, or held for a payment decision (awaiting receipt, verify, rejected, failed), have no forward step:
+ * the payment has to be settled first.
+ */
+export function nextBoardAction(order: Partial<Order>): { key: BoardAdvanceKey; label: string } | null {
+  if (isTerminalStatus(order.status) || isPaymentHold(order)) return null;
+
+  switch (order.status) {
+    case 'new':
+    case 'pending':
+      return { key: 'confirm', label: 'Confirm' };
+    case 'confirmed':
+      return { key: 'start_preparing', label: 'Start preparing' };
+    case 'preparing':
+      return { key: 'mark_ready', label: 'Mark ready' };
+    case 'ready':
+      return {
+        key: 'complete',
+        label: order.fulfillmentType === 'dine_in' ? 'Mark served' : order.fulfillmentType === 'pickup' ? 'Mark collected' : 'Mark delivered',
+      };
+    default:
+      return null;
+  }
+}

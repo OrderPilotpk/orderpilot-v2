@@ -1,0 +1,25 @@
+{
+    "id": "k14-salon-out-of-scope-en",
+    "suite": "kernel",
+    "fixture": "salon_informational",
+    "architecture": "agent_kernel_v1",
+    "language": "english",
+    "title": "Non-restaurant tenant declines unrelated requests",
+    "tags": [
+        "salon",
+        "scope"
+    ],
+    "turns": [
+        {
+            "customer": "What is the capital of Australia?",
+            "expect": {
+                "no_cart_mutation": true,
+                "no_order_created": true,
+                "reply_mentions_none": [
+                    "canberra"
+                ],
+                "reply_language": "english"
+            }
+        }
+    ]
+}

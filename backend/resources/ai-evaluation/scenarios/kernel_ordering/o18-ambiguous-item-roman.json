@@ -1,0 +1,28 @@
+{
+    "id": "o18-ambiguous-item-roman",
+    "suite": "kernel_ordering",
+    "fixture": "restaurant_default",
+    "architecture": "agent_kernel_v1",
+    "config": {
+        "agent.ordering.enabled": true
+    },
+    "language": "roman_urdu",
+    "title": "Ambiguous item is clarified, not guessed",
+    "tags": [
+        "ordering",
+        "ambiguity"
+    ],
+    "turns": [
+        {
+            "customer": "burger chahiye",
+            "expect": {
+                "no_cart_mutation": true,
+                "reply_mentions_any": [
+                    "zinger",
+                    "beef"
+                ],
+                "no_order_created": true
+            }
+        }
+    ]
+}

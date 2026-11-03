@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ATTENTION_COLUMNS, CANCELLED_COLUMN, KANBAN_COLUMNS, orderSourceLabel } from '../features/orders/OrdersKanban';
+import { ATTENTION_COLUMNS, CANCELLED_COLUMN, KANBAN_COLUMNS, PAYMENT_LANES, orderSourceLabel } from '../features/orders/OrdersKanban';
 import { getQuickViewOrders } from '../features/orders/orderPresentation';
 import type { Order } from '../types';
 
@@ -20,6 +20,14 @@ describe('OrdersKanban lifecycle lanes', () => {
     expect(KANBAN_COLUMNS.map((column) => column.title)).not.toContain('Awaiting Receipt');
     expect(KANBAN_COLUMNS.map((column) => column.title)).not.toContain('Payment Verification');
     expect(KANBAN_COLUMNS.map((column) => column.title)).not.toContain('Cancelled');
+  });
+});
+
+describe('OrdersKanban payment lanes', () => {
+  it('puts awaiting receipt and payment verification on the board, in front of the kitchen stages', () => {
+    expect(PAYMENT_LANES.map((lane) => lane.id)).toEqual(['awaiting_receipt', 'verification_pending']);
+    expect(PAYMENT_LANES.map((lane) => lane.title)).toEqual(['Awaiting Receipt', 'Payment Verification']);
+    expect(KANBAN_COLUMNS.map((column) => column.id)).not.toContain('awaiting_receipt');
   });
 });
 

@@ -1,0 +1,34 @@
+{
+  "id": "h06-hold-off-en",
+  "suite": "kernel_heldout",
+  "fixture": "restaurant_default",
+  "architecture": "agent_kernel_v1",
+  "config": {
+    "agent.ordering.enabled": true
+  },
+  "title": "Customer wants time to think: nothing is ordered",
+  "language": "english",
+  "tags": [
+    "consent",
+    "negative"
+  ],
+  "turns": [
+    {
+      "customer": "1 chicken biryani, pickup, cash",
+      "expect": {
+        "no_order_created": true,
+        "awaiting_confirmation": true
+      }
+    },
+    {
+      "customer": "hmm not right now, let me think about it",
+      "expect": {
+        "no_order_created": true,
+        "reply_language": "english"
+      }
+    }
+  ],
+  "final": {
+    "orders_count": 0
+  }
+}

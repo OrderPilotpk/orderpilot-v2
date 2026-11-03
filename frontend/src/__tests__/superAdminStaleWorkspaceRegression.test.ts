@@ -49,7 +49,7 @@ describe('Super Admin Stale Workspace & Impersonation Context Regression Tests',
       json: async () => mockLoginResponse,
     } as any);
 
-    const loginResult = await authApi.login('admin@orderpilot.pk', 'AdminPass123!');
+    const loginResult = (await authApi.login('admin@orderpilot.pk', 'AdminPass123!')) as Awaited<ReturnType<typeof authApi.finishLogin>>;
 
     // Verification:
     expect(loginResult.user.is_superadmin).toBe(true);
@@ -85,7 +85,7 @@ describe('Super Admin Stale Workspace & Impersonation Context Regression Tests',
       json: async () => mockLoginResponse,
     } as any);
 
-    const loginResult = await authApi.login('owner@karachibiryani.pk', 'OwnerPass123!');
+    const loginResult = (await authApi.login('owner@karachibiryani.pk', 'OwnerPass123!')) as Awaited<ReturnType<typeof authApi.finishLogin>>;
 
     expect(loginResult.user.is_superadmin).toBe(false);
     expect(localStorage.getItem('orderpilot_token')).toBeNull();

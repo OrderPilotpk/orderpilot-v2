@@ -117,17 +117,23 @@ export const conversationsApi = {
     conversationId: string,
     content: string,
     sender: 'operator' | 'ai' | 'customer' = 'operator',
-    image?: File | null
+    image?: File | null,
+    clientMessageId?: string
   ): Promise<ChatMessage> => {
     let body: BodyInit;
     if (image) {
       const formData = new FormData();
       formData.append('content', content || '');
       formData.append('sender', sender);
+      if (clientMessageId) formData.append('client_message_id', clientMessageId);
       formData.append('image', image);
       body = formData;
     } else {
-      body = JSON.stringify({ content, sender });
+      body = JSON.stringify({
+        content,
+        sender,
+        ...(clientMessageId ? { client_message_id: clientMessageId } : {}),
+      });
     }
 
     const res = await apiClient<ApiResponse<ChatMessage>>(`/conversations/${conversationId}/messages`, {

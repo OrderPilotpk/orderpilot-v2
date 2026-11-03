@@ -1,7 +1,7 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { conversationsApi, PaginationMeta } from '../api/conversations.api';
 import { useWorkspaceStore } from '../store/workspace.store';
-import { ConversationFilter } from '../types';
+import { ConversationFilter, ChatMessage } from '../types';
 
 export function useInbox(options: {
   enabled?: boolean;
@@ -38,12 +38,14 @@ export function useInbox(options: {
       content,
       sender,
       image,
+      clientMessageId,
     }: {
       conversationId: string;
       content: string;
       sender?: 'operator' | 'ai' | 'customer';
       image?: File | null;
-    }) => conversationsApi.sendMessage(conversationId, content, sender, image),
+      clientMessageId?: string;
+    }) => conversationsApi.sendMessage(conversationId, content, sender, image, clientMessageId),
     onSuccess: (_, variables) => {
       queryClient.invalidateQueries({ queryKey: ['conversations', businessId] });
       queryClient.invalidateQueries({ queryKey: ['conversation-messages', businessId, variables.conversationId] });
@@ -153,6 +155,10 @@ export function useInbox(options: {
   const clearChatMutation = useMutation({
     mutationFn: (conversationId: string) => conversationsApi.clearChat(conversationId),
     onSuccess: (_, conversationId) => {
+      queryClient.setQueriesData<ChatMessage[]>(
+        { queryKey: ['conversation-messages', businessId, conversationId] },
+        () => []
+      );
       queryClient.invalidateQueries({ queryKey: ['conversations', businessId] });
       queryClient.invalidateQueries({ queryKey: ['conversation-messages', businessId, conversationId] });
     },
@@ -180,6 +186,8 @@ export function useInbox(options: {
     totalConversations: pagination.total,
     isLoading: conversationsQuery.isLoading,
     isFetching: conversationsQuery.isFetching,
+    isError: conversationsQuery.isError,
+    error: conversationsQuery.error,
     refetch: conversationsQuery.refetch,
     createTestConversation: createTestConversationMutation.mutateAsync,
     isCreatingTest: createTestConversationMutation.isPending,

@@ -3,6 +3,7 @@
 namespace App\Domain\Restaurant\Services;
 
 use App\Models\MenuFlyer;
+use App\Support\SafeUploadExtension;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Log;
@@ -27,7 +28,7 @@ class MenuFlyerService
     public function storeFlyer(UploadedFile $file, string $businessId, ?string $disk = null): MenuFlyer
     {
         $targetDisk = $disk ?: $this->getDefaultDisk();
-        $extension = strtolower($file->getClientOriginalExtension());
+        $extension = SafeUploadExtension::for($file, 'file', [...SafeUploadExtension::IMAGES, 'pdf']);
         $originalName = $file->getClientOriginalName();
         $mimeType = $file->getMimeType() ?: 'application/octet-stream';
         $fileSize = $file->getSize();

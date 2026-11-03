@@ -9,6 +9,7 @@ use App\Models\Business;
 use App\Models\User;
 use App\Services\AuthService;
 use App\Services\PlatformSettingsService;
+use App\Services\SuperAdminTwoFactorService;
 use App\Support\ApiResponse;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -22,7 +23,8 @@ class AuthController extends Controller
 {
     public function __construct(
         private readonly AuthService $authService,
-        private readonly PlatformSettingsService $platformSettingsService
+        private readonly PlatformSettingsService $platformSettingsService,
+        private readonly SuperAdminTwoFactorService $twoFactor
     ) {}
 
     public function signup(Request $request): JsonResponse
@@ -147,10 +149,15 @@ class AuthController extends Controller
                     }
                 },
             ],
-            'hours' => 'nullable|array|max:7',
+            'hours' => ['nullable', 'array', 'max:7', function ($attribute, $value, $fail) {
+                // A full week with every day closed would make the restaurant closed forever (orders refused).
+                if (is_array($value) && count($value) === 7 && collect($value)->every(fn ($day) => ! empty($day['is_closed']))) {
+                    $fail('At least one day must be open.');
+                }
+            }],
             'hours.*.day_of_week' => 'required_with:hours|integer|between:0,6|distinct',
-            'hours.*.open_time' => 'required_with:hours|date_format:H:i:s',
-            'hours.*.close_time' => 'required_with:hours|date_format:H:i:s',
+            'hours.*.open_time' => 'required_with:hours|date_format:H:i,H:i:s',
+            'hours.*.close_time' => 'required_with:hours|date_format:H:i,H:i:s',
             'hours.*.is_closed' => 'nullable|boolean',
         ], [
             'email.unique' => 'This email address is already registered. Please log in or use another email.',
@@ -257,6 +264,17 @@ class AuthController extends Controller
 
         $rememberMe = filter_var($validated['remember_me'] ?? true, FILTER_VALIDATE_BOOLEAN);
 
+        // Guessing passwords pauses after a few misses. Keyed by email AND network address, so a stranger cannot
+        // lock the real owner out by typing their email.
+        $throttleKey = 'login:'.strtolower(trim($validated['email'])).'|'.$request->ip();
+        if (RateLimiter::tooManyAttempts($throttleKey, (int) config('security.login.max_attempts'))) {
+            return ApiResponse::error(
+                'TOO_MANY_LOGIN_ATTEMPTS',
+                'Too many sign-in attempts. Please wait '.ceil(RateLimiter::availableIn($throttleKey) / 60).' minute(s) and try again.',
+                429
+            );
+        }
+
         try {
             $result = $this->authService->login($validated['email'], $validated['password'], $rememberMe);
         } catch (EmailVerificationRequiredException $e) {
@@ -274,6 +292,8 @@ class AuthController extends Controller
         }
 
         if (! $result) {
+            RateLimiter::hit($throttleKey, (int) config('security.login.lockout_seconds'));
+
             return ApiResponse::error(
                 'INVALID_CREDENTIALS',
                 'Invalid email or password.',
@@ -281,6 +301,69 @@ class AuthController extends Controller
             );
         }
 
+        RateLimiter::clear($throttleKey);
+
+        if (! empty($result['two_factor_required'])) {
+            return ApiResponse::success([
+                'two_factor_required' => true,
+                'challenge' => $this->twoFactor->startChallenge($result['user'], $rememberMe),
+            ]);
+        }
+
+        return $this->sessionResponse($result, $rememberMe);
+    }
+
+    /** Second step of a superadmin sign-in: the ticket from login plus a code (or a recovery code). */
+    public function verifyTwoFactor(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'challenge' => 'required|string|max:100',
+            'code' => 'required|string|max:32',
+        ]);
+
+        $done = $this->twoFactor->completeChallenge($validated['challenge'], $validated['code']);
+        if (! $done) {
+            return ApiResponse::error('INVALID_TWO_FACTOR_CODE', 'That code is not right, or the sign-in expired. Start again if needed.', 401);
+        }
+
+        [$user, $rememberMe] = $done;
+        $result = $this->authService->superAdminSession($user, $user->businesses()->first(), $rememberMe);
+
+        return $this->sessionResponse($result, $rememberMe);
+    }
+
+    /** Signed-in superadmin starts setting up the authenticator: gets the secret and the address for the QR code. */
+    public function twoFactorSetup(Request $request): JsonResponse
+    {
+        $user = $request->user();
+        if (! $user->isSuperAdmin()) {
+            return ApiResponse::error('FORBIDDEN_SUPERADMIN', 'Access denied. Superadmin privileges required.', 403);
+        }
+        if ($user->hasTwoFactorEnabled()) {
+            return ApiResponse::error('TWO_FACTOR_ALREADY_ENABLED', 'Two-factor sign-in is already on. Ask the platform owner to reset it if the device is lost.', 409);
+        }
+
+        return ApiResponse::success($this->twoFactor->beginSetup($user));
+    }
+
+    public function twoFactorEnable(Request $request): JsonResponse
+    {
+        $user = $request->user();
+        if (! $user->isSuperAdmin()) {
+            return ApiResponse::error('FORBIDDEN_SUPERADMIN', 'Access denied. Superadmin privileges required.', 403);
+        }
+
+        $validated = $request->validate(['code' => 'required|string|max:16']);
+        $codes = $this->twoFactor->confirmSetup($user, $validated['code']);
+        if ($codes === null) {
+            return ApiResponse::error('INVALID_TWO_FACTOR_CODE', 'That code is not right. Check the code in your authenticator app.', 422);
+        }
+
+        return ApiResponse::success(['recovery_codes' => $codes]);
+    }
+
+    private function sessionResponse(array $result, bool $rememberMe): JsonResponse
+    {
         $response = ApiResponse::success([
             'user' => [
                 'id' => $result['user']->id,
@@ -309,7 +392,9 @@ class AuthController extends Controller
         ]);
 
         if (! empty($result['token'])) {
-            $cookieMinutes = $rememberMe ? 60 * 24 * 7 : 0;
+            $cookieMinutes = $result['user']->isSuperAdmin()
+                ? 60 * (int) config('security.superadmin.token_hours')
+                : ($rememberMe ? 60 * 24 * 7 : 0);
             $response->cookie(
                 'orderpilot_token',
                 $result['token'],
@@ -392,6 +477,8 @@ class AuthController extends Controller
                 'phone' => $user->phone,
                 'avatar_url' => $user->avatar_url,
                 'is_superadmin' => (bool) $user->is_superadmin,
+                'two_factor_enabled' => $user->hasTwoFactorEnabled(),
+                'two_factor_setup_required' => $user->isSuperAdmin() && $this->twoFactor->required() && ! $user->hasTwoFactorEnabled(),
             ],
             'businesses' => $businesses->map(fn ($b) => [
                 'id' => $b->id,

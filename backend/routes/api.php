@@ -40,13 +40,15 @@ use Illuminate\Support\Facades\Route;
 Route::prefix('v1')->group(function () {
 
     // Public Meta WhatsApp Cloud API Webhooks
-    Route::get('whatsapp/meta-webhook', [MetaWebhookController::class, 'verify']);
-    Route::post('whatsapp/meta-webhook', [MetaWebhookController::class, 'handle']);
+    // Meta sends from a small pool of addresses and in bursts: the limits are high, but not unlimited.
+    Route::get('whatsapp/meta-webhook', [MetaWebhookController::class, 'verify'])->middleware('throttle:60,1');
+    Route::post('whatsapp/meta-webhook', [MetaWebhookController::class, 'handle'])->middleware('throttle:1200,1');
 
     // Public Authentication
     Route::prefix('auth')->middleware('throttle:10,1')->group(function () {
         Route::post('signup', [AuthController::class, 'signup']);
         Route::post('login', [AuthController::class, 'login']);
+        Route::post('2fa/verify', [AuthController::class, 'verifyTwoFactor']);
         Route::post('logout', [AuthController::class, 'logout']);
         Route::post('forgot-password', [AuthController::class, 'forgotPassword']);
         Route::post('reset-password', [AuthController::class, 'resetPassword']);
@@ -64,8 +66,9 @@ Route::prefix('v1')->group(function () {
 
     // Public Customer Storefront
     Route::prefix('storefront')->group(function () {
-        Route::get('resolve', [StorefrontController::class, 'resolveHost']);
-        Route::get('{slug}/menu', [StorefrontController::class, 'menu']);
+        // Public pages: generous (phones on one mobile network share an address), but a flood is stopped.
+        Route::get('resolve', [StorefrontController::class, 'resolveHost'])->middleware('throttle:120,1');
+        Route::get('{slug}/menu', [StorefrontController::class, 'menu'])->middleware('throttle:240,1');
         Route::get('{slug}/table/validate', [StorefrontController::class, 'validateTableToken'])->middleware('throttle:60,1');
         Route::post('{slug}/table/session/resolve', [StorefrontController::class, 'resolveTableSession'])->middleware('throttle:30,1');
         Route::get('{slug}/table/session', [StorefrontController::class, 'tableSessionHub'])->middleware('throttle:60,1');
@@ -87,6 +90,8 @@ Route::prefix('v1')->group(function () {
         // User profile & logout
         Route::get('auth/me', [AuthController::class, 'me']);
         Route::patch('auth/me', [AuthController::class, 'updateProfile']);
+        Route::post('auth/2fa/setup', [AuthController::class, 'twoFactorSetup']);
+        Route::post('auth/2fa/enable', [AuthController::class, 'twoFactorEnable']);
 
         // Super Admin Platform Routes (requires superadmin flag)
         Route::middleware(EnsureSuperAdmin::class)->prefix('superadmin')->group(function () {
@@ -106,6 +111,7 @@ Route::prefix('v1')->group(function () {
             Route::post('businesses/{id}/whatsapp/reconnect', [SuperAdminController::class, 'reconnectWhatsApp']);
             Route::post('businesses/{id}/whatsapp/generate-qr', [SuperAdminController::class, 'generateQrWhatsApp']);
             Route::get('system-health', [SuperAdminController::class, 'systemHealth']);
+            Route::get('bot-health', [SuperAdminController::class, 'botHealth']);
             Route::get('gateway-sessions', [SuperAdminController::class, 'gatewaySessions']);
             Route::get('ai-usage', [SuperAdminController::class, 'aiUsageStats']);
             Route::get('ai-quality-evaluation', [SuperAdminController::class, 'aiQualityEvaluation']);
@@ -446,5 +452,5 @@ Route::prefix('internal/v1')->group(function () {
     });
 
     // Baileys Gateway Webhooks
-    Route::post('whatsapp/events', [WhatsAppEventWebhookController::class, 'handle']);
+    Route::post('whatsapp/events', [WhatsAppEventWebhookController::class, 'handle'])->middleware('throttle:1200,1');
 });

@@ -87,10 +87,7 @@ class RestaurantOrderService
             $this->intakeGuard->assertIntakeAllowed($business, CommercialSourceNormalizer::WHATSAPP_AI);
 
             // 1. Operating Hours validation
-            $hours = $this->operatingHoursService->resolve($business);
-            $acceptsWhenClosed = ! empty($business->metadata['accept_orders_when_closed']);
-
-            if (! $hours['is_open'] && ! $acceptsWhenClosed) {
+            if (! $this->acceptsOrdersNow($business)) {
                 throw new InvalidArgumentException('BUSINESS_CLOSED: The restaurant is currently closed and not accepting orders.');
             }
 
@@ -723,7 +720,9 @@ class RestaurantOrderService
             'payment_status' => $order->payment_status,
             'delivery_address' => $order->delivery_address,
             'delivery_area' => $order->area,
-            'requires_receipt' => $order->payment_status === 'awaiting_receipt',
+            // Method policy (receipts are always needed for digital payments) vs. whether one is outstanding now.
+            'requires_receipt' => BusinessPaymentMethodService::requiresReceipt($order->payment_method),
+            'receipt_status' => BusinessPaymentMethodService::receiptState($order),
             'fulfillment_type' => $order->fulfillment_type,
             'currency' => $order->business?->currency ?? 'PKR',
             'items_count' => count($items),
@@ -733,10 +732,40 @@ class RestaurantOrderService
             'total' => (float) $order->total,
             'placed_at' => $order->placed_at?->toIso8601String(),
             'is_replay' => $isDuplicate,
-            'instructions' => $order->payment_status === 'awaiting_receipt'
-                ? "Order {$order->order_number} has been placed in pending state. Payment method is {$order->payment_method}. Provide account details to customer and instruct: 'Payment ke baad receipt/screenshot bhej dein. Payment verify hone ke baad order confirm hoga.' Do NOT say the order is confirmed."
-                : "Order {$order->order_number} has been placed with Cash on Delivery. Total bill is {$order->total} PKR. State that order has been received.",
+            'instructions' => $this->paymentInstructionForAi($order),
         ];
+    }
+
+    /** What the bot should say about payment for this order, from its actual payment and lifecycle state. */
+    private function paymentInstructionForAi(RestaurantOrder $order): string
+    {
+        $number = $order->order_number;
+        $method = $order->payment_method;
+        $noReceipt = 'Do NOT ask for a payment receipt or screenshot.';
+
+        return match (BusinessPaymentMethodService::receiptState($order)) {
+            BusinessPaymentMethodService::RECEIPT_REQUIRED => "Order {$number} has been placed in pending state. Payment method is {$method}. Provide account details to customer and instruct: 'Payment ke baad receipt/screenshot bhej dein. Payment verify hone ke baad order confirm hoga.' Do NOT say the order is confirmed.",
+            BusinessPaymentMethodService::RECEIPT_RESUBMIT => "Order {$number}: the payment receipt was rejected by the restaurant. Ask the customer to send a clear replacement receipt/screenshot for the {$method} payment. Do NOT say the payment is verified.",
+            BusinessPaymentMethodService::RECEIPT_SUBMITTED => "Order {$number}: the payment receipt has already been received and the restaurant is verifying it. {$noReceipt} Do NOT say the payment is verified.",
+            BusinessPaymentMethodService::RECEIPT_VERIFIED => "Order {$number}: the {$method} payment has already been verified. {$noReceipt}",
+            BusinessPaymentMethodService::RECEIPT_ORDER_CLOSED => "Order {$number} is {$order->status}. {$noReceipt}",
+            BusinessPaymentMethodService::RECEIPT_UNRESOLVED => "Order {$number}: payment status is {$order->payment_status}. {$noReceipt} Do NOT say the payment is verified; the restaurant team will follow up.",
+            default => ! RestaurantOrderStateMachine::isActive((string) $order->status)
+                ? "Order {$number} is {$order->status}. {$noReceipt}"
+                : (BusinessPaymentMethodService::isCash($method)
+                    ? "Order {$number} has been placed with Cash on Delivery. Total bill is {$order->total} PKR. State that order has been received."
+                    : "Order {$number} has been placed. Payment method is {$method}. {$noReceipt} Do NOT describe it as cash on delivery."),
+        };
+    }
+
+    /**
+     * Whether a new customer order can be placed right now: open, or set to accept orders while
+     * closed. Unknown or invalid hours count as closed, as they always have for createFromCart().
+     */
+    public function acceptsOrdersNow(Business $business): bool
+    {
+        return ! empty($this->operatingHoursService->resolve($business)['is_open'])
+            || ! empty(($business->metadata ?? [])['accept_orders_when_closed']);
     }
 
     private function assertFulfillmentChannelEnabled(Business $business, string $fulfillmentType): void

@@ -1,159 +1,140 @@
 // @vitest-environment happy-dom
-import { describe, expect, it, beforeEach, afterEach } from 'vitest';
+import { describe, expect, it, beforeEach, afterEach, vi } from 'vitest';
 import { render, screen, fireEvent, waitFor, cleanup } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
+
+const signup = vi.fn();
+vi.mock('../api/auth.api', () => ({
+  authApi: {
+    signup: (...args: unknown[]) => signup(...args),
+    resendVerification: vi.fn(),
+  },
+}));
+
 import { SignupPage } from '../features/auth/SignupPage';
 import { useWorkspaceStore } from '../store/workspace.store';
 
-describe('SignupPage Terms & Privacy Explicit Consent (SIGN-07)', () => {
+function fillValidForm(container: HTMLElement) {
+  fireEvent.change(container.querySelector('#businessName')!, { target: { value: 'Burger House Latifabad' } });
+  fireEvent.change(container.querySelector('#phone')!, { target: { value: '3001234567' } });
+  fireEvent.change(container.querySelector('#email')!, { target: { value: 'owner@burgerhouse.pk' } });
+  fireEvent.change(container.querySelector('#address')!, { target: { value: 'House 12, Latifabad Unit 7, Hyderabad' } });
+  fireEvent.change(container.querySelector('#name')!, { target: { value: 'Ali Raza' } });
+  fireEvent.change(container.querySelector('#password')!, { target: { value: 'Password123!' } });
+}
+
+const submitButton = () => screen.getByRole('button', { name: /Start Free Trial/i });
+
+function renderSignup() {
+  return render(
+    <MemoryRouter>
+      <SignupPage />
+    </MemoryRouter>
+  );
+}
+
+describe('SignupPage: one short form, free trial, explicit consent', () => {
   beforeEach(() => {
-    useWorkspaceStore.setState({
-      currentUser: undefined,
-      currentWorkspace: undefined,
-    });
+    signup.mockReset().mockResolvedValue({ approval_pending: true });
+    useWorkspaceStore.setState({ currentUser: undefined, currentWorkspace: undefined });
   });
 
-  afterEach(() => {
-    cleanup();
-  });
+  afterEach(() => cleanup());
 
-  it('renders Terms checkbox initially unchecked', () => {
-    const { container } = render(
-      <MemoryRouter>
-        <SignupPage />
-      </MemoryRouter>
-    );
+  it('renders the Terms checkbox initially unchecked', () => {
+    const { container } = renderSignup();
 
     const termsCheckbox = container.querySelector('#terms') as HTMLInputElement;
     expect(termsCheckbox).toBeTruthy();
     expect(termsCheckbox.checked).toBe(false);
   });
 
-  it('blocks Step 1 progression when terms consent is unchecked and shows validation error', async () => {
-    const { container } = render(
-      <MemoryRouter>
-        <SignupPage />
-      </MemoryRouter>
-    );
+  it('does not submit and shows the error while the Terms are not accepted', async () => {
+    const { container } = renderSignup();
+    fillValidForm(container);
 
-    // Fill all required fields except terms
-    fireEvent.change(container.querySelector('#businessName')!, {
-      target: { value: 'Burger House Latifabad' },
-    });
-    fireEvent.change(container.querySelector('#phone')!, {
-      target: { value: '3001234567' },
-    });
-    fireEvent.change(container.querySelector('#email')!, {
-      target: { value: 'owner@burgerhouse.pk' },
-    });
-    fireEvent.change(container.querySelector('#address')!, {
-      target: { value: 'House 12, Latifabad Unit 7, Hyderabad' },
-    });
-    fireEvent.change(container.querySelector('#name')!, {
-      target: { value: 'Ali Raza' },
-    });
-    fireEvent.change(container.querySelector('#password')!, {
-      target: { value: 'Password123!' },
-    });
-
-    const termsCheckbox = container.querySelector('#terms') as HTMLInputElement;
-    expect(termsCheckbox.checked).toBe(false);
-
-    // Attempt to advance to Step 2
-    fireEvent.click(screen.getByRole('button', { name: /Next Step: Operational Setup/i }));
-
-    // Expect validation error message to be displayed and progression blocked
-    await waitFor(() => {
-      expect(screen.getByText('You must agree to the Terms of Service')).toBeTruthy();
-    });
-    expect(screen.queryByText(/Fulfillment & Plan Selection/i)).toBeNull();
-    expect(screen.getByRole('button', { name: /Next Step: Operational Setup/i })).toBeTruthy();
-  });
-
-  it('permits progression to Step 2 when terms consent is checked and other fields are valid', async () => {
-    const { container } = render(
-      <MemoryRouter>
-        <SignupPage />
-      </MemoryRouter>
-    );
-
-    // Fill valid required fields
-    fireEvent.change(container.querySelector('#businessName')!, {
-      target: { value: 'Burger House Latifabad' },
-    });
-    fireEvent.change(container.querySelector('#phone')!, {
-      target: { value: '3001234567' },
-    });
-    fireEvent.change(container.querySelector('#email')!, {
-      target: { value: 'owner@burgerhouse.pk' },
-    });
-    fireEvent.change(container.querySelector('#address')!, {
-      target: { value: 'House 12, Latifabad Unit 7, Hyderabad' },
-    });
-    fireEvent.change(container.querySelector('#name')!, {
-      target: { value: 'Ali Raza' },
-    });
-    fireEvent.change(container.querySelector('#password')!, {
-      target: { value: 'Password123!' },
-    });
-
-    const termsCheckbox = container.querySelector('#terms') as HTMLInputElement;
-
-    // Check consent
-    fireEvent.click(termsCheckbox);
-    expect(termsCheckbox.checked).toBe(true);
-
-    // Advance to Step 2
-    fireEvent.click(screen.getByRole('button', { name: /Next Step: Operational Setup/i }));
-
-    // Progression succeeded to Step 2
-    await waitFor(() => {
-      expect(screen.getByText('Fulfillment & Plan Selection')).toBeTruthy();
-    });
-  });
-
-  it('prevents progression if terms consent is unchecked again after previously being checked', async () => {
-    const { container } = render(
-      <MemoryRouter>
-        <SignupPage />
-      </MemoryRouter>
-    );
-
-    // Fill valid required fields
-    fireEvent.change(container.querySelector('#businessName')!, {
-      target: { value: 'Burger House Latifabad' },
-    });
-    fireEvent.change(container.querySelector('#phone')!, {
-      target: { value: '3001234567' },
-    });
-    fireEvent.change(container.querySelector('#email')!, {
-      target: { value: 'owner@burgerhouse.pk' },
-    });
-    fireEvent.change(container.querySelector('#address')!, {
-      target: { value: 'House 12, Latifabad Unit 7, Hyderabad' },
-    });
-    fireEvent.change(container.querySelector('#name')!, {
-      target: { value: 'Ali Raza' },
-    });
-    fireEvent.change(container.querySelector('#password')!, {
-      target: { value: 'Password123!' },
-    });
-
-    const termsCheckbox = container.querySelector('#terms') as HTMLInputElement;
-
-    // Check, then uncheck consent
-    fireEvent.click(termsCheckbox);
-    expect(termsCheckbox.checked).toBe(true);
-
-    fireEvent.click(termsCheckbox);
-    expect(termsCheckbox.checked).toBe(false);
-
-    // Attempt to advance
-    fireEvent.click(screen.getByRole('button', { name: /Next Step: Operational Setup/i }));
+    fireEvent.click(submitButton());
 
     await waitFor(() => {
       expect(screen.getByText('You must agree to the Terms of Service')).toBeTruthy();
     });
-    expect(screen.queryByText(/Fulfillment & Plan Selection/i)).toBeNull();
+    expect(signup).not.toHaveBeenCalled();
+  });
+
+  it('does not submit again after the Terms are accepted and then unchecked', async () => {
+    const { container } = renderSignup();
+    fillValidForm(container);
+    const terms = container.querySelector('#terms') as HTMLInputElement;
+
+    fireEvent.click(terms);
+    expect(terms.checked).toBe(true);
+    fireEvent.click(terms);
+    expect(terms.checked).toBe(false);
+    fireEvent.click(submitButton());
+
+    await waitFor(() => {
+      expect(screen.getByText('You must agree to the Terms of Service')).toBeTruthy();
+    });
+    expect(signup).not.toHaveBeenCalled();
+  });
+
+  it('shows no plan prices, only a free trial', () => {
+    renderSignup();
+
+    expect(screen.queryByText(/Rs\.\s?9,999/)).toBeNull();
+    expect(screen.queryByText(/Starter Plan/i)).toBeNull();
+    expect(screen.queryByText(/Business Plan/i)).toBeNull();
+    expect(screen.getAllByText(/free trial/i).length).toBeGreaterThan(0);
+  });
+
+  it('asks only the essential questions: no cuisine, prep time, timezone or currency', () => {
+    const { container } = renderSignup();
+
+    for (const id of ['businessName', 'phone', 'email', 'address', 'city', 'name', 'password']) {
+      expect(container.querySelector(`#${id}`), id).toBeTruthy();
+    }
+    expect(screen.queryByText(/CUISINE/i)).toBeNull();
+    expect(screen.queryByText(/TIMEZONE/i)).toBeNull();
+    expect(screen.queryByText(/CURRENCY/i)).toBeNull();
+    expect(screen.queryByText(/Prep/i)).toBeNull();
+  });
+
+  it('does not ask for opening hours: those are set later in Settings', () => {
+    const { container } = renderSignup();
+
+    expect(screen.queryByTestId('weekly-hours-editor')).toBeNull();
+    expect(screen.queryByText(/WHEN ARE YOU OPEN/i)).toBeNull();
+    expect(container.querySelectorAll('input[type="time"]')).toHaveLength(0);
+    expect(screen.queryByRole('switch', { name: /Open on/i })).toBeNull();
+  });
+
+  it('sends only the essentials: no hours and nothing about plans', async () => {
+    const { container } = renderSignup();
+    fillValidForm(container);
+    fireEvent.change(container.querySelector('#city')!, { target: { value: 'Hyderabad' } });
+    fireEvent.click(container.querySelector('#terms')!);
+
+    fireEvent.click(submitButton());
+
+    await waitFor(() => expect(signup).toHaveBeenCalledTimes(1));
+    const payload = signup.mock.calls[0][0];
+    expect(payload.business_name).toBe('Burger House Latifabad');
+    expect(payload.city).toBe('Hyderabad');
+    expect(payload.hours).toBeUndefined();
+    expect(payload.requested_plan).toBeUndefined();
+    expect(payload.timezone).toBeUndefined();
+    expect(payload.cuisine).toBeUndefined();
+  });
+
+  it('after a successful request tells the owner the free trial starts on approval', async () => {
+    const { container } = renderSignup();
+    fillValidForm(container);
+    fireEvent.click(container.querySelector('#terms')!);
+
+    fireEvent.click(submitButton());
+
+    await waitFor(() => expect(screen.getByText(/Registration Received/i)).toBeTruthy());
+    expect(screen.getByText(/free trial/i)).toBeTruthy();
+    expect(screen.queryByText(/3-Day/i)).toBeNull();
   });
 });

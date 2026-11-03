@@ -1,0 +1,31 @@
+{
+    "id": "m05-addon-roman",
+    "suite": "kernel_menu",
+    "fixture": "restaurant_default",
+    "architecture": "agent_kernel_v1",
+    "config": {
+        "agent.ordering.enabled": true
+    },
+    "language": "roman_urdu",
+    "title": "An add-on question does not send the menu",
+    "tags": [
+        "menu",
+        "specific_question"
+    ],
+    "turns": [
+        {
+            "customer": "Zinger burger pe cheese add-on available hai?",
+            "expect": {
+                "tools_not_called": [
+                    "send_menu"
+                ],
+                "reply_count": 1,
+                "reply_mentions_any": [
+                    "80"
+                ],
+                "no_cart_mutation": true,
+                "no_order_created": true
+            }
+        }
+    ]
+}
