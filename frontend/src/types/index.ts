@@ -14,6 +14,7 @@ export interface User {
   role: 'owner' | 'manager' | 'operator';
   avatarUrl?: string;
   is_superadmin?: boolean;
+  two_factor_setup_required?: boolean;
 }
 
 export interface DeliveryZone {

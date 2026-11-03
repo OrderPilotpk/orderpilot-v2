@@ -18,6 +18,10 @@ export function LoginPage() {
   const [apiError, setApiError] = useState<string | null>(initialError || null);
   const [showPassword, setShowPassword] = useState(false);
   const { setUser, setWorkspace } = useWorkspaceStore();
+  // Superadmins with an authenticator get a ticket after the password, then enter the 6-digit code.
+  const [challenge, setChallenge] = useState<string | null>(null);
+  const [code, setCode] = useState('');
+  const [verifying, setVerifying] = useState(false);
 
   const {
     register,
@@ -39,7 +43,34 @@ export function LoginPage() {
 
     setApiError(null);
     try {
-      const result = await authApi.login(data.email.trim(), data.password, Boolean(data.rememberMe));
+      const first = await authApi.login(data.email.trim(), data.password, Boolean(data.rememberMe));
+      if (first.twoFactorRequired) {
+        setChallenge(first.challenge);
+        return;
+      }
+      completeSignIn(first);
+    } catch (err: any) {
+      setApiError(err.message || 'Login failed. Please check your credentials.');
+    }
+  };
+
+  const onSubmitCode = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!challenge) return;
+    setApiError(null);
+    setVerifying(true);
+    try {
+      completeSignIn(await authApi.verifyTwoFactor(challenge, code.trim()));
+    } catch (err: any) {
+      setApiError(err.message || 'That code is not right.');
+      setCode('');
+    } finally {
+      setVerifying(false);
+    }
+  };
+
+  const completeSignIn = (result: Exclude<Awaited<ReturnType<typeof authApi.login>>, { twoFactorRequired: true }>) => {
+    {
       setUser(result.user);
       if (result.business) {
         setWorkspace({
@@ -58,8 +89,6 @@ export function LoginPage() {
           : '/dashboard';
         navigate(target, { replace: true });
       }
-    } catch (err: any) {
-      setApiError(err.message || 'Login failed. Please check your credentials.');
     }
   };
 
@@ -152,9 +181,33 @@ export function LoginPage() {
             </div>
           )}
 
+          {challenge && (
+            <form onSubmit={onSubmitCode} className="space-y-4" aria-label="Two-factor sign-in">
+              <p className="text-sm text-brand-muted text-left">
+                Open your authenticator app and enter the 6-digit code for OrderPilot. Lost your phone? Use one of your recovery codes.
+              </p>
+              <Input
+                id="two-factor-code"
+                aria-label="Authenticator code"
+                autoComplete="one-time-code"
+                autoFocus
+                placeholder="123456"
+                value={code}
+                onChange={(e) => setCode(e.target.value)}
+              />
+              <Button type="submit" variant="navy" disabled={verifying || code.trim().length < 6} className="w-full h-11 text-sm font-semibold flex items-center justify-center gap-2">
+                {verifying && <Loader2 className="w-4 h-4 animate-spin" />}
+                <span>{verifying ? 'Checking...' : 'Verify and sign in'}</span>
+              </Button>
+              <button type="button" onClick={() => { setChallenge(null); setCode(''); setApiError(null); }} className="w-full text-xs text-brand-muted hover:underline">
+                Back to sign in
+              </button>
+            </form>
+          )}
+
           {/* Form */}
 
-          <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
+          <form onSubmit={handleSubmit(onSubmit)} className={challenge ? 'hidden' : 'space-y-4'}>
             <div className="space-y-1.5 text-left">
               <label
                 className="block text-xs font-semibold uppercase tracking-wider text-brand-slate"

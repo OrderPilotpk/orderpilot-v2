@@ -185,6 +185,19 @@ class AuthService
         return rtrim($frontendBaseUrl, '/');
     }
 
+    /** A superadmin session: short, whatever "remember me" says. Used after the password (no 2FA yet) or the code. */
+    public function superAdminSession(User $user, $business, bool $rememberMe): array
+    {
+        $token = $user->createToken('auth-token', ['*'], now()->addHours((int) config('security.superadmin.token_hours')))->plainTextToken;
+
+        return [
+            'user' => $user,
+            'business' => $business,
+            'token' => $token,
+            'remember_me' => $rememberMe,
+        ];
+    }
+
     public function login(string $email, string $password, bool $rememberMe = true): ?array
     {
         $user = User::whereRaw('LOWER(email) = ?', [strtolower(trim($email))])->first();
@@ -198,14 +211,19 @@ class AuthService
         // Superadmins can always authenticate into the platform
         if ($user->isSuperAdmin()) {
             $business = $user->businesses()->first();
-            $token = $user->createToken('auth-token', ['*'], $tokenExpiry)->plainTextToken;
 
-            return [
-                'user' => $user,
-                'business' => $business,
-                'token' => $token,
-                'remember_me' => $rememberMe,
-            ];
+            // With an authenticator set up, the password alone is not enough: no token until the code is right.
+            if ($user->hasTwoFactorEnabled()) {
+                return [
+                    'user' => $user,
+                    'business' => $business,
+                    'token' => null,
+                    'remember_me' => $rememberMe,
+                    'two_factor_required' => true,
+                ];
+            }
+
+            return $this->superAdminSession($user, $business, $rememberMe);
         }
 
         // Email verification required for new public signups before any token or workspace access

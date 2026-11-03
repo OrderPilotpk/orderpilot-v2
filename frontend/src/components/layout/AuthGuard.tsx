@@ -46,6 +46,7 @@ export function AuthGuard({ children }: AuthGuardProps) {
         role: me.user.role,
         avatarUrl: me.user.avatarUrl,
         is_superadmin: me.user.is_superadmin,
+        two_factor_setup_required: me.user.two_factor_setup_required,
       });
 
       const isImpersonating = localStorage.getItem('orderpilot_impersonating_from_admin') === 'true';

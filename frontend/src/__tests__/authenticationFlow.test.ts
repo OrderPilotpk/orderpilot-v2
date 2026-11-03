@@ -47,7 +47,7 @@ describe('Real Authentication Flow', () => {
       json: async () => mockResponse,
     } as any);
 
-    const result = await authApi.login('owner@karachispice.com', 'Password123!');
+    const result = (await authApi.login('owner@karachispice.com', 'Password123!')) as Awaited<ReturnType<typeof authApi.finishLogin>>;
 
     expect(result.token).toBe('sanctum_mock_token_abc');
     expect(result.user.name).toBe('Tariq Mehmood');

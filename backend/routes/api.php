@@ -48,6 +48,7 @@ Route::prefix('v1')->group(function () {
     Route::prefix('auth')->middleware('throttle:10,1')->group(function () {
         Route::post('signup', [AuthController::class, 'signup']);
         Route::post('login', [AuthController::class, 'login']);
+        Route::post('2fa/verify', [AuthController::class, 'verifyTwoFactor']);
         Route::post('logout', [AuthController::class, 'logout']);
         Route::post('forgot-password', [AuthController::class, 'forgotPassword']);
         Route::post('reset-password', [AuthController::class, 'resetPassword']);
@@ -89,6 +90,8 @@ Route::prefix('v1')->group(function () {
         // User profile & logout
         Route::get('auth/me', [AuthController::class, 'me']);
         Route::patch('auth/me', [AuthController::class, 'updateProfile']);
+        Route::post('auth/2fa/setup', [AuthController::class, 'twoFactorSetup']);
+        Route::post('auth/2fa/enable', [AuthController::class, 'twoFactorEnable']);
 
         // Super Admin Platform Routes (requires superadmin flag)
         Route::middleware(EnsureSuperAdmin::class)->prefix('superadmin')->group(function () {
