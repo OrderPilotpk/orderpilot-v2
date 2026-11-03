@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Bell, ChevronDown, ChevronUp, CreditCard, Loader2, MessageCircle, ShoppingBag, Volume2, VolumeX } from 'lucide-react';
+import { Bell, ChevronDown, ChevronUp, CreditCard, GripVertical, Loader2, MessageCircle, ShoppingBag, Volume2, VolumeX } from 'lucide-react';
 import { useOrders } from '../../hooks/useOrders';
 import { useInbox } from '../../hooks/useInbox';
 import { useUIStore } from '../../store/ui.store';
@@ -13,16 +13,54 @@ export const ALERT_REPEAT_MS = 5_000;
 export const ALERT_SILENCE_MS = 2 * 60_000;
 const COLLAPSED_COUNT = 3;
 const DISMISSED_KEY = 'orderpilot_dismissed_chat_alerts';
+/** Orders and payments the owner has opened with "View": they stop alerting until their state changes. */
+const VIEWED_KEY = 'orderpilot_viewed_order_alerts';
+/** Where the owner left the popup on this device (distance from the right and bottom edge, in px). */
+const POSITION_KEY = 'orderpilot_alert_position';
+/** From this width the popup is a floating card that can be moved; below it, it is a fixed bottom sheet. */
+const MOVABLE_FROM_PX = 640;
 
 const ORDER_REJECT_REASONS = ['Item not available', 'Too busy right now', 'Restaurant is closed', 'Other'];
 const PAYMENT_REJECT_REASONS = ['Receipt is unclear', 'Amount does not match', 'Payment not received'];
 
-function loadDismissed(): Set<string> {
+function loadKeys(storageKey: string): Set<string> {
   try {
-    return new Set<string>(JSON.parse(sessionStorage.getItem(DISMISSED_KEY) || '[]'));
+    return new Set<string>(JSON.parse(sessionStorage.getItem(storageKey) || '[]'));
   } catch {
     return new Set<string>();
   }
+}
+
+interface PopupPosition {
+  right: number;
+  bottom: number;
+}
+
+function loadPosition(): PopupPosition | null {
+  try {
+    const stored = JSON.parse(localStorage.getItem(POSITION_KEY) || 'null');
+
+    return stored && Number.isFinite(stored.right) && Number.isFinite(stored.bottom) ? { right: stored.right, bottom: stored.bottom } : null;
+  } catch {
+    return null;
+  }
+}
+
+function savePosition(position: PopupPosition | null): void {
+  try {
+    if (position) localStorage.setItem(POSITION_KEY, JSON.stringify(position));
+    else localStorage.removeItem(POSITION_KEY);
+  } catch {
+    // ignore
+  }
+}
+
+/** Keeps the popup fully on screen, whatever the window size is now. */
+function clampPosition(position: PopupPosition, width: number, height: number): PopupPosition {
+  const maxRight = Math.max(0, window.innerWidth - width);
+  const maxBottom = Math.max(0, window.innerHeight - height);
+
+  return { right: Math.min(Math.max(0, position.right), maxRight), bottom: Math.min(Math.max(0, position.bottom), maxBottom) };
 }
 
 function money(amount: number): string {
@@ -40,7 +78,13 @@ export function OrderAlertCenter() {
   const { orders, confirmOrderAsync, cancelOrderAsync, verifyPaymentAsync, rejectPaymentAsync } = useOrders({ limit: 100, pollingInterval: 5000 });
   const { conversations } = useInbox({ polling: true, perPage: 50 });
 
-  const [dismissedChats, setDismissedChats] = useState<Set<string>>(loadDismissed);
+  const [dismissedChats, setDismissedChats] = useState<Set<string>>(() => loadKeys(DISMISSED_KEY));
+  const [viewedKeys, setViewedKeys] = useState<Set<string>>(() => loadKeys(VIEWED_KEY));
+  const [position, setPosition] = useState<PopupPosition | null>(loadPosition);
+  const [isMovable, setIsMovable] = useState(() => window.innerWidth >= MOVABLE_FROM_PX);
+  const [isDragging, setIsDragging] = useState(false);
+  const popupRef = useRef<HTMLDivElement>(null);
+  const dragStart = useRef<{ x: number; y: number; right: number; bottom: number; width: number; height: number } | null>(null);
   const [mutedUntil, setMutedUntil] = useState(0);
   const [clock, setClock] = useState(() => Date.now());
   const [expanded, setExpanded] = useState(false);
@@ -64,7 +108,41 @@ export function OrderAlertCenter() {
     }
   }, [dismissedChats]);
 
-  const alerts = useMemo(() => deriveAlerts(orders, conversations as any[], dismissedChats), [orders, conversations, dismissedChats]);
+  // Everything that needs the owner, then without what the owner has already opened with "View".
+  const pending = useMemo(() => deriveAlerts(orders, conversations as any[], dismissedChats), [orders, conversations, dismissedChats]);
+  const alerts = useMemo(() => pending.filter((a) => !viewedKeys.has(a.key)), [pending, viewedKeys]);
+
+  // A viewed alert is forgotten once it is no longer pending (the order was handled), so a later one of the same
+  // kind is not hidden by mistake. An order that moves on (new order, then payment to verify) has a new key and
+  // alerts again.
+  useEffect(() => {
+    const pendingKeys = new Set(pending.map((a) => a.key));
+    setViewedKeys((current) => {
+      const next = new Set([...current].filter((key) => pendingKeys.has(key)));
+
+      return next.size === current.size ? current : next;
+    });
+  }, [pending]);
+
+  useEffect(() => {
+    try {
+      sessionStorage.setItem(VIEWED_KEY, JSON.stringify([...viewedKeys]));
+    } catch {
+      // ignore
+    }
+  }, [viewedKeys]);
+
+  // The card is only movable on a wide screen, and a saved position never leaves the screen after a resize.
+  useEffect(() => {
+    const onResize = () => {
+      setIsMovable(window.innerWidth >= MOVABLE_FROM_PX);
+      const rect = popupRef.current?.getBoundingClientRect();
+      setPosition((current) => (current && rect ? clampPosition(current, rect.width, rect.height) : current));
+    };
+    window.addEventListener('resize', onResize);
+
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
   const kind = loudestKind(alerts);
   const keys = alerts.map((a) => a.key).join('|');
   const muted = mutedUntil > clock;
@@ -130,6 +208,46 @@ export function OrderAlertCenter() {
   const hidden = alerts.length - shown.length;
 
   const dismissChat = (id: string) => setDismissedChats((current) => new Set(current).add(id));
+  const markViewed = (key: string) => setViewedKeys((current) => new Set(current).add(key));
+
+  const startDrag = (event: ReactPointerEvent<HTMLElement>) => {
+    if (!isMovable || event.button !== 0 || (event.target as HTMLElement).closest('button')) return;
+    const rect = popupRef.current?.getBoundingClientRect();
+    if (!rect) return;
+    dragStart.current = {
+      x: event.clientX,
+      y: event.clientY,
+      right: window.innerWidth - rect.right,
+      bottom: window.innerHeight - rect.bottom,
+      width: rect.width,
+      height: rect.height,
+    };
+    event.currentTarget.setPointerCapture?.(event.pointerId);
+    setIsDragging(true);
+  };
+
+  const moveDrag = (event: ReactPointerEvent<HTMLElement>) => {
+    const start = dragStart.current;
+    if (!start) return;
+    setPosition(clampPosition({ right: start.right - (event.clientX - start.x), bottom: start.bottom - (event.clientY - start.y) }, start.width, start.height));
+  };
+
+  const endDrag = () => {
+    if (!dragStart.current) return;
+    dragStart.current = null;
+    setIsDragging(false);
+    setPosition((current) => {
+      savePosition(current);
+
+      return current;
+    });
+  };
+
+  const resetPosition = (event: ReactMouseEvent<HTMLElement>) => {
+    if ((event.target as HTMLElement).closest('button')) return;
+    setPosition(null);
+    savePosition(null);
+  };
 
   return (
     <div
@@ -137,10 +255,22 @@ export function OrderAlertCenter() {
       role="alert"
       aria-live="assertive"
       data-testid="order-alert-center"
+      ref={popupRef}
+      style={isMovable && position ? { right: position.right, bottom: position.bottom } : undefined}
     >
       <div className="pointer-events-auto max-h-[70vh] overflow-y-auto rounded-2xl border border-slate-200 bg-white shadow-2xl">
-        <div className="sticky top-0 z-10 flex items-center justify-between gap-2 border-b border-slate-100 bg-white px-3 py-2.5">
+        <div
+          data-testid="order-alert-handle"
+          onPointerDown={startDrag}
+          onPointerMove={moveDrag}
+          onPointerUp={endDrag}
+          onPointerCancel={endDrag}
+          onDoubleClick={resetPosition}
+          title="Drag to move. Double-click to put it back."
+          className={`sticky top-0 z-10 flex select-none items-center justify-between gap-2 border-b border-slate-100 bg-white px-3 py-2.5 sm:touch-none ${isDragging ? 'sm:cursor-grabbing' : 'sm:cursor-grab'}`}
+        >
           <div className="flex min-w-0 items-center gap-2">
+            <GripVertical className="hidden h-4 w-4 shrink-0 text-slate-300 sm:block" aria-hidden="true" />
             <Bell className="h-4 w-4 shrink-0 text-amber-600 motion-safe:animate-bounce" />
             <span className="truncate text-sm font-bold text-slate-900">
               {alerts.length} {alerts.length === 1 ? 'thing needs' : 'things need'} your action
@@ -193,7 +323,10 @@ export function OrderAlertCenter() {
               ) : (
                 <OrderCard
                   alert={alert}
-                  onView={() => openOrderDetail(alert.order.id)}
+                  onView={() => {
+                    markViewed(alert.key);
+                    openOrderDetail(alert.order.id);
+                  }}
                   onConfirm={() => confirmOrderAsync(alert.order.id)}
                   onReject={(reason) => cancelOrderAsync({ id: alert.order.id, reason })}
                   onVerify={() => verifyPaymentAsync(alert.order.id)}
