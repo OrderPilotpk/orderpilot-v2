@@ -90,7 +90,7 @@ Not merged yet: routing fix `a4fe904` (SES-1), Phase A local tooling + local rec
 | BOT-E2 | P0 | High | M | BRANCH | VERIFIED | A job retry reruns the whole Kernel turn (duplicate cart changes, or silence) | `fix/bot-e2-crash-retry` @ `7c27034` (in `release/qa-batch-2`) |
 | BOT-E5 | P0 | Medium | S-M | BRANCH | VERIFIED | English orders ("I want 2 chicken biryani") are detected as Roman Urdu | `fix/bot-e5-language-detection` @ `50d5acb` |
 | BOT-E7 | P0 | High | M | BRANCH | VERIFIED | No per-business or per-customer limit on managed AI usage | `feat/bot-e7-ai-limits` @ `f6b3c0f` (in `release/qa-batch-2`) |
-| SEC-A3 | P1 | Medium | M | OPEN | AUDITOR | No per-account login lockout; superadmin has no 2FA | |
+| SEC-A3 | P1 | Medium | M | FIXED (branch fix/superadmin-2fa, 17fc128, not yet in develop) | AUDITOR | No per-account login lockout; superadmin has no 2FA | Authenticator 2FA + recovery codes, superadmin area closed until set up, login pause per email+IP, 10-guess limit per account, 12h superadmin sessions, `superadmin:reset-2fa` command. |
 | SEC-A4 | P1 | Medium | S-M | OPEN | AUDITOR | Account enumeration on signup; login timing differs for unknown users | |
 | SEC-A5 | P1 | Medium | S | OPEN | AUDITOR | Reset-code lockout can be used against a victim; no per-email throttle on forgot-password | |
 | SEC-B2 | P1 | High | M | BRANCH | VERIFIED | Raw inbound WhatsApp payloads stored in plaintext; phone numbers logged; no retention | `fix/sec-b2-gateway-data` (in develop) |
