@@ -16,6 +16,11 @@ use App\Models\Message;
  * switches, and short or neutral messages ("ok", "2", "JazzCash", a receipt image)
  * keep the language already in use. The result is always one of the business's
  * enabled languages.
+ *
+ * When the very first messages say nothing about the language ("salam", "hi", an address and a dish
+ * name) the language is a PROVISIONAL guess (Roman Urdu for a Pakistani restaurant, if enabled). The first
+ * message that does carry evidence replaces a provisional language at once, even when it is short
+ * ("show menu" gets English straight away), so a wrong first guess costs one reply, not three words of waiting.
  */
 class ConversationLanguage
 {
@@ -49,16 +54,20 @@ class ConversationLanguage
 
         $allowed = $conversation->business?->metadata['ai_languages'] ?? null;
         $previous = is_array($stored) && is_string($stored['language'] ?? null) ? $stored['language'] : null;
-        $language = $this->decide($this->textOf($inbound), $allowed, $previous);
+        $wasProvisional = is_array($stored) && ! empty($stored['provisional']);
+        $text = $this->textOf($inbound);
+        $language = $this->decide($text, $allowed, $previous, $wasProvisional);
+        // Still a guess while nothing said which language the customer uses.
+        $provisional = ($previous === null || $wasProvisional) && ! $this->resolver->hasLanguageEvidence($text);
 
         $conversation->forceFill(['metadata' => array_merge($conversation->metadata ?? [], [
-            self::METADATA_KEY => ['language' => $language, 'message_id' => (string) $inbound->id],
+            self::METADATA_KEY => ['language' => $language, 'message_id' => (string) $inbound->id, 'provisional' => $provisional],
         ])])->save();
 
         return $language;
     }
 
-    public function decide(string $text, ?array $allowed, ?string $previous): string
+    public function decide(string $text, ?array $allowed, ?string $previous, bool $previousWasProvisional = false): string
     {
         $enabled = CustomerLanguageResolver::normalizeConfig($allowed);
         $previous = $previous !== null && ! empty($enabled[$previous]) ? $previous : null;
@@ -75,6 +84,11 @@ class ConversationLanguage
 
         $detected = $this->resolver->resolve($text, $allowed, $previous);
         if ($previous === null || $detected === $previous) {
+            return $detected;
+        }
+
+        // The earlier language was only a guess: the first real evidence replaces it, however short.
+        if ($previousWasProvisional && $this->resolver->hasLanguageEvidence($text)) {
             return $detected;
         }
 
