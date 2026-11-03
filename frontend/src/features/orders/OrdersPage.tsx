@@ -82,7 +82,6 @@ export function OrdersPage() {
   const [sourceFilter, setSourceFilter] = useState<OrderSourceFilter>('all');
   const [fulfillmentFilter, setFulfillmentFilter] = useState<FulfillmentFilter>('all');
   const [quickView, setQuickView] = useState<QuickView>('all');
-  const [showExtraQuickViews, setShowExtraQuickViews] = useState(false);
   const { setQuickOrderModalOpen } = useUIStore();
   const { currentWorkspace } = useWorkspaceStore();
   const { isDateInFilter, getFilter } = useDateFilterStore();
@@ -110,9 +109,6 @@ export function OrdersPage() {
   ).length;
 
   const quickViewCount = (view: Exclude<QuickView, 'all'>) => getQuickViewOrders(filteredByContext, view).length;
-  const isHiddenQuickViewSelected = ['rejected', 'failed', 'cancelled'].includes(quickView);
-  const extraQuickViewsVisible = showExtraQuickViews || isHiddenQuickViewSelected;
-  const toggleQuickView = (view: Exclude<QuickView, 'all'>) => setQuickView((current) => current === view ? 'all' : view);
 
   return (
     <div className="space-y-6">
@@ -136,7 +132,7 @@ export function OrdersPage() {
             )}
           </div>
           <p className="text-sm text-slate-500 mt-1">
-            Drag orders across kitchen stages or click any card for details.
+            Move an order to its next stage with the arrow on its card (or drag it). Click a card for the full order.
           </p>
         </div>
 
@@ -215,6 +211,19 @@ export function OrdersPage() {
             { value: 'dine_in', label: 'Dine-In' },
           ]}
         />
+        {viewMode === 'board' && (
+          <CompactFilter
+            label="View"
+            value={quickView}
+            onChange={(value) => setQuickView(value as QuickView)}
+            options={[
+              { value: 'all', label: 'Active board' },
+              { value: 'cancelled', label: `Cancelled (${quickViewCount('cancelled')})` },
+              { value: 'rejected', label: `Payment rejected (${quickViewCount('rejected')})` },
+              { value: 'failed', label: `Payment failed (${quickViewCount('failed')})` },
+            ]}
+          />
+        )}
         {viewMode === 'table' && (
           <CompactFilter
             label="Status"
@@ -239,7 +248,6 @@ export function OrdersPage() {
               setFulfillmentFilter('all');
               setStatusFilter('all');
               setQuickView('all');
-              setShowExtraQuickViews(false);
             }}
             className="h-11 shrink-0 rounded-xl px-3 text-sm font-semibold text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-900"
           >
@@ -263,30 +271,6 @@ export function OrdersPage() {
         )}
 
       </div>
-
-      {viewMode === 'board' && (
-        <div className="flex flex-wrap items-center gap-2 rounded-xl border border-slate-200/80 bg-slate-50/70 px-3 py-2">
-          <span className="text-xs font-bold uppercase tracking-wide text-slate-500">Quick Views</span>
-          <button type="button" onClick={() => toggleQuickView('awaiting_receipt')} className={cn('rounded-lg border px-3 py-1.5 text-xs font-semibold', quickView === 'awaiting_receipt' ? 'border-sky-300 bg-sky-50 text-sky-700' : 'border-slate-200 bg-white text-slate-600')}>
-            Awaiting Receipt <span className="ml-1">{quickViewCount('awaiting_receipt')}</span>
-          </button>
-          <button type="button" onClick={() => toggleQuickView('verification_pending')} className={cn('rounded-lg border px-3 py-1.5 text-xs font-semibold', quickView === 'verification_pending' ? 'border-amber-300 bg-amber-50 text-amber-700' : 'border-slate-200 bg-white text-slate-600')}>
-            Verify Payment <span className="ml-1">{quickViewCount('verification_pending')}</span>
-          </button>
-          {extraQuickViewsVisible && <button type="button" onClick={() => toggleQuickView('rejected')} className={cn('rounded-lg border px-3 py-1.5 text-xs font-semibold', quickView === 'rejected' ? 'border-rose-300 bg-rose-50 text-rose-700' : 'border-slate-200 bg-white text-slate-600')}>
-            Payment Rejected <span className="ml-1">{quickViewCount('rejected')}</span>
-          </button>}
-          {extraQuickViewsVisible && <button type="button" onClick={() => toggleQuickView('failed')} className={cn('rounded-lg border px-3 py-1.5 text-xs font-semibold', quickView === 'failed' ? 'border-rose-300 bg-rose-50 text-rose-700' : 'border-slate-200 bg-white text-slate-600')}>
-            Payment Failed <span className="ml-1">{quickViewCount('failed')}</span>
-          </button>}
-          {extraQuickViewsVisible && <button type="button" onClick={() => toggleQuickView('cancelled')} className={cn('rounded-lg border px-3 py-1.5 text-xs font-semibold', quickView === 'cancelled' ? 'border-slate-400 bg-slate-100 text-slate-800' : 'border-slate-200 bg-white text-slate-600')}>
-            Cancelled <span className="ml-1">{quickViewCount('cancelled')}</span>
-          </button>}
-          <button type="button" aria-label={extraQuickViewsVisible ? 'Hide extra quick views' : 'Show more quick views'} onClick={() => setShowExtraQuickViews((visible) => !visible)} className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-600">
-            {extraQuickViewsVisible ? '−' : '+'}
-          </button>
-        </div>
-      )}
 
       {/* Error state if backend retrieval failed */}
       {error && (

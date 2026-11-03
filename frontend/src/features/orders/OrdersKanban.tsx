@@ -17,11 +17,11 @@ import { useOrders } from '../../hooks/useOrders';
 import { useUIStore } from '../../store/ui.store';
 import { useDateFilterStore } from '../../store/dateFilter.store';
 import { useWorkspaceStore } from '../../store/workspace.store';
-import { formatPKR, timeAgo } from '../../lib/utils';
-import { Clock, MapPin, CheckCircle2, FileText, ChevronDown, ChevronUp, QrCode, AlertTriangle, Globe } from 'lucide-react';
+import { formatPKR } from '../../lib/utils';
+import { FileText, ChevronDown, ChevronUp, AlertTriangle } from 'lucide-react';
 import { cn } from '../../lib/utils';
-import { StatusBadge } from '../../components/shared/StatusBadge';
-import { isDineInUnpaidCash, isPaymentHold, isTerminalStatus } from './orderActionPolicy';
+import { OrderBoardCard, type BoardCardActions } from './OrderBoardCard';
+import { isDineInUnpaidCash, isPaymentHold, isTerminalStatus, nextBoardAction } from './orderActionPolicy';
 import {
   Dialog,
   DialogContent,
@@ -36,7 +36,7 @@ import { getQuickViewOrders, matchesOrderFilters, matchesOrderSearch, orderSourc
 const ALLOWED_STATUS_TRANSITIONS: Record<OrderStatus, OrderStatus[]> = {
   new: ['confirmed', 'cancelled'],
   pending: ['confirmed', 'cancelled'],
-  confirmed: ['preparing', 'cancelled'],
+  confirmed: ['preparing', 'ready', 'cancelled'],
   preparing: ['ready', 'cancelled'],
   ready: ['completed', 'cancelled'],
   completed: [],
@@ -138,6 +138,11 @@ export const ATTENTION_COLUMNS: Record<AttentionFilter, ColumnConfig> = {
   failed: { id: 'failed', title: 'Payment Failed', shortTitle: 'Payment Failed', description: 'Payment needs recovery', dotColor: 'bg-rose-500', badgeBg: 'bg-rose-50', badgeText: 'text-rose-700', badgeBorder: 'border-rose-200/70' },
 };
 
+/** Orders waiting on a payment decision get their own lanes on the board, in front of the kitchen stages. */
+export const PAYMENT_LANE_IDS = ['awaiting_receipt', 'verification_pending'] as const;
+export type PaymentLaneId = (typeof PAYMENT_LANE_IDS)[number];
+export const PAYMENT_LANES: ColumnConfig[] = PAYMENT_LANE_IDS.map((id) => ATTENTION_COLUMNS[id]);
+
 export const CANCELLED_COLUMN: ColumnConfig = {
   id: 'cancelled',
   title: 'Cancelled',
@@ -176,6 +181,8 @@ export function OrdersKanban({
     markReadyAsync,
     completeOrderAsync,
     cancelOrderAsync,
+    verifyPaymentAsync,
+    rejectPaymentAsync,
   } = ordersData;
   const orders = ordersOverride ?? ordersData.orders;
   const { openOrderDetail } = useUIStore();
@@ -194,6 +201,10 @@ export function OrdersKanban({
   const [orderToCancel, setOrderToCancel] = useState<Order | null>(null);
   const [cancelReason, setCancelReason] = useState('');
   const [isModalPending, setIsModalPending] = useState(false);
+  const [orderToRejectPayment, setOrderToRejectPayment] = useState<Order | null>(null);
+  const [paymentRejectReason, setPaymentRejectReason] = useState('');
+  const [expandedCards, setExpandedCards] = useState<Record<string, boolean>>({});
+  const [busyOrderId, setBusyOrderId] = useState<string | null>(null);
 
   // Desktop Shift + vertical wheel => intentional horizontal board scroll only
   useEffect(() => {
@@ -248,6 +259,103 @@ export function OrdersKanban({
       }
       return o.status === columnId;
     });
+  };
+
+  const paymentLaneOrders = (laneId: string) =>
+    filteredOrders.filter((o) => o.status !== 'cancelled' && o.status !== 'completed' && o.paymentStatus === laneId);
+  // A payment lane is on the board only while it has orders: an empty one would just take room.
+  const visiblePaymentLanes = PAYMENT_LANES.filter((lane) => paymentLaneOrders(lane.id).length > 0);
+  const mobileColumns: ColumnConfig[] = [...visiblePaymentLanes, ...KANBAN_COLUMNS];
+  const ordersForLane = (laneId: string) => (PAYMENT_LANE_IDS as readonly string[]).includes(laneId) ? paymentLaneOrders(laneId) : getOrdersForColumn(laneId);
+
+  const runForOrder = async (order: Order, work: () => Promise<void>, failure: string) => {
+    setBusyOrderId(order.id);
+    try {
+      await work();
+    } catch (err: any) {
+      toast.error(err?.message || failure);
+    } finally {
+      setBusyOrderId(null);
+    }
+  };
+
+  const startPreparing = (order: Order) => runForOrder(order, async () => {
+    await startPreparingAsync(order.id);
+    toast.success(`Order ${order.orderNumber} is preparing`);
+  }, 'Failed to start preparation');
+
+  const markReady = (order: Order) => runForOrder(order, async () => {
+    await markReadyAsync(order.id);
+    toast.success(`Order ${order.orderNumber} marked ready`);
+  }, 'Failed to mark order ready');
+
+  // The kitchen flow is confirmed, then preparing, then ready, and the server records every step. Skipping ahead
+  // therefore runs both steps one after the other.
+  const skipToReady = (order: Order) => runForOrder(order, async () => {
+    await startPreparingAsync(order.id);
+    await markReadyAsync(order.id);
+    toast.success(`Order ${order.orderNumber} marked ready`);
+  }, 'Failed to mark order ready');
+
+  const verifyPayment = (order: Order) => runForOrder(order, async () => {
+    await verifyPaymentAsync(order.id);
+    toast.success(`Payment verified for ${order.orderNumber}`);
+  }, 'Failed to verify payment');
+
+  const askToComplete = (order: Order) => {
+    if (isDineInUnpaidCash(order)) {
+      toast.error('Dine-In cash order must be marked as paid / cash collected before completing.');
+      return;
+    }
+    setOrderToComplete(order);
+  };
+
+  const advanceOrder = (order: Order) => {
+    const next = nextBoardAction(order);
+    if (!next) return;
+    if (next.key === 'confirm') setOrderToConfirm(order);
+    else if (next.key === 'start_preparing') void startPreparing(order);
+    else if (next.key === 'mark_ready') void markReady(order);
+    else askToComplete(order);
+  };
+
+  const askToCancel = (order: Order) => {
+    setCancelReason('');
+    setOrderToCancel(order);
+  };
+
+  const cardProps = (order: Order) => ({
+    expanded: Boolean(expandedCards[order.id]),
+    onToggleExpand: () => setExpandedCards((prev) => ({ ...prev, [order.id]: !prev[order.id] })),
+    actions: {
+      busy: busyOrderId === order.id,
+      onAdvance: () => advanceOrder(order),
+      onSkipToReady: order.status === 'confirmed' ? () => void skipToReady(order) : undefined,
+      onVerifyPayment: () => void verifyPayment(order),
+      onRejectPayment: () => {
+        setPaymentRejectReason('');
+        setOrderToRejectPayment(order);
+      },
+      onCancel: isTerminalStatus(order.status) ? undefined : () => askToCancel(order),
+    } as BoardCardActions,
+  });
+
+  const handleModalRejectPayment = async () => {
+    if (!orderToRejectPayment) return;
+    if (paymentRejectReason.trim().length < 3) {
+      toast.error('Write a short reason for the customer');
+      return;
+    }
+    try {
+      setIsModalPending(true);
+      await rejectPaymentAsync({ id: orderToRejectPayment.id, reason: paymentRejectReason.trim() });
+      toast.success(`Payment rejected for ${orderToRejectPayment.orderNumber}`);
+      setOrderToRejectPayment(null);
+    } catch (err: any) {
+      toast.error(err?.message || 'Failed to reject payment');
+    } finally {
+      setIsModalPending(false);
+    }
   };
 
   const handleDragStart = (event: DragStartEvent) => {
@@ -330,6 +438,12 @@ export function OrdersKanban({
       } catch (err: any) {
         toast.error(err.message || 'Failed to start preparation');
       }
+      return;
+    }
+
+    // 5a. Confirmed -> Ready: preparing is recorded first, then ready
+    if (targetStatus === 'ready' && order.status === 'confirmed') {
+      await skipToReady(order);
       return;
     }
 
@@ -437,30 +551,48 @@ export function OrdersKanban({
                 isExpanded={Boolean(expandedColumns[focusedColumn.id])}
                 onToggleExpand={() => toggleColumnExpand(focusedColumn.id)}
                 onCardClick={openOrderDetail}
+                cardProps={cardProps}
                 isAttention
               />
-            ) : KANBAN_COLUMNS.map((column) => {
-              const colOrders = getOrdersForColumn(column.id);
-              const isExpanded = Boolean(expandedColumns[column.id]);
-              return (
-                <KanbanLane
-                  key={column.id}
-                  column={column}
-                  orders={colOrders}
-                  isExpanded={isExpanded}
-                  onToggleExpand={() => toggleColumnExpand(column.id)}
-                  onCardClick={openOrderDetail}
-                />
-              );
-            })}
+            ) : (
+              <>
+                {visiblePaymentLanes.map((lane) => (
+                  <KanbanLane
+                    key={lane.id}
+                    column={lane}
+                    orders={paymentLaneOrders(lane.id)}
+                    isExpanded={Boolean(expandedColumns[lane.id])}
+                    onToggleExpand={() => toggleColumnExpand(lane.id)}
+                    onCardClick={openOrderDetail}
+                    cardProps={cardProps}
+                    isAttention
+                  />
+                ))}
+                {KANBAN_COLUMNS.map((column) => {
+                  const colOrders = getOrdersForColumn(column.id);
+                  const isExpanded = Boolean(expandedColumns[column.id]);
+                  return (
+                    <KanbanLane
+                      key={column.id}
+                      column={column}
+                      orders={colOrders}
+                      isExpanded={isExpanded}
+                      onToggleExpand={() => toggleColumnExpand(column.id)}
+                      onCardClick={openOrderDetail}
+                      cardProps={cardProps}
+                    />
+                  );
+                })}
+              </>
+            )}
           </div>
         </div>
 
         {/* Mobile: Single Active Lane + Horizontal Pipeline Selector (< 768px) */}
         <div className="block md:hidden space-y-4">
           {!isFocusedView && <div className="flex items-center gap-2 overflow-x-auto pb-2 scrollbar-none">
-            {KANBAN_COLUMNS.map((col) => {
-              const count = getOrdersForColumn(col.id).length;
+            {mobileColumns.map((col) => {
+              const count = ordersForLane(col.id).length;
               const isActive = selectedMobileColumn === col.id;
               return (
                 <button
@@ -497,13 +629,14 @@ export function OrdersKanban({
               isExpanded={Boolean(expandedColumns[focusedColumn.id])}
               onToggleExpand={() => toggleColumnExpand(focusedColumn.id)}
               onCardClick={openOrderDetail}
+              cardProps={cardProps}
               isAttention
               mobile
             />
           ) : (() => {
             const activeCol =
-              KANBAN_COLUMNS.find((c) => c.id === selectedMobileColumn) || KANBAN_COLUMNS[0];
-            const colOrders = getOrdersForColumn(activeCol.id);
+              mobileColumns.find((c) => c.id === selectedMobileColumn) || KANBAN_COLUMNS[0];
+            const colOrders = ordersForLane(activeCol.id);
             const isExpanded = Boolean(expandedColumns[activeCol.id]);
             const visibleOrders = isExpanded ? colOrders : colOrders.slice(0, DEFAULT_VISIBLE_COUNT);
             const remainingCount = colOrders.length - DEFAULT_VISIBLE_COUNT;
@@ -554,7 +687,7 @@ export function OrdersKanban({
                           onClick={() => openOrderDetail(order.id)}
                           className="cursor-pointer"
                         >
-                          <OrderCardContent order={order} />
+                          <OrderBoardCard order={order} {...cardProps(order)} />
                         </div>
                       ))}
 
@@ -592,7 +725,7 @@ export function OrdersKanban({
         <DragOverlay>
           {activeOrder ? (
             <div className="rotate-2 scale-105 opacity-95 pointer-events-none">
-              <OrderCardContent order={activeOrder} isOverlay />
+              <OrderBoardCard order={activeOrder} isOverlay />
             </div>
           ) : null}
         </DragOverlay>
@@ -706,6 +839,37 @@ export function OrdersKanban({
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      {/* Reject a payment receipt: the customer is told why */}
+      <Dialog open={Boolean(orderToRejectPayment)} onOpenChange={(open) => !open && setOrderToRejectPayment(null)}>
+        <DialogContent className="max-w-md p-6 rounded-2xl">
+          <DialogHeader>
+            <DialogTitle className="text-base font-bold text-slate-900">Reject payment for {orderToRejectPayment?.orderNumber}</DialogTitle>
+            <DialogDescription className="text-xs text-slate-500 mt-1">
+              The customer is asked to send a correct receipt. Write a short reason they will understand.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-2 my-2">
+            <label htmlFor="payment-reject-reason" className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block">
+              Reason <span className="text-rose-500">*</span>
+            </label>
+            <textarea
+              id="payment-reject-reason"
+              value={paymentRejectReason}
+              onChange={(e) => setPaymentRejectReason(e.target.value)}
+              placeholder="e.g. The amount does not match, or the receipt is unclear."
+              rows={3}
+              className="w-full text-xs p-3.5 rounded-xl border border-slate-200 focus:border-rose-500 focus:ring-1 focus:ring-rose-500 outline-none resize-none"
+            />
+          </div>
+          <DialogFooter className="gap-2 sm:gap-0 pt-4 border-t border-slate-100">
+            <Button variant="outline" size="sm" onClick={() => setOrderToRejectPayment(null)}>Back</Button>
+            <Button variant="destructive" size="sm" disabled={isModalPending || paymentRejectReason.trim().length < 3} onClick={handleModalRejectPayment}>
+              {isModalPending ? 'Rejecting...' : 'Reject Payment'}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </>
   );
 }
@@ -716,6 +880,7 @@ function KanbanLane({
   isExpanded,
   onToggleExpand,
   onCardClick,
+  cardProps,
   isAttention = false,
   mobile = false,
 }: {
@@ -724,6 +889,7 @@ function KanbanLane({
   isExpanded: boolean;
   onToggleExpand: () => void;
   onCardClick: (orderId: string) => void;
+  cardProps: (order: Order) => { expanded: boolean; onToggleExpand: () => void; actions: BoardCardActions };
   isAttention?: boolean;
   mobile?: boolean;
 }) {
@@ -797,6 +963,7 @@ function KanbanLane({
                 order={order}
                 onClick={() => onCardClick(order.id)}
                 disableDrag={isAttention}
+                {...cardProps(order)}
               />
             ))}
 
@@ -834,10 +1001,16 @@ function SortableOrderCard({
   order,
   onClick,
   disableDrag = false,
+  expanded,
+  onToggleExpand,
+  actions,
 }: {
   order: Order;
   onClick: () => void;
   disableDrag?: boolean;
+  expanded: boolean;
+  onToggleExpand: () => void;
+  actions: BoardCardActions;
 }) {
   const isDraggable =
     !isTerminalStatus(order.status) &&
@@ -867,7 +1040,7 @@ function SortableOrderCard({
       <div
         ref={setNodeRef}
         style={style}
-        className="h-28 rounded-2xl border-2 border-dashed border-[#16A34A]/50 bg-emerald-50/20 opacity-60"
+        className="h-24 rounded-xl border-2 border-dashed border-[#16A34A]/50 bg-emerald-50/20 opacity-60"
       />
     );
   }
@@ -884,154 +1057,7 @@ function SortableOrderCard({
         isDraggable ? 'cursor-grab active:cursor-grabbing' : 'cursor-pointer'
       )}
     >
-      <OrderCardContent order={order} />
-    </div>
-  );
-}
-
-function WhatsAppIcon({ className = 'w-3.5 h-3.5' }: { className?: string }) {
-  return (
-    <svg
-      className={className}
-      viewBox="0 0 24 24"
-      fill="currentColor"
-    >
-      <path d="M17.472 14.382c-.297-.149-1.758-.867-2.03-.967-.273-.099-.471-.148-.67.15-.197.297-.767.966-.94 1.164-.173.199-.347.223-.644.075-.297-.15-1.255-.463-2.39-1.475-.883-.788-1.48-1.761-1.653-2.059-.173-.297-.018-.458.13-.606.134-.133.298-.347.446-.52.149-.174.198-.298.298-.497.099-.198.05-.371-.025-.52-.075-.149-.669-1.612-.916-2.207-.242-.579-.487-.5-.669-.51-.173-.008-.371-.01-.57-.01-.198 0-.52.074-.792.372-.272.297-1.04 1.016-1.04 2.479 0 1.462 1.065 2.875 1.213 3.074.149.198 2.096 3.2 5.077 4.487.709.306 1.262.489 1.694.625.712.227 1.36.195 1.871.118.571-.085 1.758-.719 2.006-1.413.248-.694.248-1.289.173-1.413-.074-.124-.272-.198-.57-.347m-5.421 7.403h-.004a9.87 9.87 0 01-5.031-1.378l-.361-.214-3.741.982.998-3.648-.235-.374a9.86 9.86 0 01-1.51-5.26c.001-5.45 4.436-9.884 9.888-9.884 2.64 0 5.122 1.03 6.988 2.898a9.825 9.825 0 012.893 6.994c-.003 5.45-4.437 9.884-9.885 9.884m8.413-18.297A11.815 11.815 0 0012.05 0C5.495 0 .16 5.335.157 11.892c0 2.096.547 4.142 1.588 5.945L.057 24l6.305-1.654a11.882 11.882 0 005.683 1.448h.005c6.554 0 11.89-5.335 11.893-11.893a11.82 11.82 0 00-3.48-8.413z"/>
-    </svg>
-  );
-}
-
-function OrderCardContent({
-  order,
-  isOverlay = false,
-}: {
-  order: Order;
-  isOverlay?: boolean;
-}) {
-  const hasReceipt = Boolean(order.paymentReceiptPath);
-  const isDineInPayAtTable = order.fulfillmentType === 'dine_in'
-    && (order.paymentMethod === 'cod' || order.paymentMethod === 'cash');
-  const paymentMethodDisplay = isDineInPayAtTable
-    ? 'Pay at Table'
-    : (order.paymentMethod || 'EASYPAISA')
-    .replace('_', ' ')
-    .toUpperCase();
-
-  const isAwaitingReceipt = order.paymentStatus === 'awaiting_receipt';
-  const isVerificationPending = order.paymentStatus === 'verification_pending';
-  const isPaid = order.paymentStatus === 'paid';
-  const isCodUnpaid = (order.paymentMethod === 'cod' || order.paymentMethod === 'cash') && !isPaid;
-
-  return (
-    <div
-      className={cn(
-        'p-3.5 rounded-2xl border border-slate-200/80 bg-white shadow-xs hover:border-slate-300 transition-all duration-150 space-y-2.5',
-        isOverlay && 'shadow-lg border-[#16A34A]'
-      )}
-    >
-      {/* Top Meta: Order ID & Time */}
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-1.5">
-          <span className="font-bold text-xs text-emerald-600 tracking-tight">
-            {order.orderNumber}
-          </span>
-          {order.tableNumber && (
-            <span className="px-2 py-0.5 rounded-md bg-[#16A34A] text-white text-[10px] font-bold shadow-2xs">
-              Table {order.tableNumber}
-            </span>
-          )}
-        </div>
-        <span className="flex items-center gap-1 text-[11px] text-slate-400 font-normal">
-          <Clock className="w-3 h-3 text-slate-400" />
-          {timeAgo(order.createdAt)}
-        </span>
-      </div>
-
-      {/* Customer Name & Location */}
-      <div>
-        <h4 className="font-bold text-xs sm:text-[13px] text-slate-900 leading-snug truncate">
-          {order.customerName}
-        </h4>
-        <div className="flex items-center gap-1 text-[11px] text-slate-400 mt-0.5 truncate">
-          <MapPin className="w-3 h-3 shrink-0 text-slate-400" />
-          <span>{order.tableNumber ? `Dine-In • Table ${order.tableNumber}` : (order.area || 'General')}</span>
-        </div>
-      </div>
-
-      {/* Items Preview */}
-      <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-100/90 text-xs text-slate-600 leading-relaxed">
-        {order.items && order.items.length > 0
-          ? order.items.map((i) => `${i.quantity}× ${i.name}`).join(', ')
-          : 'No items'}
-      </div>
-
-      {/* Payment & Status Information */}
-      <div className="space-y-1.5 pt-0.5">
-        <div className="flex flex-wrap items-center gap-1.5">
-          <span className="font-bold text-[11px] uppercase tracking-wider text-slate-700 bg-slate-100 px-2 py-0.5 rounded-md">
-            {paymentMethodDisplay}
-          </span>
-
-          {isAwaitingReceipt ? (
-            <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-sky-600 bg-sky-50 border border-sky-200/80 px-2.5 py-0.5 rounded-full">
-              <span className="w-1.5 h-1.5 rounded-full bg-sky-500" />
-              Awaiting Receipt
-            </span>
-          ) : isVerificationPending ? (
-            <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-amber-600 bg-amber-50 border border-amber-200/80 px-2.5 py-0.5 rounded-full">
-              <span className="w-1.5 h-1.5 rounded-full bg-amber-500" />
-              Payment Verification
-            </span>
-          ) : isPaid ? (
-            <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-emerald-600 bg-emerald-50 border border-emerald-200/80 px-2.5 py-0.5 rounded-full">
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
-              Paid
-            </span>
-          ) : isCodUnpaid ? (
-            <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-amber-700 bg-amber-50 border border-amber-200/80 px-2 py-0.5 rounded-full">
-              {isDineInPayAtTable ? 'Payment Pending' : 'Unpaid (COD)'}
-            </span>
-          ) : (
-            <StatusBadge status={order.paymentStatus} className="text-[10px] py-0 px-2 rounded-full" />
-          )}
-        </div>
-
-        {!isDineInPayAtTable && <div>
-          {hasReceipt ? (
-            <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 bg-emerald-50/80 border border-emerald-200/70 px-2 py-0.5 rounded-md">
-              <CheckCircle2 className="w-3 h-3 text-emerald-600" />
-              Receipt: Yes
-            </span>
-          ) : (
-            <span className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-500 bg-slate-50 border border-slate-200/70 px-2 py-0.5 rounded-md">
-              Receipt: No
-            </span>
-          )}
-        </div>}
-      </div>
-
-      {/* Bottom Row: Source & Total Amount */}
-      <div className="flex items-center justify-between pt-2.5 border-t border-slate-100">
-        {order.source === 'qr_menu' ? (
-          <div className="flex items-center gap-1.5 text-xs font-semibold text-purple-700 bg-purple-50 border border-purple-200/80 px-2.5 py-0.5 rounded-lg">
-            <QrCode className="w-3.5 h-3.5 text-purple-600" />
-            <span>{orderSourceLabel(order.source)}</span>
-          </div>
-        ) : order.source === 'web' ? (
-          <div className="flex items-center gap-1.5 text-xs font-semibold text-sky-700 bg-sky-50 border border-sky-200/80 px-2.5 py-0.5 rounded-lg">
-            <Globe className="w-3.5 h-3.5 text-sky-600" />
-            <span>{orderSourceLabel(order.source)}</span>
-          </div>
-        ) : (
-          <div className="flex items-center gap-1.5 text-xs font-semibold text-emerald-600">
-            <WhatsAppIcon className="w-3.5 h-3.5 text-emerald-600" />
-            <span>{orderSourceLabel(order.source)}</span>
-          </div>
-        )}
-        <span className="font-bold text-xs sm:text-[13px] text-slate-900">
-          {formatPKR(order.total)}
-        </span>
-      </div>
+      <OrderBoardCard order={order} expanded={expanded} onToggleExpand={onToggleExpand} actions={actions} />
     </div>
   );
 }
