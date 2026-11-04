@@ -74,14 +74,7 @@ class MenuDeliveryService
         // Blocks of lines that are never split apart unless one block alone is too long.
         $blocks = [];
         foreach ($categories as $category) {
-            $lines = [];
-            foreach ((array) ($category['items'] ?? []) as $item) {
-                $variants = (array) ($item['variants'] ?? []);
-                $lines[] = '• '.$item['name'].' — '.($variants === []
-                    ? $money($item['price'])
-                    : implode(' · ', array_map(fn ($v) => $v['name'].' '.$money($v['price']), $variants)));
-            }
-            $blocks[] = ['heading' => '*'.$category['name'].'*', 'lines' => $lines];
+            $blocks[] = ['heading' => '*'.$category['name'].'*', 'lines' => $this->categoryLines((array) ($category['items'] ?? []), $money, $words)];
         }
         if ($deals !== []) {
             $blocks[] = ['heading' => '*'.$words['deals'].'*', 'lines' => array_map(function (array $deal) use ($money) {
@@ -109,6 +102,81 @@ class MenuDeliveryService
         }
 
         return [$this->categorySummary($title, $categories, $deals, $words)];
+    }
+
+    /**
+     * The lines of one category. Dishes sold in sizes ("Ranch Pizza - Medium 10 inch", "Ranch Pizza - Large 12 inch",
+     * or one item with size options) are shown once with their sizes; when three or more dishes have exactly the
+     * same sizes and prices, those sizes are written once above the list of dishes instead of once per dish.
+     *
+     * @param  array<int, array<string, mixed>>  $items
+     * @return array<int, string>
+     */
+    private function categoryLines(array $items, callable $money, array $words): array
+    {
+        // Dishes in order of first appearance: name => ['ladder' => [[size, price], ...]] or a single price.
+        $dishes = [];
+        foreach ($items as $item) {
+            $name = trim((string) ($item['name'] ?? ''));
+            $variants = (array) ($item['variants'] ?? []);
+            if ($variants !== []) {
+                $dishes[$name] = ['sizes' => array_map(fn ($v) => [(string) $v['name'], $v['price']], $variants), 'whole' => $name];
+
+                continue;
+            }
+            $split = strrpos($name, ' - ');
+            $base = $split === false ? '' : trim(substr($name, 0, $split));
+            $size = $split === false ? '' : trim(substr($name, $split + 3));
+            if ($base === '' || $size === '') {
+                $dishes[$name] = ['price' => $item['price'], 'whole' => $name];
+
+                continue;
+            }
+            $dishes[$base]['sizes'][] = [$size, $item['price']];
+            $dishes[$base]['whole'] ??= $name;
+            $dishes[$base]['count'] = ($dishes[$base]['count'] ?? 0) + 1;
+        }
+
+        // A "dish" with a single "- size" item is just that item, written as it is.
+        foreach ($dishes as $base => $dish) {
+            if (isset($dish['sizes']) && ($dish['count'] ?? 0) === 1) {
+                $dishes[$base] = ['price' => $dish['sizes'][0][1], 'whole' => $dish['whole']];
+            }
+        }
+
+        $ladder = fn (array $sizes) => implode(' · ', array_map(fn ($z) => $z[0].' '.$money($z[1]), $sizes));
+        $sharedBy = [];
+        foreach ($dishes as $base => $dish) {
+            if (isset($dish['sizes'])) {
+                $sharedBy[$ladder($dish['sizes'])][] = $base;
+            }
+        }
+
+        $lines = [];
+        $written = [];
+        foreach ($dishes as $base => $dish) {
+            if (! isset($dish['sizes'])) {
+                $lines[] = '• '.$dish['whole'].' — '.$money($dish['price']);
+
+                continue;
+            }
+            $key = $ladder($dish['sizes']);
+            if (count($sharedBy[$key]) < 3) {
+                $lines[] = '• '.$base.' — '.$key;
+
+                continue;
+            }
+            if (isset($written[$key])) {
+                continue;
+            }
+            $written[$key] = true;
+            $lines[] = '_'.$words['sizes_for_all'].':_ '.$key;
+            foreach ($sharedBy[$key] as $name) {
+                $lines[] = '• '.$name;
+            }
+        }
+
+        return $lines;
     }
 
     /** The whole text menu as one text (the messages joined); for callers that need a single string. */
@@ -199,6 +267,7 @@ class MenuDeliveryService
                 'deals' => 'Deals',
                 'ask' => 'Bata dein aap kaun si category dekhna chahte hain, hum us ke items aur prices bhej denge.',
                 'order' => 'Order ke liye item ka naam aur size bata dein.',
+                'sizes_for_all' => 'Neeche har item ke sizes aur prices',
             ],
             'urdu', 'sindhi' => [
                 'intro' => 'ہمارے مینو میں %d کیٹیگریز ہیں:',
@@ -207,6 +276,7 @@ class MenuDeliveryService
                 'deals' => 'ڈیلز',
                 'ask' => 'بتا دیں آپ کون سی کیٹیگری دیکھنا چاہتے ہیں، ہم اس کے آئٹمز اور قیمتیں بھیج دیں گے۔',
                 'order' => 'آرڈر کے لیے آئٹم کا نام اور سائز بتا دیں۔',
+                'sizes_for_all' => 'نیچے ہر آئٹم کے سائز اور قیمتیں',
             ],
             default => [
                 'intro' => 'Our menu has %d categories:',
@@ -215,6 +285,7 @@ class MenuDeliveryService
                 'deals' => 'Deals',
                 'ask' => 'Tell us which category you would like to see, and we will share its items and prices.',
                 'order' => 'To order, tell us the item name and size.',
+                'sizes_for_all' => 'Sizes and prices for every item below',
             ],
         };
     }
