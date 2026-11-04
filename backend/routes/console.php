@@ -75,3 +75,10 @@ Schedule::command('commercial:process-billing-reminders')
     ->withoutOverlapping(15)
     ->onOneServer()
     ->name('commercial-billing-process-reminders');
+
+Schedule::command('bot:alert')
+    ->everyFiveMinutes()
+    ->timezone(config('app.timezone'))
+    ->withoutOverlapping(10)
+    ->onOneServer()
+    ->name('bot-alert');
