@@ -48,6 +48,8 @@ return [
         'webhook_verify_token' => env('META_WEBHOOK_VERIFY_TOKEN'),
         'app_secret' => env('META_APP_SECRET'),
         'system_user_token' => env('META_SYSTEM_USER_TOKEN'),
+        // "typing…" shown to the customer while the bot works on the reply (set false to switch it off).
+        'typing_indicator' => filter_var(env('META_TYPING_INDICATOR', true), FILTER_VALIDATE_BOOLEAN),
     ],
 ];
 

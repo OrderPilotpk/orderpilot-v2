@@ -20,6 +20,7 @@ use App\Domain\AI\Tools\AddToCartTool;
 use App\Domain\AI\Tools\CreateOrderTool;
 use App\Domain\AI\Tools\GetCartTool;
 use App\Domain\CommercialBilling\CommercialOrderIntakeGuard;
+use App\Domain\WhatsApp\Services\MetaCloudGateway;
 use App\Domain\Restaurant\Services\MenuFlyerService;
 use App\Domain\Restaurant\Services\PaymentMethodResolver;
 use App\Domain\Restaurant\Services\RestaurantCartService;
@@ -32,6 +33,7 @@ use App\Models\Conversation;
 use App\Models\MenuItem;
 use App\Models\Message;
 use App\Models\RestaurantOrder;
+use App\Models\WhatsAppConnection;
 use App\Services\BusinessOperatingHoursService;
 use App\Services\BusinessPaymentMethodService;
 use App\Services\PaymentReceiptStorageService;
@@ -121,6 +123,24 @@ class ProcessConversationMessage implements ShouldQueue
             'reply_to_message_id' => $this->messageId,
             'is_deterministic' => true,
         ]);
+    }
+
+    /** "typing…" for a real Meta Cloud chat; never for test chats, other transports, or when switched off. */
+    private function showTyping(Conversation $conversation, Message $message): void
+    {
+        if (! (bool) Config::get('services.meta.typing_indicator', true) || $conversation->isTest() || empty($message->whatsapp_message_id)) {
+            return;
+        }
+
+        try {
+            $connections = WhatsAppConnection::where('business_id', $conversation->business_id)->limit(2)->get();
+            $connection = $connections->count() === 1 ? $connections->first() : null;
+            if ($connection !== null && $connection->isMetaCloud()) {
+                app(MetaCloudGateway::class)->showTyping($connection, (string) $message->whatsapp_message_id);
+            }
+        } catch (Throwable $e) {
+            Log::info('Typing indicator skipped', ['error' => class_basename($e)]);
+        }
     }
 
     private function handleLocked(ChatbotEngine $engine): void
@@ -236,6 +256,9 @@ class ProcessConversationMessage implements ShouldQueue
             if ($this->answerWithLimitNotice($conversation, $message)) {
                 return;
             }
+
+            // The bot will answer: show "typing…" to the customer while it works.
+            $this->showTyping($conversation, $message);
 
             // Agent kernel: owns pinned test conversations, and real Meta Cloud conversations
             // assigned by the staging pilot (flag-gated, off by default, never in production).
