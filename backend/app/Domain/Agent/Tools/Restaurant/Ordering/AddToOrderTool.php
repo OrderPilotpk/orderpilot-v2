@@ -111,6 +111,16 @@ class AddToOrderTool extends OrderTool
         ]);
     }
 
+    /** @return array<string, mixed> */
+    private static function priceNotSet(string $name): array
+    {
+        return [
+            'code' => 'PRICE_NOT_SET',
+            'message' => "{$name} has no price set yet, so it cannot be added. Tell the customer its price is not set at the moment and that the restaurant staff can confirm it; offer to pass the question to staff. Do not guess a price.",
+            'item' => $name,
+        ];
+    }
+
     /** @return array<string, mixed> Either a resolved line or ['problem' => ...] */
     private function resolveLine(array $line, ToolContext $context): array
     {
@@ -134,6 +144,9 @@ class AddToOrderTool extends OrderTool
             if (! empty($line['variant_id']) || ! empty($line['add_ons'])) {
                 return ['problem' => ['code' => 'NOT_APPLICABLE_TO_DEAL', 'message' => 'Deals take no variant or add-ons.']];
             }
+            if ((float) $deal->price <= 0) {
+                return ['problem' => self::priceNotSet($deal->name)];
+            }
 
             return ['deal_id' => (string) $deal->id, 'item_id' => null, 'variant_id' => null, 'add_ons' => [], 'quantity' => $quantity, 'notes' => $notes, 'name' => $deal->name];
         }
@@ -155,6 +168,12 @@ class AddToOrderTool extends OrderTool
         }
         if ($variantId !== null && ! $variants->contains(fn ($v) => (string) $v->id === $variantId)) {
             return ['problem' => ['code' => 'INVALID_VARIANT', 'message' => "That option does not belong to {$item->name}.", 'item' => $item->name, 'options' => $options]];
+        }
+
+        // The price the customer would pay for the dish itself (its chosen option, or the dish). Free add-ons are fine.
+        $chosen = $variantId !== null ? $variants->first(fn ($v) => (string) $v->id === $variantId) : null;
+        if ((float) ($chosen?->price_override ?? $item->price) <= 0) {
+            return ['problem' => self::priceNotSet($item->name)];
         }
 
         $addOns = [];

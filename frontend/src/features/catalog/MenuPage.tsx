@@ -34,6 +34,7 @@ import {
   ChevronUp,
   ChevronDown,
   ChevronsUpDown,
+  AlertTriangle,
 } from 'lucide-react';
 import { MenuItem } from '../../types';
 import { cn } from '../../lib/utils';
@@ -55,6 +56,10 @@ export function MenuPage() {
     bulkDeleteItems,
   } = useCatalog();
 
+  // A dish with no price (and no priced option) cannot be sold: the order would be free.
+  const unpricedItems = items.filter(
+    (i) => !i.is_addon && Number(i.price) <= 0 && !(i.aiDetails?.variants ?? []).some((v) => Number(v.price_override ?? v.price) > 0)
+  );
   const [activeView, setActiveView] = useState<'menu' | 'deals'>('menu');
   const [selectedCategory, setSelectedCategory] = useState<string>('cat_all');
   const [searchQuery, setSearchQuery] = useState('');
@@ -374,6 +379,21 @@ export function MenuPage() {
           </Button>
         </div>
       </div>
+
+      {unpricedItems.length > 0 && (
+        <div role="alert" className="flex items-start gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+          <div>
+            <p className="font-semibold">
+              {unpricedItems.length} {unpricedItems.length === 1 ? 'item has' : 'items have'} no price
+            </p>
+            <p className="text-amber-800">
+              The assistant and the storefront will not sell {unpricedItems.length === 1 ? 'it' : 'them'} until a price is set: {unpricedItems.slice(0, 5).map((i) => i.name).join(', ')}
+              {unpricedItems.length > 5 ? ` and ${unpricedItems.length - 5} more` : ''}.
+            </p>
+          </div>
+        </div>
+      )}
 
       {/* Menu Flyer Image & Document Uploader - Conditionally visible */}
       {showFlyerSection && (
