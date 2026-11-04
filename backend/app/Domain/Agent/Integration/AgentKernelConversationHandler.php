@@ -249,17 +249,17 @@ class AgentKernelConversationHandler
     private function persistReply(Conversation $conversation, Message $inbound, AiRun $run, AgentTurnResult $result): Message
     {
         $summaries = $this->issueCheckoutSummaries($conversation, $inbound, $run, $result);
-        $menu = $this->menuMessage($conversation, $inbound, $run, $result);
+        $menus = $this->menuMessages($conversation, $inbound, $run, $result);
 
         // A complete-menu request answered by the menu alone sends nothing else: no
         // greeting, no follow-up. Any change to the order, a checkout summary or a
         // failure keeps the reply, so instructions given alongside are never lost.
-        if ($menu !== null && $summaries === [] && ! $result->failed() && ! $this->changedState($result)) {
-            $conversation->update(['last_message_preview' => Str::limit((string) $menu->content, 120), 'last_message_at' => now()]);
+        if ($menus !== [] && $summaries === [] && ! $result->failed() && ! $this->changedState($result)) {
+            $conversation->update(['last_message_preview' => Str::limit((string) $menus[0]->content, 120), 'last_message_at' => now()]);
             event(new ConversationUpdated($conversation->fresh()));
-            $this->deliver($conversation, [$menu]);
+            $this->deliver($conversation, $menus);
 
-            return $menu;
+            return $menus[count($menus) - 1];
         }
 
         $reply = Message::create([
@@ -293,7 +293,7 @@ class AgentKernelConversationHandler
         event(new MessageCreated($reply));
         event(new ConversationUpdated($conversation->fresh()));
 
-        $this->deliver($conversation, array_values(array_filter([...$summaries, $menu, $reply])));
+        $this->deliver($conversation, array_values(array_filter([...$summaries, ...$menus, $reply])));
 
         return $reply;
     }
@@ -311,14 +311,16 @@ class AgentKernelConversationHandler
     }
 
     /**
-     * The menu the customer asked for, as exactly one message: the verified flyer
-     * when usable (re-checked now, tenant-scoped), otherwise the text menu.
+     * The menu the customer asked for: the verified flyer (one message) when usable (re-checked now,
+     * tenant-scoped), otherwise the text menu, in as many messages as WhatsApp needs for it, in order.
+     *
+     * @return array<int, Message>
      */
-    private function menuMessage(Conversation $conversation, Message $inbound, AiRun $run, AgentTurnResult $result): ?Message
+    private function menuMessages(Conversation $conversation, Message $inbound, AiRun $run, AgentTurnResult $result): array
     {
         $request = $result->signals[SendMenuTool::SIGNAL][0] ?? null;
         if ($request === null) {
-            return null;
+            return [];
         }
 
         $business = $conversation->business()->firstOrFail();
@@ -354,16 +356,27 @@ class AgentKernelConversationHandler
                 ],
             ]);
         } else {
-            $text = $this->menus->textMenu($business, (string) (ConversationLanguage::storedFor($conversation) ?? 'english'));
-            if ($text === null) {
-                return null;
+            $texts = $this->menus->textMenuMessages($business, (string) (ConversationLanguage::storedFor($conversation) ?? 'english'));
+            if ($texts === null) {
+                return [];
             }
-            $message = Message::create($base + ['content' => $text, 'metadata' => $metadata + ['menu_format' => 'text']]);
+            $created = [];
+            foreach ($texts as $i => $text) {
+                $created[] = Message::create(array_merge($base, ['client_message_id' => (string) Str::uuid()]) + [
+                    'content' => $text,
+                    'metadata' => $metadata + ['menu_format' => 'text', 'menu_part' => $i + 1, 'menu_parts' => count($texts)],
+                ]);
+            }
+            foreach ($created as $message) {
+                event(new MessageCreated($message));
+            }
+
+            return $created;
         }
 
         event(new MessageCreated($message));
 
-        return $message;
+        return [$message];
     }
 
     /**

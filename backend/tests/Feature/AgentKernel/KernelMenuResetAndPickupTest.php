@@ -204,19 +204,64 @@ class KernelMenuResetAndPickupTest extends TestCase
         $this->assertSame(1, Message::where('conversation_id', $this->fixture->conversation->id)->where('message_type', 'image')->count());
     }
 
-    public function test_an_oversized_text_menu_becomes_a_truthful_category_summary(): void
+    public function test_a_menu_of_a_few_hundred_items_is_sent_in_several_messages_and_never_cut_mid_category_line(): void
     {
         $category = MenuCategory::create(['business_id' => $this->fixture->business->id, 'name' => 'Specials']);
         for ($i = 1; $i <= 150; $i++) {
             MenuItem::create(['business_id' => $this->fixture->business->id, 'category_id' => $category->id, 'name' => "Chef Special Platter Number {$i}", 'price' => 1000 + $i, 'is_available' => true]);
         }
 
-        $text = app(MenuDeliveryService::class)->textMenu($this->fixture->business);
+        $messages = app(MenuDeliveryService::class)->textMenuMessages($this->fixture->business);
 
+        $this->assertGreaterThan(1, count($messages));
+        foreach ($messages as $message) {
+            $this->assertLessThanOrEqual(MenuDeliveryService::MAX_TEXT_CHARS, mb_strlen($message));
+        }
+        $all = implode("\n", $messages);
+        for ($i = 1; $i <= 150; $i++) {
+            $this->assertStringContainsString('• Chef Special Platter Number '.$i.' — Rs '.number_format(1000 + $i), $all);
+        }
+        $this->assertStringContainsString('*Specials* (contd.)', $all, 'A long category continues in the next message with its heading.');
+    }
+
+    public function test_a_menu_too_large_even_for_the_message_limit_becomes_a_truthful_category_summary(): void
+    {
+        $category = MenuCategory::create(['business_id' => $this->fixture->business->id, 'name' => 'Specials']);
+        $rows = [];
+        for ($i = 1; $i <= 900; $i++) {
+            $rows[] = ['id' => (string) \Illuminate\Support\Str::uuid(), 'business_id' => $this->fixture->business->id, 'category_id' => $category->id, 'name' => "Chef Special Platter Number {$i}", 'price' => 1000 + $i, 'is_available' => true, 'created_at' => now(), 'updated_at' => now()];
+        }
+        foreach (array_chunk($rows, 100) as $chunk) {
+            MenuItem::insert($chunk);
+        }
+
+        $messages = app(MenuDeliveryService::class)->textMenuMessages($this->fixture->business);
+        $text = $messages[0];
+
+        $this->assertCount(1, $messages);
         $this->assertLessThanOrEqual(MenuDeliveryService::MAX_TEXT_CHARS, mb_strlen($text));
-        $this->assertStringContainsString('• Specials (150 items)', $text);
+        $this->assertStringContainsString('• Specials (900 items)', $text);
         $this->assertStringContainsString('• Burgers (2 items)', $text);
         $this->assertStringNotContainsString('Rs', $text, 'No partial price list.');
+    }
+
+    public function test_the_menu_request_reaches_the_customer_as_ordered_messages(): void
+    {
+        $category = MenuCategory::create(['business_id' => $this->fixture->business->id, 'name' => 'Specials']);
+        for ($i = 1; $i <= 150; $i++) {
+            MenuItem::create(['business_id' => $this->fixture->business->id, 'category_id' => $category->id, 'name' => "Chef Special Platter Number {$i}", 'price' => 1000 + $i, 'is_available' => true]);
+        }
+        $this->script([ScriptedLlm::tool('send_menu', []), ScriptedLlm::text('unused')]);
+        $inbound = $this->inbound('show me the menu');
+
+        $this->process($inbound);
+
+        $parts = $this->answers($inbound);
+        $this->assertGreaterThan(1, count($parts));
+        $numbers = array_map(fn ($m) => $m->metadata['menu_part'], $parts);
+        sort($numbers);
+        $this->assertSame(range(1, count($parts)), $numbers);
+        $this->assertSame(count($parts), $parts[0]->metadata['menu_parts']);
     }
 
     public function test_reset_before_checkout_clears_the_draft_without_a_model_call(): void

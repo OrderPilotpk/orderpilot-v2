@@ -17,6 +17,9 @@ class MenuDeliveryService
     /** WhatsApp text messages are limited to 4,096 characters. */
     public const MAX_TEXT_CHARS = 4000;
 
+    /** A menu needing more messages than this is shown as a category summary instead of a flood of messages. */
+    public const MAX_MENU_MESSAGES = 8;
+
     public function __construct(
         private readonly MenuFlyerService $flyers,
         private readonly CatalogSearchService $catalog,
@@ -42,8 +45,14 @@ class MenuDeliveryService
         return $flyerId === null ? $usable->first() : $usable->firstWhere('id', $flyerId);
     }
 
-    /** A WhatsApp-readable menu from the catalog, or null when nothing is available. */
-    public function textMenu(Business $business, string $language = 'english'): ?string
+    /**
+     * The whole menu as WhatsApp text, in as many messages as it needs (each within WhatsApp's limit), split
+     * between categories. Null when nothing is available. A menu so large that it would need more than
+     * MAX_MENU_MESSAGES messages is answered with a truthful category summary instead.
+     *
+     * @return array<int, string>|null
+     */
+    public function textMenuMessages(Business $business, string $language = 'english'): ?array
     {
         $menu = $this->catalog->browse((string) $business->id);
         if (($menu['catalog_status'] ?? null) === 'empty') {
@@ -60,35 +69,109 @@ class MenuDeliveryService
             }
         }
         $title = '*'.trim((string) $business->name).' — Menu*';
+        $words = $this->summaryWords($language);
 
-        $dealLines = array_map(function (array $deal) use ($money) {
-            $includes = trim((string) ($deal['items_included'] ?? $deal['description'] ?? ''));
-
-            return '• '.$deal['name'].' — '.$money($deal['price']).($includes !== '' ? " ({$includes})" : '');
-        }, $deals);
-
-        $sections = [];
+        // Blocks of lines that are never split apart unless one block alone is too long.
+        $blocks = [];
         foreach ($categories as $category) {
-            $lines = ['*'.$category['name'].'*'];
+            $lines = [];
             foreach ((array) ($category['items'] ?? []) as $item) {
                 $variants = (array) ($item['variants'] ?? []);
                 $lines[] = '• '.$item['name'].' — '.($variants === []
                     ? $money($item['price'])
                     : implode(' · ', array_map(fn ($v) => $v['name'].' '.$money($v['price']), $variants)));
             }
-            $sections[] = implode("\n", $lines);
+            $blocks[] = ['heading' => '*'.$category['name'].'*', 'lines' => $lines];
         }
-        if ($dealLines !== []) {
-            $sections[] = "*Deals*\n".implode("\n", $dealLines);
+        if ($deals !== []) {
+            $blocks[] = ['heading' => '*'.$words['deals'].'*', 'lines' => array_map(function (array $deal) use ($money) {
+                $includes = trim((string) ($deal['items_included'] ?? $deal['description'] ?? ''));
+
+                return '• '.$deal['name'].' — '.$money($deal['price']).($includes !== '' ? " ({$includes})" : '');
+            }, $deals)];
         }
 
-        $full = $title."\n\n".implode("\n\n", $sections);
-        if (mb_strlen($full) <= self::MAX_TEXT_CHARS) {
-            return $full;
+        $messages = $this->pack($title, $blocks);
+        if (count($messages) <= self::MAX_MENU_MESSAGES) {
+            // The closing line rides on the last message when it fits, otherwise it is one more message.
+            if (count($messages) > 1) {
+                $last = $messages[count($messages) - 1];
+                if (mb_strlen($last."\n\n".$words['order']) <= self::MAX_TEXT_CHARS) {
+                    $messages[count($messages) - 1] = $last."\n\n".$words['order'];
+                } elseif (count($messages) < self::MAX_MENU_MESSAGES) {
+                    $messages[] = $words['order'];
+                } else {
+                    return [$this->categorySummary($title, $categories, $deals, $words)];
+                }
+            }
+
+            return $messages;
         }
 
-        // Too long for one WhatsApp message: every category with its true size, never a partial price list.
-        $words = $this->summaryWords($language);
+        return [$this->categorySummary($title, $categories, $deals, $words)];
+    }
+
+    /** The whole text menu as one text (the messages joined); for callers that need a single string. */
+    public function textMenu(Business $business, string $language = 'english'): ?string
+    {
+        $messages = $this->textMenuMessages($business, $language);
+
+        return $messages === null ? null : implode("\n\n", $messages);
+    }
+
+    /**
+     * Packs blocks into messages within the limit, in order. A category that does not fit in the rest of a message
+     * starts the next one; a category longer than a whole message is continued with "(contd.)".
+     *
+     * @param  array<int, array{heading: string, lines: array<int, string>}>  $blocks
+     * @return array<int, string>
+     */
+    private function pack(string $title, array $blocks): array
+    {
+        $limit = self::MAX_TEXT_CHARS;
+        $messages = [];
+        $current = $title;
+
+        $flush = function () use (&$messages, &$current) {
+            if (trim($current) !== '') {
+                $messages[] = $current;
+            }
+            $current = '';
+        };
+        $append = function (string $text) use (&$current, $limit, $flush) {
+            if ($current !== '' && mb_strlen($current."\n\n".$text) > $limit) {
+                $flush();
+            }
+            $current = $current === '' ? $text : $current."\n\n".$text;
+        };
+
+        foreach ($blocks as $block) {
+            $whole = implode("\n", [$block['heading'], ...$block['lines']]);
+            if (mb_strlen($whole) <= $limit) {
+                $append($whole);
+
+                continue;
+            }
+
+            // Longer than a message by itself: continue it across messages, line by line.
+            $flush();
+            $part = $block['heading'];
+            foreach ($block['lines'] as $line) {
+                if (mb_strlen($part."\n".$line) > $limit) {
+                    $messages[] = $part;
+                    $part = $block['heading'].' (contd.)';
+                }
+                $part .= "\n".$line;
+            }
+            $current = $part;
+        }
+        $flush();
+
+        return $messages;
+    }
+
+    private function categorySummary(string $title, array $categories, array $deals, array $words): string
+    {
         $summary = [$title, '', sprintf($words['intro'], count($categories))];
         foreach ($categories as $category) {
             $summary[] = '• '.$category['name'].' ('.count((array) ($category['items'] ?? [])).' '.$words['items'].')';
@@ -115,6 +198,7 @@ class MenuDeliveryService
                 'items' => 'items',
                 'deals' => 'Deals',
                 'ask' => 'Bata dein aap kaun si category dekhna chahte hain, hum us ke items aur prices bhej denge.',
+                'order' => 'Order ke liye item ka naam aur size bata dein.',
             ],
             'urdu', 'sindhi' => [
                 'intro' => 'ہمارے مینو میں %d کیٹیگریز ہیں:',
@@ -122,6 +206,7 @@ class MenuDeliveryService
                 'items' => 'آئٹمز',
                 'deals' => 'ڈیلز',
                 'ask' => 'بتا دیں آپ کون سی کیٹیگری دیکھنا چاہتے ہیں، ہم اس کے آئٹمز اور قیمتیں بھیج دیں گے۔',
+                'order' => 'آرڈر کے لیے آئٹم کا نام اور سائز بتا دیں۔',
             ],
             default => [
                 'intro' => 'Our menu has %d categories:',
@@ -129,6 +214,7 @@ class MenuDeliveryService
                 'items' => 'items',
                 'deals' => 'Deals',
                 'ask' => 'Tell us which category you would like to see, and we will share its items and prices.',
+                'order' => 'To order, tell us the item name and size.',
             ],
         };
     }
