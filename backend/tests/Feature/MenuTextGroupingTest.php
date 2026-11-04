@@ -82,6 +82,37 @@ class MenuTextGroupingTest extends TestCase
         $this->assertStringNotContainsString('Ranch Pizza - ', $text, 'The size is not repeated on every line.');
     }
 
+    public function test_sizes_entered_in_a_different_order_still_share_the_size_list(): void
+    {
+        $this->pizzas('Chicken Pizzas', ['Ranch', 'Peri Max', 'Royal Crown']);
+        foreach ([['Party Size 16 inch', 4600], ['P.Pan 7 inch', 1000], ['Large 12 inch', 3000], ['Medium 10 inch', 2000], ['Extra Large 13 inch', 3700]] as [$size, $price]) {
+            $this->item('Chicken Pizzas', "BBQ Pizza - {$size}", $price);
+        }
+
+        $text = app(MenuDeliveryService::class)->textMenu($this->business);
+
+        $this->assertSame(1, substr_count($text, 'P.Pan 7 inch Rs 1,000 · Medium 10 inch Rs 2,000'));
+        $this->assertStringContainsString('• BBQ Pizza'."
+", $text.''."
+");
+        $this->assertStringNotContainsString('• BBQ Pizza —', $text);
+    }
+
+    public function test_a_price_that_was_never_set_is_not_quoted_as_zero(): void
+    {
+        $this->item('Burgers', 'Zinger Burger', 0);
+        $this->item('Pieces', 'Spicy Pieces - 2 Pcs', 550);
+        $this->item('Pieces', 'Spicy Pieces - 8 Pcs', 0);
+
+        $text = app(MenuDeliveryService::class)->textMenu($this->business);
+        $roman = app(MenuDeliveryService::class)->textMenu($this->business, 'roman_urdu');
+
+        $this->assertStringContainsString('• Zinger Burger — price on request', $text);
+        $this->assertStringContainsString('2 Pcs Rs 550 · 8 Pcs price on request', $text);
+        $this->assertStringNotContainsString('Rs 0', $text);
+        $this->assertStringContainsString('price puchh lein', $roman);
+    }
+
     public function test_dishes_with_their_own_prices_keep_their_own_sizes(): void
     {
         $this->item('Pizza', 'Tikka Pizza - Small', 800);

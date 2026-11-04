@@ -114,6 +114,9 @@ class MenuDeliveryService
      */
     private function categoryLines(array $items, callable $money, array $words): array
     {
+        // A price that was never set is not quoted as "Rs 0".
+        $money = fn ($amount) => (float) $amount > 0 ? $money($amount) : $words['price_on_request'];
+
         // Dishes in order of first appearance: name => ['ladder' => [[size, price], ...]] or a single price.
         $dishes = [];
         foreach ($items as $item) {
@@ -141,6 +144,14 @@ class MenuDeliveryService
         foreach ($dishes as $base => $dish) {
             if (isset($dish['sizes']) && ($dish['count'] ?? 0) === 1) {
                 $dishes[$base] = ['price' => $dish['sizes'][0][1], 'whole' => $dish['whole']];
+            }
+        }
+
+        // Smallest price first, so dishes with the same sizes compare equal whatever order they were entered in.
+        foreach ($dishes as $base => $dish) {
+            if (isset($dish['sizes'])) {
+                usort($dish['sizes'], fn ($a, $b) => [(float) $a[1] > 0 ? 0 : 1, (float) $a[1]] <=> [(float) $b[1] > 0 ? 0 : 1, (float) $b[1]]);
+                $dishes[$base] = $dish;
             }
         }
 
@@ -268,6 +279,7 @@ class MenuDeliveryService
                 'ask' => 'Bata dein aap kaun si category dekhna chahte hain, hum us ke items aur prices bhej denge.',
                 'order' => 'Order ke liye item ka naam aur size bata dein.',
                 'sizes_for_all' => 'Neeche har item ke sizes aur prices',
+                'price_on_request' => 'price puchh lein',
             ],
             'urdu', 'sindhi' => [
                 'intro' => 'ہمارے مینو میں %d کیٹیگریز ہیں:',
@@ -277,6 +289,7 @@ class MenuDeliveryService
                 'ask' => 'بتا دیں آپ کون سی کیٹیگری دیکھنا چاہتے ہیں، ہم اس کے آئٹمز اور قیمتیں بھیج دیں گے۔',
                 'order' => 'آرڈر کے لیے آئٹم کا نام اور سائز بتا دیں۔',
                 'sizes_for_all' => 'نیچے ہر آئٹم کے سائز اور قیمتیں',
+                'price_on_request' => 'قیمت پوچھ لیں',
             ],
             default => [
                 'intro' => 'Our menu has %d categories:',
@@ -286,6 +299,7 @@ class MenuDeliveryService
                 'ask' => 'Tell us which category you would like to see, and we will share its items and prices.',
                 'order' => 'To order, tell us the item name and size.',
                 'sizes_for_all' => 'Sizes and prices for every item below',
+                'price_on_request' => 'price on request',
             ],
         };
     }
