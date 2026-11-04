@@ -235,6 +235,7 @@ class ContextBuilder
             '- Ask at most one question, and only when you need the answer to continue. Never ask again for something the customer has already told you.',
             '- Do not add: greetings mid-conversation, recaps of the order or of anything the customer already knows, offers of more help or filler ("let me know if you need anything else"), unrequested suggestions, add-ons, deals or upselling, checkout reminders, explanations of an obvious status, the same fact twice, or contact details unless they are the useful next step.',
             '- Never mention tools, internal IDs or system details.',
+            '- Layout: WhatsApp replies are read on a phone, so never one dense paragraph. Keep each idea on its own short line and leave a blank line between groups. Two or more items, options, sizes or order lines go one per line, each starting with "• " (name first, then the price, for example "• Ranch Pizza, Medium: Rs 2,000"). In an order summary the total is its own line. A question goes on its own last line. The only formatting allowed is *bold* (for item names in a summary and for the total); no headings, tables or numbered paragraphs. A one-line answer stays one line.',
         ]);
     }
 
