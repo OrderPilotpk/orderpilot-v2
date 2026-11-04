@@ -308,13 +308,14 @@ class MetaCloudGateway implements WhatsAppGateway
                     'typing_indicator' => ['type' => 'text'],
                 ]);
 
-            if (! $response->successful()) {
-                Log::info('Meta typing indicator was not accepted', [
-                    'connection_id' => $connection->id,
-                    'http_status' => $response->status(),
-                    'meta_error_code' => $response->json('error.code'),
-                ]);
-            }
+            // One line per call, so "no typing on the phone" can be told apart from "Meta refused" in the logs.
+            Log::info($response->successful() ? 'Meta typing indicator sent' : 'Meta typing indicator was not accepted', [
+                'connection_id' => $connection->id,
+                'graph_version' => $version,
+                'http_status' => $response->status(),
+                'meta_error_code' => $response->json('error.code'),
+                'meta_error_message' => SensitiveDataRedactor::redact(mb_substr((string) $response->json('error.message'), 0, 200)),
+            ]);
 
             return $response->successful();
         } catch (\Throwable $e) {

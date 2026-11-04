@@ -129,6 +129,12 @@ class ProcessConversationMessage implements ShouldQueue
     private function showTyping(Conversation $conversation, Message $message): void
     {
         if (! (bool) Config::get('services.meta.typing_indicator', true) || $conversation->isTest() || empty($message->whatsapp_message_id)) {
+            Log::info('Typing indicator skipped', [
+                'switched_off' => ! (bool) Config::get('services.meta.typing_indicator', true),
+                'test_chat' => $conversation->isTest(),
+                'has_whatsapp_message_id' => ! empty($message->whatsapp_message_id),
+            ]);
+
             return;
         }
 
@@ -137,6 +143,8 @@ class ProcessConversationMessage implements ShouldQueue
             $connection = $connections->count() === 1 ? $connections->first() : null;
             if ($connection !== null && $connection->isMetaCloud()) {
                 app(MetaCloudGateway::class)->showTyping($connection, (string) $message->whatsapp_message_id);
+            } else {
+                Log::info('Typing indicator not applicable', ['conversation_id' => (string) $conversation->id, 'connections' => $connections->count(), 'transport' => $connection?->transport]);
             }
         } catch (Throwable $e) {
             Log::info('Typing indicator skipped', ['error' => class_basename($e)]);
