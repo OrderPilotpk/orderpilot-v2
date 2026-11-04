@@ -222,6 +222,11 @@ class RestaurantCartService
             $unitPrice = $effectivePrice;
         }
 
+        // A dish whose price was never set is not sold: the order would be free. (Add-ons may genuinely be free.)
+        if ($unitPrice <= 0) {
+            throw new \InvalidArgumentException("PRICE_NOT_SET: '{$menuItem->name}' has no price set yet.");
+        }
+
         // Add-ons resolution
         $addOnsSnapshot = [];
         $addOnsSum = 0.00;
@@ -443,6 +448,10 @@ class RestaurantCartService
 
         if (! $deal->is_available) {
             throw new \InvalidArgumentException("Deal '{$deal->name}' is currently unavailable.");
+        }
+
+        if ((float) $deal->price <= 0) {
+            throw new \InvalidArgumentException("PRICE_NOT_SET: Deal '{$deal->name}' has no price set yet.");
         }
 
         // Check for required selections across bundled items

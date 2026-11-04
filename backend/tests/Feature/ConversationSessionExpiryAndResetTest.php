@@ -96,7 +96,7 @@ class ConversationSessionExpiryAndResetTest extends TestCase
             'business_id' => $this->business->id,
             'category_id' => $cat->id,
             'name' => 'Zinger Burger',
-            'base_price' => 500.00,
+            'price' => 500.00,
             'is_available' => true,
         ]);
 
@@ -104,7 +104,7 @@ class ConversationSessionExpiryAndResetTest extends TestCase
             'business_id' => $this->business->id,
             'category_id' => $cat->id,
             'name' => 'Fajita Pizza',
-            'base_price' => 1000.00,
+            'price' => 1000.00,
             'is_available' => true,
         ]);
 

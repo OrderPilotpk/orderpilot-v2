@@ -57,7 +57,18 @@ class CatalogSearchService
             });
         }
 
-        $results = $itemsQuery->limit($limit)->get();
+        if (empty($cleanQuery)) {
+            $results = $itemsQuery->limit($limit)->get();
+        } else {
+            // Every word of the query can match (a menu with 85 "chicken" pizzas matches "spicy chicken pieces" 85
+            // times over), so take the matches, rank them best first, and only then keep the top few.
+            $results = $itemsQuery->limit(400)->get()
+                ->map(fn (MenuItem $item) => ['item' => $item, 'rank' => $this->rank($item, $cleanQuery, $normalizedTokens)])
+                ->sortByDesc('rank')
+                ->take($limit)
+                ->pluck('item')
+                ->values();
+        }
 
         // If SQL search yielded 0 or very few results on a non-empty query, perform fuzzy candidate matching on business items
         if ($results->count() < $limit && ! empty($cleanQuery)) {
@@ -166,6 +177,20 @@ class CatalogSearchService
     /**
      * Compute a fuzzy matching score between a menu item and search query.
      */
+    /** How well an item answers a query: the whole phrase in its name, or its exact name, beats scattered words. */
+    private function rank(MenuItem $item, string $query, array $tokens): float
+    {
+        $name = mb_strtolower(trim($item->name));
+        $phrase = mb_strtolower(trim($query));
+        $words = array_values(array_filter(explode(' ', $phrase), fn ($w) => mb_strlen($w) >= 2));
+        $inName = count(array_filter($words, fn ($w) => str_contains($name, $w)));
+
+        return ($name === $phrase ? 400.0 : 0.0)
+            + (str_contains($name, $phrase) ? 200.0 : 0.0)
+            + ($inName * 40.0)
+            + $this->calculateItemMatchScore($item, $query, $tokens);
+    }
+
     private function calculateItemMatchScore(MenuItem $item, string $query, array $tokens): float
     {
         $nameLower = mb_strtolower(trim($item->name));

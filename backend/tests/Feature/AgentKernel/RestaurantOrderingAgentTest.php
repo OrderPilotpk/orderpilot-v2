@@ -154,6 +154,71 @@ class RestaurantOrderingAgentTest extends TestCase
         $this->assertSame([], $this->lines(), 'All-or-nothing: the valid Coke line was not added either.');
     }
 
+    public function test_a_dish_with_no_price_is_never_added_and_the_valid_lines_are_not_added_either(): void
+    {
+        MenuItem::where('id', $this->item('Fish and Chips'))->update(['price' => 0]);
+        $llm = $this->script([
+            ScriptedLlm::tool('add_to_order', ['lines' => [
+                ['item_id' => $this->item('Coke'), 'quantity' => 1],
+                ['item_id' => $this->item('Fish and Chips'), 'quantity' => 1],
+            ]]),
+            ScriptedLlm::text('Its price is not set; the staff can confirm it.'),
+        ]);
+
+        $this->turn('a coke and a fish and chips');
+
+        $result = $llm->lastToolResults(1)[0];
+        $this->assertSame('rejected', $result['status']);
+        $this->assertSame('PRICE_NOT_SET', $result['data']['problems'][0]['code']);
+        $this->assertStringContainsString('no price set', $result['data']['problems'][0]['message']);
+        $this->assertSame([], $this->lines());
+    }
+
+    public function test_an_option_with_no_price_is_refused_but_other_options_of_the_dish_still_sell(): void
+    {
+        $item = $this->item('Chicken Tikka Pizza');
+        MenuItemVariant::where('id', $this->variant('Chicken Tikka Pizza', 'Large'))->update(['price_override' => 0]);
+        $llm = $this->script([
+            ScriptedLlm::tool('add_to_order', ['lines' => [['item_id' => $item, 'variant_id' => $this->variant('Chicken Tikka Pizza', 'Large'), 'quantity' => 1]]]),
+            ScriptedLlm::tool('add_to_order', ['lines' => [['item_id' => $item, 'variant_id' => $this->variant('Chicken Tikka Pizza', 'Small'), 'quantity' => 1]]], 'call_2'),
+            ScriptedLlm::text('Small added.'),
+        ]);
+
+        $this->turn('large tikka pizza, no small');
+
+        $this->assertSame('PRICE_NOT_SET', $llm->lastToolResults(1)[0]['data']['problems'][0]['code']);
+        $this->assertCount(1, $this->lines());
+        $this->assertSame('Small', $this->lines()[0]['variant']);
+    }
+
+    public function test_a_deal_with_no_price_is_refused(): void
+    {
+        $deal = MenuDeal::where('business_id', $this->fixture->business->id)->first();
+        $deal->update(['price' => 0]);
+        $llm = $this->script([
+            ScriptedLlm::tool('add_to_order', ['lines' => [['deal_id' => (string) $deal->id, 'quantity' => 1]]]),
+            ScriptedLlm::text('Not available.'),
+        ]);
+
+        $this->turn('the deal');
+
+        $this->assertSame('PRICE_NOT_SET', $llm->lastToolResults(1)[0]['data']['problems'][0]['code']);
+        $this->assertSame([], $this->lines());
+    }
+
+    public function test_a_free_add_on_is_still_allowed(): void
+    {
+        MenuItemAddOn::where('id', $this->addOn('Zinger Burger', 'Extra Cheese'))->update(['price' => 0]);
+        $this->script([
+            ScriptedLlm::tool('add_to_order', ['lines' => [['item_id' => $this->item('Zinger Burger'), 'quantity' => 1, 'add_ons' => [['add_on_id' => $this->addOn('Zinger Burger', 'Extra Cheese')]]]]]),
+            ScriptedLlm::text('Added.'),
+        ]);
+
+        $this->turn('zinger with free extra cheese');
+
+        $this->assertSame(550.0, $this->lines()[0]['line_total']);
+    }
+
     public function test_ids_from_other_tenants_items_and_foreign_add_ons_are_rejected(): void
     {
         $other = app(FixtureRegistry::class)->make('restaurant_default')->build();

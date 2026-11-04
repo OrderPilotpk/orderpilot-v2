@@ -34,13 +34,18 @@ import {
   ChevronUp,
   ChevronDown,
   ChevronsUpDown,
+  AlertTriangle,
 } from 'lucide-react';
 import { MenuItem } from '../../types';
 import { cn } from '../../lib/utils';
+import { ListPagination } from '../../components/shared/ListPagination';
 import { showDeleteUndoToast } from '../../components/shared/DeleteUndoToast';
 
 type SortKey = 'name' | 'category' | 'price' | 'stock';
 type SortDir = 'asc' | 'desc';
+
+/** Dishes shown per page: a long menu is shown ten at a time so the page stays quick. */
+export const MENU_PAGE_SIZE = 10;
 
 export function MenuPage() {
   const {
@@ -55,6 +60,10 @@ export function MenuPage() {
     bulkDeleteItems,
   } = useCatalog();
 
+  // A dish with no price (and no priced option) cannot be sold: the order would be free.
+  const unpricedItems = items.filter(
+    (i) => !i.is_addon && Number(i.price) <= 0 && !(i.aiDetails?.variants ?? []).some((v) => Number(v.price_override ?? v.price) > 0)
+  );
   const [activeView, setActiveView] = useState<'menu' | 'deals'>('menu');
   const [selectedCategory, setSelectedCategory] = useState<string>('cat_all');
   const [searchQuery, setSearchQuery] = useState('');
@@ -134,6 +143,16 @@ export function MenuPage() {
       })
     : filteredItems;
 
+  // Only the current page is drawn. Back to page 1 when the filter, search or sort changes; and never past the last page
+  // (for example after the last dish of a page was deleted).
+  const [page, setPage] = useState(1);
+  const lastPage = Math.max(1, Math.ceil(sortedItems.length / MENU_PAGE_SIZE));
+  const currentPage = Math.min(page, lastPage);
+  const pageItems = sortedItems.slice((currentPage - 1) * MENU_PAGE_SIZE, currentPage * MENU_PAGE_SIZE);
+  useEffect(() => {
+    setPage(1);
+  }, [selectedCategory, searchQuery, sortKey, sortDir]);
+
   const handleEdit = (item: MenuItem) => {
     setEditingItem(item);
     setFormOpen(true);
@@ -180,6 +199,7 @@ export function MenuPage() {
 
   // Visible item IDs based on active filter
   const visibleItemIds = sortedItems.map((item) => item.id);
+  const pageItemIds = pageItems.map((item) => item.id);
 
   // Clear selection whenever category or search filter changes
   useEffect(() => {
@@ -236,14 +256,15 @@ export function MenuPage() {
     );
   };
 
+  // "Select all" means the dishes on this page, so what is deleted is what the owner can see.
   const allFilteredSelected =
-    visibleItemIds.length > 0 && visibleItemIds.every((id) => selectedItemIds.includes(id));
+    pageItemIds.length > 0 && pageItemIds.every((id) => selectedItemIds.includes(id));
 
   const toggleSelectAll = () => {
     if (allFilteredSelected) {
-      setSelectedItemIds((prev) => prev.filter((id) => !visibleItemIds.includes(id)));
+      setSelectedItemIds((prev) => prev.filter((id) => !pageItemIds.includes(id)));
     } else {
-      setSelectedItemIds((prev) => Array.from(new Set([...prev, ...visibleItemIds])));
+      setSelectedItemIds((prev) => Array.from(new Set([...prev, ...pageItemIds])));
     }
   };
 
@@ -374,6 +395,21 @@ export function MenuPage() {
           </Button>
         </div>
       </div>
+
+      {unpricedItems.length > 0 && (
+        <div role="alert" className="flex items-start gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+          <div>
+            <p className="font-semibold">
+              {unpricedItems.length} {unpricedItems.length === 1 ? 'item has' : 'items have'} no price
+            </p>
+            <p className="text-amber-800">
+              The assistant and the storefront will not sell {unpricedItems.length === 1 ? 'it' : 'them'} until a price is set: {unpricedItems.slice(0, 5).map((i) => i.name).join(', ')}
+              {unpricedItems.length > 5 ? ` and ${unpricedItems.length - 5} more` : ''}.
+            </p>
+          </div>
+        </div>
+      )}
 
       {/* Menu Flyer Image & Document Uploader - Conditionally visible */}
       {showFlyerSection && (
@@ -536,7 +572,7 @@ export function MenuPage() {
                       </TableCell>
                     </TableRow>
                   ) : (
-                    sortedItems.map((item) => {
+                    pageItems.map((item) => {
                       const isSelected = selectedItemIds.includes(item.id);
                       const isDeletingThis = deletingItemId === item.id;
                       const hasAiStructuredData = Boolean(
@@ -673,6 +709,7 @@ export function MenuPage() {
                 </TableBody>
               </Table>
             </div>
+            <ListPagination page={currentPage} pageSize={MENU_PAGE_SIZE} total={sortedItems.length} onPageChange={setPage} />
           </div>
 
           {/* Deals Management View (Right) */}

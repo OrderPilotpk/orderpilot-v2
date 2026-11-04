@@ -73,21 +73,34 @@ class LargeMenuToolsTest extends TestCase
         $this->assertLessThan(6000, strlen(json_encode($result->data)));
     }
 
-    public function test_the_category_summary_of_a_big_menu_speaks_the_customers_language(): void
+    public function test_a_big_menu_is_sent_in_full_as_several_messages_each_within_the_whatsapp_limit(): void
     {
         $menus = app(\App\Domain\Agent\Restaurant\MenuDeliveryService::class);
 
-        $english = $menus->textMenu($this->fixture->business);
-        $this->assertStringContainsString('Our menu has 18 categories', $english);
-        $this->assertStringContainsString('Tell us which category', $english);
+        $messages = $menus->textMenuMessages($this->fixture->business);
 
-        $roman = $menus->textMenu($this->fixture->business, 'roman_urdu');
-        $this->assertStringContainsString('Hamare menu mein 18 categories hain', $roman);
-        $this->assertStringNotContainsString('Our menu has', $roman);
+        $this->assertGreaterThan(1, count($messages), 'More than one message for a menu this big.');
+        $this->assertLessThanOrEqual(\App\Domain\Agent\Restaurant\MenuDeliveryService::MAX_MENU_MESSAGES, count($messages) + 0);
+        foreach ($messages as $message) {
+            $this->assertLessThanOrEqual(\App\Domain\Agent\Restaurant\MenuDeliveryService::MAX_TEXT_CHARS, mb_strlen($message));
+        }
+        $all = implode("\n", $messages);
+        $this->assertStringContainsString('Mutton Karahi', $all);
+        $this->assertStringContainsString('Rs ', $all);
+        $this->assertStringStartsWith('*', $messages[0]);
+        $this->assertStringContainsString('To order, tell us the item name and size.', end($messages));
+        $this->assertStringNotContainsString('Our menu has', $all, 'Not the category summary.');
+
+        $roman = implode("\n", $menus->textMenuMessages($this->fixture->business, 'roman_urdu'));
+        $this->assertStringContainsString('Order ke liye item ka naam aur size bata dein.', $roman);
         $this->assertStringContainsString('Karahi', $roman, 'Category names stay in the restaurant own words.');
+    }
 
-        $urdu = $menus->textMenu($this->fixture->business, 'urdu');
-        $this->assertStringContainsString('کیٹیگریز', $urdu);
+    public function test_an_unavailable_dish_is_not_in_the_text_menu(): void
+    {
+        $all = implode("\n", app(\App\Domain\Agent\Restaurant\MenuDeliveryService::class)->textMenuMessages($this->fixture->business));
+
+        $this->assertStringNotContainsString('Lahori Karahi', $all);
     }
 
     public function test_an_unavailable_dish_is_reported_as_unavailable(): void
