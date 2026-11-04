@@ -20,6 +20,7 @@ name: Deploy Backend to AWS ECS Fargate
 #   - AGENT_ROLLOUT_MODE          : off | opt_in | all   (opt_in = only businesses with the ai_kernel override)
 #   - AI_BEDROCK_PROMPT_CACHING   : true | false
 #   - AI_BEDROCK_PRICING_ENABLED  : true | false
+#   - ALERT_EMAILS                : comma separated addresses emailed when the bot or WhatsApp breaks (empty: every superadmin)
 #
 # THE DEPLOY ROLE (AWS_ROLE_ARN) MUST ALSO BE ALLOWED to run the one-off migration task, like the staging role:
 #   ecs:RegisterTaskDefinition, ecs:RunTask, ecs:DescribeTasks, ecs:DescribeServices, ecs:UpdateService,
@@ -159,12 +160,13 @@ jobs:
             fi
           done
 
-      - name: Set the assistant (bot) settings in the API and worker task definitions
+      - name: Set the assistant (bot) settings in the API, worker and scheduler task definitions
         env:
           AGENT_ROLLOUT_MODE: ${{ vars.AGENT_ROLLOUT_MODE || 'off' }}
           AI_BEDROCK_PROMPT_CACHING: ${{ vars.AI_BEDROCK_PROMPT_CACHING || 'false' }}
           AI_BEDROCK_PRICING_ENABLED: ${{ vars.AI_BEDROCK_PRICING_ENABLED || 'false' }}
           BEDROCK_REGION: ${{ vars.BEDROCK_REGION || 'ap-south-1' }}
+          ALERT_EMAILS: ${{ vars.ALERT_EMAILS }}
         run: |
           case "$AGENT_ROLLOUT_MODE" in off|opt_in|all) ;; *) echo "::error::AGENT_ROLLOUT_MODE must be off, opt_in or all."; exit 1 ;; esac
           case "$AI_BEDROCK_PROMPT_CACHING" in true|false) ;; *) echo "::error::AI_BEDROCK_PROMPT_CACHING must be true or false."; exit 1 ;; esac
@@ -173,13 +175,14 @@ jobs:
           # The assistant is on for a rollout mode other than off. The staging pilot never applies to production.
           if [ "$AGENT_ROLLOUT_MODE" = "off" ]; then KERNEL_ON=false; else KERNEL_ON=true; fi
 
-          for FILE in infra/aws/ecs/backend-api-task-definition.json infra/aws/ecs/backend-worker-task-definition.json; do
+          for FILE in infra/aws/ecs/backend-api-task-definition.json infra/aws/ecs/backend-worker-task-definition.json infra/aws/ecs/backend-scheduler-task-definition.json; do
             jq \
               --arg kernelOn "$KERNEL_ON" \
               --arg rollout "$AGENT_ROLLOUT_MODE" \
               --arg caching "$AI_BEDROCK_PROMPT_CACHING" \
               --arg pricing "$AI_BEDROCK_PRICING_ENABLED" \
               --arg region "$BEDROCK_REGION" \
+              --arg alertEmails "$ALERT_EMAILS" \
               '
               def set_env($k; $v):
                 if (any(.[]?; .name == $k)) then
@@ -197,7 +200,9 @@ jobs:
                 set_env("AGENT_KERNEL_MODEL"; "global.anthropic.claude-haiku-5-5") |
                 set_env("AI_BEDROCK_PROMPT_CACHING"; $caching) |
                 set_env("AI_BEDROCK_PRICING_ENABLED"; $pricing) |
-                set_env("BEDROCK_REGION"; $region)
+                set_env("BEDROCK_REGION"; $region) |
+                # Who is emailed when the bot or WhatsApp breaks (empty: every superadmin).
+                (if $alertEmails != "" then set_env("ALERT_EMAILS"; $alertEmails) else . end)
               )
               ' "$FILE" > "$FILE.tmp" && mv "$FILE.tmp" "$FILE"
 
