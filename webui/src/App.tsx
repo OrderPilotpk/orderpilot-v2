@@ -42,6 +42,7 @@ import {
 } from "@/lib/api"
 import { CustomerTableHubPage } from "@/features/storefront/customer-table-hub-page"
 import { clearTableSessionCredential, getTableSessionCredential, saveTableSessionCredential } from "@/lib/tableSessionStorage"
+import { clearCart, loadCart, reconcileCartWithCatalog, saveCart } from "@/lib/cartStorage"
 import { getLastTrackedOrderId, readOrderTrackingToken, saveOrderTracking } from "@/lib/trackingStorage"
 import { CustomerOrderTrackingPage } from "@/features/storefront/customer-order-tracking-page"
 import { normalizeTrackingStatus } from "@/lib/orderTracking"
@@ -405,6 +406,27 @@ function StoreApp() {
   const isSessionOrdering = tableVisitState === "ordering"
   const isDineInMode = tableQrState === "valid" || isSessionOrdering
   const lastTrackedOrderId = isDineInMode ? "" : getLastTrackedOrderId(currentSlug)
+
+  // Keep the cart across a page refresh. Restoring waits for the fresh catalog so
+  // removed dishes are dropped and prices are re-checked (never trust saved prices).
+  const cartScopeKey = `${currentSlug}|${tableNumber || "web"}`
+  const [hydratedCartScope, setHydratedCartScope] = useState<string | null>(null)
+  useEffect(() => {
+    if (!currentSlug || !storeCatalog || hydratedCartScope === cartScopeKey) return
+    const saved = loadCart(currentSlug, tableNumber)
+    if (saved.length) {
+      const { items, changed } = reconcileCartWithCatalog(saved, storeCatalog)
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setCartItems((current) => (current.length ? current : items))
+      if (changed) setCartReviewRequired(true)
+    }
+    setHydratedCartScope(cartScopeKey)
+  }, [cartScopeKey, currentSlug, hydratedCartScope, storeCatalog, tableNumber])
+  useEffect(() => {
+    if (!currentSlug || hydratedCartScope !== cartScopeKey) return
+    if (cartItems.length) saveCart(currentSlug, tableNumber, cartItems)
+    else clearCart(currentSlug, tableNumber)
+  }, [cartItems, cartScopeKey, currentSlug, hydratedCartScope, tableNumber])
 
   const effectiveFulfillmentMode: "delivery" | "pickup" | "dine_in" = useMemo(() => {
     if (isDineInMode) return "dine_in"
@@ -950,9 +972,14 @@ function StoreApp() {
               {cartReviewRequired && (
                 <div className="mx-auto flex max-w-3xl items-center justify-between gap-3 border-b border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
                   <span>One or more items changed since you opened the menu. Please review your cart.</span>
-                  <Button type="button" variant="outline" onClick={() => navigate(withTenantQuery("/checkout", searchParams))}>
-                    Review Cart
-                  </Button>
+                  <span className="flex shrink-0 gap-2">
+                    <Button type="button" variant="outline" onClick={() => navigate(withTenantQuery("/checkout", searchParams))}>
+                      Review Cart
+                    </Button>
+                    <Button type="button" onClick={() => setCartReviewRequired(false)}>
+                      Accept updated prices
+                    </Button>
+                  </span>
                 </div>
               )}
               {/* Dine-in table banner */}
