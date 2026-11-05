@@ -164,7 +164,12 @@ class MenuDealService
     {
         $deal = MenuDeal::where('business_id', $businessId)->findOrFail($dealId);
 
-        return (bool) $deal->delete();
+        $deleted = (bool) $deal->delete();
+        if ($deleted) {
+            app(MenuDealImageService::class)->forget([$deal]);
+        }
+
+        return $deleted;
     }
 
     /**
@@ -172,9 +177,16 @@ class MenuDealService
      */
     public function bulkDeleteDeals(string $businessId, array $dealIds): int
     {
-        return MenuDeal::where('business_id', $businessId)
+        $withPictures = MenuDeal::where('business_id', $businessId)
+            ->whereIn('id', $dealIds)
+            ->whereNotNull('image_path')
+            ->get(['id', 'image_disk', 'image_path']);
+        $deleted = MenuDeal::where('business_id', $businessId)
             ->whereIn('id', $dealIds)
             ->delete();
+        app(MenuDealImageService::class)->forget($withPictures);
+
+        return $deleted;
     }
 
     /**
@@ -325,9 +337,16 @@ class MenuDealService
                 ->delete();
 
             if ($deleteDeals) {
-                return MenuDeal::where('business_id', $businessId)
+                $withPictures = MenuDeal::where('business_id', $businessId)
+                    ->where('group_name', $trimmed)
+                    ->whereNotNull('image_path')
+                    ->get(['id', 'image_disk', 'image_path']);
+                $deleted = MenuDeal::where('business_id', $businessId)
                     ->where('group_name', $trimmed)
                     ->delete();
+                app(MenuDealImageService::class)->forget($withPictures);
+
+                return $deleted;
             }
 
             return MenuDeal::where('business_id', $businessId)
@@ -392,6 +411,7 @@ class MenuDealService
             'original_price' => $originalPrice ? (float) $originalPrice : null,
             'savings' => (float) $savings,
             'is_available' => (bool) $deal->is_available,
+            'image_url' => $deal->image_url,
             'ai_aliases' => $deal->ai_aliases ?? [],
             'items_count' => count($items),
             'items' => $items,

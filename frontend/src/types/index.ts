@@ -495,6 +495,8 @@ export interface MenuDeal {
   original_price?: number;
   savings?: number;
   is_available: boolean;
+  /** Picture the owner uploaded (shown on the web menu), or null/absent when there is none. */
+  image_url?: string | null;
   ai_aliases?: string[];
   items_count?: number;
   items: MenuDealItem[];

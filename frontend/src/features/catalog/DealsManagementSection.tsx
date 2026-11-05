@@ -1,4 +1,7 @@
 import { useState, useRef, useEffect } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
+import { dealsApi } from '../../api/deals.api';
+import { MENU_IMAGE_TYPES, prepareMenuImage } from '../../lib/menuImage';
 import { useDeals } from '../../hooks/useDeals';
 import { useCatalog } from '../../hooks/useCatalog';
 import { MenuDeal, MenuDealItem } from '../../types';
@@ -26,6 +29,7 @@ import {
   FolderEdit,
   Layers,
   AlertCircle,
+  ImagePlus,
 } from 'lucide-react';
 
 interface DealsManagementSectionProps {
@@ -68,6 +72,14 @@ export function DealsManagementSection({ onBackToMenu }: DealsManagementSectionP
   const [originalPrice, setOriginalPrice] = useState('');
   const [isAvailable, setIsAvailable] = useState(true);
   const [aiAliases, setAiAliases] = useState('');
+  const queryClient = useQueryClient();
+  const imageInput = useRef<HTMLInputElement>(null);
+  const [currentImageUrl, setCurrentImageUrl] = useState('');
+  const [newImage, setNewImage] = useState<File | null>(null);
+  const [newImagePreview, setNewImagePreview] = useState<string | null>(null);
+  const [removeImage, setRemoveImage] = useState(false);
+  const [imageError, setImageError] = useState<string | null>(null);
+  const [isPreparingImage, setIsPreparingImage] = useState(false);
   const [selectedItems, setSelectedItems] = useState<MenuDealItem[]>([]);
 
   // Item Picker Dropdown State & Ref
@@ -120,7 +132,49 @@ export function DealsManagementSection({ onBackToMenu }: DealsManagementSectionP
     new Set([...defaultGroupOptions, ...(groups || []), ...existingGroupsFromDeals, ...customGroups])
   );
 
+  const resetImage = (existingUrl = '') => {
+    setNewImagePreview((previous) => {
+      if (previous) URL.revokeObjectURL(previous);
+      return null;
+    });
+    setNewImage(null);
+    setRemoveImage(false);
+    setImageError(null);
+    setCurrentImageUrl(existingUrl);
+  };
+
+  const chooseImage = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+    setImageError(null);
+    setIsPreparingImage(true);
+    try {
+      const prepared = await prepareMenuImage(file);
+      if (newImagePreview) URL.revokeObjectURL(newImagePreview);
+      setNewImage(prepared);
+      setNewImagePreview(URL.createObjectURL(prepared));
+      setRemoveImage(false);
+    } catch (err: any) {
+      setImageError(err?.message || 'This picture could not be used.');
+    } finally {
+      setIsPreparingImage(false);
+    }
+  };
+
+  const clearImage = () => {
+    if (newImagePreview) URL.revokeObjectURL(newImagePreview);
+    setNewImage(null);
+    setNewImagePreview(null);
+    // Only an existing picture needs removing on the server; a picture just chosen is simply dropped.
+    setRemoveImage(!newImage && Boolean(currentImageUrl));
+    setImageError(null);
+  };
+
+  const shownImage = newImagePreview ?? (removeImage ? '' : currentImageUrl);
+
   const resetForm = () => {
+    resetImage();
     setEditingDeal(null);
     setDealName('');
     setDescription('');
@@ -142,6 +196,7 @@ export function DealsManagementSection({ onBackToMenu }: DealsManagementSectionP
     setAiAliases(deal.ai_aliases ? deal.ai_aliases.join(', ') : '');
     setGroupName(deal.group_name || 'Special Deals');
     setSelectedItems(deal.items || []);
+    resetImage(deal.image_url || '');
   };
 
   const handleAddItemToDeal = (menuItemId: string, variantName?: string, variantPrice?: number) => {
@@ -259,12 +314,29 @@ export function DealsManagementSection({ onBackToMenu }: DealsManagementSectionP
     };
 
     try {
+      let savedId = editingDeal?.id;
       if (editingDeal) {
         await updateDealAsync({ id: editingDeal.id, data: payload });
         showToast(`Deal "${dealName}" updated successfully!`);
       } else {
-        await createDealAsync(payload);
+        const created = await createDealAsync(payload);
+        savedId = created?.id;
         showToast(`New Deal "${dealName}" created successfully!`);
+      }
+
+      // The picture is sent after the deal is saved (a new deal has no id before that). A failed picture does not
+      // undo the deal: say so, and the owner can edit the deal to try again.
+      if (savedId && (newImage || removeImage)) {
+        try {
+          if (newImage) {
+            await dealsApi.uploadDealImage(savedId, newImage);
+          } else {
+            await dealsApi.deleteDealImage(savedId);
+          }
+          await queryClient.invalidateQueries({ queryKey: ['menu-deals'] });
+        } catch (imageErr: any) {
+          showToast(`The deal was saved, but its picture was not: ${imageErr?.message || 'upload failed'}. Edit the deal to try again.`, 'error');
+        }
       }
       resetForm();
       setSelectedGroupFilter('all');
@@ -464,6 +536,57 @@ export function DealsManagementSection({ onBackToMenu }: DealsManagementSectionP
                 className="w-full px-3.5 py-2.5 rounded-xl bg-brand-bg-surface border border-brand-border text-brand-slate text-sm focus:outline-none focus:ring-2 focus:ring-amber-500/20 focus:border-amber-500"
                 required
               />
+            </div>
+
+            {/* Deal Picture */}
+            <div>
+              <label className="block text-xs font-medium text-brand-slate mb-1">Picture</label>
+              <div className="flex items-center gap-3">
+                {shownImage ? (
+                  <img
+                    src={shownImage}
+                    alt="Deal picture"
+                    className="w-20 h-20 rounded-xl object-cover border border-brand-border shrink-0"
+                  />
+                ) : (
+                  <div className="w-20 h-20 rounded-xl border border-dashed border-brand-border bg-brand-bg-surface flex items-center justify-center shrink-0 text-brand-muted">
+                    <ImagePlus className="w-6 h-6" />
+                  </div>
+                )}
+                <div className="space-y-1.5">
+                  <div className="flex items-center gap-2">
+                    <input
+                      ref={imageInput}
+                      type="file"
+                      accept={MENU_IMAGE_TYPES.join(',')}
+                      onChange={chooseImage}
+                      className="hidden"
+                      data-testid="deal-image-input"
+                    />
+                    <Button
+                      type="button"
+                      variant="outline"
+                      disabled={isPreparingImage}
+                      onClick={() => imageInput.current?.click()}
+                      className="h-9 px-3 text-xs rounded-xl font-semibold"
+                    >
+                      {isPreparingImage ? 'Preparing...' : shownImage ? 'Replace picture' : 'Upload picture'}
+                    </Button>
+                    {shownImage && (
+                      <button
+                        type="button"
+                        onClick={clearImage}
+                        className="text-xs text-rose-600 hover:underline font-semibold flex items-center gap-0.5 cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        Remove
+                      </button>
+                    )}
+                  </div>
+                  <p className="text-[11px] text-brand-muted">JPG, PNG or WebP. It is resized automatically and shown on your web menu.</p>
+                  {imageError && <p className="text-[11px] text-rose-600" role="alert">{imageError}</p>}
+                </div>
+              </div>
             </div>
 
             {/* Included Items Picker */}
@@ -944,6 +1067,7 @@ export function DealsManagementSection({ onBackToMenu }: DealsManagementSectionP
                         <Button
                           variant="ghost"
                           size="sm"
+                          aria-label={`Edit ${deal.name}`}
                           onClick={() => handleEdit(deal)}
                           className="h-8 w-8 p-0 text-brand-muted hover:text-amber-500 hover:bg-amber-500/10"
                         >

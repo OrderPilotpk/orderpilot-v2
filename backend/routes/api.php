@@ -11,6 +11,7 @@ use App\Http\Controllers\Api\V1\CustomerController;
 use App\Http\Controllers\Api\V1\KnowledgeController;
 use App\Http\Controllers\Api\V1\KdsController;
 use App\Http\Controllers\Api\V1\KitchenStationController;
+use App\Http\Controllers\Api\V1\MenuDealImageController;
 use App\Http\Controllers\Api\V1\MenuFlyerController;
 use App\Http\Controllers\Api\V1\MenuItemImageController;
 use App\Http\Controllers\Api\V1\MetaConnectController;
@@ -67,6 +68,7 @@ Route::prefix('v1')->group(function () {
 
     // A dish's picture (public: the web menu and table QR menu show it). The address carries ?v=, so it is cached for a year.
     Route::get('media/menu-items/{id}', [MenuItemImageController::class, 'show'])->middleware('throttle:1200,1');
+    Route::get('media/menu-deals/{id}', [MenuDealImageController::class, 'show'])->middleware('throttle:1200,1');
 
     // Public Customer Storefront
     Route::prefix('storefront')->group(function () {
@@ -341,6 +343,8 @@ Route::prefix('v1')->group(function () {
                     Route::post('menu/deals/bulk-delete', [RestaurantDealController::class, 'bulkDestroy']);
                     Route::post('menu/deals/groups/rename', [RestaurantDealController::class, 'renameGroup']);
                     Route::post('menu/deals/groups/delete', [RestaurantDealController::class, 'deleteGroup']);
+                    Route::post('menu/deals/{id}/image', [MenuDealImageController::class, 'store']);
+                    Route::delete('menu/deals/{id}/image', [MenuDealImageController::class, 'destroy']);
                     Route::patch('menu/deals/{id}', [RestaurantDealController::class, 'update']);
                     Route::delete('menu/deals/{id}', [RestaurantDealController::class, 'destroy']);
                     Route::patch('menu/deals/{id}/availability', [RestaurantDealController::class, 'toggleAvailability']);
