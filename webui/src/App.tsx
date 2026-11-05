@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react"
 import {
   BrowserRouter,
   Link,
+  Navigate,
   Route,
   Routes,
   useNavigate,
@@ -50,10 +51,6 @@ import {
   CustomerProductCustomizationDialog,
   type CustomizableProduct,
 } from "@/features/storefront/customer-product-customization-dialog"
-import {
-  CustomerWebLoginPage,
-  type LoginMethod,
-} from "@/features/storefront/customer-web-login-page"
 import {
   ensureCheckoutAttemptKey,
   type CheckoutAttemptState,
@@ -348,7 +345,6 @@ function LiveOrderTrackingRoute({
       items={trackingItems}
       onMobileTabChange={(tab) => {
         if (tab === "menu") navigate(withTenantQuery("/", searchParams))
-        if (tab === "account") navigate(withTenantQuery("/login", searchParams))
       }}
       onWhatsAppConfirmation={() => undefined}
       orderId={`#${orderData.orderNumber}`}
@@ -379,7 +375,6 @@ function StoreApp() {
   const [searchParams] = useSearchParams()
   const [storeCatalog, setStoreCatalog] = useState<StorefrontCatalog | null>(null)
   const [tenantState, setTenantState] = useState<TenantState>("loading")
-  const [loadingMethod, setLoadingMethod] = useState<LoginMethod | null>(null)
   const [cartItems, setCartItems] = useState<CustomerCartItem[]>([])
   const [cartLimitMessage, setCartLimitMessage] = useState<string | null>(null)
   const [cartReviewRequired, setCartReviewRequired] = useState(false)
@@ -452,6 +447,25 @@ function StoreApp() {
       document.title = previousTitle
     }
   }, [documentTitle])
+
+  // The browser tab icon is the restaurant's own logo (different for every restaurant). A restaurant without an
+  // uploaded logo gets no icon at all, never a default one.
+  const faviconUrl = storeCatalog?.restaurant.imageUrl?.trim() || null
+  useEffect(() => {
+    if (!faviconUrl) return
+    const link = document.querySelector<HTMLLinkElement>('link[rel~="icon"]')
+    if (!link) return
+    const previousHref = link.getAttribute("href")
+    const previousType = link.getAttribute("type")
+    link.setAttribute("href", faviconUrl)
+    link.removeAttribute("type") // the browser works out the image type itself
+    return () => {
+      if (previousHref === null) link.removeAttribute("href")
+      else link.setAttribute("href", previousHref)
+      if (previousType === null) link.removeAttribute("type")
+      else link.setAttribute("type", previousType)
+    }
+  }, [faviconUrl])
 
   const effectiveFulfillmentMode: "delivery" | "pickup" | "dine_in" = useMemo(() => {
     if (isDineInMode) return "dine_in"
@@ -976,29 +990,8 @@ function StoreApp() {
   return (
     <>
       <Routes>
-        <Route
-          element={
-            <CustomerWebLoginPage
-              backgroundImageUrl={storeCatalog?.restaurant.heroImageUrl || ""}
-              loadingMethod={loadingMethod}
-              onContinueAsGuest={() => {
-                setLoadingMethod("guest")
-                window.setTimeout(() => navigate(withTenantQuery("/", searchParams)), 500)
-              }}
-              onFacebookLogin={() => {
-                setLoadingMethod("facebook")
-                window.setTimeout(() => navigate(withTenantQuery("/", searchParams)), 600)
-              }}
-              onGoogleLogin={() => {
-                setLoadingMethod("google")
-                window.setTimeout(() => navigate(withTenantQuery("/", searchParams)), 600)
-              }}
-              restaurantLogoUrl={storeCatalog?.restaurant.imageUrl || ""}
-              restaurantName={storeCatalog?.restaurant.name || ""}
-            />
-          }
-          path="/login"
-        />
+        {/* There are no customer accounts: an old /login link just opens the menu. */}
+        <Route element={<Navigate replace to={withTenantQuery("/", searchParams)} />} path="/login" />
         <Route
           element={
             <>
@@ -1070,7 +1063,6 @@ function StoreApp() {
                 onFulfillmentModeChange={isDineInMode ? () => {} : setFulfillmentMode}
                 onMobileTabChange={(tab) => {
                   if (tab === "cart") navigate(withTenantQuery("/checkout", searchParams))
-                  if (tab === "account") navigate(withTenantQuery("/login", searchParams))
                 }}
                 onDealSelect={setSelectedDeal}
                 onProductSelect={setSelectedProduct}
@@ -1209,7 +1201,6 @@ function StoreApp() {
               items={checkoutItems}
               onMobileTabChange={(tab) => {
                 if (tab === "menu") navigate(withTenantQuery("/", searchParams))
-                if (tab === "account") navigate(withTenantQuery("/login", searchParams))
               }}
               onDeliveryQuote={(address) => fetchStorefrontDeliveryQuote(currentSlug, address)}
               onPlaceOrder={handlePlaceOrder}
@@ -1258,12 +1249,6 @@ function StoreApp() {
                     to="/"
                   >
                     Menu
-                  </Link>
-                  <Link
-                    className="inline-flex h-10 items-center justify-center rounded-lg bg-[#ebf7eb] px-4 py-2 text-sm font-medium text-[#196E19] transition hover:bg-[#d9f1dc]"
-                    to="/login"
-                  >
-                    Login
                   </Link>
                 </CardContent>
               </Card>

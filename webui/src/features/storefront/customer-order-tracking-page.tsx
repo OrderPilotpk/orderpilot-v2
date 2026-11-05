@@ -2,7 +2,6 @@ import {
   BikeIcon,
   CheckCircle2Icon,
   CheckIcon,
-  CircleUserRoundIcon,
   Clock3Icon,
   LoaderCircleIcon,
   MapPinIcon,
@@ -28,7 +27,7 @@ type OrderTrackingStatus =
   | "cancelled"
   | "unknown"
 
-type TrackingMobileTab = "menu" | "deals" | "cart" | "account"
+type TrackingMobileTab = "menu" | "deals" | "cart"
 
 type OrderTrackingStep = {
   id: OrderTrackingStatus
@@ -548,15 +547,14 @@ export function CustomerOrderTrackingPage({
 
       <nav
         aria-label="Customer order tracking navigation"
-        className="fixed inset-x-0 bottom-0 z-50 grid grid-cols-4 rounded-t-2xl border-t border-[#bfcab8] bg-white px-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] pt-2 shadow-[0_-8px_28px_rgba(15,23,42,0.10)] md:hidden"
+        className="fixed inset-x-0 bottom-0 z-50 grid grid-cols-3 rounded-t-2xl border-t border-[#bfcab8] bg-white px-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] pt-2 shadow-[0_-8px_28px_rgba(15,23,42,0.10)] md:hidden"
       >
         {(
           [
             { id: "menu", label: "Menu", icon: MenuIcon },
             { id: "deals", label: "Deals", icon: TagIcon },
             { id: "cart", label: "Cart", icon: ShoppingBasketIcon },
-            { id: "account", label: "Account", icon: CircleUserRoundIcon },
-          ] as const
+                      ] as const
         ).map((tab) => {
           const Icon = tab.icon
           const isActive = activeMobileTab === tab.id
