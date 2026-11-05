@@ -9,8 +9,8 @@ export type StorefrontCatalog = {
     address: string
     rating: number
     isOpen: boolean
-    imageUrl: string
-    heroImageUrl: string
+    imageUrl?: string | null
+    heroImageUrl?: string | null
     deliveryFee: number
     minOrder: number
     tableOrderingEnabled: boolean
@@ -41,7 +41,7 @@ export type StorefrontCatalog = {
     name: string
     description: string
     price: number
-    imageUrl: string
+    imageUrl?: string | null
     badge?: string | null
     variations?: string[] | null
     variants?: Array<{ id: string; name: string; price: number }>
@@ -54,7 +54,7 @@ export type StorefrontCatalog = {
     price?: number
     originalPrice?: number
     badge?: string
-    imageUrl: string
+    imageUrl?: string | null
     products?: Array<{
       id: string
       name: string

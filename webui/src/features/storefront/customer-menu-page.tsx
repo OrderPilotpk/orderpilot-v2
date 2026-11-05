@@ -20,6 +20,7 @@ import {
 import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
+import { DishImage, RestaurantLogo } from "@/components/dish-image"
 import { cn } from "@/lib/utils"
 
 type FulfillmentMode = "delivery" | "pickup" | "dine_in"
@@ -27,7 +28,7 @@ type MobileMenuTab = "menu" | "deals" | "cart" | "account"
 
 type RestaurantSummary = {
   name: string
-  imageUrl: string
+  imageUrl?: string | null
   address: string
   phone: string
   rating: number
@@ -48,7 +49,7 @@ type MenuProduct = {
   name: string
   description: string
   price: number
-  imageUrl: string
+  imageUrl?: string | null
   variations?: string[]
   variants?: Array<{ id: string; name: string; price: number }>
   addOns?: Array<{ id: string; name: string; price: number; imageUrl?: string }>
@@ -59,7 +60,7 @@ type MenuDeal = {
   id: string
   title: string
   description: string
-  imageUrl: string
+  imageUrl?: string | null
   price?: number
   originalPrice?: number
   badge?: string
@@ -68,14 +69,14 @@ type MenuDeal = {
     name: string
     quantity?: number
     description?: string
-    imageUrl?: string
+    imageUrl?: string | null
   }>
   terms?: string[]
   frequentlyBoughtTogether?: Array<{
     id: string
     name: string
     price: number
-    imageUrl?: string
+    imageUrl?: string | null
   }>
 }
 
@@ -84,7 +85,7 @@ type CustomerCartItem = {
   productId: string
   name: string
   details?: string
-  imageUrl: string
+  imageUrl?: string | null
   price: number
   quantity: number
   variantId?: string
@@ -136,10 +137,9 @@ function ProductCard({
       onClick={() => onSelect?.(product)}
     >
       <div className="relative aspect-16/10 w-full overflow-hidden bg-[#f4f7f4]">
-        <img
+        <DishImage
           alt={product.name}
           className="size-full object-cover transition-transform duration-300 group-hover:scale-105"
-          loading="lazy"
           src={product.imageUrl}
         />
         {product.badge ? (
@@ -279,7 +279,7 @@ function CartSummary({
         {items.length ? (
           items.map((item) => (
             <div className="flex items-center gap-3" key={item.id}>
-              <img
+              <DishImage
                 alt={item.name}
                 className="size-14 shrink-0 rounded-lg object-cover"
                 src={item.imageUrl}
@@ -524,9 +524,9 @@ export function CustomerMenuPage({
 
         <Card className="mb-10 gap-0 rounded-xl border border-[#e6ece5] bg-white py-0 shadow-md transition-shadow hover:shadow-lg">
           <CardContent className="flex flex-col gap-5 p-5 sm:flex-row sm:items-center sm:p-6">
-            <img
-              alt={restaurant.name}
+            <RestaurantLogo
               className="size-28 shrink-0 rounded-lg object-cover sm:size-32"
+              name={restaurant.name}
               src={restaurant.imageUrl}
             />
             <div className="min-w-0">
@@ -620,10 +620,9 @@ export function CustomerMenuPage({
                 key={deal.id}
                 onClick={() => onDealSelect?.(deal)}
               >
-                <img
+                <DishImage
                   alt={deal.title}
                   className="h-44 w-full object-cover transition-transform duration-300 group-hover:scale-105"
-                  loading="lazy"
                   src={deal.imageUrl}
                 />
                 <CardContent className="p-4 mt-3">

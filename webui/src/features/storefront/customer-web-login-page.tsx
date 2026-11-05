@@ -1,5 +1,6 @@
-import { LoaderCircleIcon, UtensilsCrossedIcon } from "lucide-react"
+import { LoaderCircleIcon } from "lucide-react"
 
+import { RestaurantLogo } from "@/components/dish-image"
 import { Button } from "@/components/ui/button"
 import {
   Card,
@@ -87,7 +88,9 @@ export function CustomerWebLoginPage({
       )}
     >
       <div aria-hidden="true" className="absolute inset-0 -z-20">
-        <img alt="" className="size-full object-cover" src={backgroundImageUrl} />
+        {backgroundImageUrl ? (
+          <img alt="" className="size-full object-cover" src={backgroundImageUrl} />
+        ) : null}
       </div>
       <div aria-hidden="true" className="absolute inset-0 -z-10 bg-black/50" />
 
@@ -97,15 +100,11 @@ export function CustomerWebLoginPage({
 
           <CardHeader className="flex flex-col items-center gap-0 px-6 pb-0 pt-8 text-center sm:px-8 sm:pt-10">
             <div className="mb-4 flex size-16 items-center justify-center overflow-hidden rounded-full bg-[#bfeec6] text-[#196E19] ring-1 ring-[#196E19]/10">
-              {restaurantLogoUrl ? (
-                <img
-                  alt={`${restaurantName} logo`}
-                  className="size-full object-cover"
-                  src={restaurantLogoUrl}
-                />
-              ) : (
-                <UtensilsCrossedIcon aria-hidden="true" className="size-8" />
-              )}
+              <RestaurantLogo
+                className="size-full object-cover"
+                name={restaurantName}
+                src={restaurantLogoUrl}
+              />
             </div>
 
             <CardTitle className="text-2xl font-semibold tracking-tight text-[#141e17] sm:text-[30px] sm:leading-[38px]">

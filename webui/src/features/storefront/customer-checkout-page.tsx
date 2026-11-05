@@ -30,6 +30,7 @@ import {
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
+import { DishImage } from "@/components/dish-image"
 import { cn } from "@/lib/utils"
 
 type CheckoutPaymentMethod = "cash_on_delivery" | "bank_transfer"
@@ -45,7 +46,7 @@ type CheckoutOrderItem = {
   id: string
   name: string
   details?: string
-  imageUrl: string
+  imageUrl?: string | null
   quantity: number
   unitPrice: number
 }
@@ -722,7 +723,7 @@ export function CustomerCheckoutPage({
                       key={item.id}
                     >
                       <div className="flex min-w-0 items-center gap-4">
-                        <img
+                        <DishImage
                           alt={item.name}
                           className="size-16 shrink-0 rounded-lg object-cover"
                           src={item.imageUrl}
