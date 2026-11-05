@@ -603,6 +603,25 @@ export function SettingsPage() {
     settings?.fallbackMessage || currentWorkspace.fallbackMessage || ''
   );
 
+  // Table QR scans are refused while the Dine-In channel is off (it is a separate switch in Business Profile).
+  const savedDineInEnabled = settings?.dineInEnabled ?? currentWorkspace.dineInEnabled ?? true;
+  const [isEnablingDineIn, setIsEnablingDineIn] = useState(false);
+  const handleEnableDineIn = async () => {
+    setIsEnablingDineIn(true);
+    try {
+      const updated = await workspaceApi.updateWorkspace({ dineInEnabled: true });
+      setDineInEnabled(true);
+      queryClient.setQueryData(['workspace-settings', currentWorkspace.id], updated);
+      setWorkspace(updated);
+      queryClient.invalidateQueries({ queryKey: ['workspace-settings', currentWorkspace.id] });
+      toast.success('Dine-In is on. Table QR codes will work now.');
+    } catch (e: any) {
+      toast.error(e?.response?.data?.message || e?.message || 'Could not turn on Dine-In. Please try again.');
+    } finally {
+      setIsEnablingDineIn(false);
+    }
+  };
+
   const handleSaveProfile = async () => {
     setIsSaving(true);
     setSaveError(null);
@@ -1335,6 +1354,26 @@ export function SettingsPage() {
               <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs flex items-center gap-2">
                 <AlertCircle className="w-4 h-4 shrink-0" />
                 <span>{tableSaveError}</span>
+              </div>
+            )}
+
+            {!savedDineInEnabled && (
+              <div role="alert" data-testid="dine-in-off-warning" className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <span className="flex items-start gap-2">
+                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                  <span>
+                    <strong>Dine-In is switched off,</strong> so customers who scan a table QR are told table ordering is unavailable.
+                    Turn it on to let table QR codes work.
+                  </span>
+                </span>
+                <button
+                  type="button"
+                  onClick={handleEnableDineIn}
+                  disabled={isEnablingDineIn}
+                  className="shrink-0 px-3.5 py-2 rounded-lg bg-amber-600 text-white text-xs font-semibold hover:bg-amber-700 disabled:opacity-60"
+                >
+                  {isEnablingDineIn ? 'Turning on…' : 'Turn on Dine-In'}
+                </button>
               </div>
             )}
 
