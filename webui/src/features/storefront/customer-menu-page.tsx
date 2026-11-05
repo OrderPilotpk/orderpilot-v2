@@ -438,11 +438,23 @@ export function CustomerMenuPage({
   const orderingClosed =
     restaurant.isOpen === false && !isDineIn && fulfillmentMode !== "dine_in"
   const [searchQuery, setSearchQuery] = useState("")
+  // Categories with no dishes are not shown (no empty chips, no empty sections).
+  const menuCategories = useMemo(
+    () =>
+      categories
+        .map((category) => ({
+          ...category,
+          itemCount: products.filter((product) => product.categoryId === category.id).length,
+        }))
+        .filter((category) => category.itemCount > 0),
+    [categories, products],
+  )
   const [activeCategoryId, setActiveCategoryId] = useState(
-    categories[0]?.id ?? "",
+    menuCategories[0]?.id ?? "",
   )
   const categoriesRef = useRef<HTMLDivElement>(null)
   const dealsRef = useRef<HTMLDivElement>(null)
+  const [canScrollCategoriesLeft, setCanScrollCategoriesLeft] = useState(false)
   const [canScrollCategoriesRight, setCanScrollCategoriesRight] =
     useState(false)
 
@@ -458,7 +470,7 @@ export function CustomerMenuPage({
     )
   }, [products, searchQuery])
 
-  const visibleCategories = categories
+  const visibleCategories = menuCategories
     .map((category) => ({
       category,
       products: filteredProducts.filter(
@@ -477,6 +489,7 @@ export function CustomerMenuPage({
         categoryContainer.scrollWidth - categoryContainer.clientWidth
       const hasOverflow = maximumScrollLeft > 2
 
+      setCanScrollCategoriesLeft(hasOverflow && categoryContainer.scrollLeft > 2)
       setCanScrollCategoriesRight(
         hasOverflow &&
         categoryContainer.scrollLeft < maximumScrollLeft - 2,
@@ -503,7 +516,7 @@ export function CustomerMenuPage({
       window.removeEventListener("resize", updateCategoryArrows)
       resizeObserver?.disconnect()
     }
-  }, [categories])
+  }, [menuCategories])
 
   const cartItemCount = cartItems.reduce(
     (total, item) => total + item.quantity,
@@ -617,6 +630,7 @@ export function CustomerMenuPage({
           </CardContent>
         </Card>
 
+        {deals.length ? (
         <section className="mb-10" id="exclusive-deals">
           <div className="mb-4 flex items-center justify-between">
             <h2 className="text-xl font-semibold sm:text-2xl">
@@ -674,6 +688,7 @@ export function CustomerMenuPage({
             ))}
           </div>
         </section>
+        ) : null}
         <div className="mb-4 flex w-full flex-col gap-3 sm:flex-row sm:items-center sm:gap-[14px]">
           <div className="relative w-full shrink-0 sm:w-[275px]">
             <SearchIcon
@@ -708,7 +723,7 @@ export function CustomerMenuPage({
               className="flex min-w-0 items-center gap-2.5 overflow-x-auto scroll-smooth [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
               ref={categoriesRef}
             >
-              {categories.map((category) => {
+              {menuCategories.map((category) => {
                 const isActive = activeCategoryId === category.id
 
                 return (
@@ -730,6 +745,19 @@ export function CustomerMenuPage({
                 )
               })}
             </div>
+
+            {canScrollCategoriesLeft ? (
+              <Button
+                aria-label="View previous categories"
+                className="absolute left-0 top-1/2 z-20 size-[38px] -translate-y-1/2 rounded-full border border-[#d8ddd2] bg-white p-0 text-[#26323f] shadow-[0_1px_6px_rgba(15,23,42,0.14)] hover:bg-white hover:text-[#005407]"
+                onClick={() => scrollCategories("left")}
+                size="icon"
+                type="button"
+                variant="outline"
+              >
+                <ChevronLeftIcon className="size-[18px]" strokeWidth={2.25} />
+              </Button>
+            ) : null}
 
             {canScrollCategoriesRight ? (
               <Button
@@ -809,7 +837,10 @@ export function CustomerMenuPage({
 
       <nav
         aria-label="Customer menu navigation"
-        className="fixed inset-x-0 bottom-0 z-50 grid grid-cols-4 rounded-t-2xl border-t border-[#d9e4d6] bg-white px-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] pt-2 shadow-[0_-8px_28px_rgba(15,23,42,0.10)] md:hidden"
+        className={cn(
+          "fixed inset-x-0 bottom-0 z-50 grid rounded-t-2xl border-t border-[#d9e4d6] bg-white px-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] pt-2 shadow-[0_-8px_28px_rgba(15,23,42,0.10)] md:hidden",
+          deals.length ? "grid-cols-4" : "grid-cols-3",
+        )}
       >
         {(
           [
@@ -818,7 +849,7 @@ export function CustomerMenuPage({
             { id: "cart", label: "Cart", icon: ShoppingBasketIcon },
             { id: "account", label: "Account", icon: CircleUserRoundIcon },
           ] as const
-        ).map((tab) => {
+        ).filter((tab) => tab.id !== "deals" || deals.length > 0).map((tab) => {
           const Icon = tab.icon
           const isActive = activeMobileTab === tab.id
 

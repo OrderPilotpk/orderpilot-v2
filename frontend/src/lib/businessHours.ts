@@ -86,3 +86,16 @@ export function weekProblem(week: BusinessHour[]): string | null {
 export function sameWeek(a: BusinessHour[], b: BusinessHour[]): boolean {
   return JSON.stringify(buildWeek(a)) === JSON.stringify(buildWeek(b));
 }
+
+/** True when every day is open with the same opening and closing time (one timing is enough for the whole week). */
+export function isUniformWeek(week: BusinessHour[]): boolean {
+  if (week.length === 0 || week.some((day) => day.is_closed)) return false;
+  const [first] = week;
+
+  return week.every((day) => day.open_time === first.open_time && day.close_time === first.close_time);
+}
+
+/** The same opening and closing time on all seven days, every day open. */
+export function weekWithSameTimes(week: BusinessHour[], openTime: string, closeTime: string): BusinessHour[] {
+  return week.map((day) => ({ ...day, open_time: openTime, close_time: closeTime, is_closed: false }));
+}

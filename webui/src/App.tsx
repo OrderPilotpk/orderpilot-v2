@@ -70,6 +70,8 @@ type TableQrState = "none" | "validating" | "valid" | "invalid" | "error"
 type TableQrValidation = {
   key: string
   state: Exclude<TableQrState, "none" | "validating">
+  /** Error code from the API when the QR was rejected (e.g. DINE_IN_DISABLED). */
+  code?: string
 }
 
 function formatDetails(item: {
@@ -188,7 +190,17 @@ function TableQrValidationLoading() {
   )
 }
 
-function InvalidTableQr({ temporary, onRetry }: { temporary: boolean; onRetry: () => void }) {
+function invalidTableQrMessage(code?: string) {
+  if (code === "DINE_IN_DISABLED") {
+    return "Table ordering is switched off for this restaurant right now. Please ask restaurant staff for assistance."
+  }
+  if (code === "NOT_FOUND" || code === "RESTAURANT_NOT_FOUND") {
+    return "We could not find this restaurant. Please ask restaurant staff for assistance."
+  }
+  return "This table QR is no longer active. Please ask restaurant staff for assistance."
+}
+
+function InvalidTableQr({ temporary, onRetry, code }: { temporary: boolean; onRetry: () => void; code?: string }) {
   return (
     <div className="flex min-h-svh items-center justify-center px-4 bg-[#f1fcf1]">
       <Card className="w-full max-w-md border-rose-200 bg-white">
@@ -201,7 +213,7 @@ function InvalidTableQr({ temporary, onRetry }: { temporary: boolean; onRetry: (
           <p>
             {temporary
               ? "We couldn't verify this table right now. Please try again."
-              : "This table QR is no longer active. Please ask restaurant staff for assistance."}
+              : invalidTableQrMessage(code)}
           </p>
           {temporary && (
             <Button onClick={onRetry} className="w-full bg-[#16A34A] hover:bg-[#15803D] text-white rounded-xl">
@@ -491,11 +503,12 @@ function StoreApp() {
       .then(() => {
         if (isMounted) setTableQrValidation({ key: tableQrValidationKey, state: "valid" })
       })
-      .catch((error: { status?: number }) => {
+      .catch((error: { status?: number; code?: string }) => {
         if (!isMounted) return
         setTableQrValidation({
           key: tableQrValidationKey,
           state: error.status && error.status >= 400 && error.status < 500 ? "invalid" : "error",
+          code: error.code,
         })
       })
 
@@ -930,7 +943,7 @@ function StoreApp() {
   if (tableVisitState === "ended") return <div className="flex min-h-svh items-center justify-center px-4"><Card className="w-full max-w-md"><CardHeader><CardTitle>Table visit ended</CardTitle></CardHeader><CardContent className="space-y-3 text-[#59635a]"><p>Thanks for dining with us.</p><p>Scan the table QR again to start a new visit.</p></CardContent></Card></div>
   if (tableVisitState === "recovery") return <div className="flex min-h-svh items-center justify-center px-4"><Card className="w-full max-w-md"><CardHeader><CardTitle>Table {tableNumber} visit unavailable</CardTitle></CardHeader><CardContent className="space-y-4 text-[#59635a]">{isSanitizedTableVisit ? <p>This table visit needs to be reopened from the table QR. Scan the QR code on your table again, or ask restaurant staff for help.</p> : <><p>An active table session already exists. To protect the current guest&apos;s order, this QR alone cannot open the visit.</p><Button onClick={() => setTableQrRetry((count) => count + 1)}>Try Again</Button><p className="text-sm">Ask restaurant staff for help.</p></>}</CardContent></Card></div>
   if (!isSanitizedTableVisit && hasTableQrParams && tableQrState === "validating") return <TableQrValidationLoading />
-  if (!isSanitizedTableVisit && hasTableQrParams && tableQrState === "invalid") return <InvalidTableQr temporary={false} onRetry={() => undefined} />
+  if (!isSanitizedTableVisit && hasTableQrParams && tableQrState === "invalid") return <InvalidTableQr temporary={false} onRetry={() => undefined} code={tableQrValidation?.code} />
   if (!isSanitizedTableVisit && hasTableQrParams && tableQrState === "error") {
     return <InvalidTableQr temporary onRetry={() => setTableQrRetry((count) => count + 1)} />
   }

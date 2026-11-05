@@ -185,9 +185,12 @@ export async function validateTableQr(
   const json = await res.json().catch(() => ({}))
 
   if (!res.ok) {
-    const error = new Error(json.message || "This table QR is no longer active.") as Error & { status?: number }
-    error.status = res.status
-    throw error
+    // The API sends { error: { code, message } }; keep the code so the page can say why.
+    throw new StorefrontApiError(
+      json.error?.message || json.message || "This table QR is no longer active.",
+      res.status,
+      json.error?.code,
+    )
   }
 
   return json.data
