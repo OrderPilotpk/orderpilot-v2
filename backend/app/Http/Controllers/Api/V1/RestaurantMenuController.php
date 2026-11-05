@@ -112,7 +112,6 @@ class RestaurantMenuController extends Controller
             'name' => 'required|string|max:255',
             'description' => 'nullable|string',
             'price' => 'required|numeric|min:0',
-            'image_url' => 'nullable|string',
             'is_available' => 'nullable|boolean',
             'is_addon' => 'nullable|boolean',
             'sort_order' => 'nullable|integer',
@@ -137,10 +136,6 @@ class RestaurantMenuController extends Controller
             'prep_time_minutes' => 'nullable|integer|min:0',
             'aiDetails' => 'nullable|array',
         ]);
-
-        if ($request->has('image_url')) {
-            $validated['image_url'] = ! empty(trim((string) $request->input('image_url'))) ? trim((string) $request->input('image_url')) : null;
-        }
 
         if ($request->has('aiDetails') && is_array($request->input('aiDetails'))) {
             $ai = $request->input('aiDetails');
@@ -184,7 +179,6 @@ class RestaurantMenuController extends Controller
             'name' => 'sometimes|string|max:255',
             'description' => 'nullable|string',
             'price' => 'sometimes|numeric|min:0',
-            'image_url' => 'nullable|string',
             'is_available' => 'sometimes|boolean',
             'is_addon' => 'sometimes|boolean',
             'sort_order' => 'sometimes|integer',
@@ -211,10 +205,6 @@ class RestaurantMenuController extends Controller
             'last_updated_at' => 'nullable|string',
             'aiDetails' => 'nullable|array',
         ]);
-
-        if ($request->has('image_url')) {
-            $validated['image_url'] = ! empty(trim((string) $request->input('image_url'))) ? trim((string) $request->input('image_url')) : null;
-        }
 
         if ($request->has('aiDetails') && is_array($request->input('aiDetails'))) {
             $ai = $request->input('aiDetails');
@@ -319,7 +309,6 @@ class RestaurantMenuController extends Controller
             'items.*.category_id' => 'nullable|string',
             'items.*.categoryName' => 'nullable|string',
             'items.*.description' => 'nullable|string',
-            'items.*.image_url' => 'nullable|string',
             'items.*.is_available' => 'nullable|boolean',
             'items.*.is_addon' => 'nullable|boolean',
             'items.*.sort_order' => 'nullable|integer',

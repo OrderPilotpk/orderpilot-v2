@@ -12,6 +12,7 @@ use App\Http\Controllers\Api\V1\KnowledgeController;
 use App\Http\Controllers\Api\V1\KdsController;
 use App\Http\Controllers\Api\V1\KitchenStationController;
 use App\Http\Controllers\Api\V1\MenuFlyerController;
+use App\Http\Controllers\Api\V1\MenuItemImageController;
 use App\Http\Controllers\Api\V1\MetaConnectController;
 use App\Http\Controllers\Api\V1\MetaWebhookController;
 use App\Http\Controllers\Api\V1\RestaurantDealController;
@@ -63,6 +64,9 @@ Route::prefix('v1')->group(function () {
         Route::post('orders/{id}/start-preparing', [KdsController::class, 'startPreparing']);
         Route::post('orders/{id}/mark-ready', [KdsController::class, 'markReady']);
     });
+
+    // A dish's picture (public: the web menu and table QR menu show it). The address carries ?v=, so it is cached for a year.
+    Route::get('media/menu-items/{id}', [MenuItemImageController::class, 'show'])->middleware('throttle:1200,1');
 
     // Public Customer Storefront
     Route::prefix('storefront')->group(function () {
@@ -351,6 +355,8 @@ Route::prefix('v1')->group(function () {
                     Route::patch('menu/categories/{id}', [RestaurantMenuController::class, 'updateCategory']);
                     Route::delete('menu/categories/{id}', [RestaurantMenuController::class, 'destroyCategory']);
                     Route::post('menu', [RestaurantMenuController::class, 'store']);
+                    Route::post('menu/{id}/image', [MenuItemImageController::class, 'store']);
+                    Route::delete('menu/{id}/image', [MenuItemImageController::class, 'destroy']);
                     Route::patch('menu/{id}', [RestaurantMenuController::class, 'update']);
                     Route::delete('menu/{id}', [RestaurantMenuController::class, 'destroy']);
 

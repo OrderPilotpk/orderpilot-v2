@@ -195,7 +195,6 @@ export const catalogApi = {
         name: item.name,
         description: item.description,
         price: item.price,
-        image_url: item.imageUrl && item.imageUrl.trim() ? item.imageUrl.trim() : null,
         is_available: item.isAvailable,
         is_addon: Boolean(item.is_addon ?? (item as any).isAddon ?? false),
         aliases: item.aiDetails?.aliases || item.aliases || [],
@@ -224,14 +223,24 @@ export const catalogApi = {
     return created;
   },
 
+  /** Uploads the dish picture (already shrunk by prepareMenuImage); returns the address every screen uses. */
+  uploadMenuItemImage: async (id: string, file: File): Promise<string | null> => {
+    const body = new FormData();
+    body.append('image', file);
+    const res = await apiClient<ApiResponse<{ image_url: string | null }>>(`/restaurant/menu/${id}/image`, { method: 'POST', body });
+    return res.data?.image_url ?? null;
+  },
+
+  deleteMenuItemImage: async (id: string): Promise<string | null> => {
+    const res = await apiClient<ApiResponse<{ image_url: string | null }>>(`/restaurant/menu/${id}/image`, { method: 'DELETE' });
+    return res.data?.image_url ?? null;
+  },
+
   updateMenuItem: async (id: string, updates: Partial<MenuItem>): Promise<MenuItem> => {
     const payload: Record<string, any> = {};
     if (updates.name !== undefined) payload.name = updates.name;
     if (updates.description !== undefined) payload.description = updates.description;
     if (updates.price !== undefined) payload.price = updates.price;
-    if (updates.imageUrl !== undefined) {
-      payload.image_url = updates.imageUrl && updates.imageUrl.trim() ? updates.imageUrl.trim() : null;
-    }
     if (updates.isAvailable !== undefined) payload.is_available = updates.isAvailable;
     if (updates.is_addon !== undefined) payload.is_addon = updates.is_addon;
     if ((updates as any).isAddon !== undefined) payload.is_addon = (updates as any).isAddon;
