@@ -7,7 +7,7 @@ export type StorefrontCatalog = {
     currency: string
     currencyLabel: string
     address: string
-    rating: number
+    rating?: number | null
     isOpen: boolean
     imageUrl?: string | null
     heroImageUrl?: string | null

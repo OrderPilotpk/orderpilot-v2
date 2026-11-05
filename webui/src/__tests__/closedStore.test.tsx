@@ -168,3 +168,31 @@ describe("Closed restaurant (online ordering)", () => {
     })
   })
 })
+
+describe("Restaurant rating and logo", () => {
+  afterEach(cleanup)
+  const props = {
+    categories: [{ id: "cat-1", name: "Burgers", itemCount: 1 }],
+    products: [product],
+    deals: [],
+    cartItems: [],
+  }
+
+  it("shows no stars when the restaurant has no rating", () => {
+    const { container } = render(
+      <CustomerMenuPage {...props} restaurant={{ ...restaurant(true), rating: null }} />,
+    )
+    expect(container.querySelector("svg.lucide-star")).toBeNull()
+    expect(screen.queryByText(/\(\d\.\d\)/)).toBeNull()
+  })
+
+  it("shows the rating when there is one", () => {
+    render(<CustomerMenuPage {...props} restaurant={{ ...restaurant(true), rating: 4.5 }} />)
+    expect(screen.getByText("(4.5)")).toBeTruthy()
+  })
+
+  it("uses the first-letter avatar when the restaurant has no logo", () => {
+    render(<CustomerMenuPage {...props} restaurant={{ ...restaurant(true), imageUrl: null }} />)
+    expect(screen.getByRole("img", { name: "Burger Joint" }).textContent).toBe("B")
+  })
+})

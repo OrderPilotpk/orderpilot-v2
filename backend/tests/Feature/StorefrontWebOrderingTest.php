@@ -35,6 +35,21 @@ class StorefrontWebOrderingTest extends TestCase
         $this->item = MenuItem::create(['business_id' => $this->business->id, 'category_id' => $category->id, 'name' => 'Family Platter', 'price' => 1760, 'is_available' => true]);
     }
 
+    public function test_menu_does_not_invent_a_rating_or_stock_photo_for_a_restaurant_without_them(): void
+    {
+        $this->getJson('/api/v1/storefront/latifabad-kitchen/menu')
+            ->assertOk()
+            ->assertJsonPath('data.restaurant.rating', null)
+            ->assertJsonPath('data.restaurant.imageUrl', null)
+            ->assertJsonPath('data.restaurant.heroImageUrl', null);
+
+        $this->business->update(['metadata' => array_merge($this->business->metadata ?? [], ['rating' => 4.5])]);
+
+        $this->getJson('/api/v1/storefront/latifabad-kitchen/menu')
+            ->assertOk()
+            ->assertJsonPath('data.restaurant.rating', 4.5);
+    }
+
     public function test_latifabad_quote_order_and_tracking_share_the_persisted_financial_snapshot(): void
     {
         $address = 'House 456/c unit 5 latifabad hyderabad';

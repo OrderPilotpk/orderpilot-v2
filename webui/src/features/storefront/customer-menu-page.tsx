@@ -31,7 +31,7 @@ type RestaurantSummary = {
   imageUrl?: string | null
   address: string
   phone: string
-  rating: number
+  rating?: number | null
   isOpen?: boolean | null
   deliveryEnabled?: boolean
   takeawayEnabled?: boolean
@@ -583,23 +583,25 @@ export function CustomerMenuPage({
                   <PhoneIcon className="size-4" />
                   {restaurant.phone}
                 </a>
-                <span className="inline-flex items-center gap-1.5">
-                  <span className="inline-flex text-amber-400">
-                    {Array.from({ length: 5 }).map((_, index) => (
-                      <StarIcon
-                        className={cn(
-                          "size-4",
-                          index < Math.round(restaurant.rating) &&
-                          "fill-current",
-                        )}
-                        key={index}
-                      />
-                    ))}
+                {typeof restaurant.rating === "number" ? (
+                  <span className="inline-flex items-center gap-1.5">
+                    <span className="inline-flex text-amber-400">
+                      {Array.from({ length: 5 }).map((_, index) => (
+                        <StarIcon
+                          className={cn(
+                            "size-4",
+                            index < Math.round(restaurant.rating as number) &&
+                            "fill-current",
+                          )}
+                          key={index}
+                        />
+                      ))}
+                    </span>
+                    <span className="text-xs font-medium">
+                      ({restaurant.rating.toFixed(1)})
+                    </span>
                   </span>
-                  <span className="text-xs font-medium">
-                    ({restaurant.rating.toFixed(1)})
-                  </span>
-                </span>
+                ) : null}
               </div>
             </div>
           </CardContent>
