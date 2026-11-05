@@ -403,6 +403,20 @@ function StoreApp() {
   const isSessionOrdering = tableVisitState === "ordering"
   const isDineInMode = tableQrState === "valid" || isSessionOrdering
 
+  const documentTitle = storeCatalog?.restaurant.name
+    ? isDineInMode && tableNumber
+      ? `Table ${tableNumber} | ${storeCatalog.restaurant.name}`
+      : `${storeCatalog.restaurant.name} | Menu`
+    : null
+  useEffect(() => {
+    if (!documentTitle) return
+    const previousTitle = document.title
+    document.title = documentTitle
+    return () => {
+      document.title = previousTitle
+    }
+  }, [documentTitle])
+
   const effectiveFulfillmentMode: "delivery" | "pickup" | "dine_in" = useMemo(() => {
     if (isDineInMode) return "dine_in"
     const deliveryEnabled = storeCatalog?.restaurant.deliveryEnabled ?? true

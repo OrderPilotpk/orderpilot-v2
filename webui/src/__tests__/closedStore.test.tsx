@@ -196,3 +196,27 @@ describe("Restaurant rating and logo", () => {
     expect(screen.getByRole("img", { name: "Burger Joint" }).textContent).toBe("B")
   })
 })
+
+describe("Page title", () => {
+  beforeEach(() => {
+    vi.restoreAllMocks()
+    document.title = "Order online"
+  })
+  afterEach(cleanup)
+
+  it("is set from the loaded restaurant name", async () => {
+    mockFetch(true)
+    window.history.pushState({}, "", "/")
+    render(<App />)
+    await waitFor(() => expect(document.title).toBe("Burger Joint | Menu"))
+  })
+
+  it("shows the table number in table mode and is restored on unmount", async () => {
+    mockFetch(true)
+    window.history.pushState({}, "", "/?table=07&table_token=valid_token")
+    const { unmount } = render(<App />)
+    await waitFor(() => expect(document.title).toBe("Table 07 | Burger Joint"))
+    unmount()
+    expect(document.title).toBe("Order online")
+  })
+})
