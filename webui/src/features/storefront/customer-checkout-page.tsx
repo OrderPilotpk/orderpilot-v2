@@ -30,6 +30,7 @@ import {
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
+import { DishImage } from "@/components/dish-image"
 import { cn } from "@/lib/utils"
 
 type CheckoutPaymentMethod = "cash_on_delivery" | "bank_transfer"
@@ -45,7 +46,7 @@ type CheckoutOrderItem = {
   id: string
   name: string
   details?: string
-  imageUrl: string
+  imageUrl?: string | null
   quantity: number
   unitPrice: number
 }
@@ -61,6 +62,8 @@ type PlaceCustomerOrderPayload = {
   customer: CheckoutCustomerDetails
   paymentMethod: CheckoutPaymentMethod
   paymentReceipt: File | null
+  /** Optional note for the whole order (empty string when not given). */
+  notes: string
   items: CheckoutOrderItem[]
   subtotal: number
   deliveryFee: number
@@ -80,6 +83,7 @@ type CustomerCheckoutPageProps = {
   isLocating?: boolean
   isSubmitting?: boolean
   isWebOrderingDisabled?: boolean
+  isRestaurantClosed?: boolean
   isDineIn?: boolean
   fulfillmentMode?: "delivery" | "pickup" | "dine_in"
   isSupplementalOrder?: boolean
@@ -100,6 +104,7 @@ type CheckoutErrors = Partial<
 >
 
 const DEFAULT_ITEMS: CheckoutOrderItem[] = []
+const MAX_ORDER_NOTE_LENGTH = 500
 
 const ACCEPTED_RECEIPT_TYPES = [
   "image/jpeg",
@@ -133,6 +138,7 @@ export function CustomerCheckoutPage({
   isLocating = false,
   isSubmitting = false,
   isWebOrderingDisabled = false,
+  isRestaurantClosed = false,
   isDineIn = false,
   fulfillmentMode = "delivery",
   isSupplementalOrder = false,
@@ -155,6 +161,7 @@ export function CustomerCheckoutPage({
   const [paymentMethod, setPaymentMethod] =
     useState<CheckoutPaymentMethod>(initialPaymentMethod)
   const [receipt, setReceipt] = useState<File | null>(null)
+  const [orderNote, setOrderNote] = useState("")
   const [errors, setErrors] = useState<CheckoutErrors>({})
   const [copiedField, setCopiedField] = useState<
     "accountNumber" | "iban" | null
@@ -280,6 +287,7 @@ export function CustomerCheckoutPage({
       },
       paymentMethod: isDineIn ? "cash_on_delivery" : paymentMethod,
       paymentReceipt: (!isDineIn && paymentMethod === "bank_transfer") ? receipt : null,
+      notes: orderNote.trim(),
       items,
       subtotal,
       deliveryFee: isDineIn || isPickup ? 0 : quotedFee,
@@ -309,6 +317,15 @@ export function CustomerCheckoutPage({
           <h1 className="mb-8 text-2xl font-semibold tracking-tight sm:text-[30px] sm:leading-[38px]">
             Checkout
           </h1>
+        )}
+
+        {isRestaurantClosed && !isDineIn && (
+          <div
+            className="mb-8 rounded-xl border border-amber-300 bg-amber-50 p-5 text-sm font-medium text-amber-900 shadow-sm"
+            role="status"
+          >
+            We are closed right now. You can look at the menu, but online orders are paused until we open.
+          </div>
         )}
 
         {isWebOrderingDisabled && !isDineIn && (
@@ -705,6 +722,26 @@ export function CustomerCheckoutPage({
               </CardContent>
             </Card>
 
+            <Card className="gap-0 rounded-xl border border-[#bfcab8] bg-white py-0 shadow-none">
+              <CardContent className="space-y-2 px-5 py-5 sm:px-6">
+                <label className="text-sm font-semibold text-[#141e17]" htmlFor={`${formId}-order-note`}>
+                  Note for the restaurant (optional)
+                </label>
+                <textarea
+                  className="min-h-20 w-full resize-y rounded-[10px] border border-[#cbd8c7] bg-white px-4 py-3 text-base text-slate-950 outline-none transition placeholder:text-slate-500 focus:border-[#196E19] focus:ring-[3px] focus:ring-[#196E19]/20 md:text-sm"
+                  id={`${formId}-order-note`}
+                  maxLength={MAX_ORDER_NOTE_LENGTH}
+                  onChange={(event) => setOrderNote(event.target.value)}
+                  placeholder="e.g. no onions, ring the bell"
+                  rows={2}
+                  value={orderNote}
+                />
+                <p className="text-right text-xs text-[#40493c]">
+                  {orderNote.length}/{MAX_ORDER_NOTE_LENGTH}
+                </p>
+              </CardContent>
+            </Card>
+
           </div>
 
           <aside className="lg:sticky lg:top-6 lg:col-span-5">
@@ -722,7 +759,7 @@ export function CustomerCheckoutPage({
                       key={item.id}
                     >
                       <div className="flex min-w-0 items-center gap-4">
-                        <img
+                        <DishImage
                           alt={item.name}
                           className="size-16 shrink-0 rounded-lg object-cover"
                           src={item.imageUrl}
@@ -788,7 +825,7 @@ export function CustomerCheckoutPage({
 
                 <Button
                   className="h-14 w-full rounded-xl text-lg font-semibold shadow-md"
-                  disabled={!items.length || isSubmitting || (isWebOrderingDisabled && !isDineIn) || (!isDineIn && !isPickup && (quoteState !== "valid" || (quote?.minimumOrder !== null && quote?.minimumOrder !== undefined && subtotal < quote.minimumOrder)))}
+                  disabled={!items.length || isSubmitting || (isRestaurantClosed && !isDineIn) || (isWebOrderingDisabled && !isDineIn) || (!isDineIn && !isPickup && (quoteState !== "valid" || (quote?.minimumOrder !== null && quote?.minimumOrder !== undefined && subtotal < quote.minimumOrder)))}
                   type="submit"
                 >
                   {isSubmitting ? (
@@ -798,7 +835,7 @@ export function CustomerCheckoutPage({
                   )}
                   {isSubmitting
                     ? "Placing Order..."
-                    : isWebOrderingDisabled && !isDineIn
+                    : (isWebOrderingDisabled || isRestaurantClosed) && !isDineIn
                     ? "Ordering Unavailable"
                     : `${isSupplementalOrder ? "Place Additional Order" : "Place Order"} • ${formatMoney(isDineIn ? subtotal + tax : total, currencyLabel)}`}
                 </Button>

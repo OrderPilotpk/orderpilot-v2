@@ -280,6 +280,51 @@ class MetaCloudGateway implements WhatsAppGateway
         }
     }
 
+    /**
+     * Shows "typing…" in the customer's WhatsApp while the bot works on the reply, and marks their message as read.
+     * Meta keeps the indicator until a message is sent or 25 seconds pass. Best effort: never throws, never delays
+     * the reply for more than a few seconds.
+     */
+    public function showTyping(WhatsAppConnection $connection, string $inboundWhatsAppMessageId): bool
+    {
+        $token = $connection->meta_access_token;
+        if (empty($token) || str_starts_with((string) $token, 'meta_access_token_')) {
+            $token = env('META_SYSTEM_USER_TOKEN');
+        }
+        if (empty($connection->meta_phone_number_id) || empty($token) || $inboundWhatsAppMessageId === '') {
+            return false;
+        }
+
+        // The typing indicator is newer than the version used for sending; it needs a recent Graph API version.
+        $version = env('META_TYPING_GRAPH_API_VERSION', 'v23.0');
+
+        try {
+            $response = Http::timeout(3)
+                ->withToken($token)
+                ->post("https://graph.facebook.com/{$version}/{$connection->meta_phone_number_id}/messages", [
+                    'messaging_product' => 'whatsapp',
+                    'status' => 'read',
+                    'message_id' => $inboundWhatsAppMessageId,
+                    'typing_indicator' => ['type' => 'text'],
+                ]);
+
+            // One line per call, so "no typing on the phone" can be told apart from "Meta refused" in the logs.
+            Log::info($response->successful() ? 'Meta typing indicator sent' : 'Meta typing indicator was not accepted', [
+                'connection_id' => $connection->id,
+                'graph_version' => $version,
+                'http_status' => $response->status(),
+                'meta_error_code' => $response->json('error.code'),
+                'meta_error_message' => SensitiveDataRedactor::redact(mb_substr((string) $response->json('error.message'), 0, 200)),
+            ]);
+
+            return $response->successful();
+        } catch (\Throwable $e) {
+            Log::info('Meta typing indicator failed', ['connection_id' => $connection->id, 'error' => class_basename($e)]);
+
+            return false;
+        }
+    }
+
     public const TOKEN_INVALID_PREFIX = 'META_TOKEN_INVALID';
 
     private function markTokenInvalid(WhatsAppConnection $connection, string $metaMessage): void

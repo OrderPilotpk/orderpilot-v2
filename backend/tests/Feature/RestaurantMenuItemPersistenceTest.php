@@ -184,11 +184,11 @@ class RestaurantMenuItemPersistenceTest extends TestCase
     }
 
     /**
-     * TEST C & D: Image URL Change and Removal (Existing URL -> Replace URL -> Reopen -> Clear URL -> DB image_url null -> Reopen empty)
+     * TEST C & D: pictures are uploaded now (see MenuItemImageUploadTest). A link in the request is ignored, and a
+     * link stored earlier keeps showing.
      */
-    public function test_image_change_and_removal_database_round_trip(): void
+    public function test_a_link_in_the_request_is_ignored_and_an_old_link_stays(): void
     {
-        // 1. Create with initial image URL
         $createRes = $this->withHeader('Authorization', "Bearer {$this->token}")
             ->withHeader('X-Business-Id', $this->business->id)
             ->postJson('/api/v1/restaurant/menu', [
@@ -197,50 +197,16 @@ class RestaurantMenuItemPersistenceTest extends TestCase
                 'price' => 1200.00,
                 'image_url' => 'https://images.unsplash.com/photo-1568901346375-23c9450c58cd',
             ]);
-
         $itemId = $createRes->json('data.id');
-        $this->assertDatabaseHas('menu_items', [
-            'id' => $itemId,
-            'image_url' => 'https://images.unsplash.com/photo-1568901346375-23c9450c58cd',
-        ]);
+        $this->assertNull(MenuItem::find($itemId)->image_url);
 
-        // 2. Replace URL with new URL
+        MenuItem::whereKey($itemId)->update(['image_url' => 'https://images.unsplash.com/photo-1568901346375-23c9450c58cd']);
         $updateRes = $this->withHeader('Authorization', "Bearer {$this->token}")
             ->withHeader('X-Business-Id', $this->business->id)
-            ->patchJson("/api/v1/restaurant/menu/{$itemId}", [
-                'image_url' => 'https://images.unsplash.com/photo-1513104890138-7c749659a591',
-            ]);
+            ->patchJson("/api/v1/restaurant/menu/{$itemId}", ['image_url' => null, 'name' => 'Fajita Pizza Large']);
 
         $updateRes->assertStatus(200);
-        $this->assertEquals('https://images.unsplash.com/photo-1513104890138-7c749659a591', $updateRes->json('data.image_url'));
-
-        // Reopen: verify replaced URL
-        $reopenRes = $this->withHeader('Authorization', "Bearer {$this->token}")
-            ->withHeader('X-Business-Id', $this->business->id)
-            ->getJson("/api/v1/restaurant/menu/{$itemId}");
-
-        $this->assertEquals('https://images.unsplash.com/photo-1513104890138-7c749659a591', $reopenRes->json('data.image_url'));
-
-        // 3. Clear image URL: send null
-        $clearRes = $this->withHeader('Authorization', "Bearer {$this->token}")
-            ->withHeader('X-Business-Id', $this->business->id)
-            ->patchJson("/api/v1/restaurant/menu/{$itemId}", [
-                'image_url' => null,
-            ]);
-
-        $clearRes->assertStatus(200);
-        $this->assertNull($clearRes->json('data.image_url'));
-
-        // 4. Verify DB has NULL
-        $dbItem = MenuItem::find($itemId);
-        $this->assertNull($dbItem->image_url);
-
-        // 5. Reopen: verify field is null
-        $reopenAfterClear = $this->withHeader('Authorization', "Bearer {$this->token}")
-            ->withHeader('X-Business-Id', $this->business->id)
-            ->getJson("/api/v1/restaurant/menu/{$itemId}");
-
-        $this->assertNull($reopenAfterClear->json('data.image_url'));
+        $this->assertEquals('https://images.unsplash.com/photo-1568901346375-23c9450c58cd', $updateRes->json('data.image_url'));
     }
 
     /**

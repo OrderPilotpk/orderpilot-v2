@@ -20,6 +20,7 @@ import {
 import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
+import { DishImage, RestaurantLogo } from "@/components/dish-image"
 import { cn } from "@/lib/utils"
 
 type FulfillmentMode = "delivery" | "pickup" | "dine_in"
@@ -27,11 +28,11 @@ type MobileMenuTab = "menu" | "deals" | "cart" | "account"
 
 type RestaurantSummary = {
   name: string
-  imageUrl: string
+  imageUrl?: string | null
   address: string
   phone: string
-  rating: number
-  isOpen: boolean
+  rating?: number | null
+  isOpen?: boolean | null
   deliveryEnabled?: boolean
   takeawayEnabled?: boolean
 }
@@ -48,7 +49,7 @@ type MenuProduct = {
   name: string
   description: string
   price: number
-  imageUrl: string
+  imageUrl?: string | null
   variations?: string[]
   variants?: Array<{ id: string; name: string; price: number }>
   addOns?: Array<{ id: string; name: string; price: number; imageUrl?: string }>
@@ -59,7 +60,7 @@ type MenuDeal = {
   id: string
   title: string
   description: string
-  imageUrl: string
+  imageUrl?: string | null
   price?: number
   originalPrice?: number
   badge?: string
@@ -68,14 +69,14 @@ type MenuDeal = {
     name: string
     quantity?: number
     description?: string
-    imageUrl?: string
+    imageUrl?: string | null
   }>
   terms?: string[]
   frequentlyBoughtTogether?: Array<{
     id: string
     name: string
     price: number
-    imageUrl?: string
+    imageUrl?: string | null
   }>
 }
 
@@ -84,7 +85,7 @@ type CustomerCartItem = {
   productId: string
   name: string
   details?: string
-  imageUrl: string
+  imageUrl?: string | null
   price: number
   quantity: number
   variantId?: string
@@ -111,9 +112,15 @@ type CustomerMenuPageProps = {
   onCartItemRemove?: (item: CustomerCartItem) => void
   onCartItemQuantityChange?: (item: CustomerCartItem, quantity: number) => void
   onCheckout?: () => void
+  /** Shown as a "Track my last order" link when set. */
+  onTrackLastOrder?: () => void
   onMobileTabChange?: (tab: MobileMenuTab) => void
   className?: string
 }
+
+const CLOSED_TITLE = "We are closed right now. Online orders are paused until we open."
+const CLOSED_BANNER =
+  "We are closed right now. You can look at the menu, but online orders are paused until we open."
 
 function formatMoney(amount: number, currencyLabel: string) {
   return `${currencyLabel} ${Math.round(amount).toLocaleString("en-PK")}`
@@ -124,7 +131,9 @@ function ProductCard({
   currencyLabel,
   onSelect,
   onAdd,
+  orderingClosed = false,
 }: {
+  orderingClosed?: boolean
   product: MenuProduct
   currencyLabel: string
   onSelect?: (product: MenuProduct) => void
@@ -136,10 +145,9 @@ function ProductCard({
       onClick={() => onSelect?.(product)}
     >
       <div className="relative aspect-16/10 w-full overflow-hidden bg-[#f4f7f4]">
-        <img
+        <DishImage
           alt={product.name}
           className="size-full object-cover transition-transform duration-300 group-hover:scale-105"
-          loading="lazy"
           src={product.imageUrl}
         />
         {product.badge ? (
@@ -174,8 +182,11 @@ function ProductCard({
           </p>
 
           <Button
+            aria-disabled={orderingClosed || undefined}
             aria-label={`Add ${product.name} to cart`}
             className="size-9 rounded-lg shadow-sm transition-transform hover:scale-105"
+            disabled={orderingClosed}
+            title={orderingClosed ? CLOSED_TITLE : undefined}
             onClick={(event) => {
               event.stopPropagation()
               onAdd?.(product)
@@ -203,7 +214,10 @@ function CartSummary({
   onCheckout,
   isDineIn,
   tableNumber,
-}: Pick<
+  orderingClosed = false,
+}: {
+  orderingClosed?: boolean
+} & Pick<
   CustomerMenuPageProps,
   | "restaurant"
   | "cartItems"
@@ -279,7 +293,7 @@ function CartSummary({
         {items.length ? (
           items.map((item) => (
             <div className="flex items-center gap-3" key={item.id}>
-              <img
+              <DishImage
                 alt={item.name}
                 className="size-14 shrink-0 rounded-lg object-cover"
                 src={item.imageUrl}
@@ -382,7 +396,9 @@ function CartSummary({
 
         <Button
           className="h-12 w-full rounded-lg text-base font-semibold"
-          disabled={!items.length || isBothChannelsDisabled}
+          aria-disabled={orderingClosed || undefined}
+          disabled={!items.length || isBothChannelsDisabled || orderingClosed}
+          title={orderingClosed ? CLOSED_TITLE : undefined}
           onClick={onCheckout}
           type="button"
         >
@@ -413,15 +429,32 @@ export function CustomerMenuPage({
   onCartItemRemove,
   onCartItemQuantityChange,
   onCheckout,
+  onTrackLastOrder,
   onMobileTabChange,
   className,
 }: CustomerMenuPageProps) {
+  // Only delivery/pickup web ordering is paused by opening hours; table guests
+  // are never blocked and a missing schedule (isOpen null) is not "closed".
+  const orderingClosed =
+    restaurant.isOpen === false && !isDineIn && fulfillmentMode !== "dine_in"
   const [searchQuery, setSearchQuery] = useState("")
+  // Categories with no dishes are not shown (no empty chips, no empty sections).
+  const menuCategories = useMemo(
+    () =>
+      categories
+        .map((category) => ({
+          ...category,
+          itemCount: products.filter((product) => product.categoryId === category.id).length,
+        }))
+        .filter((category) => category.itemCount > 0),
+    [categories, products],
+  )
   const [activeCategoryId, setActiveCategoryId] = useState(
-    categories[0]?.id ?? "",
+    menuCategories[0]?.id ?? "",
   )
   const categoriesRef = useRef<HTMLDivElement>(null)
   const dealsRef = useRef<HTMLDivElement>(null)
+  const [canScrollCategoriesLeft, setCanScrollCategoriesLeft] = useState(false)
   const [canScrollCategoriesRight, setCanScrollCategoriesRight] =
     useState(false)
 
@@ -437,7 +470,7 @@ export function CustomerMenuPage({
     )
   }, [products, searchQuery])
 
-  const visibleCategories = categories
+  const visibleCategories = menuCategories
     .map((category) => ({
       category,
       products: filteredProducts.filter(
@@ -456,6 +489,7 @@ export function CustomerMenuPage({
         categoryContainer.scrollWidth - categoryContainer.clientWidth
       const hasOverflow = maximumScrollLeft > 2
 
+      setCanScrollCategoriesLeft(hasOverflow && categoryContainer.scrollLeft > 2)
       setCanScrollCategoriesRight(
         hasOverflow &&
         categoryContainer.scrollLeft < maximumScrollLeft - 2,
@@ -482,7 +516,7 @@ export function CustomerMenuPage({
       window.removeEventListener("resize", updateCategoryArrows)
       resizeObserver?.disconnect()
     }
-  }, [categories])
+  }, [menuCategories])
 
   const cartItemCount = cartItems.reduce(
     (total, item) => total + item.quantity,
@@ -520,13 +554,27 @@ export function CustomerMenuPage({
       )}
     >
       <main className="mx-auto w-full max-w-[1340px] px-3 py-6 sm:px-4 lg:px-3 lg:py-8">
-
+        {orderingClosed ? (
+          <div
+            className="mb-6 rounded-xl border border-amber-300 bg-amber-50 px-5 py-4 text-sm font-medium text-amber-900"
+            role="status"
+          >
+            {CLOSED_BANNER}
+          </div>
+        ) : null}
+        {onTrackLastOrder ? (
+          <div className="mb-6">
+            <Button onClick={onTrackLastOrder} type="button" variant="outline">
+              Track my last order
+            </Button>
+          </div>
+        ) : null}
 
         <Card className="mb-10 gap-0 rounded-xl border border-[#e6ece5] bg-white py-0 shadow-md transition-shadow hover:shadow-lg">
           <CardContent className="flex flex-col gap-5 p-5 sm:flex-row sm:items-center sm:p-6">
-            <img
-              alt={restaurant.name}
+            <RestaurantLogo
               className="size-28 shrink-0 rounded-lg object-cover sm:size-32"
+              name={restaurant.name}
               src={restaurant.imageUrl}
             />
             <div className="min-w-0">
@@ -534,15 +582,17 @@ export function CustomerMenuPage({
                 <h1 className="text-2xl font-bold tracking-tight sm:text-3xl">
                   {restaurant.name}
                 </h1>
-                <span
-                  className={cn(
-                    "inline-flex items-center gap-2 rounded-full px-3 py-1 text-xs font-semibold text-white",
-                    restaurant.isOpen ? "bg-[#196E19]" : "bg-red-600",
-                  )}
-                >
-                  <span className="size-2 rounded-full bg-white" />
-                  {restaurant.isOpen ? "Open" : "Closed"}
-                </span>
+                {restaurant.isOpen === null || restaurant.isOpen === undefined ? null : (
+                  <span
+                    className={cn(
+                      "inline-flex items-center gap-2 rounded-full px-3 py-1 text-xs font-semibold text-white",
+                      restaurant.isOpen ? "bg-[#196E19]" : "bg-red-600",
+                    )}
+                  >
+                    <span className="size-2 rounded-full bg-white" />
+                    {restaurant.isOpen ? "Open" : "Closed"}
+                  </span>
+                )}
               </div>
               <div className="mt-4 flex flex-wrap items-center gap-x-5 gap-y-3 text-sm text-[#59635a]">
                 <span className="inline-flex items-center gap-1.5">
@@ -556,28 +606,31 @@ export function CustomerMenuPage({
                   <PhoneIcon className="size-4" />
                   {restaurant.phone}
                 </a>
-                <span className="inline-flex items-center gap-1.5">
-                  <span className="inline-flex text-amber-400">
-                    {Array.from({ length: 5 }).map((_, index) => (
-                      <StarIcon
-                        className={cn(
-                          "size-4",
-                          index < Math.round(restaurant.rating) &&
-                          "fill-current",
-                        )}
-                        key={index}
-                      />
-                    ))}
+                {typeof restaurant.rating === "number" ? (
+                  <span className="inline-flex items-center gap-1.5">
+                    <span className="inline-flex text-amber-400">
+                      {Array.from({ length: 5 }).map((_, index) => (
+                        <StarIcon
+                          className={cn(
+                            "size-4",
+                            index < Math.round(restaurant.rating as number) &&
+                            "fill-current",
+                          )}
+                          key={index}
+                        />
+                      ))}
+                    </span>
+                    <span className="text-xs font-medium">
+                      ({restaurant.rating.toFixed(1)})
+                    </span>
                   </span>
-                  <span className="text-xs font-medium">
-                    ({restaurant.rating.toFixed(1)})
-                  </span>
-                </span>
+                ) : null}
               </div>
             </div>
           </CardContent>
         </Card>
 
+        {deals.length ? (
         <section className="mb-10" id="exclusive-deals">
           <div className="mb-4 flex items-center justify-between">
             <h2 className="text-xl font-semibold sm:text-2xl">
@@ -620,10 +673,9 @@ export function CustomerMenuPage({
                 key={deal.id}
                 onClick={() => onDealSelect?.(deal)}
               >
-                <img
+                <DishImage
                   alt={deal.title}
                   className="h-44 w-full object-cover transition-transform duration-300 group-hover:scale-105"
-                  loading="lazy"
                   src={deal.imageUrl}
                 />
                 <CardContent className="p-4 mt-3">
@@ -636,6 +688,7 @@ export function CustomerMenuPage({
             ))}
           </div>
         </section>
+        ) : null}
         <div className="mb-4 flex w-full flex-col gap-3 sm:flex-row sm:items-center sm:gap-[14px]">
           <div className="relative w-full shrink-0 sm:w-[275px]">
             <SearchIcon
@@ -670,7 +723,7 @@ export function CustomerMenuPage({
               className="flex min-w-0 items-center gap-2.5 overflow-x-auto scroll-smooth [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
               ref={categoriesRef}
             >
-              {categories.map((category) => {
+              {menuCategories.map((category) => {
                 const isActive = activeCategoryId === category.id
 
                 return (
@@ -692,6 +745,19 @@ export function CustomerMenuPage({
                 )
               })}
             </div>
+
+            {canScrollCategoriesLeft ? (
+              <Button
+                aria-label="View previous categories"
+                className="absolute left-0 top-1/2 z-20 size-[38px] -translate-y-1/2 rounded-full border border-[#d8ddd2] bg-white p-0 text-[#26323f] shadow-[0_1px_6px_rgba(15,23,42,0.14)] hover:bg-white hover:text-[#005407]"
+                onClick={() => scrollCategories("left")}
+                size="icon"
+                type="button"
+                variant="outline"
+              >
+                <ChevronLeftIcon className="size-[18px]" strokeWidth={2.25} />
+              </Button>
+            ) : null}
 
             {canScrollCategoriesRight ? (
               <Button
@@ -725,6 +791,7 @@ export function CustomerMenuPage({
                         <ProductCard
                           currencyLabel={currencyLabel}
                           key={product.id}
+                          orderingClosed={orderingClosed}
                           onAdd={onAddProduct}
                           onSelect={onProductSelect}
                           product={product}
@@ -759,6 +826,7 @@ export function CustomerMenuPage({
                 onCartItemRemove={onCartItemRemove}
                 onCheckout={onCheckout}
                 onFulfillmentModeChange={onFulfillmentModeChange}
+                orderingClosed={orderingClosed}
                 tableNumber={tableNumber}
                 tax={tax}
               />
@@ -769,7 +837,10 @@ export function CustomerMenuPage({
 
       <nav
         aria-label="Customer menu navigation"
-        className="fixed inset-x-0 bottom-0 z-50 grid grid-cols-4 rounded-t-2xl border-t border-[#d9e4d6] bg-white px-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] pt-2 shadow-[0_-8px_28px_rgba(15,23,42,0.10)] md:hidden"
+        className={cn(
+          "fixed inset-x-0 bottom-0 z-50 grid rounded-t-2xl border-t border-[#d9e4d6] bg-white px-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] pt-2 shadow-[0_-8px_28px_rgba(15,23,42,0.10)] md:hidden",
+          deals.length ? "grid-cols-4" : "grid-cols-3",
+        )}
       >
         {(
           [
@@ -778,7 +849,7 @@ export function CustomerMenuPage({
             { id: "cart", label: "Cart", icon: ShoppingBasketIcon },
             { id: "account", label: "Account", icon: CircleUserRoundIcon },
           ] as const
-        ).map((tab) => {
+        ).filter((tab) => tab.id !== "deals" || deals.length > 0).map((tab) => {
           const Icon = tab.icon
           const isActive = activeMobileTab === tab.id
 

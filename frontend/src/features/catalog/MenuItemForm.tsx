@@ -1,5 +1,9 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
+import { toast } from 'sonner';
+import { useQueryClient } from '@tanstack/react-query';
 import { useCatalog } from '../../hooks/useCatalog';
+import { catalogApi } from '../../api/catalog.api';
+import { MENU_IMAGE_TYPES, prepareMenuImage } from '../../lib/menuImage';
 import { CategoryFormModal } from './CategoryFormModal';
 import {
   Dialog,
@@ -17,7 +21,7 @@ import {
   AccordionContent,
 } from '../../components/ui/accordion';
 import { MenuItem } from '../../types';
-import { Sparkles, Plus, Trash2, Utensils, AlertCircle } from 'lucide-react';
+import { Sparkles, Plus, Trash2, Utensils, AlertCircle, ImagePlus } from 'lucide-react';
 
 interface MenuItemFormProps {
   initialItem?: MenuItem | null;
@@ -36,7 +40,15 @@ export function MenuItemForm({ initialItem, isOpen, onClose }: MenuItemFormProps
   const [categoryId, setCategoryId] = useState('');
   const [price, setPrice] = useState<number | ''>('');
   const [description, setDescription] = useState('');
-  const [imageUrl, setImageUrl] = useState('');
+  // Dish picture: the one it has now, a new one chosen (already shrunk), or "remove it".
+  const queryClient = useQueryClient();
+  const fileInput = useRef<HTMLInputElement>(null);
+  const [currentImageUrl, setCurrentImageUrl] = useState('');
+  const [newImage, setNewImage] = useState<File | null>(null);
+  const [newImagePreview, setNewImagePreview] = useState<string | null>(null);
+  const [removeImage, setRemoveImage] = useState(false);
+  const [imageError, setImageError] = useState<string | null>(null);
+  const [isPreparingImage, setIsPreparingImage] = useState(false);
   const [isAvailable, setIsAvailable] = useState(true);
 
   // AI Details (Optional, collapsed by default, no fake defaults)
@@ -62,7 +74,7 @@ export function MenuItemForm({ initialItem, isOpen, onClose }: MenuItemFormProps
       setCategoryId(currentItem.categoryId || firstRealCategory);
       setPrice(currentItem.price);
       setDescription(currentItem.description || '');
-      setImageUrl(currentItem.imageUrl ? currentItem.imageUrl : '');
+      setCurrentImageUrl(currentItem.imageUrl ? currentItem.imageUrl : '');
       setIsAvailable(currentItem.isAvailable);
 
       // Authoritative hydration of variants and add-ons from relational fields
@@ -118,7 +130,7 @@ export function MenuItemForm({ initialItem, isOpen, onClose }: MenuItemFormProps
       setCategoryId(firstRealCategory);
       setPrice('');
       setDescription('');
-      setImageUrl('');
+      setCurrentImageUrl('');
       setIsAvailable(true);
       setAliases('');
       setIngredients('');
@@ -130,6 +142,17 @@ export function MenuItemForm({ initialItem, isOpen, onClose }: MenuItemFormProps
       setAddOns([]);
     }
   }, [initialItem?.id, isOpen, categories, catalogItems]);
+
+  // A picture chosen in this form is dropped when the form is opened for another dish (not on every list refresh).
+  useEffect(() => {
+    setNewImage(null);
+    setNewImagePreview((previous) => {
+      if (previous) URL.revokeObjectURL(previous);
+      return null;
+    });
+    setRemoveImage(false);
+    setImageError(null);
+  }, [initialItem?.id, isOpen]);
 
   const handleAddVariant = () => {
     setVariants([...variants, { id: `var_${Date.now()}`, name: '', price: 0 }]);
@@ -162,6 +185,36 @@ export function MenuItemForm({ initialItem, isOpen, onClose }: MenuItemFormProps
     setAddOns(addOns.filter((_, i) => i !== index));
   };
 
+  const chooseImage = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+    setImageError(null);
+    setIsPreparingImage(true);
+    try {
+      const prepared = await prepareMenuImage(file);
+      if (newImagePreview) URL.revokeObjectURL(newImagePreview);
+      setNewImage(prepared);
+      setNewImagePreview(URL.createObjectURL(prepared));
+      setRemoveImage(false);
+    } catch (err: any) {
+      setImageError(err?.message || 'This picture could not be used.');
+    } finally {
+      setIsPreparingImage(false);
+    }
+  };
+
+  const clearImage = () => {
+    if (newImagePreview) URL.revokeObjectURL(newImagePreview);
+    setNewImage(null);
+    setNewImagePreview(null);
+    // Only an existing picture needs removing on the server; a picture just chosen is simply dropped.
+    setRemoveImage(!newImage && Boolean(currentImageUrl));
+    setImageError(null);
+  };
+
+  const shownImage = newImagePreview ?? (removeImage ? '' : currentImageUrl);
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (isSubmitting || isCreatingItem || isUpdatingItem) return;
@@ -178,15 +231,12 @@ export function MenuItemForm({ initialItem, isOpen, onClose }: MenuItemFormProps
     }
 
     const selectedCategory = categories.find((c) => c.id === categoryId);
-    const cleanImageUrl = imageUrl && imageUrl.trim() ? imageUrl.trim() : null;
-
     const payload: any = {
       name: trimmedName,
       categoryId,
       categoryName: selectedCategory?.name || 'General',
       price: Number(price) || 0,
       description: description.trim(),
-      imageUrl: cleanImageUrl,
       isAvailable,
       updated_at: initialItem?.updated_at,
       aiDetails: {
@@ -211,10 +261,27 @@ export function MenuItemForm({ initialItem, isOpen, onClose }: MenuItemFormProps
     setFormError(null);
 
     try {
+      let savedId = initialItem?.id;
       if (initialItem) {
         await updateItem({ id: initialItem.id, updates: payload });
       } else {
-        await createItem(payload);
+        const created = await createItem(payload);
+        savedId = created?.id;
+      }
+
+      // The picture is sent after the dish is saved (a new dish has no id before that). A failed picture does not
+      // undo the dish: say so, and the owner can edit the dish to try again.
+      if (savedId && (newImage || removeImage)) {
+        try {
+          if (newImage) {
+            await catalogApi.uploadMenuItemImage(savedId, newImage);
+          } else {
+            await catalogApi.deleteMenuItemImage(savedId);
+          }
+          await queryClient.invalidateQueries({ queryKey: ['menu-items'] });
+        } catch (imageErr: any) {
+          toast.error(`The item was saved, but its picture was not: ${imageErr?.message || 'upload failed'}. Edit the item to try again.`);
+        }
       }
       onClose();
     } catch (err: any) {
@@ -311,34 +378,53 @@ export function MenuItemForm({ initialItem, isOpen, onClose }: MenuItemFormProps
 
             <div className="space-y-1.5 sm:col-span-2">
               <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block mb-1">
-                Image URL
+                Picture
               </label>
-              <div className="flex items-center gap-2">
-                <Input
-                  type="url"
-                  value={imageUrl}
-                  onChange={(e) => setImageUrl(e.target.value)}
-                  placeholder="https://images.unsplash.com/..."
-                  className="w-full text-xs h-11 px-3.5 rounded-xl border-slate-200"
-                />
-                {imageUrl && (
-                  <div className="relative shrink-0 flex items-center gap-1.5">
-                    <img
-                      src={imageUrl}
-                      alt="Preview"
-                      className="w-11 h-11 rounded-xl object-cover border border-slate-200 shrink-0"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setImageUrl('')}
-                      className="text-xs text-rose-600 hover:underline font-semibold flex items-center gap-0.5 cursor-pointer"
-                      title="Clear image"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                      Clear
-                    </button>
+              <div className="flex items-center gap-3">
+                {shownImage ? (
+                  <img
+                    src={shownImage}
+                    alt="Dish picture"
+                    className="w-20 h-20 rounded-xl object-cover border border-slate-200 shrink-0"
+                  />
+                ) : (
+                  <div className="w-20 h-20 rounded-xl border border-dashed border-slate-300 bg-slate-50 flex items-center justify-center shrink-0 text-slate-400">
+                    <ImagePlus className="w-6 h-6" />
                   </div>
                 )}
+                <div className="space-y-1.5">
+                  <div className="flex items-center gap-2">
+                    <input
+                      ref={fileInput}
+                      type="file"
+                      accept={MENU_IMAGE_TYPES.join(',')}
+                      onChange={chooseImage}
+                      className="hidden"
+                      data-testid="menu-image-input"
+                    />
+                    <Button
+                      type="button"
+                      variant="outline"
+                      disabled={isPreparingImage}
+                      onClick={() => fileInput.current?.click()}
+                      className="h-9 px-3 text-xs rounded-xl font-semibold"
+                    >
+                      {isPreparingImage ? 'Preparing...' : shownImage ? 'Replace picture' : 'Upload picture'}
+                    </Button>
+                    {shownImage && (
+                      <button
+                        type="button"
+                        onClick={clearImage}
+                        className="text-xs text-rose-600 hover:underline font-semibold flex items-center gap-0.5 cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        Remove
+                      </button>
+                    )}
+                  </div>
+                  <p className="text-[11px] text-slate-500">JPG, PNG or WebP. It is resized automatically and shown in the menu and on your web menu.</p>
+                  {imageError && <p className="text-[11px] text-rose-600" role="alert">{imageError}</p>}
+                </div>
               </div>
             </div>
 

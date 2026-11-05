@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Domain\MultiTenancy\CurrentBusinessResolver;
 use App\Domain\Restaurant\Services\MenuCache;
+use App\Domain\Restaurant\Services\MenuItemImageService;
 use App\Models\MenuCategory;
 use App\Models\MenuDealItem;
 use App\Models\MenuImportLog;
@@ -128,7 +129,6 @@ class MenuService
                 'name' => trim($data['name']),
                 'description' => isset($data['description']) && trim((string) $data['description']) !== '' ? trim((string) $data['description']) : null,
                 'price' => $data['price'],
-                'image_url' => isset($data['image_url']) && trim((string) $data['image_url']) !== '' ? trim((string) $data['image_url']) : null,
                 'is_available' => $data['is_available'] ?? true,
                 'is_addon' => (bool) ($data['is_addon'] ?? $data['isAddon'] ?? false),
                 'sort_order' => $data['sort_order'] ?? 0,
@@ -230,15 +230,13 @@ class MenuService
         return DB::transaction(function () use ($item, $data) {
             $fieldsToUpdate = [];
             $allowedFields = [
-                'category_id', 'name', 'description', 'price', 'image_url', 'is_available', 'is_addon', 'sort_order',
+                'category_id', 'name', 'description', 'price', 'is_available', 'is_addon', 'sort_order',
                 'aliases', 'ingredients', 'spice_level', 'dietary_type', 'serving_size', 'prep_time_minutes',
             ];
             foreach ($allowedFields as $field) {
                 if (array_key_exists($field, $data)) {
                     $val = $data[$field];
-                    if ($field === 'image_url') {
-                        $fieldsToUpdate[$field] = ! empty($val) && trim((string) $val) !== '' ? trim((string) $val) : null;
-                    } elseif ($field === 'description') {
+                    if ($field === 'description') {
                         $fieldsToUpdate[$field] = $val !== null && trim((string) $val) !== '' ? trim((string) $val) : null;
                     } elseif ($field === 'name') {
                         $fieldsToUpdate[$field] = trim((string) $val);
@@ -398,7 +396,12 @@ class MenuService
             ]);
         }
 
-        return (bool) $item->delete();
+        $deleted = (bool) $item->delete();
+        if ($deleted) {
+            app(MenuItemImageService::class)->forget([$item]);
+        }
+
+        return $deleted;
     }
 
     public function bulkDeleteCategories(array $ids): int
@@ -430,7 +433,9 @@ class MenuService
         }
 
         $businessIds = MenuItem::whereIn('id', $ids)->pluck('business_id')->unique();
+        $withPictures = MenuItem::whereIn('id', $ids)->whereNotNull('image_path')->get(['id', 'image_disk', 'image_path']);
         $deleted = MenuItem::whereIn('id', $ids)->delete();
+        app(MenuItemImageService::class)->forget($withPictures);
         $businessIds->each(fn ($id) => MenuCache::bump($id));
 
         return $deleted;

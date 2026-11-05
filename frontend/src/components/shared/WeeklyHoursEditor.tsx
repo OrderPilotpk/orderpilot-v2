@@ -1,6 +1,7 @@
+import { useState } from 'react';
 import type { BusinessHour } from '../../types';
 import { Switch } from '../ui/switch';
-import { WEEK_DAYS, toInputTime, toServerTime, weekProblem } from '../../lib/businessHours';
+import { WEEK_DAYS, isUniformWeek, toInputTime, toServerTime, weekProblem, weekWithSameTimes } from '../../lib/businessHours';
 
 interface WeeklyHoursEditorProps {
   /** Seven rows, Monday to Sunday (see buildWeek). */
@@ -14,6 +15,10 @@ interface WeeklyHoursEditorProps {
  * from it. A closing time earlier than the opening time means the restaurant closes after midnight.
  */
 export function WeeklyHoursEditor({ value, onChange }: WeeklyHoursEditorProps) {
+  // Until the owner ticks the box, follow the saved schedule: one timing for the whole week unless the days really differ.
+  const [chosenDifferent, setChosenDifferent] = useState<boolean | null>(null);
+  const differentDays = chosenDifferent ?? !isUniformWeek(value);
+
   const update = (dayKey: number, patch: Partial<BusinessHour>) =>
     onChange(value.map((row) => (Number(row.day_of_week) === dayKey ? { ...row, ...patch } : row)));
 
@@ -24,9 +29,53 @@ export function WeeklyHoursEditor({ value, onChange }: WeeklyHoursEditorProps) {
   };
   const problem = weekProblem(value);
 
+  const toggleDifferentDays = (different: boolean) => {
+    setChosenDifferent(different);
+    // Going back to one timing: every day opens with the first open day's times.
+    if (!different && firstOpen) onChange(weekWithSameTimes(value, firstOpen.open_time, firstOpen.close_time));
+  };
+  const sameOpen = (firstOpen ?? value[0])?.open_time ?? '';
+  const sameClose = (firstOpen ?? value[0])?.close_time ?? '';
+  const updateAll = (patch: { open_time?: string; close_time?: string }) =>
+    onChange(weekWithSameTimes(value, patch.open_time ?? sameOpen, patch.close_time ?? sameClose));
+
+  const timeBox =
+    'h-9 rounded-lg border border-slate-200 bg-white px-2 text-xs text-slate-900 focus:border-[#16A34A] focus:outline-none focus:ring-1 focus:ring-[#16A34A]';
+
   return (
     <div className="space-y-2" data-testid="weekly-hours-editor">
-      <ul className="divide-y divide-slate-200/80 rounded-xl border border-slate-200/80 bg-white">
+      <label className="flex cursor-pointer items-center gap-2 text-xs font-semibold text-slate-800">
+        <input
+          type="checkbox"
+          checked={differentDays}
+          onChange={(e) => toggleDifferentDays(e.target.checked)}
+          className="size-4 rounded border-slate-300 text-[#16A34A] focus:ring-[#16A34A]"
+        />
+        My timings are different on different days
+      </label>
+
+      {!differentDays && (
+        <div className="flex flex-wrap items-center gap-2 rounded-xl border border-slate-200/80 bg-white px-3 py-3" data-testid="same-hours-row">
+          <span className="text-xs font-semibold text-slate-800">Every day</span>
+          <input
+            type="time"
+            aria-label="Opening time for every day"
+            value={toInputTime(sameOpen)}
+            onChange={(e) => updateAll({ open_time: toServerTime(e.target.value) })}
+            className={timeBox}
+          />
+          <span className="text-xs text-slate-400">to</span>
+          <input
+            type="time"
+            aria-label="Closing time for every day"
+            value={toInputTime(sameClose)}
+            onChange={(e) => updateAll({ close_time: toServerTime(e.target.value) })}
+            className={timeBox}
+          />
+        </div>
+      )}
+
+      {differentDays && <ul className="divide-y divide-slate-200/80 rounded-xl border border-slate-200/80 bg-white">
         {WEEK_DAYS.map((day) => {
           const row = value.find((r) => Number(r.day_of_week) === day.key);
           if (!row) return null;
@@ -66,20 +115,22 @@ export function WeeklyHoursEditor({ value, onChange }: WeeklyHoursEditorProps) {
             </li>
           );
         })}
-      </ul>
+      </ul>}
 
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="text-[11px] leading-snug text-slate-500">
           Closing earlier than opening means you close after midnight (for example 12:00 PM to 2:00 AM).
         </p>
-        <button
-          type="button"
-          onClick={copyToAll}
-          disabled={!firstOpen}
-          className="text-[11px] font-semibold text-emerald-700 hover:text-emerald-800 disabled:text-slate-300"
-        >
-          Use the first open day&apos;s times for every open day
-        </button>
+        {differentDays && (
+          <button
+            type="button"
+            onClick={copyToAll}
+            disabled={!firstOpen}
+            className="text-[11px] font-semibold text-emerald-700 hover:text-emerald-800 disabled:text-slate-300"
+          >
+            Use the first open day&apos;s times for every open day
+          </button>
+        )}
       </div>
 
       {problem && (
