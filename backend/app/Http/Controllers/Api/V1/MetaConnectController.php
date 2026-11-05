@@ -24,7 +24,9 @@ class MetaConnectController extends Controller
             'code' => 'nullable|string',
             'access_token' => 'nullable|string',
             'accessToken' => 'nullable|string',
-            'waba_id' => 'required|string',
+            // Normally sent by the dashboard from Meta's "finished" message. If that message never arrived, it is
+            // worked out from the sign-in code below, so a lost message does not lose the whole setup.
+            'waba_id' => 'nullable|string',
             'phone_number_id' => 'nullable|string',
         ]);
 
@@ -42,11 +44,12 @@ class MetaConnectController extends Controller
         $graphApiVersion = env('META_GRAPH_API_VERSION', 'v21.0');
 
         $accessToken = $validated['access_token'] ?? $validated['accessToken'] ?? null;
+        $codeExchangeFailed = false;
 
         // 1. Exchange auth code for long-lived access token if code provided
         if (empty($accessToken) && ! empty($validated['code'])) {
             try {
-                $tokenResponse = Http::timeout(10)->get("https://graph.facebook.com/{$graphApiVersion}/oauth/access_token", [
+                $tokenResponse = Http::connectTimeout(10)->timeout(25)->get("https://graph.facebook.com/{$graphApiVersion}/oauth/access_token", [
                     'client_id' => $appId,
                     'client_secret' => $appSecret,
                     'code' => $validated['code'],
@@ -56,7 +59,7 @@ class MetaConnectController extends Controller
                     $shortLivedToken = $tokenResponse->json('access_token');
 
                     // Exchange short-lived token for long-lived token (60-day token)
-                    $longLivedRes = Http::timeout(10)->get("https://graph.facebook.com/{$graphApiVersion}/oauth/access_token", [
+                    $longLivedRes = Http::connectTimeout(10)->timeout(25)->get("https://graph.facebook.com/{$graphApiVersion}/oauth/access_token", [
                         'grant_type' => 'fb_exchange_token',
                         'client_id' => $appId,
                         'client_secret' => $appSecret,
@@ -69,25 +72,52 @@ class MetaConnectController extends Controller
                         $accessToken = $shortLivedToken;
                     }
                 } else {
+                    $codeExchangeFailed = true;
                     Log::error('Meta OAuth code exchange failed', [
                         'status' => $tokenResponse->status(),
                         'response' => $tokenResponse->json(),
                     ]);
                 }
             } catch (\Throwable $e) {
+                $codeExchangeFailed = true;
                 Log::error('Meta OAuth code exchange exception', ['error' => $e->getMessage()]);
             }
         }
+
+        // The token of the person who just signed in (not the platform's own fallback token below).
+        $tokenIsFromSignIn = ! empty($accessToken);
 
         // Fallback to system user token if no direct token provided
         if (empty($accessToken)) {
             $accessToken = config('services.meta.system_user_token') ?: env('META_SYSTEM_USER_TOKEN');
         }
 
+        if (empty($accessToken) && $codeExchangeFailed) {
+            return ApiResponse::error(
+                'META_CODE_UNUSABLE',
+                "Meta's sign-in code could not be used (it may have expired or was already used). Please click Connect again.",
+                422
+            );
+        }
+
         if (empty($accessToken)) {
             return ApiResponse::error(
                 'INVALID_META_CREDENTIALS',
                 'Valid Meta access token or OAuth authorization code is required to connect Meta Cloud API.',
+                422
+            );
+        }
+
+        // Meta's "finished" message did not reach the browser (slow or interrupted connection): ask Meta which WhatsApp
+        // Business Account this sign-in was granted. Only for the signed-in person's own token, never the platform's.
+        if (empty($validated['waba_id']) && $tokenIsFromSignIn) {
+            $validated['waba_id'] = $this->resolveWabaFromToken($accessToken, $appId, $appSecret, $graphApiVersion);
+        }
+
+        if (empty($validated['waba_id'])) {
+            return ApiResponse::error(
+                'WABA_NOT_FOUND',
+                'Could not find the WhatsApp Business account that was set up in Meta. Please click Connect again and finish all the steps.',
                 422
             );
         }
@@ -310,6 +340,43 @@ class MetaConnectController extends Controller
                 'meta_phone_number_id' => $connection->meta_phone_number_id,
             ],
         ]);
+    }
+
+    /**
+     * The WhatsApp Business Account that the signed-in person granted to our app, read from the token itself
+     * (Meta's debug_token lists it under the whatsapp_business_management permission). Null if it cannot be found.
+     */
+    private function resolveWabaFromToken(string $accessToken, ?string $appId, ?string $appSecret, string $graphApiVersion): ?string
+    {
+        if (empty($appId) || empty($appSecret)) {
+            return null;
+        }
+
+        try {
+            $res = Http::connectTimeout(10)->timeout(20)->get("https://graph.facebook.com/{$graphApiVersion}/debug_token", [
+                'input_token' => $accessToken,
+                'access_token' => "{$appId}|{$appSecret}",
+            ]);
+            if (! $res->successful()) {
+                Log::warning('Meta debug_token failed', ['status' => $res->status(), 'response' => $res->json()]);
+
+                return null;
+            }
+
+            $scopes = collect($res->json('data.granular_scopes') ?? []);
+            foreach (['whatsapp_business_management', 'whatsapp_business_messaging'] as $scopeName) {
+                $wabaId = $scopes->firstWhere('scope', $scopeName)['target_ids'][0] ?? null;
+                if (! empty($wabaId)) {
+                    Log::info('Meta Cloud API resolved waba_id from the sign-in token', ['waba_id' => $wabaId]);
+
+                    return (string) $wabaId;
+                }
+            }
+        } catch (\Throwable $e) {
+            Log::warning('Meta debug_token exception', ['error' => $e->getMessage()]);
+        }
+
+        return null;
     }
 
     /**

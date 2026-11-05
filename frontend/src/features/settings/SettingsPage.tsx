@@ -86,6 +86,7 @@ export function SettingsPage() {
     isConnecting: isMetaConnecting,
     error: metaError,
     launchSignup: launchMetaSignup,
+    cancelSignup: cancelMetaSignup,
     switchToBaileys,
     revokeMetaSession,
   } = useMetaEmbeddedSignup();
@@ -1802,6 +1803,21 @@ export function SettingsPage() {
                             )}
                             <span>Connect Meta Account</span>
                           </Button>
+
+                          {isMetaConnecting && (
+                            <div className="rounded-xl border border-blue-100 bg-blue-50/70 px-3 py-2.5 text-center" data-testid="meta-waiting-note">
+                              <p className="text-[11px] leading-snug text-blue-900">
+                                Finish all the steps in the Meta window. Take as long as you need; there is no time limit.
+                              </p>
+                              <button
+                                type="button"
+                                onClick={() => cancelMetaSignup()}
+                                className="mt-1 text-[11px] font-semibold text-blue-700 hover:underline"
+                              >
+                                Cancel and start again
+                              </button>
+                            </div>
+                          )}
 
                           <div className="text-center pt-0.5">
                             <button
