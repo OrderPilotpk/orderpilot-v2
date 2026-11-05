@@ -735,6 +735,7 @@ function StoreApp() {
   async function handlePlaceOrder(orderData?: {
     customer?: { fullName: string; phone: string; deliveryAddress: string }
     paymentMethod?: string
+    notes?: string
   }) {
     if (isDineInMode && (!tableNumber || (!isSessionOrdering && !tableToken))) return
     if (cartItems.length === 0 || cartItems.length > MAX_ORDER_LINES) return
@@ -771,6 +772,7 @@ function StoreApp() {
           }
       })
 
+      const orderNote = orderData?.notes?.trim() || ""
       const existingSession = tableNumber ? getTableSessionCredential(currentSlug, tableNumber) : null
       checkoutAttemptRef.current = ensureCheckoutAttemptKey(checkoutAttemptRef.current, {
         tableNumber: tableNumber || "web-storefront",
@@ -780,6 +782,7 @@ function StoreApp() {
         paymentMethod,
         fulfillmentType: effectiveFulfillmentMode,
         deliveryAddress: effectiveFulfillmentMode === "delivery" ? (orderData?.customer?.deliveryAddress?.trim() || "") : "",
+        notes: orderNote || undefined,
         items: orderItems,
       })
 
@@ -790,6 +793,7 @@ function StoreApp() {
         customer_phone: isSessionOrdering ? undefined : (orderData?.customer?.phone?.trim() || undefined),
         payment_method: paymentMethod,
         items: orderItems,
+        ...(orderNote ? { notes: orderNote } : {}),
         idempotency_key: checkoutAttemptRef.current.idempotencyKey || undefined,
       } : {
         fulfillment_type: effectiveFulfillmentMode === "pickup" ? "pickup" : "delivery",
@@ -797,6 +801,7 @@ function StoreApp() {
         customer_phone: orderData?.customer?.phone?.trim() || undefined,
         delivery_address: effectiveFulfillmentMode === "delivery" ? orderData?.customer?.deliveryAddress?.trim() || undefined : undefined,
         payment_method: paymentMethod, items: orderItems,
+        ...(orderNote ? { notes: orderNote } : {}),
         idempotency_key: checkoutAttemptRef.current.idempotencyKey || undefined,
       }
 

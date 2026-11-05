@@ -61,6 +61,8 @@ type PlaceCustomerOrderPayload = {
   customer: CheckoutCustomerDetails
   paymentMethod: CheckoutPaymentMethod
   paymentReceipt: File | null
+  /** Optional note for the whole order (empty string when not given). */
+  notes: string
   items: CheckoutOrderItem[]
   subtotal: number
   deliveryFee: number
@@ -100,6 +102,7 @@ type CheckoutErrors = Partial<
 >
 
 const DEFAULT_ITEMS: CheckoutOrderItem[] = []
+const MAX_ORDER_NOTE_LENGTH = 500
 
 const ACCEPTED_RECEIPT_TYPES = [
   "image/jpeg",
@@ -155,6 +158,7 @@ export function CustomerCheckoutPage({
   const [paymentMethod, setPaymentMethod] =
     useState<CheckoutPaymentMethod>(initialPaymentMethod)
   const [receipt, setReceipt] = useState<File | null>(null)
+  const [orderNote, setOrderNote] = useState("")
   const [errors, setErrors] = useState<CheckoutErrors>({})
   const [copiedField, setCopiedField] = useState<
     "accountNumber" | "iban" | null
@@ -280,6 +284,7 @@ export function CustomerCheckoutPage({
       },
       paymentMethod: isDineIn ? "cash_on_delivery" : paymentMethod,
       paymentReceipt: (!isDineIn && paymentMethod === "bank_transfer") ? receipt : null,
+      notes: orderNote.trim(),
       items,
       subtotal,
       deliveryFee: isDineIn || isPickup ? 0 : quotedFee,
@@ -702,6 +707,26 @@ export function CustomerCheckoutPage({
                     </div>
                   </div>
                 ) : null}
+              </CardContent>
+            </Card>
+
+            <Card className="gap-0 rounded-xl border border-[#bfcab8] bg-white py-0 shadow-none">
+              <CardContent className="space-y-2 px-5 py-5 sm:px-6">
+                <label className="text-sm font-semibold text-[#141e17]" htmlFor={`${formId}-order-note`}>
+                  Note for the restaurant (optional)
+                </label>
+                <textarea
+                  className="min-h-20 w-full resize-y rounded-[10px] border border-[#cbd8c7] bg-white px-4 py-3 text-base text-slate-950 outline-none transition placeholder:text-slate-500 focus:border-[#196E19] focus:ring-[3px] focus:ring-[#196E19]/20 md:text-sm"
+                  id={`${formId}-order-note`}
+                  maxLength={MAX_ORDER_NOTE_LENGTH}
+                  onChange={(event) => setOrderNote(event.target.value)}
+                  placeholder="e.g. no onions, ring the bell"
+                  rows={2}
+                  value={orderNote}
+                />
+                <p className="text-right text-xs text-[#40493c]">
+                  {orderNote.length}/{MAX_ORDER_NOTE_LENGTH}
+                </p>
               </CardContent>
             </Card>
 
