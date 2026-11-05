@@ -42,6 +42,8 @@ import {
 } from "@/lib/api"
 import { CustomerTableHubPage } from "@/features/storefront/customer-table-hub-page"
 import { clearTableSessionCredential, getTableSessionCredential, saveTableSessionCredential } from "@/lib/tableSessionStorage"
+import { clearCart, loadCart, reconcileCartWithCatalog, saveCart } from "@/lib/cartStorage"
+import { getLastTrackedOrderId, readOrderTrackingToken, saveOrderTracking } from "@/lib/trackingStorage"
 import { CustomerOrderTrackingPage } from "@/features/storefront/customer-order-tracking-page"
 import { normalizeTrackingStatus } from "@/lib/orderTracking"
 import {
@@ -132,8 +134,7 @@ function StoreUnavailable() {
           <CardTitle className="text-3xl text-[#141e17]">Store unavailable</CardTitle>
         </CardHeader>
         <CardContent className="space-y-4 text-[#59635a]">
-          <p>This restaurant is not currently accepting web orders.</p>
-          <p>The store is paused by the restaurant management.</p>
+          <p>This restaurant is not taking online orders right now.</p>
         </CardContent>
       </Card>
     </div>
@@ -228,7 +229,7 @@ function LiveOrderTrackingRoute({
   const navigate = useNavigate()
   const { orderId, publicOrderId } = useParams()
   const activeOrderId = orderId || publicOrderId || ""
-  const trackingToken = sessionStorage.getItem(`orderpilot:tracking:${orderId || ""}`) || ""
+  const trackingToken = readOrderTrackingToken(orderId || "")
 
   const [orderData, setOrderData] = useState<OrderStatusResponse | null>(null)
   const [loading, setLoading] = useState(Boolean(activeOrderId))
@@ -403,6 +404,42 @@ function StoreApp() {
         : "validating"
   const isSessionOrdering = tableVisitState === "ordering"
   const isDineInMode = tableQrState === "valid" || isSessionOrdering
+  const lastTrackedOrderId = isDineInMode ? "" : getLastTrackedOrderId(currentSlug)
+
+  // Keep the cart across a page refresh. Restoring waits for the fresh catalog so
+  // removed dishes are dropped and prices are re-checked (never trust saved prices).
+  const cartScopeKey = `${currentSlug}|${tableNumber || "web"}`
+  const [hydratedCartScope, setHydratedCartScope] = useState<string | null>(null)
+  useEffect(() => {
+    if (!currentSlug || !storeCatalog || hydratedCartScope === cartScopeKey) return
+    const saved = loadCart(currentSlug, tableNumber)
+    if (saved.length) {
+      const { items, changed } = reconcileCartWithCatalog(saved, storeCatalog)
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setCartItems((current) => (current.length ? current : items))
+      if (changed) setCartReviewRequired(true)
+    }
+    setHydratedCartScope(cartScopeKey)
+  }, [cartScopeKey, currentSlug, hydratedCartScope, storeCatalog, tableNumber])
+  useEffect(() => {
+    if (!currentSlug || hydratedCartScope !== cartScopeKey) return
+    if (cartItems.length) saveCart(currentSlug, tableNumber, cartItems)
+    else clearCart(currentSlug, tableNumber)
+  }, [cartItems, cartScopeKey, currentSlug, hydratedCartScope, tableNumber])
+
+  const documentTitle = storeCatalog?.restaurant.name
+    ? isDineInMode && tableNumber
+      ? `Table ${tableNumber} | ${storeCatalog.restaurant.name}`
+      : `${storeCatalog.restaurant.name} | Menu`
+    : null
+  useEffect(() => {
+    if (!documentTitle) return
+    const previousTitle = document.title
+    document.title = documentTitle
+    return () => {
+      document.title = previousTitle
+    }
+  }, [documentTitle])
 
   const effectiveFulfillmentMode: "delivery" | "pickup" | "dine_in" = useMemo(() => {
     if (isDineInMode) return "dine_in"
@@ -601,7 +638,7 @@ function StoreApp() {
       .then((data) => {
         if (!isMounted) return
         setStoreCatalog(data)
-        setTenantState(data.restaurant.isOpen ? "active" : "unavailable")
+        setTenantState("active")
       })
       .catch((err) => {
         if (!isMounted) return
@@ -673,7 +710,7 @@ function StoreApp() {
     try {
       const catalog = storeCatalog ?? await fetchStorefrontMenu(currentSlug)
       setStoreCatalog(catalog)
-      setTenantState(catalog.restaurant.isOpen ? "active" : "unavailable")
+      setTenantState("active")
       setFulfillmentMode("dine_in")
       setCartItems([])
       setTableVisitState("ordering")
@@ -735,6 +772,7 @@ function StoreApp() {
   async function handlePlaceOrder(orderData?: {
     customer?: { fullName: string; phone: string; deliveryAddress: string }
     paymentMethod?: string
+    notes?: string
   }) {
     if (isDineInMode && (!tableNumber || (!isSessionOrdering && !tableToken))) return
     if (cartItems.length === 0 || cartItems.length > MAX_ORDER_LINES) return
@@ -771,6 +809,7 @@ function StoreApp() {
           }
       })
 
+      const orderNote = orderData?.notes?.trim() || ""
       const existingSession = tableNumber ? getTableSessionCredential(currentSlug, tableNumber) : null
       checkoutAttemptRef.current = ensureCheckoutAttemptKey(checkoutAttemptRef.current, {
         tableNumber: tableNumber || "web-storefront",
@@ -780,6 +819,7 @@ function StoreApp() {
         paymentMethod,
         fulfillmentType: effectiveFulfillmentMode,
         deliveryAddress: effectiveFulfillmentMode === "delivery" ? (orderData?.customer?.deliveryAddress?.trim() || "") : "",
+        notes: orderNote || undefined,
         items: orderItems,
       })
 
@@ -790,6 +830,7 @@ function StoreApp() {
         customer_phone: isSessionOrdering ? undefined : (orderData?.customer?.phone?.trim() || undefined),
         payment_method: paymentMethod,
         items: orderItems,
+        ...(orderNote ? { notes: orderNote } : {}),
         idempotency_key: checkoutAttemptRef.current.idempotencyKey || undefined,
       } : {
         fulfillment_type: effectiveFulfillmentMode === "pickup" ? "pickup" : "delivery",
@@ -797,6 +838,7 @@ function StoreApp() {
         customer_phone: orderData?.customer?.phone?.trim() || undefined,
         delivery_address: effectiveFulfillmentMode === "delivery" ? orderData?.customer?.deliveryAddress?.trim() || undefined : undefined,
         payment_method: paymentMethod, items: orderItems,
+        ...(orderNote ? { notes: orderNote } : {}),
         idempotency_key: checkoutAttemptRef.current.idempotencyKey || undefined,
       }
 
@@ -827,7 +869,7 @@ function StoreApp() {
         return
       }
       if (result.trackingToken) {
-        sessionStorage.setItem(`orderpilot:tracking:${result.id}`, result.trackingToken)
+        saveOrderTracking(currentSlug, result.id, result.trackingToken)
         navigate(`/order/${result.id}/track`)
       }
     } catch (err: unknown) {
@@ -835,7 +877,7 @@ function StoreApp() {
         try {
           const refreshedCatalog = await fetchStorefrontMenu(currentSlug)
           setStoreCatalog(refreshedCatalog)
-          setTenantState(refreshedCatalog.restaurant.isOpen ? "active" : "unavailable")
+          setTenantState("active")
         } catch {
           // ignore error
         }
@@ -846,7 +888,7 @@ function StoreApp() {
         try {
           const refreshedCatalog = await fetchStorefrontMenu(currentSlug)
           setStoreCatalog(refreshedCatalog)
-          setTenantState(refreshedCatalog.restaurant.isOpen ? "active" : "unavailable")
+          setTenantState("active")
           setCartItems((current) => current.map((item) => {
             const customItem = item as typeof item & { isDeal?: boolean; dealId?: string; variantId?: string; addOnIds?: string[] }
             if (customItem.isDeal || customItem.dealId) {
@@ -869,6 +911,10 @@ function StoreApp() {
         } catch {
           setCartReviewRequired(true)
         }
+        return
+      }
+      if (err instanceof StorefrontApiError && err.code === "RESTAURANT_CLOSED") {
+        alert("The restaurant is closed right now, so your order was not placed.")
         return
       }
       const errorObj = err as { message?: string }
@@ -904,6 +950,9 @@ function StoreApp() {
     )
   }
 
+  // Only delivery/pickup web ordering is paused by opening hours. Table (dine-in)
+  // guests are never blocked, and isOpen === null (hours not set) is not "closed".
+  const isOrderingClosed = !isDineInMode && storeCatalog?.restaurant.isOpen === false
   if (tenantState === "unavailable") return <StoreUnavailable />
   if (tenantState === "not_found") return <StoreNotFound />
   if (tenantState === "error") return <StoreLoadError onRetry={() => {
@@ -943,9 +992,14 @@ function StoreApp() {
               {cartReviewRequired && (
                 <div className="mx-auto flex max-w-3xl items-center justify-between gap-3 border-b border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
                   <span>One or more items changed since you opened the menu. Please review your cart.</span>
-                  <Button type="button" variant="outline" onClick={() => navigate(withTenantQuery("/checkout", searchParams))}>
-                    Review Cart
-                  </Button>
+                  <span className="flex shrink-0 gap-2">
+                    <Button type="button" variant="outline" onClick={() => navigate(withTenantQuery("/checkout", searchParams))}>
+                      Review Cart
+                    </Button>
+                    <Button type="button" onClick={() => setCartReviewRequired(false)}>
+                      Accept updated prices
+                    </Button>
+                  </span>
                 </div>
               )}
               {/* Dine-in table banner */}
@@ -999,6 +1053,7 @@ function StoreApp() {
                   setCartItems((current) => current.filter((entry) => entry.id !== item.id))
                 }}
                 onCheckout={() => navigate(withTenantQuery("/checkout", searchParams))}
+                onTrackLastOrder={lastTrackedOrderId ? () => navigate(`/order/${lastTrackedOrderId}/track`) : undefined}
                 onFulfillmentModeChange={isDineInMode ? () => {} : setFulfillmentMode}
                 onMobileTabChange={(tab) => {
                   if (tab === "cart") navigate(withTenantQuery("/checkout", searchParams))
@@ -1011,6 +1066,7 @@ function StoreApp() {
                 tax={0}
               />
               <CustomerDealDialog
+                orderingClosed={isOrderingClosed}
                 currencyLabel={storeCatalog?.restaurant.currencyLabel || "Rs."}
                 deal={selectedDeal as DealDetails | null}
                 key={selectedDeal?.id ?? "deal-dialog-closed"}
@@ -1048,6 +1104,7 @@ function StoreApp() {
                 open={Boolean(selectedDeal)}
               />
               <CustomerProductCustomizationDialog
+                orderingClosed={isOrderingClosed}
                 basePrice={selectedProduct?.price ?? 0}
                 currencyLabel={storeCatalog?.restaurant.currencyLabel || "Rs."}
                 extras={selectedProduct?.addOns ?? []}
@@ -1129,6 +1186,7 @@ function StoreApp() {
               isDineIn={isDineInMode}
               isSupplementalOrder={isSessionOrdering}
               isSubmitting={isSubmittingOrder}
+              isRestaurantClosed={isOrderingClosed}
               isWebOrderingDisabled={!isDineInMode && (
                 (storeCatalog?.restaurant.deliveryEnabled === false && storeCatalog?.restaurant.takeawayEnabled === false) ||
                 (effectiveFulfillmentMode === "delivery" && storeCatalog?.restaurant.deliveryEnabled === false) ||

@@ -6,6 +6,8 @@ export type CheckoutAttemptSnapshot = {
   paymentMethod: string
   fulfillmentType?: "delivery" | "pickup" | "dine_in"
   deliveryAddress?: string
+  /** Optional note for the whole order; editing it starts a new attempt. */
+  notes?: string
   items: unknown[]
 }
 

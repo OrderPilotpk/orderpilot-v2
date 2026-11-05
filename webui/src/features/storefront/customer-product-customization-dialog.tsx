@@ -17,13 +17,14 @@ import {
   DialogDescription,
   DialogTitle,
 } from "@/components/ui/dialog"
+import { DishImage } from "@/components/dish-image"
 import { cn } from "@/lib/utils"
 
 type CustomizableProduct = {
   id: string
   name: string
   description: string
-  imageUrl: string
+  imageUrl?: string | null
 }
 
 type ProductPriceOption = {
@@ -36,7 +37,7 @@ type ProductAddOnOption = {
   id: string
   name: string
   price: number
-  imageUrl?: string
+  imageUrl?: string | null
 }
 
 type AddConfiguredProductPayload = {
@@ -65,6 +66,8 @@ type CustomerProductCustomizationDialogProps = {
   initialSpecialInstructions?: string
   initialQuantity?: number
   isAdding?: boolean
+  /** True when the restaurant is closed for online orders: browsing stays, adding is disabled. */
+  orderingClosed?: boolean
   onOpenChange?: (open: boolean) => void
   onAddToCart?: (payload: AddConfiguredProductPayload) => void
   className?: string
@@ -108,6 +111,7 @@ export function CustomerProductCustomizationDialog({
   initialSpecialInstructions = "",
   initialQuantity = 1,
   isAdding = false,
+  orderingClosed = false,
   onOpenChange,
   onAddToCart,
   className,
@@ -205,7 +209,7 @@ export function CustomerProductCustomizationDialog({
 
         <div className="min-h-0 flex-1 overflow-y-auto [scrollbar-color:#bfcab8_transparent] [scrollbar-width:thin]">
           <div className="aspect-[1.79] w-full overflow-hidden bg-[#e5f1e5]">
-            <img
+            <DishImage
               alt={product.name}
               className="size-full object-cover"
               src={product.imageUrl}
@@ -316,10 +320,9 @@ export function CustomerProductCustomizationDialog({
                     >
                       <span className="flex min-w-0 items-center gap-4">
                         {option.imageUrl ? (
-                          <img
+                          <DishImage
                             alt=""
                             className="size-12 shrink-0 rounded-md object-cover"
-                            loading="lazy"
                             src={option.imageUrl}
                           />
                         ) : null}
@@ -514,8 +517,10 @@ export function CustomerProductCustomizationDialog({
               </span>
             </div>
             <Button
+              aria-disabled={orderingClosed || undefined}
               className="h-12 flex-1 rounded-full text-sm font-semibold sm:max-w-[220px]"
-              disabled={(sizeOptions.length > 0 && !selectedSize) || isAdding}
+              disabled={(sizeOptions.length > 0 && !selectedSize) || isAdding || orderingClosed}
+              title={orderingClosed ? "We are closed right now. Online orders are paused until we open." : undefined}
               onClick={handleAddToCart}
               type="button"
             >
