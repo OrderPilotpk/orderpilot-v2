@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { whatsappApi } from '../api/whatsapp.api';
 import { useQueryClient } from '@tanstack/react-query';
 
@@ -9,11 +9,28 @@ declare global {
   }
 }
 
+/**
+ * When Meta's sign-in code arrives before its "finished" message, wait this long for the message (it carries the
+ * WhatsApp account ids). It is NOT a limit on the owner: it starts only after the owner has finished every step in
+ * Meta's window. If the message never comes, the server works the ids out from the code itself.
+ */
+const IDS_GRACE_MS = 1500;
+
+/** The code is short-lived, so a dropped connection is retried straight away (a few times) with a short pause. */
+const SUBMIT_ATTEMPTS = 3;
+const SUBMIT_RETRY_PAUSE_MS = 1500;
+
+const isNetworkFailure = (e: any) => !(typeof e?.status === 'number');
+
+const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
 export function useMetaEmbeddedSignup() {
   const [isSdkLoaded, setIsSdkLoaded] = useState(false);
   const [isConnecting, setIsConnecting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const queryClient = useQueryClient();
+  // The sign-in that is in progress, if any, so it can be cancelled or replaced without leaving listeners behind.
+  const activeAttempt = useRef<{ cancel: () => void } | null>(null);
 
   const appId = import.meta.env.VITE_META_APP_ID || '1290604882561765';
   const configId = import.meta.env.VITE_META_CONFIG_ID || '1513176547271129';
@@ -45,7 +62,19 @@ export function useMetaEmbeddedSignup() {
     }
   }, [appId]);
 
+  // Leaving the page ends the attempt quietly.
+  useEffect(() => () => activeAttempt.current?.cancel(), []);
+
+  /** Stops waiting for the sign-in in progress (the owner can then start again). There is no automatic time limit. */
+  const cancelSignup = useCallback(() => {
+    activeAttempt.current?.cancel();
+    setIsConnecting(false);
+  }, []);
+
   const launchSignup = useCallback(async (manualDetails?: { waba_id: string; phone_number_id: string; access_token?: string }) => {
+    // Starting again always replaces an earlier attempt, so nothing stale can answer for it.
+    activeAttempt.current?.cancel();
+
     setIsConnecting(true);
     setError(null);
 
@@ -73,27 +102,44 @@ export function useMetaEmbeddedSignup() {
       return;
     }
 
-    let authCode: string | null = null;
+    const isLocalhost = window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
+    if (window.location.protocol !== 'https:' && !isLocalhost) {
+      setIsConnecting(false);
+      setError('Meta SDK requires an HTTPS connection. Please access the app via HTTPS (e.g., Ngrok).');
+      return;
+    }
+
     let wabaId: string | null = null;
     let phoneNumberId: string | null = null;
-    let isSubmitting = false;
-    let submitTimer: ReturnType<typeof setTimeout> | null = null;
-    let safetyTimer: ReturnType<typeof setTimeout> | null = null;
+    let finished = false; // this attempt is over (connected, failed, cancelled or replaced)
+    let submitting = false;
+    let graceTimer: ReturnType<typeof setTimeout> | null = null;
 
-    const cleanup = () => {
+    const end = () => {
+      finished = true;
       window.removeEventListener('message', messageListener);
-      if (submitTimer) clearTimeout(submitTimer);
-      if (safetyTimer) clearTimeout(safetyTimer);
+      if (graceTimer) clearTimeout(graceTimer);
+      if (activeAttempt.current === attempt) activeAttempt.current = null;
+    };
+    const attempt = { cancel: end };
+    activeAttempt.current = attempt;
+
+    const fail = (message: string) => {
+      if (finished) return;
+      end();
+      setError(message);
+      setIsConnecting(false);
     };
 
-    const executeSubmission = async () => {
-      if (isSubmitting) return;
-      if (wabaId) {
-        isSubmitting = true;
+    // Sends Meta's code to our server. The code is single-use and short-lived, so this happens the moment it arrives.
+    const submit = async (code: string) => {
+      if (finished || submitting) return;
+      submitting = true;
+      for (let tryNumber = 1; tryNumber <= SUBMIT_ATTEMPTS; tryNumber++) {
         try {
           const newConnData = await whatsappApi.metaConnect({
-            code: authCode || undefined,
-            waba_id: wabaId,
+            code,
+            waba_id: wabaId || undefined,
             phone_number_id: phoneNumberId || undefined,
           });
           queryClient.setQueryData(['whatsapp-connection'], (old: any) => ({
@@ -106,27 +152,30 @@ export function useMetaEmbeddedSignup() {
           }));
           await queryClient.invalidateQueries({ queryKey: ['whatsapp-connection'] });
           await queryClient.refetchQueries({ queryKey: ['whatsapp-connection'] });
-        } catch (e: any) {
-          setError(e.message || 'Failed to complete Meta onboarding');
-        } finally {
+          end();
           setIsConnecting(false);
-          cleanup();
+          return;
+        } catch (e: any) {
+          if (isNetworkFailure(e) && tryNumber < SUBMIT_ATTEMPTS) {
+            await wait(SUBMIT_RETRY_PAUSE_MS);
+            continue;
+          }
+          // The server may have connected before the answer was lost: refresh so the screen shows the truth.
+          queryClient.invalidateQueries({ queryKey: ['whatsapp-connection'] });
+          fail(
+            isNetworkFailure(e)
+              ? 'The connection to our server was lost while finishing the Meta setup. Check your internet and click Connect again.'
+              : e?.message || 'Failed to complete Meta onboarding',
+          );
+          return;
         }
       }
     };
 
-    const scheduleSubmission = () => {
-      if (isSubmitting) return;
-
-      if (submitTimer) clearTimeout(submitTimer);
-      submitTimer = setTimeout(() => {
-        if (wabaId) {
-          executeSubmission();
-        }
-      }, 1000);
-    };
-
-    const messageListener = async (event: MessageEvent) => {
+    // Meta's window reports the WhatsApp account ids in a message. Take them whenever they arrive; never act on
+    // them alone (the sign-in code below is what finishes the connection).
+    const messageListener = (event: MessageEvent) => {
+      if (finished) return;
       const isFacebookOrigin =
         typeof event.origin === 'string' &&
         (event.origin.includes('facebook') || event.origin.includes('fbsbx'));
@@ -159,11 +208,8 @@ export function useMetaEmbeddedSignup() {
           if (extractedWaba) wabaId = extractedWaba;
           if (extractedPhoneId) phoneNumberId = extractedPhoneId;
 
-          if (payload?.event === 'FINISH' || wabaId) {
-            scheduleSubmission();
-          } else if (payload?.event === 'CANCEL') {
-            setIsConnecting(false);
-            cleanup();
+          if (payload?.event === 'CANCEL') {
+            fail('The Meta setup was cancelled before it finished. Click Connect to start again.');
           }
         }
       } catch (err) {
@@ -173,30 +219,22 @@ export function useMetaEmbeddedSignup() {
 
     window.addEventListener('message', messageListener);
 
-    // 60-second safety timer to clear loading spinner if window is closed or abandoned
-    safetyTimer = setTimeout(() => {
-      if (!isSubmitting && !wabaId && !phoneNumberId) {
-        setIsConnecting(false);
-        cleanup();
-      }
-    }, 60000);
-
+    // No timer runs while Meta's window is open: the owner can take as long as they need. This callback is called by
+    // Meta when the owner finishes every step (with the code) or closes the window (without it).
     try {
-      const isLocalhost = window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
-      if (window.location.protocol !== 'https:' && !isLocalhost) {
-        setIsConnecting(false);
-        cleanup();
-        setError('Meta SDK requires an HTTPS connection. Please access the app via HTTPS (e.g., Ngrok).');
-        return;
-      }
-
       window.FB.login(
         (response: any) => {
-          if (response.authResponse?.code) {
-            authCode = response.authResponse.code;
+          if (finished) return;
+          const code = response?.authResponse?.code;
+          if (!code) {
+            fail('The Meta window was closed before the setup finished. Click Connect to start again.');
+            return;
           }
-          if (wabaId && phoneNumberId) {
-            scheduleSubmission();
+          if (wabaId) {
+            void submit(code);
+          } else {
+            // The ids normally arrive before the code. If not, allow a moment; the server can find them from the code.
+            graceTimer = setTimeout(() => void submit(code), IDS_GRACE_MS);
           }
         },
         {
@@ -213,9 +251,7 @@ export function useMetaEmbeddedSignup() {
         }
       );
     } catch (err: any) {
-      setIsConnecting(false);
-      cleanup();
-      setError(err?.message || 'Meta SDK login error.');
+      fail(err?.message || 'Meta SDK login error.');
     }
   }, [configId, queryClient]);
 
@@ -248,6 +284,7 @@ export function useMetaEmbeddedSignup() {
     isConnecting,
     error,
     launchSignup,
+    cancelSignup,
     switchToBaileys,
     revokeMetaSession,
   };
