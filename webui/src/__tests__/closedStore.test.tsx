@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { cleanup, render, screen, waitFor } from "@testing-library/react"
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react"
 
 import { CustomerCheckoutPage } from "../features/storefront/customer-checkout-page"
 import { CustomerMenuPage } from "../features/storefront/customer-menu-page"
@@ -218,5 +218,21 @@ describe("Page title", () => {
     await waitFor(() => expect(document.title).toBe("Table 07 | Burger Joint"))
     unmount()
     expect(document.title).toBe("Order online")
+  })
+})
+
+describe("Checkout back button", () => {
+  afterEach(cleanup)
+
+  it("goes back to the menu", () => {
+    const onMobileTabChange = vi.fn()
+    render(
+      <CustomerCheckoutPage
+        items={[{ id: "i1", name: "Classic Burger", imageUrl: "", quantity: 1, unitPrice: 500 }]}
+        onMobileTabChange={onMobileTabChange}
+      />,
+    )
+    fireEvent.click(screen.getByRole("button", { name: /Back to menu/i }))
+    expect(onMobileTabChange).toHaveBeenCalledWith("menu")
   })
 })

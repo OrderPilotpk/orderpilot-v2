@@ -45,6 +45,19 @@ export const dealsApi = {
     });
   },
 
+  /** Uploads the deal picture (already shrunk by prepareMenuImage); returns the address the web menu uses. */
+  uploadDealImage: async (id: string, file: File): Promise<string | null> => {
+    const body = new FormData();
+    body.append('image', file);
+    const res = await apiClient<ApiResponse<{ image_url: string | null }>>(`/restaurant/menu/deals/${id}/image`, { method: 'POST', body });
+    return res.data?.image_url ?? null;
+  },
+
+  deleteDealImage: async (id: string): Promise<string | null> => {
+    const res = await apiClient<ApiResponse<{ image_url: string | null }>>(`/restaurant/menu/deals/${id}/image`, { method: 'DELETE' });
+    return res.data?.image_url ?? null;
+  },
+
   toggleAvailability: async (id: string): Promise<MenuDeal> => {
     const res = await apiClient<any>(`/restaurant/menu/deals/${id}/availability`, {
       method: 'PATCH',

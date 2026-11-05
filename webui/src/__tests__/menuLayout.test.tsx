@@ -129,3 +129,60 @@ describe("Invalid table QR message", () => {
     await screen.findByText(/This table QR is no longer active/)
   })
 })
+
+describe("Deal arrows", () => {
+  const originals: Array<[string, PropertyDescriptor | undefined]> = []
+  function mockWidths(scrollWidth: number, clientWidth: number) {
+    for (const [name, value] of [["scrollWidth", scrollWidth], ["clientWidth", clientWidth]] as const) {
+      originals.push([name, Object.getOwnPropertyDescriptor(HTMLElement.prototype, name)])
+      Object.defineProperty(HTMLElement.prototype, name, { configurable: true, get: () => value })
+    }
+  }
+  afterEach(() => {
+    for (const [name, desc] of originals.splice(0)) {
+      if (desc) Object.defineProperty(HTMLElement.prototype, name, desc)
+      else delete (HTMLElement.prototype as unknown as Record<string, unknown>)[name]
+    }
+  })
+
+  const props = {
+    restaurant,
+    categories: [{ id: "c1", name: "Burgers", itemCount: 1 }],
+    products: [product("p1", "c1", "Classic Burger")],
+    cartItems: [],
+  }
+
+  it("are hidden when the deals fit (for example a single deal)", async () => {
+    mockWidths(300, 300)
+    render(<CustomerMenuPage {...props} deals={[deal]} />)
+    expect(screen.getByText("Family Combo")).toBeTruthy()
+    await act(async () => {})
+    expect(screen.queryByLabelText("Previous deals")).toBeNull()
+    expect(screen.queryByLabelText("Next deals")).toBeNull()
+  })
+
+  it("are shown when the deals do not fit in the row", async () => {
+    mockWidths(1200, 300)
+    render(<CustomerMenuPage {...props} deals={[deal, { ...deal, id: "d2", title: "Lunch Box" }, { ...deal, id: "d3", title: "Dream Deal" }]} />)
+    await waitFor(() => expect(screen.getByLabelText("Next deals")).toBeTruthy())
+    expect(screen.getByLabelText("Previous deals")).toBeTruthy()
+  })
+})
+
+describe("Deal pictures", () => {
+  it("shows the uploaded picture of a deal, and the placeholder when there is none", () => {
+    const base = {
+      restaurant,
+      categories: [{ id: "c1", name: "Burgers", itemCount: 1 }],
+      products: [product("p1", "c1", "Classic Burger")],
+      cartItems: [],
+    }
+    const { container, rerender } = render(
+      <CustomerMenuPage {...base} deals={[{ ...deal, imageUrl: "https://api.example/api/v1/media/menu-deals/d1?v=abc" }]} />,
+    )
+    expect(container.querySelector('img[src="https://api.example/api/v1/media/menu-deals/d1?v=abc"]')).not.toBeNull()
+
+    rerender(<CustomerMenuPage {...base} deals={[{ ...deal, imageUrl: null }]} />)
+    expect(screen.getByRole("img", { name: "Family Combo" })).toBeTruthy()
+  })
+})

@@ -454,6 +454,8 @@ export function CustomerMenuPage({
   )
   const categoriesRef = useRef<HTMLDivElement>(null)
   const dealsRef = useRef<HTMLDivElement>(null)
+  // The deal arrows only make sense when the deals do not all fit in the row.
+  const [dealsOverflow, setDealsOverflow] = useState(false)
   const [canScrollCategoriesLeft, setCanScrollCategoriesLeft] = useState(false)
   const [canScrollCategoriesRight, setCanScrollCategoriesRight] =
     useState(false)
@@ -517,6 +519,32 @@ export function CustomerMenuPage({
       resizeObserver?.disconnect()
     }
   }, [menuCategories])
+
+  const dealCount = deals.length
+  useEffect(() => {
+    const dealsContainer = dealsRef.current
+
+    if (!dealsContainer) return
+
+    const updateDealArrows = () =>
+      setDealsOverflow(dealsContainer.scrollWidth - dealsContainer.clientWidth > 2)
+
+    const animationFrame = window.requestAnimationFrame(updateDealArrows)
+    window.addEventListener("resize", updateDealArrows)
+
+    const resizeObserver =
+      typeof ResizeObserver !== "undefined"
+        ? new ResizeObserver(updateDealArrows)
+        : null
+
+    resizeObserver?.observe(dealsContainer)
+
+    return () => {
+      window.cancelAnimationFrame(animationFrame)
+      window.removeEventListener("resize", updateDealArrows)
+      resizeObserver?.disconnect()
+    }
+  }, [dealCount])
 
   const cartItemCount = cartItems.reduce(
     (total, item) => total + item.quantity,
@@ -636,6 +664,7 @@ export function CustomerMenuPage({
             <h2 className="text-xl font-semibold sm:text-2xl">
               Exclusive Deals
             </h2>
+            {dealsOverflow ? (
             <div className="flex gap-2">
               <Button
                 aria-label="Previous deals"
@@ -662,6 +691,7 @@ export function CustomerMenuPage({
                 <ChevronRightIcon className="size-4" />
               </Button>
             </div>
+            ) : null}
           </div>
           <div
             className="grid snap-x snap-mandatory auto-cols-[84%] grid-flow-col gap-4 overflow-x-auto pb-2 [scrollbar-width:none] sm:auto-cols-[46%] lg:auto-cols-auto lg:grid-flow-row lg:grid-cols-4 lg:overflow-visible [&::-webkit-scrollbar]:hidden"
