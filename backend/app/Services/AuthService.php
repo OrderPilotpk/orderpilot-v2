@@ -260,7 +260,7 @@ class AuthService
         $pendingBiz = $allBusinesses->firstWhere('approval_status', 'pending');
         if ($pendingBiz) {
             throw new RegistrationPendingException(
-                "Your account registration for '{$pendingBiz->name}' is pending SuperAdmin approval. Your 3-day trial will start once an administrator approves your account."
+                "Your account registration for '{$pendingBiz->name}' is pending SuperAdmin approval. Your free trial will start once an administrator approves your account."
             );
         }
 
@@ -276,7 +276,7 @@ class AuthService
         $expiredBiz = $allBusinesses->first(fn ($b) => $b->isTrialExpired());
         if ($expiredBiz) {
             throw new TrialExpiredException(
-                "Your 3-day trial period for '{$expiredBiz->name}' has expired. Please contact support at {$supportEmail} to purchase a plan and activate your subscription."
+                "Your free trial period for '{$expiredBiz->name}' has expired. Please contact support at {$supportEmail} to purchase a plan and activate your subscription."
             );
         }
 

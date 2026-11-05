@@ -152,6 +152,73 @@ class TrialAndApprovalTest extends TestCase
         $loginRes->assertJsonPath('error.code', 'TRIAL_EXPIRED');
     }
 
+    private function pendingBusiness(string $name, string $email): Business
+    {
+        $this->postJson('/api/v1/auth/signup', [
+            'name' => 'Owner '.$name,
+            'email' => $email,
+            'password' => 'Password123!',
+            'business_name' => $name,
+            'business_type' => 'restaurant',
+            'address' => 'Plot 22, Saddar, Hyderabad',
+            'phone' => '+923001112299',
+        ])->assertStatus(201);
+
+        return Business::where('name', $name)->firstOrFail();
+    }
+
+    public function test_approving_without_a_trial_length_gives_the_default_14_day_trial(): void
+    {
+        $superAdmin = User::factory()->create(['is_superadmin' => true]);
+        $business = $this->pendingBusiness('Fourteen Grill', 'fourteen@test.com');
+
+        // The admin screen sends no trial_days, so the platform default decides.
+        $this->actingAs($superAdmin)
+            ->postJson("/api/v1/superadmin/businesses/{$business->id}/approve", ['plan_id' => 'business'])
+            ->assertStatus(200);
+
+        $business->refresh();
+        $this->assertEqualsWithDelta(14 * 24 * 3600, $business->trial_ends_at->diffInSeconds(now(), true), 120);
+        $this->assertFalse($business->isTrialExpired());
+
+        // Still open on day 13, locked out after day 14.
+        $this->travel(13)->days();
+        $this->assertFalse($business->fresh()->isTrialExpired());
+        $this->travel(2)->days();
+        $this->assertTrue($business->fresh()->isTrialExpired());
+    }
+
+    public function test_the_trial_length_set_in_platform_settings_is_used_when_approving(): void
+    {
+        $superAdmin = User::factory()->create(['is_superadmin' => true]);
+        $this->actingAs($superAdmin)
+            ->postJson('/api/v1/superadmin/settings', ['defaults' => ['trialDays' => 21]])
+            ->assertStatus(200);
+        $business = $this->pendingBusiness('Twenty One Cafe', 'twentyone@test.com');
+
+        $this->actingAs($superAdmin)
+            ->postJson("/api/v1/superadmin/businesses/{$business->id}/approve", ['plan_id' => 'business'])
+            ->assertStatus(200);
+
+        $this->assertEqualsWithDelta(21 * 24 * 3600, $business->fresh()->trial_ends_at->diffInSeconds(now(), true), 120);
+    }
+
+    public function test_an_expired_trial_message_does_not_claim_a_fixed_number_of_days(): void
+    {
+        $superAdmin = User::factory()->create(['is_superadmin' => true]);
+        $business = $this->pendingBusiness('Message Diner', 'message@test.com');
+        $this->actingAs($superAdmin)->postJson("/api/v1/superadmin/businesses/{$business->id}/approve");
+        $business->trial_ends_at = now()->subDay();
+        $business->save();
+        User::where('email', 'message@test.com')->update(['email_verified_at' => now()]);
+
+        $res = $this->postJson('/api/v1/auth/login', ['email' => 'message@test.com', 'password' => 'Password123!']);
+
+        $res->assertStatus(403)->assertJsonPath('error.code', 'TRIAL_EXPIRED');
+        $this->assertStringContainsString('free trial', $res->json('error.message'));
+        $this->assertStringNotContainsString('3-day', strtolower($res->json('error.message')));
+    }
+
     public function test_superadmin_can_create_business_directly_with_instant_activation(): void
     {
         $superAdmin = User::factory()->create(['is_superadmin' => true]);

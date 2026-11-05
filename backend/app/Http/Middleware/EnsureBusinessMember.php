@@ -85,7 +85,7 @@ class EnsureBusinessMember
 
             return ApiResponse::error(
                 'TRIAL_EXPIRED',
-                "Your 3-day trial period for '{$business->name}' has expired. Please contact support at {$supportEmail} to purchase a plan.",
+                "Your free trial period for '{$business->name}' has expired. Please contact support at {$supportEmail} to purchase a plan.",
                 403
             );
         }
