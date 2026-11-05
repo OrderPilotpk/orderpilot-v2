@@ -42,6 +42,7 @@ import {
 } from "@/lib/api"
 import { CustomerTableHubPage } from "@/features/storefront/customer-table-hub-page"
 import { clearTableSessionCredential, getTableSessionCredential, saveTableSessionCredential } from "@/lib/tableSessionStorage"
+import { getLastTrackedOrderId, readOrderTrackingToken, saveOrderTracking } from "@/lib/trackingStorage"
 import { CustomerOrderTrackingPage } from "@/features/storefront/customer-order-tracking-page"
 import { normalizeTrackingStatus } from "@/lib/orderTracking"
 import {
@@ -228,7 +229,7 @@ function LiveOrderTrackingRoute({
   const navigate = useNavigate()
   const { orderId, publicOrderId } = useParams()
   const activeOrderId = orderId || publicOrderId || ""
-  const trackingToken = sessionStorage.getItem(`orderpilot:tracking:${orderId || ""}`) || ""
+  const trackingToken = readOrderTrackingToken(orderId || "")
 
   const [orderData, setOrderData] = useState<OrderStatusResponse | null>(null)
   const [loading, setLoading] = useState(Boolean(activeOrderId))
@@ -403,6 +404,7 @@ function StoreApp() {
         : "validating"
   const isSessionOrdering = tableVisitState === "ordering"
   const isDineInMode = tableQrState === "valid" || isSessionOrdering
+  const lastTrackedOrderId = isDineInMode ? "" : getLastTrackedOrderId(currentSlug)
 
   const effectiveFulfillmentMode: "delivery" | "pickup" | "dine_in" = useMemo(() => {
     if (isDineInMode) return "dine_in"
@@ -832,7 +834,7 @@ function StoreApp() {
         return
       }
       if (result.trackingToken) {
-        sessionStorage.setItem(`orderpilot:tracking:${result.id}`, result.trackingToken)
+        saveOrderTracking(currentSlug, result.id, result.trackingToken)
         navigate(`/order/${result.id}/track`)
       }
     } catch (err: unknown) {
@@ -1004,6 +1006,7 @@ function StoreApp() {
                   setCartItems((current) => current.filter((entry) => entry.id !== item.id))
                 }}
                 onCheckout={() => navigate(withTenantQuery("/checkout", searchParams))}
+                onTrackLastOrder={lastTrackedOrderId ? () => navigate(`/order/${lastTrackedOrderId}/track`) : undefined}
                 onFulfillmentModeChange={isDineInMode ? () => {} : setFulfillmentMode}
                 onMobileTabChange={(tab) => {
                   if (tab === "cart") navigate(withTenantQuery("/checkout", searchParams))

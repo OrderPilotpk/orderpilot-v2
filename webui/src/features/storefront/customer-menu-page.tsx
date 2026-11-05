@@ -111,6 +111,8 @@ type CustomerMenuPageProps = {
   onCartItemRemove?: (item: CustomerCartItem) => void
   onCartItemQuantityChange?: (item: CustomerCartItem, quantity: number) => void
   onCheckout?: () => void
+  /** Shown as a "Track my last order" link when set. */
+  onTrackLastOrder?: () => void
   onMobileTabChange?: (tab: MobileMenuTab) => void
   className?: string
 }
@@ -413,6 +415,7 @@ export function CustomerMenuPage({
   onCartItemRemove,
   onCartItemQuantityChange,
   onCheckout,
+  onTrackLastOrder,
   onMobileTabChange,
   className,
 }: CustomerMenuPageProps) {
@@ -520,6 +523,13 @@ export function CustomerMenuPage({
       )}
     >
       <main className="mx-auto w-full max-w-[1340px] px-3 py-6 sm:px-4 lg:px-3 lg:py-8">
+        {onTrackLastOrder ? (
+          <div className="mb-6">
+            <Button onClick={onTrackLastOrder} type="button" variant="outline">
+              Track my last order
+            </Button>
+          </div>
+        ) : null}
 
 
         <Card className="mb-10 gap-0 rounded-xl border border-[#e6ece5] bg-white py-0 shadow-md transition-shadow hover:shadow-lg">
