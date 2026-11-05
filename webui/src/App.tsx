@@ -134,8 +134,7 @@ function StoreUnavailable() {
           <CardTitle className="text-3xl text-[#141e17]">Store unavailable</CardTitle>
         </CardHeader>
         <CardContent className="space-y-4 text-[#59635a]">
-          <p>This restaurant is not currently accepting web orders.</p>
-          <p>The store is paused by the restaurant management.</p>
+          <p>This restaurant is not taking online orders right now.</p>
         </CardContent>
       </Card>
     </div>
@@ -428,6 +427,20 @@ function StoreApp() {
     else clearCart(currentSlug, tableNumber)
   }, [cartItems, cartScopeKey, currentSlug, hydratedCartScope, tableNumber])
 
+  const documentTitle = storeCatalog?.restaurant.name
+    ? isDineInMode && tableNumber
+      ? `Table ${tableNumber} | ${storeCatalog.restaurant.name}`
+      : `${storeCatalog.restaurant.name} | Menu`
+    : null
+  useEffect(() => {
+    if (!documentTitle) return
+    const previousTitle = document.title
+    document.title = documentTitle
+    return () => {
+      document.title = previousTitle
+    }
+  }, [documentTitle])
+
   const effectiveFulfillmentMode: "delivery" | "pickup" | "dine_in" = useMemo(() => {
     if (isDineInMode) return "dine_in"
     const deliveryEnabled = storeCatalog?.restaurant.deliveryEnabled ?? true
@@ -625,7 +638,7 @@ function StoreApp() {
       .then((data) => {
         if (!isMounted) return
         setStoreCatalog(data)
-        setTenantState(data.restaurant.isOpen ? "active" : "unavailable")
+        setTenantState("active")
       })
       .catch((err) => {
         if (!isMounted) return
@@ -697,7 +710,7 @@ function StoreApp() {
     try {
       const catalog = storeCatalog ?? await fetchStorefrontMenu(currentSlug)
       setStoreCatalog(catalog)
-      setTenantState(catalog.restaurant.isOpen ? "active" : "unavailable")
+      setTenantState("active")
       setFulfillmentMode("dine_in")
       setCartItems([])
       setTableVisitState("ordering")
@@ -864,7 +877,7 @@ function StoreApp() {
         try {
           const refreshedCatalog = await fetchStorefrontMenu(currentSlug)
           setStoreCatalog(refreshedCatalog)
-          setTenantState(refreshedCatalog.restaurant.isOpen ? "active" : "unavailable")
+          setTenantState("active")
         } catch {
           // ignore error
         }
@@ -875,7 +888,7 @@ function StoreApp() {
         try {
           const refreshedCatalog = await fetchStorefrontMenu(currentSlug)
           setStoreCatalog(refreshedCatalog)
-          setTenantState(refreshedCatalog.restaurant.isOpen ? "active" : "unavailable")
+          setTenantState("active")
           setCartItems((current) => current.map((item) => {
             const customItem = item as typeof item & { isDeal?: boolean; dealId?: string; variantId?: string; addOnIds?: string[] }
             if (customItem.isDeal || customItem.dealId) {
@@ -898,6 +911,10 @@ function StoreApp() {
         } catch {
           setCartReviewRequired(true)
         }
+        return
+      }
+      if (err instanceof StorefrontApiError && err.code === "RESTAURANT_CLOSED") {
+        alert("The restaurant is closed right now, so your order was not placed.")
         return
       }
       const errorObj = err as { message?: string }
@@ -933,6 +950,9 @@ function StoreApp() {
     )
   }
 
+  // Only delivery/pickup web ordering is paused by opening hours. Table (dine-in)
+  // guests are never blocked, and isOpen === null (hours not set) is not "closed".
+  const isOrderingClosed = !isDineInMode && storeCatalog?.restaurant.isOpen === false
   if (tenantState === "unavailable") return <StoreUnavailable />
   if (tenantState === "not_found") return <StoreNotFound />
   if (tenantState === "error") return <StoreLoadError onRetry={() => {
@@ -1046,6 +1066,7 @@ function StoreApp() {
                 tax={0}
               />
               <CustomerDealDialog
+                orderingClosed={isOrderingClosed}
                 currencyLabel={storeCatalog?.restaurant.currencyLabel || "Rs."}
                 deal={selectedDeal as DealDetails | null}
                 key={selectedDeal?.id ?? "deal-dialog-closed"}
@@ -1083,6 +1104,7 @@ function StoreApp() {
                 open={Boolean(selectedDeal)}
               />
               <CustomerProductCustomizationDialog
+                orderingClosed={isOrderingClosed}
                 basePrice={selectedProduct?.price ?? 0}
                 currencyLabel={storeCatalog?.restaurant.currencyLabel || "Rs."}
                 extras={selectedProduct?.addOns ?? []}
@@ -1164,6 +1186,7 @@ function StoreApp() {
               isDineIn={isDineInMode}
               isSupplementalOrder={isSessionOrdering}
               isSubmitting={isSubmittingOrder}
+              isRestaurantClosed={isOrderingClosed}
               isWebOrderingDisabled={!isDineInMode && (
                 (storeCatalog?.restaurant.deliveryEnabled === false && storeCatalog?.restaurant.takeawayEnabled === false) ||
                 (effectiveFulfillmentMode === "delivery" && storeCatalog?.restaurant.deliveryEnabled === false) ||

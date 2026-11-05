@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog"
+import { DishImage } from "@/components/dish-image"
 import { cn } from "@/lib/utils"
 
 type DealProduct = {
@@ -12,21 +13,21 @@ type DealProduct = {
   name: string
   quantity?: number
   description?: string
-  imageUrl?: string
+  imageUrl?: string | null
 }
 
 type DealSuggestion = {
   id: string
   name: string
   price: number
-  imageUrl?: string
+  imageUrl?: string | null
 }
 
 type DealDetails = {
   id: string
   title: string
   description: string
-  imageUrl: string
+  imageUrl?: string | null
   price?: number
   originalPrice?: number
   badge?: string
@@ -41,8 +42,12 @@ type CustomerDealDialogProps = {
   currencyLabel?: string
   onOpenChange?: (open: boolean) => void
   onAddDealToCart?: (deal: DealDetails) => void
+  /** True when the restaurant is closed for online orders: browsing stays, adding is disabled. */
+  orderingClosed?: boolean
   className?: string
 }
+
+const CLOSED_TITLE = "We are closed right now. Online orders are paused until we open."
 
 function formatMoney(amount: number, currencyLabel: string) {
   return `${currencyLabel} ${Math.round(amount).toLocaleString("en-PK")}`
@@ -54,6 +59,7 @@ export function CustomerDealDialog({
   currencyLabel = "Rs.",
   onOpenChange,
   onAddDealToCart,
+  orderingClosed = false,
   className,
 }: CustomerDealDialogProps) {
   const instructionsId = useId()
@@ -98,7 +104,7 @@ export function CustomerDealDialog({
 
         <div className="min-h-0 flex-1 overflow-y-auto [scrollbar-color:#bfcab8_transparent] [scrollbar-width:thin]">
           <div className="relative aspect-[1.8] w-full overflow-hidden bg-[#e5f1e5]">
-            <img alt={deal.title} className="size-full object-cover" src={deal.imageUrl} />
+            <DishImage alt={deal.title} className="size-full object-cover" src={deal.imageUrl} />
             <div className="absolute inset-0 bg-gradient-to-t from-black/45 via-black/10 to-transparent" />
             <div className="absolute bottom-5 left-5 right-5">
               {deal.badge ? (
@@ -140,7 +146,10 @@ export function CustomerDealDialog({
                 </div>
               </div>
               <Button
+                aria-disabled={orderingClosed || undefined}
                 className="h-11 rounded-full px-6 text-sm font-semibold"
+                disabled={orderingClosed}
+                title={orderingClosed ? CLOSED_TITLE : undefined}
                 onClick={() =>
                   onAddDealToCart?.({
                     ...deal,
@@ -178,7 +187,7 @@ export function CustomerDealDialog({
                   >
                     <CardContent className="flex items-start justify-between gap-4 p-4">
                       <div className="flex min-w-0 items-start gap-4">
-                        <img
+                        <DishImage
                           alt={product.name}
                           className="size-16 shrink-0 rounded-lg object-cover"
                           src={product.imageUrl ?? deal.imageUrl}
@@ -225,7 +234,7 @@ export function CustomerDealDialog({
                           key={suggestion.id}
                         >
                           <span className="flex min-w-0 items-center gap-3">
-                            <img
+                            <DishImage
                               alt={suggestion.name}
                               className="size-12 shrink-0 rounded-md object-cover"
                               src={suggestion.imageUrl ?? deal.imageUrl}
