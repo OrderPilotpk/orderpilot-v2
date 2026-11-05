@@ -32,7 +32,7 @@ type RestaurantSummary = {
   address: string
   phone: string
   rating: number
-  isOpen: boolean
+  isOpen?: boolean | null
   deliveryEnabled?: boolean
   takeawayEnabled?: boolean
 }
@@ -116,6 +116,10 @@ type CustomerMenuPageProps = {
   className?: string
 }
 
+const CLOSED_TITLE = "We are closed right now. Online orders are paused until we open."
+const CLOSED_BANNER =
+  "We are closed right now. You can look at the menu, but online orders are paused until we open."
+
 function formatMoney(amount: number, currencyLabel: string) {
   return `${currencyLabel} ${Math.round(amount).toLocaleString("en-PK")}`
 }
@@ -125,7 +129,9 @@ function ProductCard({
   currencyLabel,
   onSelect,
   onAdd,
+  orderingClosed = false,
 }: {
+  orderingClosed?: boolean
   product: MenuProduct
   currencyLabel: string
   onSelect?: (product: MenuProduct) => void
@@ -174,8 +180,11 @@ function ProductCard({
           </p>
 
           <Button
+            aria-disabled={orderingClosed || undefined}
             aria-label={`Add ${product.name} to cart`}
             className="size-9 rounded-lg shadow-sm transition-transform hover:scale-105"
+            disabled={orderingClosed}
+            title={orderingClosed ? CLOSED_TITLE : undefined}
             onClick={(event) => {
               event.stopPropagation()
               onAdd?.(product)
@@ -203,7 +212,10 @@ function CartSummary({
   onCheckout,
   isDineIn,
   tableNumber,
-}: Pick<
+  orderingClosed = false,
+}: {
+  orderingClosed?: boolean
+} & Pick<
   CustomerMenuPageProps,
   | "restaurant"
   | "cartItems"
@@ -382,7 +394,9 @@ function CartSummary({
 
         <Button
           className="h-12 w-full rounded-lg text-base font-semibold"
-          disabled={!items.length || isBothChannelsDisabled}
+          aria-disabled={orderingClosed || undefined}
+          disabled={!items.length || isBothChannelsDisabled || orderingClosed}
+          title={orderingClosed ? CLOSED_TITLE : undefined}
           onClick={onCheckout}
           type="button"
         >
@@ -416,6 +430,10 @@ export function CustomerMenuPage({
   onMobileTabChange,
   className,
 }: CustomerMenuPageProps) {
+  // Only delivery/pickup web ordering is paused by opening hours; table guests
+  // are never blocked and a missing schedule (isOpen null) is not "closed".
+  const orderingClosed =
+    restaurant.isOpen === false && !isDineIn && fulfillmentMode !== "dine_in"
   const [searchQuery, setSearchQuery] = useState("")
   const [activeCategoryId, setActiveCategoryId] = useState(
     categories[0]?.id ?? "",
@@ -520,7 +538,14 @@ export function CustomerMenuPage({
       )}
     >
       <main className="mx-auto w-full max-w-[1340px] px-3 py-6 sm:px-4 lg:px-3 lg:py-8">
-
+        {orderingClosed ? (
+          <div
+            className="mb-6 rounded-xl border border-amber-300 bg-amber-50 px-5 py-4 text-sm font-medium text-amber-900"
+            role="status"
+          >
+            {CLOSED_BANNER}
+          </div>
+        ) : null}
 
         <Card className="mb-10 gap-0 rounded-xl border border-[#e6ece5] bg-white py-0 shadow-md transition-shadow hover:shadow-lg">
           <CardContent className="flex flex-col gap-5 p-5 sm:flex-row sm:items-center sm:p-6">
@@ -534,15 +559,17 @@ export function CustomerMenuPage({
                 <h1 className="text-2xl font-bold tracking-tight sm:text-3xl">
                   {restaurant.name}
                 </h1>
-                <span
-                  className={cn(
-                    "inline-flex items-center gap-2 rounded-full px-3 py-1 text-xs font-semibold text-white",
-                    restaurant.isOpen ? "bg-[#196E19]" : "bg-red-600",
-                  )}
-                >
-                  <span className="size-2 rounded-full bg-white" />
-                  {restaurant.isOpen ? "Open" : "Closed"}
-                </span>
+                {restaurant.isOpen === null || restaurant.isOpen === undefined ? null : (
+                  <span
+                    className={cn(
+                      "inline-flex items-center gap-2 rounded-full px-3 py-1 text-xs font-semibold text-white",
+                      restaurant.isOpen ? "bg-[#196E19]" : "bg-red-600",
+                    )}
+                  >
+                    <span className="size-2 rounded-full bg-white" />
+                    {restaurant.isOpen ? "Open" : "Closed"}
+                  </span>
+                )}
               </div>
               <div className="mt-4 flex flex-wrap items-center gap-x-5 gap-y-3 text-sm text-[#59635a]">
                 <span className="inline-flex items-center gap-1.5">
@@ -724,6 +751,7 @@ export function CustomerMenuPage({
                         <ProductCard
                           currencyLabel={currencyLabel}
                           key={product.id}
+                          orderingClosed={orderingClosed}
                           onAdd={onAddProduct}
                           onSelect={onProductSelect}
                           product={product}
@@ -758,6 +786,7 @@ export function CustomerMenuPage({
                 onCartItemRemove={onCartItemRemove}
                 onCheckout={onCheckout}
                 onFulfillmentModeChange={onFulfillmentModeChange}
+                orderingClosed={orderingClosed}
                 tableNumber={tableNumber}
                 tax={tax}
               />

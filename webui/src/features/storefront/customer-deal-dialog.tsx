@@ -42,8 +42,12 @@ type CustomerDealDialogProps = {
   currencyLabel?: string
   onOpenChange?: (open: boolean) => void
   onAddDealToCart?: (deal: DealDetails) => void
+  /** True when the restaurant is closed for online orders: browsing stays, adding is disabled. */
+  orderingClosed?: boolean
   className?: string
 }
+
+const CLOSED_TITLE = "We are closed right now. Online orders are paused until we open."
 
 function formatMoney(amount: number, currencyLabel: string) {
   return `${currencyLabel} ${Math.round(amount).toLocaleString("en-PK")}`
@@ -55,6 +59,7 @@ export function CustomerDealDialog({
   currencyLabel = "Rs.",
   onOpenChange,
   onAddDealToCart,
+  orderingClosed = false,
   className,
 }: CustomerDealDialogProps) {
   const instructionsId = useId()
@@ -141,7 +146,10 @@ export function CustomerDealDialog({
                 </div>
               </div>
               <Button
+                aria-disabled={orderingClosed || undefined}
                 className="h-11 rounded-full px-6 text-sm font-semibold"
+                disabled={orderingClosed}
+                title={orderingClosed ? CLOSED_TITLE : undefined}
                 onClick={() =>
                   onAddDealToCart?.({
                     ...deal,
