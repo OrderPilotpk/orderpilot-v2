@@ -8,6 +8,7 @@ import {
   type FormEvent,
 } from "react"
 import {
+  ArrowLeftIcon,
   BanknoteIcon,
   CheckCircle2Icon,
   CheckIcon,
@@ -304,6 +305,18 @@ export function CustomerCheckoutPage({
       )}
     >
       <main className="mx-auto w-full max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
+        {onMobileTabChange ? (
+          <Button
+            className="-ml-2 mb-4 gap-1.5 px-2 text-[#196E19] hover:bg-[#e5f1e5] hover:text-[#196E19]"
+            onClick={() => onMobileTabChange("menu")}
+            type="button"
+            variant="ghost"
+          >
+            <ArrowLeftIcon className="size-4" />
+            Back to menu
+          </Button>
+        ) : null}
+
         {isDineIn ? (
           <div className="mb-8">
             <h1 className="text-2xl font-bold tracking-tight sm:text-[30px] sm:leading-[38px]">
