@@ -17,9 +17,24 @@ class MetaCloudGateway implements WhatsAppGateway
         $this->graphApiVersion = env('META_GRAPH_API_VERSION', 'v21.0');
     }
 
+    /**
+     * The token for this connection: the restaurant's own if it has one, otherwise the platform's system user token,
+     * read from the server's secrets every time (so a rotated secret takes effect without reconnecting anyone).
+     */
+    public function tokenFor(WhatsAppConnection $connection): ?string
+    {
+        $token = $connection->meta_access_token;
+        if (empty($token) || str_starts_with((string) $token, 'meta_access_token_')) {
+            $token = config('services.meta.system_user_token');
+        }
+
+        return empty($token) ? null : (string) $token;
+    }
+
     public function connect(WhatsAppConnection $connection): array
     {
-        if (empty($connection->meta_phone_number_id) || empty($connection->meta_access_token)) {
+        $token = $this->tokenFor($connection);
+        if (empty($connection->meta_phone_number_id) || empty($token)) {
             return [
                 'status' => 'disconnected',
                 'error' => 'Missing Meta Cloud API credentials',
@@ -28,7 +43,7 @@ class MetaCloudGateway implements WhatsAppGateway
 
         try {
             $response = Http::timeout(8)
-                ->withToken($connection->meta_access_token)
+                ->withToken($token)
                 ->get("https://graph.facebook.com/{$this->graphApiVersion}/{$connection->meta_phone_number_id}");
 
             if ($response->successful()) {
@@ -67,10 +82,7 @@ class MetaCloudGateway implements WhatsAppGateway
 
     public function disconnect(WhatsAppConnection $connection): bool
     {
-        $token = $connection->meta_access_token;
-        if (empty($token) || str_starts_with((string)$token, 'meta_access_token_')) {
-            $token = env('META_SYSTEM_USER_TOKEN');
-        }
+        $token = $this->tokenFor($connection);
 
         // 1. Unsubscribe App from WABA (Removes app integration on business.facebook.com)
         if (!empty($connection->meta_waba_id) && !empty($token)) {
@@ -132,23 +144,10 @@ class MetaCloudGateway implements WhatsAppGateway
             }
         }
 
-        // 4. Revoke App Permissions & Token on Meta Business Account (business.facebook.com)
-        if (!empty($connection->meta_access_token) && !str_starts_with((string)$connection->meta_access_token, 'meta_access_token_')) {
-            try {
-                $revokeRes = Http::timeout(10)
-                    ->withToken($connection->meta_access_token)
-                    ->delete("https://graph.facebook.com/{$this->graphApiVersion}/me/permissions");
-
-                Log::info('Meta Cloud API revoke access token on disconnect', [
-                    'status' => $revokeRes->status(),
-                    'body' => $revokeRes->json(),
-                ]);
-            } catch (\Throwable $e) {
-                Log::warning('Meta Cloud API revoke access token exception on disconnect', [
-                    'error' => $e->getMessage(),
-                ]);
-            }
-        }
+        // Deliberately NOT revoking the token (DELETE /me/permissions). A token is never ours alone to revoke: it can be
+        // the platform's shared system user token, and revoking it silently stopped every restaurant that relies on it
+        // ("Error validating access token: The user has not authorized application ...") until a new one was pasted in.
+        // Disconnecting only unsubscribes this restaurant's account and forgets its own token.
 
         $connection->update([
             'status' => 'disconnected',
@@ -171,10 +170,7 @@ class MetaCloudGateway implements WhatsAppGateway
 
     public function sendMessage(WhatsAppConnection $connection, string $toPhone, string $content, array $options = []): array
     {
-        $token = $connection->meta_access_token;
-        if (empty($token) || str_starts_with((string)$token, 'meta_access_token_')) {
-            $token = env('META_SYSTEM_USER_TOKEN');
-        }
+        $token = $this->tokenFor($connection);
 
         if (empty($connection->meta_phone_number_id) || empty($token)) {
             return [
@@ -287,10 +283,7 @@ class MetaCloudGateway implements WhatsAppGateway
      */
     public function showTyping(WhatsAppConnection $connection, string $inboundWhatsAppMessageId): bool
     {
-        $token = $connection->meta_access_token;
-        if (empty($token) || str_starts_with((string) $token, 'meta_access_token_')) {
-            $token = env('META_SYSTEM_USER_TOKEN');
-        }
+        $token = $this->tokenFor($connection);
         if (empty($connection->meta_phone_number_id) || empty($token) || $inboundWhatsAppMessageId === '') {
             return false;
         }
@@ -358,7 +351,7 @@ class MetaCloudGateway implements WhatsAppGateway
     {
         $token = $accessToken;
         if (empty($token) || str_starts_with((string)$token, 'meta_access_token_')) {
-            $token = env('META_SYSTEM_USER_TOKEN', 'mock_meta_system_user_token');
+            $token = config('services.meta.system_user_token');
         }
 
         if (empty($mediaId) || empty($token)) {

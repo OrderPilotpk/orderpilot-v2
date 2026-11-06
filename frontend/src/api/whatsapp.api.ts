@@ -103,6 +103,15 @@ export const whatsappApi = {
     };
   },
 
+  /**
+   * The Meta app and sign-in configuration this environment must use. They come from the server (the same settings the
+   * server exchanges the sign-in code with), so the dashboard and the server can never disagree about the app.
+   */
+  getMetaConfig: async (): Promise<{ appId: string | null; configId: string | null }> => {
+    const res = await apiClient<ApiResponse<{ app_id: string | null; config_id: string | null }>>('/whatsapp/meta-config');
+    return { appId: res.data?.app_id ?? null, configId: res.data?.config_id ?? null };
+  },
+
   switchToBaileys: async (): Promise<boolean> => {
     await apiClient<ApiResponse<any>>('/whatsapp/switch-baileys', { method: 'POST' });
     return true;

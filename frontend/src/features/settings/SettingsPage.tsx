@@ -90,7 +90,6 @@ export function SettingsPage() {
     launchSignup: launchMetaSignup,
     cancelSignup: cancelMetaSignup,
     switchToBaileys,
-    revokeMetaSession,
   } = useMetaEmbeddedSignup();
 
   const { data: settings } = useQuery({
@@ -1832,7 +1831,7 @@ export function SettingsPage() {
                                   Meta WABA ID
                                 </label>
                                 <Input
-                                  placeholder="e.g. 1513176547271129"
+                                  placeholder="e.g. 123456789012345"
                                   value={manualWabaId}
                                   onChange={(e) => setManualWabaId(e.target.value)}
                                   className="bg-white text-xs h-10 rounded-xl"
@@ -2055,9 +2054,8 @@ export function SettingsPage() {
                     <Button
                       variant="outline"
                       onClick={() => {
-                        if (connection.transport === 'meta_cloud') {
-                          revokeMetaSession();
-                        }
+                        // Never revoke the Facebook session here: that removes the app for the signed-in Facebook user and
+                        // used to invalidate tokens that other restaurants were still using.
                         handleDisconnectWhatsApp();
                       }}
                       disabled={isDisconnecting}

@@ -24,6 +24,11 @@ name: Deploy Backend to AWS ECS (Staging)
 #   - STAGING_STOREFRONT_CLOUDFRONT_TEMPLATE_DISTRIBUTION_ID : Template CloudFront Distribution ID (existing WebUI distribution)
 #   - STAGING_STOREFRONT_CUSTOM_DOMAIN_TARGET                : Target DNS hostname if using configured_target
 #
+# OPTIONAL REPOSITORY-LEVEL VARIABLE (WhatsApp Meta Embedded Signup):
+#   - STAGING_META_EMBEDDED_SIGNUP_CONFIG_ID : the Embedded Signup configuration ID of the STAGING Meta app (the app whose
+#     ID is META_APP_ID in the staging secret). The dashboard asks the API for it, so it cannot disagree with the server.
+#     Not a secret. If unset, Meta sign-in shows 'not set up for this environment' instead of using another app's value.
+#
 on:
   push:
     branches:
@@ -211,6 +216,7 @@ jobs:
             --arg sfProvider "${{ vars.STAGING_STOREFRONT_DOMAIN_PROVIDER || '' }}" \
             --arg sfTemplateId "${{ vars.STAGING_STOREFRONT_CLOUDFRONT_TEMPLATE_DISTRIBUTION_ID || '' }}" \
             --arg sfTarget "${{ vars.STAGING_STOREFRONT_CUSTOM_DOMAIN_TARGET || '' }}" \
+            --arg metaConfigId "${{ vars.STAGING_META_EMBEDDED_SIGNUP_CONFIG_ID || '' }}" \
             --arg pilotMode "$AGENT_PILOT_MODE" \
             --arg pilotBusiness "$AGENT_PILOT_BUSINESS" \
             --arg rollout "$AGENT_ROLLOUT_MODE" \
@@ -242,6 +248,7 @@ jobs:
               (if $sfProvider != "" then set_env("STOREFRONT_DOMAIN_PROVIDER"; $sfProvider) else . end) |
               (if $sfTemplateId != "" then set_env("STOREFRONT_CLOUDFRONT_TEMPLATE_DISTRIBUTION_ID"; $sfTemplateId) else . end) |
               (if $sfTarget != "" then set_env("STOREFRONT_CUSTOM_DOMAIN_TARGET"; $sfTarget) else . end) |
+              (if $metaConfigId != "" then set_env("META_EMBEDDED_SIGNUP_CONFIG_ID"; $metaConfigId) else . end) |
               set_env("STOREFRONT_ACM_REGION"; "us-east-1") |
               ($pilotMode == "enabled" | tostring) as $pilotOn |
               (($pilotMode == "enabled" or $rollout != "off") | tostring) as $on |
