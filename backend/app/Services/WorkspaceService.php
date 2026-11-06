@@ -305,6 +305,11 @@ class WorkspaceService
         }
         if (array_key_exists('logo_url', $data)) {
             $updatedMeta['logo_url'] = $data['logo_url'];
+            if (blank($data['logo_url'])) {
+                // The logo was removed: delete the stored file too.
+                app(BusinessLogoService::class)->deleteStoredFile($updatedMeta);
+                unset($updatedMeta['logo_path'], $updatedMeta['logo_disk']);
+            }
         }
         if (array_key_exists('prep_time_minutes', $data)) {
             $updatedMeta['prep_time_minutes'] = $data['prep_time_minutes'] !== null ? (int) $data['prep_time_minutes'] : 20;

@@ -26,6 +26,8 @@ interface PlatformSettings {
   general: {
     platformName: string;
     supportEmail: string;
+    /** OrderPilot's WhatsApp number shown to visitors of a restaurant whose trial has ended. */
+    supportWhatsapp?: string;
     defaultCurrency: string;
     defaultTimezone: string;
     allowPublicSignups: boolean;
@@ -254,6 +256,25 @@ export function PlatformSettingsPage() {
               }
               className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs text-slate-900 focus:border-[#16A34A] focus:outline-none"
             />
+          </div>
+
+          <div>
+            <label htmlFor="settings-support-whatsapp" className="font-semibold text-slate-700 block mb-1">
+              Support WhatsApp Number
+            </label>
+            <input
+              id="settings-support-whatsapp"
+              type="tel"
+              placeholder="e.g. 0311 0139271 or +92 311 0139271"
+              value={form.general.supportWhatsapp ?? ''}
+              onChange={(e) =>
+                setForm({ ...form, general: { ...form.general, supportWhatsapp: e.target.value } })
+              }
+              className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs text-slate-900 focus:border-[#16A34A] focus:outline-none"
+            />
+            <p className="mt-1 text-[11px] text-slate-500">
+              Shown as a &quot;Contact us on WhatsApp&quot; button on the web menu of a restaurant whose free trial has ended.
+            </p>
           </div>
 
           <div>

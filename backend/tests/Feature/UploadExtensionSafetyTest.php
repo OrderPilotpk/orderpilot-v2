@@ -96,9 +96,10 @@ class UploadExtensionSafetyTest extends TestCase
             ->postJson('/api/v1/workspace/logo', ['logo' => $this->png($clientName)]);
 
         $response->assertOk();
-        $url = $response->json('data.logo_url');
-        $this->assertMatchesRegularExpression('#/storage/business-logos/logo_[0-9a-f-]{36}\.png$#', $url, $clientName);
-        $this->assertCount(1, Storage::disk('public')->files('business-logos'));
+        $this->assertStringContainsString('/api/v1/media/business-logos/'.$this->business->id, $response->json('data.logo_url'));
+        $path = $this->business->fresh()->metadata['logo_path'];
+        $this->assertMatchesRegularExpression('#^business-logos/'.$this->business->id.'/logo_[0-9a-f-]{36}\.png$#', $path, $clientName);
+        $this->assertCount(1, Storage::disk('public')->files('business-logos/'.$this->business->id));
     }
 
     /** @dataProvider misleadingNames */

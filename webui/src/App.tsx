@@ -140,6 +140,62 @@ function StoreUnavailable() {
   )
 }
 
+type TrialExpiredInfo = {
+  restaurantName: string
+  supportWhatsapp: string | null
+  supportEmail: string | null
+}
+
+/** The restaurant's free trial has ended: the web menu and table QR ordering are switched off. */
+function trialExpiredInfoFrom(error: unknown): TrialExpiredInfo | null {
+  if (!(error instanceof StorefrontApiError) || error.code !== "TRIAL_EXPIRED") return null
+  const details = error.details ?? {}
+  const text = (value: unknown) => (typeof value === "string" && value.trim() !== "" ? value.trim() : null)
+  return {
+    restaurantName: text(details.restaurant_name) ?? "This restaurant",
+    supportWhatsapp: text(details.support_whatsapp),
+    supportEmail: text(details.support_email),
+  }
+}
+
+function StoreTrialExpired({ restaurantName, supportWhatsapp, supportEmail }: TrialExpiredInfo) {
+  const message = `Hello OrderPilot, the free trial of ${restaurantName} has ended. I would like to activate my plan.`
+  return (
+    <div className="flex min-h-svh items-center justify-center bg-[#f1fcf1] px-4" data-testid="trial-expired-page">
+      <Card className="w-full max-w-xl border-[#d9e4d6]">
+        <CardHeader>
+          <CardTitle className="text-2xl text-[#141e17]">Online ordering is paused</CardTitle>
+        </CardHeader>
+        <CardContent className="space-y-4 text-[#59635a]">
+          <p>
+            The free trial of <strong className="text-[#141e17]">{restaurantName}</strong> has ended, so the web menu and
+            table QR ordering are switched off for now.
+          </p>
+          <p>Customers: please contact the restaurant directly to place your order.</p>
+          <div className="rounded-xl border border-[#d9e4d6] bg-[#f4f7f4] p-4 space-y-3">
+            <p className="text-sm font-medium text-[#141e17]">Are you the restaurant owner?</p>
+            <p className="text-sm">Talk to OrderPilot to activate your plan and bring online ordering back.</p>
+            {supportWhatsapp ? (
+              <a
+                className="inline-flex h-11 items-center justify-center rounded-lg bg-[#25D366] px-5 text-sm font-semibold text-white transition hover:bg-[#1ebe5b]"
+                href={`https://wa.me/${supportWhatsapp}?text=${encodeURIComponent(message)}`}
+                rel="noopener noreferrer"
+                target="_blank"
+              >
+                Contact us on WhatsApp
+              </a>
+            ) : supportEmail ? (
+              <a className="text-sm font-semibold text-[#196E19] underline" href={`mailto:${supportEmail}`}>
+                Email {supportEmail}
+              </a>
+            ) : null}
+          </div>
+        </CardContent>
+      </Card>
+    </div>
+  )
+}
+
 function StoreNotFound() {
   return (
     <div className="flex min-h-svh items-center justify-center px-4">
@@ -375,6 +431,8 @@ function StoreApp() {
   const [searchParams] = useSearchParams()
   const [storeCatalog, setStoreCatalog] = useState<StorefrontCatalog | null>(null)
   const [tenantState, setTenantState] = useState<TenantState>("loading")
+  // Set when the server says this restaurant's free trial has ended (from the menu, a table QR, an order or a visit).
+  const [trialExpired, setTrialExpired] = useState<TrialExpiredInfo | null>(null)
   const [cartItems, setCartItems] = useState<CustomerCartItem[]>([])
   const [cartLimitMessage, setCartLimitMessage] = useState<string | null>(null)
   const [cartReviewRequired, setCartReviewRequired] = useState(false)
@@ -519,6 +577,8 @@ function StoreApp() {
       })
       .catch((error: { status?: number; code?: string }) => {
         if (!isMounted) return
+        const expired = trialExpiredInfoFrom(error)
+        if (expired) setTrialExpired(expired)
         setTableQrValidation({
           key: tableQrValidationKey,
           state: error.status && error.status >= 400 && error.status < 500 ? "invalid" : "error",
@@ -623,6 +683,11 @@ function StoreApp() {
         if (active) setTableHubData(data)
       } catch (error) {
         if (!active) return
+        const expired = trialExpiredInfoFrom(error)
+        if (expired) {
+          setTrialExpired(expired)
+          return
+        }
         if (isAuthoritativeSessionFailure(error)) {
           clearTableSessionCredential(currentSlug, tableNumber)
           setTableHubData(null)
@@ -669,6 +734,11 @@ function StoreApp() {
       })
       .catch((err) => {
         if (!isMounted) return
+        const expired = trialExpiredInfoFrom(err)
+        if (expired) {
+          setTrialExpired(expired)
+          return
+        }
         console.error("Storefront API error:", err)
         setTenantState(err instanceof StorefrontApiError && err.status === 404 ? "not_found" : "error")
       })
@@ -940,6 +1010,11 @@ function StoreApp() {
         }
         return
       }
+      const expiredWhileOrdering = trialExpiredInfoFrom(err)
+      if (expiredWhileOrdering) {
+        setTrialExpired(expiredWhileOrdering)
+        return
+      }
       if (err instanceof StorefrontApiError && err.code === "RESTAURANT_CLOSED") {
         alert("The restaurant is closed right now, so your order was not placed.")
         return
@@ -952,6 +1027,7 @@ function StoreApp() {
     }
   }
 
+  if (trialExpired) return <StoreTrialExpired {...trialExpired} />
   if (isResolvingHost || (isSanitizedTableVisit && tableVisitState === "idle") || tableVisitState === "resolving") return <TableQrValidationLoading />
   if (tableVisitState === "hub" && tableHubData) return <CustomerTableHubPage data={tableHubData} onAddMore={handleAddMoreItems} onCreateRequest={handleCreateTableServiceRequest} onCreateOrderRequest={handleCreateOrderChangeRequest} />
   if (tableVisitState === "ended") return <div className="flex min-h-svh items-center justify-center px-4"><Card className="w-full max-w-md"><CardHeader><CardTitle>Table visit ended</CardTitle></CardHeader><CardContent className="space-y-3 text-[#59635a]"><p>Thanks for dining with us.</p><p>Scan the table QR again to start a new visit.</p></CardContent></Card></div>

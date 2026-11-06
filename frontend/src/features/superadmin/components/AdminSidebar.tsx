@@ -20,6 +20,7 @@ import {
 import { cn } from '../../../lib/utils';
 import { useWorkspaceStore } from '../../../store/workspace.store';
 import { authApi } from '../../../api/auth.api';
+import { useAdminNotifications } from '../../../hooks/useAdminNotifications';
 
 
 interface AdminSidebarProps {
@@ -35,6 +36,8 @@ interface NavSection {
     icon: any;
     end?: boolean;
     badge?: string;
+    /** Where the link goes while the badge is showing (for example straight to the waiting payments). */
+    badgeTo?: string;
   }[];
 }
 
@@ -42,6 +45,7 @@ export function AdminSidebar({ onNavClick, className }: AdminSidebarProps) {
   const navigate = useNavigate();
   const { currentUser, clearAuth } = useWorkspaceStore();
   const [profileDropdownOpen, setProfileDropdownOpen] = useState(false);
+  const { pendingPaymentCount } = useAdminNotifications();
 
   const navSections: NavSection[] = [
     {
@@ -59,7 +63,12 @@ export function AdminSidebar({ onNavClick, className }: AdminSidebarProps) {
     {
       title: 'PLATFORM',
       items: [
-        { to: '/admin/finance', label: 'Finance', icon: WalletCards },
+        {
+          to: '/admin/finance', label: 'Finance', icon: WalletCards,
+          // Payments waiting for verification: the number shows here, and the link then opens them directly.
+          badge: pendingPaymentCount > 0 ? String(pendingPaymentCount > 99 ? '99+' : pendingPaymentCount) : undefined,
+          badgeTo: '/admin/finance?section=payments',
+        },
         { to: '/admin/whatsapp', label: 'WhatsApp', icon: MessageSquare },
         { to: '/admin/ai-monitoring', label: 'AI Monitoring', icon: Cpu },
       ],
@@ -128,7 +137,7 @@ export function AdminSidebar({ onNavClick, className }: AdminSidebarProps) {
               return (
                 <NavLink
                   key={item.to}
-                  to={item.to}
+                  to={item.badge && item.badgeTo ? item.badgeTo : item.to}
                   end={item.end}
                   onClick={onNavClick}
                   className={({ isActive }) =>
@@ -145,7 +154,10 @@ export function AdminSidebar({ onNavClick, className }: AdminSidebarProps) {
                     <span>{item.label}</span>
                   </div>
                   {item.badge && (
-                    <span className="px-1.5 py-0.2 rounded-full text-[10px] font-bold bg-amber-500/30 text-amber-300 border border-amber-400/30">
+                    <span
+                      aria-label={`${item.badge} waiting`}
+                      className="px-1.5 py-0.2 rounded-full text-[10px] font-bold bg-amber-500/30 text-amber-300 border border-amber-400/30"
+                    >
                       {item.badge}
                     </span>
                   )}
