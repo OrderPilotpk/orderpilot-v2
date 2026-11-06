@@ -2,6 +2,7 @@
 
 namespace App\Domain\Agent\Integration;
 
+use App\Domain\Agent\BusinessIncidentService;
 use App\Domain\Agent\AgentKernel;
 use App\Domain\Agent\AgentTurnResult;
 use App\Domain\Agent\Capabilities\RestaurantOrderingCapability;
@@ -115,6 +116,16 @@ class AgentKernelConversationHandler
             'intent' => 'agent_kernel_v1',
             'error_message' => $errorMessage ?? $result->failure,
         ]);
+
+        // A failed turn is reported to the platform owner (SuperAdmin > Business Issues + email); a good one closes it.
+        $incidents = app(BusinessIncidentService::class);
+        if ($result->failed()) {
+            if ($result->failure !== 'unsupported_modality') {
+                $incidents->record((string) $business->id, BusinessIncidentService::KIND_AI_ERROR, $errorMessage ?? (string) $result->failure, (string) $conversation->id);
+            }
+        } else {
+            $incidents->resolve((string) $business->id, BusinessIncidentService::BOT_KINDS);
+        }
 
         foreach ($result->toolCalls as $call) {
             AiToolCall::create([

@@ -23,6 +23,21 @@ export function useAdminNotifications({ announce = false }: { announce?: boolean
     staleTime: ADMIN_NOTIFICATIONS_REFRESH_MS / 2,
   });
 
+  // A restaurant's problem that was not there before is announced once (the first load only learns what is open).
+  const openIssues = query.data?.open_issues ?? 0;
+  const lastIssueCount = useRef<number | null>(null);
+  useEffect(() => {
+    if (!announce || !query.data) return;
+    const previous = lastIssueCount.current;
+    lastIssueCount.current = openIssues;
+    if (previous === null || openIssues <= previous) return;
+    toast.error('A restaurant has a problem', {
+      description: `${openIssues} open issue${openIssues === 1 ? '' : 's'} need attention.`,
+      duration: 20_000,
+      action: { label: 'See issues', onClick: () => navigate('/admin/issues') },
+    });
+  }, [announce, query.data, openIssues, navigate]);
+
   const seen = useRef<Set<string> | null>(null);
   useEffect(() => {
     if (!announce || !query.data) return;
@@ -49,6 +64,7 @@ export function useAdminNotifications({ announce = false }: { announce?: boolean
   }, [announce, query.data, navigate]);
 
   return {
+    openIssueCount: openIssues,
     pendingPaymentCount: query.data?.pending_payments.count ?? 0,
     pendingPayments: query.data?.pending_payments.items ?? [],
     isLoading: query.isLoading,

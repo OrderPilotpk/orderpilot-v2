@@ -128,6 +128,8 @@ Route::prefix('v1')->group(function () {
             Route::post('businesses/{id}/whatsapp/generate-qr', [SuperAdminController::class, 'generateQrWhatsApp']);
             Route::get('system-health', [SuperAdminController::class, 'systemHealth']);
             Route::get('bot-health', [SuperAdminController::class, 'botHealth']);
+            Route::get('business-issues', [\App\Http\Controllers\Api\V1\BusinessIssueController::class, 'index']);
+            Route::post('business-issues/{incident}/resolve', [\App\Http\Controllers\Api\V1\BusinessIssueController::class, 'resolve'])->whereUuid('incident');
             Route::get('gateway-sessions', [SuperAdminController::class, 'gatewaySessions']);
             Route::get('ai-usage', [SuperAdminController::class, 'aiUsageStats']);
             Route::get('ai-quality-evaluation', [SuperAdminController::class, 'aiQualityEvaluation']);
