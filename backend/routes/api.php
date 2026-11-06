@@ -11,12 +11,14 @@ use App\Http\Controllers\Api\V1\CustomerController;
 use App\Http\Controllers\Api\V1\KnowledgeController;
 use App\Http\Controllers\Api\V1\KdsController;
 use App\Http\Controllers\Api\V1\KitchenStationController;
+use App\Http\Controllers\Api\V1\BusinessLogoController;
 use App\Http\Controllers\Api\V1\MenuDealImageController;
 use App\Http\Controllers\Api\V1\MenuFlyerController;
 use App\Http\Controllers\Api\V1\MenuItemImageController;
 use App\Http\Controllers\Api\V1\MetaConnectController;
 use App\Http\Controllers\Api\V1\MetaWebhookController;
 use App\Http\Controllers\Api\V1\RestaurantDealController;
+use App\Http\Controllers\Api\V1\SuperAdminNotificationController;
 use App\Http\Controllers\Api\V1\RestaurantKitchenController;
 use App\Http\Controllers\Api\V1\RestaurantMenuController;
 use App\Http\Controllers\Api\V1\RestaurantOrderController;
@@ -28,6 +30,7 @@ use App\Http\Controllers\Api\V1\SubscriptionController;
 use App\Http\Controllers\Api\V1\SuperAdminController;
 use App\Http\Controllers\Api\V1\WhatsAppConnectionController;
 use App\Http\Controllers\Api\V1\WorkspaceController;
+use App\Http\Middleware\EnsureStorefrontTrialActive;
 use App\Http\Middleware\EnsureSuperAdmin;
 use App\Http\Middleware\RejectOversizedPublicOrderRequest;
 use App\Http\Middleware\ThrottlePublicOrderTracking;
@@ -69,23 +72,29 @@ Route::prefix('v1')->group(function () {
     // A dish's picture (public: the web menu and table QR menu show it). The address carries ?v=, so it is cached for a year.
     Route::get('media/menu-items/{id}', [MenuItemImageController::class, 'show'])->middleware('throttle:1200,1');
     Route::get('media/menu-deals/{id}', [MenuDealImageController::class, 'show'])->middleware('throttle:1200,1');
+    // A restaurant's logo (public: the dashboard, the web menu and the browser tab icon show it).
+    Route::get('media/business-logos/{id}', [BusinessLogoController::class, 'show'])->middleware('throttle:1200,1');
 
     // Public Customer Storefront
     Route::prefix('storefront')->group(function () {
         // Public pages: generous (phones on one mobile network share an address), but a flood is stopped.
         Route::get('resolve', [StorefrontController::class, 'resolveHost'])->middleware('throttle:120,1');
-        Route::get('{slug}/menu', [StorefrontController::class, 'menu'])->middleware('throttle:240,1');
-        Route::get('{slug}/table/validate', [StorefrontController::class, 'validateTableToken'])->middleware('throttle:60,1');
-        Route::post('{slug}/table/session/resolve', [StorefrontController::class, 'resolveTableSession'])->middleware('throttle:30,1');
-        Route::get('{slug}/table/session', [StorefrontController::class, 'tableSessionHub'])->middleware('throttle:60,1');
-        Route::post('{slug}/table/session/requests', [StorefrontController::class, 'createTableServiceRequest'])->middleware('throttle:20,1');
-        Route::post('{slug}/table/session/order-requests', [StorefrontController::class, 'createOrderChangeRequest'])->middleware('throttle:20,1');
-        Route::post('{slug}/orders', [StorefrontController::class, 'placeOrder'])
-            ->middleware([RejectOversizedPublicOrderRequest::class, 'throttle:30,1']);
-        Route::post('{slug}/web-orders', [StorefrontController::class, 'placeWebOrder'])
-            ->middleware([RejectOversizedPublicOrderRequest::class, 'throttle:30,1']);
-        Route::post('{slug}/delivery-quote', [StorefrontController::class, 'deliveryQuote'])
-            ->middleware('throttle:30,1');
+
+        // The web menu and table QR ordering stop working once the restaurant's free trial has ended.
+        Route::middleware(EnsureStorefrontTrialActive::class)->group(function () {
+            Route::get('{slug}/menu', [StorefrontController::class, 'menu'])->middleware('throttle:240,1');
+            Route::get('{slug}/table/validate', [StorefrontController::class, 'validateTableToken'])->middleware('throttle:60,1');
+            Route::post('{slug}/table/session/resolve', [StorefrontController::class, 'resolveTableSession'])->middleware('throttle:30,1');
+            Route::get('{slug}/table/session', [StorefrontController::class, 'tableSessionHub'])->middleware('throttle:60,1');
+            Route::post('{slug}/table/session/requests', [StorefrontController::class, 'createTableServiceRequest'])->middleware('throttle:20,1');
+            Route::post('{slug}/table/session/order-requests', [StorefrontController::class, 'createOrderChangeRequest'])->middleware('throttle:20,1');
+            Route::post('{slug}/orders', [StorefrontController::class, 'placeOrder'])
+                ->middleware([RejectOversizedPublicOrderRequest::class, 'throttle:30,1']);
+            Route::post('{slug}/web-orders', [StorefrontController::class, 'placeWebOrder'])
+                ->middleware([RejectOversizedPublicOrderRequest::class, 'throttle:30,1']);
+            Route::post('{slug}/delivery-quote', [StorefrontController::class, 'deliveryQuote'])
+                ->middleware('throttle:30,1');
+        });
         Route::get('orders/{orderId}/status', [StorefrontController::class, 'orderStatus'])
             ->middleware(ThrottlePublicOrderTracking::class);
     });
@@ -102,6 +111,7 @@ Route::prefix('v1')->group(function () {
         // Super Admin Platform Routes (requires superadmin flag)
         Route::middleware(EnsureSuperAdmin::class)->prefix('superadmin')->group(function () {
             Route::get('overview', [SuperAdminController::class, 'overview']);
+            Route::get('notifications', [SuperAdminNotificationController::class, 'index']);
             Route::get('businesses', [SuperAdminController::class, 'businesses']);
             Route::post('businesses', [SuperAdminController::class, 'storeBusiness']);
             Route::get('businesses/{id}', [SuperAdminController::class, 'showBusiness']);

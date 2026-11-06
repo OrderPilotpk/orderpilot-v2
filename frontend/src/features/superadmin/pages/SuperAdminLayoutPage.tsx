@@ -2,9 +2,12 @@ import { useState } from 'react';
 import { Outlet } from 'react-router-dom';
 import { AdminSidebar } from '../components/AdminSidebar';
 import { Menu, X } from 'lucide-react';
+import { useAdminNotifications } from '../../../hooks/useAdminNotifications';
 
 export function SuperAdminLayoutPage() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  // Pops up a message when a restaurant submits a payment (announced here only, so it appears once).
+  useAdminNotifications({ announce: true });
 
   return (
     <div className="min-h-screen bg-brand-bg text-brand-slate flex font-sans antialiased">

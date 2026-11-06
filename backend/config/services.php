@@ -43,6 +43,11 @@ return [
     'internal_api_secret' => env('INTERNAL_API_SECRET'),
 
 
+    'support' => [
+        // OrderPilot's own WhatsApp number for restaurants and visitors to reach us (the admin can change it in Platform Settings).
+        'whatsapp' => env('SUPPORT_WHATSAPP'),
+    ],
+
     'meta' => [
         'app_id' => env('META_APP_ID', '1290604882561765'),
         'webhook_verify_token' => env('META_WEBHOOK_VERIFY_TOKEN'),

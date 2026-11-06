@@ -51,13 +51,31 @@ final class CommercialReadService
                 'effective_from' => $currentPricing->effective_from?->toIso8601String(),
             ] : ['configured' => false, 'basis_points' => null, 'percent' => null, 'effective_from' => null],
             'estimated_charges' => $this->money($estimated, $business->currency),
-            'pricing_explanation' => $currentPricing
+            // During the free trial nothing is charged, so the rate is not shown; fees start after the trial.
+            'free_trial' => $this->freeTrial($business),
+            'pricing_explanation' => $business->isTrialActive()
+                ? 'You are on a free trial, so OrderPilot charges no fee during it. Pay As You Go pricing starts after your trial ends.'
+                : ($currentPricing
                 ? 'Pay As You Go — your current OrderPilot fee is '.$this->percent((int) $currentPricing->rate_basis_points).' of eligible completed order value. OrderPilot-managed automation and platform services are included; no separate technical usage charge is added.'
-                : 'Pay As You Go pricing is not configured yet. No fee rate or estimated charge is fabricated.',
+                : 'Pay As You Go pricing is not configured yet. No fee rate or estimated charge is fabricated.'),
             'current_week' => $this->currentWeekSummary($business),
             'receivables' => $this->receivablesSummary($business),
             'account_protection' => $this->exposureService->getAccountProtectionOverview($business),
         ];
+    }
+
+    /** @return array{active: bool, ends_at: ?string, days_remaining: ?int} */
+    private function freeTrial(Business $business): array
+    {
+        $active = $business->isTrialActive();
+        $endsAt = $business->trial_ends_at;
+        $days = null;
+        if ($active && $endsAt) {
+            // Whole days left, rounded up, so the last partial day still reads "1 day".
+            $days = max(1, (int) ceil(now()->diffInSeconds($endsAt, false) / 86400));
+        }
+
+        return ['active' => $active, 'ends_at' => $endsAt?->toIso8601String(), 'days_remaining' => $days];
     }
 
     /** @return array<string, mixed> */

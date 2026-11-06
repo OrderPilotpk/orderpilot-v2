@@ -48,6 +48,7 @@ import { ConfirmModal } from '../../components/ui/confirm-modal';
 import { authApi } from '../../api/auth.api';
 import { useWhatsAppConnection } from '../../hooks/useWhatsAppConnection';
 import { useMetaEmbeddedSignup } from '../../hooks/useMetaEmbeddedSignup';
+import { BusinessLogoImage } from '../../components/shared/BusinessLogoImage';
 import { createTableQrDataUrl } from '../../lib/tableQr';
 import {
   activeTableQrCredentials,
@@ -873,17 +874,16 @@ export function SettingsPage() {
             <div className="p-4 sm:p-5 rounded-2xl bg-slate-50/70 border border-slate-200/80 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
               <div className="flex items-center gap-4 min-w-0">
                 <div className="relative shrink-0">
-                  {currentWorkspace.logoUrl ? (
-                    <img
-                      src={currentWorkspace.logoUrl}
-                      alt={currentWorkspace.name}
-                      className="w-16 h-16 rounded-2xl object-cover border border-emerald-200/80 shadow-xs bg-white"
-                    />
-                  ) : (
-                    <div className="w-16 h-16 rounded-2xl bg-emerald-50 border border-emerald-200/80 flex items-center justify-center text-[#16A34A] shadow-xs">
-                      <Store className="w-8 h-8 stroke-[1.75]" />
-                    </div>
-                  )}
+                  <BusinessLogoImage
+                    src={currentWorkspace.logoUrl}
+                    alt={currentWorkspace.name}
+                    className="w-16 h-16 rounded-2xl object-cover border border-emerald-200/80 shadow-xs bg-white"
+                    fallback={
+                      <div className="w-16 h-16 rounded-2xl bg-emerald-50 border border-emerald-200/80 flex items-center justify-center text-[#16A34A] shadow-xs">
+                        <Store className="w-8 h-8 stroke-[1.75]" />
+                      </div>
+                    }
+                  />
                 </div>
                 <div className="min-w-0">
                   <h4 className="text-sm font-bold text-slate-900">

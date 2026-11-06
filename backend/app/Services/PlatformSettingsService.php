@@ -63,6 +63,28 @@ class PlatformSettingsService
     }
 
     /**
+     * The OrderPilot support WhatsApp number as digits only with the country code (the form wa.me links need),
+     * or null when none is configured. Set in Platform Settings (SUPPORT_WHATSAPP is the fallback).
+     */
+    public function getSupportWhatsappDigits(): ?string
+    {
+        $raw = $this->getSettings()['general']['supportWhatsapp'] ?? null;
+        if (! is_string($raw) || trim($raw) === '') {
+            $raw = config('services.support.whatsapp');
+        }
+        $digits = preg_replace('/\D+/', '', (string) $raw);
+        if ($digits === '') {
+            return null;
+        }
+        // A local Pakistani number (0311…) becomes 92311…
+        if (str_starts_with($digits, '0') && strlen($digits) === 11) {
+            $digits = '92'.substr($digits, 1);
+        }
+
+        return strlen($digits) >= 10 ? $digits : null;
+    }
+
+    /**
      * Get configured support email for platform notifications and error messages.
      * Defaults to 'support@orderpilot.ai'.
      */

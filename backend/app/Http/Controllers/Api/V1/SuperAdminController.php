@@ -1945,6 +1945,7 @@ class SuperAdminController extends Controller
             'general' => [
                 'platformName' => 'OrderPilot',
                 'supportEmail' => 'support@orderpilot.ai',
+                'supportWhatsapp' => '',
                 'defaultCurrency' => 'PKR',
                 'defaultTimezone' => 'Asia/Karachi',
                 'allowPublicSignups' => true,
@@ -1991,9 +1992,10 @@ class SuperAdminController extends Controller
     public function updateSettings(Request $request): JsonResponse
     {
         $validated = $request->validate([
-            'general' => 'nullable|array:platformName,supportEmail,defaultCurrency,defaultTimezone,allowPublicSignups',
+            'general' => 'nullable|array:platformName,supportEmail,supportWhatsapp,defaultCurrency,defaultTimezone,allowPublicSignups',
             'general.platformName' => 'nullable|string|max:100',
             'general.supportEmail' => 'nullable|email|max:150',
+            'general.supportWhatsapp' => ['nullable', 'string', 'max:30', 'regex:/^[0-9+\\s()-]*$/'],
             'general.defaultCurrency' => 'nullable|string|max:10',
             'general.defaultTimezone' => 'nullable|string|max:50',
             'general.allowPublicSignups' => 'nullable|boolean',
