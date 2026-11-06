@@ -148,8 +148,13 @@ class SensitiveDataRedactorTest extends TestCase
         $this->assertNotNull($systemAlert);
         $this->assertStringNotContainsString($secretApiKey, $systemAlert->content);
         $this->assertStringNotContainsString($secretApiKey, (string) json_encode($systemAlert->metadata));
-        $this->assertStringContainsString('key=[REDACTED]', $systemAlert->content);
-        $this->assertStringContainsString('key=[REDACTED]', $systemAlert->metadata['raw_error']);
+        // The restaurant sees a generic message with no error text at all; the redacted reason goes to the platform owner.
+        $this->assertStringNotContainsString('REDACTED', $systemAlert->content);
+        $this->assertArrayNotHasKey('raw_error', $systemAlert->metadata ?? []);
+        $incident = \App\Models\BusinessIncident::where('business_id', $conversation->business_id)->first();
+        $this->assertNotNull($incident);
+        $this->assertStringNotContainsString($secretApiKey, (string) $incident->technical_detail);
+        $this->assertStringContainsString('key=[REDACTED]', (string) $incident->technical_detail);
     }
 
     /**
