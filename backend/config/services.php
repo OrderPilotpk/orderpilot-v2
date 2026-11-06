@@ -49,7 +49,11 @@ return [
     ],
 
     'meta' => [
-        'app_id' => env('META_APP_ID', '1290604882561765'),
+        // No built-in default: the app must be the one this environment's secrets belong to (a wrong default made the
+        // sign-in code and the server disagree about the app, so connecting never worked on its own).
+        'app_id' => env('META_APP_ID'),
+        // The Embedded Signup configuration of that app (Meta developer dashboard). Optional only for the original app.
+        'embedded_signup_config_id' => env('META_EMBEDDED_SIGNUP_CONFIG_ID'),
         'webhook_verify_token' => env('META_WEBHOOK_VERIFY_TOKEN'),
         'app_secret' => env('META_APP_SECRET'),
         'system_user_token' => env('META_SYSTEM_USER_TOKEN'),

@@ -180,7 +180,7 @@ class MetaWebhookController extends Controller
                     $displayPhone = $connection->display_phone_number;
                     if (empty($displayPhone) && ($phoneNumberId || $connection->meta_phone_number_id)) {
                         $targetPhoneId = $phoneNumberId ?? $connection->meta_phone_number_id;
-                        $token = $connection->meta_access_token ?? env('META_SYSTEM_USER_TOKEN');
+                        $token = $this->metaCloudGateway->tokenFor($connection);
                         if ($token) {
                             try {
                                 $phoneRes = \Illuminate\Support\Facades\Http::timeout(5)
@@ -255,10 +255,7 @@ class MetaWebhookController extends Controller
                             $content = $msg['interactive']['button_reply']['title'] ?? $msg['interactive']['list_reply']['title'] ?? '';
                         }
 
-                        $token = $connection->meta_access_token;
-                        if (empty($token) || str_starts_with((string)$token, 'meta_access_token_')) {
-                            $token = env('META_SYSTEM_USER_TOKEN');
-                        }
+                        $token = $this->metaCloudGateway->tokenFor($connection);
 
                         if ($msgType === 'audio' || $msgType === 'voice') {
                             $mediaId = $msg['audio']['id'] ?? $msg['voice']['id'] ?? null;

@@ -277,6 +277,7 @@ Route::prefix('v1')->group(function () {
             // WhatsApp Gateway Connection
             Route::prefix('whatsapp')->group(function () {
                 Route::get('connection', [WhatsAppConnectionController::class, 'show']);
+                Route::get('meta-config', [MetaConnectController::class, 'embeddedConfig']);
 
                 // WhatsApp connection mutating actions (Owner only with rate limiting)
                 Route::middleware(['business.role:owner', 'throttle:15,1'])->group(function () {
