@@ -465,36 +465,36 @@ class OrderConfirmationGuard
     ): bool {
         $pending = $this->getPending($conversation);
         if (! $pending || ($pending['state'] ?? '') !== self::STATE_AWAITING) {
-            return false;
+            return $this->rejectConfirmation($conversation, 'if (! $pending || ($pending[state] ?? ) !== self::STATE_AWAITING) {');
         }
 
         // Fail closed: confirmation cannot succeed before customer-facing summary is issued
         if (empty($pending['prompt_issued']) || empty($pending['prompt_issued_at']) || ! empty($pending['prompt_issuance_failed'])) {
-            return false;
+            return $this->rejectConfirmation($conversation, 'if (empty($pending[prompt_issued]) || empty($pending[prompt_issued_at]) || ! empty($pending[prompt_issuan');
         }
 
         if (! empty($pending['snapshot_id']) && (empty($pending['prompt_snapshot_id']) || $pending['prompt_snapshot_id'] !== $pending['snapshot_id'])) {
-            return false;
+            return $this->rejectConfirmation($conversation, 'if (! empty($pending[snapshot_id]) && (empty($pending[prompt_snapshot_id]) || $pending[prompt_snapshot_id');
         }
 
         if (empty($confirmedByMessageId)) {
-            return false;
+            return $this->rejectConfirmation($conversation, 'if (empty($confirmedByMessageId)) {');
         }
 
         // 1. Retrieve actual message from database
         $message = Message::find($confirmedByMessageId);
         if (! $message) {
-            return false;
+            return $this->rejectConfirmation($conversation, 'if (! $message) {');
         }
 
         // 2. Validate legitimate inbound customer message
         if (! $this->isValidCustomerMessage($message, $conversation)) {
-            return false;
+            return $this->rejectConfirmation($conversation, 'if (! $this->isValidCustomerMessage($message, $conversation)) {');
         }
 
         // 3. Cannot be the preparation message
         if (! empty($pending['prepared_from_message_id']) && (string) $message->id === (string) $pending['prepared_from_message_id']) {
-            return false;
+            return $this->rejectConfirmation($conversation, 'if (! empty($pending[prepared_from_message_id]) && (string) $message->id === (string) $pending[prepared_fro');
         }
 
         // 4. Strict message ordering (accounting for DB timestamp precision without backward tolerances)
@@ -505,85 +505,85 @@ class OrderConfirmationGuard
             if ($prepMessage) {
                 $prepCreatedAt = Carbon::parse($prepMessage->created_at);
                 if ($messageCreatedAt->lte($prepCreatedAt)) {
-                    return false;
+                    return $this->rejectConfirmation($conversation, 'if ($messageCreatedAt->lte($prepCreatedAt)) {');
                 }
             }
         }
 
         $preparedAt = Carbon::parse($pending['created_at']);
         if ($messageCreatedAt->lte($preparedAt)) {
-            return false;
+            return $this->rejectConfirmation($conversation, 'if ($messageCreatedAt->lte($preparedAt)) {');
         }
 
         $promptIssuedAt = Carbon::parse($pending['prompt_issued_at']);
         if ($messageCreatedAt->lte($promptIssuedAt)) {
-            return false;
+            return $this->rejectConfirmation($conversation, 'if ($messageCreatedAt->lte($promptIssuedAt)) {');
         }
 
         if (! empty($pending['prompt_message_id'])) {
             $promptMsg = Message::find($pending['prompt_message_id']);
             if ($promptMsg) {
                 if (! in_array($promptMsg->status, ['sent', 'queued', 'delivered'], true)) {
-                    return false;
+                    return $this->rejectConfirmation($conversation, 'if (! in_array($promptMsg->status, [sent, queued, delivered], true)) {');
                 }
                 if ((string) $message->id === (string) $promptMsg->id) {
-                    return false;
+                    return $this->rejectConfirmation($conversation, 'if ((string) $message->id === (string) $promptMsg->id) {');
                 }
                 if ($messageCreatedAt->lte(Carbon::parse($promptMsg->created_at))) {
-                    return false;
+                    return $this->rejectConfirmation($conversation, 'if ($messageCreatedAt->lte(Carbon::parse($promptMsg->created_at))) {');
                 }
             }
         }
 
         // 5. Verify affirmative content
         if (! $this->isExplicitConfirmation((string) $message->content)) {
-            return false;
+            return $this->rejectConfirmation($conversation, 'if (! $this->isExplicitConfirmation((string) $message->content)) {');
         }
 
         // 6. Complete checkout parameter comparison (MANDATORY: reject empty / partial params)
         if (empty($currentParams)) {
-            return false;
+            return $this->rejectConfirmation($conversation, 'if (empty($currentParams)) {');
         }
 
         $requiredKeys = ['fulfillment_type', 'payment_method', 'notes'];
         foreach ($requiredKeys as $rk) {
             if (! array_key_exists($rk, $currentParams)) {
-                return false;
+                return $this->rejectConfirmation($conversation, 'if (! array_key_exists($rk, $currentParams)) {');
             }
         }
 
         $fulfillment = (string) $currentParams['fulfillment_type'];
         if ($fulfillment !== (string) ($pending['fulfillment_type'] ?? '')) {
-            return false;
+            return $this->rejectConfirmation($conversation, 'if ($fulfillment !== (string) ($pending[fulfillment_type] ?? )) {');
         }
 
         if ((string) $currentParams['payment_method'] !== (string) ($pending['payment_method'] ?? '')) {
-            return false;
+            return $this->rejectConfirmation($conversation, 'if ((string) $currentParams[payment_method] !== (string) ($pending[payment_method] ?? )) {');
         }
 
         // Notes comparison with null/empty normalization
         $normCurrentNotes = trim((string) ($currentParams['notes'] ?? ''));
         $normPendingNotes = trim((string) ($pending['notes'] ?? ''));
         if ($normCurrentNotes !== $normPendingNotes) {
-            return false;
+            return $this->rejectConfirmation($conversation, 'if ($normCurrentNotes !== $normPendingNotes) {');
         }
 
         // Fulfillment-specific comparison
         if ($fulfillment === 'delivery') {
             if (! array_key_exists('delivery_address', $currentParams) || ! array_key_exists('delivery_address_source', $currentParams)) {
-                return false;
+                return $this->rejectConfirmation($conversation, 'if (! array_key_exists(delivery_address, $currentParams) || ! array_key_exists(delivery_address_source, $c');
             }
 
             $currentAddr = trim((string) $currentParams['delivery_address']);
             $pendingAddr = trim((string) ($pending['delivery_address'] ?? ''));
             if ($currentAddr === '' || $this->normalizeText($currentAddr) !== $this->normalizeText($pendingAddr)) {
-                return false;
+                return $this->rejectConfirmation($conversation, 'if ($currentAddr ===  || $this->normalizeText($currentAddr) !== $this->normalizeText($pendingAddr)) {');
             }
 
             $currentSource = $currentParams['delivery_address_source'];
             $pendingSource = $pending['delivery_address_source'] ?? null;
             if (empty($currentSource) || empty($pendingSource)) {
-                return false;
+                return $this->rejectConfirmation($conversation, 'if (empty($currentSource) || empty($pendingSource)) {');
             }
 
             if ($currentSource === $pendingSource) {
@@ -593,53 +593,53 @@ class OrderConfirmationGuard
                 $storedState = $conversation->metadata['delivery_address_state'] ?? null;
                 $origSource = is_array($storedState) ? ($storedState['original_source'] ?? $storedState['source'] ?? null) : null;
                 if (empty($origSource) || $origSource !== $pendingSource) {
-                    return false;
+                    return $this->rejectConfirmation($conversation, 'if (empty($origSource) || $origSource !== $pendingSource) {');
                 }
             } else {
-                return false;
+                return $this->rejectConfirmation($conversation, 'if (empty($origSource) || $origSource !== $pendingSource) {');
             }
         } else {
             // Pickup: consistently represent absence of delivery provenance
             $currentSource = $currentParams['delivery_address_source'] ?? null;
             if ($currentSource !== null && $currentSource !== 'pickup') {
-                return false;
+                return $this->rejectConfirmation($conversation, 'if ($currentSource !== null && $currentSource !== pickup) {');
             }
         }
 
         // 7. Identity & Version checks
         if ((string) ($pending['business_id'] ?? '') !== (string) $conversation->business_id ||
             (string) ($pending['conversation_id'] ?? '') !== (string) $conversation->id) {
-            return false;
+            return $this->rejectConfirmation($conversation, 'if ((string) ($pending[business_id] ?? ) !== (string) $conversation->business_id ||');
         }
 
         if ((string) ($pending['cart_id'] ?? '') !== (string) $cart->id) {
-            return false;
+            return $this->rejectConfirmation($conversation, 'if ((string) ($pending[cart_id] ?? ) !== (string) $cart->id) {');
         }
 
         if ((int) ($pending['cart_version'] ?? 1) !== (int) ($cart->version ?? 1)) {
-            return false;
+            return $this->rejectConfirmation($conversation, 'if ((int) ($pending[cart_version] ?? 1) !== (int) ($cart->version ?? 1)) {');
         }
 
         if (($pending['cart_fingerprint'] ?? '') !== $this->calculateCartFingerprint($cart)) {
-            return false;
+            return $this->rejectConfirmation($conversation, 'if (($pending[cart_fingerprint] ?? ) !== $this->calculateCartFingerprint($cart)) {');
         }
 
         // 8. Authoritative monetary totals check
         if (round((float) $cart->subtotal, 2) !== round((float) $pending['subtotal'], 2) ||
             round((float) $cart->discount, 2) !== round((float) $pending['discount'], 2)) {
-            return false;
+            return $this->rejectConfirmation($conversation, 'if (round((float) $cart->subtotal, 2) !== round((float) $pending[subtotal], 2) ||');
         }
 
         $expectedDeliveryFee = ($pending['fulfillment_type'] === 'pickup') ? 0.00 : round((float) $cart->delivery_fee, 2);
         if (round((float) ($pending['delivery_fee'] ?? 0.00), 2) !== $expectedDeliveryFee) {
-            return false;
+            return $this->rejectConfirmation($conversation, 'if (round((float) ($pending[delivery_fee] ?? 0.00), 2) !== $expectedDeliveryFee) {');
         }
 
         $expectedTotal = ($pending['fulfillment_type'] === 'pickup')
             ? max(0.00, round((float) $cart->subtotal - (float) $cart->discount, 2))
             : round((float) $cart->total, 2);
         if (round((float) ($pending['total'] ?? 0.00), 2) !== $expectedTotal) {
-            return false;
+            return $this->rejectConfirmation($conversation, 'if (round((float) ($pending[total] ?? 0.00), 2) !== $expectedTotal) {');
         }
 
         $pending['state'] = self::STATE_AUTHORIZED;
@@ -654,6 +654,21 @@ class OrderConfirmationGuard
         $conversation->metadata = $metadata;
 
         return true;
+    }
+
+    /**
+     * The customer's "yes" was not accepted. The customer only hears a generic "please review your cart", so the real
+     * reason (which comparison failed) is logged for the platform owner.
+     */
+    private function rejectConfirmation(Conversation $conversation, string $check): bool
+    {
+        \Illuminate\Support\Facades\Log::warning('Order confirmation not accepted.', [
+            'business_id' => (string) $conversation->business_id,
+            'conversation_id' => (string) $conversation->id,
+            'failed_check' => $check,
+        ]);
+
+        return false;
     }
 
     /**
