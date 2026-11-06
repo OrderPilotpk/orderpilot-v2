@@ -5,7 +5,7 @@ import { useOrders } from '../../hooks/useOrders';
 import { useInbox } from '../../hooks/useInbox';
 import { useUIStore } from '../../store/ui.store';
 import { soundAlertService } from '../../services/soundAlert.service';
-import { AlertItem, ChatAlert, OrderAlert, deriveAlerts, loudestKind, needsStaff } from './alertState';
+import { AlertItem, ChatAlert, OrderAlert, alertPhrase, deriveAlerts, loudestKind, needsStaff } from './alertState';
 
 /** The chime repeats this often while something is waiting for the owner. */
 export const ALERT_REPEAT_MS = 5_000;
@@ -75,8 +75,8 @@ function money(amount: number): string {
 export function OrderAlertCenter() {
   const navigate = useNavigate();
   const openOrderDetail = useUIStore((s) => s.openOrderDetail);
-  const { orders, confirmOrderAsync, cancelOrderAsync, verifyPaymentAsync, rejectPaymentAsync } = useOrders({ limit: 100, pollingInterval: 5000 });
-  const { conversations } = useInbox({ polling: true, perPage: 50 });
+  const { orders, confirmOrderAsync, cancelOrderAsync, verifyPaymentAsync, rejectPaymentAsync } = useOrders({ limit: 100, pollingInterval: 5000, pollInBackground: true });
+  const { conversations } = useInbox({ polling: true, perPage: 50, pollInBackground: true });
 
   const [dismissedChats, setDismissedChats] = useState<Set<string>>(() => loadKeys(DISMISSED_KEY));
   const [viewedKeys, setViewedKeys] = useState<Set<string>>(() => loadKeys(VIEWED_KEY));
@@ -155,9 +155,9 @@ export function OrderAlertCenter() {
   }, [muted, mutedUntil]);
 
   const ring = useCallback(
-    async (speak: boolean) => {
+    async (speak: boolean, phrase?: string) => {
       if (!kind) return;
-      const result = await soundAlertService.playAlert(kind, { speak });
+      const result = await soundAlertService.playAlert(kind, { speak, phrase });
       setSoundBlocked(result === 'blocked');
     },
     [kind]
@@ -169,7 +169,7 @@ export function OrderAlertCenter() {
     const current = keys === '' ? [] : keys.split('|');
     const fresh = current.filter((k) => !knownKeys.current.has(k));
     knownKeys.current = new Set(current);
-    if (fresh.length > 0 && !muted) void ring(true);
+    if (fresh.length > 0 && !muted) void ring(true, alertPhrase(alerts.filter((a) => fresh.includes(a.key))));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [keys]);
 
@@ -180,6 +180,22 @@ export function OrderAlertCenter() {
 
     return () => clearInterval(timer);
   }, [kind, muted, ring]);
+
+  // In a background tab the title shows how many things are waiting, e.g. "(2) OrderPilot".
+  useEffect(() => {
+    const strip = (title: string) => title.replace(/^\(\d+\)\s*/, '');
+    const apply = () => {
+      const base = strip(document.title);
+      document.title = alerts.length > 0 && document.hidden ? `(${alerts.length}) ${base}` : base;
+    };
+    apply();
+    document.addEventListener('visibilitychange', apply);
+
+    return () => {
+      document.removeEventListener('visibilitychange', apply);
+      document.title = strip(document.title);
+    };
+  }, [alerts.length]);
 
   // Browsers start sound only after a tap: the first touch anywhere turns it on.
   useEffect(() => {

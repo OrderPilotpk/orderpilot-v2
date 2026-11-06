@@ -6,6 +6,8 @@ import { ConversationFilter, ChatMessage } from '../types';
 export function useInbox(options: {
   enabled?: boolean;
   polling?: boolean;
+  /** Keep polling while the browser tab is in the background (for the alert popup). */
+  pollInBackground?: boolean;
   page?: number;
   perPage?: number;
   search?: string;
@@ -30,6 +32,7 @@ export function useInbox(options: {
       }),
     enabled: options.enabled ?? true,
     refetchInterval: options.polling ? 5000 : false,
+    refetchIntervalInBackground: Boolean(options.pollInBackground),
   });
 
   const sendMessageMutation = useMutation({

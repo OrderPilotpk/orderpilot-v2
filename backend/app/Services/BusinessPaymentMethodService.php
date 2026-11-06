@@ -95,6 +95,31 @@ class BusinessPaymentMethodService
         return in_array($state, [self::RECEIPT_REQUIRED, self::RECEIPT_RESUBMIT], true);
     }
 
+    /** Whether the business is a restaurant that offers home delivery (on unless the owner switched it off). */
+    public static function supportsDelivery(Business $business): bool
+    {
+        // Home delivery is a restaurant thing: a salon, clinic or shop is not given cash on delivery by this rule.
+        $type = $business->type instanceof \BackedEnum ? $business->type->value : (string) $business->type;
+        if ($type !== 'restaurant') {
+            return false;
+        }
+
+        $metadata = $business->metadata ?? [];
+
+        return array_key_exists('delivery_enabled', $metadata) ? (bool) $metadata['delivery_enabled'] : true;
+    }
+
+    /**
+     * Cash on delivery is always available while the restaurant offers home delivery, whatever the stored switch says:
+     * a delivery customer must always have a way to pay.
+     */
+    public static function codIsOn(Business $business): bool
+    {
+        $paymentSettings = ($business->metadata ?? [])['payment_settings'] ?? null;
+
+        return (is_array($paymentSettings) && ! empty($paymentSettings['cod_enabled'])) || self::supportsDelivery($business);
+    }
+
     /**
      * Resolve all enabled payment methods and instructions for a business.
      */
@@ -135,16 +160,16 @@ class BusinessPaymentMethodService
         $paymentSettings = $metadata['payment_settings'] ?? null;
         $enabled = [];
 
-        if (is_array($paymentSettings)) {
-            if (!empty($paymentSettings['cod_enabled'])) {
-                $enabled[] = [
-                    'code' => 'cod',
-                    'name' => 'Cash on Delivery (COD)',
-                    'details' => 'Pay cash upon delivery.',
-                    'requires_receipt' => self::requiresReceipt('cod'),
-                ];
-            }
+        if (self::codIsOn($business)) {
+            $enabled[] = [
+                'code' => 'cod',
+                'name' => 'Cash on Delivery (COD)',
+                'details' => 'Pay cash upon delivery.',
+                'requires_receipt' => self::requiresReceipt('cod'),
+            ];
+        }
 
+        if (is_array($paymentSettings)) {
             if (!empty($paymentSettings['jazzcash']['enabled'])) {
                 $title = trim((string) ($paymentSettings['jazzcash']['account_title'] ?? ''));
                 $number = trim((string) ($paymentSettings['jazzcash']['account_number'] ?? ''));

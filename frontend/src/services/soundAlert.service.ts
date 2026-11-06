@@ -127,7 +127,7 @@ export const soundAlertService = {
    * Plays the chime of this kind once. Never overlaps itself: if a chime is still sounding it does nothing.
    * With `speak`, the phrase for this kind follows the chime.
    */
-  async playAlert(kind: AlertSoundKind, options: { speak?: boolean; force?: boolean } = {}): Promise<PlayResult> {
+  async playAlert(kind: AlertSoundKind, options: { speak?: boolean; force?: boolean; phrase?: string } = {}): Promise<PlayResult> {
     if (!options.force && !this.isEnabled()) return 'disabled';
     const ctx = getContext();
     if (!ctx) return 'unsupported';
@@ -152,7 +152,7 @@ export const soundAlertService = {
       const lengthMs = Math.round(buffer.duration * 1000);
       chimeEndsAt = Date.now() + lengthMs + 200;
       if (options.speak) {
-        setTimeout(() => this.speakText(PHRASES[kind]), lengthMs + 150);
+        setTimeout(() => this.speakText(options.phrase ?? PHRASES[kind]), lengthMs + 150);
       }
 
       return 'played';
@@ -179,7 +179,7 @@ export const soundAlertService = {
     chimeEndsAt = now + longest + 200;
 
     if (options.speak) {
-      setTimeout(() => this.speakText(PHRASES[kind]), longest + 150);
+      setTimeout(() => this.speakText(options.phrase ?? PHRASES[kind]), longest + 150);
     }
 
     return 'played';
