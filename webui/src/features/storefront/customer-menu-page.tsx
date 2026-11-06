@@ -2,7 +2,6 @@ import { useEffect, useMemo, useRef, useState } from "react"
 import {
   ChevronLeftIcon,
   ChevronRightIcon,
-  CircleUserRoundIcon,
   MapPinIcon,
   MenuIcon,
   MinusIcon,
@@ -24,7 +23,7 @@ import { DishImage, RestaurantLogo } from "@/components/dish-image"
 import { cn } from "@/lib/utils"
 
 type FulfillmentMode = "delivery" | "pickup" | "dine_in"
-type MobileMenuTab = "menu" | "deals" | "cart" | "account"
+type MobileMenuTab = "menu" | "deals" | "cart"
 
 type RestaurantSummary = {
   name: string
@@ -869,7 +868,7 @@ export function CustomerMenuPage({
         aria-label="Customer menu navigation"
         className={cn(
           "fixed inset-x-0 bottom-0 z-50 grid rounded-t-2xl border-t border-[#d9e4d6] bg-white px-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] pt-2 shadow-[0_-8px_28px_rgba(15,23,42,0.10)] md:hidden",
-          deals.length ? "grid-cols-4" : "grid-cols-3",
+          deals.length ? "grid-cols-3" : "grid-cols-2",
         )}
       >
         {(
@@ -877,8 +876,7 @@ export function CustomerMenuPage({
             { id: "menu", label: "Menu", icon: MenuIcon },
             { id: "deals", label: "Deals", icon: TagIcon },
             { id: "cart", label: "Cart", icon: ShoppingBasketIcon },
-            { id: "account", label: "Account", icon: CircleUserRoundIcon },
-          ] as const
+                      ] as const
         ).filter((tab) => tab.id !== "deals" || deals.length > 0).map((tab) => {
           const Icon = tab.icon
           const isActive = activeMobileTab === tab.id

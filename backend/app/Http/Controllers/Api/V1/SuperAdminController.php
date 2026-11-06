@@ -479,14 +479,14 @@ class SuperAdminController extends Controller
         };
 
         if ($business->approval_status === 'pending') {
-            $computedPlan = '3-Day Free Trial';
-            $subPlanName = '3-Day Free Trial (Pending Review)';
+            $computedPlan = 'Free Trial';
+            $subPlanName = 'Free Trial (Pending Review)';
             $subAmount = 0;
             $subStatus = 'pending';
             $subRenewsAt = 'Pending Approval';
         } elseif ($business->trial_ends_at && $business->trial_ends_at->isFuture() && ! $activeSub) {
-            $computedPlan = '3-Day Free Trial';
-            $subPlanName = '3-Day Free Trial (Business Plan)';
+            $computedPlan = 'Free Trial';
+            $subPlanName = 'Free Trial (Business Plan)';
             $subAmount = 0;
             $subStatus = 'trial';
             $subRenewsAt = $business->trial_ends_at->toFormattedDateString();
@@ -714,7 +714,7 @@ class SuperAdminController extends Controller
     }
 
     /**
-     * Approve business registration request and initiate 3-day free trial or chosen plan
+     * Approve business registration request and initiate the free trial (length from platform settings) or chosen plan
      */
     public function approveBusiness(Request $request, string $id): JsonResponse
     {
@@ -748,7 +748,7 @@ class SuperAdminController extends Controller
             default => '',
         };
 
-        // Create or update active subscription for the 3-day trial or plan
+        // Create or update active subscription for the free trial or plan
         Subscription::updateOrCreate(
             ['business_id' => $business->id],
             [
@@ -1945,6 +1945,7 @@ class SuperAdminController extends Controller
             'general' => [
                 'platformName' => 'OrderPilot',
                 'supportEmail' => 'support@orderpilot.ai',
+                'supportWhatsapp' => '',
                 'defaultCurrency' => 'PKR',
                 'defaultTimezone' => 'Asia/Karachi',
                 'allowPublicSignups' => true,
@@ -1991,9 +1992,10 @@ class SuperAdminController extends Controller
     public function updateSettings(Request $request): JsonResponse
     {
         $validated = $request->validate([
-            'general' => 'nullable|array:platformName,supportEmail,defaultCurrency,defaultTimezone,allowPublicSignups',
+            'general' => 'nullable|array:platformName,supportEmail,supportWhatsapp,defaultCurrency,defaultTimezone,allowPublicSignups',
             'general.platformName' => 'nullable|string|max:100',
             'general.supportEmail' => 'nullable|email|max:150',
+            'general.supportWhatsapp' => ['nullable', 'string', 'max:30', 'regex:/^[0-9+\\s()-]*$/'],
             'general.defaultCurrency' => 'nullable|string|max:10',
             'general.defaultTimezone' => 'nullable|string|max:50',
             'general.allowPublicSignups' => 'nullable|boolean',

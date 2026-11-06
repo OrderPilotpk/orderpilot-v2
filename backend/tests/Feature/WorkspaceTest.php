@@ -174,7 +174,8 @@ class WorkspaceTest extends TestCase
             ]);
 
         $this->assertNotNull($response->json('data.logo_url'));
-        $this->assertStringContainsString('business-logos/logo_', $response->json('data.logo_url'));
+        // The logo is served from one stable public address (the file itself is kept in our storage).
+        $this->assertStringContainsString('/api/v1/media/business-logos/', $response->json('data.logo_url'));
     }
 
     public function test_workspace_optional_numeric_validation_and_independent_saving(): void

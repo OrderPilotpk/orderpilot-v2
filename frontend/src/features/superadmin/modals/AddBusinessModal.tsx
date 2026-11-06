@@ -141,7 +141,7 @@ export function AddBusinessModal({ isOpen, onClose, onAdd }: AddBusinessModalPro
                 onChange={(e) => setPlan(e.target.value)}
                 className="w-full px-3 py-1.5 text-xs border border-brand-border rounded-lg focus:outline-none focus:ring-2 focus:ring-brand-primary/20 text-brand-navy"
               >
-                <option value="trial">3-Day Free Trial (Business Plan)</option>
+                <option value="trial">Free Trial (Business Plan)</option>
                 <option value="starter">Starter (Rs. 9,999/mo)</option>
                 <option value="pro">Pro (Rs. 12,999/mo)</option>
                 <option value="business">Business (Rs. 24,999/mo)</option>
@@ -156,7 +156,7 @@ export function AddBusinessModal({ isOpen, onClose, onAdd }: AddBusinessModalPro
                   onChange={(e) => setActivateImmediately(e.target.checked)}
                   className="h-4 w-4 rounded border-brand-border text-brand-primary focus:ring-brand-primary/20"
                 />
-                <span>Approve & Activate 3-Day Trial Immediately</span>
+                <span>Approve & Activate Free Trial Immediately</span>
               </label>
             </div>
           </div>

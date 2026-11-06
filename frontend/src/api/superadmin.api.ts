@@ -28,6 +28,21 @@ export interface TrialAlertItem {
   expired_for_seconds?: number;
 }
 
+export interface PendingPaymentNotification {
+  id: string;
+  business_id: string;
+  business_name: string;
+  amount_minor: number;
+  amount_formatted: string;
+  payment_method: string;
+  external_reference?: string | null;
+  submitted_at?: string | null;
+}
+
+export interface SuperAdminNotifications {
+  pending_payments: { count: number; items: PendingPaymentNotification[] };
+}
+
 export interface BusinessItem {
   id: string;
   name: string;
@@ -211,6 +226,12 @@ interface ApiResponse<T> {
 }
 
 export const superAdminApi = {
+  /** What needs the admin's attention right now (payments waiting for verification). Light enough to poll. */
+  getNotifications: async () => {
+    const res = await apiClient<ApiResponse<SuperAdminNotifications>>('/superadmin/notifications');
+    return res.data;
+  },
+
   getOverview: async () => {
     const res = await apiClient<ApiResponse<SuperAdminOverviewResponse>>(
       '/superadmin/overview'

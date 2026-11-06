@@ -12,7 +12,6 @@ import {
   BanknoteIcon,
   CheckCircle2Icon,
   CheckIcon,
-  CircleUserRoundIcon,
   CopyIcon,
   LoaderCircleIcon,
   LocateFixedIcon,
@@ -35,7 +34,7 @@ import { DishImage } from "@/components/dish-image"
 import { cn } from "@/lib/utils"
 
 type CheckoutPaymentMethod = "cash_on_delivery" | "bank_transfer"
-type CheckoutMobileTab = "menu" | "deals" | "cart" | "account"
+type CheckoutMobileTab = "menu" | "deals" | "cart"
 
 type CheckoutCustomerDetails = {
   fullName: string
@@ -875,15 +874,14 @@ export function CustomerCheckoutPage({
 
       <nav
         aria-label="Customer checkout navigation"
-        className="fixed inset-x-0 bottom-0 z-50 grid grid-cols-4 rounded-t-2xl border-t border-[#bfcab8] bg-white px-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] pt-2 shadow-[0_-8px_28px_rgba(15,23,42,0.10)] md:hidden"
+        className="fixed inset-x-0 bottom-0 z-50 grid grid-cols-3 rounded-t-2xl border-t border-[#bfcab8] bg-white px-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] pt-2 shadow-[0_-8px_28px_rgba(15,23,42,0.10)] md:hidden"
       >
         {(
           [
             { id: "menu", label: "Menu", icon: MenuIcon },
             { id: "deals", label: "Deals", icon: TagIcon },
             { id: "cart", label: "Cart", icon: ShoppingBasketIcon },
-            { id: "account", label: "Account", icon: CircleUserRoundIcon },
-          ] as const
+                      ] as const
         ).map((tab) => {
           const Icon = tab.icon
           const isActive = activeMobileTab === tab.id

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react"
 import {
   BrowserRouter,
   Link,
+  Navigate,
   Route,
   Routes,
   useNavigate,
@@ -50,10 +51,6 @@ import {
   CustomerProductCustomizationDialog,
   type CustomizableProduct,
 } from "@/features/storefront/customer-product-customization-dialog"
-import {
-  CustomerWebLoginPage,
-  type LoginMethod,
-} from "@/features/storefront/customer-web-login-page"
 import {
   ensureCheckoutAttemptKey,
   type CheckoutAttemptState,
@@ -137,6 +134,62 @@ function StoreUnavailable() {
         </CardHeader>
         <CardContent className="space-y-4 text-[#59635a]">
           <p>This restaurant is not taking online orders right now.</p>
+        </CardContent>
+      </Card>
+    </div>
+  )
+}
+
+type TrialExpiredInfo = {
+  restaurantName: string
+  supportWhatsapp: string | null
+  supportEmail: string | null
+}
+
+/** The restaurant's free trial has ended: the web menu and table QR ordering are switched off. */
+function trialExpiredInfoFrom(error: unknown): TrialExpiredInfo | null {
+  if (!(error instanceof StorefrontApiError) || error.code !== "TRIAL_EXPIRED") return null
+  const details = error.details ?? {}
+  const text = (value: unknown) => (typeof value === "string" && value.trim() !== "" ? value.trim() : null)
+  return {
+    restaurantName: text(details.restaurant_name) ?? "This restaurant",
+    supportWhatsapp: text(details.support_whatsapp),
+    supportEmail: text(details.support_email),
+  }
+}
+
+function StoreTrialExpired({ restaurantName, supportWhatsapp, supportEmail }: TrialExpiredInfo) {
+  const message = `Hello OrderPilot, the free trial of ${restaurantName} has ended. I would like to activate my plan.`
+  return (
+    <div className="flex min-h-svh items-center justify-center bg-[#f1fcf1] px-4" data-testid="trial-expired-page">
+      <Card className="w-full max-w-xl border-[#d9e4d6]">
+        <CardHeader>
+          <CardTitle className="text-2xl text-[#141e17]">Online ordering is paused</CardTitle>
+        </CardHeader>
+        <CardContent className="space-y-4 text-[#59635a]">
+          <p>
+            The free trial of <strong className="text-[#141e17]">{restaurantName}</strong> has ended, so the web menu and
+            table QR ordering are switched off for now.
+          </p>
+          <p>Customers: please contact the restaurant directly to place your order.</p>
+          <div className="rounded-xl border border-[#d9e4d6] bg-[#f4f7f4] p-4 space-y-3">
+            <p className="text-sm font-medium text-[#141e17]">Are you the restaurant owner?</p>
+            <p className="text-sm">Talk to OrderPilot to activate your plan and bring online ordering back.</p>
+            {supportWhatsapp ? (
+              <a
+                className="inline-flex h-11 items-center justify-center rounded-lg bg-[#25D366] px-5 text-sm font-semibold text-white transition hover:bg-[#1ebe5b]"
+                href={`https://wa.me/${supportWhatsapp}?text=${encodeURIComponent(message)}`}
+                rel="noopener noreferrer"
+                target="_blank"
+              >
+                Contact us on WhatsApp
+              </a>
+            ) : supportEmail ? (
+              <a className="text-sm font-semibold text-[#196E19] underline" href={`mailto:${supportEmail}`}>
+                Email {supportEmail}
+              </a>
+            ) : null}
+          </div>
         </CardContent>
       </Card>
     </div>
@@ -348,7 +401,6 @@ function LiveOrderTrackingRoute({
       items={trackingItems}
       onMobileTabChange={(tab) => {
         if (tab === "menu") navigate(withTenantQuery("/", searchParams))
-        if (tab === "account") navigate(withTenantQuery("/login", searchParams))
       }}
       onWhatsAppConfirmation={() => undefined}
       orderId={`#${orderData.orderNumber}`}
@@ -379,7 +431,8 @@ function StoreApp() {
   const [searchParams] = useSearchParams()
   const [storeCatalog, setStoreCatalog] = useState<StorefrontCatalog | null>(null)
   const [tenantState, setTenantState] = useState<TenantState>("loading")
-  const [loadingMethod, setLoadingMethod] = useState<LoginMethod | null>(null)
+  // Set when the server says this restaurant's free trial has ended (from the menu, a table QR, an order or a visit).
+  const [trialExpired, setTrialExpired] = useState<TrialExpiredInfo | null>(null)
   const [cartItems, setCartItems] = useState<CustomerCartItem[]>([])
   const [cartLimitMessage, setCartLimitMessage] = useState<string | null>(null)
   const [cartReviewRequired, setCartReviewRequired] = useState(false)
@@ -453,6 +506,25 @@ function StoreApp() {
     }
   }, [documentTitle])
 
+  // The browser tab icon is the restaurant's own logo (different for every restaurant). A restaurant without an
+  // uploaded logo gets no icon at all, never a default one.
+  const faviconUrl = storeCatalog?.restaurant.imageUrl?.trim() || null
+  useEffect(() => {
+    if (!faviconUrl) return
+    const link = document.querySelector<HTMLLinkElement>('link[rel~="icon"]')
+    if (!link) return
+    const previousHref = link.getAttribute("href")
+    const previousType = link.getAttribute("type")
+    link.setAttribute("href", faviconUrl)
+    link.removeAttribute("type") // the browser works out the image type itself
+    return () => {
+      if (previousHref === null) link.removeAttribute("href")
+      else link.setAttribute("href", previousHref)
+      if (previousType === null) link.removeAttribute("type")
+      else link.setAttribute("type", previousType)
+    }
+  }, [faviconUrl])
+
   const effectiveFulfillmentMode: "delivery" | "pickup" | "dine_in" = useMemo(() => {
     if (isDineInMode) return "dine_in"
     const deliveryEnabled = storeCatalog?.restaurant.deliveryEnabled ?? true
@@ -505,6 +577,8 @@ function StoreApp() {
       })
       .catch((error: { status?: number; code?: string }) => {
         if (!isMounted) return
+        const expired = trialExpiredInfoFrom(error)
+        if (expired) setTrialExpired(expired)
         setTableQrValidation({
           key: tableQrValidationKey,
           state: error.status && error.status >= 400 && error.status < 500 ? "invalid" : "error",
@@ -609,6 +683,11 @@ function StoreApp() {
         if (active) setTableHubData(data)
       } catch (error) {
         if (!active) return
+        const expired = trialExpiredInfoFrom(error)
+        if (expired) {
+          setTrialExpired(expired)
+          return
+        }
         if (isAuthoritativeSessionFailure(error)) {
           clearTableSessionCredential(currentSlug, tableNumber)
           setTableHubData(null)
@@ -655,6 +734,11 @@ function StoreApp() {
       })
       .catch((err) => {
         if (!isMounted) return
+        const expired = trialExpiredInfoFrom(err)
+        if (expired) {
+          setTrialExpired(expired)
+          return
+        }
         console.error("Storefront API error:", err)
         setTenantState(err instanceof StorefrontApiError && err.status === 404 ? "not_found" : "error")
       })
@@ -926,6 +1010,11 @@ function StoreApp() {
         }
         return
       }
+      const expiredWhileOrdering = trialExpiredInfoFrom(err)
+      if (expiredWhileOrdering) {
+        setTrialExpired(expiredWhileOrdering)
+        return
+      }
       if (err instanceof StorefrontApiError && err.code === "RESTAURANT_CLOSED") {
         alert("The restaurant is closed right now, so your order was not placed.")
         return
@@ -938,6 +1027,7 @@ function StoreApp() {
     }
   }
 
+  if (trialExpired) return <StoreTrialExpired {...trialExpired} />
   if (isResolvingHost || (isSanitizedTableVisit && tableVisitState === "idle") || tableVisitState === "resolving") return <TableQrValidationLoading />
   if (tableVisitState === "hub" && tableHubData) return <CustomerTableHubPage data={tableHubData} onAddMore={handleAddMoreItems} onCreateRequest={handleCreateTableServiceRequest} onCreateOrderRequest={handleCreateOrderChangeRequest} />
   if (tableVisitState === "ended") return <div className="flex min-h-svh items-center justify-center px-4"><Card className="w-full max-w-md"><CardHeader><CardTitle>Table visit ended</CardTitle></CardHeader><CardContent className="space-y-3 text-[#59635a]"><p>Thanks for dining with us.</p><p>Scan the table QR again to start a new visit.</p></CardContent></Card></div>
@@ -976,29 +1066,8 @@ function StoreApp() {
   return (
     <>
       <Routes>
-        <Route
-          element={
-            <CustomerWebLoginPage
-              backgroundImageUrl={storeCatalog?.restaurant.heroImageUrl || ""}
-              loadingMethod={loadingMethod}
-              onContinueAsGuest={() => {
-                setLoadingMethod("guest")
-                window.setTimeout(() => navigate(withTenantQuery("/", searchParams)), 500)
-              }}
-              onFacebookLogin={() => {
-                setLoadingMethod("facebook")
-                window.setTimeout(() => navigate(withTenantQuery("/", searchParams)), 600)
-              }}
-              onGoogleLogin={() => {
-                setLoadingMethod("google")
-                window.setTimeout(() => navigate(withTenantQuery("/", searchParams)), 600)
-              }}
-              restaurantLogoUrl={storeCatalog?.restaurant.imageUrl || ""}
-              restaurantName={storeCatalog?.restaurant.name || ""}
-            />
-          }
-          path="/login"
-        />
+        {/* There are no customer accounts: an old /login link just opens the menu. */}
+        <Route element={<Navigate replace to={withTenantQuery("/", searchParams)} />} path="/login" />
         <Route
           element={
             <>
@@ -1070,7 +1139,6 @@ function StoreApp() {
                 onFulfillmentModeChange={isDineInMode ? () => {} : setFulfillmentMode}
                 onMobileTabChange={(tab) => {
                   if (tab === "cart") navigate(withTenantQuery("/checkout", searchParams))
-                  if (tab === "account") navigate(withTenantQuery("/login", searchParams))
                 }}
                 onDealSelect={setSelectedDeal}
                 onProductSelect={setSelectedProduct}
@@ -1209,7 +1277,6 @@ function StoreApp() {
               items={checkoutItems}
               onMobileTabChange={(tab) => {
                 if (tab === "menu") navigate(withTenantQuery("/", searchParams))
-                if (tab === "account") navigate(withTenantQuery("/login", searchParams))
               }}
               onDeliveryQuote={(address) => fetchStorefrontDeliveryQuote(currentSlug, address)}
               onPlaceOrder={handlePlaceOrder}
@@ -1258,12 +1325,6 @@ function StoreApp() {
                     to="/"
                   >
                     Menu
-                  </Link>
-                  <Link
-                    className="inline-flex h-10 items-center justify-center rounded-lg bg-[#ebf7eb] px-4 py-2 text-sm font-medium text-[#196E19] transition hover:bg-[#d9f1dc]"
-                    to="/login"
-                  >
-                    Login
                   </Link>
                 </CardContent>
               </Card>

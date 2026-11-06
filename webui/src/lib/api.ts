@@ -131,13 +131,21 @@ export type TableQrValidationResponse = {
 export class StorefrontApiError extends Error {
   readonly status?: number
   readonly code?: string
+  /** Extra facts the server sent with the error (for TRIAL_EXPIRED: the restaurant name and OrderPilot's contact). */
+  readonly details?: Record<string, unknown>
 
-  constructor(message: string, status?: number, code?: string) {
+  constructor(message: string, status?: number, code?: string, details?: Record<string, unknown>) {
     super(message)
     this.status = status
     this.code = code
+    this.details = details
     this.name = "StorefrontApiError"
   }
+}
+
+function errorDetails(json: unknown): Record<string, unknown> | undefined {
+  const details = (json as { error?: { details?: unknown } } | null)?.error?.details
+  return details && typeof details === "object" && !Array.isArray(details) ? (details as Record<string, unknown>) : undefined
 }
 
 const API_BASE = import.meta.env.VITE_API_URL || "http://127.0.0.1:8000/api/v1/storefront"
@@ -167,7 +175,13 @@ export async function fetchStorefrontMenu(slug: string): Promise<StorefrontCatal
     throw new StorefrontApiError("Storefront service is temporarily unavailable.")
   }
   if (!res.ok) {
-    throw new StorefrontApiError(`Failed to load store catalog (${res.status})`, res.status)
+    const json = await res.json().catch(() => ({}))
+    throw new StorefrontApiError(
+      json?.error?.message || `Failed to load store catalog (${res.status})`,
+      res.status,
+      json?.error?.code,
+      errorDetails(json),
+    )
   }
   const json = await res.json()
   return json.data
@@ -190,6 +204,7 @@ export async function validateTableQr(
       json.error?.message || json.message || "This table QR is no longer active.",
       res.status,
       json.error?.code,
+      errorDetails(json),
     )
   }
 
@@ -214,6 +229,7 @@ export async function placeStorefrontOrder(
       json.error?.message || json.message || `Order failed (${res.status})`,
       res.status,
       json.error?.code || json.code,
+      errorDetails(json),
     )
   }
 
@@ -225,28 +241,28 @@ export async function placeWebStorefrontOrder(slug: string, payload: PlaceOrderP
     method: "POST", headers: storefrontHeaders({ "Content-Type": "application/json" }), body: JSON.stringify(payload),
   })
   const json = await res.json().catch(() => ({}))
-  if (!res.ok) throw new StorefrontApiError(json.error?.message || json.message || `Order failed (${res.status})`, res.status, json.error?.code || json.code)
+  if (!res.ok) throw new StorefrontApiError(json.error?.message || json.message || `Order failed (${res.status})`, res.status, json.error?.code || json.code, errorDetails(json))
   return json.data
 }
 
 export async function fetchStorefrontDeliveryQuote(slug: string, deliveryAddress: string, area?: string) {
   const res = await fetch(`${API_BASE}/${encodeURIComponent(slug)}/delivery-quote`, { method: "POST", headers: storefrontHeaders({ "Content-Type": "application/json" }), body: JSON.stringify({ delivery_address: deliveryAddress, area }) })
   const json = await res.json().catch(() => ({}))
-  if (!res.ok) throw new StorefrontApiError(json.error?.message || "Delivery is unavailable for this address.", res.status, json.error?.code)
+  if (!res.ok) throw new StorefrontApiError(json.error?.message || "Delivery is unavailable for this address.", res.status, json.error?.code, errorDetails(json))
   return json.data as { deliverable: boolean; fee: number; area?: string | null; minimumOrder?: number | null }
 }
 
 export async function resolveTableSession(slug: string, table: string, tableToken: string, sessionToken?: string): Promise<TableSessionResolveResponse> {
   const res = await fetch(`${API_BASE}/${encodeURIComponent(slug)}/table/session/resolve`, { method: "POST", headers: storefrontHeaders({ "Content-Type": "application/json", ...(sessionToken ? { "X-Table-Session-Token": sessionToken } : {}) }), body: JSON.stringify({ table_number: table, table_token: tableToken }) })
   const json = await res.json().catch(() => ({}))
-  if (!res.ok) throw new StorefrontApiError(json.error?.message || "Unable to resolve table visit.", res.status, json.error?.code)
+  if (!res.ok) throw new StorefrontApiError(json.error?.message || "Unable to resolve table visit.", res.status, json.error?.code, errorDetails(json))
   return json.data
 }
 
 export async function fetchTableSessionHub(slug: string, table: string, sessionToken: string): Promise<TableSessionHubResponse> {
   const res = await fetch(`${API_BASE}/${encodeURIComponent(slug)}/table/session?table_number=${encodeURIComponent(table)}`, { headers: storefrontHeaders({ "X-Table-Session-Token": sessionToken }) })
   const json = await res.json().catch(() => ({}))
-  if (!res.ok) throw new StorefrontApiError(json.error?.message || "This table visit is no longer active.", res.status, json.error?.code)
+  if (!res.ok) throw new StorefrontApiError(json.error?.message || "This table visit is no longer active.", res.status, json.error?.code, errorDetails(json))
   return json.data
 }
 

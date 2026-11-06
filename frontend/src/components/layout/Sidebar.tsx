@@ -1,3 +1,4 @@
+import { BusinessLogoImage } from '../shared/BusinessLogoImage';
 import { NavLink, useLocation, useNavigate } from 'react-router-dom';
 import {
   LayoutDashboard,
@@ -130,17 +131,16 @@ export function Sidebar() {
           ) : (
             <div className="h-20 px-4 flex items-center justify-between border-b border-slate-100 shrink-0">
               <div className="flex items-center gap-3 min-w-0 flex-1">
-                {currentWorkspace.logoUrl ? (
-                  <img
-                    src={currentWorkspace.logoUrl}
-                    alt={currentWorkspace.name}
-                    className="w-10 h-10 rounded-xl object-cover shrink-0 border border-emerald-100 shadow-xs"
-                  />
-                ) : (
-                  <div className="w-10 h-10 rounded-xl bg-emerald-50 border border-emerald-200/70 flex items-center justify-center text-[#16A34A] shrink-0 shadow-xs">
-                    <Store className="w-5 h-5 stroke-[2]" />
-                  </div>
-                )}
+                <BusinessLogoImage
+                  src={currentWorkspace.logoUrl}
+                  alt={currentWorkspace.name}
+                  className="w-10 h-10 rounded-xl object-cover shrink-0 border border-emerald-100 shadow-xs"
+                  fallback={
+                    <div className="w-10 h-10 rounded-xl bg-emerald-50 border border-emerald-200/70 flex items-center justify-center text-[#16A34A] shrink-0 shadow-xs">
+                      <Store className="w-5 h-5 stroke-[2]" />
+                    </div>
+                  }
+                />
                 <div className="min-w-0 flex-1">
                   <p className="font-bold text-sm text-slate-900 truncate leading-snug tracking-tight">
                     {currentWorkspace.name}

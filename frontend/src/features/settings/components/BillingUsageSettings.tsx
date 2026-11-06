@@ -523,12 +523,24 @@ export function BillingUsageSettings() {
           <section className="rounded-2xl border border-slate-200/80 bg-white p-5 sm:p-6 shadow-xs space-y-4">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
               <h2 className="text-sm font-bold text-slate-900">Commercial Rate &amp; Fee Policy</h2>
-              <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-slate-50 border border-slate-200 text-xs font-medium text-slate-700">
-                <span>Current Fee Rate:</span>
-                <span className="font-bold text-slate-900">
-                  {summary.current_fee_rate.configured ? (summary.current_fee_rate.percent || 'Configured') : 'Not configured'}
-                </span>
-              </div>
+              {summary.free_trial?.active ? (
+                <div
+                  data-testid="free-trial-badge"
+                  className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-emerald-50 border border-emerald-200 text-xs font-medium text-emerald-800"
+                >
+                  <span>Free Trial:</span>
+                  <span className="font-bold text-emerald-900">
+                    {summary.free_trial.days_remaining ?? 0} {summary.free_trial.days_remaining === 1 ? 'day' : 'days'} remaining
+                  </span>
+                </div>
+              ) : (
+                <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-slate-50 border border-slate-200 text-xs font-medium text-slate-700">
+                  <span>Current Fee Rate:</span>
+                  <span className="font-bold text-slate-900">
+                    {summary.current_fee_rate.configured ? (summary.current_fee_rate.percent || 'Configured') : 'Not configured'}
+                  </span>
+                </div>
+              )}
             </div>
             <div className="rounded-xl border border-blue-100 bg-blue-50/60 p-4 text-xs sm:text-sm leading-relaxed text-slate-700">
               <span className="font-semibold text-slate-900">How OrderPilot pricing works: </span>

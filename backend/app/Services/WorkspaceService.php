@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Domain\MultiTenancy\CurrentBusinessResolver;
 use App\Models\Business;
 use App\Models\BusinessHour;
+use App\Models\BusinessMember;
 use App\Models\User;
 use Illuminate\Support\Str;
 
@@ -14,6 +15,22 @@ class WorkspaceService
         private readonly BusinessProfileService $profileService = new BusinessProfileService,
         private readonly BusinessOperatingHoursService $operatingHoursService = new BusinessOperatingHoursService
     ) {}
+
+    /** The login email of the person who registered the restaurant (its earliest active owner), or null. */
+    private function registeredEmail(Business $business): ?string
+    {
+        $owner = BusinessMember::query()
+            ->where('business_id', $business->id)
+            ->where('role', 'owner')
+            ->where('is_active', true)
+            ->orderBy('created_at')
+            ->with('user:id,email')
+            ->first();
+
+        $email = $owner?->user?->email;
+
+        return is_string($email) && $email !== '' ? $email : null;
+    }
 
     public function getCurrentWorkspace(User $user): array
     {
@@ -82,7 +99,9 @@ class WorkspaceService
             'business_type' => $profile['vertical'],
             'phone' => $profile['phone'],
             'whatsapp_phone' => $profile['whatsapp_phone'],
-            'email' => $profile['email'],
+            // Shown (read-only) in the owner's dashboard. A restaurant that never set a business email shows the email it
+            // registered with. Only here: the shared profile, which the AI assistant reads, never gets the login email.
+            'email' => $profile['email'] ?? $this->registeredEmail($business),
             'description' => $profile['description'],
             'opening_time' => $operatingStatus['today_open_time'] ?? null,
             'closing_time' => $operatingStatus['today_close_time'] ?? null,
@@ -305,6 +324,11 @@ class WorkspaceService
         }
         if (array_key_exists('logo_url', $data)) {
             $updatedMeta['logo_url'] = $data['logo_url'];
+            if (blank($data['logo_url'])) {
+                // The logo was removed: delete the stored file too.
+                app(BusinessLogoService::class)->deleteStoredFile($updatedMeta);
+                unset($updatedMeta['logo_path'], $updatedMeta['logo_disk']);
+            }
         }
         if (array_key_exists('prep_time_minutes', $data)) {
             $updatedMeta['prep_time_minutes'] = $data['prep_time_minutes'] !== null ? (int) $data['prep_time_minutes'] : 20;

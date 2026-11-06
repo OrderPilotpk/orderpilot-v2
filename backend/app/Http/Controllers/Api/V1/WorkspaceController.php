@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api\V1;
 
+use App\Services\BusinessLogoService;
 use App\Domain\MultiTenancy\CurrentBusinessResolver;
 use App\Domain\Restaurant\Services\RestaurantRbacService;
 use App\Enums\BusinessMemberRole;
@@ -228,14 +229,10 @@ class WorkspaceController extends Controller
             'logo.max' => 'Logo size must not exceed 2 MB.',
         ]);
 
-        $file = $request->file('logo');
-        $extension = SafeUploadExtension::for($file, 'logo');
-        $filename = 'logo_'.Str::uuid().'.'.$extension;
-        $filePath = $file->storeAs('business-logos', $filename, 'public');
-        $logoUrl = asset('storage/'.$filePath);
-
         $business = CurrentBusinessResolver::get();
-        $this->workspaceService->updateWorkspace($business, ['logo_url' => $logoUrl]);
+        // Kept in our storage (not the server's own disk, which is wiped on deploy) and served from one stable address.
+        $logoUrl = app(BusinessLogoService::class)->store($business, $request->file('logo'));
+        $this->workspaceService->updateWorkspace($business->refresh(), ['logo_url' => $logoUrl]);
         $updatedWorkspace = $this->workspaceService->getCurrentWorkspace($request->user());
 
         return ApiResponse::success([

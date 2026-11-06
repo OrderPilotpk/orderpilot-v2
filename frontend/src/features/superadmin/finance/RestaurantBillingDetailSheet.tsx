@@ -49,6 +49,7 @@ import {
   parseDecimalToMinor,
   type CommercialBusiness,
   type BusinessDetailResponse,
+  type BusinessDetailOverview,
   type CommercialAccountLimitPayload,
   type OrderEntry,
   type OrderDetail,
@@ -130,6 +131,11 @@ export function RestaurantBillingDetailSheet({ businessId, onClose }: Restaurant
               </h2>
             </div>
             <div className="flex items-center gap-2">
+              {businessData?.overview?.free_trial?.active && (
+                <Badge variant="outline" className="border-sky-300 bg-sky-50 text-sky-700" data-testid="free-trial-badge">
+                  Free Trial &middot; {daysLeftLabel(businessData.overview.free_trial.days_remaining)}
+                </Badge>
+              )}
               {businessData?.billing_status && (
                 <Badge
                   variant={businessData.billing_status === 'active' ? 'outline' : 'secondary'}
@@ -172,6 +178,12 @@ export function RestaurantBillingDetailSheet({ businessId, onClose }: Restaurant
             </div>
           ) : (
             <>
+              {businessData?.overview?.free_trial?.active && (
+                <FreeTrialNotice
+                  freeTrial={businessData.overview.free_trial}
+                  feeRatePercent={businessData.overview.current_fee_rate?.configured ? businessData.overview.current_fee_rate.percent : null}
+                />
+              )}
               {activeTab === 'overview' && businessData && (
                 <DetailOverviewTab
                   data={businessData}
@@ -182,6 +194,7 @@ export function RestaurantBillingDetailSheet({ businessId, onClose }: Restaurant
                 <DetailOrdersTab
                   businessId={businessId}
                   onSelectOrder={(id) => setSelectedOrderId(id)}
+                  onFreeTrial={Boolean(businessData?.overview?.free_trial?.active)}
                 />
               )}
               {activeTab === 'bills' && (
@@ -317,7 +330,9 @@ function DetailOverviewTab({
           <div className="flex justify-between border-b border-slate-100 pb-2">
             <span className="text-slate-500">Current Fee Rate:</span>
             <span className="font-semibold text-slate-900" data-testid="detail-fee-rate">
-              {overview.current_fee_rate?.percent || 'Not configured'}
+              {overview.free_trial?.active
+                ? `Free trial (no fee)${overview.current_fee_rate?.configured && overview.current_fee_rate.percent ? `, then ${overview.current_fee_rate.percent}` : ''}`
+                : overview.current_fee_rate?.percent || 'Not configured'}
             </span>
           </div>
           <div className="flex justify-between border-b border-slate-100 pb-2">
@@ -352,14 +367,50 @@ function DetailOverviewTab({
 }
 
 // ==========================================
+// FREE TRIAL CLARIFICATION
+// ==========================================
+type FreeTrialInfo = NonNullable<BusinessDetailOverview['free_trial']>;
+
+const daysLeftLabel = (days: number | null) => `${days ?? 0} ${days === 1 ? 'day' : 'days'} left`;
+
+/** Why every fee on this restaurant is zero right now (so nobody mistakes it for a billing error). */
+export function FreeTrialNotice({ freeTrial, feeRatePercent }: { freeTrial: FreeTrialInfo; feeRatePercent: string | null }) {
+  const endsOn = freeTrial.ends_at ? new Date(freeTrial.ends_at).toLocaleDateString() : null;
+  return (
+    <div
+      data-testid="free-trial-notice"
+      className="mb-5 flex items-start gap-3 rounded-xl border border-sky-200 bg-sky-50 p-4 text-sky-900"
+    >
+      <Info className="mt-0.5 h-5 w-5 shrink-0 text-sky-600" />
+      <div className="space-y-1 text-xs leading-relaxed sm:text-sm">
+        <p className="font-bold">
+          This restaurant is on a free trial &middot; {daysLeftLabel(freeTrial.days_remaining)}
+          {endsOn ? ` (ends ${endsOn})` : ''}
+        </p>
+        <p>
+          OrderPilot does not charge anything during the trial, so the 0.00% rate and Rs. 0.00 fees you see on its orders
+          are expected, not a billing mistake.{' '}
+          {feeRatePercent
+            ? `Pay As You Go fees (${feeRatePercent} of eligible order value) start after the trial ends.`
+            : 'Pay As You Go fees start after the trial ends, once a fee rate is set.'}
+        </p>
+      </div>
+    </div>
+  );
+}
+
+// ==========================================
 // 2. DETAIL ORDERS TAB
 // ==========================================
 function DetailOrdersTab({
   businessId,
   onSelectOrder,
+  onFreeTrial = false,
 }: {
   businessId: string;
   onSelectOrder: (orderId: string) => void;
+  /** The restaurant is on its free trial: a zero fee is expected and is labelled as such. */
+  onFreeTrial?: boolean;
 }) {
   const [page, setPage] = useState(1);
   const [search, setSearch] = useState('');
@@ -455,7 +506,12 @@ function DetailOrdersTab({
                   <td className="p-3 text-slate-600 capitalize">{order.source_label}</td>
                   <td className="p-3 font-medium text-slate-900">{order.eligible_value.formatted}</td>
                   <td className="p-3 text-slate-600">{order.applied_rate?.percent || '—'}</td>
-                  <td className="p-3 font-semibold text-slate-900">{order.fee.formatted}</td>
+                  <td className="p-3 font-semibold text-slate-900">
+                    {order.fee.formatted}
+                    {onFreeTrial && order.fee.minor === 0 && (
+                      <div className="text-[10px] font-medium text-sky-600" data-testid="order-free-trial-tag">Free trial: no fee</div>
+                    )}
+                  </td>
                   <td className="p-3">
                     <Badge
                       variant="outline"

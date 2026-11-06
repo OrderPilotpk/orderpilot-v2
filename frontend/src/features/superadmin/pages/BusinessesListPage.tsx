@@ -244,7 +244,7 @@ export function BusinessesListPage() {
 
   const handleApproveBusiness = async (id: string, planId: string = 'business') => {
     try {
-      await approveBusiness({ id, plan_id: planId, trial_days: 3 });
+      await approveBusiness({ id, plan_id: planId });
       setActiveMenuId(null);
     } catch (e) {
       console.error('Failed to approve business registration', e);
@@ -551,7 +551,7 @@ export function BusinessesListPage() {
                               className="w-full flex items-center gap-2 px-3 py-1.5 text-xs font-bold text-emerald-700 hover:bg-emerald-50 rounded-lg"
                             >
                               <Check className="w-3.5 h-3.5 text-emerald-600" />
-                              Approve (3-Day Trial)
+                              Approve (Free Trial)
                             </button>
                             <button
                               onClick={() => handleRejectBusiness(b.id)}

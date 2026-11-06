@@ -13,6 +13,8 @@ export interface CommercialOverview {
   current_fee_rate: { configured: boolean; basis_points: number | null; percent: string | null; effective_from: string | null };
   estimated_charges: CommercialMoney;
   pricing_explanation: string;
+  /** On a free trial nothing is charged, so the screen shows the days left instead of a fee rate. */
+  free_trial?: { active: boolean; ends_at: string | null; days_remaining: number | null };
   current_week: {
     period: {
       start: string;

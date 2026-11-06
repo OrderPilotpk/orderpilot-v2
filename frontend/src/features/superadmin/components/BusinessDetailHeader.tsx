@@ -157,7 +157,7 @@ export function BusinessDetailHeader({
           >
             <ShieldAlert className="w-3.5 h-3.5" />
             {business.status === 'pending'
-              ? 'Approve & Start 3-Day Trial'
+              ? 'Approve & Start Free Trial'
               : isOperationallyActive
               ? 'Suspend Business'
               : 'Reactivate Business'}
@@ -233,14 +233,14 @@ export function BusinessDetailHeader({
           <div className="flex items-center gap-2">
             <Clock className="w-4 h-4 text-amber-600 shrink-0" />
             <span>
-              Self-registered account is <strong>pending SuperAdmin approval</strong> for a 3-Day Free Trial.
+              Self-registered account is <strong>pending SuperAdmin approval</strong> for a Free Trial.
             </span>
           </div>
           <button
             onClick={onApproveClick || handleMainActionButtonClick}
             className="px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs shadow-xs transition-colors shrink-0"
           >
-            Approve & Start 3-Day Trial
+            Approve & Start Free Trial
           </button>
         </div>
       )}

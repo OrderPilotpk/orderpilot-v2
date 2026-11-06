@@ -512,8 +512,8 @@ export function Business360DetailPage() {
         onApproveClick={async () => {
           if (business?.id) {
             try {
-              await approveBusiness({ id: business.id, trial_days: 3 });
-              alert(`Business '${business.name}' approved! 3-day free trial activated.`);
+              await approveBusiness({ id: business.id });
+              alert(`Business '${business.name}' approved! Free trial activated.`);
             } catch (err: any) {
               alert(err?.message || 'Failed to approve business');
             }
