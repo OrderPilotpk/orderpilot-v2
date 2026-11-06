@@ -75,6 +75,8 @@ export interface BusinessDetailOverview {
   };
   estimated_charges: Money;
   pricing_explanation: string;
+  /** On a free trial nothing is charged: orders legitimately show a 0.00% rate and a zero fee. */
+  free_trial?: { active: boolean; ends_at: string | null; days_remaining: number | null };
   current_week?: {
     period: { start: string; end: string; semantics: string };
     billable_orders: number;
