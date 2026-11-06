@@ -691,6 +691,9 @@ export function SettingsPage() {
     }
   };
 
+  // Cash on delivery is always available while the restaurant offers home delivery (customers must always have a way to pay).
+  const isCodOn = codEnabled || deliveryEnabled;
+
   const handleSavePayments = async () => {
     setIsSaving(true);
     setSaveError(null);
@@ -698,13 +701,13 @@ export function SettingsPage() {
     const existingDefault = settings?.paymentSettings?.default_payment_method ?? currentWorkspace?.paymentSettings?.default_payment_method ?? null;
 
     let targetDefault = existingDefault;
-    if (targetDefault === 'cod' && !codEnabled) targetDefault = null;
+    if (targetDefault === 'cod' && !isCodOn) targetDefault = null;
     if (targetDefault === 'jazzcash' && (!jazzCashEnabled || (!jazzCashTitle.trim() && !jazzCashNumber.trim()))) targetDefault = null;
     if (targetDefault === 'easypaisa' && (!easyPaisaEnabled || (!easyPaisaTitle.trim() && !easyPaisaNumber.trim()))) targetDefault = null;
     if (targetDefault === 'bank_transfer' && (!bankTransferEnabled || (!bankName.trim() || (!bankNumber.trim() && !bankIban.trim())))) targetDefault = null;
 
     const paymentSettings = {
-      cod_enabled: codEnabled,
+      cod_enabled: isCodOn,
       jazzcash: {
         enabled: jazzCashEnabled,
         account_title: jazzCashTitle,
@@ -2167,9 +2170,19 @@ export function SettingsPage() {
                     <div>
                       <h4 className="text-xs font-bold text-slate-900">Cash on Delivery (COD)</h4>
                       <p className="text-[11px] text-slate-500">Accept physical cash payment from customer upon delivery</p>
+                      {deliveryEnabled && (
+                        <p className="mt-0.5 text-[11px] font-medium text-emerald-700" data-testid="cod-always-on-note">
+                          Always on while Home Delivery is on.
+                        </p>
+                      )}
                     </div>
                   </div>
-                  <Switch checked={codEnabled} onCheckedChange={(val) => { setCodEnabled(val); setIsPaymentsDirty(true); }} />
+                  <Switch
+                    aria-label="Cash on Delivery"
+                    checked={isCodOn}
+                    disabled={deliveryEnabled}
+                    onCheckedChange={(val) => { setCodEnabled(val); setIsPaymentsDirty(true); }}
+                  />
                 </div>
               </div>
 

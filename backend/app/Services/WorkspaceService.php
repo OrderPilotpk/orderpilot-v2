@@ -63,12 +63,14 @@ class WorkspaceService
                 'default_payment_method' => $paymentResolution['default_payment_method'],
             ], $paymentSettings);
             $formattedPaymentSettings['status'] = $paymentResolution['status'];
+            // Cash on delivery is always on while the restaurant offers home delivery.
+            $formattedPaymentSettings['cod_enabled'] = BusinessPaymentMethodService::codIsOn($business);
             // Receipts are no longer a setting (digital payments always need one); never echo a stale value.
             unset($formattedPaymentSettings['receipt_required']);
         } else {
             $formattedPaymentSettings = [
-                'status' => 'not_configured',
-                'cod_enabled' => false,
+                'status' => $paymentResolution['status'],
+                'cod_enabled' => BusinessPaymentMethodService::codIsOn($business),
                 'jazzcash' => ['enabled' => false, 'account_title' => '', 'account_number' => ''],
                 'easypaisa' => ['enabled' => false, 'account_title' => '', 'account_number' => ''],
                 'bank_transfer' => ['enabled' => false, 'bank_name' => '', 'account_title' => '', 'account_number' => '', 'iban' => ''],
@@ -241,6 +243,14 @@ class WorkspaceService
 
                 // Obsolete: digital receipts are always required. Drop the key, whether sent now or stored earlier.
                 unset($effectivePaymentSettings['receipt_required']);
+
+                // A restaurant that offers home delivery always takes cash on delivery (this update's delivery switch counts).
+                $deliveryOffered = array_key_exists('delivery_enabled', $data)
+                    ? (bool) $data['delivery_enabled']
+                    : (array_key_exists('delivery_enabled', $currentMeta) ? (bool) $currentMeta['delivery_enabled'] : true);
+                if ($deliveryOffered) {
+                    $effectivePaymentSettings['cod_enabled'] = true;
+                }
 
                 $defaultMethod = $effectivePaymentSettings['default_payment_method'] ?? null;
                 if ($defaultMethod) {

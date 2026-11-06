@@ -283,7 +283,9 @@ class WorkspaceTest extends TestCase
             ->assertJsonMissingPath('data.payment_settings.receipt_required');
 
         // 5c. Disabling 'cod' safely invalidates default_payment_method to null without selecting another method
+        // (Cash on delivery can only be switched off by a restaurant that does not offer home delivery.)
         $resPaymentsDisabled = $this->withHeaders($headers)->patchJson('/api/v1/workspace', [
+            'delivery_enabled' => false,
             'payment_settings' => [
                 'cod_enabled' => false,
                 'jazzcash' => ['enabled' => true, 'account_title' => 'Test', 'account_number' => '03001234567'],

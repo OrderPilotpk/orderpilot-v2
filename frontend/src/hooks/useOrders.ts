@@ -7,6 +7,8 @@ import { useWorkspaceStore } from '../store/workspace.store';
 export function useOrders(options: {
   enabled?: boolean;
   pollingInterval?: number | false;
+  /** Keep polling while the browser tab is in the background (for the alert popup, which must ring at once). */
+  pollInBackground?: boolean;
   limit?: number;
   status?: string;
   search?: string;
@@ -37,9 +39,10 @@ export function useOrders(options: {
     refetchInterval:
       options.pollingInterval === false
         ? false
-        : isVisible
+        : isVisible || options.pollInBackground
         ? options.pollingInterval ?? 3000
         : false,
+    refetchIntervalInBackground: Boolean(options.pollInBackground),
   });
 
   useEffect(() => {

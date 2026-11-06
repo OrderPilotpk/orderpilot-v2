@@ -511,7 +511,25 @@ export function SignupPage() {
                     className="mt-0.5 h-4 w-4 rounded border-brand-border text-brand-primary focus:ring-brand-primary/20 mr-2"
                   />
                   <label htmlFor="terms" className="text-xs text-brand-muted leading-tight cursor-pointer select-none">
-                    I agree to the OrderPilot Terms of Service and Privacy Policy.
+                    I agree to the OrderPilot{' '}
+                    <a
+                      href="https://www.orderpilot.pk/terms"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="font-semibold text-brand-primary hover:underline"
+                    >
+                      Terms of Service
+                    </a>{' '}
+                    and{' '}
+                    <a
+                      href="https://www.orderpilot.pk/privacy"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="font-semibold text-brand-primary hover:underline"
+                    >
+                      Privacy Policy
+                    </a>
+                    .
                   </label>
                 </div>
                 {errors.agreeTerms && (
