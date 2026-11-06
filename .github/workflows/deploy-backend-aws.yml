@@ -209,7 +209,7 @@ jobs:
                 set_env("BEDROCK_REGION"; $region) |
                 # Who is emailed when the bot or WhatsApp breaks (empty: every superadmin).
                 (if $alertEmails != "" then set_env("ALERT_EMAILS"; $alertEmails) else . end) |
-                # The Meta Embedded Signup configuration of this environment's app (empty: not set here).
+                # The Meta Embedded Signup configuration of the app of this environment (empty: not set here).
                 (if $metaConfigId != "" then set_env("META_EMBEDDED_SIGNUP_CONFIG_ID"; $metaConfigId) else . end)
               )
               ' "$FILE" > "$FILE.tmp" && mv "$FILE.tmp" "$FILE"
