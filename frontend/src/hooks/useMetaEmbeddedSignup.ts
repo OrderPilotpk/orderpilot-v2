@@ -32,11 +32,30 @@ export function useMetaEmbeddedSignup() {
   // The sign-in that is in progress, if any, so it can be cancelled or replaced without leaving listeners behind.
   const activeAttempt = useRef<{ cancel: () => void } | null>(null);
 
-  const appId = import.meta.env.VITE_META_APP_ID || '1290604882561765';
-  const configId = import.meta.env.VITE_META_CONFIG_ID || '1513176547271129';
+  // The Meta app and sign-in configuration come from the server, never from values built into the dashboard.
+  const [metaConfig, setMetaConfig] = useState<{ appId: string | null; configId: string | null } | null>(null);
+  const appId = metaConfig?.appId ?? null;
 
   useEffect(() => {
+    let active = true;
+    whatsappApi
+      .getMetaConfig()
+      .then((config) => {
+        if (active) setMetaConfig(config);
+      })
+      .catch(() => {
+        if (active) setMetaConfig({ appId: null, configId: null });
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!appId) return;
+
     if (window.FB) {
+      window.FB.init?.({ appId, cookie: true, xfbml: true, version: 'v21.0' });
       setIsSdkLoaded(true);
       return;
     }
@@ -95,6 +114,17 @@ export function useMetaEmbeddedSignup() {
         return;
       }
     }
+
+    if (!metaConfig?.appId || !metaConfig?.configId) {
+      setError(
+        metaConfig
+          ? 'Meta sign-in is not set up for this environment yet. Please contact support.'
+          : 'Meta sign-in is still loading. Please try again in a moment.',
+      );
+      setIsConnecting(false);
+      return;
+    }
+    const configId = metaConfig.configId;
 
     if (!window.FB) {
       setError('Facebook SDK not loaded. Please refresh the page and try again.');
@@ -253,7 +283,7 @@ export function useMetaEmbeddedSignup() {
     } catch (err: any) {
       fail(err?.message || 'Meta SDK login error.');
     }
-  }, [configId, queryClient]);
+  }, [metaConfig, queryClient]);
 
   const switchToBaileys = useCallback(async () => {
     setIsConnecting(true);
@@ -267,18 +297,6 @@ export function useMetaEmbeddedSignup() {
     }
   }, [queryClient]);
 
-  const revokeMetaSession = useCallback(() => {
-    if (window.FB && typeof window.FB.api === 'function') {
-      try {
-        window.FB.api('/me/permissions', 'delete', (response: any) => {
-          console.log('[Meta SDK] Revoked browser permissions on disconnect:', response);
-        });
-      } catch (e) {
-        console.warn('[Meta SDK] Revoke client session error:', e);
-      }
-    }
-  }, []);
-
   return {
     isSdkLoaded,
     isConnecting,
@@ -286,6 +304,5 @@ export function useMetaEmbeddedSignup() {
     launchSignup,
     cancelSignup,
     switchToBaileys,
-    revokeMetaSession,
   };
 }

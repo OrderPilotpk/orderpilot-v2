@@ -167,6 +167,9 @@ jobs:
           AI_BEDROCK_PRICING_ENABLED: ${{ vars.AI_BEDROCK_PRICING_ENABLED || 'false' }}
           BEDROCK_REGION: ${{ vars.BEDROCK_REGION || 'ap-south-1' }}
           ALERT_EMAILS: ${{ vars.ALERT_EMAILS }}
+          # Optional: the Embedded Signup configuration ID of the PRODUCTION Meta app. Only needed if production's
+          # META_APP_ID is not the original app (1290604882561765); that one keeps its built-in configuration.
+          META_EMBEDDED_SIGNUP_CONFIG_ID: ${{ vars.META_EMBEDDED_SIGNUP_CONFIG_ID }}
         run: |
           case "$AGENT_ROLLOUT_MODE" in off|opt_in|all) ;; *) echo "::error::AGENT_ROLLOUT_MODE must be off, opt_in or all."; exit 1 ;; esac
           case "$AI_BEDROCK_PROMPT_CACHING" in true|false) ;; *) echo "::error::AI_BEDROCK_PROMPT_CACHING must be true or false."; exit 1 ;; esac
@@ -183,6 +186,7 @@ jobs:
               --arg pricing "$AI_BEDROCK_PRICING_ENABLED" \
               --arg region "$BEDROCK_REGION" \
               --arg alertEmails "$ALERT_EMAILS" \
+              --arg metaConfigId "$META_EMBEDDED_SIGNUP_CONFIG_ID" \
               '
               def set_env($k; $v):
                 if (any(.[]?; .name == $k)) then
@@ -202,7 +206,9 @@ jobs:
                 set_env("AI_BEDROCK_PRICING_ENABLED"; $pricing) |
                 set_env("BEDROCK_REGION"; $region) |
                 # Who is emailed when the bot or WhatsApp breaks (empty: every superadmin).
-                (if $alertEmails != "" then set_env("ALERT_EMAILS"; $alertEmails) else . end)
+                (if $alertEmails != "" then set_env("ALERT_EMAILS"; $alertEmails) else . end) |
+                # The Meta Embedded Signup configuration of this environment's app (empty: not set here).
+                (if $metaConfigId != "" then set_env("META_EMBEDDED_SIGNUP_CONFIG_ID"; $metaConfigId) else . end)
               )
               ' "$FILE" > "$FILE.tmp" && mv "$FILE.tmp" "$FILE"
 

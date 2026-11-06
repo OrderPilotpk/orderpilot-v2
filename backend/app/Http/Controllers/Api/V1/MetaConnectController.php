@@ -39,8 +39,8 @@ class MetaConnectController extends Controller
             return ApiResponse::error('FEATURE_DISABLED', 'WhatsApp Cloud API (Meta) is not enabled for this workspace. Please contact administrator.', 403);
         }
 
-        $appId = config('services.meta.app_id', env('META_APP_ID', '1290604882561765'));
-        $appSecret = config('services.meta.app_secret', env('META_APP_SECRET'));
+        $appId = config('services.meta.app_id');
+        $appSecret = config('services.meta.app_secret');
         $graphApiVersion = env('META_GRAPH_API_VERSION', 'v21.0');
 
         $accessToken = $validated['access_token'] ?? $validated['accessToken'] ?? null;
@@ -87,9 +87,20 @@ class MetaConnectController extends Controller
         // The token of the person who just signed in (not the platform's own fallback token below).
         $tokenIsFromSignIn = ! empty($accessToken);
 
-        // Fallback to system user token if no direct token provided
+        // No token of the restaurant's own (a sign-in code that could not be used, or a manual entry without a token):
+        // the platform's system user token is used to check and subscribe the account. It is NEVER saved on the
+        // restaurant's connection (see below), so rotating it in the secret takes effect after a restart alone, and
+        // disconnecting a restaurant can never touch it.
+        $usesPlatformToken = false;
         if (empty($accessToken)) {
-            $accessToken = config('services.meta.system_user_token') ?: env('META_SYSTEM_USER_TOKEN');
+            $accessToken = config('services.meta.system_user_token');
+            $usesPlatformToken = ! empty($accessToken);
+            if ($usesPlatformToken && $codeExchangeFailed) {
+                Log::warning('Meta sign-in code could not be exchanged; this connection runs on the platform system user token. '
+                    .'Usually the dashboard and the server use different Meta apps: check META_APP_ID and META_EMBEDDED_SIGNUP_CONFIG_ID.', [
+                    'server_app_id' => $appId,
+                ]);
+            }
         }
 
         if (empty($accessToken) && $codeExchangeFailed) {
@@ -226,7 +237,7 @@ class MetaConnectController extends Controller
 
         // 3. Concurrency-Safe Asset Ownership Verification & Connection Persistence
         try {
-            $connection = DB::transaction(function () use ($business, $validated, $phoneNumberId, $accessToken, $displayPhoneNumber) {
+            $connection = DB::transaction(function () use ($business, $validated, $phoneNumberId, $accessToken, $displayPhoneNumber, $usesPlatformToken) {
                 // Lock rows for this WABA or Phone ID across other business workspaces
                 $otherConnections = WhatsAppConnection::withoutGlobalScopes()
                     ->where('business_id', '!=', $business->id)
@@ -280,7 +291,8 @@ class MetaConnectController extends Controller
                     'transport' => 'meta_cloud',
                     'meta_waba_id' => $validated['waba_id'],
                     'meta_phone_number_id' => $phoneNumberId,
-                    'meta_access_token' => $accessToken,
+                    // Only a token that belongs to this restaurant is kept. The shared platform token is read live.
+                    'meta_access_token' => $usesPlatformToken ? null : $accessToken,
                     'phone_number_id' => $phoneNumberId,
                     'display_phone_number' => $displayPhoneNumber ?? 'Meta Cloud Number',
                     'coex_enabled' => true,
@@ -377,6 +389,26 @@ class MetaConnectController extends Controller
         }
 
         return null;
+    }
+
+    /** The app and configuration the dashboard must use for Meta's sign-in window (kept on the server so it always matches). */
+    private const LEGACY_APP_ID = '1290604882561765';
+
+    private const LEGACY_CONFIG_ID = '1513176547271129';
+
+    public function embeddedConfig(): JsonResponse
+    {
+        $appId = (string) config('services.meta.app_id');
+        $configId = (string) config('services.meta.embedded_signup_config_id');
+        // The original app used to be hard-coded in the dashboard with its configuration; keep it working unchanged.
+        if ($configId === '' && $appId === self::LEGACY_APP_ID) {
+            $configId = self::LEGACY_CONFIG_ID;
+        }
+
+        return ApiResponse::success([
+            'app_id' => $appId !== '' ? $appId : null,
+            'config_id' => $configId !== '' ? $configId : null,
+        ]);
     }
 
     /**

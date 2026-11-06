@@ -11,12 +11,14 @@ vi.mock('../api/whatsapp.api', () => ({
   whatsappApi: {
     metaConnect: vi.fn(),
     switchToBaileys: vi.fn(),
+    getMetaConfig: vi.fn(),
   },
 }));
 
 const connected = { status: 'connected', transport: 'meta_cloud', phone: '+92300', metaWabaId: 'WABA_1', metaPhoneNumberId: 'PHONE_1' };
 
 let loginCallback: ((response: any) => void) | null = null;
+let loginOptions: any = null;
 let loginCalls = 0;
 
 function metaMessage(data: object, origin = 'https://www.facebook.com') {
@@ -25,10 +27,13 @@ function metaMessage(data: object, origin = 'https://www.facebook.com') {
 
 const finishMessage = () => metaMessage({ event: 'FINISH', data: { waba_id: 'WABA_1', phone_number_id: 'PHONE_1' } });
 
-function setup() {
+async function setup() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const wrapper = ({ children }: { children: React.ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>;
-  return renderHook(() => useMetaEmbeddedSignup(), { wrapper });
+  const hook = renderHook(() => useMetaEmbeddedSignup(), { wrapper });
+  // the server tells the dashboard which Meta app and configuration to use
+  await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+  return hook;
 }
 
 beforeEach(() => {
@@ -37,11 +42,15 @@ beforeEach(() => {
   loginCalls = 0;
   (window as any).FB = {
     init: vi.fn(),
-    login: vi.fn((cb: (response: any) => void) => {
+    login: vi.fn((cb: (response: any) => void, options: any) => {
       loginCalls += 1;
       loginCallback = cb;
+      loginOptions = options;
     }),
   };
+  loginOptions = null;
+  (whatsappApi.getMetaConfig as any).mockReset();
+  (whatsappApi.getMetaConfig as any).mockResolvedValue({ appId: 'APP_STAGING', configId: 'CONFIG_STAGING' });
   (whatsappApi.metaConnect as any).mockReset();
   (whatsappApi.metaConnect as any).mockResolvedValue(connected);
 });
@@ -54,7 +63,7 @@ afterEach(() => {
 
 describe('Meta embedded signup has no time limit', () => {
   it('still connects when the owner takes ten minutes to finish the steps in Meta', async () => {
-    const { result } = setup();
+    const { result } = await setup();
     await act(async () => { await result.current.launchSignup(); });
     expect(result.current.isConnecting).toBe(true);
 
@@ -74,7 +83,7 @@ describe('Meta embedded signup has no time limit', () => {
   });
 
   it('sends Meta\'s code to the server the moment it arrives (it is short-lived)', async () => {
-    const { result } = setup();
+    const { result } = await setup();
     await act(async () => { await result.current.launchSignup(); });
     await act(async () => { finishMessage(); });
 
@@ -85,7 +94,7 @@ describe('Meta embedded signup has no time limit', () => {
   });
 
   it('does not submit from the "finished" message alone (it has no code)', async () => {
-    const { result } = setup();
+    const { result } = await setup();
     await act(async () => { await result.current.launchSignup(); });
     await act(async () => { finishMessage(); await vi.advanceTimersByTimeAsync(5000); });
 
@@ -94,7 +103,7 @@ describe('Meta embedded signup has no time limit', () => {
   });
 
   it('still connects if the code arrives before the "finished" message', async () => {
-    const { result } = setup();
+    const { result } = await setup();
     await act(async () => { await result.current.launchSignup(); });
 
     await act(async () => { loginCallback!({ authResponse: { code: 'CODE_FIRST' } }); await vi.advanceTimersByTimeAsync(400); });
@@ -105,7 +114,7 @@ describe('Meta embedded signup has no time limit', () => {
   });
 
   it('still connects when the "finished" message never comes: the server finds the account from the code', async () => {
-    const { result } = setup();
+    const { result } = await setup();
     await act(async () => { await result.current.launchSignup(); });
 
     await act(async () => { loginCallback!({ authResponse: { code: 'CODE_ONLY' } }); await vi.advanceTimersByTimeAsync(3000); });
@@ -115,7 +124,7 @@ describe('Meta embedded signup has no time limit', () => {
   });
 
   it('ignores messages that do not come from Facebook', async () => {
-    const { result } = setup();
+    const { result } = await setup();
     await act(async () => { await result.current.launchSignup(); });
     await act(async () => { metaMessage({ event: 'FINISH', data: { waba_id: 'EVIL', phone_number_id: 'EVIL_P' } }, 'https://evil.example'); });
     await act(async () => { loginCallback!({ authResponse: { code: 'C' } }); await vi.advanceTimersByTimeAsync(3000); });
@@ -126,7 +135,7 @@ describe('Meta embedded signup has no time limit', () => {
 
 describe('leaving, cancelling and starting again', () => {
   it('closing Meta\'s window stops the spinner with a clear message, and the owner can start again', async () => {
-    const { result } = setup();
+    const { result } = await setup();
     await act(async () => { await result.current.launchSignup(); });
     await act(async () => { loginCallback!({ authResponse: null }); });
 
@@ -141,7 +150,7 @@ describe('leaving, cancelling and starting again', () => {
   });
 
   it('Meta reporting a cancel stops the attempt', async () => {
-    const { result } = setup();
+    const { result } = await setup();
     await act(async () => { await result.current.launchSignup(); });
     await act(async () => { metaMessage({ event: 'CANCEL', data: { current_step: 'PHONE_NUMBER_SETUP' } }); });
 
@@ -150,7 +159,7 @@ describe('leaving, cancelling and starting again', () => {
   });
 
   it('Cancel stops waiting, and a late answer from the old window does nothing', async () => {
-    const { result } = setup();
+    const { result } = await setup();
     await act(async () => { await result.current.launchSignup(); });
     const oldCallback = loginCallback!;
     await act(async () => { result.current.cancelSignup(); });
@@ -161,7 +170,7 @@ describe('leaving, cancelling and starting again', () => {
   });
 
   it('starting again replaces the earlier attempt: only one connection request is made', async () => {
-    const { result } = setup();
+    const { result } = await setup();
     await act(async () => { await result.current.launchSignup(); });
     const firstCallback = loginCallback!;
     await act(async () => { await result.current.launchSignup(); });
@@ -182,7 +191,7 @@ describe('a slow or dropped connection while finishing', () => {
     (whatsappApi.metaConnect as any)
       .mockRejectedValueOnce(new TypeError('Failed to fetch'))
       .mockResolvedValueOnce(connected);
-    const { result } = setup();
+    const { result } = await setup();
     await act(async () => { await result.current.launchSignup(); });
     await act(async () => { finishMessage(); });
     await act(async () => { loginCallback!({ authResponse: { code: 'CODE_RETRY' } }); await vi.advanceTimersByTimeAsync(3000); });
@@ -194,7 +203,7 @@ describe('a slow or dropped connection while finishing', () => {
 
   it('says so clearly when the connection stays down', async () => {
     (whatsappApi.metaConnect as any).mockRejectedValue(new TypeError('Failed to fetch'));
-    const { result } = setup();
+    const { result } = await setup();
     await act(async () => { await result.current.launchSignup(); });
     await act(async () => { finishMessage(); });
     await act(async () => { loginCallback!({ authResponse: { code: 'CODE_DOWN' } }); await vi.advanceTimersByTimeAsync(10000); });
@@ -206,7 +215,7 @@ describe('a slow or dropped connection while finishing', () => {
 
   it('shows the server\'s own message for a refusal and does not retry it', async () => {
     (whatsappApi.metaConnect as any).mockRejectedValue(Object.assign(new Error('This Meta WABA ID is already connected to another business workspace.'), { status: 422 }));
-    const { result } = setup();
+    const { result } = await setup();
     await act(async () => { await result.current.launchSignup(); });
     await act(async () => { finishMessage(); });
     await act(async () => { loginCallback!({ authResponse: { code: 'CODE_X' } }); await vi.advanceTimersByTimeAsync(5000); });
@@ -214,5 +223,51 @@ describe('a slow or dropped connection while finishing', () => {
     expect(whatsappApi.metaConnect).toHaveBeenCalledTimes(1);
     expect(result.current.error).toBe('This Meta WABA ID is already connected to another business workspace.');
     expect(result.current.isConnecting).toBe(false);
+  });
+});
+
+describe('the Meta app comes from the server, never from the dashboard build', () => {
+  it('starts the Facebook window with the app and configuration the server named', async () => {
+    const { result } = await setup();
+    expect((window as any).FB.init).toHaveBeenCalledWith(expect.objectContaining({ appId: 'APP_STAGING' }));
+
+    await act(async () => { await result.current.launchSignup(); });
+
+    expect(loginOptions.config_id).toBe('CONFIG_STAGING');
+  });
+
+  it('says so clearly when the server has no sign-in configuration, and does not open a window', async () => {
+    (whatsappApi.getMetaConfig as any).mockResolvedValue({ appId: 'APP_STAGING', configId: null });
+    const { result } = await setup();
+
+    await act(async () => { await result.current.launchSignup(); });
+
+    expect(loginCalls).toBe(0);
+    expect(result.current.isConnecting).toBe(false);
+    expect(result.current.error).toMatch(/not set up for this environment/i);
+  });
+
+  it('says so when the server settings could not be loaded', async () => {
+    (whatsappApi.getMetaConfig as any).mockRejectedValue(new Error('network'));
+    const { result } = await setup();
+
+    await act(async () => { await result.current.launchSignup(); });
+
+    expect(loginCalls).toBe(0);
+    expect(result.current.error).toMatch(/not set up for this environment/i);
+  });
+
+  it('has no Meta app or configuration number built into the source any more', async () => {
+    const sources = import.meta.glob(['../hooks/useMetaEmbeddedSignup.ts', '../features/settings/SettingsPage.tsx'], {
+      eager: true,
+      query: '?raw',
+      import: 'default',
+    }) as Record<string, string>;
+    expect(Object.keys(sources)).toHaveLength(2);
+    for (const [file, source] of Object.entries(sources)) {
+      expect(source, file).not.toContain('1290604882561765');
+      expect(source, file).not.toContain('1513176547271129');
+      expect(source, file).not.toMatch(/\/me\/permissions/);
+    }
   });
 });
