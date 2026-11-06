@@ -49,6 +49,7 @@ import { authApi } from '../../api/auth.api';
 import { useWhatsAppConnection } from '../../hooks/useWhatsAppConnection';
 import { useMetaEmbeddedSignup } from '../../hooks/useMetaEmbeddedSignup';
 import { BusinessLogoImage } from '../../components/shared/BusinessLogoImage';
+import { PasswordInput } from '../../components/ui/password-input';
 import { createTableQrDataUrl } from '../../lib/tableQr';
 import {
   activeTableQrCredentials,
@@ -97,7 +98,15 @@ export function SettingsPage() {
     queryFn: workspaceApi.getWorkspace,
   });
 
-  const isBaileysFeatureEnabled = connection.features?.baileys_gateway ?? settings?.features?.baileys_gateway ?? currentWorkspace?.features?.baileys_gateway ?? true;
+  // Direct QR pairing is for local testing only. Staging and production offer the official Meta connection alone.
+  // (A restaurant that is already connected through QR still sees it, so it can be managed or disconnected.)
+  const isUsingQrPairing =
+    connection.transport === 'baileys' && ['connected', 'connecting', 'reconnecting', 'qr_ready'].includes(connection.status);
+  const isQrPairingAllowed =
+    Boolean(import.meta.env.DEV) || import.meta.env.VITE_ENABLE_QR_PAIRING === 'true' || isUsingQrPairing;
+  const isBaileysFeatureEnabled =
+    isQrPairingAllowed &&
+    (connection.features?.baileys_gateway ?? settings?.features?.baileys_gateway ?? currentWorkspace?.features?.baileys_gateway ?? true);
   const isMetaCloudFeatureEnabled = connection.features?.meta_cloud_api ?? settings?.features?.meta_cloud_api ?? currentWorkspace?.features?.meta_cloud_api ?? true;
   const isAnyWhatsAppTransportEnabled = isBaileysFeatureEnabled || isMetaCloudFeatureEnabled;
 
@@ -642,7 +651,6 @@ export function SettingsPage() {
     const payload: Record<string, any> = {
       phone,
       whatsappPhone,
-      email,
       address,
       area,
       city,
@@ -1718,25 +1726,13 @@ export function SettingsPage() {
                 <div className="w-8 h-8 rounded-lg bg-emerald-50 border border-emerald-200/70 flex items-center justify-center text-[#16A34A] shrink-0">
                   <MessageSquare className="w-4.5 h-4.5 stroke-[2]" />
                 </div>
-                <CardTitle className="text-base font-bold text-slate-900">WhatsApp Connection Methods</CardTitle>
+                <CardTitle className="text-base font-bold text-slate-900">WhatsApp Connection</CardTitle>
               </div>
-              <span className={`text-xs font-semibold px-3 py-1 rounded-full border ${
-                !isAnyWhatsAppTransportEnabled
-                  ? 'bg-amber-50 text-amber-800 border-amber-200'
-                  : isBaileysFeatureEnabled && isMetaCloudFeatureEnabled
-                  ? 'bg-emerald-50 text-[#16A34A] border-emerald-200/60'
-                  : isMetaCloudFeatureEnabled
-                  ? 'bg-blue-50 text-blue-800 border-blue-200'
-                  : 'bg-emerald-50 text-[#16A34A] border-emerald-200/60'
-              }`}>
-                {!isAnyWhatsAppTransportEnabled
-                  ? 'Gateway Disabled by Admin'
-                  : isBaileysFeatureEnabled && isMetaCloudFeatureEnabled
-                  ? '2 Connection Methods Available'
-                  : isMetaCloudFeatureEnabled
-                  ? 'Meta Official Account'
-                  : 'Instant QR Scan'}
-              </span>
+              {!isAnyWhatsAppTransportEnabled && (
+                <span className="text-xs font-semibold px-3 py-1 rounded-full border bg-amber-50 text-amber-800 border-amber-200">
+                  Gateway Disabled by Admin
+                </span>
+              )}
             </div>
 
             {/* When neither transport is enabled by policy */}
@@ -1747,7 +1743,7 @@ export function SettingsPage() {
                   <span>WhatsApp Gateway Access Disabled</span>
                 </div>
                 <p className="text-xs text-amber-800 leading-relaxed">
-                  Both WhatsApp connection options (Meta Official and QR Scan) have been disabled for this workspace by administrator policy. Automated order notifications and chat auto-replies are temporarily unavailable. Please contact support or your administrator to restore access.
+                  WhatsApp connection has been disabled for this workspace by administrator policy. Automated order notifications and chat auto-replies are temporarily unavailable. Please contact support or your administrator to restore access.
                 </p>
               </div>
             ) : (
@@ -2671,8 +2667,8 @@ export function SettingsPage() {
                     <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block">
                       Current Password
                     </label>
-                    <Input
-                      type="password"
+                    <PasswordInput
+                      autoComplete="current-password"
                       placeholder="••••••••"
                       value={currentPassword}
                       onChange={(e) => setCurrentPassword(e.target.value)}
@@ -2684,8 +2680,8 @@ export function SettingsPage() {
                     <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block">
                       New Password
                     </label>
-                    <Input
-                      type="password"
+                    <PasswordInput
+                      autoComplete="new-password"
                       placeholder="••••••••"
                       value={newPassword}
                       onChange={(e) => setNewPassword(e.target.value)}
@@ -2697,8 +2693,8 @@ export function SettingsPage() {
                     <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block">
                       Confirm New Password
                     </label>
-                    <Input
-                      type="password"
+                    <PasswordInput
+                      autoComplete="new-password"
                       placeholder="••••••••"
                       value={confirmPassword}
                       onChange={(e) => setConfirmPassword(e.target.value)}
