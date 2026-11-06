@@ -37,6 +37,7 @@ class SuperAdminNotificationController extends Controller
             ->values();
 
         return ApiResponse::success([
+            'open_issues' => \App\Models\BusinessIncident::whereNull('resolved_at')->count(),
             'pending_payments' => [
                 'count' => (clone $pending)->count(),
                 'items' => $items,

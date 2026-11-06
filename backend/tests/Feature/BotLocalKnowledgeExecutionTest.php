@@ -830,6 +830,15 @@ class BotLocalKnowledgeExecutionTest extends TestCase
             ->first();
         $this->assertNotNull($systemAlert);
         $this->assertStringContainsString('SYSTEM ALERT', $systemAlert->content);
+        // The restaurant sees nothing technical: no model, URL or error text, and no raw error in the message data.
+        $this->assertStringNotContainsString('timed out', $systemAlert->content);
+        $this->assertStringNotContainsString('Bedrock', $systemAlert->content);
+        $this->assertArrayNotHasKey('raw_error', $systemAlert->metadata ?? []);
+        // The platform owner gets the real reason, recorded against this restaurant.
+        $incident = \App\Models\BusinessIncident::where('business_id', $business->id)->whereNull('resolved_at')->first();
+        $this->assertNotNull($incident);
+        $this->assertSame('ai_error', $incident->kind);
+        $this->assertStringContainsString('timed out', (string) $incident->technical_detail);
 
         // 3. Customer fallback message created and dispatched
         $fallbackMsg = Message::where('conversation_id', $conversation->id)
