@@ -141,12 +141,21 @@ final class AgentKernelRouting
      */
     public static function rolloutCovers(Conversation $conversation): bool
     {
-        $mode = (string) Config::get('agent.rollout.mode', 'off');
-        if (! (bool) Config::get('agent.kernel.enabled', false) || ! in_array($mode, ['opt_in', 'all'], true) || $conversation->isTest()) {
+        if ($conversation->isTest()) {
             return false;
         }
 
-        $business = $conversation->business;
+        return self::rolloutCoversBusiness($conversation->business);
+    }
+
+    /** Whether new conversations of this business go to the new assistant under the platform's rollout mode. */
+    public static function rolloutCoversBusiness(?\App\Models\Business $business): bool
+    {
+        $mode = (string) Config::get('agent.rollout.mode', 'off');
+        if (! (bool) Config::get('agent.kernel.enabled', false) || ! in_array($mode, ['opt_in', 'all'], true)) {
+            return false;
+        }
+
         if (! $business || ! $business->is_active || ! $business->isAiEnabled()) {
             return false;
         }

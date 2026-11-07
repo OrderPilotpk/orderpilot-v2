@@ -635,6 +635,14 @@ class SuperAdminController extends Controller
             ],
             'plan_access' => $planAccess,
             'feature_access' => $featureAccess,
+            // Which assistant answers this restaurant's new customer chats: the platform mode and this restaurant's switch.
+            'agent_bot' => [
+                'platform_mode' => (string) config('agent.rollout.mode', 'off'),
+                'kernel_available' => (bool) config('agent.kernel.enabled', false),
+                'override' => $business->getFeatureOverride('ai_kernel'),
+                'uses_new_assistant' => \App\Domain\Agent\Integration\AgentKernelRouting::rolloutCoversBusiness($business),
+                'pilot_here' => (bool) config('agent.pilot.enabled', false) && (string) config('agent.pilot.business_id', '') === (string) $business->id,
+            ],
             'metrics' => [
                 'customersCount' => $customersCount,
                 'newCustomersCount' => null,
