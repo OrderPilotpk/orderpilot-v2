@@ -21,6 +21,7 @@ import {
 import { BusinessDetailHeader } from '../components/BusinessDetailHeader';
 import { StatusBadge } from '../components/StatusBadge';
 import { FeatureAccessRow } from '../components/FeatureAccessRow';
+import { AgentBotCard, type AgentBotInfo } from '../components/AgentBotCard';
 import { SuspendBusinessModal } from '../modals/SuspendBusinessModal';
 import { UserDetailModal } from '../modals/UserDetailModal';
 import { WhatsAppErrorDetailsModal } from '../modals/WhatsAppErrorDetailsModal';
@@ -1293,6 +1294,21 @@ export function Business360DetailPage() {
               </div>
             </div>
           </div>
+
+          {/* Which WhatsApp assistant answers this restaurant (the 'ai_kernel' switch) */}
+          {apiDetail?.agent_bot && business?.id && (
+            <AgentBotCard
+              info={apiDetail.agent_bot as AgentBotInfo}
+              onChange={async (override) => {
+                await updateFeatureOverride({
+                  id: business.id,
+                  featureKey: 'ai_kernel',
+                  adminOverride: override,
+                  reason: 'Assistant version chosen by the SuperAdmin',
+                });
+              }}
+            />
+          )}
 
           {/* Feature Access & Overrides */}
           <div className="bg-white rounded-2xl border border-brand-border/80 p-5 shadow-xs space-y-4">

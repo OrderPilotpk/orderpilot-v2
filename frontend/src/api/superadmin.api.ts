@@ -111,6 +111,13 @@ export interface SuperAdminBusinessDetail {
   recent_operations?: any[];
   operationalConfig?: any;
   feature_access?: any;
+  agent_bot?: {
+    platform_mode: string;
+    kernel_available: boolean;
+    override: boolean | null;
+    uses_new_assistant: boolean;
+    pilot_here?: boolean;
+  };
   subscription?: any;
   [key: string]: any;
 }
