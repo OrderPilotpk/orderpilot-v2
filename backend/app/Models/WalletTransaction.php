@@ -16,6 +16,8 @@ class WalletTransaction extends Model
 
     public const TYPE_RESERVATION = 'reservation';
 
+    public const TYPE_ADJUSTMENT = 'reservation_adjustment';
+
     public const TYPE_RELEASE = 'release';
 
     public const TYPE_DEBIT = 'debit';
@@ -27,7 +29,7 @@ class WalletTransaction extends Model
     protected $fillable = [
         'business_id', 'wallet_id', 'type', 'amount_minor', 'balance_delta_minor', 'reserved_delta_minor',
         'balance_after_minor', 'reserved_after_minor', 'currency', 'source_type', 'source_id', 'reservation_id',
-        'reverses_transaction_id', 'idempotency_key', 'reason', 'actor_type', 'actor_id', 'metadata', 'created_at',
+        'revision', 'reverses_transaction_id', 'idempotency_key', 'reason', 'actor_type', 'actor_id', 'metadata', 'created_at',
     ];
 
     protected function casts(): array
@@ -38,6 +40,7 @@ class WalletTransaction extends Model
             'reserved_delta_minor' => 'integer',
             'balance_after_minor' => 'integer',
             'reserved_after_minor' => 'integer',
+            'revision' => 'integer',
             'metadata' => 'array',
             'created_at' => 'datetime',
         ];

@@ -17,8 +17,10 @@ use Illuminate\Support\Facades\DB;
  * The prepaid PKR wallet: an append-only ledger plus a locked running balance.
  *
  *  - credit      verified money in (only from a payment a SuperAdmin verified; see creditVerifiedPayment)
- *  - reservation funds held for an open order (reduces what is available, not the balance)
- *  - debit       the real fee when the order completes; the held funds are released in the same step
+ *  - reservation funds held for an open order (reduces what is available, not the balance); the hold records the
+ *                pricing version the fee is calculated with, and can be resized (adjustment) if the order changes
+ *  - debit       the real fee when the order completes; the held funds are released in the same step. A fee larger
+ *                than the hold is refused, never charged: the hold must be resized first, which needs available funds
  *  - release     funds held for an order that will not be charged
  *  - reversal    an explicit, audited undo of one credit or one debit
  *
@@ -26,8 +28,9 @@ use Illuminate\Support\Facades\DB;
  * a row lock on that restaurant's wallet. Repeating a call with the same key and the same intent returns the first
  * result; the same key with a different intent is refused. Rows in the ledger are never changed or deleted.
  *
- * A reversal, or a fee larger than what was held, is a financial fact and is always posted, even if it takes the
- * balance below zero. A negative available balance simply stops new reservations until the wallet is topped up.
+ * A reversal is a financial fact and is always posted, even if it takes the balance below zero. A negative available
+ * balance simply stops new reservations until the wallet is topped up. No other operation can overspend: holds need
+ * available funds, and a settlement can never exceed its own hold.
  *
  * Nothing here is wired to signup, trial rules, order creation or the bot. It is the accounting foundation only.
  */
@@ -52,15 +55,19 @@ final class WalletService
         ];
     }
 
-    /** Holds funds for one open order. Refused when the available balance is too small. */
-    public function reserve(string $businessId, int $amountMinor, string $sourceType, string $sourceId, string $idempotencyKey): array
+    /**
+     * Holds funds for one open order. Refused when the available balance is too small. The pricing version the fee is
+     * calculated with is recorded on the hold. A zero hold is allowed: it holds no money but still fixes that pricing
+     * version for the order (for example an order accepted during the free trial).
+     */
+    public function reserve(string $businessId, int $amountMinor, string $sourceType, string $sourceId, string $idempotencyKey, ?string $pricingVersionId = null): array
     {
-        $this->assertPositive($amountMinor);
+        $this->assertNonNegative($amountMinor);
         $this->assertSource($sourceType, $sourceId);
 
         return $this->execute($businessId, $idempotencyKey, [
             'type' => WalletTransaction::TYPE_RESERVATION, 'amount_minor' => $amountMinor, 'source_type' => $sourceType, 'source_id' => $sourceId,
-        ], function (BusinessWallet $wallet) use ($businessId, $amountMinor, $sourceType, $sourceId, $idempotencyKey) {
+        ], function (BusinessWallet $wallet) use ($businessId, $amountMinor, $sourceType, $sourceId, $idempotencyKey, $pricingVersionId) {
             $existing = WalletReservation::withoutGlobalScopes()
                 ->where('business_id', $businessId)->where('source_type', $sourceType)->where('source_id', $sourceId)
                 ->lockForUpdate()->first();
@@ -73,17 +80,56 @@ final class WalletService
 
             $reservation = WalletReservation::withoutGlobalScopes()->create([
                 'business_id' => $businessId, 'wallet_id' => $wallet->id, 'source_type' => $sourceType, 'source_id' => $sourceId,
-                'amount_minor' => $amountMinor, 'status' => WalletReservation::STATUS_ACTIVE, 'reserved_at' => now(),
+                'amount_minor' => $amountMinor, 'pricing_version_id' => $pricingVersionId, 'revision' => 0,
+                'status' => WalletReservation::STATUS_ACTIVE, 'reserved_at' => now(),
             ]);
-            $transaction = $this->append($wallet, WalletTransaction::TYPE_RESERVATION, $amountMinor, 0, $amountMinor, $sourceType, $sourceId, $idempotencyKey, $reservation->id);
+            $transaction = $this->append(
+                $wallet, WalletTransaction::TYPE_RESERVATION, $amountMinor, 0, $amountMinor, $sourceType, $sourceId, $idempotencyKey,
+                $reservation->id, null, null, null, null, $pricingVersionId ? ['pricing_version_id' => $pricingVersionId] : [],
+            );
 
             return $this->outcome($transaction, $reservation, false);
         });
     }
 
     /**
+     * Changes the amount held for an open order to a new total (the order's value changed). Growing the hold needs the
+     * extra amount to be available; shrinking it frees funds. Recorded as a ledger adjustment. The idempotency key
+     * should name the target and the revision, so a repeat is a replay and a different target is a different request.
+     */
+    public function resize(string $businessId, string $sourceType, string $sourceId, int $newAmountMinor, string $idempotencyKey): array
+    {
+        $this->assertNonNegative($newAmountMinor);
+        $this->assertSource($sourceType, $sourceId);
+
+        return $this->execute($businessId, $idempotencyKey, [
+            'type' => WalletTransaction::TYPE_ADJUSTMENT, 'amount_minor' => $newAmountMinor, 'source_type' => $sourceType, 'source_id' => $sourceId,
+        ], function (BusinessWallet $wallet) use ($businessId, $sourceType, $sourceId, $newAmountMinor, $idempotencyKey) {
+            $reservation = $this->activeReservation($businessId, $sourceType, $sourceId);
+            $held = (int) $reservation->amount_minor;
+            $delta = $newAmountMinor - $held;
+            if ($delta === 0) {
+                throw new CommercialAccountingException('WALLET_RESIZE_UNCHANGED: The hold already has that amount.');
+            }
+            if ($delta > $wallet->availableMinor()) {
+                throw new WalletInsufficientFundsException($delta, $wallet->availableMinor());
+            }
+
+            $revision = (int) $reservation->revision + 1;
+            $reservation->update(['amount_minor' => $newAmountMinor, 'revision' => $revision]);
+            $transaction = $this->append(
+                $wallet, WalletTransaction::TYPE_ADJUSTMENT, $newAmountMinor, 0, $delta, $sourceType, $sourceId, $idempotencyKey,
+                $reservation->id, null, null, null, null, ['previous_amount_minor' => $held], $revision,
+            );
+
+            return $this->outcome($transaction, $reservation->refresh(), false);
+        });
+    }
+
+    /**
      * Charges the real fee against the funds held for the order and releases the rest of the hold. A fee larger than the
-     * hold (for example the price changed while the order was open) is still charged in full and recorded as such.
+     * hold is refused (WalletFeeExceedsReservationException) and nothing changes: it would spend funds promised to other
+     * orders. The caller resizes the hold first (which needs available funds) or reviews the order.
      */
     public function settle(string $businessId, string $sourceType, string $sourceId, int $feeMinor, string $idempotencyKey): array
     {
@@ -95,13 +141,15 @@ final class WalletService
         ], function (BusinessWallet $wallet) use ($businessId, $feeMinor, $sourceType, $sourceId, $idempotencyKey) {
             $reservation = $this->activeReservation($businessId, $sourceType, $sourceId);
             $held = (int) $reservation->amount_minor;
-            $metadata = ['reserved_released_minor' => $held];
             if ($feeMinor > $held) {
-                $metadata['exceeds_reservation_minor'] = $feeMinor - $held;
+                throw new WalletFeeExceedsReservationException($feeMinor, $held);
             }
 
             $reservation->update(['status' => WalletReservation::STATUS_SETTLED, 'settled_amount_minor' => $feeMinor, 'closed_at' => now()]);
-            $transaction = $this->append($wallet, WalletTransaction::TYPE_DEBIT, $feeMinor, -$feeMinor, -$held, $sourceType, $sourceId, $idempotencyKey, $reservation->id, null, null, null, null, $metadata);
+            $transaction = $this->append(
+                $wallet, WalletTransaction::TYPE_DEBIT, $feeMinor, -$feeMinor, -$held, $sourceType, $sourceId, $idempotencyKey,
+                $reservation->id, null, null, null, null, ['reserved_released_minor' => $held], (int) $reservation->revision,
+            );
 
             return $this->outcome($transaction, $reservation->refresh(), false);
         });
@@ -221,8 +269,21 @@ final class WalletService
         });
     }
 
-    /** True when the wallet already charged this order (so a weekly statement must not charge it again). */
-    public function orderSettledByWallet(string $businessId, string $orderId): bool
+    /**
+     * True when this order is on the prepaid wallet path: funds were held for it at acceptance. Such an order is charged
+     * to the wallet and only the wallet. A weekly statement must never carry it, whatever happened afterwards (settled,
+     * released, refunded or reversed): a refunded order is not owed again through a statement. CommercialStatementService
+     * excludes these orders with the same rule.
+     */
+    public function orderIsOnWalletPath(string $businessId, string $orderId): bool
+    {
+        return WalletReservation::withoutGlobalScopes()
+            ->where('business_id', $businessId)->where('source_type', self::SOURCE_ORDER)->where('source_id', $orderId)
+            ->exists();
+    }
+
+    /** True when the order has a wallet debit that has not been reversed (it is currently charged to the wallet). */
+    public function orderIsChargedToWallet(string $businessId, string $orderId): bool
     {
         return WalletTransaction::withoutGlobalScopes()
             ->where('business_id', $businessId)->where('type', WalletTransaction::TYPE_DEBIT)
@@ -232,6 +293,16 @@ final class WalletService
                     ->whereColumn('r.reverses_transaction_id', 'wallet_transactions.id');
             })
             ->exists();
+    }
+
+    /** The hold already recorded for a source, as the outcome of its first reservation (null when there is none). */
+    public function existingHold(string $businessId, string $sourceType, string $sourceId): ?array
+    {
+        $transaction = WalletTransaction::withoutGlobalScopes()
+            ->where('business_id', $businessId)->where('type', WalletTransaction::TYPE_RESERVATION)
+            ->where('source_type', $sourceType)->where('source_id', $sourceId)->first();
+
+        return $transaction ? $this->replay($transaction, []) : null;
     }
 
     /**
@@ -312,7 +383,7 @@ final class WalletService
     private function append(
         BusinessWallet $wallet, string $type, int $amountMinor, int $balanceDelta, int $reservedDelta, string $sourceType, string $sourceId,
         string $idempotencyKey, ?string $reservationId = null, ?string $reversesId = null, ?string $reason = null,
-        ?string $actorType = null, ?string $actorId = null, array $metadata = [],
+        ?string $actorType = null, ?string $actorId = null, array $metadata = [], int $revision = 0,
     ): WalletTransaction {
         $reserved = (int) $wallet->reserved_minor + $reservedDelta;
         if ($reserved < 0) {
@@ -328,7 +399,7 @@ final class WalletService
             'balance_delta_minor' => $balanceDelta, 'reserved_delta_minor' => $reservedDelta,
             'balance_after_minor' => (int) $wallet->balance_minor, 'reserved_after_minor' => (int) $wallet->reserved_minor,
             'currency' => self::CURRENCY, 'source_type' => $sourceType, 'source_id' => $sourceId, 'reservation_id' => $reservationId,
-            'reverses_transaction_id' => $reversesId, 'idempotency_key' => $idempotencyKey, 'reason' => $reason,
+            'revision' => $revision, 'reverses_transaction_id' => $reversesId, 'idempotency_key' => $idempotencyKey, 'reason' => $reason,
             'actor_type' => $actorType, 'actor_id' => $actorId, 'metadata' => $metadata === [] ? null : $metadata, 'created_at' => now(),
         ]);
     }
@@ -421,13 +492,6 @@ final class WalletService
     {
         if (trim($type) === '' || strlen($type) > 40 || trim($id) === '' || strlen($id) > 64) {
             throw new CommercialAccountingException('WALLET_SOURCE_INVALID: A source type and source id are required.');
-        }
-    }
-
-    private function assertPositive(int $amountMinor): void
-    {
-        if ($amountMinor <= 0) {
-            throw new CommercialAccountingException('WALLET_AMOUNT_INVALID: The amount must be greater than zero.');
         }
     }
 

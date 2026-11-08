@@ -261,6 +261,14 @@ final class CommercialStatementService
                     ->where('completed_at', '>=', $statement->period_start)
                     ->where('completed_at', '<', $statement->period_end);
             });
+        // An order on the prepaid wallet path is charged to the wallet only, whatever became of it (settled, released,
+        // refunded): it never appears on a weekly statement, so it can never be billed twice.
+        $query->whereNotExists(function ($wallet) {
+            $wallet->select(DB::raw(1))->from('wallet_reservations')
+                ->whereColumn('wallet_reservations.business_id', 'order_billing_entries.business_id')
+                ->where('wallet_reservations.source_type', 'restaurant_order')
+                ->whereRaw('wallet_reservations.source_id = CAST(order_billing_entries.restaurant_order_id AS VARCHAR(64))');
+        });
         if ($excludeClaimed) {
             $query->whereDoesntHave('statementItem');
         }

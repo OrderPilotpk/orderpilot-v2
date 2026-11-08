@@ -26,8 +26,13 @@ return new class extends Migration
             $table->uuid('wallet_id')->index();
             $table->string('source_type', 40);
             $table->string('source_id', 64);
+            // The amount currently held. It changes only through a recorded adjustment (see WalletService::resize).
             $table->bigInteger('amount_minor');
             $table->bigInteger('settled_amount_minor')->nullable();
+            // The pricing version fixed when the order was accepted. The fee of the order is calculated with it
+            // from acceptance to settlement, whatever pricing changes in between.
+            $table->uuid('pricing_version_id')->nullable()->index();
+            $table->unsignedInteger('revision')->default(0);
             $table->string('status', 16)->default('active');
             $table->timestamp('reserved_at');
             $table->timestamp('closed_at')->nullable();
@@ -43,7 +48,7 @@ return new class extends Migration
             $table->uuid('id')->primary();
             $table->uuid('business_id')->index();
             $table->uuid('wallet_id');
-            $table->string('type', 24); // credit, reservation, release, debit, reversal
+            $table->string('type', 24); // credit, reservation, reservation_adjustment, release, debit, reversal
             $table->bigInteger('amount_minor');
             $table->bigInteger('balance_delta_minor');
             $table->bigInteger('reserved_delta_minor');
@@ -53,6 +58,7 @@ return new class extends Migration
             $table->string('source_type', 40);
             $table->string('source_id', 64);
             $table->uuid('reservation_id')->nullable()->index();
+            $table->unsignedInteger('revision')->default(0);
             $table->uuid('reverses_transaction_id')->nullable();
             $table->string('idempotency_key', 160);
             $table->text('reason')->nullable();
@@ -63,8 +69,9 @@ return new class extends Migration
 
             $table->unique(['business_id', 'idempotency_key'], 'wallet_tx_idempotency_unique');
             // Backstops that hold even if two callers use different idempotency keys: one credit, one debit,
-            // one reservation, one release and one reversal per source, and a transaction is reversed only once.
-            $table->unique(['business_id', 'type', 'source_type', 'source_id'], 'wallet_tx_source_unique');
+            // one reservation, one release and one reversal per source (and one adjustment per hold revision),
+            // and a transaction is reversed only once.
+            $table->unique(['business_id', 'type', 'source_type', 'source_id', 'revision'], 'wallet_tx_source_unique');
             $table->unique('reverses_transaction_id', 'wallet_tx_reverses_unique');
             $table->index(['wallet_id', 'created_at']);
         });

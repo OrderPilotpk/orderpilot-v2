@@ -5,10 +5,13 @@ namespace Tests\Feature;
 use App\Domain\CommercialBilling\CommercialAccountingException;
 use App\Domain\CommercialBilling\CommercialOrderBillingService;
 use App\Domain\CommercialBilling\CommercialPricingVersionService;
+use App\Domain\CommercialBilling\CommercialStatementService;
+use App\Domain\CommercialBilling\Wallet\WalletFeeExceedsReservationException;
 use App\Domain\CommercialBilling\Wallet\WalletInsufficientFundsException;
 use App\Domain\CommercialBilling\Wallet\WalletOrderLifecycle;
 use App\Domain\CommercialBilling\Wallet\WalletService;
 use App\Models\Business;
+use App\Models\BusinessBillingPricingVersion;
 use App\Models\BusinessWallet;
 use App\Models\CommercialPayment;
 use App\Models\Customer;
@@ -190,15 +193,55 @@ class PrepaidWalletTest extends TestCase
         $this->assertSame(7_000, $this->wallet->summary($this->business->id)['balance_minor']);
     }
 
-    public function test_a_fee_larger_than_the_hold_is_charged_in_full_and_recorded(): void
+    public function test_a_fee_larger_than_the_hold_is_refused_and_never_touches_funds_held_for_other_orders(): void
     {
         $this->fund(1_000);
-        $this->wallet->reserve($this->business->id, 500, 'restaurant_order', 'order-1', 'r-1');
+        $this->wallet->reserve($this->business->id, 600, 'restaurant_order', 'order-a', 'r-a');
+        $this->wallet->reserve($this->business->id, 300, 'restaurant_order', 'order-b', 'r-b');
 
-        $result = $this->wallet->settle($this->business->id, 'restaurant_order', 'order-1', 700, 's-1');
+        try {
+            $this->wallet->settle($this->business->id, 'restaurant_order', 'order-a', 700, 's-a');
+            $this->fail('A fee above the hold must be refused.');
+        } catch (WalletFeeExceedsReservationException $exception) {
+            $this->assertSame(700, $exception->feeMinor);
+            $this->assertSame(600, $exception->heldMinor);
+        }
 
-        $this->assertSame(300, $result['wallet']['balance_minor']);
-        $this->assertSame(200, $result['transaction']->metadata['exceeds_reservation_minor']);
+        // Nothing moved: order B's 300 is still held, the balance is whole, and A can still be settled correctly.
+        $summary = $this->wallet->summary($this->business->id);
+        $this->assertSame(1_000, $summary['balance_minor']);
+        $this->assertSame(900, $summary['reserved_minor']);
+        $this->assertSame(100, $summary['available_minor']);
+        $this->assertSame('active', WalletReservation::withoutGlobalScopes()->where('source_id', 'order-a')->value('status'));
+        $this->assertSame(0, WalletTransaction::withoutGlobalScopes()->where('type', 'debit')->count());
+
+        $this->assertSame(400, $this->wallet->settle($this->business->id, 'restaurant_order', 'order-a', 600, 's-a-ok')['wallet']['balance_minor']);
+    }
+
+    public function test_a_hold_can_grow_only_into_available_funds_and_is_recorded_as_an_adjustment(): void
+    {
+        $this->fund(1_000);
+        $this->wallet->reserve($this->business->id, 600, 'restaurant_order', 'order-a', 'r-a');
+        $this->wallet->reserve($this->business->id, 300, 'restaurant_order', 'order-b', 'r-b');
+
+        // Only 100 is free: growing A by 100 works, by 101 does not.
+        $this->assertRefusedWith(WalletInsufficientFundsException::class, fn () => $this->wallet->resize($this->business->id, 'restaurant_order', 'order-a', 701, 'grow-a-1'));
+        $grown = $this->wallet->resize($this->business->id, 'restaurant_order', 'order-a', 700, 'grow-a-2');
+
+        $this->assertSame(1_000, $grown['wallet']['reserved_minor']);
+        $this->assertSame(0, $grown['wallet']['available_minor']);
+        $this->assertSame('reservation_adjustment', $grown['transaction']->type);
+        $this->assertSame(1, $grown['transaction']->revision);
+        $this->assertSame(100, $grown['transaction']->reserved_delta_minor);
+        $this->assertSame(600, $grown['transaction']->metadata['previous_amount_minor']);
+        $this->assertTrue($this->wallet->resize($this->business->id, 'restaurant_order', 'order-a', 700, 'grow-a-2')['replayed']);
+        $this->assertRefused('WALLET_RESIZE_UNCHANGED', fn () => $this->wallet->resize($this->business->id, 'restaurant_order', 'order-a', 700, 'grow-a-3'));
+
+        // Shrinking frees funds, and the settlement is then bounded by the new hold.
+        $this->wallet->resize($this->business->id, 'restaurant_order', 'order-a', 200, 'shrink-a');
+        $this->assertSame(500, $this->wallet->summary($this->business->id)['reserved_minor']);
+        $this->assertRefusedWith(WalletFeeExceedsReservationException::class, fn () => $this->wallet->settle($this->business->id, 'restaurant_order', 'order-a', 201, 's-a'));
+        $this->assertTrue($this->wallet->verifyIntegrity($this->business->id)['ok']);
     }
 
     public function test_releasing_a_hold_frees_the_funds_without_charging(): void
@@ -228,8 +271,8 @@ class PrepaidWalletTest extends TestCase
     public function test_amounts_and_keys_are_validated(): void
     {
         $this->fund(10_000);
-        $this->assertRefused('WALLET_AMOUNT_INVALID', fn () => $this->wallet->reserve($this->business->id, 0, 'restaurant_order', 'o', 'k'));
         $this->assertRefused('WALLET_AMOUNT_INVALID', fn () => $this->wallet->reserve($this->business->id, -5, 'restaurant_order', 'o', 'k'));
+        $this->assertRefused('WALLET_AMOUNT_INVALID', fn () => $this->wallet->resize($this->business->id, 'restaurant_order', 'o', -1, 'k'));
         $this->assertRefused('WALLET_IDEMPOTENCY_KEY_INVALID', fn () => $this->wallet->reserve($this->business->id, 10, 'restaurant_order', 'o', ''));
         $this->assertRefused('WALLET_RESERVATION_NOT_FOUND', fn () => $this->wallet->settle($this->business->id, 'restaurant_order', 'never-held', 10, 'k'));
         $this->assertRefused('WALLET_BUSINESS_NOT_FOUND', fn () => $this->wallet->reserve((string) Str::uuid(), 10, 'restaurant_order', 'o', 'k'));
@@ -395,13 +438,15 @@ class PrepaidWalletTest extends TestCase
         $settled = $lifecycle->settleForOrder($big->fresh(), $entry);
         $this->assertSame(92_500, $settled['wallet']['balance_minor']);
         $this->assertSame(0, $settled['wallet']['reserved_minor']);
-        $this->assertTrue($this->wallet->orderSettledByWallet($this->business->id, (string) $big->id));
+        $this->assertTrue($this->wallet->orderIsChargedToWallet($this->business->id, (string) $big->id));
         $this->assertTrue($lifecycle->settleForOrder($big->fresh(), $entry)['replayed']);
 
         // A later refund undoes the debit, once.
         $lifecycle->reverseSettlement($big->fresh(), 'Customer refunded');
         $this->assertSame(100_000, $this->wallet->summary($this->business->id)['balance_minor']);
-        $this->assertFalse($this->wallet->orderSettledByWallet($this->business->id, (string) $big->id));
+        // No longer charged to the wallet, but still on the wallet path: a statement must never pick it up.
+        $this->assertFalse($this->wallet->orderIsChargedToWallet($this->business->id, (string) $big->id));
+        $this->assertTrue($this->wallet->orderIsOnWalletPath($this->business->id, (string) $big->id));
     }
 
     public function test_a_cancelled_open_order_gives_its_hold_back_and_other_states_are_refused(): void
@@ -420,7 +465,10 @@ class PrepaidWalletTest extends TestCase
 
         $this->assertSame(0, $result['wallet']['reserved_minor']);
         $this->assertSame(100_000, $result['wallet']['balance_minor']);
-        $this->assertRefused('WALLET_ORDER_NOT_OPEN', fn () => $lifecycle->reserveForOrder($order->fresh()));
+        // The released order keeps its record (asking again returns it); a cancelled order that never held funds is refused.
+        $this->assertTrue($lifecycle->reserveForOrder($order->fresh())['replayed']);
+        $neverHeld = $this->order($this->business, 1_000, 'cancelled');
+        $this->assertRefused('WALLET_ORDER_NOT_OPEN', fn () => $lifecycle->reserveForOrder($neverHeld));
     }
 
     public function test_nothing_is_held_without_pricing_or_when_the_fee_is_zero_and_an_unfunded_order_is_refused(): void
@@ -430,9 +478,13 @@ class PrepaidWalletTest extends TestCase
         $this->assertNull($lifecycle->reservationAmountFor($noPricing));
         $this->assertNull($lifecycle->reserveForOrder($noPricing));
 
+        // A zero fee holds no money but still pins the pricing version, so a trial order stays free.
         $trial = $this->makeBusiness('trial');
         $this->pricing($trial, rate: 0, maxFeeMinor: 7_500);
-        $this->assertNull($lifecycle->reserveForOrder($this->order($trial, 1_000, 'confirmed')));
+        $pinned = $lifecycle->reserveForOrder($this->order($trial, 1_000, 'confirmed'));
+        $this->assertSame(0, $pinned['reservation']->amount_minor);
+        $this->assertNotNull($pinned['reservation']->pricing_version_id);
+        $this->assertSame(0, $this->wallet->summary($trial->id)['reserved_minor']);
 
         $this->pricing($this->business, rate: 300, maxFeeMinor: 7_500);
         $this->expectException(WalletInsufficientFundsException::class);
@@ -475,6 +527,194 @@ class PrepaidWalletTest extends TestCase
         $this->assertSame(100_000, $this->wallet->summary($this->business->id)['balance_minor']);
     }
 
+    // ---- pricing is fixed at acceptance ---------------------------------------------------------------------------
+
+    public function test_a_pricing_change_while_an_order_is_open_does_not_change_that_orders_fee(): void
+    {
+        $v1 = $this->pricing($this->business, rate: 300, maxFeeMinor: 7_500);
+        $lifecycle = app(WalletOrderLifecycle::class);
+        $this->fund(100_000);
+        $accepted = $this->order($this->business, 1_000, 'confirmed');
+        $hold = $lifecycle->reserveForOrder($accepted);
+        $this->assertSame(3_000, $hold['reservation']->amount_minor);
+        $this->assertSame((string) $v1->id, (string) $hold['reservation']->pricing_version_id);
+
+        // The SuperAdmin raises the rate to 5% while the order is open.
+        $v2 = app(CommercialPricingVersionService::class)->supersede($this->business->id, [
+            'billing_model' => 'percentage', 'rate_basis_points' => 500, 'maximum_fee_minor' => 7_500,
+            'billable_sources' => ['web', 'table_qr', 'whatsapp_ai'], 'eligible_value_components' => ['items', 'delivery'],
+            'discount_treatment' => 'after_discount', 'charge_trigger' => 'completed', 'billing_cycle' => 'per_order',
+            'currency' => 'PKR', 'effective_from' => now()->subMinute(),
+        ], 'Rate change');
+
+        $accepted->update(['status' => 'completed', 'completed_at' => now()]);
+        $entry = app(CommercialOrderBillingService::class)->process($accepted->id);
+
+        // The accepted order is still priced at 3% by its own version, and the wallet debits exactly that.
+        $this->assertSame(3_000, $entry->fee_amount_minor);
+        $this->assertSame((string) $v1->id, (string) $entry->pricing_version_id);
+        $this->assertSame(3_000, $lifecycle->settleForOrder($accepted->fresh(), $entry)['transaction']->amount_minor);
+
+        // A legacy order (no hold) completed now is priced exactly as before: at completion, with the new 5% version.
+        $legacy = $this->order($this->business, 1_000, 'completed');
+        $legacyEntry = app(CommercialOrderBillingService::class)->process($legacy->id);
+        $this->assertSame(5_000, $legacyEntry->fee_amount_minor);
+        $this->assertSame((string) $v2->id, (string) $legacyEntry->pricing_version_id);
+
+        // An order accepted after the change is pinned to the new version.
+        $later = $this->order($this->business, 1_000, 'confirmed');
+        $this->assertSame((string) $v2->id, (string) $lifecycle->reserveForOrder($later)['reservation']->pricing_version_id);
+        $this->assertSame(5_000, $lifecycle->reservationAmountFor($later));
+    }
+
+    public function test_the_trial_to_paid_boundary_follows_the_version_in_force_at_acceptance(): void
+    {
+        $service = app(CommercialPricingVersionService::class);
+        $shape = [
+            'billing_model' => 'percentage', 'maximum_fee_minor' => 7_500, 'billable_sources' => ['web', 'table_qr', 'whatsapp_ai'],
+            'eligible_value_components' => ['items', 'delivery'], 'discount_treatment' => 'after_discount',
+            'charge_trigger' => 'completed', 'billing_cycle' => 'per_order', 'currency' => 'PKR',
+        ];
+        $trialEnds = now()->addDay();
+        $trial = $service->create($this->business->id, $shape + ['rate_basis_points' => 0, 'effective_from' => now()->subDays(10), 'effective_until' => $trialEnds]);
+        $paid = $service->create($this->business->id, $shape + ['rate_basis_points' => 300, 'effective_from' => $trialEnds]);
+        $lifecycle = app(WalletOrderLifecycle::class);
+        $this->fund(100_000);
+
+        // Accepted during the trial, completed after it ended: still free, because its version was fixed at acceptance.
+        $trialOrder = $this->order($this->business, 1_000, 'confirmed');
+        $hold = $lifecycle->reserveForOrder($trialOrder);
+        $this->assertSame(0, $hold['reservation']->amount_minor);
+        $this->assertSame((string) $trial->id, (string) $hold['reservation']->pricing_version_id);
+
+        $this->travel(2)->days();
+        $trialOrder->update(['status' => 'completed', 'completed_at' => now()]);
+        $trialEntry = app(CommercialOrderBillingService::class)->process($trialOrder->id);
+        $this->assertSame(0, $trialEntry->fee_amount_minor);
+        $this->assertSame((string) $trial->id, (string) $trialEntry->pricing_version_id);
+        $this->assertSame(0, $lifecycle->settleForOrder($trialOrder->fresh(), $trialEntry)['transaction']->amount_minor);
+        $this->assertSame(100_000, $this->wallet->summary($this->business->id)['balance_minor']);
+
+        // Accepted after the trial: priced at the paid rate, held and charged at 3%.
+        $paidOrder = $this->order($this->business, 1_000, 'confirmed');
+        $paidHold = $lifecycle->reserveForOrder($paidOrder);
+        $this->assertSame(3_000, $paidHold['reservation']->amount_minor);
+        $this->assertSame((string) $paid->id, (string) $paidHold['reservation']->pricing_version_id);
+
+        // A legacy order completed after the boundary is still priced at completion, as before.
+        $legacy = $this->order($this->business, 1_000, 'completed');
+        $this->assertSame(3_000, app(CommercialOrderBillingService::class)->process($legacy->id)->fee_amount_minor);
+    }
+
+    public function test_an_order_whose_value_changes_after_the_hold_is_re_priced_with_the_same_version(): void
+    {
+        $this->pricing($this->business, rate: 300, maxFeeMinor: 7_500);
+        $lifecycle = app(WalletOrderLifecycle::class);
+        $this->fund(10_000);
+        $order = $this->order($this->business, 1_000, 'confirmed');
+        $this->assertSame(3_000, $lifecycle->reserveForOrder($order)['reservation']->amount_minor);
+        $this->assertNull($lifecycle->syncReservationForOrder($order));
+
+        // The customer adds items: PKR 1,000 becomes PKR 2,000, so the fee becomes 6,000 and the hold grows with it.
+        $this->changeOrderValue($order, 2_000);
+        $grown = $lifecycle->syncReservationForOrder($order->fresh());
+        $this->assertSame(6_000, $grown['reservation']->amount_minor);
+        $this->assertSame(6_000, $grown['wallet']['reserved_minor']);
+        $this->assertNull($lifecycle->syncReservationForOrder($order->fresh()));
+
+        // Back down to PKR 500: the hold shrinks and the difference is free again.
+        $this->changeOrderValue($order, 500);
+        $this->assertSame(1_500, $lifecycle->syncReservationForOrder($order->fresh())['reservation']->amount_minor);
+        $this->assertSame(8_500, $this->wallet->summary($this->business->id)['available_minor']);
+
+        // Another order now holds 6,000, so only 2,500 is free. A growth the wallet cannot cover is refused and the
+        // hold stays as it was (the fee is capped at 7,500, so the hold would have to grow by 6,000).
+        $lifecycle->reserveForOrder($this->order($this->business, 2_000, 'confirmed'));
+        $this->changeOrderValue($order, 20_000);
+        $this->assertRefusedWith(WalletInsufficientFundsException::class, fn () => $lifecycle->syncReservationForOrder($order->fresh()));
+        $this->assertSame(7_500, $this->wallet->summary($this->business->id)['reserved_minor']);
+        $this->assertSame(1_500, WalletReservation::withoutGlobalScopes()->where('source_id', (string) $order->id)->value('amount_minor'));
+        $this->assertTrue($this->wallet->verifyIntegrity($this->business->id)['ok']);
+    }
+
+    public function test_completing_an_order_that_grew_without_resizing_its_hold_is_refused_not_charged(): void
+    {
+        $this->pricing($this->business, rate: 300, maxFeeMinor: 7_500);
+        $lifecycle = app(WalletOrderLifecycle::class);
+        $this->fund(10_000);
+        $order = $this->order($this->business, 1_000, 'confirmed');
+        $lifecycle->reserveForOrder($order);
+        $other = $this->order($this->business, 1_000, 'confirmed');
+        $lifecycle->reserveForOrder($other);
+
+        $this->changeOrderValue($order, 2_000);
+        $order->update(['status' => 'completed', 'completed_at' => now()]);
+        $entry = app(CommercialOrderBillingService::class)->process($order->id);
+        $this->assertSame(6_000, $entry->fee_amount_minor);
+
+        $this->assertRefusedWith(WalletFeeExceedsReservationException::class, fn () => $lifecycle->settleForOrder($order->fresh(), $entry));
+        // The other order's 3,000 is untouched and nothing was debited.
+        $summary = $this->wallet->summary($this->business->id);
+        $this->assertSame(10_000, $summary['balance_minor']);
+        $this->assertSame(6_000, $summary['reserved_minor']);
+
+        // Once the hold is resized (and funds exist), the same settlement succeeds.
+        $lifecycle->syncReservationForOrder($order->fresh());
+        $this->assertSame(6_000, $lifecycle->settleForOrder($order->fresh(), $entry)['transaction']->amount_minor);
+    }
+
+    public function test_a_refunded_wallet_order_never_reaches_a_weekly_statement_while_legacy_orders_still_do(): void
+    {
+        $this->pricing($this->business, rate: 300, maxFeeMinor: 7_500);
+        $lifecycle = app(WalletOrderLifecycle::class);
+        $this->fund(100_000);
+
+        $prepaid = $this->order($this->business, 1_000, 'confirmed');
+        $lifecycle->reserveForOrder($prepaid);
+        $prepaid->update(['status' => 'completed', 'completed_at' => now()]);
+        $prepaidEntry = app(CommercialOrderBillingService::class)->process($prepaid->id);
+        $lifecycle->settleForOrder($prepaid->fresh(), $prepaidEntry);
+        $lifecycle->reverseSettlement($prepaid->fresh(), 'Customer refunded');
+        $this->assertFalse($this->wallet->orderIsChargedToWallet($this->business->id, (string) $prepaid->id));
+
+        $legacy = $this->order($this->business, 1_000, 'completed');
+        app(CommercialOrderBillingService::class)->process($legacy->id);
+
+        $start = now()->startOfDay();
+        $statement = app(CommercialStatementService::class)->generateDraft($this->business->id, $start, $start->copy()->addDay());
+
+        // Only the legacy order is billed through the statement (PKR 30); the refunded wallet order is not, so it is not owed again.
+        $this->assertSame(1, $statement->billable_orders);
+        $this->assertSame(3_000, $statement->gross_fee_minor);
+        $finalized = app(CommercialStatementService::class)->finalize($statement, 'owner-1');
+        $this->assertSame(3_000, $finalized->gross_fee_minor);
+        $this->assertSame(0, DB::table('business_billing_statement_items')->where('order_billing_entry_id', $prepaidEntry->id)->count());
+    }
+
+    public function test_a_cancelled_order_releases_once_and_repeated_calls_stay_idempotent(): void
+    {
+        $this->pricing($this->business, rate: 300, maxFeeMinor: 7_500);
+        $lifecycle = app(WalletOrderLifecycle::class);
+        $this->fund(10_000);
+        $order = $this->order($this->business, 1_000, 'confirmed');
+        $first = $lifecycle->reserveForOrder($order);
+        $again = $lifecycle->reserveForOrder($order);
+        $this->assertTrue($again['replayed']);
+        $this->assertSame($first['transaction']->id, $again['transaction']->id);
+
+        $order->update(['status' => 'cancelled']);
+        $lifecycle->releaseForOrder($order->fresh());
+        $this->assertTrue($lifecycle->releaseForOrder($order->fresh())['replayed']);
+
+        $summary = $this->wallet->summary($this->business->id);
+        $this->assertSame(10_000, $summary['balance_minor']);
+        $this->assertSame(0, $summary['reserved_minor']);
+        $this->assertSame(1, WalletTransaction::withoutGlobalScopes()->where('type', 'release')->count());
+        // After a release the order still counts as wallet-path, and re-pricing it is not possible.
+        $this->assertTrue($this->wallet->orderIsOnWalletPath($this->business->id, (string) $order->id));
+        $this->assertRefused('WALLET_RESERVATION_NOT_FOUND', fn () => $lifecycle->syncReservationForOrder($order->fresh()));
+    }
+
     // ---- helpers ------------------------------------------------------------------------------------------------
 
     private function statement(Business $business): string
@@ -499,6 +739,27 @@ class PrepaidWalletTest extends TestCase
         }
 
         $this->fail("Expected {$code} to be refused.");
+    }
+
+    /** @param class-string<\Throwable> $class */
+    private function assertRefusedWith(string $class, callable $action): void
+    {
+        try {
+            $action();
+        } catch (\Throwable $exception) {
+            $this->assertInstanceOf($class, $exception);
+
+            return;
+        }
+
+        $this->fail("Expected {$class}.");
+    }
+
+    private function changeOrderValue(RestaurantOrder $order, int $itemsPkr): void
+    {
+        $amount = number_format($itemsPkr, 2, '.', '');
+        RestaurantOrderItem::where('restaurant_order_id', $order->id)->update(['unit_price' => $amount, 'line_total' => $amount]);
+        RestaurantOrder::withoutGlobalScopes()->whereKey($order->id)->update(['subtotal' => $amount, 'total' => $amount]);
     }
 
     /** @return array{balance_minor: int, reserved_minor: int} */
@@ -538,9 +799,9 @@ class PrepaidWalletTest extends TestCase
         ], $overrides));
     }
 
-    private function pricing(Business $business, int $rate, ?int $maxFeeMinor): void
+    private function pricing(Business $business, int $rate, ?int $maxFeeMinor): BusinessBillingPricingVersion
     {
-        app(CommercialPricingVersionService::class)->create($business->id, [
+        return app(CommercialPricingVersionService::class)->create($business->id, [
             'billing_model' => 'percentage', 'rate_basis_points' => $rate, 'maximum_fee_minor' => $maxFeeMinor,
             'billable_sources' => ['web', 'table_qr', 'whatsapp_ai'], 'eligible_value_components' => ['items', 'delivery'],
             'discount_treatment' => 'after_discount', 'charge_trigger' => 'completed', 'billing_cycle' => 'per_order',
