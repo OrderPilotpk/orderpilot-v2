@@ -6,6 +6,8 @@ use App\Http\Controllers\Api\V1\AnalyticsController;
 use App\Http\Controllers\Api\V1\AuthController;
 use App\Http\Controllers\Api\V1\CommercialBillingAdminController;
 use App\Http\Controllers\Api\V1\CommercialBillingController;
+use App\Http\Controllers\Api\V1\WalletController;
+use App\Http\Controllers\Api\V1\WalletTopUpAdminController;
 use App\Http\Controllers\Api\V1\ConversationController;
 use App\Http\Controllers\Api\V1\CustomerController;
 use App\Http\Controllers\Api\V1\KnowledgeController;
@@ -160,6 +162,14 @@ Route::prefix('v1')->group(function () {
                 Route::post('payments/{payment}/verify', [CommercialBillingAdminController::class, 'verifyPayment'])->whereUuid('payment');
                 Route::post('payments/{payment}/reject', [CommercialBillingAdminController::class, 'rejectPayment'])->whereUuid('payment');
                 Route::post('payments/{payment}/reverse', [CommercialBillingAdminController::class, 'reversePayment'])->whereUuid('payment');
+
+                // Prepaid wallet top-ups (separate from statement payments).
+                Route::get('wallet-topups', [WalletTopUpAdminController::class, 'index']);
+                Route::get('wallet-topups/{topUp}', [WalletTopUpAdminController::class, 'show'])->whereUuid('topUp');
+                Route::get('wallet-topups/{topUp}/proof', [WalletTopUpAdminController::class, 'proof'])->whereUuid('topUp');
+                Route::post('wallet-topups/{topUp}/verify', [WalletTopUpAdminController::class, 'verify'])->whereUuid('topUp');
+                Route::post('wallet-topups/{topUp}/reject', [WalletTopUpAdminController::class, 'reject'])->whereUuid('topUp');
+                Route::post('wallet-topups/{topUp}/reverse', [WalletTopUpAdminController::class, 'reverse'])->whereUuid('topUp');
                 Route::get('businesses/{business}', [CommercialBillingAdminController::class, 'business']);
                 Route::patch('businesses/{business}/billing-status', [CommercialBillingAdminController::class, 'updateStatus']);
                 Route::get('businesses/{business}/account-limit', [CommercialBillingAdminController::class, 'accountLimit']);
@@ -231,6 +241,17 @@ Route::prefix('v1')->group(function () {
                 Route::get('payments/{payment}', [CommercialBillingController::class, 'payment'])->whereUuid('payment');
                 Route::post('payments/{payment}/proof', [CommercialBillingController::class, 'uploadPaymentProof'])->whereUuid('payment');
                 Route::get('payments/{payment}/proof', [CommercialBillingController::class, 'paymentProof'])->whereUuid('payment');
+
+                // Prepaid wallet: owners and managers can look; only the owner can submit a manual top-up claim.
+                // Wallet top-ups are a separate flow from the statement payments above.
+                Route::prefix('wallet')->group(function () {
+                    Route::get('/', [WalletController::class, 'overview']);
+                    Route::get('transactions', [WalletController::class, 'transactions']);
+                    Route::get('topups', [WalletController::class, 'topUps']);
+                    Route::get('topups/{topUp}', [WalletController::class, 'topUp'])->whereUuid('topUp');
+                    Route::get('topups/{topUp}/proof', [WalletController::class, 'topUpProof'])->whereUuid('topUp');
+                    Route::post('topups', [WalletController::class, 'submitTopUp'])->middleware(['business.role:owner', 'throttle:20,1']);
+                });
             });
 
             // Owner and manager AI usage/billing reads; owner-only mutations.

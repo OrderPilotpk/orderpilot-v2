@@ -5,10 +5,9 @@ namespace App\Domain\CommercialBilling\Wallet;
 use App\Domain\CommercialBilling\CommercialAccountingException;
 use App\Models\Business;
 use App\Models\BusinessWallet;
-use App\Models\CommercialPayment;
-use App\Models\CommercialPaymentAllocation;
 use App\Models\User;
 use App\Models\WalletReservation;
+use App\Models\WalletTopUp;
 use App\Models\WalletTransaction;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
@@ -16,7 +15,7 @@ use Illuminate\Support\Facades\DB;
 /**
  * The prepaid PKR wallet: an append-only ledger plus a locked running balance.
  *
- *  - credit      verified money in (only from a payment a SuperAdmin verified; see creditVerifiedPayment)
+ *  - credit      verified money in (only from a top-up a SuperAdmin verified; see creditVerifiedTopUp)
  *  - reservation funds held for an open order (reduces what is available, not the balance); the hold records the
  *                pricing version the fee is calculated with, and can be resized (adjustment) if the order changes
  *  - debit       the real fee when the order completes; the held funds are released in the same step. A fee larger
@@ -38,7 +37,7 @@ final class WalletService
 {
     public const CURRENCY = 'PKR';
 
-    public const SOURCE_PAYMENT = 'commercial_payment';
+    public const SOURCE_TOPUP = 'wallet_topup';
 
     public const SOURCE_ORDER = 'restaurant_order';
 
@@ -174,67 +173,62 @@ final class WalletService
     }
 
     /**
-     * Adds a payment to the wallet. Only a payment that a SuperAdmin verified can be credited, never an uploaded receipt on its
-     * own, and never a payment that already settled weekly statements (that would count the same money twice).
+     * Adds a verified top-up to the wallet. Only a top-up that a SuperAdmin verified (and who is not the person who submitted
+     * it) can be credited, never an uploaded receipt on its own. Statement payments (CommercialPayment) have no way in.
+     * Call this in the same database transaction that marks the top-up verified, so the two cannot disagree.
      */
-    public function creditVerifiedPayment(string $businessId, CommercialPayment $payment): array
+    public function creditVerifiedTopUp(string $businessId, WalletTopUp $topUp): array
     {
-        $current = $this->paymentFor($businessId, $payment);
+        $current = $this->topUpFor($businessId, $topUp);
 
-        return $this->execute($businessId, 'payment:'.$current->id.':credit', [
+        return $this->execute($businessId, 'wallet_topup:'.$current->id.':credit', [
             'type' => WalletTransaction::TYPE_CREDIT, 'amount_minor' => (int) $current->amount_minor,
-            'source_type' => self::SOURCE_PAYMENT, 'source_id' => (string) $current->id,
+            'source_type' => self::SOURCE_TOPUP, 'source_id' => (string) $current->id,
         ], function (BusinessWallet $wallet) use ($businessId, $current) {
-            $locked = CommercialPayment::withoutGlobalScopes()->lockForUpdate()->find($current->id);
+            $locked = WalletTopUp::withoutGlobalScopes()->lockForUpdate()->find($current->id);
             if (! $locked || (string) $locked->business_id !== $businessId) {
-                throw new CommercialAccountingException('WALLET_CROSS_TENANT_REFERENCE: The payment does not belong to this restaurant.');
+                throw new CommercialAccountingException('WALLET_CROSS_TENANT_REFERENCE: The top-up does not belong to this restaurant.');
             }
-            if ($locked->status !== CommercialPayment::STATUS_VERIFIED || $locked->verified_at === null || empty($locked->verified_by_id)) {
-                throw new CommercialAccountingException('WALLET_PAYMENT_NOT_VERIFIED: Only a verified payment can be credited to the wallet.');
+            if ($locked->status !== WalletTopUp::STATUS_VERIFIED || $locked->verified_at === null || empty($locked->verified_by_id)) {
+                throw new CommercialAccountingException('WALLET_TOPUP_NOT_VERIFIED: Only a verified top-up can be credited to the wallet.');
             }
             $verifier = User::query()->find($locked->verified_by_id);
             if (! $verifier || ! $verifier->is_superadmin) {
-                throw new CommercialAccountingException('WALLET_PAYMENT_NOT_VERIFIED: The payment was not verified by a SuperAdmin.');
+                throw new CommercialAccountingException('WALLET_TOPUP_NOT_VERIFIED: The top-up was not verified by a SuperAdmin.');
+            }
+            if ((string) $locked->verified_by_id === (string) $locked->submitted_by_id) {
+                throw new CommercialAccountingException('WALLET_TOPUP_SELF_VERIFIED: A top-up cannot be verified by the person who submitted it.');
             }
             if ((int) $locked->amount_minor <= 0) {
-                throw new CommercialAccountingException('WALLET_AMOUNT_INVALID: The payment amount must be positive.');
+                throw new CommercialAccountingException('WALLET_AMOUNT_INVALID: The top-up amount must be positive.');
             }
             if (strtoupper((string) $locked->currency) !== self::CURRENCY) {
                 throw new CommercialAccountingException('WALLET_CURRENCY_MISMATCH: The wallet only holds PKR.');
             }
-            if (CommercialPaymentAllocation::withoutGlobalScopes()->where('commercial_payment_id', $locked->id)->exists()) {
-                throw new CommercialAccountingException('WALLET_PAYMENT_ALREADY_ALLOCATED: This payment already settled statements and cannot also fund the wallet.');
-            }
 
             $transaction = $this->append(
                 $wallet, WalletTransaction::TYPE_CREDIT, (int) $locked->amount_minor, (int) $locked->amount_minor, 0,
-                self::SOURCE_PAYMENT, (string) $locked->id, 'payment:'.$locked->id.':credit', null, null,
-                'Verified payment', 'user', (string) $locked->verified_by_id,
+                self::SOURCE_TOPUP, (string) $locked->id, 'wallet_topup:'.$locked->id.':credit', null, null,
+                'Verified top-up', 'user', (string) $locked->verified_by_id,
             );
 
             return $this->outcome($transaction, null, false);
         });
     }
 
-    /** Undoes the wallet credit of a payment that was reversed after it had been verified. */
-    public function reversePaymentCredit(string $businessId, CommercialPayment $payment, ?string $reason = null): array
+    /** Undoes the wallet credit of a top-up that a SuperAdmin reversed after verifying it (for example a bank recall). */
+    public function reverseTopUpCredit(string $businessId, WalletTopUp $topUp, string $reason, ?string $actorId = null): array
     {
-        $current = $this->paymentFor($businessId, $payment);
-        if ($current->status !== CommercialPayment::STATUS_REVERSED) {
-            throw new CommercialAccountingException('WALLET_PAYMENT_NOT_REVERSED: Only a reversed payment can have its wallet credit undone.');
-        }
+        $current = $this->topUpFor($businessId, $topUp);
 
         $credit = WalletTransaction::withoutGlobalScopes()
             ->where('business_id', $businessId)->where('type', WalletTransaction::TYPE_CREDIT)
-            ->where('source_type', self::SOURCE_PAYMENT)->where('source_id', (string) $current->id)->first();
+            ->where('source_type', self::SOURCE_TOPUP)->where('source_id', (string) $current->id)->first();
         if (! $credit) {
-            throw new CommercialAccountingException('WALLET_TRANSACTION_NOT_FOUND: This payment was never credited to the wallet.');
+            throw new CommercialAccountingException('WALLET_TRANSACTION_NOT_FOUND: This top-up was never credited to the wallet.');
         }
 
-        return $this->reverse(
-            $businessId, (string) $credit->id, $reason ?: ((string) $current->reversal_reason ?: 'Payment reversed'),
-            'payment:'.$current->id.':credit-reversal', 'user', $current->reversed_by_id ? (string) $current->reversed_by_id : null,
-        );
+        return $this->reverse($businessId, (string) $credit->id, $reason, 'wallet_topup:'.$current->id.':credit-reversal', 'user', $actorId);
     }
 
     /** Explicitly undoes one credit or one debit with a new ledger row. A transaction can be reversed only once. */
@@ -419,11 +413,11 @@ final class WalletService
         return $reservation;
     }
 
-    private function paymentFor(string $businessId, CommercialPayment $payment): CommercialPayment
+    private function topUpFor(string $businessId, WalletTopUp $topUp): WalletTopUp
     {
-        $current = CommercialPayment::withoutGlobalScopes()->find($payment->id);
+        $current = WalletTopUp::withoutGlobalScopes()->find($topUp->id);
         if (! $current || (string) $current->business_id !== $businessId) {
-            throw new CommercialAccountingException('WALLET_CROSS_TENANT_REFERENCE: The payment does not belong to this restaurant.');
+            throw new CommercialAccountingException('WALLET_CROSS_TENANT_REFERENCE: The top-up does not belong to this restaurant.');
         }
 
         return $current;
@@ -439,7 +433,9 @@ final class WalletService
         }
 
         try {
-            BusinessWallet::withoutGlobalScopes()->create(['business_id' => $businessId, 'currency' => self::CURRENCY, 'balance_minor' => 0, 'reserved_minor' => 0]);
+            // Its own (nested) transaction: if another process created the wallet first, only this insert is rolled back,
+            // and a surrounding transaction (for example a top-up verification) stays usable on PostgreSQL.
+            DB::transaction(fn () => BusinessWallet::withoutGlobalScopes()->create(['business_id' => $businessId, 'currency' => self::CURRENCY, 'balance_minor' => 0, 'reserved_minor' => 0]));
         } catch (QueryException $exception) {
             if (! $this->isUniqueViolation($exception)) {
                 throw $exception;

@@ -13,13 +13,13 @@ use App\Domain\CommercialBilling\Wallet\WalletService;
 use App\Models\Business;
 use App\Models\BusinessBillingPricingVersion;
 use App\Models\BusinessWallet;
-use App\Models\CommercialPayment;
 use App\Models\Customer;
 use App\Models\OrderBillingEntry;
 use App\Models\RestaurantOrder;
 use App\Models\RestaurantOrderItem;
 use App\Models\User;
 use App\Models\WalletReservation;
+use App\Models\WalletTopUp;
 use App\Models\WalletTransaction;
 use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -38,21 +38,24 @@ class PrepaidWalletTest extends TestCase
 
     private User $superadmin;
 
+    private User $owner;
+
     protected function setUp(): void
     {
         parent::setUp();
         $this->wallet = app(WalletService::class);
         $this->business = $this->makeBusiness('main');
         $this->superadmin = User::factory()->create(['is_superadmin' => true]);
+        $this->owner = User::factory()->create(['is_superadmin' => false]);
     }
 
     // ---- credits ------------------------------------------------------------------------------------------------
 
-    public function test_a_verified_payment_credits_the_wallet_with_a_complete_ledger_row(): void
+    public function test_a_verified_top_up_credits_the_wallet_with_a_complete_ledger_row(): void
     {
-        $payment = $this->payment($this->business, 50_000);
+        $topUp = $this->topUp($this->business, 50_000);
 
-        $result = $this->wallet->creditVerifiedPayment($this->business->id, $payment);
+        $result = $this->wallet->creditVerifiedTopUp($this->business->id, $topUp);
 
         $this->assertSame(50_000, $result['wallet']['balance_minor']);
         $this->assertSame(50_000, $result['wallet']['available_minor']);
@@ -60,47 +63,38 @@ class PrepaidWalletTest extends TestCase
         $this->assertSame('credit', $tx->type);
         $this->assertSame(50_000, $tx->amount_minor);
         $this->assertSame($this->business->id, $tx->business_id);
-        $this->assertSame('commercial_payment', $tx->source_type);
-        $this->assertSame((string) $payment->id, $tx->source_id);
+        $this->assertSame('wallet_topup', $tx->source_type);
+        $this->assertSame((string) $topUp->id, $tx->source_id);
         $this->assertSame(50_000, $tx->balance_after_minor);
         $this->assertNotNull($tx->created_at);
         $this->assertSame((string) $this->superadmin->id, $tx->actor_id);
     }
 
-    public function test_a_receipt_that_no_superadmin_verified_never_credits_the_wallet(): void
+    public function test_a_claim_that_no_independent_superadmin_verified_never_credits_the_wallet(): void
     {
-        $pending = $this->payment($this->business, 50_000, ['status' => CommercialPayment::STATUS_PENDING, 'verified_at' => null, 'verified_by_type' => null, 'verified_by_id' => null]);
-        $this->assertRefused('WALLET_PAYMENT_NOT_VERIFIED', fn () => $this->wallet->creditVerifiedPayment($this->business->id, $pending));
+        $pending = $this->topUp($this->business, 50_000, ['status' => WalletTopUp::STATUS_PENDING, 'verified_at' => null, 'verified_by_type' => null, 'verified_by_id' => null]);
+        $this->assertRefused('WALLET_TOPUP_NOT_VERIFIED', fn () => $this->wallet->creditVerifiedTopUp($this->business->id, $pending));
 
-        $rejected = $this->payment($this->business, 50_000, ['status' => CommercialPayment::STATUS_REJECTED]);
-        $this->assertRefused('WALLET_PAYMENT_NOT_VERIFIED', fn () => $this->wallet->creditVerifiedPayment($this->business->id, $rejected));
+        $rejected = $this->topUp($this->business, 50_000, ['status' => WalletTopUp::STATUS_REJECTED, 'reference_key' => null, 'proof_key' => null]);
+        $this->assertRefused('WALLET_TOPUP_NOT_VERIFIED', fn () => $this->wallet->creditVerifiedTopUp($this->business->id, $rejected));
 
         $notAdmin = User::factory()->create(['is_superadmin' => false]);
-        $selfVerified = $this->payment($this->business, 50_000, ['verified_by_id' => (string) $notAdmin->id]);
-        $this->assertRefused('WALLET_PAYMENT_NOT_VERIFIED', fn () => $this->wallet->creditVerifiedPayment($this->business->id, $selfVerified));
+        $verifiedByOwner = $this->topUp($this->business, 50_000, ['verified_by_id' => (string) $notAdmin->id]);
+        $this->assertRefused('WALLET_TOPUP_NOT_VERIFIED', fn () => $this->wallet->creditVerifiedTopUp($this->business->id, $verifiedByOwner));
+
+        $selfVerified = $this->topUp($this->business, 50_000, ['submitted_by_id' => (string) $this->superadmin->id]);
+        $this->assertRefused('WALLET_TOPUP_SELF_VERIFIED', fn () => $this->wallet->creditVerifiedTopUp($this->business->id, $selfVerified));
 
         $this->assertSame(0, $this->wallet->summary($this->business->id)['balance_minor']);
         $this->assertSame(0, WalletTransaction::withoutGlobalScopes()->count());
     }
 
-    public function test_a_payment_that_already_settled_statements_cannot_also_fund_the_wallet(): void
+    public function test_crediting_the_same_top_up_twice_records_one_credit(): void
     {
-        $payment = $this->payment($this->business, 50_000);
-        $statementId = $this->statement($this->business);
-        DB::table('commercial_payment_allocations')->insert([
-            'id' => (string) Str::uuid(), 'commercial_payment_id' => $payment->id, 'business_billing_statement_id' => $statementId,
-            'business_id' => $this->business->id, 'amount_minor' => 50_000, 'created_at' => now(),
-        ]);
+        $topUp = $this->topUp($this->business, 50_000);
 
-        $this->assertRefused('WALLET_PAYMENT_ALREADY_ALLOCATED', fn () => $this->wallet->creditVerifiedPayment($this->business->id, $payment));
-    }
-
-    public function test_crediting_the_same_payment_twice_records_one_credit(): void
-    {
-        $payment = $this->payment($this->business, 50_000);
-
-        $first = $this->wallet->creditVerifiedPayment($this->business->id, $payment);
-        $second = $this->wallet->creditVerifiedPayment($this->business->id, $payment);
+        $first = $this->wallet->creditVerifiedTopUp($this->business->id, $topUp);
+        $second = $this->wallet->creditVerifiedTopUp($this->business->id, $topUp);
 
         $this->assertFalse($first['replayed']);
         $this->assertTrue($second['replayed']);
@@ -324,21 +318,21 @@ class PrepaidWalletTest extends TestCase
         $this->assertRefused('WALLET_TRANSACTION_NOT_FOUND', fn () => $this->wallet->reverse($this->business->id, (string) Str::uuid(), 'No', 'rev-3'));
     }
 
-    public function test_a_reversed_payment_undoes_its_wallet_credit_but_only_once_it_is_reversed(): void
+    public function test_a_reversed_top_up_undoes_its_wallet_credit_once(): void
     {
-        $payment = $this->payment($this->business, 20_000);
-        $this->wallet->creditVerifiedPayment($this->business->id, $payment);
+        $topUp = $this->topUp($this->business, 20_000);
+        $this->wallet->creditVerifiedTopUp($this->business->id, $topUp);
 
-        $this->assertRefused('WALLET_PAYMENT_NOT_REVERSED', fn () => $this->wallet->reversePaymentCredit($this->business->id, $payment));
-
-        $payment->update(['status' => CommercialPayment::STATUS_REVERSED, 'reversed_at' => now(), 'reversed_by_type' => 'user', 'reversed_by_id' => (string) $this->superadmin->id, 'reversal_reason' => 'Bank recall']);
-        $result = $this->wallet->reversePaymentCredit($this->business->id, $payment);
-        $replay = $this->wallet->reversePaymentCredit($this->business->id, $payment);
+        $result = $this->wallet->reverseTopUpCredit($this->business->id, $topUp, 'Bank recall', (string) $this->superadmin->id);
+        $replay = $this->wallet->reverseTopUpCredit($this->business->id, $topUp, 'Bank recall', (string) $this->superadmin->id);
 
         $this->assertSame(0, $result['wallet']['balance_minor']);
         $this->assertSame('Bank recall', $result['transaction']->reason);
         $this->assertTrue($replay['replayed']);
         $this->assertSame(1, WalletTransaction::withoutGlobalScopes()->where('type', 'reversal')->count());
+
+        $never = $this->topUp($this->business, 9_000);
+        $this->assertRefused('WALLET_TRANSACTION_NOT_FOUND', fn () => $this->wallet->reverseTopUpCredit($this->business->id, $never, 'Never credited', null));
     }
 
     // ---- history and audit --------------------------------------------------------------------------------------
@@ -396,9 +390,9 @@ class PrepaidWalletTest extends TestCase
         $this->assertRefused('WALLET_RESERVATION_NOT_FOUND', fn () => $this->wallet->release($other->id, 'restaurant_order', 'order-1', 'rel-x'));
         $this->assertRefused('WALLET_TRANSACTION_NOT_FOUND', fn () => $this->wallet->reverse($other->id, $credit->id, 'Not yours', 'rev-x'));
 
-        // A payment of one restaurant cannot fund another's wallet.
-        $payment = $this->payment($this->business, 5_000);
-        $this->assertRefused('WALLET_CROSS_TENANT_REFERENCE', fn () => $this->wallet->creditVerifiedPayment($other->id, $payment));
+        // A top-up of one restaurant cannot fund another's wallet.
+        $topUp = $this->topUp($this->business, 5_000);
+        $this->assertRefused('WALLET_CROSS_TENANT_REFERENCE', fn () => $this->wallet->creditVerifiedTopUp($other->id, $topUp));
 
         // The same idempotency key and order id are independent per restaurant.
         $this->fundBusiness($other, 9_000, 'other-credit');
@@ -775,9 +769,9 @@ class PrepaidWalletTest extends TestCase
 
     private function fundBusiness(Business $business, int $amountMinor, string $reference): WalletTransaction
     {
-        $payment = $this->payment($business, $amountMinor, ['external_reference' => $reference]);
+        $topUp = $this->topUp($business, $amountMinor, ['reference' => $reference]);
 
-        return $this->wallet->creditVerifiedPayment($business->id, $payment)['transaction'];
+        return $this->wallet->creditVerifiedTopUp($business->id, $topUp)['transaction'];
     }
 
     private function makeBusiness(string $suffix): Business
@@ -788,14 +782,18 @@ class PrepaidWalletTest extends TestCase
         ]);
     }
 
-    /** @param array<string, mixed> $overrides */
-    private function payment(Business $business, int $amountMinor, array $overrides = []): CommercialPayment
+    /** A top-up that a SuperAdmin verified (built directly, so these tests exercise the wallet only). @param array<string, mixed> $overrides */
+    private function topUp(Business $business, int $amountMinor, array $overrides = []): WalletTopUp
     {
-        return CommercialPayment::withoutGlobalScopes()->create(array_merge([
+        $unique = uniqid();
+
+        return WalletTopUp::withoutGlobalScopes()->create(array_merge([
             'business_id' => $business->id, 'amount_minor' => $amountMinor, 'currency' => 'PKR', 'payment_method' => 'bank_transfer',
-            'external_reference' => 'ref-'.uniqid(), 'status' => CommercialPayment::STATUS_VERIFIED, 'submitted_at' => now()->subHour(),
-            'submitted_by_type' => 'user', 'submitted_by_id' => (string) $this->superadmin->id, 'verified_at' => now(),
-            'verified_by_type' => 'user', 'verified_by_id' => (string) $this->superadmin->id, 'idempotency_key' => 'pay-'.uniqid(),
+            'reference' => 'ref-'.$unique, 'reference_key' => 'bank_transfer:REF'.strtoupper($unique), 'status' => WalletTopUp::STATUS_VERIFIED,
+            'idempotency_key' => 'topup-'.$unique, 'minimum_applied_minor' => 50_000, 'proof_disk' => 'local', 'proof_path' => 'proofs/'.$unique.'.png',
+            'proof_mime_type' => 'image/png', 'proof_size_bytes' => 10, 'proof_sha256' => hash('sha256', $unique), 'proof_key' => hash('sha256', $unique),
+            'submitted_at' => now()->subHour(), 'submitted_by_type' => 'user', 'submitted_by_id' => (string) $this->owner->id,
+            'verified_at' => now(), 'verified_by_type' => 'user', 'verified_by_id' => (string) $this->superadmin->id,
         ], $overrides));
     }
 

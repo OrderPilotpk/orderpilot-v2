@@ -1,0 +1,263 @@
+<?php
+
+namespace Tests\PostgresConcurrency;
+
+use App\Domain\CommercialBilling\Wallet\WalletService;
+use App\Domain\CommercialBilling\Wallet\WalletTopUpService;
+use App\Models\Business;
+use App\Models\BusinessWallet;
+use App\Models\User;
+use App\Models\WalletReservation;
+use App\Models\WalletTopUp;
+use App\Models\WalletTransaction;
+use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Str;
+use Tests\TestCase;
+
+/**
+ * The prepaid wallet under real parallel load: separate PHP processes, one PostgreSQL database, row locks and unique
+ * constraints. Run with: php vendor/bin/phpunit -c phpunit.pgsql.xml --filter PostgresWalletConcurrencyTest
+ */
+class PostgresWalletConcurrencyTest extends TestCase
+{
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->assertSame('pgsql', config('database.default'), 'PostgreSQL suite refused a non-pgsql connection.');
+        $this->assertSame('orderpilot_concurrency_test', config('database.connections.pgsql.database'), 'PostgreSQL suite refused a non-disposable database.');
+        $this->assertTrue(Schema::hasTable('wallet_transactions') && Schema::hasTable('wallet_topups'), 'Run the migrations on the disposable database first.');
+
+        if (! Schema::hasTable('wallet_worker_barriers')) {
+            Schema::create('wallet_worker_barriers', function (Blueprint $table) {
+                $table->string('barrier');
+                $table->uuid('worker_id');
+                $table->timestamp('created_at');
+                $table->primary(['barrier', 'worker_id']);
+            });
+        }
+    }
+
+    public function test_the_wallet_schema_has_the_unique_constraints_the_accounting_relies_on(): void
+    {
+        $definitions = collect(DB::select("SELECT conrelid::regclass::text AS tbl, pg_get_constraintdef(oid) AS def FROM pg_constraint WHERE contype = 'u' AND conrelid::regclass::text IN ('wallet_transactions','wallet_reservations','wallet_topups','business_wallets')"))
+            ->map(fn ($row) => $row->tbl.': '.$row->def)->all();
+
+        foreach ([
+            'wallet_transactions: UNIQUE (business_id, idempotency_key)',
+            'wallet_transactions: UNIQUE (business_id, type, source_type, source_id, revision)',
+            'wallet_transactions: UNIQUE (reverses_transaction_id)',
+            'wallet_reservations: UNIQUE (business_id, source_type, source_id)',
+            'wallet_topups: UNIQUE (reference_key)',
+            'wallet_topups: UNIQUE (proof_key)',
+            'wallet_topups: UNIQUE (business_id, idempotency_key)',
+            'business_wallets: UNIQUE (business_id)',
+        ] as $expected) {
+            $this->assertContains($expected, $definitions, "Missing PostgreSQL constraint: {$expected}");
+        }
+    }
+
+    public function test_parallel_reservations_never_promise_more_than_the_wallet_holds(): void
+    {
+        [$business] = $this->fundedBusiness(100_000);
+
+        // Twelve orders each ask for 30,000 at the same moment: exactly three can be promised.
+        $results = $this->workers(array_map(fn (int $n) => [
+            'action' => 'reserve', 'business_id' => $business->id, 'amount_minor' => 30_000, 'source_id' => "race-order-{$n}", 'key' => "race-key-{$n}",
+        ], range(1, 12)));
+
+        $granted = collect($results)->where('ok', true);
+        $refused = collect($results)->where('ok', false);
+        $this->assertCount(3, $granted, json_encode($results));
+        $this->assertCount(9, $refused);
+        $this->assertTrue($refused->every(fn (array $r) => str_contains((string) $r['error'], 'WALLET_INSUFFICIENT_FUNDS')), json_encode($refused->values()));
+
+        $summary = app(WalletService::class)->summary($business->id);
+        $this->assertSame(100_000, $summary['balance_minor']);
+        $this->assertSame(90_000, $summary['reserved_minor']);
+        $this->assertSame(10_000, $summary['available_minor']);
+        $this->assertSame(3, WalletReservation::withoutGlobalScopes()->where('business_id', $business->id)->count());
+        $this->assertTrue(app(WalletService::class)->verifyIntegrity($business->id)['ok']);
+    }
+
+    public function test_parallel_identical_requests_record_one_hold(): void
+    {
+        [$business] = $this->fundedBusiness(100_000);
+
+        $results = $this->workers(array_fill(0, 8, ['action' => 'reserve', 'business_id' => $business->id, 'amount_minor' => 10_000, 'source_id' => 'same-order', 'key' => 'same-key']));
+
+        $this->assertTrue(collect($results)->every(fn (array $r) => $r['ok'] === true), json_encode($results));
+        $this->assertCount(1, collect($results)->pluck('result.transaction_id')->unique());
+        $this->assertSame(1, WalletTransaction::withoutGlobalScopes()->where('business_id', $business->id)->where('type', 'reservation')->count());
+        $this->assertSame(10_000, app(WalletService::class)->summary($business->id)['reserved_minor']);
+    }
+
+    public function test_the_same_order_cannot_be_both_settled_and_released(): void
+    {
+        [$business] = $this->fundedBusiness(100_000);
+        app(WalletService::class)->reserve($business->id, 20_000, 'restaurant_order', 'contested-order', 'hold');
+
+        $jobs = [];
+        foreach (range(1, 4) as $n) {
+            $jobs[] = ['action' => 'settle', 'business_id' => $business->id, 'source_id' => 'contested-order', 'amount_minor' => 15_000, 'key' => "settle-{$n}"];
+            $jobs[] = ['action' => 'release', 'business_id' => $business->id, 'source_id' => 'contested-order', 'key' => "release-{$n}"];
+        }
+        $results = $this->workers($jobs);
+
+        $this->assertCount(1, collect($results)->where('ok', true), json_encode($results));
+        $this->assertTrue(collect($results)->where('ok', false)->every(fn (array $r) => str_contains((string) $r['error'], 'WALLET_RESERVATION_CLOSED') || str_contains((string) $r['error'], 'WALLET_DUPLICATE_OPERATION')), json_encode($results));
+        $closing = WalletTransaction::withoutGlobalScopes()->where('business_id', $business->id)->whereIn('type', ['debit', 'release'])->count();
+        $this->assertSame(1, $closing);
+        $this->assertSame(0, app(WalletService::class)->summary($business->id)['reserved_minor']);
+        $this->assertTrue(app(WalletService::class)->verifyIntegrity($business->id)['ok']);
+    }
+
+    public function test_parallel_resizes_cannot_push_the_holds_past_the_available_funds(): void
+    {
+        [$business] = $this->fundedBusiness(100_000);
+        $wallet = app(WalletService::class);
+        foreach (range(1, 4) as $n) {
+            $wallet->reserve($business->id, 10_000, 'restaurant_order', "grow-{$n}", "hold-{$n}");
+        }
+
+        // 60,000 is free. Four holds each try to grow by 30,000 at once: only two can.
+        $results = $this->workers(array_map(fn (int $n) => [
+            'action' => 'resize', 'business_id' => $business->id, 'source_id' => "grow-{$n}", 'amount_minor' => 40_000, 'key' => "resize-{$n}",
+        ], range(1, 4)));
+
+        $this->assertCount(2, collect($results)->where('ok', true), json_encode($results));
+        $summary = $wallet->summary($business->id);
+        $this->assertSame(100_000, $summary['reserved_minor']);
+        $this->assertGreaterThanOrEqual(0, $summary['available_minor']);
+        $this->assertTrue($wallet->verifyIntegrity($business->id)['ok']);
+    }
+
+    public function test_parallel_verification_of_one_top_up_credits_once(): void
+    {
+        [$business, $owner, $admin] = $this->business();
+        $topUp = $this->pendingTopUp($business, $owner, 75_000);
+
+        $results = $this->workers(array_fill(0, 8, ['action' => 'verify_topup', 'topup_id' => $topUp->id, 'admin_id' => (string) $admin->id]));
+
+        $this->assertTrue(collect($results)->every(fn (array $r) => $r['ok'] === true && $r['result']['status'] === 'verified'), json_encode($results));
+        $this->assertSame(1, WalletTransaction::withoutGlobalScopes()->where('business_id', $business->id)->where('type', 'credit')->count());
+        $this->assertSame(75_000, app(WalletService::class)->summary($business->id)['balance_minor']);
+        $this->assertTrue(app(WalletService::class)->verifyIntegrity($business->id)['ok']);
+    }
+
+    public function test_the_first_credits_of_a_brand_new_wallet_can_race_without_losing_money(): void
+    {
+        [$business, $owner, $admin] = $this->business();
+        $topUps = array_map(fn (int $n) => $this->pendingTopUp($business, $owner, 50_000 + $n * 1_000), range(1, 6));
+        $this->assertSame(0, BusinessWallet::withoutGlobalScopes()->where('business_id', $business->id)->count());
+
+        $results = $this->workers(array_map(fn (WalletTopUp $t) => ['action' => 'verify_topup', 'topup_id' => $t->id, 'admin_id' => (string) $admin->id], $topUps));
+
+        $this->assertTrue(collect($results)->every(fn (array $r) => $r['ok'] === true), json_encode($results));
+        $this->assertSame(1, BusinessWallet::withoutGlobalScopes()->where('business_id', $business->id)->count());
+        $this->assertSame(collect($topUps)->sum('amount_minor'), app(WalletService::class)->summary($business->id)['balance_minor']);
+        $this->assertSame(6, WalletTransaction::withoutGlobalScopes()->where('business_id', $business->id)->where('type', 'credit')->count());
+        $this->assertTrue(app(WalletService::class)->verifyIntegrity($business->id)['ok']);
+    }
+
+    public function test_parallel_claims_of_one_payment_reference_by_different_restaurants_create_one_claim(): void
+    {
+        $jobs = [];
+        foreach (range(1, 6) as $n) {
+            [$business, $owner] = $this->business();
+            $jobs[] = ['action' => 'submit_topup', 'business_id' => $business->id, 'actor_id' => (string) $owner->id, 'reference' => 'RACE REF 998877', 'key' => "claim-{$n}", 'salt' => "file-{$n}"];
+        }
+        $reference = 'JAZZCASH:RACEREF998877';
+        $before = WalletTopUp::withoutGlobalScopes()->where('reference_key', strtolower('jazzcash').':RACEREF998877')->count();
+
+        $results = $this->workers($jobs);
+
+        $this->assertCount(1, collect($results)->where('ok', true), json_encode($results));
+        $this->assertTrue(collect($results)->where('ok', false)->every(fn (array $r) => str_contains((string) $r['error'], 'WALLET_TOPUP_DUPLICATE')), json_encode($results));
+        $this->assertSame($before + 1, WalletTopUp::withoutGlobalScopes()->where('reference_key', 'jazzcash:RACEREF998877')->count(), $reference);
+    }
+
+    public function test_verifying_and_reversing_the_same_top_up_at_once_ends_in_one_consistent_state(): void
+    {
+        [$business, $owner, $admin] = $this->business();
+        $topUp = $this->pendingTopUp($business, $owner, 60_000);
+        app(WalletTopUpService::class)->verify($topUp->id, (string) $admin->id);
+
+        $results = $this->workers([
+            ['action' => 'reverse_topup', 'topup_id' => $topUp->id, 'admin_id' => (string) $admin->id],
+            ['action' => 'reverse_topup', 'topup_id' => $topUp->id, 'admin_id' => (string) $admin->id],
+            ['action' => 'reverse_topup', 'topup_id' => $topUp->id, 'admin_id' => (string) $admin->id],
+        ]);
+
+        $this->assertTrue(collect($results)->every(fn (array $r) => $r['ok'] === true), json_encode($results));
+        $this->assertSame(1, WalletTransaction::withoutGlobalScopes()->where('business_id', $business->id)->where('type', 'reversal')->count());
+        $this->assertSame(0, app(WalletService::class)->summary($business->id)['balance_minor']);
+        $this->assertSame('reversed', WalletTopUp::withoutGlobalScopes()->find($topUp->id)->status);
+    }
+
+    // --------------------------------------------------------------------------------------------------------------
+
+    /** @param array<int, array<string, mixed>> $jobs @return array<int, array<string, mixed>> */
+    private function workers(array $jobs): array
+    {
+        $barrier = 'wallet-'.str_replace('-', '', (string) Str::uuid());
+        $count = count($jobs);
+        $processes = [];
+        $pipesByProcess = [];
+        foreach ($jobs as $job) {
+            $command = [PHP_BINARY, __DIR__.'/wallet_worker.php', base64_encode(json_encode($job, JSON_THROW_ON_ERROR)), $barrier, (string) $count];
+            $process = proc_open($command, [['pipe', 'r'], ['pipe', 'w'], ['pipe', 'w']], $pipes, base_path());
+            $this->assertIsResource($process);
+            fclose($pipes[0]);
+            $processes[] = $process;
+            $pipesByProcess[] = $pipes;
+        }
+        $results = [];
+        foreach ($processes as $index => $process) {
+            $stdout = stream_get_contents($pipesByProcess[$index][1]);
+            $stderr = stream_get_contents($pipesByProcess[$index][2]);
+            fclose($pipesByProcess[$index][1]);
+            fclose($pipesByProcess[$index][2]);
+            $exit = proc_close($process);
+            $results[] = json_decode($stdout ?: json_encode(['ok' => false, 'error' => $stderr ?: "worker exit {$exit}"]), true);
+        }
+        DB::table('wallet_worker_barriers')->where('barrier', $barrier)->delete();
+
+        return $results;
+    }
+
+    /** @return array{0: Business, 1: User, 2: User} */
+    private function business(): array
+    {
+        $business = Business::create([
+            'name' => 'PG Wallet '.uniqid(), 'slug' => 'pg-wallet-'.uniqid(), 'type' => 'restaurant',
+            'phone' => '+923001234567', 'currency' => 'PKR', 'is_active' => true, 'approval_status' => 'approved',
+        ]);
+
+        return [$business, User::factory()->create(['is_superadmin' => false]), User::factory()->create(['is_superadmin' => true])];
+    }
+
+    /** @return array{0: Business, 1: User, 2: User} */
+    private function fundedBusiness(int $amountMinor): array
+    {
+        [$business, $owner, $admin] = $this->business();
+        $topUp = $this->pendingTopUp($business, $owner, $amountMinor);
+        app(WalletTopUpService::class)->verify($topUp->id, (string) $admin->id);
+
+        return [$business, $owner, $admin];
+    }
+
+    private function pendingTopUp(Business $business, User $owner, int $amountMinor): WalletTopUp
+    {
+        $unique = Str::lower(Str::random(12));
+
+        return WalletTopUp::withoutGlobalScopes()->create([
+            'business_id' => $business->id, 'amount_minor' => $amountMinor, 'currency' => 'PKR', 'payment_method' => 'bank_transfer',
+            'reference' => 'ref-'.$unique, 'reference_key' => 'bank_transfer:REF'.strtoupper($unique), 'status' => WalletTopUp::STATUS_PENDING,
+            'idempotency_key' => 'pg-'.$unique, 'minimum_applied_minor' => 50_000, 'proof_disk' => 'local', 'proof_path' => 'proofs/'.$unique.'.png',
+            'proof_mime_type' => 'image/png', 'proof_size_bytes' => 10, 'proof_sha256' => hash('sha256', $unique), 'proof_key' => hash('sha256', $unique),
+            'submitted_at' => now(), 'submitted_by_type' => 'user', 'submitted_by_id' => (string) $owner->id,
+        ]);
+    }
+}
