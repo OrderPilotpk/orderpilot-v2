@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { kitchenStationsApi } from '../../api/kitchenStations.api';
 import { Button } from '../../components/ui/button';
@@ -7,7 +7,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { timeAgo } from '../../lib/utils';
 import { toast } from 'sonner';
 
-type PairingCode = { name: string; code: string; expires?: string | null };
+type PairingCode = { stationId: string; name: string; code: string; expires?: string | null };
 
 function expiryLabel(value: string): string {
   const minutes = Math.max(0, Math.ceil((new Date(value).getTime() - Date.now()) / 60000));
@@ -16,7 +16,14 @@ function expiryLabel(value: string): string {
 
 export function KitchenDisplaysSection() {
   const queryClient = useQueryClient();
-  const stations = useQuery({ queryKey: ['kitchen-stations'], queryFn: kitchenStationsApi.list });
+  const stations = useQuery({
+    queryKey: ['kitchen-stations'],
+    queryFn: kitchenStationsApi.list,
+    // The display is paired on the kitchen's own device, so this screen cannot see it happen. Look often while a code
+    // is waiting to be used, and again whenever the owner comes back to this tab.
+    refetchInterval: (query) => (query.state.data?.some((station) => station.pairingExpiresAt && !station.revokedAt) ? 3000 : 20000),
+    refetchOnWindowFocus: true,
+  });
   const [createOpen, setCreateOpen] = useState(false);
   const [name, setName] = useState('');
   const [pairingCode, setPairingCode] = useState<PairingCode | null>(null);
@@ -33,7 +40,7 @@ export function KitchenDisplaysSection() {
   const pair = useMutation({
     mutationFn: kitchenStationsApi.pair,
     onSuccess: ({ station, pairingCode: code }) => {
-      setPairingCode({ name: station.name, code, expires: station.pairingExpiresAt });
+      setPairingCode({ stationId: station.id, name: station.name, code, expires: station.pairingExpiresAt });
       setPairingId(null);
       setPairErrorId(null);
       refresh();
@@ -54,6 +61,24 @@ export function KitchenDisplaysSection() {
     catch { setClipboardError('Could not copy the code. Please copy it manually.'); }
   };
   const revokeStation = stations.data?.find((station) => station.id === revokeId);
+
+  // When the kitchen device uses the code, close the code window and say so (instead of showing a used code).
+  const sawCodeActive = useRef(false);
+  const shownCodeId = pairingCode?.stationId ?? null;
+  useEffect(() => { sawCodeActive.current = false; }, [shownCodeId, pairingCode?.code]);
+  useEffect(() => {
+    if (!pairingCode) return;
+    const station = stations.data?.find((candidate) => candidate.id === pairingCode.stationId);
+    if (!station) return;
+    const sameCode = Boolean(station.pairingExpiresAt && pairingCode.expires && new Date(station.pairingExpiresAt).getTime() === new Date(pairingCode.expires).getTime());
+    // Only a list that has shown this code as waiting can later show it as used (an older answer must not close it).
+    if (sameCode) { sawCodeActive.current = true; return; }
+    if (sawCodeActive.current && !station.pairingExpiresAt && station.pairedAt && !station.revokedAt) {
+      setPairingCode(null);
+      setClipboardError('');
+      toast.success(`"${station.name}" is now paired`);
+    }
+  }, [stations.data, pairingCode]);
 
   if (stations.isLoading) return <div className="rounded-2xl border border-slate-200 bg-white p-6 text-sm text-slate-500">Loading kitchen displays…</div>;
   if (stations.isError) return <div className="rounded-2xl border border-rose-200 bg-rose-50 p-5"><p className="text-sm text-rose-700">Kitchen displays could not be loaded.</p><Button className="mt-3" variant="outline" onClick={() => stations.refetch()}>Retry</Button></div>;

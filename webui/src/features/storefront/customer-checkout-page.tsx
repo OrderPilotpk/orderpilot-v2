@@ -89,6 +89,7 @@ type CustomerCheckoutPageProps = {
   isSupplementalOrder?: boolean
   tableNumber?: string
   termsOfServiceHref?: string
+  privacyPolicyHref?: string
   activeMobileTab?: CheckoutMobileTab
   onLocateMe?: () => string | void | Promise<string | void>
   onPlaceOrder?: (payload: PlaceCustomerOrderPayload) => void
@@ -143,7 +144,8 @@ export function CustomerCheckoutPage({
   fulfillmentMode = "delivery",
   isSupplementalOrder = false,
   tableNumber,
-  termsOfServiceHref = "/terms-of-service",
+  termsOfServiceHref = "https://www.orderpilot.pk/terms",
+  privacyPolicyHref = "https://www.orderpilot.pk/privacy",
   activeMobileTab = "cart",
   onLocateMe,
   onDeliveryQuote,
@@ -856,8 +858,19 @@ export function CustomerCheckoutPage({
                   <a
                     className="font-semibold text-[#196E19] hover:underline"
                     href={termsOfServiceHref}
+                    rel="noopener noreferrer"
+                    target="_blank"
                   >
                     Terms of Service
+                  </a>{" "}
+                  and{" "}
+                  <a
+                    className="font-semibold text-[#196E19] hover:underline"
+                    href={privacyPolicyHref}
+                    rel="noopener noreferrer"
+                    target="_blank"
+                  >
+                    Privacy Policy
                   </a>
                   .
                 </p>

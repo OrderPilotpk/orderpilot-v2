@@ -825,6 +825,7 @@ class BotKnowledgeDeliveryEvaluationPhase4Test extends TestCase
             'phone' => '+923001118888',
             'is_active' => true,
             'metadata' => [
+                'delivery_enabled' => false, // no home delivery, so cash on delivery really can be off
                 'payment_settings' => [
                     'cod_enabled' => false, // COD explicitly disabled!
                     'jazzcash' => ['enabled' => false],
@@ -871,6 +872,7 @@ class BotKnowledgeDeliveryEvaluationPhase4Test extends TestCase
             'phone' => '+923001117777',
             'is_active' => true,
             'metadata' => [
+                'delivery_enabled' => false, // no home delivery, so cash on delivery really can be off
                 'payment_settings' => [
                     'cod_enabled' => false,
                     'easypaisa' => [

@@ -75,6 +75,21 @@ export function deriveAlerts(orders: Order[], conversations: any[], dismissedCha
   return alerts.sort((a, b) => rank(a) - rank(b));
 }
 
+/**
+ * What to say after the chime when one new dine-in order has just arrived: which table it is for, so the owner knows
+ * without looking. Every other alert keeps the standard phrase of its kind (returns undefined).
+ */
+export function alertPhrase(fresh: AlertItem[]): string | undefined {
+  if (fresh.length !== 1 || fresh[0].kind !== 'order') return undefined;
+  const order = fresh[0].order;
+  if (order.fulfillmentType !== 'dine_in' && !order.tableNumber) return undefined;
+
+  // "05" is read out as "5".
+  const table = String(order.tableNumber ?? '').trim().replace(/^0+(?=\d)/, '');
+
+  return table ? `New dine-in order for table ${table}!` : 'New dine-in order!';
+}
+
 /** The kind of sound to play: that of the most important alert. */
 export function loudestKind(alerts: AlertItem[]): AlertKind | null {
   for (const kind of ALERT_PRIORITY) {

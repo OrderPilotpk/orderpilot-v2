@@ -311,6 +311,8 @@ describe('Settings & Delivery Zone Independent Save Component Tests', () => {
     it('5. Disable configured default: no stale default remains (default_payment_method is null)', async () => {
       const disabledCodWorkspace = {
         ...dummyWorkspace,
+        // Cash on delivery can only be off for a restaurant that does not offer home delivery.
+        deliveryEnabled: false,
         paymentSettings: {
           ...dummyWorkspace.paymentSettings,
           cod_enabled: false,

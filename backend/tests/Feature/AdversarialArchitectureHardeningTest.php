@@ -92,6 +92,11 @@ class AdversarialArchitectureHardeningTest extends TestCase
      */
     public function test_unconfigured_payment_methods_fail_closed_and_do_not_default_to_cod(): void
     {
+        // A restaurant that does not deliver and has configured nothing takes no cash by default (fail closed).
+        // (One that offers home delivery always takes cash on delivery: see CodAlwaysOnWithDeliveryTest.)
+        $this->business->metadata = array_merge($this->business->metadata ?? [], ['delivery_enabled' => false]);
+        $this->business->save();
+
         // 1. Assert BusinessPaymentMethodService returns not_configured and empty methods
         $paymentService = app(BusinessPaymentMethodService::class);
         $methods = $paymentService->getEnabledMethods($this->business);
@@ -118,7 +123,7 @@ class AdversarialArchitectureHardeningTest extends TestCase
         $authContext = OrderAuthorizationContext::forUser($this->user, $this->business);
         $orderService->createManualOrder((string) $this->business->id, [
             'customer_id' => $customer->id,
-            'fulfillment_type' => 'delivery',
+            'fulfillment_type' => 'pickup',  // delivery is off for this restaurant
             'delivery_address' => 'DHA Phase 6, Lahore',
             'override_operating_hours' => true,
             'items' => [
@@ -147,7 +152,9 @@ class AdversarialArchitectureHardeningTest extends TestCase
         $validated = $paymentService->validateForOrder($this->business, null);
         $this->assertEquals('cod', $validated['method']);
 
-        // 2. Explicitly disable COD
+        // 2. Explicitly disable COD (only possible for a restaurant that does not offer home delivery)
+        $this->business->metadata = array_merge($this->business->metadata ?? [], ['delivery_enabled' => false]);
+        $this->business->save();
         $this->business->payment_settings = [
             'cod_enabled' => false,
             'default_payment_method' => null,
