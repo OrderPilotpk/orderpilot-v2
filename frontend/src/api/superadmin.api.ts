@@ -40,6 +40,8 @@ export interface PendingPaymentNotification {
 }
 
 export interface SuperAdminNotifications {
+  /** Restaurants' problems that are still open (see Business Issues). */
+  open_issues?: number;
   pending_payments: { count: number; items: PendingPaymentNotification[] };
 }
 
@@ -109,6 +111,13 @@ export interface SuperAdminBusinessDetail {
   recent_operations?: any[];
   operationalConfig?: any;
   feature_access?: any;
+  agent_bot?: {
+    platform_mode: string;
+    kernel_available: boolean;
+    override: boolean | null;
+    uses_new_assistant: boolean;
+    pilot_here?: boolean;
+  };
   subscription?: any;
   [key: string]: any;
 }
@@ -225,7 +234,39 @@ interface ApiResponse<T> {
   meta?: any;
 }
 
+export interface BusinessIssue {
+  id: string;
+  business_id: string;
+  business_name: string;
+  kind: string;
+  title: string;
+  technical_detail?: string | null;
+  occurrences: number;
+  first_seen_at?: string | null;
+  last_seen_at?: string | null;
+  resolvable: boolean;
+  resolved_at?: string | null;
+  resolved_by?: string | null;
+}
+
+export interface BusinessIssuesResponse {
+  open_count: number;
+  businesses_affected: number;
+  open: BusinessIssue[];
+  recently_resolved: BusinessIssue[];
+}
+
 export const superAdminApi = {
+  /** Which restaurant has which problem right now. */
+  getBusinessIssues: async () => {
+    const res = await apiClient<ApiResponse<BusinessIssuesResponse>>('/superadmin/business-issues');
+    return res.data;
+  },
+
+  resolveBusinessIssue: async (id: string) => {
+    await apiClient<ApiResponse<{ resolved: boolean }>>(`/superadmin/business-issues/${id}/resolve`, { method: 'POST' });
+  },
+
   /** What needs the admin's attention right now (payments waiting for verification). Light enough to poll. */
   getNotifications: async () => {
     const res = await apiClient<ApiResponse<SuperAdminNotifications>>('/superadmin/notifications');

@@ -150,6 +150,14 @@ export interface Business360Detail {
   ai: Business360AiSummary;
   plan_access: Business360PlanAccess;
   feature_access: Business360FeatureAccess[];
+  /** Which WhatsApp assistant answers this restaurant (the new agent or the older one). */
+  agent_bot?: {
+    platform_mode: string;
+    kernel_available: boolean;
+    override: boolean | null;
+    uses_new_assistant: boolean;
+    pilot_here?: boolean;
+  };
   metrics: Business360Metrics;
   activity_logs: Business360ActivityLog[];
   recent_operations: Business360RecentOperation[];

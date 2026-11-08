@@ -2,6 +2,7 @@
 
 namespace App\Jobs;
 
+use App\Domain\Agent\BusinessIncidentService;
 use App\Domain\Agent\ConversationLanguage;
 use App\Domain\Agent\Integration\AgentKernelConversationHandler;
 use App\Domain\Agent\Integration\AgentKernelRouting;
@@ -106,6 +107,14 @@ class ProcessConversationMessage implements ShouldQueue
 
         AiRun::where('conversation_id', $conversation->id)->where('message_id', $this->messageId)->where('status', 'running')->update(['status' => 'failed']);
 
+        // The owner of the platform hears about it (SuperAdmin > Business Issues + email); the restaurant does not.
+        app(BusinessIncidentService::class)->record(
+            (string) $conversation->business_id,
+            BusinessIncidentService::KIND_JOB_FAILED,
+            class_basename($e).': '.SensitiveDataRedactor::redact($e->getMessage()),
+            (string) $conversation->id,
+        );
+
         $alreadyAnswered = Message::where('conversation_id', $conversation->id)
             ->where('direction', 'outbound')
             ->whereIn('sender_type', ['ai', 'agent'])
@@ -192,6 +201,7 @@ class ProcessConversationMessage implements ShouldQueue
             if (! $conversation->business->isAiEnabled()) {
                 Log::warning("ProcessConversationMessage: Business {$conversation->business_id} has AI disabled/unconfigured. Setting needs_attention and sending fallback.");
                 $conversation->update(['ai_status' => 'needs_attention']);
+                app(BusinessIncidentService::class)->record((string) $conversation->business_id, BusinessIncidentService::KIND_AI_DISABLED, 'AI is disabled or not configured for this business.', (string) $conversation->id);
 
                 $existingAlert = Message::where('conversation_id', $conversation->id)
                     ->where('sender_type', 'system')
@@ -206,7 +216,7 @@ class ProcessConversationMessage implements ShouldQueue
                         'client_message_id' => (string) Str::uuid(),
                         'direction' => 'outbound',
                         'sender_type' => 'system',
-                        'content' => '⚠️ SYSTEM ALERT: AI is disabled or unconfigured for this business. Action required by store owner!',
+                        'content' => '⚠️ SYSTEM ALERT: The assistant is switched off or not set up for this business. Our team has been notified.',
                         'status' => 'sent',
                         'metadata' => [
                             'sender_name' => 'System Alert',
@@ -819,6 +829,14 @@ class ProcessConversationMessage implements ShouldQueue
 
                 $conversation->update(['ai_status' => 'needs_attention']);
 
+                // The technical reason goes to the platform owner (SuperAdmin > Business Issues + email), never to the restaurant.
+                app(BusinessIncidentService::class)->record(
+                    (string) $conversation->business_id,
+                    $isQuotaError ? BusinessIncidentService::KIND_AI_QUOTA : BusinessIncidentService::KIND_AI_ERROR,
+                    $errorMsg,
+                    (string) $conversation->id,
+                );
+
                 // Deduplicate system alert: only create if no alert exists within recent 15 minutes
                 $existingAlert = Message::where('conversation_id', $conversation->id)
                     ->where('sender_type', 'system')
@@ -833,13 +851,12 @@ class ProcessConversationMessage implements ShouldQueue
                         'client_message_id' => (string) Str::uuid(),
                         'direction' => 'outbound',
                         'sender_type' => 'system',
-                        'content' => '⚠️ SYSTEM ALERT: AI error encountered ('.Str::limit($errorMsg, 100).'). Action required by store owner!',
+                        'content' => '⚠️ SYSTEM ALERT: The assistant had a temporary problem and could not answer. Our team has been notified.',
                         'status' => 'sent',
                         'metadata' => [
                             'sender_name' => 'System Alert',
                             'is_system_alert' => true,
                             'error_type' => $isQuotaError ? 'quota_exceeded' : 'ai_failure',
-                            'raw_error' => $errorMsg,
                             'source_message_id' => (string) $message->id,
                         ],
                     ]);
@@ -983,6 +1000,9 @@ class ProcessConversationMessage implements ShouldQueue
 
                 return;
             }
+
+            // The bot answered, so earlier bot errors for this business are over.
+            app(BusinessIncidentService::class)->resolve((string) $conversation->business_id, BusinessIncidentService::BOT_KINDS);
 
             $clientMessageId = (string) Str::uuid();
 

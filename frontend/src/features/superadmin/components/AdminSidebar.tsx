@@ -16,6 +16,7 @@ import {
   LogOut,
   ChevronDown,
   Sparkles,
+  AlertTriangle,
 } from 'lucide-react';
 import { cn } from '../../../lib/utils';
 import { useWorkspaceStore } from '../../../store/workspace.store';
@@ -45,7 +46,7 @@ export function AdminSidebar({ onNavClick, className }: AdminSidebarProps) {
   const navigate = useNavigate();
   const { currentUser, clearAuth } = useWorkspaceStore();
   const [profileDropdownOpen, setProfileDropdownOpen] = useState(false);
-  const { pendingPaymentCount } = useAdminNotifications();
+  const { pendingPaymentCount, openIssueCount } = useAdminNotifications();
 
   const navSections: NavSection[] = [
     {
@@ -68,6 +69,10 @@ export function AdminSidebar({ onNavClick, className }: AdminSidebarProps) {
           // Payments waiting for verification: the number shows here, and the link then opens them directly.
           badge: pendingPaymentCount > 0 ? String(pendingPaymentCount > 99 ? '99+' : pendingPaymentCount) : undefined,
           badgeTo: '/admin/finance?section=payments',
+        },
+        {
+          to: '/admin/issues', label: 'Business Issues', icon: AlertTriangle,
+          badge: openIssueCount > 0 ? String(openIssueCount > 99 ? '99+' : openIssueCount) : undefined,
         },
         { to: '/admin/whatsapp', label: 'WhatsApp', icon: MessageSquare },
         { to: '/admin/ai-monitoring', label: 'AI Monitoring', icon: Cpu },
