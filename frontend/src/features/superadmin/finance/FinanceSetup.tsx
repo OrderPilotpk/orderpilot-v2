@@ -42,6 +42,7 @@ import {
   type CommercialPolicyAuditRow,
   type UpdateCommercialPlatformPolicyPayload,
 } from '../api/commercialBillingAdminApi';
+import { PaygPricingSection } from './PaygPricingSection';
 import { ReceivingAccountsSection } from './ReceivingAccountsSection';
 
 const BILLABLE_SOURCE_OPTIONS = [
@@ -60,6 +61,8 @@ function translateAuditAction(action: string): string {
   switch (action) {
     case 'policy_updated':
       return 'Billing policy updated';
+    case 'payg_pricing_changed':
+      return 'PAYG pricing updated';
     case 'receiving_account_created':
       return 'Receiving account added';
     case 'receiving_account_updated':
@@ -802,6 +805,9 @@ export function FinanceSetup() {
           </div>
         </CardContent>
       </Card>
+
+      {/* SECTION: Prepaid PAYG pricing and minimum top-up (versioned) */}
+      <PaygPricingSection />
 
       {/* SECTION: OrderPilot Receiving Accounts */}
       <ReceivingAccountsSection />

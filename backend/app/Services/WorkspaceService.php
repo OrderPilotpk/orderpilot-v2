@@ -130,6 +130,7 @@ class WorkspaceService
             'features' => [
                 'broadcast' => $business->hasFeature('broadcast'),
                 'analytics' => $business->hasFeature('analytics'),
+                'knowledge_faqs' => $business->hasFeature('knowledge_faqs'),
                 'ai_bot' => $aiEntitled,
                 'baileys_gateway' => $business->hasFeature('baileys_gateway'),
                 'meta_cloud_api' => $business->hasFeature('meta_cloud_api'),

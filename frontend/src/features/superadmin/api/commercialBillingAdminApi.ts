@@ -164,6 +164,40 @@ export interface BusinessFilters { page?: number; per_page?: number; search?: st
 export interface OrderFilters { page?: number; search?: string; source?: string; billing_status?: string; pricing_version_id?: string; period_start?: string; period_end?: string }
 export interface StatementFilters { page?: number; per_page?: number; business_id?: string; search?: string; status?: string; collection_status?: string; outstanding_only?: boolean; period_start?: string; period_end?: string }
 
+/** The SuperAdmin's prepaid pay-as-you-go terms (versioned; see the PAYG pricing section in Finance > Setup). */
+export interface PaygTerms {
+  id: string | null;
+  version: number;
+  source: 'built_in_default' | 'superadmin';
+  commission_basis_points: number;
+  commission_percent: string;
+  max_fee_minor: number;
+  minimum_topup_minor: number;
+  effective_from: string | null;
+}
+export interface PaygHistoryRow extends PaygTerms {
+  status: 'current' | 'scheduled' | 'superseded' | 'replaced';
+  reason: string;
+  created_by_id: string | null;
+  created_at: string | null;
+}
+export interface PaygPricingView {
+  prepaid_billing_enabled: boolean;
+  current: PaygTerms;
+  scheduled: PaygHistoryRow | null;
+  defaults: PaygTerms;
+  history: PaygHistoryRow[];
+  fixed_rules: { billable_sources: string[]; trial_commission_basis_points: number; qr_web_commission_basis_points: number; charge_trigger: string };
+  limits: { commission_basis_points: [number, number]; max_fee_minor: [number, number]; minimum_topup_minor: [number, number]; max_days_ahead: number };
+}
+export interface UpdatePaygPricingPayload {
+  reason: string;
+  commission_basis_points: number;
+  max_fee_minor: number;
+  minimum_topup_minor: number;
+  effective_from?: string | null;
+}
+
 export function percentToBasisPoints(value: string): number | null {
   const trimmed = value.trim();
   if (!trimmed) {
@@ -382,6 +416,8 @@ export const commercialBillingAdminApi = {
   audit: async (id: string, page = 1) => apiClient<{ data: CommercialAuditLog[]; meta?: Page<CommercialAuditLog>['meta'] }>(`/superadmin/commercial-billing/businesses/${id}/audit?page=${page}&per_page=30`),
   setupPolicy: async () => (await apiClient<{ data: CommercialPlatformPolicy }>('/superadmin/commercial-billing/setup/policy')).data,
   updateSetupPolicy: async (body: UpdateCommercialPlatformPolicyPayload) => (await apiClient<{ data: CommercialPlatformPolicy }>('/superadmin/commercial-billing/setup/policy', { method: 'PATCH', body: JSON.stringify(body) })).data,
+  paygPricing: async () => (await apiClient<{ data: PaygPricingView }>('/superadmin/commercial-billing/setup/payg-pricing')).data,
+  updatePaygPricing: async (body: UpdatePaygPricingPayload) => (await apiClient<{ data: PaygPricingView }>('/superadmin/commercial-billing/setup/payg-pricing', { method: 'PATCH', body: JSON.stringify(body) })).data,
   setupAudit: async (filters: { page?: number; per_page?: number } = {}) => apiClient<{ data: CommercialPolicyAuditRow[]; meta: Page<CommercialPolicyAuditRow>['meta'] }>(`/superadmin/commercial-billing/setup/audit?${query({ per_page: filters.per_page ?? 15, ...filters })}`),
   receivingAccounts: async () => (await apiClient<{ data: CommercialReceivingAccount[] }>('/superadmin/commercial-billing/setup/receiving-accounts')).data,
   createReceivingAccount: async (body: CreateReceivingAccountPayload) => (await apiClient<{ data: CommercialReceivingAccount }>('/superadmin/commercial-billing/setup/receiving-accounts', { method: 'POST', body: JSON.stringify(body) })).data,

@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Domain\CommercialBilling\Access\BusinessAccessPolicy;
 use App\Exceptions\BusinessSuspendedException;
 use App\Exceptions\EmailVerificationRequiredException;
 use App\Exceptions\RegistrationPendingException;
@@ -165,6 +166,7 @@ class AuthService
             if (empty($frontendBaseUrl) || str_contains($frontendBaseUrl, 'localhost') || str_contains($frontendBaseUrl, '127.0.0.1')) {
                 return 'https://staging.orderpilot.pk';
             }
+
             return rtrim($frontendBaseUrl, '/');
         }
 
@@ -173,6 +175,7 @@ class AuthService
             if (empty($frontendBaseUrl) || str_contains($frontendBaseUrl, 'localhost') || str_contains($frontendBaseUrl, '127.0.0.1')) {
                 return 'https://app.orderpilot.pk';
             }
+
             return rtrim($frontendBaseUrl, '/');
         }
 
@@ -233,14 +236,13 @@ class AuthService
             );
         }
 
-
         // 1. First search for a fully active, approved, non-trial-expired business the user belongs to
         $activeBusiness = $user->businesses()
             ->wherePivot('is_active', true)
             ->where('businesses.is_active', true)
             ->where('businesses.approval_status', 'approved')
             ->get()
-            ->first(fn ($b) => ! $b->isTrialExpired());
+            ->first(fn ($b) => app(BusinessAccessPolicy::class)->canUseDashboard($b));
 
         // 2. If a valid active business exists, login succeeds immediately
         if ($activeBusiness) {
@@ -273,7 +275,7 @@ class AuthService
 
         $supportEmail = app(PlatformSettingsService::class)->getSupportEmail();
 
-        $expiredBiz = $allBusinesses->first(fn ($b) => $b->isTrialExpired());
+        $expiredBiz = $allBusinesses->first(fn ($b) => $b->isTrialExpired() && ! app(BusinessAccessPolicy::class)->canUseDashboard($b) && ! app(BusinessAccessPolicy::class)->isPrepaid($b));
         if ($expiredBiz) {
             throw new TrialExpiredException(
                 "Your free trial period for '{$expiredBiz->name}' has expired. Please contact support at {$supportEmail} to purchase a plan and activate your subscription."

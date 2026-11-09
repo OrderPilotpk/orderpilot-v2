@@ -2,10 +2,9 @@
 
 namespace App\Domain\Restaurant\Services;
 
-use App\Services\BusinessPaymentMethodService;
-use App\Domain\Restaurant\Services\CustomerMetricsService;
-use App\Domain\Restaurant\Services\RestaurantOrderStateMachine;
-use App\Domain\Restaurant\Services\RestaurantRbacService;
+use App\Domain\CommercialBilling\CommercialAccountingException;
+use App\Domain\CommercialBilling\CommercialOrderBillingService;
+use App\Domain\CommercialBilling\Wallet\WalletOrderLifecycle;
 use App\Events\ConversationUpdated;
 use App\Events\MessageCreated;
 use App\Jobs\CommercialOrderBillingJob;
@@ -14,9 +13,12 @@ use App\Models\Business;
 use App\Models\Conversation;
 use App\Models\KitchenStation;
 use App\Models\Message;
+use App\Models\OrderBillingEntry;
 use App\Models\RestaurantOrder;
 use App\Models\RestaurantOrderStatusEvent;
 use App\Models\User;
+use App\Models\WalletReservation;
+use App\Services\BusinessPaymentMethodService;
 use App\Support\PhoneNormalizer;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Facades\DB;
@@ -214,6 +216,11 @@ class RestaurantOrderActionService
 
             $this->recordStatusEvent($locked, $oldStatus, 'completed', 'complete', $actor);
 
+            // A prepaid order's fee record and its wallet debit are made here, in this same transaction, so completing the order
+            // and collecting its commission succeed or fail together. If the commission cannot be settled the order stays 'ready'
+            // (nothing changes) and can be completed again. Weekly restaurants and non-wallet orders are billed as before, by the job.
+            $this->settleWalletOrder($locked);
+
             try {
                 CommercialOrderBillingJob::dispatch((string) $locked->id)->afterCommit();
             } catch (\Throwable $exception) {
@@ -232,6 +239,49 @@ class RestaurantOrderActionService
 
             return $locked->fresh(['customer', 'items', 'statusEvents']);
         });
+    }
+
+    /** Completes the billing of an order that holds prepaid wallet funds: fee record and wallet debit together, or neither. */
+    private function settleWalletOrder(RestaurantOrder $order): void
+    {
+        if (! app(WalletOrderLifecycle::class)->hasHold($order)) {
+            return;
+        }
+
+        $safe = 'WALLET_SETTLEMENT_FAILED: The order could not be completed because its commission could not be settled from the prepaid wallet. Nothing was changed; try again or contact OrderPilot support.';
+        $lifecycle = app(WalletOrderLifecycle::class);
+
+        try {
+            $entry = app(CommercialOrderBillingService::class)->process((string) $order->id);
+        } catch (CommercialAccountingException $exception) {
+            Log::error('Prepaid order commission could not be settled; completion was not applied.', [
+                'order_id' => $order->id, 'business_id' => $order->business_id, 'error' => $exception->getMessage(),
+            ]);
+
+            throw new InvalidArgumentException($safe);
+        }
+
+        // Billing can also answer without failing: "pending review" (for example the order's totals do not add up) or "excluded". An
+        // order that holds funds may only complete when its fee record is charged AND its hold is settled with a real debit. Anything
+        // else undoes this whole completion (the order stays ready, the hold stays intact) so it can be corrected and retried.
+        if ($entry?->billing_status !== OrderBillingEntry::STATUS_CHARGED
+            || $lifecycle->holdStatus($order) !== WalletReservation::STATUS_SETTLED
+            || ! $lifecycle->hasDebit($order)) {
+            Log::error('Prepaid order commission was not settled; completion was not applied.', [
+                'order_id' => $order->id, 'business_id' => $order->business_id,
+                'billing_status' => $entry?->billing_status, 'reason' => $entry?->exclusion_reason, 'hold' => $lifecycle->holdStatus($order),
+            ]);
+
+            throw new InvalidArgumentException($safe);
+        }
+    }
+
+    private function releaseWalletHold(RestaurantOrder $order): void
+    {
+        $lifecycle = app(WalletOrderLifecycle::class);
+        if ($lifecycle->activeHold($order) !== null) {
+            $lifecycle->releaseForOrder($order);
+        }
     }
 
     /**
@@ -268,6 +318,9 @@ class RestaurantOrderActionService
             ]);
 
             $this->recordStatusEvent($locked, $oldStatus, 'cancelled', 'cancel', $actor, $trimmedReason);
+
+            // The commission held for this order is given back, once, in the same transaction. No commission for an unfinished order.
+            $this->releaseWalletHold($locked);
 
             if ($locked->customer_id) {
                 CustomerMetricsService::recalculate($locked->customer_id);

@@ -1,0 +1,139 @@
+<?php
+
+use App\Domain\CommercialBilling\BillingModeService;
+use App\Domain\CommercialBilling\CommercialPaymentService;
+use App\Domain\CommercialBilling\Payg\PaygPricingResolver;
+use App\Domain\CommercialBilling\Payg\PaygPricingSettingsService;
+use App\Domain\CommercialBilling\Wallet\WalletOrderLifecycle;
+use App\Domain\CommercialBilling\Wallet\WalletService;
+use App\Domain\CommercialBilling\Wallet\WalletTopUpService;
+use App\Domain\Restaurant\Services\RestaurantOrderActionService;
+use App\Models\Business;
+use App\Models\RestaurantOrder;
+use Illuminate\Contracts\Console\Kernel;
+use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
+
+require __DIR__.'/../../vendor/autoload.php';
+
+$app = require __DIR__.'/../../bootstrap/app.php';
+$app->loadEnvironmentFrom('.env.pgsql.testing');
+$app->make(Kernel::class)->bootstrap();
+
+config(['commercial_billing.prepaid_enabled' => true]);
+
+if (config('database.default') !== 'pgsql' || config('database.connections.pgsql.database') !== 'orderpilot_concurrency_test') {
+    fwrite(STDERR, "Unsafe PostgreSQL concurrency worker configuration.\n");
+    exit(2);
+}
+
+[$script, $encoded, $barrier, $expected] = array_pad($argv, 4, null);
+$payload = json_decode(base64_decode((string) $encoded), true, 512, JSON_THROW_ON_ERROR);
+$expected = (int) $expected;
+
+// Every worker announces itself and waits until all of them are here, so the operations really start together.
+DB::table('wallet_worker_barriers')->insert(['barrier' => $barrier, 'worker_id' => (string) Str::uuid(), 'created_at' => now()]);
+$deadline = microtime(true) + 15;
+while ((int) DB::table('wallet_worker_barriers')->where('barrier', $barrier)->count() < $expected) {
+    if (microtime(true) >= $deadline) {
+        throw new RuntimeException('Timed out waiting for the wallet PostgreSQL barrier.');
+    }
+    usleep(5000);
+}
+
+try {
+    $wallet = app(WalletService::class);
+    $result = match ($payload['action']) {
+        'reserve' => (function () use ($wallet, $payload) {
+            $out = $wallet->reserve($payload['business_id'], (int) $payload['amount_minor'], 'restaurant_order', $payload['source_id'], $payload['key']);
+
+            return ['transaction_id' => $out['transaction']->id, 'replayed' => $out['replayed']];
+        })(),
+        'settle' => (function () use ($wallet, $payload) {
+            $out = $wallet->settle($payload['business_id'], 'restaurant_order', $payload['source_id'], (int) $payload['amount_minor'], $payload['key']);
+
+            return ['transaction_id' => $out['transaction']->id];
+        })(),
+        'release' => (function () use ($wallet, $payload) {
+            $out = $wallet->release($payload['business_id'], 'restaurant_order', $payload['source_id'], $payload['key']);
+
+            return ['transaction_id' => $out['transaction']->id];
+        })(),
+        'resize' => (function () use ($wallet, $payload) {
+            $out = $wallet->resize($payload['business_id'], 'restaurant_order', $payload['source_id'], (int) $payload['amount_minor'], $payload['key']);
+
+            return ['transaction_id' => $out['transaction']->id];
+        })(),
+        'verify_topup' => (function () use ($payload) {
+            $topUp = app(WalletTopUpService::class)->verify($payload['topup_id'], $payload['admin_id']);
+
+            return ['topup_id' => $topUp->id, 'status' => $topUp->status];
+        })(),
+        'reverse_topup' => (function () use ($payload) {
+            $topUp = app(WalletTopUpService::class)->reverse($payload['topup_id'], 'Parallel reversal', $payload['admin_id']);
+
+            return ['topup_id' => $topUp->id, 'status' => $topUp->status];
+        })(),
+        'submit_topup' => (function () use ($payload) {
+            $path = tempnam(sys_get_temp_dir(), 'wallet-proof-');
+            file_put_contents($path, base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScL9xQAAAABJRU5ErkJggg==').$payload['salt']);
+            $file = new UploadedFile($path, 'proof.png', 'image/png', null, true);
+            $business = Business::query()->findOrFail($payload['business_id']);
+            $topUp = app(WalletTopUpService::class)->submit($business, [
+                'amount_minor' => 50000, 'payment_method' => 'jazzcash', 'reference' => $payload['reference'], 'idempotency_key' => $payload['key'],
+            ], $file, $payload['actor_id']);
+
+            return ['topup_id' => $topUp->id];
+        })(),
+        'legacy_submit' => (function () use ($payload) {
+            $payment = app(CommercialPaymentService::class)->submit($payload['business_id'], [
+                'amount_minor' => 100, 'currency' => 'PKR', 'payment_method' => $payload['method'] ?? 'jazzcash',
+                'external_reference' => $payload['reference'], 'idempotency_key' => $payload['key'],
+            ], 'pg-weekly-owner');
+
+            return ['payment_id' => $payment->id];
+        })(),
+        'switch_mode' => (function () use ($payload) {
+            $mode = app(BillingModeService::class)->switchToPrepaid($payload['business_id'], $payload['admin_id'], 'Parallel switch');
+
+            return ['mode_id' => $mode->id];
+        })(),
+        'payg_update' => (function () use ($payload) {
+            $row = app(PaygPricingSettingsService::class)->update(
+                ['commission_basis_points' => $payload['commission'], 'max_fee_minor' => 7500, 'minimum_topup_minor' => 50000], 'Parallel PAYG change', $payload['admin_id'],
+            );
+
+            return ['version' => $row->version];
+        })(),
+        'payg_refresh' => (function () use ($payload) {
+            $business = Business::query()->findOrFail($payload['business_id']);
+            $version = app(PaygPricingResolver::class)->versionForNewOrder($business, now());
+
+            return ['version_id' => $version->id];
+        })(),
+        'reserve_order' => (function () use ($payload) {
+            $order = RestaurantOrder::withoutGlobalScopes()->findOrFail($payload['order_id']);
+            $out = app(WalletOrderLifecycle::class)->reserveForOrder($order);
+
+            return ['reservation_id' => $out['reservation']->id ?? null];
+        })(),
+        'complete_order' => (function () use ($payload) {
+            $order = RestaurantOrder::withoutGlobalScopes()->findOrFail($payload['order_id']);
+            $done = app(RestaurantOrderActionService::class)->complete($order);
+
+            return ['status' => $done->status];
+        })(),
+        'cancel_order' => (function () use ($payload) {
+            $order = RestaurantOrder::withoutGlobalScopes()->findOrFail($payload['order_id']);
+            $done = app(RestaurantOrderActionService::class)->cancel($order, 'Parallel cancellation');
+
+            return ['status' => $done->status];
+        })(),
+        default => throw new InvalidArgumentException('Unknown wallet worker action.'),
+    };
+    echo json_encode(['ok' => true, 'result' => $result], JSON_THROW_ON_ERROR);
+} catch (Throwable $exception) {
+    echo json_encode(['ok' => false, 'error' => $exception->getMessage(), 'class' => $exception::class], JSON_THROW_ON_ERROR);
+    exit(1);
+}

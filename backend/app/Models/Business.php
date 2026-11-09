@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Domain\CommercialBilling\Access\BusinessAccessPolicy;
 use App\Domain\MultiTenancy\Traits\HasUuid;
 use App\Enums\BusinessType;
 use Illuminate\Database\Eloquent\Builder;
@@ -101,8 +102,8 @@ class Business extends Model
     public function scopeTrialActive(Builder $query): Builder
     {
         return $query->where(function ($q) {
-                $q->where('approval_status', 'approved')->orWhereNull('approval_status');
-            })
+            $q->where('approval_status', 'approved')->orWhereNull('approval_status');
+        })
             ->where('is_active', true)
             ->whereNotNull('trial_ends_at')
             ->where('trial_ends_at', '>', now())
@@ -114,8 +115,8 @@ class Business extends Model
     public function scopeTrialExpired(Builder $query): Builder
     {
         return $query->where(function ($q) {
-                $q->where('approval_status', 'approved')->orWhereNull('approval_status');
-            })
+            $q->where('approval_status', 'approved')->orWhereNull('approval_status');
+        })
             ->where('is_active', true)
             ->whereNotNull('trial_ends_at')
             ->where('trial_ends_at', '<=', now())
@@ -272,18 +273,23 @@ class Business extends Model
 
     public function isAiEnabled(): bool
     {
+        // A prepaid restaurant whose trial ended keeps the bot while its verified wallet funds cover an order. That is the one
+        // case in which an old expired-subscription record or the expired trial does not pause it; weekly restaurants never get it.
+        $trialExpired = $this->isTrialExpired();
+        $prepaidFunded = $trialExpired && app(BusinessAccessPolicy::class)->expiredPrepaidMayTakeAiOrders($this);
+
         // 1. If subscription is expired, auto-pause AI bot
         $latestSub = $this->relationLoaded('latestSubscription')
             ? $this->latestSubscription
             : $this->latestSubscription()->first();
 
-        if ($latestSub && $latestSub->status === 'expired') {
+        if ($latestSub && $latestSub->status === 'expired' && ! $prepaidFunded) {
             return false;
         }
 
         // 1b. An expired trial pauses the bot, the same way it blocks the dashboard login. A paid active
         // subscription, or a business with no trial date, is never affected (see isTrialExpired()).
-        if ($this->isTrialExpired()) {
+        if ($trialExpired && ! $prepaidFunded) {
             return false;
         }
 
@@ -397,7 +403,10 @@ class Business extends Model
         return $this->hasMany(RestaurantTableServiceRequest::class);
     }
 
-    public function orderChangeRequests(): HasMany { return $this->hasMany(RestaurantOrderChangeRequest::class); }
+    public function orderChangeRequests(): HasMany
+    {
+        return $this->hasMany(RestaurantOrderChangeRequest::class);
+    }
 
     public function menuCategories(): HasMany
     {

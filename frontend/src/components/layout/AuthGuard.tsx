@@ -93,9 +93,9 @@ export function AuthGuard({ children }: AuthGuardProps) {
       setWorkspaceStatus('ready');
     } catch (err: any) {
       const errCode = err?.code || err?.errorCode;
+      // TRIAL_EXPIRED is not terminal here: it shows the recoverable error screen below (retry / sign out) rather than logging out.
       const TERMINAL_AUTH_CODES = [
         'BUSINESS_SUSPENDED',
-        'TRIAL_EXPIRED',
         'REGISTRATION_PENDING',
         'REGISTRATION_REJECTED',
         'FORBIDDEN_WORKSPACE',

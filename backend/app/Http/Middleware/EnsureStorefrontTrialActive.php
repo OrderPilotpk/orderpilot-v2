@@ -2,6 +2,7 @@
 
 namespace App\Http\Middleware;
 
+use App\Domain\CommercialBilling\Access\BusinessAccessPolicy;
 use App\Services\PlatformSettingsService;
 use App\Services\StorefrontTenantResolver;
 use App\Support\ApiResponse;
@@ -25,7 +26,7 @@ class EnsureStorefrontTrialActive
         $slug = $request->route('slug');
         $business = $this->tenants->resolve($request, is_string($slug) ? $slug : null);
 
-        if ($business && $business->isTrialExpired()) {
+        if ($business && $business->isTrialExpired() && ! app(BusinessAccessPolicy::class)->canUseStorefront($business)) {
             return ApiResponse::error(
                 'TRIAL_EXPIRED',
                 'Online ordering is paused because the free trial of this restaurant has ended.',

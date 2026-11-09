@@ -22,12 +22,15 @@ import {
   Radio,
   Cpu,
   ChefHat,
+  Lock,
 } from 'lucide-react';
 import { useWorkspaceStore } from '../../store/workspace.store';
 import { useUIStore } from '../../store/ui.store';
 import { getVerticalConfig } from '../../verticals/registry';
 import { cn } from '../../lib/utils';
 import { authApi } from '../../api/auth.api';
+import { useAccessStatus } from '../../hooks/useAccessStatus';
+import { PREMIUM_FEATURE_BY_PATH, premiumLockFor } from '../../lib/premiumAccess';
 
 const iconMap: Record<string, any> = {
   LayoutDashboard,
@@ -50,6 +53,7 @@ export function Sidebar() {
   const navigate = useNavigate();
   const location = useLocation();
   const { currentWorkspace, currentUser, clearAuth } = useWorkspaceStore();
+  const { access } = useAccessStatus();
   const { sidebarOpen, setSidebarOpen } = useUIStore();
   const config = getVerticalConfig(currentWorkspace.vertical);
 
@@ -350,14 +354,13 @@ export function Sidebar() {
                   <div className="space-y-0.5">
                     {config.navItems
                       .filter((item) => item.section === 'growth' || item.section === 'ai')
-                      .filter((item) => {
-                        if (item.href === '/broadcast') {
-                          return Boolean(currentWorkspace.features?.broadcast);
-                        }
-                        return true;
-                      })
                       .map((item) => {
                         const Icon = iconMap[item.icon] || Brain;
+                        // Premium entries stay visible; a small lock marks the ones that are not available right now.
+                        const premiumFeature = PREMIUM_FEATURE_BY_PATH[item.href];
+                        const locked = premiumFeature
+                          ? premiumLockFor(premiumFeature, currentWorkspace.features, access, Boolean(currentUser?.is_superadmin)) !== null
+                          : false;
                         return (
                           <NavLink
                             key={item.href}
@@ -381,6 +384,7 @@ export function Sidebar() {
                                   )}
                                 />
                                 <span>{item.label}</span>
+                                {locked && <Lock aria-label="Locked" data-testid={`lock-${item.href.slice(1)}`} className={cn('w-3.5 h-3.5 shrink-0', isActive ? 'text-white/80' : 'text-slate-400')} />}
                               </div>
                             )}
                           </NavLink>

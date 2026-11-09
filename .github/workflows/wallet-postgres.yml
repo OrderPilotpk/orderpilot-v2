@@ -1,0 +1,80 @@
+name: Wallet PostgreSQL validation
+
+# Runs the prepaid wallet against a real PostgreSQL 16: the whole migration set, then separate PHP processes racing on
+# row locks and unique constraints. Test-only: it uses a throw-away database inside the job and no repository secrets.
+# It runs on pushes to the wallet branches and by hand. Merging the wallet into production needs this to be green.
+
+on:
+  push:
+    branches:
+      - feat/prepaid-wallet-foundation
+      - feat/wallet-topups
+      - feat/payg-dynamic-pricing
+      - feat/wallet-order-integration
+  workflow_dispatch:
+
+jobs:
+  wallet-postgres:
+    name: Wallet on PostgreSQL 16 (schema + parallel processes)
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_DB: orderpilot_concurrency_test
+          POSTGRES_USER: orderpilot_test
+          POSTGRES_PASSWORD: orderpilot_ci_only
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U orderpilot_test -d orderpilot_concurrency_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: mbstring, pdo_pgsql, pdo_sqlite, bcmath, intl, redis
+          coverage: none
+
+      - name: Install backend dependencies
+        working-directory: backend
+        run: composer install --no-interaction --prefer-dist --no-progress
+
+      - name: Point the pgsql.testing environment at the job's database
+        working-directory: backend
+        run: |
+          cat > .env.pgsql.testing <<'EOF'
+          APP_ENV=pgsql.testing
+          APP_KEY=base64:7iKmomQh9bjBsmWgN81aqH4Th4OZHLcoNrbWAogZ0tc=
+          DB_CONNECTION=pgsql
+          DB_HOST=127.0.0.1
+          DB_PORT=5432
+          DB_DATABASE=orderpilot_concurrency_test
+          DB_USERNAME=orderpilot_test
+          DB_PASSWORD=orderpilot_ci_only
+          CACHE_STORE=array
+          QUEUE_CONNECTION=sync
+          SESSION_DRIVER=array
+          MAIL_MAILER=array
+          EOF
+
+      - name: Run every migration on PostgreSQL
+        working-directory: backend
+        run: php artisan migrate --force --env=pgsql.testing
+
+      - name: Wallet tables exist as designed
+        working-directory: backend
+        env:
+          PGPASSWORD: orderpilot_ci_only
+        run: |
+          psql --host 127.0.0.1 --username orderpilot_test --dbname orderpilot_concurrency_test --set ON_ERROR_STOP=1 \
+            --command "\d wallet_transactions" --command "\d wallet_reservations" --command "\d wallet_topups" --command "\d business_wallets"
+
+      - name: Wallet and top-up races across real processes
+        working-directory: backend
+        run: php vendor/bin/phpunit -c phpunit.pgsql.xml --filter PostgresWalletConcurrencyTest
