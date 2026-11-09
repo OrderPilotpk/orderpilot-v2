@@ -261,11 +261,26 @@ class PostgresWalletConcurrencyTest extends TestCase
     public function test_parallel_orders_refresh_a_stale_restaurant_to_one_new_pricing_version(): void
     {
         DB::table('payg_pricing_settings')->delete();
-        [$business] = $this->business();
-        $approved = now()->subDays(40);
-        app(CommercialPricingProvisioner::class)->applyPlatformTemplate($business, $approved, $approved->copy()->addDays(14));
         $admin = User::factory()->create(['is_superadmin' => true]);
-        app(PaygPricingSettingsService::class)->update(['commission_basis_points' => 640, 'max_fee_minor' => 7500, 'minimum_topup_minor' => 50000], 'Make it stale', (string) $admin->id);
+        $settings = app(PaygPricingSettingsService::class);
+
+        // A genuinely NEW restaurant (no prepaid mode and no billing history yet), so the normal approval provisioner makes it
+        // prepaid and gives it its first PAYG price. (The shared business() helper already assigns prepaid mode, which would stop
+        // the provisioner from treating the restaurant as new.)
+        $business = Business::create(['name' => 'PG Stale '.uniqid(), 'slug' => 'pg-stale-'.uniqid(), 'type' => 'restaurant', 'phone' => '+923001234567', 'currency' => 'PKR', 'is_active' => true, 'approval_status' => 'approved']);
+        $approved = now()->subDays(40);
+        $outcome = app(CommercialPricingProvisioner::class)->applyPlatformTemplate($business, $approved, $approved->copy()->addDays(14));
+
+        $this->assertSame(CommercialPricingProvisioner::APPLIED, $outcome, 'The approval provisioner must price the new restaurant.');
+        $this->assertTrue(DB::table('business_billing_modes')->where('business_id', $business->id)->where('mode', 'prepaid_payg')->exists(), 'The new restaurant must be prepaid.');
+        $initial = DB::table('business_billing_pricing_versions')->where('business_id', $business->id)->where('pricing_source', 'payg_global')->get();
+        $this->assertCount(1, $initial, 'Exactly one initial global PAYG version must exist before the race.');
+        $this->assertNull($initial[0]->payg_settings_version_id, 'The initial version must come from the launch-default terms.');
+        $this->assertSame([300, 7500], [(int) $initial[0]->rate_basis_points, (int) $initial[0]->maximum_fee_minor]);
+
+        // Change the global terms so the restaurant's version is out of date, and check the new terms are in force before the workers start.
+        $settings->update(['commission_basis_points' => 640, 'max_fee_minor' => 7500, 'minimum_topup_minor' => 50000], 'Make it stale', (string) $admin->id);
+        $this->assertSame(640, $settings->effectiveAt(now())->commissionBasisPoints, 'The new terms must be effective before the workers start.');
 
         $results = $this->workers(array_fill(0, 6, ['action' => 'payg_refresh', 'business_id' => $business->id]));
 
