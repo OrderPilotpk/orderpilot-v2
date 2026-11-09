@@ -4,6 +4,7 @@ namespace App\Domain\Agent\Restaurant;
 
 use App\Domain\Agent\Tools\ToolContext;
 use App\Domain\AI\Services\ServerIssuedAuthorizationContext;
+use App\Domain\CommercialBilling\CommercialOrderRestrictedException;
 use App\Domain\Restaurant\Services\RestaurantOrderService;
 use App\Models\AgentConfirmationRequest;
 use App\Models\AgentTransaction;
@@ -248,6 +249,10 @@ class CheckoutService
                     'agent-confirm:'.$request->id,
                     ServerIssuedAuthorizationContext::issue($context->businessId(), $context->conversationId(), ServerIssuedAuthorizationContext::OP_SYSTEM_ORDER),
                 );
+            } catch (CommercialOrderRestrictedException $e) {
+                // Ordering is unavailable for this restaurant right now (for example its prepaid wallet cannot hold the order's
+                // commission). Nothing persists; the customer is told only the safe message.
+                throw new DraftChangeRejected(CommercialOrderRestrictedException::ERROR_CODE, CommercialOrderRestrictedException::SAFE_MESSAGE);
             } catch (InvalidArgumentException $e) {
                 // Business rules (closed, minimum order, unavailable item) reject the commit; nothing persists.
                 $code = Str::before($e->getMessage(), ':');

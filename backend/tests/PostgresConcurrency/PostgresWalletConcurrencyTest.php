@@ -5,10 +5,14 @@ namespace Tests\PostgresConcurrency;
 use App\Domain\CommercialBilling\BillingModeService;
 use App\Domain\CommercialBilling\CommercialPricingProvisioner;
 use App\Domain\CommercialBilling\Payg\PaygPricingSettingsService;
+use App\Domain\CommercialBilling\Wallet\WalletOrderLifecycle;
 use App\Domain\CommercialBilling\Wallet\WalletService;
 use App\Domain\CommercialBilling\Wallet\WalletTopUpService;
 use App\Models\Business;
 use App\Models\BusinessWallet;
+use App\Models\Customer;
+use App\Models\RestaurantOrder;
+use App\Models\RestaurantOrderItem;
 use App\Models\User;
 use App\Models\WalletReservation;
 use App\Models\WalletTopUp;
@@ -291,7 +295,79 @@ class PostgresWalletConcurrencyTest extends TestCase
         DB::table('payg_pricing_settings')->delete();
     }
 
+    public function test_parallel_orders_never_hold_more_commission_than_the_wallet_has(): void
+    {
+        [$business] = $this->fundedBusiness(25_000); // three holds of 7,500 fit
+        $orders = collect(range(1, 8))->map(fn () => $this->walletOrder($business, 'confirmed'));
+
+        $results = $this->workers($orders->map(fn ($order) => ['action' => 'reserve_order', 'order_id' => (string) $order->id])->all());
+
+        $this->assertCount(3, collect($results)->where('ok', true), json_encode($results));
+        $this->assertTrue(collect($results)->where('ok', false)->every(fn (array $r) => str_contains((string) $r['error'], 'WALLET_INSUFFICIENT_FUNDS')), json_encode($results));
+        $summary = app(WalletService::class)->summary($business->id);
+        $this->assertSame([25_000, 22_500], [$summary['balance_minor'], $summary['reserved_minor']]);
+        $this->assertTrue(app(WalletService::class)->verifyIntegrity($business->id)['ok']);
+    }
+
+    public function test_parallel_duplicate_completions_take_the_commission_once(): void
+    {
+        [$business] = $this->fundedBusiness(50_000);
+        $order = $this->walletOrder($business, 'new');
+        app(WalletOrderLifecycle::class)->reserveForOrder($order);
+        $order->update(['status' => 'ready']);
+
+        $results = $this->workers(array_fill(0, 6, ['action' => 'complete_order', 'order_id' => (string) $order->id]));
+
+        $this->assertTrue(collect($results)->every(fn (array $r) => $r['ok'] === true && $r['result']['status'] === 'completed'), json_encode($results));
+        $this->assertSame(1, WalletTransaction::withoutGlobalScopes()->where('business_id', $business->id)->where('type', 'debit')->count());
+        $this->assertSame(1, DB::table('order_billing_entries')->where('restaurant_order_id', $order->id)->where('billing_status', 'charged')->count());
+        $summary = app(WalletService::class)->summary($business->id);
+        $this->assertSame([42_500, 0], [$summary['balance_minor'], $summary['reserved_minor']]);
+        $this->assertTrue(app(WalletService::class)->verifyIntegrity($business->id)['ok']);
+    }
+
+    public function test_parallel_duplicate_cancellations_release_once_and_completion_races_cancellation_cleanly(): void
+    {
+        [$business] = $this->fundedBusiness(50_000);
+        $lifecycle = app(WalletOrderLifecycle::class);
+
+        $cancelled = $this->walletOrder($business, 'new');
+        $lifecycle->reserveForOrder($cancelled);
+        $results = $this->workers(array_fill(0, 6, ['action' => 'cancel_order', 'order_id' => (string) $cancelled->id]));
+        $this->assertTrue(collect($results)->every(fn (array $r) => $r['ok'] === true), json_encode($results));
+        $this->assertSame(1, WalletTransaction::withoutGlobalScopes()->where('business_id', $business->id)->where('type', 'release')->count());
+
+        $contested = $this->walletOrder($business, 'new');
+        $lifecycle->reserveForOrder($contested);
+        $contested->update(['status' => 'ready']);
+        $race = $this->workers([
+            ['action' => 'complete_order', 'order_id' => (string) $contested->id],
+            ['action' => 'cancel_order', 'order_id' => (string) $contested->id],
+        ]);
+
+        $this->assertCount(1, collect($race)->where('ok', true), json_encode($race));
+        // The first order's release is one release; the contested order adds exactly one more release OR exactly one debit.
+        $debits = WalletTransaction::withoutGlobalScopes()->where('business_id', $business->id)->where('type', 'debit')->count();
+        $releases = WalletTransaction::withoutGlobalScopes()->where('business_id', $business->id)->where('type', 'release')->count();
+        $this->assertSame(2, $debits + $releases, 'The contested order must end either charged or released, never both and never neither.');
+        $this->assertSame(0, app(WalletService::class)->summary($business->id)['reserved_minor']);
+        $this->assertTrue(app(WalletService::class)->verifyIntegrity($business->id)['ok']);
+    }
+
     // --------------------------------------------------------------------------------------------------------------
+
+    private function walletOrder(Business $business, string $status): RestaurantOrder
+    {
+        $customer = Customer::create(['business_id' => $business->id, 'name' => 'PG Customer', 'phone' => '+92300'.random_int(1000000, 9999999)]);
+        $order = RestaurantOrder::create([
+            'business_id' => $business->id, 'order_number' => 'PGO-'.uniqid(), 'customer_id' => $customer->id, 'status' => $status,
+            'fulfillment_type' => 'pickup', 'subtotal' => '5000.00', 'delivery_fee' => '0.00', 'discount' => '0.00', 'total' => '5000.00',
+            'payment_method' => 'cod', 'payment_status' => 'pending', 'source' => 'whatsapp_ai', 'is_test' => false, 'placed_at' => now()->subMinutes(5),
+        ]);
+        RestaurantOrderItem::create(['restaurant_order_id' => $order->id, 'item_name_snapshot' => 'Feast', 'unit_price' => '5000.00', 'quantity' => 1, 'variant_price_adjustment' => '0.00', 'line_total' => '5000.00']);
+
+        return $order->fresh('items');
+    }
 
     /** @param array<int, array<string, mixed>> $jobs @return array<int, array<string, mixed>> */
     private function workers(array $jobs): array

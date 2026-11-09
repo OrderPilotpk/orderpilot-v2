@@ -4,9 +4,12 @@ use App\Domain\CommercialBilling\BillingModeService;
 use App\Domain\CommercialBilling\CommercialPaymentService;
 use App\Domain\CommercialBilling\Payg\PaygPricingResolver;
 use App\Domain\CommercialBilling\Payg\PaygPricingSettingsService;
+use App\Domain\CommercialBilling\Wallet\WalletOrderLifecycle;
 use App\Domain\CommercialBilling\Wallet\WalletService;
 use App\Domain\CommercialBilling\Wallet\WalletTopUpService;
+use App\Domain\Restaurant\Services\RestaurantOrderActionService;
 use App\Models\Business;
+use App\Models\RestaurantOrder;
 use Illuminate\Contracts\Console\Kernel;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
@@ -108,6 +111,24 @@ try {
             $version = app(PaygPricingResolver::class)->versionForNewOrder($business, now());
 
             return ['version_id' => $version->id];
+        })(),
+        'reserve_order' => (function () use ($payload) {
+            $order = RestaurantOrder::withoutGlobalScopes()->findOrFail($payload['order_id']);
+            $out = app(WalletOrderLifecycle::class)->reserveForOrder($order);
+
+            return ['reservation_id' => $out['reservation']->id ?? null];
+        })(),
+        'complete_order' => (function () use ($payload) {
+            $order = RestaurantOrder::withoutGlobalScopes()->findOrFail($payload['order_id']);
+            $done = app(RestaurantOrderActionService::class)->complete($order);
+
+            return ['status' => $done->status];
+        })(),
+        'cancel_order' => (function () use ($payload) {
+            $order = RestaurantOrder::withoutGlobalScopes()->findOrFail($payload['order_id']);
+            $done = app(RestaurantOrderActionService::class)->cancel($order, 'Parallel cancellation');
+
+            return ['status' => $done->status];
         })(),
         default => throw new InvalidArgumentException('Unknown wallet worker action.'),
     };

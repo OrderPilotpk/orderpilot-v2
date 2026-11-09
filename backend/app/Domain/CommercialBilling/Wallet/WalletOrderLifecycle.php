@@ -204,6 +204,20 @@ final class WalletOrderLifecycle
         return $fee;
     }
 
+    /** The funds currently held for this order, or null when none are held (no hold, or it is already settled or released). */
+    public function activeHold(RestaurantOrder $order): ?WalletReservation
+    {
+        $reservation = $this->reservationFor($order);
+
+        return $reservation && $reservation->status === WalletReservation::STATUS_ACTIVE ? $reservation : null;
+    }
+
+    /** Whether the order has any hold at all, whatever became of it (it is then on the wallet path for good). */
+    public function hasHold(RestaurantOrder $order): bool
+    {
+        return $this->reservationFor($order) !== null;
+    }
+
     private function reservationFor(RestaurantOrder $order): ?WalletReservation
     {
         return WalletReservation::withoutGlobalScopes()

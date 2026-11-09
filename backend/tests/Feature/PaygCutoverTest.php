@@ -117,8 +117,9 @@ class PaygCutoverTest extends TestCase
         $business = $this->legacyBusiness();
         $this->modes->assignToNewBusiness($business);
         $this->pricing($business);
+        // A prepaid restaurant's web order is free under PAYG: its fee record is excluded, never charged to anyone.
         $entry = $this->chargedOrder($business, now());
-        $this->assertSame(OrderBillingEntry::STATUS_CHARGED, $entry->billing_status);
+        $this->assertSame([OrderBillingEntry::STATUS_EXCLUDED, 'prepaid_source_free', 0], [$entry->billing_status, $entry->exclusion_reason, $entry->fee_amount_minor]);
 
         $statements = app(CommercialStatementService::class);
         $start = now()->startOfDay();
@@ -184,10 +185,12 @@ class PaygCutoverTest extends TestCase
         $order = $this->openOrder($business, 1_000, 'whatsapp_ai');
         $this->assertThrowsAny(WalletInsufficientFundsException::class, fn () => $lifecycle->reserveForOrder($order));
 
-        // An order completed without a hold still produces a fee record, but that fee is never a statement, claim or adjustment.
+        // An order completed without a hold is not quietly free and not a postpaid debt either: its fee record waits for review,
+        // the SuperAdmin is told, and nothing weekly appears.
         $order->update(['status' => 'completed', 'completed_at' => now()]);
         $entry = app(CommercialOrderBillingService::class)->process($order->id);
-        $this->assertSame(OrderBillingEntry::STATUS_CHARGED, $entry->billing_status);
+        $this->assertSame([OrderBillingEntry::STATUS_PENDING, 'wallet_hold_missing'], [$entry->billing_status, $entry->exclusion_reason]);
+        $this->assertTrue(DB::table('business_incidents')->where('business_id', $business->id)->where('kind', 'wallet_settlement')->exists());
         $start = now()->startOfDay();
         $this->assertThrowsAccounting('COMMERCIAL_PAYG_NO_STATEMENTS', fn () => app(CommercialStatementService::class)->generateDraft($business->id, $start, $start->copy()->addDay()));
 

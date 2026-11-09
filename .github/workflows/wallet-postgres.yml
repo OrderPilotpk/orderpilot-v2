@@ -10,6 +10,7 @@ on:
       - feat/prepaid-wallet-foundation
       - feat/wallet-topups
       - feat/payg-dynamic-pricing
+      - feat/wallet-order-integration
   workflow_dispatch:
 
 jobs:
