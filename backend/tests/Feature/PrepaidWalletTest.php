@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Domain\CommercialBilling\BillingModeService;
 use App\Domain\CommercialBilling\CommercialAccountingException;
 use App\Domain\CommercialBilling\CommercialOrderBillingService;
 use App\Domain\CommercialBilling\CommercialPricingVersionService;
@@ -657,7 +658,7 @@ class PrepaidWalletTest extends TestCase
         $this->assertSame(6_000, $lifecycle->settleForOrder($order->fresh(), $entry)['transaction']->amount_minor);
     }
 
-    public function test_a_refunded_wallet_order_never_reaches_a_weekly_statement_while_legacy_orders_still_do(): void
+    public function test_a_refunded_wallet_order_is_never_on_a_statement_and_a_prepaid_restaurant_gets_no_statements_at_all(): void
     {
         $this->pricing($this->business, rate: 300, maxFeeMinor: 7_500);
         $lifecycle = app(WalletOrderLifecycle::class);
@@ -671,18 +672,20 @@ class PrepaidWalletTest extends TestCase
         $lifecycle->reverseSettlement($prepaid->fresh(), 'Customer refunded');
         $this->assertFalse($this->wallet->orderIsChargedToWallet($this->business->id, (string) $prepaid->id));
 
-        $legacy = $this->order($this->business, 1_000, 'completed');
-        app(CommercialOrderBillingService::class)->process($legacy->id);
-
         $start = now()->startOfDay();
-        $statement = app(CommercialStatementService::class)->generateDraft($this->business->id, $start, $start->copy()->addDay());
+        $statements = app(CommercialStatementService::class);
+        // The restaurant is prepaid: no statement is generated for it, so the refunded order cannot be owed again.
+        $this->assertRefused('COMMERCIAL_PAYG_NO_STATEMENTS', fn () => $statements->generateDraft($this->business->id, $start, $start->copy()->addDay()));
+        $this->assertSame(0, DB::table('business_billing_statements')->where('business_id', $this->business->id)->count());
 
-        // Only the legacy order is billed through the statement (PKR 30); the refunded wallet order is not, so it is not owed again.
-        $this->assertSame(1, $statement->billable_orders);
-        $this->assertSame(3_000, $statement->gross_fee_minor);
-        $finalized = app(CommercialStatementService::class)->finalize($statement, 'owner-1');
-        $this->assertSame(3_000, $finalized->gross_fee_minor);
-        $this->assertSame(0, DB::table('business_billing_statement_items')->where('order_billing_entry_id', $prepaidEntry->id)->count());
+        // A weekly-billed restaurant is unaffected: its order is on its statement exactly as before.
+        $legacy = $this->makeBusiness('legacy-statement', prepaid: false);
+        $this->pricing($legacy, rate: 300, maxFeeMinor: 7_500);
+        $legacyOrder = $this->order($legacy, 1_000, 'completed');
+        app(CommercialOrderBillingService::class)->process($legacyOrder->id);
+        $draft = $statements->generateDraft($legacy->id, $start, $start->copy()->addDay());
+        $this->assertSame(1, $draft->billable_orders);
+        $this->assertSame(3_000, $draft->gross_fee_minor);
     }
 
     public function test_a_cancelled_order_releases_once_and_repeated_calls_stay_idempotent(): void
@@ -774,12 +777,17 @@ class PrepaidWalletTest extends TestCase
         return $this->wallet->creditVerifiedTopUp($business->id, $topUp)['transaction'];
     }
 
-    private function makeBusiness(string $suffix): Business
+    private function makeBusiness(string $suffix, bool $prepaid = true): Business
     {
-        return Business::create([
+        $business = Business::create([
             'name' => 'Wallet '.$suffix.' '.uniqid(), 'slug' => 'wallet-'.$suffix.'-'.uniqid(), 'type' => 'restaurant',
             'phone' => '+923001234567', 'currency' => 'PKR', 'is_active' => true, 'approval_status' => 'approved',
         ]);
+        if ($prepaid) {
+            app(BillingModeService::class)->assignToNewBusiness($business);
+        }
+
+        return $business;
     }
 
     /** A top-up that a SuperAdmin verified (built directly, so these tests exercise the wallet only). @param array<string, mixed> $overrides */

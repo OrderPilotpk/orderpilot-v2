@@ -2,6 +2,7 @@
 
 namespace App\Domain\CommercialBilling\Wallet;
 
+use App\Domain\CommercialBilling\BillingModeService;
 use App\Domain\CommercialBilling\CommercialAccountingException;
 use App\Domain\CommercialBilling\CommercialMoney;
 use App\Domain\CommercialBilling\CommercialPricingVersionService;
@@ -43,6 +44,7 @@ final class WalletOrderLifecycle
         private readonly CommercialPricingVersionService $pricing,
         private readonly EligibleOrderValueCalculator $values,
         private readonly CommercialSourceNormalizer $sources,
+        private readonly BillingModeService $modes,
     ) {}
 
     /**
@@ -67,6 +69,8 @@ final class WalletOrderLifecycle
         if ($existing = $this->wallet->existingHold((string) $order->business_id, WalletService::SOURCE_ORDER, (string) $order->id)) {
             return $existing;
         }
+        // Only a prepaid restaurant's orders are charged to the wallet; a weekly-billed restaurant's orders go on its statement.
+        $this->modes->assertPrepaid((string) $order->business_id, 'WALLET_NOT_PREPAID', 'This restaurant is billed by weekly statement, so its orders cannot hold wallet funds.');
         if (! in_array($order->status, self::OPEN_STATUSES, true)) {
             throw new CommercialAccountingException("WALLET_ORDER_NOT_OPEN: An order in status '{$order->status}' cannot hold funds.");
         }

@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Domain\CommercialBilling\BillingModeService;
 use App\Domain\CommercialBilling\CommercialAccountingException;
 use App\Domain\CommercialBilling\CommercialPaymentService;
 use App\Domain\CommercialBilling\Wallet\WalletService;
@@ -122,13 +123,18 @@ class WalletTopUpTest extends TestCase
         $this->assertCount(2, Storage::disk('local')->allFiles());
     }
 
-    public function test_a_transaction_already_claimed_for_a_statement_cannot_also_fund_the_wallet(): void
+    public function test_a_transaction_a_weekly_billed_restaurant_claimed_for_a_statement_cannot_also_fund_a_wallet(): void
     {
-        [$owner, $business] = $this->businessWithMember('cross-flow');
-        app(CommercialPaymentService::class)->submit($business->id, ['amount_minor' => 100, 'currency' => 'PKR', 'payment_method' => 'easypaisa', 'external_reference' => 'TID-998877'], (string) $owner->id);
+        [$prepaidOwner, $prepaid] = $this->businessWithMember('cross-prepaid');
+        $legacy = Business::create(['name' => 'Legacy Co '.uniqid(), 'slug' => 'legacy-'.uniqid(), 'type' => 'restaurant', 'phone' => '+923001234567', 'currency' => 'PKR', 'is_active' => true, 'approval_status' => 'approved']);
+        app(CommercialPaymentService::class)->submit($legacy->id, ['amount_minor' => 100, 'currency' => 'PKR', 'payment_method' => 'easypaisa', 'external_reference' => 'TID-998877'], 'legacy-owner');
 
-        $this->submit($owner, $business, ['reference' => 'tid 998877', 'payment_method' => 'easypaisa'])->assertStatus(422);
+        $this->submit($prepaidOwner, $prepaid, ['reference' => 'tid 998877', 'payment_method' => 'easypaisa'])->assertStatus(422);
         $this->assertSame(0, WalletTopUp::withoutGlobalScopes()->count());
+
+        // And the other way round: a reference already claimed for a wallet cannot be used for a weekly statement payment.
+        $this->submit($prepaidOwner, $prepaid, ['reference' => 'WALLET-REF-5544', 'payment_method' => 'jazzcash'])->assertCreated();
+        $this->assertThrowsAccounting('COMMERCIAL_PAYMENT_REFERENCE_ALREADY_CLAIMED', fn () => app(CommercialPaymentService::class)->submit($legacy->id, ['amount_minor' => 100, 'currency' => 'PKR', 'payment_method' => 'jazzcash', 'external_reference' => 'wallet ref 5544'], 'legacy-owner'));
     }
 
     public function test_repeating_a_submission_returns_the_first_claim_and_a_different_claim_under_one_key_is_refused(): void
@@ -312,8 +318,10 @@ class WalletTopUpTest extends TestCase
         $this->actingAs($owner)->withHeader('X-Business-Id', $business->id)->getJson('/api/v1/billing/payments')->assertOk()->assertJsonPath('meta.total', 0);
         $this->actingAs($this->admin)->postJson('/api/v1/superadmin/commercial-billing/payments/'.$id.'/verify', ['allocations' => [['statement_id' => (string) Str::uuid(), 'amount_minor' => 50_000]]])->assertNotFound();
 
-        // And a statement payment submitted by the restaurant never touches the wallet.
-        $this->actingAs($owner)->withHeader('X-Business-Id', $business->id)->postJson('/api/v1/billing/payments', ['amount_minor' => 70_000, 'currency' => 'PKR', 'payment_method' => 'raast', 'external_reference' => 'STATEMENT-1'])->assertCreated();
+        // A prepaid restaurant cannot submit a statement payment at all, and the wallet is untouched.
+        $this->actingAs($owner)->withHeader('X-Business-Id', $business->id)->postJson('/api/v1/billing/payments', ['amount_minor' => 70_000, 'currency' => 'PKR', 'payment_method' => 'raast', 'external_reference' => 'STATEMENT-1'])
+            ->assertStatus(422)->assertJsonPath('message', fn ($m) => str_contains($m, 'COMMERCIAL_PAYG_NO_STATEMENT_PAYMENTS'));
+        $this->assertDatabaseCount('commercial_payments', 0);
         $this->assertSame(50_000, app(WalletService::class)->summary($business->id)['balance_minor']);
         $this->assertSame(1, WalletTransaction::withoutGlobalScopes()->count());
     }
@@ -329,6 +337,8 @@ class WalletTopUpTest extends TestCase
         ]);
         $owner = User::factory()->create();
         BusinessMember::create(['business_id' => $business->id, 'user_id' => $owner->id, 'role' => 'owner', 'is_active' => true]);
+        // A new restaurant is prepaid from its approval.
+        app(BillingModeService::class)->assignToNewBusiness($business);
 
         return [$owner, $business];
     }

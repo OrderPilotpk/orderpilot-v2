@@ -48,6 +48,9 @@ final class CommercialStatementService
                 return $statement;
             }
 
+            // A restaurant that pays from its prepaid wallet never gets a weekly statement (an old finalized one stays readable).
+            app(BillingModeService::class)->assertLegacyBilling($businessId, 'COMMERCIAL_PAYG_NO_STATEMENTS', 'This restaurant pays from its prepaid wallet, so weekly statements are not generated.');
+
             if (! $statement) {
                 try {
                     $statement = BusinessBillingStatement::withoutGlobalScopes()->create([
@@ -100,6 +103,7 @@ final class CommercialStatementService
                 if ($current->statement_status !== BusinessBillingStatement::STATUS_OPEN) {
                     throw new CommercialAccountingException('COMMERCIAL_STATEMENT_NOT_OPEN: Only open statements can be finalized.');
                 }
+                app(BillingModeService::class)->assertLegacyBilling($businessId, 'COMMERCIAL_PAYG_NO_STATEMENTS', 'This restaurant pays from its prepaid wallet, so weekly statements are not finalized.');
 
                 $entries = $this->entriesForPeriod($current, false, true);
                 $claimed = BusinessBillingStatementItem::withoutGlobalScopes()
@@ -252,6 +256,11 @@ final class CommercialStatementService
 
     private function entriesForPeriod(BusinessBillingStatement $statement, bool $excludeClaimed = true, bool $lock = false): Collection
     {
+        // Defence in depth: a prepaid restaurant's fees are charged to the wallet only, never to a statement.
+        if (app(BillingModeService::class)->isPrepaid((string) $statement->business_id)) {
+            return new Collection;
+        }
+
         $query = OrderBillingEntry::withoutGlobalScopes()
             ->with('order')
             ->where('business_id', $statement->business_id)

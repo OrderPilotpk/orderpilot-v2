@@ -17,6 +17,7 @@ use Throwable;
  * - From the end of the trial the template rate applies.
  * - A restaurant that already has any pricing version is never touched: a price set by hand always wins.
  * - If the template is not configured nothing is created and the caller is told, so the SuperAdmin can set it.
+ * - A new restaurant (no billing history) is also put on prepaid billing here; see BillingModeService.
  */
 final class CommercialPricingProvisioner
 {
@@ -31,11 +32,19 @@ final class CommercialPricingProvisioner
     public function __construct(
         private readonly CommercialPlatformPolicyService $policy,
         private readonly CommercialPricingVersionService $pricing,
+        private readonly BillingModeService $modes,
     ) {}
 
     /** @return self::APPLIED|self::ALREADY_PRICED|self::TEMPLATE_NOT_CONFIGURED|self::FAILED */
     public function applyPlatformTemplate(Business $business, CarbonInterface $approvedAt, CarbonInterface $trialEndsAt, ?string $actorId = null): string
     {
+        // Every newly approved restaurant pays from the prepaid wallet; an existing account (any billing history) is left alone.
+        try {
+            $this->modes->assignToNewBusiness($business, $actorId);
+        } catch (Throwable $exception) {
+            Log::error('Prepaid billing mode could not be assigned after approval.', ['business_id' => $business->id, 'error' => class_basename($exception).': '.$exception->getMessage()]);
+        }
+
         $template = $this->policy->getPolicyView()['pricing_template'];
         if (! $template['configured']) {
             return self::TEMPLATE_NOT_CONFIGURED;

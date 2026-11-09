@@ -6,6 +6,7 @@ use App\Models\Business;
 use App\Models\BusinessBillingStatement;
 use App\Models\CommercialPayment;
 use App\Models\CommercialPaymentAllocation;
+use App\Models\WalletTopUp;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
@@ -21,6 +22,9 @@ final class CommercialPaymentService
     /** @param array<string, mixed> $attributes */
     public function submit(string $businessId, array $attributes, string $actorId): CommercialPayment
     {
+        // Weekly-statement payments belong to the old billing only. A prepaid restaurant tops up its wallet instead.
+        app(BillingModeService::class)->assertLegacyBilling($businessId, 'COMMERCIAL_PAYG_NO_STATEMENT_PAYMENTS', 'This restaurant pays from its prepaid wallet. Add funds with a wallet top-up instead.');
+
         $amountMinor = (int) ($attributes['amount_minor'] ?? 0);
         if ($amountMinor <= 0) {
             throw new InvalidArgumentException('COMMERCIAL_PAYMENT_AMOUNT_INVALID: Payment amount must be positive minor units.');
@@ -35,6 +39,16 @@ final class CommercialPaymentService
         }
         $key = $this->normalizedNullableString($attributes['idempotency_key'] ?? null);
         $externalReference = $this->normalizedNullableString($attributes['external_reference'] ?? null);
+
+        // The one remaining way the same bank transaction could be credited twice: a weekly-billed restaurant's statement
+        // payment that uses a reference already claimed for a prepaid wallet top-up (the other direction is checked by the
+        // top-up). Prepaid restaurants cannot submit statement payments at all, so this single check is all that is needed.
+        if ($externalReference !== null) {
+            $referenceKey = $method.':'.strtoupper((string) preg_replace('/[^A-Za-z0-9]/', '', $externalReference));
+            if (WalletTopUp::withoutGlobalScopes()->where('reference_key', $referenceKey)->exists()) {
+                throw new CommercialAccountingException('COMMERCIAL_PAYMENT_REFERENCE_ALREADY_CLAIMED: This payment reference was already submitted.');
+            }
+        }
 
         try {
             return DB::transaction(function () use ($businessId, $attributes, $actorId, $amountMinor, $currency, $method, $key, $externalReference): CommercialPayment {
@@ -116,6 +130,7 @@ final class CommercialPaymentService
             if ($payment->status !== CommercialPayment::STATUS_PENDING) {
                 throw new CommercialAccountingException('COMMERCIAL_PAYMENT_NOT_PENDING: Only pending payments can be verified.');
             }
+            app(BillingModeService::class)->assertLegacyBilling((string) $payment->business_id, 'COMMERCIAL_PAYG_NO_STATEMENT_PAYMENTS', 'This restaurant pays from its prepaid wallet; a statement payment cannot be verified.');
             if ($normalized->sum('amount_minor') !== (int) $payment->amount_minor) {
                 throw new CommercialAccountingException('COMMERCIAL_PAYMENT_ALLOCATION_TOTAL_MISMATCH: Allocations must equal the payment amount.');
             }

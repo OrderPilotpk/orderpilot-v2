@@ -2,6 +2,7 @@
 
 namespace App\Domain\CommercialBilling\Wallet;
 
+use App\Domain\CommercialBilling\BillingModeService;
 use App\Domain\CommercialBilling\CommercialAccountingException;
 use App\Domain\CommercialBilling\CommercialAuditService;
 use App\Domain\CommercialBilling\CommercialMoney;
@@ -32,6 +33,7 @@ final class WalletTopUpService
         private readonly WalletTopUpPolicy $policy,
         private readonly CommercialPaymentProofStorageService $storage,
         private readonly CommercialAuditService $audit,
+        private readonly BillingModeService $modes,
     ) {}
 
     /**
@@ -42,6 +44,8 @@ final class WalletTopUpService
      */
     public function submit(Business $business, array $attributes, UploadedFile $proof, string $actorId): WalletTopUp
     {
+        $this->modes->assertPrepaid((string) $business->id, 'WALLET_TOPUP_NOT_PREPAID', 'This restaurant still pays by weekly statement. Wallet top-ups are for prepaid restaurants.');
+
         $amount = (int) ($attributes['amount_minor'] ?? 0);
         $currency = strtoupper(trim((string) ($attributes['currency'] ?? WalletService::CURRENCY)));
         if ($currency !== WalletService::CURRENCY) {
@@ -135,6 +139,7 @@ final class WalletTopUpService
             if ((string) $topUp->submitted_by_id === $actorId) {
                 throw new CommercialAccountingException('WALLET_TOPUP_SELF_VERIFIED: A top-up cannot be verified by the person who submitted it.');
             }
+            $this->modes->assertPrepaid((string) $topUp->business_id, 'WALLET_TOPUP_NOT_PREPAID', 'The restaurant is not on prepaid billing, so money cannot be credited to a wallet it cannot use.');
 
             $topUp->update(['status' => WalletTopUp::STATUS_VERIFIED, 'verified_at' => now(), 'verified_by_type' => 'user', 'verified_by_id' => $actorId]);
             $credit = $this->wallet->creditVerifiedTopUp((string) $topUp->business_id, $topUp);

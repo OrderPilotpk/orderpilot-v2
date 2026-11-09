@@ -2,6 +2,7 @@
 
 namespace Tests\PostgresConcurrency;
 
+use App\Domain\CommercialBilling\BillingModeService;
 use App\Domain\CommercialBilling\Wallet\WalletService;
 use App\Domain\CommercialBilling\Wallet\WalletTopUpService;
 use App\Models\Business;
@@ -27,7 +28,7 @@ class PostgresWalletConcurrencyTest extends TestCase
         parent::setUp();
         $this->assertSame('pgsql', config('database.default'), 'PostgreSQL suite refused a non-pgsql connection.');
         $this->assertSame('orderpilot_concurrency_test', config('database.connections.pgsql.database'), 'PostgreSQL suite refused a non-disposable database.');
-        $this->assertTrue(Schema::hasTable('wallet_transactions') && Schema::hasTable('wallet_topups'), 'Run the migrations on the disposable database first.');
+        $this->assertTrue(Schema::hasTable('wallet_transactions') && Schema::hasTable('wallet_topups') && Schema::hasTable('business_billing_modes'), 'Run the migrations on the disposable database first.');
 
         if (! Schema::hasTable('wallet_worker_barriers')) {
             Schema::create('wallet_worker_barriers', function (Blueprint $table) {
@@ -41,7 +42,7 @@ class PostgresWalletConcurrencyTest extends TestCase
 
     public function test_the_wallet_schema_has_the_unique_constraints_the_accounting_relies_on(): void
     {
-        $definitions = collect(DB::select("SELECT conrelid::regclass::text AS tbl, pg_get_constraintdef(oid) AS def FROM pg_constraint WHERE contype = 'u' AND conrelid::regclass::text IN ('wallet_transactions','wallet_reservations','wallet_topups','business_wallets')"))
+        $definitions = collect(DB::select("SELECT conrelid::regclass::text AS tbl, pg_get_constraintdef(oid) AS def FROM pg_constraint WHERE contype = 'u' AND conrelid::regclass::text IN ('wallet_transactions','wallet_reservations','wallet_topups','business_wallets','business_billing_modes')"))
             ->map(fn ($row) => $row->tbl.': '.$row->def)->all();
 
         foreach ([
@@ -53,6 +54,7 @@ class PostgresWalletConcurrencyTest extends TestCase
             'wallet_topups: UNIQUE (proof_key)',
             'wallet_topups: UNIQUE (business_id, idempotency_key)',
             'business_wallets: UNIQUE (business_id)',
+            'business_billing_modes: UNIQUE (business_id)',
         ] as $expected) {
             $this->assertContains($expected, $definitions, "Missing PostgreSQL constraint: {$expected}");
         }
@@ -234,6 +236,8 @@ class PostgresWalletConcurrencyTest extends TestCase
             'name' => 'PG Wallet '.uniqid(), 'slug' => 'pg-wallet-'.uniqid(), 'type' => 'restaurant',
             'phone' => '+923001234567', 'currency' => 'PKR', 'is_active' => true, 'approval_status' => 'approved',
         ]);
+
+        app(BillingModeService::class)->assignToNewBusiness($business);
 
         return [$business, User::factory()->create(['is_superadmin' => false]), User::factory()->create(['is_superadmin' => true])];
     }

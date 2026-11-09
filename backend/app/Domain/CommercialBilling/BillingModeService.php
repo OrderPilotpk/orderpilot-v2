@@ -1,0 +1,161 @@
+<?php
+
+namespace App\Domain\CommercialBilling;
+
+use App\Models\Business;
+use App\Models\BusinessBillingMode;
+use App\Models\BusinessBillingPricingVersion;
+use App\Models\BusinessBillingStatement;
+use App\Models\CommercialPayment;
+use App\Models\OrderBillingEntry;
+use App\Models\RestaurantOrder;
+use App\Models\User;
+use Illuminate\Database\QueryException;
+use Illuminate\Support\Facades\DB;
+
+/**
+ * The one answer to "how does this restaurant pay OrderPilot?"
+ *
+ *  - prepaid_payg   : a row exists in business_billing_modes. Fees are paid from the prepaid wallet. No weekly statement is
+ *                     ever generated, no statement payment is accepted, and no wallet fee ever becomes a postpaid debt.
+ *  - legacy_weekly  : no row. The original weekly billing keeps working unchanged for the restaurant's history and
+ *                     collection. The wallet is closed to it, so one order can never be charged twice.
+ *
+ * Every new restaurant is prepaid (assigned when it is approved). An existing restaurant stays legacy until a SuperAdmin
+ * switches it, and only when it owes nothing and nothing is waiting to be billed: nothing is written off or converted.
+ */
+final class BillingModeService
+{
+    public function isPrepaid(string $businessId): bool
+    {
+        return BusinessBillingMode::query()->where('business_id', $businessId)->where('mode', BusinessBillingMode::MODE_PREPAID)->exists();
+    }
+
+    public function modeFor(string $businessId): string
+    {
+        return $this->isPrepaid($businessId) ? BusinessBillingMode::MODE_PREPAID : BusinessBillingMode::MODE_LEGACY;
+    }
+
+    /** Throws when the restaurant is prepaid: used by every legacy weekly-billing write path. */
+    public function assertLegacyBilling(string $businessId, string $code, string $message): void
+    {
+        if ($this->isPrepaid($businessId)) {
+            throw new CommercialAccountingException($code.': '.$message);
+        }
+    }
+
+    /** Throws unless the restaurant is prepaid: used by every wallet path. */
+    public function assertPrepaid(string $businessId, string $code, string $message): void
+    {
+        if (! $this->isPrepaid($businessId)) {
+            throw new CommercialAccountingException($code.': '.$message);
+        }
+    }
+
+    /**
+     * Puts a newly approved restaurant on prepaid billing. A restaurant that already has any billing history (a price,
+     * a statement, a fee record or a payment) is an existing account and is left exactly as it is. Idempotent.
+     */
+    public function assignToNewBusiness(Business $business, ?string $actorId = null): ?BusinessBillingMode
+    {
+        if ($this->isPrepaid((string) $business->id) || $this->hasBillingHistory((string) $business->id)) {
+            return null;
+        }
+
+        try {
+            return DB::transaction(fn () => BusinessBillingMode::query()->create([
+                'business_id' => $business->id, 'mode' => BusinessBillingMode::MODE_PREPAID, 'source' => BusinessBillingMode::SOURCE_NEW,
+                'effective_from' => now(), 'set_by_id' => $actorId, 'reason' => 'New restaurant: prepaid pay-as-you-go from approval',
+            ]));
+        } catch (QueryException $exception) {
+            if (! $this->isUniqueViolation($exception)) {
+                throw $exception;
+            }
+
+            return null;
+        }
+    }
+
+    public function hasBillingHistory(string $businessId): bool
+    {
+        return BusinessBillingPricingVersion::withoutGlobalScopes()->where('business_id', $businessId)->exists()
+            || BusinessBillingStatement::withoutGlobalScopes()->where('business_id', $businessId)->exists()
+            || OrderBillingEntry::withoutGlobalScopes()->where('business_id', $businessId)->exists()
+            || CommercialPayment::withoutGlobalScopes()->where('business_id', $businessId)->exists();
+    }
+
+    /**
+     * What a legacy restaurant still owes or has waiting. A restaurant can move to prepaid only when every number is zero,
+     * because moving it would otherwise strand or hide money: nothing here is ever cancelled or written off.
+     *
+     * @return array{eligible: bool, business_id: string, mode: string, blockers: array<string, int>, outstanding_minor: int, unbilled_fee_minor: int}
+     */
+    public function readiness(string $businessId): array
+    {
+        $statements = BusinessBillingStatement::withoutGlobalScopes()->where('business_id', $businessId);
+        $outstanding = (clone $statements)->where('statement_status', BusinessBillingStatement::STATUS_FINALIZED)->where('outstanding_minor', '>', 0);
+        $unbilled = OrderBillingEntry::withoutGlobalScopes()->where('business_id', $businessId)
+            ->where('billing_status', OrderBillingEntry::STATUS_CHARGED)->whereDoesntHave('statementItem');
+
+        $blockers = [
+            'open_statements' => (clone $statements)->where('statement_status', '!=', BusinessBillingStatement::STATUS_FINALIZED)->count(),
+            'finalized_statements_with_balance' => (clone $outstanding)->count(),
+            'payment_claims_awaiting_verification' => CommercialPayment::withoutGlobalScopes()->where('business_id', $businessId)->where('status', CommercialPayment::STATUS_PENDING)->count(),
+            'fees_not_yet_on_a_statement' => (clone $unbilled)->count(),
+            'fee_records_needing_review' => OrderBillingEntry::withoutGlobalScopes()->where('business_id', $businessId)->where('billing_status', OrderBillingEntry::STATUS_PENDING)->count(),
+            'completed_orders_without_a_fee_record' => RestaurantOrder::withoutGlobalScopes()->where('business_id', $businessId)->where('status', 'completed')->where('is_test', false)
+                ->whereNotExists(fn ($query) => $query->select(DB::raw(1))->from('order_billing_entries')->whereColumn('order_billing_entries.restaurant_order_id', 'restaurant_orders.id'))->count(),
+        ];
+
+        return [
+            'eligible' => array_sum($blockers) === 0,
+            'business_id' => $businessId,
+            'mode' => $this->modeFor($businessId),
+            'blockers' => $blockers,
+            'outstanding_minor' => (int) (clone $outstanding)->sum('outstanding_minor'),
+            'unbilled_fee_minor' => (int) (clone $unbilled)->sum('fee_amount_minor'),
+        ];
+    }
+
+    /**
+     * Moves an existing restaurant to prepaid billing, one way. Refused with the full list of what is still owed or pending
+     * unless there is nothing: no statement open, nothing outstanding, no payment waiting, no fee waiting to be billed.
+     */
+    public function switchToPrepaid(string $businessId, string $actorId, string $reason): BusinessBillingMode
+    {
+        $actor = User::query()->find($actorId);
+        if (! $actor || ! $actor->is_superadmin) {
+            throw new CommercialAccountingException('COMMERCIAL_BILLING_MODE_FORBIDDEN: Only a SuperAdmin can change a restaurant\'s billing mode.');
+        }
+        if (trim($reason) === '') {
+            throw new CommercialAccountingException('COMMERCIAL_BILLING_MODE_REASON_REQUIRED: A reason is required.');
+        }
+
+        return DB::transaction(function () use ($businessId, $actorId, $reason): BusinessBillingMode {
+            Business::query()->whereKey($businessId)->lockForUpdate()->firstOrFail();
+            if ($existing = BusinessBillingMode::query()->where('business_id', $businessId)->first()) {
+                return $existing;
+            }
+
+            $readiness = $this->readiness($businessId);
+            if (! $readiness['eligible']) {
+                $open = collect($readiness['blockers'])->filter()->map(fn (int $count, string $name) => "{$name}={$count}")->implode(', ');
+                throw new CommercialAccountingException("COMMERCIAL_BILLING_MODE_NOT_READY: This restaurant still has open weekly billing ({$open}; outstanding {$readiness['outstanding_minor']}, unbilled {$readiness['unbilled_fee_minor']} minor units). Settle it first; nothing is written off.");
+            }
+
+            $mode = BusinessBillingMode::query()->create([
+                'business_id' => $businessId, 'mode' => BusinessBillingMode::MODE_PREPAID, 'source' => BusinessBillingMode::SOURCE_SWITCHED,
+                'effective_from' => now(), 'set_by_id' => $actorId, 'reason' => $reason, 'readiness_snapshot' => $readiness,
+            ]);
+            app(CommercialAuditService::class)->record($businessId, 'billing_mode_switched_to_prepaid', $mode, 'user', $actorId, $reason, null, ['mode' => BusinessBillingMode::MODE_LEGACY], ['mode' => BusinessBillingMode::MODE_PREPAID]);
+
+            return $mode;
+        });
+    }
+
+    private function isUniqueViolation(QueryException $exception): bool
+    {
+        return in_array((string) $exception->getCode(), ['23000', '23505'], true)
+            || str_contains(strtolower($exception->getMessage()), 'unique');
+    }
+}
