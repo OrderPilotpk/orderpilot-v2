@@ -2,13 +2,13 @@
 
 namespace App\Models;
 
-use Illuminate\Support\Carbon;
 use App\Domain\MultiTenancy\Traits\BelongsToBusiness;
 use App\Domain\MultiTenancy\Traits\HasUuid;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Support\Carbon;
 use LogicException;
 
 class BusinessBillingPricingVersion extends Model
@@ -19,7 +19,7 @@ class BusinessBillingPricingVersion extends Model
         'business_id', 'billing_model', 'rate_basis_points', 'minimum_fee_minor',
         'maximum_fee_minor', 'billable_sources', 'eligible_value_components',
         'discount_treatment', 'charge_trigger', 'billing_cycle', 'currency',
-        'effective_from', 'effective_until', 'version', 'created_by',
+        'effective_from', 'effective_until', 'version', 'created_by', 'pricing_source', 'payg_settings_version_id',
     ];
 
     protected function casts(): array

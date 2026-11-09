@@ -32,4 +32,15 @@ return [
     | off can never bring weekly billing back for a restaurant whose fees the wallet is meant to collect.
     */
     'prepaid_enabled' => (bool) env('COMMERCIAL_PREPAID_BILLING_ENABLED', false),
+
+    /*
+    | The approved launch terms for prepaid pay-as-you-go. They apply only until a SuperAdmin saves a version of the terms
+    | (SuperAdmin > Finance > Setup); after that the saved versions rule. 3% commission, at most PKR 75 per order, and PKR 500
+    | as the smallest wallet top-up (all in paisa).
+    */
+    'payg_defaults' => [
+        'commission_basis_points' => 300,
+        'max_fee_minor' => 7500,
+        'minimum_topup_minor' => (int) env('WALLET_MINIMUM_TOPUP_MINOR', 50000),
+    ],
 ];

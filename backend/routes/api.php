@@ -153,6 +153,8 @@ Route::prefix('v1')->group(function () {
                 Route::post('setup/receiving-accounts', [CommercialBillingAdminController::class, 'createReceivingAccount']);
                 Route::patch('setup/receiving-accounts/{account}', [CommercialBillingAdminController::class, 'updateReceivingAccount'])->whereUuid('account');
                 Route::get('setup/audit', [CommercialBillingAdminController::class, 'setupAudit']);
+                Route::get('setup/payg-pricing', [CommercialBillingAdminController::class, 'getPaygPricing']);
+                Route::patch('setup/payg-pricing', [CommercialBillingAdminController::class, 'updatePaygPricing']);
                 Route::get('overview', [CommercialBillingAdminController::class, 'overview']);
                 Route::get('businesses', [CommercialBillingAdminController::class, 'businesses']);
                 Route::get('statements', [CommercialBillingAdminController::class, 'allStatements']);

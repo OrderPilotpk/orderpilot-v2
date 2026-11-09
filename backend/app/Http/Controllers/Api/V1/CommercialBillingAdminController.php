@@ -21,6 +21,7 @@ use App\Domain\CommercialBilling\CommercialPricingVersionService;
 use App\Domain\CommercialBilling\CommercialReceivingAccountService;
 use App\Domain\CommercialBilling\CommercialStatementPdfDownloadService;
 use App\Domain\CommercialBilling\CommercialStatementService;
+use App\Domain\CommercialBilling\Payg\PaygPricingSettingsService;
 use App\Models\Business;
 use App\Models\BusinessBillingStatement;
 use App\Models\CommercialReceivingAccount;
@@ -55,6 +56,7 @@ final class CommercialBillingAdminController
         private readonly CommercialAccountExposureService $exposureService,
         private readonly CommercialAccountLimitService $limitService,
         private readonly CommercialAccountRestrictionService $restrictionService,
+        private readonly PaygPricingSettingsService $paygPricing,
     ) {}
 
     public function overview(Request $request): JsonResponse
@@ -422,6 +424,37 @@ final class CommercialBillingAdminController
 
             return ApiResponse::success($this->platformPolicy->getPolicyView());
         } catch (InvalidArgumentException $exception) {
+            return response()->json(['message' => $exception->getMessage()], 422);
+        }
+    }
+
+    /** The prepaid PAYG terms: what is in force, what is scheduled, the limits and the full history. */
+    public function getPaygPricing(): JsonResponse
+    {
+        return ApiResponse::success($this->paygPricing->view());
+    }
+
+    /** Saves a new immutable version of the PAYG terms. Every field and a reason are required; the effective time defaults to now. */
+    public function updatePaygPricing(Request $request): JsonResponse
+    {
+        $data = $request->validate([
+            'reason' => ['required', 'string', 'min:3', 'max:500'],
+            'commission_basis_points' => ['required', 'integer', 'min:0', 'max:'.PaygPricingSettingsService::MAX_COMMISSION_BASIS_POINTS],
+            'max_fee_minor' => ['required', 'integer', 'min:1', 'max:'.PaygPricingSettingsService::MAX_FEE_MINOR_LIMIT],
+            'minimum_topup_minor' => ['required', 'integer', 'min:'.PaygPricingSettingsService::MIN_TOPUP_MINOR_LOW, 'max:'.PaygPricingSettingsService::MIN_TOPUP_MINOR_HIGH],
+            'effective_from' => ['nullable', 'date'],
+        ]);
+
+        try {
+            $this->paygPricing->update(
+                ['commission_basis_points' => $data['commission_basis_points'], 'max_fee_minor' => $data['max_fee_minor'], 'minimum_topup_minor' => $data['minimum_topup_minor']],
+                $data['reason'],
+                (string) $request->user()->id,
+                ! empty($data['effective_from']) ? Carbon::parse($data['effective_from']) : null,
+            );
+
+            return ApiResponse::success($this->paygPricing->view());
+        } catch (InvalidArgumentException|CommercialAccountingException $exception) {
             return response()->json(['message' => $exception->getMessage()], 422);
         }
     }

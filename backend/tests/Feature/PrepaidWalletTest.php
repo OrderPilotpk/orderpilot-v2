@@ -470,9 +470,10 @@ class PrepaidWalletTest extends TestCase
     public function test_nothing_is_held_without_pricing_or_when_the_fee_is_zero_and_an_unfunded_order_is_refused(): void
     {
         $lifecycle = app(WalletOrderLifecycle::class);
-        $noPricing = $this->order($this->business, 1_000, 'confirmed');
-        $this->assertNull($lifecycle->reservationAmountFor($noPricing));
-        $this->assertNull($lifecycle->reserveForOrder($noPricing));
+        // A prepaid restaurant is never unpriced (the PAYG terms apply on demand), but a QR or web order is not billed by them.
+        $qrOrder = $this->order($this->business, 1_000, 'confirmed');
+        $this->assertNull($lifecycle->reservationAmountFor($qrOrder));
+        $this->assertNull($lifecycle->reserveForOrder($qrOrder));
 
         // A zero fee holds no money but still pins the pricing version, so a trial order stays free.
         $trial = $this->makeBusiness('trial');
@@ -482,9 +483,10 @@ class PrepaidWalletTest extends TestCase
         $this->assertNotNull($pinned['reservation']->pricing_version_id);
         $this->assertSame(0, $this->wallet->summary($trial->id)['reserved_minor']);
 
-        $this->pricing($this->business, rate: 300, maxFeeMinor: 7_500);
+        $unfunded = $this->makeBusiness('unfunded');
+        $this->pricing($unfunded, rate: 300, maxFeeMinor: 7_500);
         $this->expectException(WalletInsufficientFundsException::class);
-        $lifecycle->reserveForOrder($this->order($this->business, 1_000, 'confirmed'));
+        $lifecycle->reserveForOrder($this->order($unfunded, 1_000, 'confirmed'));
     }
 
     public function test_an_order_belonging_to_another_restaurant_cannot_be_charged_with_a_foreign_entry(): void

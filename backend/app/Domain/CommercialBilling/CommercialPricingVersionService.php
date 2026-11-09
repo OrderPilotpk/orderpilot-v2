@@ -167,6 +167,8 @@ final class CommercialPricingVersionService
             'effective_until' => $attributes['until'],
             'version' => $versionNumber,
             'created_by' => $createdBy,
+            'pricing_source' => $attributes['pricing_source'] ?? null,
+            'payg_settings_version_id' => $attributes['payg_settings_version_id'] ?? null,
         ]);
     }
 }

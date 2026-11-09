@@ -394,25 +394,27 @@ class PaygCutoverTest extends TestCase
         $this->assertSame(0, DB::table('commercial_payments')->where('business_id', $business->id)->count());
     }
 
-    public function test_approval_with_the_rollout_on_makes_a_restaurant_prepaid_only_together_with_its_pricing(): void
+    public function test_approval_with_the_rollout_on_prices_and_marks_a_restaurant_prepaid_together_from_the_payg_terms(): void
     {
         $this->seed(PlanSeeder::class);
         $admin = User::factory()->create(['is_superadmin' => true]);
 
-        // No pricing template: the approval still works and warns, but the restaurant is NOT made prepaid (it would have no price).
-        $unpriced = $this->signUp('Unpriced Kitchen', 'unpriced@example.com');
-        $response = $this->actingAs($admin)->postJson("/api/v1/superadmin/businesses/{$unpriced->id}/approve", ['plan_id' => 'business', 'trial_days' => 14])->assertOk();
-        $this->assertStringContainsString('WARNING', json_encode($response->json()));
-        $this->assertSame(0, DB::table('business_billing_pricing_versions')->where('business_id', $unpriced->id)->count());
-        $this->assertSame(0, BusinessBillingMode::query()->where('business_id', $unpriced->id)->count());
-        $this->assertFalse($this->modes->isPrepaid($unpriced->id));
+        // No weekly pricing template exists, yet the restaurant is never left unpriced: the PAYG terms always exist
+        // (the launch defaults at least), and the pricing and the prepaid mode are created together.
+        $first = $this->signUp('Unpriced Kitchen', 'unpriced@example.com');
+        $response = $this->actingAs($admin)->postJson("/api/v1/superadmin/businesses/{$first->id}/approve", ['plan_id' => 'business', 'trial_days' => 14])->assertOk();
+        $this->assertStringNotContainsString('WARNING', json_encode($response->json()));
+        $this->assertTrue($this->modes->isPrepaid($first->id));
+        $versions = DB::table('business_billing_pricing_versions')->where('business_id', $first->id)->orderBy('version')->get();
+        $this->assertSame([0, 300], $versions->pluck('rate_basis_points')->map(fn ($v) => (int) $v)->all());
+        $this->assertSame([null, 7500], $versions->pluck('maximum_fee_minor')->map(fn ($v) => $v === null ? null : (int) $v)->all());
 
-        // With a template, the pricing and the prepaid mode appear together.
+        // A weekly template does not change that: a prepaid restaurant is priced from the PAYG terms only.
         $this->configureTemplate();
-        $priced = $this->signUp('Priced Kitchen', 'priced@example.com');
-        $this->actingAs($admin)->postJson("/api/v1/superadmin/businesses/{$priced->id}/approve", ['plan_id' => 'business', 'trial_days' => 14])->assertOk();
-        $this->assertGreaterThan(0, DB::table('business_billing_pricing_versions')->where('business_id', $priced->id)->count());
-        $this->assertTrue($this->modes->isPrepaid($priced->id));
+        $second = $this->signUp('Priced Kitchen', 'priced@example.com');
+        $this->actingAs($admin)->postJson("/api/v1/superadmin/businesses/{$second->id}/approve", ['plan_id' => 'business', 'trial_days' => 14])->assertOk();
+        $this->assertTrue($this->modes->isPrepaid($second->id));
+        $this->assertSame(['payg_trial', 'payg_global'], DB::table('business_billing_pricing_versions')->where('business_id', $second->id)->orderBy('version')->pluck('pricing_source')->all());
     }
 
     public function test_prepaid_billing_is_off_by_default_and_while_off_nothing_changes_for_anyone(): void

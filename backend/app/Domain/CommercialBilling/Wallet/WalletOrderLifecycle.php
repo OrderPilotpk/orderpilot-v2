@@ -5,9 +5,10 @@ namespace App\Domain\CommercialBilling\Wallet;
 use App\Domain\CommercialBilling\BillingModeService;
 use App\Domain\CommercialBilling\CommercialAccountingException;
 use App\Domain\CommercialBilling\CommercialMoney;
-use App\Domain\CommercialBilling\CommercialPricingVersionService;
 use App\Domain\CommercialBilling\CommercialSourceNormalizer;
 use App\Domain\CommercialBilling\EligibleOrderValueCalculator;
+use App\Domain\CommercialBilling\Payg\PaygPricingResolver;
+use App\Models\Business;
 use App\Models\BusinessBillingPricingVersion;
 use App\Models\BusinessBillingStatementItem;
 use App\Models\OrderBillingEntry;
@@ -41,10 +42,10 @@ final class WalletOrderLifecycle
 
     public function __construct(
         private readonly WalletService $wallet,
-        private readonly CommercialPricingVersionService $pricing,
         private readonly EligibleOrderValueCalculator $values,
         private readonly CommercialSourceNormalizer $sources,
         private readonly BillingModeService $modes,
+        private readonly PaygPricingResolver $payg,
     ) {}
 
     /**
@@ -54,9 +55,22 @@ final class WalletOrderLifecycle
      */
     public function reservationAmountFor(RestaurantOrder $order): ?int
     {
-        $version = $this->pinnedVersion($order) ?? $this->pricing->resolve((string) $order->business_id, now());
+        $version = $this->pinnedVersion($order);
+        if ($version === null) {
+            $business = Business::withoutGlobalScopes()->find($order->business_id);
+            $version = $business ? $this->payg->previewFor($business, now()) : null;
+        }
 
-        return $version ? $this->feeFor($order, $version) : null;
+        if ($version === null) {
+            return null;
+        }
+        // A source the pricing does not bill (QR and web at launch) costs nothing.
+        $source = $this->sources->normalize($order);
+        if (! $source['billable'] || ! in_array($source['source'], $version->billable_sources ?? [], true)) {
+            return null;
+        }
+
+        return $this->feeFor($order, $version);
     }
 
     /**
@@ -75,7 +89,9 @@ final class WalletOrderLifecycle
             throw new CommercialAccountingException("WALLET_ORDER_NOT_OPEN: An order in status '{$order->status}' cannot hold funds.");
         }
 
-        $version = $this->pricing->resolve((string) $order->business_id, now());
+        // The restaurant's version in force now; a global PAYG version built from older terms is brought up to date first.
+        $business = Business::withoutGlobalScopes()->find($order->business_id);
+        $version = $business ? $this->payg->versionForNewOrder($business, now()) : null;
         $source = $this->sources->normalize($order);
         if (! $version || ! $source['billable'] || ! in_array($source['source'], $version->billable_sources ?? [], true)) {
             return null;
