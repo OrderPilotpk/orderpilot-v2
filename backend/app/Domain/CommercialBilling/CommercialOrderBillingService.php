@@ -6,6 +6,7 @@ use App\Domain\Agent\BusinessIncidentService;
 use App\Domain\CommercialBilling\Wallet\WalletOrderLifecycle;
 use App\Models\OrderBillingEntry;
 use App\Models\RestaurantOrder;
+use App\Models\WalletReservation;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -117,12 +118,14 @@ final class CommercialOrderBillingService
                         $entryData['fee_amount_minor'] = 0;
                         $entryData['exclusion_reason'] = 'prepaid_source_free';
                     } elseif (! $this->wallet->activeHold($order)) {
-                        // A prepaid WhatsApp AI order whose commission was never held must not quietly become free: it waits for review.
+                        // A prepaid WhatsApp AI order whose commission was never held (or whose hold is already closed) must not quietly
+                        // become free: it waits for review.
+                        $hadHold = $this->wallet->hasHold($order);
                         $entryData['billing_status'] = OrderBillingEntry::STATUS_PENDING;
                         $entryData['fee_amount_minor'] = 0;
-                        $entryData['exclusion_reason'] = 'wallet_hold_missing';
+                        $entryData['exclusion_reason'] = $hadHold ? 'wallet_hold_closed' : 'wallet_hold_missing';
                         $entryData['finalized_at'] = null;
-                        $this->reportUncollected($order, 'No funds were held for this completed order, so its commission is waiting for review.');
+                        $this->reportUncollected($order, $hadHold ? 'The wallet hold of this completed order is already closed, so its commission is waiting for review.' : 'No funds were held for this completed order, so its commission is waiting for review.');
                     }
                 }
             } else {
@@ -162,14 +165,23 @@ final class CommercialOrderBillingService
             return $entry;
         }
 
-        $reservation = $this->wallet->hasHold($order);
-        if (! $reservation) {
+        $status = $this->wallet->holdStatus($order);
+        if ($status === null) {
             $this->reportUncollected($order, 'A charged fee has no wallet hold to collect it from.');
 
             return $entry;
         }
-        if ($this->wallet->activeHold($order) === null) {
-            return $entry; // already settled (or released): nothing more to take
+        if ($status === WalletReservation::STATUS_SETTLED) {
+            // Collected already, but only if the wallet really holds the debit. A hold marked settled without one is a broken record.
+            if (! $this->wallet->hasDebit($order)) {
+                throw new CommercialAccountingException('WALLET_SETTLED_WITHOUT_DEBIT: The wallet hold of this order is marked settled but no debit exists. It needs review.');
+            }
+
+            return $entry;
+        }
+        if ($status === WalletReservation::STATUS_RELEASED) {
+            // A released hold gave the funds back: the fee was not collected, so a charged record is not backed by a debit.
+            throw new CommercialAccountingException('WALLET_HOLD_RELEASED: The wallet hold of this order was released, so its fee cannot be recorded as charged.');
         }
 
         $this->wallet->syncReservationForOrder($order);

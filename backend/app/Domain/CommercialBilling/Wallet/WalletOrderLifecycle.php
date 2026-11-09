@@ -212,6 +212,20 @@ final class WalletOrderLifecycle
         return $reservation && $reservation->status === WalletReservation::STATUS_ACTIVE ? $reservation : null;
     }
 
+    /** The state of the order's hold: active, settled, released, or null when it never had one. */
+    public function holdStatus(RestaurantOrder $order): ?string
+    {
+        return $this->reservationFor($order)?->status;
+    }
+
+    /** Whether the wallet really holds a debit for this order (a reversed debit still counts: the order was charged, then refunded). */
+    public function hasDebit(RestaurantOrder $order): bool
+    {
+        return WalletTransaction::withoutGlobalScopes()
+            ->where('business_id', $order->business_id)->where('type', WalletTransaction::TYPE_DEBIT)
+            ->where('source_type', WalletService::SOURCE_ORDER)->where('source_id', (string) $order->id)->exists();
+    }
+
     /** Whether the order has any hold at all, whatever became of it (it is then on the wallet path for good). */
     public function hasHold(RestaurantOrder $order): bool
     {

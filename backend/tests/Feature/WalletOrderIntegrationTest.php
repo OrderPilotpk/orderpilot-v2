@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Domain\AI\Services\ServerIssuedAuthorizationContext;
 use App\Domain\CommercialBilling\BillingModeService;
+use App\Domain\CommercialBilling\CommercialAccountingException;
 use App\Domain\CommercialBilling\CommercialOrderBillingService;
 use App\Domain\CommercialBilling\CommercialOrderRestrictedException;
 use App\Domain\CommercialBilling\CommercialPricingProvisioner;
@@ -400,6 +401,109 @@ class WalletOrderIntegrationTest extends TestCase
         $this->assertSame('ready', $order->fresh()->status);
         $this->assertSame(['balance_minor' => 50_000, 'reserved_minor' => 7_500], $this->pick($this->wallet->summary($business->id)));
         $this->assertSame(0, OrderBillingEntry::withoutGlobalScopes()->where('restaurant_order_id', $order->id)->count());
+    }
+
+    // ---- a held order completes only when its commission is really settled -------------------------------------------
+
+    public function test_an_order_whose_totals_do_not_add_up_cannot_complete_and_keeps_its_hold_for_a_corrected_retry(): void
+    {
+        $business = $this->prepaidRestaurant();
+        $this->fund($business, 50_000);
+        $order = $this->orderFrom($this->placeOrder($business));
+        $this->advanceToReady($order);
+
+        // The item lines no longer add up to the order subtotal (PKR 4,000 against PKR 5,000).
+        RestaurantOrderItem::where('restaurant_order_id', $order->id)->update(['line_total' => '4000.00']);
+        try {
+            app(RestaurantOrderActionService::class)->complete($order->fresh());
+            $this->fail('The completion must be refused.');
+        } catch (InvalidArgumentException $exception) {
+            $this->assertStringStartsWith('WALLET_SETTLEMENT_FAILED', $exception->getMessage());
+            $this->assertStringNotContainsString('inconsistent', strtolower($exception->getMessage()));
+        }
+
+        // Nothing partial: still ready, no fee record, no debit, the hold exactly as it was.
+        $this->assertSame(['ready', null], [$order->fresh()->status, $order->fresh()->completed_at]);
+        $this->assertSame(0, OrderBillingEntry::withoutGlobalScopes()->where('restaurant_order_id', $order->id)->count());
+        $this->assertSame(0, WalletTransaction::withoutGlobalScopes()->where('business_id', $business->id)->where('type', 'debit')->count());
+        $this->assertSame('active', WalletReservation::withoutGlobalScopes()->where('source_id', (string) $order->id)->value('status'));
+        $this->assertSame(['balance_minor' => 50_000, 'reserved_minor' => 7_500], $this->pick($this->wallet->summary($business->id)));
+
+        // Once the totals are corrected, the same completion charges exactly once.
+        RestaurantOrderItem::where('restaurant_order_id', $order->id)->update(['line_total' => '5000.00']);
+        app(RestaurantOrderActionService::class)->complete($order->fresh());
+        app(RestaurantOrderActionService::class)->complete($order->fresh());
+
+        $entry = OrderBillingEntry::withoutGlobalScopes()->where('restaurant_order_id', $order->id)->sole();
+        $this->assertSame(['charged', 7_500], [$entry->billing_status, $entry->fee_amount_minor]);
+        $this->assertSame(1, WalletTransaction::withoutGlobalScopes()->where('business_id', $business->id)->where('type', 'debit')->count());
+        $this->assertSame(['balance_minor' => 42_500, 'reserved_minor' => 0], $this->pick($this->wallet->summary($business->id)));
+    }
+
+    public function test_a_released_hold_can_never_stand_in_for_a_collected_commission(): void
+    {
+        $business = $this->prepaidRestaurant();
+        $this->fund($business, 50_000);
+        $order = $this->orderFrom($this->placeOrder($business));
+        app(RestaurantOrderActionService::class)->cancel($order->fresh(), 'Cancelled before it was made');
+        $this->assertSame('released', WalletReservation::withoutGlobalScopes()->where('source_id', (string) $order->id)->value('status'));
+
+        // Corrupt state: the cancelled order is forced to completed. With no fee record yet, billing records it for review, not as paid.
+        RestaurantOrder::withoutGlobalScopes()->whereKey($order->id)->update(['status' => 'completed', 'completed_at' => now()]);
+        $entry = app(CommercialOrderBillingService::class)->process((string) $order->id);
+        $this->assertSame(['pending', 'wallet_hold_closed'], [$entry->billing_status, $entry->exclusion_reason]);
+        $this->assertTrue(DB::table('business_incidents')->where('business_id', $business->id)->where('kind', 'wallet_settlement')->exists());
+
+        // Corrupt state 2: a fee record already says "charged" while the hold was released. That is refused, not accepted as collected.
+        $entry->forceFill([
+            'billing_status' => 'charged', 'fee_amount_minor' => 7_500, 'exclusion_reason' => null, 'finalized_at' => now(),
+            'pricing_version_id' => WalletReservation::withoutGlobalScopes()->where('source_id', (string) $order->id)->value('pricing_version_id'),
+        ])->save();
+        try {
+            app(CommercialOrderBillingService::class)->process((string) $order->id);
+            $this->fail('A charged record behind a released hold must be refused.');
+        } catch (CommercialAccountingException $exception) {
+            $this->assertStringStartsWith('WALLET_HOLD_RELEASED', $exception->getMessage());
+        }
+        $this->assertSame(0, WalletTransaction::withoutGlobalScopes()->where('business_id', $business->id)->where('type', 'debit')->count());
+        $this->assertSame(['balance_minor' => 50_000, 'reserved_minor' => 0], $this->pick($this->wallet->summary($business->id)));
+    }
+
+    public function test_a_settled_hold_stays_idempotent_on_retry_but_a_missing_debit_behind_it_is_caught(): void
+    {
+        $business = $this->prepaidRestaurant();
+        $this->fund($business, 50_000);
+        $order = $this->orderFrom($this->placeOrder($business));
+        $this->advanceToReady($order);
+        app(RestaurantOrderActionService::class)->complete($order->fresh());
+
+        // A retry of billing and of completion changes nothing.
+        app(CommercialOrderBillingService::class)->process((string) $order->id);
+        app(RestaurantOrderActionService::class)->complete($order->fresh());
+        $this->assertSame(1, WalletTransaction::withoutGlobalScopes()->where('business_id', $business->id)->where('type', 'debit')->count());
+
+        // If the debit were ever missing behind a settled hold, a retry must not accept it as collected.
+        DB::table('wallet_transactions')->where('business_id', $business->id)->where('type', 'debit')->delete();
+        try {
+            app(CommercialOrderBillingService::class)->process((string) $order->id);
+            $this->fail('A settled hold without a debit must be refused.');
+        } catch (CommercialAccountingException $exception) {
+            $this->assertStringStartsWith('WALLET_SETTLED_WITHOUT_DEBIT', $exception->getMessage());
+        }
+    }
+
+    public function test_a_zero_fee_trial_order_still_completes_with_a_settled_zero_debit(): void
+    {
+        $business = $this->prepaidRestaurant(approvedDaysAgo: 0);
+        $this->fund($business, 50_000);
+        $order = $this->orderFrom($this->placeOrder($business));
+        $this->advanceToReady($order);
+
+        app(RestaurantOrderActionService::class)->complete($order->fresh());
+
+        $this->assertSame('completed', $order->fresh()->status);
+        $this->assertSame('settled', WalletReservation::withoutGlobalScopes()->where('source_id', (string) $order->id)->value('status'));
+        $this->assertSame([0], WalletTransaction::withoutGlobalScopes()->where('business_id', $business->id)->where('type', 'debit')->pluck('amount_minor')->all());
     }
 
     // ---- helpers ------------------------------------------------------------------------------------------------
