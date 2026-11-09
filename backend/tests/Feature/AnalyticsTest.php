@@ -24,6 +24,7 @@ class AnalyticsTest extends TestCase
     {
         $user = User::factory()->create();
         $business = Business::create([
+            'plan' => 'Business',
             'name' => 'Test Restaurant',
             'slug' => 'test-restaurant',
             'type' => 'restaurant',
@@ -137,6 +138,7 @@ class AnalyticsTest extends TestCase
     {
         $user = User::factory()->create();
         $business = Business::create([
+            'plan' => 'Business',
             'name' => 'Date Filter Restaurant',
             'slug' => 'date-filter-restaurant',
             'type' => 'restaurant',
@@ -165,6 +167,7 @@ class AnalyticsTest extends TestCase
     {
         $user = User::factory()->create();
         $business = Business::create([
+            'plan' => 'Business',
             'name' => 'Karachi House',
             'slug' => 'karachi-house',
             'type' => 'restaurant',
@@ -274,6 +277,7 @@ class AnalyticsTest extends TestCase
     {
         $user = User::factory()->create();
         $business = Business::create([
+            'plan' => 'Business',
             'name' => 'Exact Period Restaurant',
             'slug' => 'exact-period-restaurant',
             'type' => 'restaurant',
@@ -375,6 +379,7 @@ class AnalyticsTest extends TestCase
     {
         $user = User::factory()->create();
         $business = Business::create([
+            'plan' => 'Business',
             'name' => 'Empty Metrics Restaurant',
             'slug' => 'empty-metrics-restaurant',
             'type' => 'restaurant',
@@ -407,6 +412,7 @@ class AnalyticsTest extends TestCase
     {
         $user = User::factory()->create();
         $business = Business::create([
+            'plan' => 'Business',
             'name' => 'Pending Orders Restaurant',
             'slug' => 'pending-orders-restaurant',
             'type' => 'restaurant',
@@ -456,6 +462,7 @@ class AnalyticsTest extends TestCase
     {
         $user = User::factory()->create();
         $business = Business::create([
+            'plan' => 'Business',
             'name' => 'Scale Analytics Cafe',
             'slug' => 'scale-analytics-cafe',
             'type' => 'restaurant',

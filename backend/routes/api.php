@@ -457,7 +457,7 @@ Route::prefix('v1')->group(function () {
             });
 
             // Knowledge Foundation (requires 'knowledge' capability)
-            Route::middleware('capability:knowledge')->prefix('knowledge')->group(function () {
+            Route::middleware(['capability:knowledge', 'premium:knowledge_faqs'])->prefix('knowledge')->group(function () {
                 Route::get('faqs', [KnowledgeController::class, 'faqs']);
                 Route::get('sources', [KnowledgeController::class, 'sources']);
 
@@ -475,7 +475,7 @@ Route::prefix('v1')->group(function () {
             });
 
             // Operational Analytics (requires 'analytics' capability, Owner & Manager only)
-            Route::middleware(['capability:analytics', 'business.role:owner,manager'])->group(function () {
+            Route::middleware(['capability:analytics', 'premium:analytics', 'business.role:owner,manager'])->group(function () {
                 Route::get('analytics/overview', [AnalyticsController::class, 'overview']);
                 Route::get('restaurant/analytics', [AnalyticsController::class, 'overview']);
             });

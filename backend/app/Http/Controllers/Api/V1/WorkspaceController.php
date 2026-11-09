@@ -2,17 +2,17 @@
 
 namespace App\Http\Controllers\Api\V1;
 
-use App\Services\BusinessLogoService;
+use App\Domain\CommercialBilling\Access\BusinessAccessPolicy;
 use App\Domain\MultiTenancy\CurrentBusinessResolver;
 use App\Domain\Restaurant\Services\RestaurantRbacService;
 use App\Enums\BusinessMemberRole;
 use App\Http\Controllers\Controller;
+use App\Http\Middleware\RequirePremiumFeature;
+use App\Services\BusinessLogoService;
 use App\Services\WorkspaceService;
 use App\Support\ApiResponse;
-use App\Support\SafeUploadExtension;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Str;
 
 class WorkspaceController extends Controller
 {
@@ -29,6 +29,16 @@ class WorkspaceController extends Controller
 
     public function update(Request $request): JsonResponse
     {
+        // The assistant's custom instructions belong to the paid Knowledge feature. Refuse the whole request up front, so a mixed
+        // request never half-applies; every other setting needed to run the restaurant stays editable.
+        if ($request->has('ai_instructions') && ! $request->user()?->isSuperAdmin()) {
+            $business = CurrentBusinessResolver::get();
+            $denial = $business ? app(BusinessAccessPolicy::class)->premiumFeatureDenial($business, 'knowledge_faqs') : null;
+            if ($denial !== null) {
+                return RequirePremiumFeature::refusal($denial);
+            }
+        }
+
         $validated = $request->validate([
             'name' => 'sometimes|string|max:255',
             'phone' => 'nullable|string|max:30',

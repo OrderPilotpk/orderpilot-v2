@@ -37,6 +37,12 @@ class BusinessAccessPolicy
 
     public const REASON_ACTIVE = 'ACTIVE';
 
+    /** The plan (or a SuperAdmin override) does not include the feature. */
+    public const DENIED_NOT_ENTITLED = 'FEATURE_NOT_ENTITLED';
+
+    /** The plan includes the feature, but an expired prepaid account has too little available wallet funds. */
+    public const DENIED_RESTRICTED = 'PREMIUM_ACCESS_RESTRICTED';
+
     public function __construct(
         private readonly BillingModeService $modes,
         private readonly WalletService $wallet,
@@ -82,6 +88,29 @@ class BusinessAccessPolicy
     public function expiredPrepaidMayTakeAiOrders(Business $business): bool
     {
         return $this->isOperational($business) && $this->isPrepaid($business) && $this->hasFundsForAnOrder($business);
+    }
+
+    /**
+     * Why a paid feature is refused right now, or null when it is available. The plan decides first: a restaurant whose plan lacks
+     * the feature is never told that wallet funds would unlock it. Only an expired-trial prepaid restaurant is paused for funds;
+     * an active trial and a weekly restaurant keep exactly the entitlements their plan or override gives them.
+     */
+    public function premiumFeatureDenial(Business $business, string $feature): ?string
+    {
+        if (! $this->isOperational($business)) {
+            return self::DENIED_RESTRICTED;
+        }
+        if (! $business->hasFeature($feature)) {
+            return self::DENIED_NOT_ENTITLED;
+        }
+
+        return $this->premiumPaused($business) ? self::DENIED_RESTRICTED : null;
+    }
+
+    /** An expired-trial prepaid restaurant without enough verified available funds: paid features are paused (operations are not). */
+    public function premiumPaused(Business $business): bool
+    {
+        return $this->isPrepaid($business) && $business->isTrialExpired() && ! $this->hasFundsForAnOrder($business);
     }
 
     /** Available verified funds against the largest commission exposure of one order under the pricing in force. */

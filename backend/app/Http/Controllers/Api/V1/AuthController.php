@@ -387,6 +387,7 @@ class AuthController extends Controller
                 'features' => [
                     'broadcast' => $result['business']->hasFeature('broadcast'),
                     'analytics' => $result['business']->hasFeature('analytics'),
+                    'knowledge_faqs' => $result['business']->hasFeature('knowledge_faqs'),
                     'ai_bot' => $result['business']->hasFeature('ai_bot'),
                     'baileys_gateway' => $result['business']->hasFeature('baileys_gateway'),
                     'meta_cloud_api' => $result['business']->hasFeature('meta_cloud_api'),
@@ -496,6 +497,7 @@ class AuthController extends Controller
                 'features' => [
                     'broadcast' => $b->hasFeature('broadcast'),
                     'analytics' => $b->hasFeature('analytics'),
+                    'knowledge_faqs' => $b->hasFeature('knowledge_faqs'),
                     'ai_bot' => $b->hasFeature('ai_bot'),
                     'baileys_gateway' => $b->hasFeature('baileys_gateway'),
                     'meta_cloud_api' => $b->hasFeature('meta_cloud_api'),

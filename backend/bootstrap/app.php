@@ -36,6 +36,7 @@ return Application::configure(basePath: dirname(__DIR__))
             'business.member' => \App\Http\Middleware\EnsureBusinessMember::class,
             'business.role' => \App\Http\Middleware\EnsureBusinessRole::class,
             'capability' => \App\Http\Middleware\RequireCapability::class,
+            'premium' => \App\Http\Middleware\RequirePremiumFeature::class,
             'kds.station' => \App\Http\Middleware\AuthenticateKitchenStation::class,
         ]);
     })
