@@ -63,6 +63,7 @@ import { WeeklyHoursEditor } from '../../components/shared/WeeklyHoursEditor';
 import { buildWeek, weekProblem } from '../../lib/businessHours';
 import { soundAlertService } from '../../services/soundAlert.service';
 import { BillingModeSwitch } from './components/BillingModeSwitch';
+import { DeliveryZonesManager } from './components/DeliveryZonesManager';
 import { StorefrontCustomDomainSection } from './StorefrontCustomDomainSection';
 
 export function SettingsPage() {
@@ -1325,6 +1326,10 @@ export function SettingsPage() {
               </Button>
             </div>
           </Card>
+          {/* Delivery areas and rates are operational configuration: always editable here, whatever the plan or wallet state. */}
+          <div className="mt-6">
+            <DeliveryZonesManager />
+          </div>
         </TabsContent>
 
         {/* TABLE SELF-ORDERING */}
