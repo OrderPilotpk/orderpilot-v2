@@ -5,8 +5,6 @@ namespace App\Domain\CommercialBilling\Payg;
 use App\Domain\CommercialBilling\CommercialPricingVersionService;
 use App\Models\Business;
 use App\Models\BusinessBillingPricingVersion;
-use App\Models\OrderBillingEntry;
-use App\Models\RestaurantOrder;
 use Carbon\Carbon;
 use Carbon\CarbonInterface;
 use Illuminate\Support\Facades\DB;
@@ -38,8 +36,6 @@ final class PaygPricingResolver
 
     public const SOURCE_OVERRIDE = 'payg_override';
 
-    private const IMMINENT_SECONDS = 5;
-
     public function __construct(
         private readonly CommercialPricingVersionService $pricing,
         private readonly PaygPricingSettingsService $settings,
@@ -55,14 +51,6 @@ final class PaygPricingResolver
             Business::query()->whereKey($business->id)->lockForUpdate()->firstOrFail();
 
             $current = $this->pricing->resolve((string) $business->id, $at);
-            // A refresh or a conversion may start a second or so after the order it follows (a version cannot end before an order
-            // already billed with it). A PAYG version starting within moments is the one now in force.
-            $imminent = BusinessBillingPricingVersion::withoutGlobalScopes()->where('business_id', $business->id)
-                ->where('effective_from', '>', $at)->where('effective_from', '<=', $at->copy()->addSeconds(self::IMMINENT_SECONDS))
-                ->orderBy('effective_from')->first();
-            if ($imminent !== null && $imminent->pricing_source !== null) {
-                $current = $imminent;
-            }
             if ($current !== null && $current->pricing_source !== self::SOURCE_GLOBAL) {
                 return $current; // free trial, a SuperAdmin override or a legacy price: never overwritten
             }
@@ -77,7 +65,8 @@ final class PaygPricingResolver
                     // Nothing in force. If a price is scheduled for later, the PAYG version fills only the time before it.
                     $next = BusinessBillingPricingVersion::withoutGlobalScopes()->where('business_id', $business->id)->where('effective_from', '>', $at)->orderBy('effective_from')->first();
 
-                    return $this->pricing->create((string) $business->id, $this->attributes($business, $terms, $at, $next?->effective_from));
+                    // Whole seconds, rounded down, so the stored start can never be later than the order.
+                    return $this->inForce($this->pricing->create((string) $business->id, $this->attributes($business, $terms, $at->copy()->startOfSecond(), $next?->effective_from)), $at);
                 }
 
                 $from = $current->effective_from->copy()->addSecond();
@@ -85,13 +74,18 @@ final class PaygPricingResolver
                     $from = $terms->effectiveFrom->copy();
                 }
                 $from = $this->afterLastBilledOrder($current, $from);
+                if ($from->greaterThan($at)) {
+                    // The terms cannot start by the time of this order (the current version only began, or its last date-priced order
+                    // completed, within this second). Never use a version that starts later than the order: refuse, try again next second.
+                    throw new LogicException('COMMERCIAL_PRICING_NOT_YET_EFFECTIVE: The new PAYG terms can start only at '.$from->toIso8601String().', after this order.');
+                }
                 if ($current->effective_until !== null && $from->greaterThanOrEqualTo($current->effective_until)) {
                     // The refreshed version would start inside a later (scheduled) price instead of before it: never touch that price.
                     throw new LogicException('COMMERCIAL_PRICING_NO_ROOM: No time is left before the next scheduled price to apply the new PAYG terms.');
                 }
 
                 // A price a SuperAdmin scheduled for later is kept as it is; the new terms apply until it starts.
-                return $this->pricing->supersede((string) $business->id, $this->attributes($business, $terms, $from), 'PAYG pricing version '.$terms->version.' took effect', null, true);
+                return $this->inForce($this->pricing->supersede((string) $business->id, $this->attributes($business, $terms, $from), 'PAYG pricing version '.$terms->version.' took effect', null, true), $at);
             } catch (LogicException|InvalidArgumentException $exception) {
                 Log::error('PAYG pricing could not be refreshed for a restaurant; the order was not priced.', [
                     'business_id' => $business->id, 'payg_version' => $terms->version, 'error' => $exception->getMessage(),
@@ -102,17 +96,28 @@ final class PaygPricingResolver
         });
     }
 
-    /** The earliest start for a replacement of $version that does not precede an order already billed with it. */
+    /**
+     * The earliest start for a replacement of $version that does not precede an order whose price was picked by its completion
+     * date. Orders pinned to the version at acceptance (the wallet path) are priced by the pin, so their dates do not matter.
+     */
     public function afterLastBilledOrder(BusinessBillingPricingVersion $version, CarbonInterface $from): CarbonInterface
     {
-        $lastBilled = RestaurantOrder::withoutGlobalScopes()
-            ->whereIn('id', OrderBillingEntry::withoutGlobalScopes()->where('pricing_version_id', $version->id)->select('restaurant_order_id'))
-            ->max('completed_at');
+        $lastBilled = $version->lastDatePricedCompletion();
         if ($lastBilled !== null && Carbon::parse($lastBilled)->addSecond()->greaterThan($from)) {
             return Carbon::parse($lastBilled)->addSecond();
         }
 
         return $from;
+    }
+
+    /** Only a version that is already effective at $at may price an order accepted at $at. */
+    private function inForce(BusinessBillingPricingVersion $version, CarbonInterface $at): BusinessBillingPricingVersion
+    {
+        if ($version->effective_from->greaterThan($at)) {
+            throw new LogicException('COMMERCIAL_PRICING_NOT_YET_EFFECTIVE: The pricing version starts after this order.');
+        }
+
+        return $version;
     }
 
     /** Like versionForNewOrder but writes nothing: an unsaved version when the restaurant's own is stale or missing. */

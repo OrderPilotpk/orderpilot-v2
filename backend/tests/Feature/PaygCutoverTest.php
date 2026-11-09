@@ -274,9 +274,10 @@ class PaygCutoverTest extends TestCase
     public function test_a_settled_weekly_restaurant_moves_once_keeps_its_history_and_it_stays_readable(): void
     {
         $admin = User::factory()->create(['is_superadmin' => true]);
+        Carbon::setTestNow(now()->startOfDay()->addHours(12));
         $business = $this->legacyBusiness();
         $this->pricing($business);
-        $this->chargedOrder($business, now());
+        $this->chargedOrder($business, now()->subMinutes(5)); // finished minutes ago, so the old price can end now
         $start = now()->startOfDay();
         $statements = app(CommercialStatementService::class);
         $statement = $statements->finalize($statements->generateDraft($business->id, $start, $start->copy()->addDay()), 'admin', 'close');

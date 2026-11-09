@@ -9,6 +9,7 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
 use LogicException;
 
 class BusinessBillingPricingVersion extends Model
@@ -55,9 +56,7 @@ class BusinessBillingPricingVersion extends Model
             // "supersede" works for a restaurant that already has charged orders.
             if ($pricing->isDirty('effective_until')) {
                 $until = $pricing->effective_until;
-                $lastBilledAt = RestaurantOrder::withoutGlobalScopes()
-                    ->whereIn('id', OrderBillingEntry::withoutGlobalScopes()->where('pricing_version_id', $pricing->id)->select('restaurant_order_id'))
-                    ->max('completed_at');
+                $lastBilledAt = $pricing->lastDatePricedCompletion();
                 if ($until === null || ($lastBilledAt !== null && ! $until->greaterThan(Carbon::parse($lastBilledAt)))) {
                     throw new LogicException('COMMERCIAL_PRICING_VERSION_IMMUTABLE: A pricing version used by billing can only end after the last order billed with it ('.($lastBilledAt !== null ? Carbon::parse($lastBilledAt)->toIso8601String() : 'none').').');
                 }
@@ -69,6 +68,25 @@ class BusinessBillingPricingVersion extends Model
                 throw new LogicException('COMMERCIAL_PRICING_VERSION_IMMUTABLE: A pricing version used by billing cannot be deleted.');
             }
         });
+    }
+
+    /**
+     * The latest completion time among orders billed with this version whose price was picked by that completion time. An order
+     * pinned to this version when it was accepted (the prepaid wallet path) is priced by the pin, so it never limits when the
+     * version can end.
+     */
+    public function lastDatePricedCompletion(): ?string
+    {
+        return RestaurantOrder::withoutGlobalScopes()
+            ->whereIn('id', OrderBillingEntry::withoutGlobalScopes()->where('pricing_version_id', $this->id)->select('restaurant_order_id'))
+            ->whereNotExists(function ($query) {
+                $query->select(DB::raw(1))->from('wallet_reservations')
+                    ->whereColumn('wallet_reservations.business_id', 'restaurant_orders.business_id')
+                    ->where('wallet_reservations.source_type', 'restaurant_order')
+                    ->whereRaw('wallet_reservations.source_id = CAST(restaurant_orders.id AS VARCHAR(64))')
+                    ->where('wallet_reservations.pricing_version_id', $this->id);
+            })
+            ->max('completed_at');
     }
 
     public function business(): BelongsTo

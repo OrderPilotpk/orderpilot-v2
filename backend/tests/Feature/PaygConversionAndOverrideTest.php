@@ -210,23 +210,22 @@ class PaygConversionAndOverrideTest extends TestCase
         $business = $this->prepaidRestaurant();
         $this->fund($business, 300_000);
         $lifecycle = app(WalletOrderLifecycle::class);
-        $first = $this->order($business, 5_000, 'confirmed');
-        $lifecycle->reserveForOrder($first);
 
-        // An override is scheduled, and an order accepted earlier is billed with a completion time AFTER the override starts, so
-        // the current version cannot be ended before that and no room is left for a refreshed version.
+        // An override is scheduled, and an order that was NOT pinned (so it was priced by its completion date) finished a day from
+        // now, still inside the current version's period. The current version cannot end before that, so the new terms cannot start
+        // by the time of the next order.
         $start = now()->addDays(2);
         app(CommercialPricingVersionService::class)->supersede($business->id, $this->versionAttributes(rate: 100, from: $start, cap: 2_000) + ['pricing_source' => 'payg_override'], 'Special deal', (string) $this->admin->id);
-        $first->update(['status' => 'completed', 'completed_at' => now()->addDays(3)]);
-        app(CommercialOrderBillingService::class)->process($first->id);
+        $datePriced = $this->order($business, 5_000, 'completed', 'whatsapp_ai');
+        $datePriced->update(['completed_at' => now()->addDay()]);
+        app(CommercialOrderBillingService::class)->process($datePriced->id);
         $this->settings->update(['commission_basis_points' => 500, 'max_fee_minor' => 10_000, 'minimum_topup_minor' => 50_000], 'Raise now', (string) $this->admin->id);
 
         $versionsBefore = BusinessBillingPricingVersion::withoutGlobalScopes()->where('business_id', $business->id)->get(['id', 'effective_until'])->map(fn ($v) => [$v->id, $v->effective_until?->toIso8601String()])->all();
         $holdsBefore = WalletReservation::withoutGlobalScopes()->where('business_id', $business->id)->count();
 
-        $second = $this->order($business, 5_000, 'confirmed');
         try {
-            $lifecycle->reserveForOrder($second);
+            $lifecycle->reserveForOrder($this->order($business, 5_000, 'confirmed'));
             $this->fail('The order must not be priced when the pricing cannot be refreshed.');
         } catch (PaygPricingRefreshException $exception) {
             $this->assertStringStartsWith('PAYG_PRICING_REFRESH_FAILED', $exception->getMessage());

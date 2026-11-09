@@ -216,7 +216,11 @@ final class BillingModeService
 
         $from = $resolver->afterLastBilledOrder($current, $current->effective_from->copy()->addSecond());
         if ($from->lessThan($now)) {
-            $from = $now->copy();
+            $from = $now->copy()->startOfSecond();
+        }
+        if ($from->greaterThan($now)) {
+            // An order priced by its completion date finished within this second, so the old price cannot end before the next one.
+            throw new CommercialAccountingException('COMMERCIAL_BILLING_MODE_ORDER_JUST_COMPLETED: An order finished in this very second. Try again in a few seconds; nothing was changed.');
         }
         $attributes = $choice === self::PRICING_KEEP_CURRENT
             ? $resolver->overrideAttributes($business, $current, $from)
