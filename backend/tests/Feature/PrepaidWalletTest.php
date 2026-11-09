@@ -471,7 +471,7 @@ class PrepaidWalletTest extends TestCase
     {
         $lifecycle = app(WalletOrderLifecycle::class);
         // A prepaid restaurant is never unpriced (the PAYG terms apply on demand), but a QR or web order is not billed by them.
-        $qrOrder = $this->order($this->business, 1_000, 'confirmed');
+        $qrOrder = $this->order($this->business, 1_000, 'confirmed', 'web');
         $this->assertNull($lifecycle->reservationAmountFor($qrOrder));
         $this->assertNull($lifecycle->reserveForOrder($qrOrder));
 
@@ -818,7 +818,7 @@ class PrepaidWalletTest extends TestCase
         ]);
     }
 
-    private function order(Business $business, int $itemsPkr, string $status): RestaurantOrder
+    private function order(Business $business, int $itemsPkr, string $status, string $source = 'whatsapp_ai'): RestaurantOrder
     {
         $customer = Customer::create(['business_id' => $business->id, 'name' => 'Wallet Customer', 'phone' => '+92300'.random_int(1000000, 9999999)]);
         $amount = number_format($itemsPkr, 2, '.', '');
@@ -826,7 +826,7 @@ class PrepaidWalletTest extends TestCase
             'business_id' => $business->id, 'order_number' => 'WAL-'.uniqid(), 'customer_id' => $customer->id,
             'status' => $status, 'fulfillment_type' => 'delivery', 'subtotal' => $amount, 'delivery_fee' => '0.00',
             'discount' => '0.00', 'total' => $amount, 'payment_method' => 'cod', 'payment_status' => 'pending',
-            'source' => 'web', 'is_test' => false, 'placed_at' => now()->subHour(), 'completed_at' => $status === 'completed' ? now() : null,
+            'source' => $source, 'is_test' => false, 'placed_at' => now()->subHour(), 'completed_at' => $status === 'completed' ? now() : null,
         ]);
         RestaurantOrderItem::create(['restaurant_order_id' => $order->id, 'item_name_snapshot' => 'Pizza', 'unit_price' => $amount, 'quantity' => 1, 'variant_price_adjustment' => '0.00', 'line_total' => $amount]);
 

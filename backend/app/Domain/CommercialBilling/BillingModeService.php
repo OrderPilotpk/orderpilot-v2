@@ -2,6 +2,8 @@
 
 namespace App\Domain\CommercialBilling;
 
+use App\Domain\CommercialBilling\Payg\PaygPricingResolver;
+use App\Domain\CommercialBilling\Payg\PaygPricingSettingsService;
 use App\Models\BillingAdjustment;
 use App\Models\Business;
 use App\Models\BusinessBillingMode;
@@ -27,6 +29,12 @@ use Illuminate\Support\Facades\DB;
  */
 final class BillingModeService
 {
+    /** Move the restaurant onto the SuperAdmin's current PAYG terms (the usual choice). */
+    public const PRICING_PAYG_TERMS = 'payg_terms';
+
+    /** Keep the restaurant's current percentage and fee bounds as its own PAYG agreement (QR/web still free). */
+    public const PRICING_KEEP_CURRENT = 'keep_current';
+
     /** Whether new restaurants may become prepaid at all (the rollout switch; off by default). */
     public function prepaidEnabled(): bool
     {
@@ -119,6 +127,7 @@ final class BillingModeService
             'payment_claims_awaiting_verification' => CommercialPayment::withoutGlobalScopes()->where('business_id', $businessId)->where('status', CommercialPayment::STATUS_PENDING)->count(),
             'fees_not_yet_on_a_statement' => (clone $unbilled)->count(),
             'fee_records_needing_review' => OrderBillingEntry::withoutGlobalScopes()->where('business_id', $businessId)->where('billing_status', OrderBillingEntry::STATUS_PENDING)->count(),
+            'future_dated_pricing' => BusinessBillingPricingVersion::withoutGlobalScopes()->where('business_id', $businessId)->where('effective_from', '>', now())->count(),
             'orders_in_progress' => RestaurantOrder::withoutGlobalScopes()->where('business_id', $businessId)->where('is_test', false)
                 ->whereNotIn('status', ['completed', 'cancelled', 'rejected'])->count(),
             'adjustments_not_on_a_statement' => BillingAdjustment::withoutGlobalScopes()->where('business_id', $businessId)
@@ -140,14 +149,19 @@ final class BillingModeService
 
     /**
      * Moves an existing restaurant to prepaid billing, one way. Refused with the full list of what is still owed or pending
-     * unless there is nothing: no statement open, nothing outstanding, no payment waiting, no fee waiting to be billed.
+     * unless there is nothing: no statement open, nothing outstanding, no payment waiting, no fee waiting to be billed, no price
+     * scheduled for later.
+     *
+     * The old pricing cannot say whether it is a plain weekly price or a special agreement, so the SuperAdmin must choose
+     * (never guessed): move onto the current PAYG terms, or keep the restaurant's current percentage and fee bounds as its own
+     * PAYG agreement. Either way the new pricing starts now for future orders; the old version is only closed, never edited, so
+     * every earlier order, statement and payment keeps exactly what it had.
      */
-    public function switchToPrepaid(string $businessId, string $actorId, string $reason): BusinessBillingMode
+    public function switchToPrepaid(string $businessId, string $actorId, string $reason, ?string $pricingChoice = null): BusinessBillingMode
     {
         if (! $this->prepaidEnabled()) {
             throw new CommercialAccountingException('COMMERCIAL_PREPAID_DISABLED: Prepaid billing is not switched on yet, so no restaurant can be moved to it.');
         }
-
         $actor = User::query()->find($actorId);
         if (! $actor || ! $actor->is_superadmin) {
             throw new CommercialAccountingException('COMMERCIAL_BILLING_MODE_FORBIDDEN: Only a SuperAdmin can change a restaurant\'s billing mode.');
@@ -155,9 +169,12 @@ final class BillingModeService
         if (trim($reason) === '') {
             throw new CommercialAccountingException('COMMERCIAL_BILLING_MODE_REASON_REQUIRED: A reason is required.');
         }
+        if (! in_array($pricingChoice, [self::PRICING_PAYG_TERMS, self::PRICING_KEEP_CURRENT], true)) {
+            throw new CommercialAccountingException('COMMERCIAL_BILLING_MODE_PRICING_CHOICE_REQUIRED: Choose how this restaurant is priced from now on: '.self::PRICING_PAYG_TERMS.' (the current PAYG terms) or '.self::PRICING_KEEP_CURRENT.' (keep its current percentage and fee bounds).');
+        }
 
-        return DB::transaction(function () use ($businessId, $actorId, $reason): BusinessBillingMode {
-            Business::query()->whereKey($businessId)->lockForUpdate()->firstOrFail();
+        return DB::transaction(function () use ($businessId, $actorId, $reason, $pricingChoice): BusinessBillingMode {
+            $business = Business::query()->whereKey($businessId)->lockForUpdate()->firstOrFail();
             if ($existing = BusinessBillingMode::query()->where('business_id', $businessId)->first()) {
                 return $existing;
             }
@@ -168,14 +185,44 @@ final class BillingModeService
                 throw new CommercialAccountingException("COMMERCIAL_BILLING_MODE_NOT_READY: This restaurant still has open weekly billing ({$open}; outstanding {$readiness['outstanding_minor']}, unbilled {$readiness['unbilled_fee_minor']} minor units). Settle it first; nothing is written off.");
             }
 
+            $version = $this->establishPaygPricing($business, $pricingChoice, $actorId);
+
             $mode = BusinessBillingMode::query()->create([
                 'business_id' => $businessId, 'mode' => BusinessBillingMode::MODE_PREPAID, 'source' => BusinessBillingMode::SOURCE_SWITCHED,
-                'effective_from' => now(), 'set_by_id' => $actorId, 'reason' => $reason, 'readiness_snapshot' => $readiness,
+                'effective_from' => now(), 'set_by_id' => $actorId, 'reason' => $reason,
+                'readiness_snapshot' => $readiness + ['pricing_choice' => $pricingChoice, 'pricing_version_id' => (string) $version->id],
             ]);
-            app(CommercialAuditService::class)->record($businessId, 'billing_mode_switched_to_prepaid', $mode, 'user', $actorId, $reason, null, ['mode' => BusinessBillingMode::MODE_LEGACY], ['mode' => BusinessBillingMode::MODE_PREPAID]);
+            app(CommercialAuditService::class)->record($businessId, 'billing_mode_switched_to_prepaid', $mode, 'user', $actorId, $reason, null, ['mode' => BusinessBillingMode::MODE_LEGACY], ['mode' => BusinessBillingMode::MODE_PREPAID, 'pricing_choice' => $pricingChoice, 'pricing_version_id' => (string) $version->id]);
 
             return $mode;
         });
+    }
+
+    /** Starts the restaurant's PAYG pricing now (superseding its weekly version, or creating one when it has none). */
+    private function establishPaygPricing(Business $business, string $choice, string $actorId): BusinessBillingPricingVersion
+    {
+        $pricing = app(CommercialPricingVersionService::class);
+        $resolver = app(PaygPricingResolver::class);
+        $now = now();
+        $current = $pricing->resolve((string) $business->id, $now);
+
+        if ($current === null) {
+            if ($choice === self::PRICING_KEEP_CURRENT) {
+                throw new CommercialAccountingException('COMMERCIAL_BILLING_MODE_NO_PRICING_TO_KEEP: This restaurant has no pricing to keep. Choose '.self::PRICING_PAYG_TERMS.'.');
+            }
+
+            return $pricing->create((string) $business->id, $resolver->attributes($business, app(PaygPricingSettingsService::class)->effectiveAt($now), $now), $actorId);
+        }
+
+        $from = $resolver->afterLastBilledOrder($current, $current->effective_from->copy()->addSecond());
+        if ($from->lessThan($now)) {
+            $from = $now->copy();
+        }
+        $attributes = $choice === self::PRICING_KEEP_CURRENT
+            ? $resolver->overrideAttributes($business, $current, $from)
+            : $resolver->attributes($business, app(PaygPricingSettingsService::class)->effectiveAt($from), $from);
+
+        return $pricing->supersede((string) $business->id, $attributes, 'Moved to prepaid PAYG billing ('.$choice.')', $actorId);
     }
 
     private function isUniqueViolation(QueryException $exception): bool

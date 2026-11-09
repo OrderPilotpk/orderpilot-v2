@@ -2,6 +2,8 @@
 
 use App\Domain\CommercialBilling\BillingModeService;
 use App\Domain\CommercialBilling\CommercialPaymentService;
+use App\Domain\CommercialBilling\Payg\PaygPricingResolver;
+use App\Domain\CommercialBilling\Payg\PaygPricingSettingsService;
 use App\Domain\CommercialBilling\Wallet\WalletService;
 use App\Domain\CommercialBilling\Wallet\WalletTopUpService;
 use App\Models\Business;
@@ -93,6 +95,19 @@ try {
             $mode = app(BillingModeService::class)->switchToPrepaid($payload['business_id'], $payload['admin_id'], 'Parallel switch');
 
             return ['mode_id' => $mode->id];
+        })(),
+        'payg_update' => (function () use ($payload) {
+            $row = app(PaygPricingSettingsService::class)->update(
+                ['commission_basis_points' => $payload['commission'], 'max_fee_minor' => 7500, 'minimum_topup_minor' => 50000], 'Parallel PAYG change', $payload['admin_id'],
+            );
+
+            return ['version' => $row->version];
+        })(),
+        'payg_refresh' => (function () use ($payload) {
+            $business = Business::query()->findOrFail($payload['business_id']);
+            $version = app(PaygPricingResolver::class)->versionForNewOrder($business, now());
+
+            return ['version_id' => $version->id];
         })(),
         default => throw new InvalidArgumentException('Unknown wallet worker action.'),
     };

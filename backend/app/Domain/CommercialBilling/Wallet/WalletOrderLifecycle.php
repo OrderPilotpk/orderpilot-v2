@@ -8,6 +8,7 @@ use App\Domain\CommercialBilling\CommercialMoney;
 use App\Domain\CommercialBilling\CommercialSourceNormalizer;
 use App\Domain\CommercialBilling\EligibleOrderValueCalculator;
 use App\Domain\CommercialBilling\Payg\PaygPricingResolver;
+use App\Domain\CommercialBilling\Payg\PaygPricingSettingsService;
 use App\Models\Business;
 use App\Models\BusinessBillingPricingVersion;
 use App\Models\BusinessBillingStatementItem;
@@ -64,9 +65,7 @@ final class WalletOrderLifecycle
         if ($version === null) {
             return null;
         }
-        // A source the pricing does not bill (QR and web at launch) costs nothing.
-        $source = $this->sources->normalize($order);
-        if (! $source['billable'] || ! in_array($source['source'], $version->billable_sources ?? [], true)) {
+        if (! $this->walletBillable($order, $version)) {
             return null;
         }
 
@@ -92,8 +91,7 @@ final class WalletOrderLifecycle
         // The restaurant's version in force now; a global PAYG version built from older terms is brought up to date first.
         $business = Business::withoutGlobalScopes()->find($order->business_id);
         $version = $business ? $this->payg->versionForNewOrder($business, now()) : null;
-        $source = $this->sources->normalize($order);
-        if (! $version || ! $source['billable'] || ! in_array($source['source'], $version->billable_sources ?? [], true)) {
+        if (! $version || ! $this->walletBillable($order, $version)) {
             return null;
         }
 
@@ -173,6 +171,19 @@ final class WalletOrderLifecycle
         }
 
         return $this->wallet->reverse((string) $order->business_id, (string) $debit->id, $reason, $this->key($order, 'reversal'), $actorType, $actorId);
+    }
+
+    /**
+     * Only completed WhatsApp AI orders are charged to the wallet (QR and web ordering are free at launch), and only if the
+     * restaurant's pricing bills that source. No pricing version, hand-set or not, can put QR or web on the wallet.
+     */
+    private function walletBillable(RestaurantOrder $order, BusinessBillingPricingVersion $version): bool
+    {
+        $source = $this->sources->normalize($order);
+
+        return $source['billable']
+            && in_array($source['source'], PaygPricingSettingsService::BILLABLE_SOURCES, true)
+            && in_array($source['source'], $version->billable_sources ?? [], true);
     }
 
     private function feeFor(RestaurantOrder $order, BusinessBillingPricingVersion $version): int

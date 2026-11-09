@@ -177,11 +177,11 @@ class PaygCutoverTest extends TestCase
     {
         $business = $this->legacyBusiness();
         $this->modes->assignToNewBusiness($business);
-        $this->pricing($business);
+        $this->pricing($business, null, ['web', 'whatsapp_ai']);
         $lifecycle = app(WalletOrderLifecycle::class);
 
-        // No funds: a new billable order cannot hold any, and nothing weekly appears.
-        $order = $this->openOrder($business, 1_000);
+        // No funds: a new billable (WhatsApp AI) order cannot hold any, and nothing weekly appears.
+        $order = $this->openOrder($business, 1_000, 'whatsapp_ai');
         $this->assertThrowsAny(WalletInsufficientFundsException::class, fn () => $lifecycle->reserveForOrder($order));
 
         // An order completed without a hold still produces a fee record, but that fee is never a statement, claim or adjustment.
@@ -292,8 +292,8 @@ class PaygCutoverTest extends TestCase
 
         $this->assertThrowsAccounting('COMMERCIAL_BILLING_MODE_REASON_REQUIRED', fn () => $this->modes->switchToPrepaid($business->id, (string) $admin->id, ' '));
         $this->assertThrowsAccounting('COMMERCIAL_BILLING_MODE_FORBIDDEN', fn () => $this->modes->switchToPrepaid($business->id, (string) User::factory()->create()->id, 'Not an admin'));
-        $mode = $this->modes->switchToPrepaid($business->id, (string) $admin->id, 'All weekly bills settled');
-        $again = $this->modes->switchToPrepaid($business->id, (string) $admin->id, 'Repeated');
+        $mode = $this->modes->switchToPrepaid($business->id, (string) $admin->id, 'All weekly bills settled', 'payg_terms');
+        $again = $this->modes->switchToPrepaid($business->id, (string) $admin->id, 'Repeated', 'payg_terms');
 
         $this->assertSame($mode->id, $again->id);
         $this->assertSame('switched', $mode->source);
@@ -325,11 +325,11 @@ class PaygCutoverTest extends TestCase
         $this->assertStringContainsString('Nothing was changed', $output);
         $this->assertSame(0, BusinessBillingMode::query()->count());
 
-        $this->assertSame(1, Artisan::call('commercial:payg-switch', ['business' => $owing->id, '--actor' => (string) $admin->id, '--reason' => 'Try']));
+        $this->assertSame(1, Artisan::call('commercial:payg-switch', ['business' => $owing->id, '--actor' => (string) $admin->id, '--reason' => 'Try', '--pricing' => 'payg']));
         $this->assertStringContainsString('COMMERCIAL_BILLING_MODE_NOT_READY', Artisan::output());
-        $this->assertSame(0, Artisan::call('commercial:payg-switch', ['business' => $ready->id, '--actor' => (string) $admin->id, '--reason' => 'Dry', '--dry-run' => true]));
+        $this->assertSame(0, Artisan::call('commercial:payg-switch', ['business' => $ready->id, '--actor' => (string) $admin->id, '--reason' => 'Dry', '--pricing' => 'payg', '--dry-run' => true]));
         $this->assertSame(0, BusinessBillingMode::query()->count());
-        $this->assertSame(0, Artisan::call('commercial:payg-switch', ['business' => $ready->id, '--actor' => (string) $admin->id, '--reason' => 'Nothing owed']));
+        $this->assertSame(0, Artisan::call('commercial:payg-switch', ['business' => $ready->id, '--actor' => (string) $admin->id, '--reason' => 'Nothing owed', '--pricing' => 'payg']));
         $this->assertTrue($this->modes->isPrepaid($ready->id));
         $this->assertFalse($this->modes->isPrepaid($owing->id));
     }
@@ -514,7 +514,7 @@ class PaygCutoverTest extends TestCase
         $readiness = $this->modes->readiness($business->id);
         $this->assertFalse($readiness['eligible'], $blocker);
         $this->assertGreaterThan(0, $readiness['blockers'][$blocker], $blocker);
-        $this->assertThrowsAccounting('COMMERCIAL_BILLING_MODE_NOT_READY', fn () => $this->modes->switchToPrepaid($business->id, (string) $admin->id, 'Try to move'));
+        $this->assertThrowsAccounting('COMMERCIAL_BILLING_MODE_NOT_READY', fn () => $this->modes->switchToPrepaid($business->id, (string) $admin->id, 'Try to move', 'payg_terms'));
         $this->assertFalse($this->modes->isPrepaid($business->id));
     }
 
@@ -545,23 +545,24 @@ class PaygCutoverTest extends TestCase
         ]);
     }
 
-    private function pricing(Business $business, ?Carbon $from = null): void
+    /** @param array<int, string> $sources */
+    private function pricing(Business $business, ?Carbon $from = null, array $sources = ['web']): void
     {
         app(CommercialPricingVersionService::class)->create($business->id, [
-            'billing_model' => 'percentage', 'rate_basis_points' => 1000, 'billable_sources' => ['web'], 'eligible_value_components' => ['items'],
+            'billing_model' => 'percentage', 'rate_basis_points' => 1000, 'billable_sources' => $sources, 'eligible_value_components' => ['items'],
             'discount_treatment' => 'after_discount', 'charge_trigger' => 'completed', 'billing_cycle' => 'per_order', 'currency' => 'PKR',
             'effective_from' => $from ?? now()->subWeek(),
         ]);
     }
 
-    private function openOrder(Business $business, int $itemsPkr): RestaurantOrder
+    private function openOrder(Business $business, int $itemsPkr, string $source = 'web'): RestaurantOrder
     {
         $customer = Customer::create(['business_id' => $business->id, 'name' => 'Cutover Customer', 'phone' => '+92300'.random_int(1000000, 9999999)]);
         $amount = number_format($itemsPkr, 2, '.', '');
         $order = RestaurantOrder::create([
             'business_id' => $business->id, 'customer_id' => $customer->id, 'order_number' => 'CUT-'.uniqid(), 'status' => 'confirmed',
             'fulfillment_type' => 'delivery', 'subtotal' => $amount, 'delivery_fee' => '0.00', 'discount' => '0.00', 'total' => $amount,
-            'payment_method' => 'cod', 'payment_status' => 'pending', 'source' => 'web', 'is_test' => false, 'placed_at' => now()->subHour(),
+            'payment_method' => 'cod', 'payment_status' => 'pending', 'source' => $source, 'is_test' => false, 'placed_at' => now()->subHour(),
         ]);
         RestaurantOrderItem::create(['restaurant_order_id' => $order->id, 'item_name_snapshot' => 'Meal', 'unit_price' => $amount, 'quantity' => 1, 'variant_price_adjustment' => '0.00', 'line_total' => $amount]);
 

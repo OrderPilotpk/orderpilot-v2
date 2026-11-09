@@ -3,6 +3,8 @@
 namespace Tests\PostgresConcurrency;
 
 use App\Domain\CommercialBilling\BillingModeService;
+use App\Domain\CommercialBilling\CommercialPricingProvisioner;
+use App\Domain\CommercialBilling\Payg\PaygPricingSettingsService;
 use App\Domain\CommercialBilling\Wallet\WalletService;
 use App\Domain\CommercialBilling\Wallet\WalletTopUpService;
 use App\Models\Business;
@@ -29,7 +31,7 @@ class PostgresWalletConcurrencyTest extends TestCase
         config(['commercial_billing.prepaid_enabled' => true]);
         $this->assertSame('pgsql', config('database.default'), 'PostgreSQL suite refused a non-pgsql connection.');
         $this->assertSame('orderpilot_concurrency_test', config('database.connections.pgsql.database'), 'PostgreSQL suite refused a non-disposable database.');
-        $this->assertTrue(Schema::hasTable('wallet_transactions') && Schema::hasTable('wallet_topups') && Schema::hasTable('business_billing_modes'), 'Run the migrations on the disposable database first.');
+        $this->assertTrue(Schema::hasTable('wallet_transactions') && Schema::hasTable('wallet_topups') && Schema::hasTable('business_billing_modes') && Schema::hasTable('payg_pricing_settings') && Schema::hasColumns('business_billing_pricing_versions', ['pricing_source', 'payg_settings_version_id']), 'Run the migrations on the disposable database first.');
 
         if (! Schema::hasTable('wallet_worker_barriers')) {
             Schema::create('wallet_worker_barriers', function (Blueprint $table) {
@@ -43,7 +45,7 @@ class PostgresWalletConcurrencyTest extends TestCase
 
     public function test_the_wallet_schema_has_the_unique_constraints_the_accounting_relies_on(): void
     {
-        $definitions = collect(DB::select("SELECT conrelid::regclass::text AS tbl, pg_get_constraintdef(oid) AS def FROM pg_constraint WHERE contype = 'u' AND conrelid::regclass::text IN ('wallet_transactions','wallet_reservations','wallet_topups','business_wallets','business_billing_modes')"))
+        $definitions = collect(DB::select("SELECT conrelid::regclass::text AS tbl, pg_get_constraintdef(oid) AS def FROM pg_constraint WHERE contype = 'u' AND conrelid::regclass::text IN ('wallet_transactions','wallet_reservations','wallet_topups','business_wallets','business_billing_modes','payg_pricing_settings')"))
             ->map(fn ($row) => $row->tbl.': '.$row->def)->all();
 
         foreach ([
@@ -56,6 +58,7 @@ class PostgresWalletConcurrencyTest extends TestCase
             'wallet_topups: UNIQUE (business_id, idempotency_key)',
             'business_wallets: UNIQUE (business_id)',
             'business_billing_modes: UNIQUE (business_id)',
+            'payg_pricing_settings: UNIQUE (version)',
         ] as $expected) {
             $this->assertContains($expected, $definitions, "Missing PostgreSQL constraint: {$expected}");
         }
@@ -234,6 +237,43 @@ class PostgresWalletConcurrencyTest extends TestCase
             $hasClaim = DB::table('commercial_payments')->where('business_id', $business->id)->exists();
             $this->assertNotSame($isPrepaid, $hasClaim, 'A restaurant must never be prepaid and also hold a weekly payment claim.');
         }
+    }
+
+    public function test_parallel_changes_to_the_payg_terms_never_share_a_version_number(): void
+    {
+        DB::table('payg_pricing_settings')->delete();
+        $admin = User::factory()->create(['is_superadmin' => true]);
+        $values = collect(range(1, 5))->map(fn () => random_int(1000, 9000))->unique()->values();
+        while ($values->count() < 5) {
+            $values->push(random_int(1000, 9000))->unique();
+        }
+
+        $results = $this->workers($values->take(5)->map(fn (int $bp) => ['action' => 'payg_update', 'admin_id' => (string) $admin->id, 'commission' => $bp])->all());
+
+        $this->assertGreaterThanOrEqual(1, collect($results)->where('ok', true)->count(), json_encode($results));
+        $this->assertTrue(collect($results)->where('ok', false)->every(fn (array $r) => str_contains((string) $r['error'], 'PAYG_PRICING_CONFLICT')), json_encode($results));
+        $versions = DB::table('payg_pricing_settings')->orderBy('version')->pluck('version')->map(fn ($v) => (int) $v)->all();
+        $this->assertSame(array_values(array_unique($versions)), $versions);
+        $this->assertSame(range(1, count($versions)), $versions);
+        DB::table('payg_pricing_settings')->delete();
+    }
+
+    public function test_parallel_orders_refresh_a_stale_restaurant_to_one_new_pricing_version(): void
+    {
+        DB::table('payg_pricing_settings')->delete();
+        [$business] = $this->business();
+        $approved = now()->subDays(40);
+        app(CommercialPricingProvisioner::class)->applyPlatformTemplate($business, $approved, $approved->copy()->addDays(14));
+        $admin = User::factory()->create(['is_superadmin' => true]);
+        app(PaygPricingSettingsService::class)->update(['commission_basis_points' => 640, 'max_fee_minor' => 7500, 'minimum_topup_minor' => 50000], 'Make it stale', (string) $admin->id);
+
+        $results = $this->workers(array_fill(0, 6, ['action' => 'payg_refresh', 'business_id' => $business->id]));
+
+        $this->assertTrue(collect($results)->every(fn (array $r) => $r['ok'] === true), json_encode($results));
+        $this->assertCount(1, collect($results)->pluck('result.version_id')->unique());
+        $this->assertSame(2, DB::table('business_billing_pricing_versions')->where('business_id', $business->id)->where('pricing_source', 'payg_global')->count());
+        $this->assertSame(1, DB::table('business_billing_pricing_versions')->where('business_id', $business->id)->whereNull('effective_until')->count());
+        DB::table('payg_pricing_settings')->delete();
     }
 
     // --------------------------------------------------------------------------------------------------------------

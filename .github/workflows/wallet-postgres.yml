@@ -9,6 +9,7 @@ on:
     branches:
       - feat/prepaid-wallet-foundation
       - feat/wallet-topups
+      - feat/payg-dynamic-pricing
   workflow_dispatch:
 
 jobs:

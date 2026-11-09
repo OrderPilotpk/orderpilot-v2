@@ -44,11 +44,11 @@ final class CommercialPricingVersionService
     }
 
     /** @param array<string, mixed> $attributes */
-    public function supersede(string $businessId, array $attributes, string $reason, ?string $createdBy = null): BusinessBillingPricingVersion
+    public function supersede(string $businessId, array $attributes, string $reason, ?string $createdBy = null, bool $boundedByNext = false): BusinessBillingPricingVersion
     {
         $normalized = $this->normalize(array_merge($attributes, ['effective_until' => null]));
 
-        return DB::transaction(function () use ($businessId, $normalized, $reason, $createdBy): BusinessBillingPricingVersion {
+        return DB::transaction(function () use ($businessId, $normalized, $reason, $createdBy, $boundedByNext): BusinessBillingPricingVersion {
             Business::query()->whereKey($businessId)->lockForUpdate()->firstOrFail();
             $versions = BusinessBillingPricingVersion::withoutGlobalScopes()
                 ->where('business_id', $businessId)
@@ -64,8 +64,17 @@ final class CommercialPricingVersionService
             if ($normalized['from']->lessThanOrEqualTo($current->effective_from)) {
                 throw new InvalidArgumentException('COMMERCIAL_PRICING_PERIOD_INVALID: The new effective timestamp must be after the current version start.');
             }
-            if ($versions->contains(fn (BusinessBillingPricingVersion $version): bool => $version->id !== $current->id && $version->effective_from->greaterThanOrEqualTo($normalized['from']))) {
-                throw new LogicException('COMMERCIAL_PRICING_FUTURE_VERSION_EXISTS: Remove or reschedule the existing future version before changing pricing.');
+            $later = $versions->filter(fn (BusinessBillingPricingVersion $version): bool => $version->id !== $current->id && $version->effective_from->greaterThanOrEqualTo($normalized['from']))
+                ->sortBy('effective_from')->first();
+            if ($later !== null) {
+                if (! $boundedByNext) {
+                    throw new LogicException('COMMERCIAL_PRICING_FUTURE_VERSION_EXISTS: Remove or reschedule the existing future version before changing pricing.');
+                }
+                // The new version fills only the time before the later (scheduled) version, which is left exactly as it is.
+                if ($later->effective_from->lessThanOrEqualTo($normalized['from'])) {
+                    throw new LogicException('COMMERCIAL_PRICING_NO_ROOM: A later scheduled version starts at or before the new effective time.');
+                }
+                $normalized['until'] = $later->effective_from;
             }
 
             $old = ['id' => $current->id, 'version' => $current->version, 'rate_basis_points' => $current->rate_basis_points, 'effective_until' => $current->effective_until?->toIso8601String()];

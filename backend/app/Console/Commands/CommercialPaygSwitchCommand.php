@@ -9,7 +9,7 @@ use Illuminate\Console\Command;
 /** Moves ONE weekly-billed restaurant to the prepaid wallet, but only when it owes nothing and nothing is waiting. One way. */
 final class CommercialPaygSwitchCommand extends Command
 {
-    protected $signature = 'commercial:payg-switch {business : Business UUID} {--actor= : SuperAdmin user UUID doing this} {--reason= : Why (required)} {--dry-run : Only show what would be checked}';
+    protected $signature = 'commercial:payg-switch {business : Business UUID} {--actor= : SuperAdmin user UUID doing this} {--reason= : Why (required)} {--pricing= : payg (move to the current PAYG terms) or keep (keep its current percentage and fee bounds); required} {--dry-run : Only show what would be checked}';
 
     protected $description = 'Move one existing restaurant from weekly billing to prepaid billing. Refused while anything is owed or waiting; nothing is ever written off.';
 
@@ -26,7 +26,11 @@ final class CommercialPaygSwitchCommand extends Command
         }
 
         try {
-            $mode = $modes->switchToPrepaid($businessId, (string) $this->option('actor'), (string) $this->option('reason'));
+            $mode = $modes->switchToPrepaid($businessId, (string) $this->option('actor'), (string) $this->option('reason'), match ((string) $this->option('pricing')) {
+                'payg' => BillingModeService::PRICING_PAYG_TERMS,
+                'keep' => BillingModeService::PRICING_KEEP_CURRENT,
+                default => null,
+            });
         } catch (CommercialAccountingException $exception) {
             $this->error($exception->getMessage());
 

@@ -18,9 +18,12 @@ use LogicException;
  * Turns the global PAYG terms into a restaurant's own pricing version, the same kind of version the whole billing engine
  * already prices with (so there is no second calculation). A restaurant's version is one of:
  *
- *   trial   (pricing_source 'payg_trial')  : 0% for the free trial. A global change never touches it.
- *   hand    (pricing_source NULL)          : set by a SuperAdmin for this restaurant. A global change never touches it.
- *   global  (pricing_source 'payg_global') : follows the global terms and records which version it was built from.
+ *   trial    (pricing_source 'payg_trial')    : 0% for the free trial. A global change never touches it.
+ *   override (pricing_source 'payg_override') : a price a SuperAdmin chose for this restaurant on purpose (kept at conversion or
+ *                                               set by hand). A global change never touches it.
+ *   global   (pricing_source 'payg_global')   : follows the global terms and records which version it was built from.
+ *   (NULL is the pricing of weekly billing. A weekly restaurant that becomes prepaid is moved onto one of the three above at
+ *   conversion, so a prepaid restaurant is not expected to have one; if it does it is left alone.)
  *
  * When an order is accepted, versionForNewOrder returns the restaurant's version in force. If it is a global one built from
  * older terms, it is replaced by a new version from the moment the new terms took effect (the old one is only closed, never
@@ -33,50 +36,83 @@ final class PaygPricingResolver
 
     public const SOURCE_GLOBAL = 'payg_global';
 
+    public const SOURCE_OVERRIDE = 'payg_override';
+
+    private const IMMINENT_SECONDS = 5;
+
     public function __construct(
         private readonly CommercialPricingVersionService $pricing,
         private readonly PaygPricingSettingsService $settings,
     ) {}
 
-    /** The restaurant's pricing for an order accepted at $at, bringing a stale global version up to date first. */
+    /**
+     * The restaurant's pricing for an order accepted at $at, bringing a stale global version up to date first. If that is
+     * not possible the order is not priced (PaygPricingRefreshException) rather than priced at an out-of-date rate.
+     */
     public function versionForNewOrder(Business $business, CarbonInterface $at): ?BusinessBillingPricingVersion
     {
         return DB::transaction(function () use ($business, $at): ?BusinessBillingPricingVersion {
             Business::query()->whereKey($business->id)->lockForUpdate()->firstOrFail();
 
             $current = $this->pricing->resolve((string) $business->id, $at);
+            // A refresh or a conversion may start a second or so after the order it follows (a version cannot end before an order
+            // already billed with it). A PAYG version starting within moments is the one now in force.
+            $imminent = BusinessBillingPricingVersion::withoutGlobalScopes()->where('business_id', $business->id)
+                ->where('effective_from', '>', $at)->where('effective_from', '<=', $at->copy()->addSeconds(self::IMMINENT_SECONDS))
+                ->orderBy('effective_from')->first();
+            if ($imminent !== null && $imminent->pricing_source !== null) {
+                $current = $imminent;
+            }
             if ($current !== null && $current->pricing_source !== self::SOURCE_GLOBAL) {
-                return $current; // free trial, a hand-set price or a legacy price: never overwritten
+                return $current; // free trial, a SuperAdmin override or a legacy price: never overwritten
             }
 
             $terms = $this->settings->effectiveAt($at);
             if ($current !== null && $this->builtFrom($current, $terms)) {
                 return $current;
             }
-            if ($current === null) {
-                return $this->pricing->create((string) $business->id, $this->attributes($business, $terms, $at));
-            }
-
-            $from = $current->effective_from->copy()->addSecond();
-            if ($terms->effectiveFrom !== null && $terms->effectiveFrom->greaterThan($from)) {
-                $from = $terms->effectiveFrom->copy();
-            }
-            $lastBilled = RestaurantOrder::withoutGlobalScopes()
-                ->whereIn('id', OrderBillingEntry::withoutGlobalScopes()->where('pricing_version_id', $current->id)->select('restaurant_order_id'))
-                ->max('completed_at');
-            if ($lastBilled !== null && Carbon::parse($lastBilled)->addSecond()->greaterThan($from)) {
-                $from = Carbon::parse($lastBilled)->addSecond();
-            }
 
             try {
-                return $this->pricing->supersede((string) $business->id, $this->attributes($business, $terms, $from), 'PAYG pricing version '.$terms->version.' took effect');
-            } catch (LogicException|InvalidArgumentException $exception) {
-                // For example a hand-set price is already scheduled after this one. Keep the valid price we have.
-                Log::warning('PAYG pricing could not be refreshed for a restaurant.', ['business_id' => $business->id, 'error' => $exception->getMessage()]);
+                if ($current === null) {
+                    // Nothing in force. If a price is scheduled for later, the PAYG version fills only the time before it.
+                    $next = BusinessBillingPricingVersion::withoutGlobalScopes()->where('business_id', $business->id)->where('effective_from', '>', $at)->orderBy('effective_from')->first();
 
-                return $current;
+                    return $this->pricing->create((string) $business->id, $this->attributes($business, $terms, $at, $next?->effective_from));
+                }
+
+                $from = $current->effective_from->copy()->addSecond();
+                if ($terms->effectiveFrom !== null && $terms->effectiveFrom->greaterThan($from)) {
+                    $from = $terms->effectiveFrom->copy();
+                }
+                $from = $this->afterLastBilledOrder($current, $from);
+                if ($current->effective_until !== null && $from->greaterThanOrEqualTo($current->effective_until)) {
+                    // The refreshed version would start inside a later (scheduled) price instead of before it: never touch that price.
+                    throw new LogicException('COMMERCIAL_PRICING_NO_ROOM: No time is left before the next scheduled price to apply the new PAYG terms.');
+                }
+
+                // A price a SuperAdmin scheduled for later is kept as it is; the new terms apply until it starts.
+                return $this->pricing->supersede((string) $business->id, $this->attributes($business, $terms, $from), 'PAYG pricing version '.$terms->version.' took effect', null, true);
+            } catch (LogicException|InvalidArgumentException $exception) {
+                Log::error('PAYG pricing could not be refreshed for a restaurant; the order was not priced.', [
+                    'business_id' => $business->id, 'payg_version' => $terms->version, 'error' => $exception->getMessage(),
+                ]);
+
+                throw new PaygPricingRefreshException((string) $business->id, $exception->getMessage());
             }
         });
+    }
+
+    /** The earliest start for a replacement of $version that does not precede an order already billed with it. */
+    public function afterLastBilledOrder(BusinessBillingPricingVersion $version, CarbonInterface $from): CarbonInterface
+    {
+        $lastBilled = RestaurantOrder::withoutGlobalScopes()
+            ->whereIn('id', OrderBillingEntry::withoutGlobalScopes()->where('pricing_version_id', $version->id)->select('restaurant_order_id'))
+            ->max('completed_at');
+        if ($lastBilled !== null && Carbon::parse($lastBilled)->addSecond()->greaterThan($from)) {
+            return Carbon::parse($lastBilled)->addSecond();
+        }
+
+        return $from;
     }
 
     /** Like versionForNewOrder but writes nothing: an unsaved version when the restaurant's own is stale or missing. */
@@ -105,6 +141,22 @@ final class PaygPricingResolver
             'rate_basis_points' => $terms->commissionBasisPoints, 'maximum_fee_minor' => $terms->maxFeeMinor,
             'effective_from' => $from, 'effective_until' => $until,
             'pricing_source' => self::SOURCE_GLOBAL, 'payg_settings_version_id' => $terms->id,
+        ];
+    }
+
+    /**
+     * A restaurant's existing price kept on purpose as its own PAYG agreement: same percentage, fee bounds and value rules, but
+     * billing only completed WhatsApp AI orders (QR and web stay free at launch). It is never changed by a global PAYG change.
+     *
+     * @return array<string, mixed>
+     */
+    public function overrideAttributes(Business $business, BusinessBillingPricingVersion $from, CarbonInterface $start): array
+    {
+        return [
+            'rate_basis_points' => (int) $from->rate_basis_points, 'minimum_fee_minor' => $from->minimum_fee_minor, 'maximum_fee_minor' => $from->maximum_fee_minor,
+            'billable_sources' => PaygPricingSettingsService::BILLABLE_SOURCES, 'eligible_value_components' => $from->eligible_value_components,
+            'discount_treatment' => $from->discount_treatment, 'currency' => strtoupper((string) ($from->currency ?: ($business->currency ?: 'PKR'))),
+            'effective_from' => $start, 'effective_until' => null, 'pricing_source' => self::SOURCE_OVERRIDE, 'payg_settings_version_id' => null,
         ];
     }
 

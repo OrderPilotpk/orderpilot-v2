@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api\V1;
 
+use App\Domain\CommercialBilling\BillingModeService;
 use App\Domain\CommercialBilling\CommercialAccountExposureService;
 use App\Domain\CommercialBilling\CommercialAccountingException;
 use App\Domain\CommercialBilling\CommercialAccountLimitService;
@@ -21,6 +22,7 @@ use App\Domain\CommercialBilling\CommercialPricingVersionService;
 use App\Domain\CommercialBilling\CommercialReceivingAccountService;
 use App\Domain\CommercialBilling\CommercialStatementPdfDownloadService;
 use App\Domain\CommercialBilling\CommercialStatementService;
+use App\Domain\CommercialBilling\Payg\PaygPricingResolver;
 use App\Domain\CommercialBilling\Payg\PaygPricingSettingsService;
 use App\Models\Business;
 use App\Models\BusinessBillingStatement;
@@ -103,6 +105,12 @@ final class CommercialBillingAdminController
         return ApiResponse::success($this->read->pricingVersions($business)->values());
     }
 
+    /** A price a SuperAdmin sets for a prepaid restaurant is an intentional agreement: a global PAYG change never overwrites it. */
+    private function overrideMarker(Business $business): array
+    {
+        return app(BillingModeService::class)->isPrepaid((string) $business->id) ? ['pricing_source' => PaygPricingResolver::SOURCE_OVERRIDE] : [];
+    }
+
     public function createPricing(Request $request, Business $business): JsonResponse
     {
         $data = $request->validate([
@@ -116,7 +124,7 @@ final class CommercialBillingAdminController
             'currency' => ['required', 'regex:/^[A-Za-z]{3}$/'], 'billing_model' => ['nullable', 'in:percentage'],
         ]);
         try {
-            $version = $this->pricing->create($business->id, $data, (string) $request->user()->id);
+            $version = $this->pricing->create($business->id, $data + $this->overrideMarker($business), (string) $request->user()->id);
 
             return ApiResponse::success($this->read->pricingVersions($business)->firstWhere('id', $version->id), [], 201);
         } catch (InvalidArgumentException|LogicException $exception) {
@@ -138,7 +146,7 @@ final class CommercialBillingAdminController
             'reason' => ['required', 'string', 'max:500'],
         ]);
         try {
-            $version = $this->pricing->supersede($business->id, $data, $data['reason'], (string) $request->user()->id);
+            $version = $this->pricing->supersede($business->id, $data + $this->overrideMarker($business), $data['reason'], (string) $request->user()->id);
 
             return ApiResponse::success($this->read->pricingVersions($business)->firstWhere('id', $version->id), [], 201);
         } catch (InvalidArgumentException|LogicException $exception) {

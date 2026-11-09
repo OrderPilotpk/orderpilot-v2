@@ -36,7 +36,7 @@ final class CommercialPaygReadinessCommand extends Command
                 $b['open_statements'], $b['finalized_statements_with_balance'], CommercialMoney::decimal($r['outstanding_minor']),
                 $b['payment_claims_awaiting_verification'], $b['fees_not_yet_on_a_statement'], CommercialMoney::decimal($r['unbilled_fee_minor']),
                 $b['orders_in_progress'],
-                $b['fee_records_needing_review'] + $b['completed_orders_without_a_fee_record'] + $b['adjustments_not_on_a_statement'],
+                $b['fee_records_needing_review'] + $b['completed_orders_without_a_fee_record'] + $b['adjustments_not_on_a_statement'] + $b['future_dated_pricing'],
             ];
         });
 
