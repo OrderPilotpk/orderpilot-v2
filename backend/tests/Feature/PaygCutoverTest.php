@@ -11,8 +11,10 @@ use App\Domain\CommercialBilling\CommercialPricingProvisioner;
 use App\Domain\CommercialBilling\CommercialPricingVersionService;
 use App\Domain\CommercialBilling\CommercialReadService;
 use App\Domain\CommercialBilling\CommercialStatementService;
+use App\Domain\CommercialBilling\ReferenceClaimLock;
 use App\Domain\CommercialBilling\Wallet\WalletInsufficientFundsException;
 use App\Domain\CommercialBilling\Wallet\WalletOrderLifecycle;
+use App\Domain\CommercialBilling\Wallet\WalletService;
 use App\Domain\CommercialBilling\Wallet\WalletTopUpService;
 use App\Models\Business;
 use App\Models\BusinessBillingMode;
@@ -50,6 +52,7 @@ class PaygCutoverTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
+        config(['commercial_billing.prepaid_enabled' => true]);
         $this->modes = app(BillingModeService::class);
         Storage::fake('local');
         config(['commercial_billing.payment_proof_disk' => null, 'filesystems.default' => 'local']);
@@ -331,6 +334,177 @@ class PaygCutoverTest extends TestCase
         $this->assertFalse($this->modes->isPrepaid($owing->id));
     }
 
+    // ---- corrections after review ---------------------------------------------------------------------------------
+
+    public function test_a_weekly_restaurant_with_unfinished_orders_or_unposted_adjustments_cannot_move(): void
+    {
+        $admin = User::factory()->create(['is_superadmin' => true]);
+
+        // An order still being prepared would complete later and be charged to nobody.
+        $busy = $this->legacyBusiness();
+        $this->pricing($busy);
+        $this->openOrder($busy, 500);
+        $this->assertBlocked($busy, 'orders_in_progress', $admin);
+
+        // Once it is finished and its fee is on a settled statement, the restaurant can move.
+        $cancelled = $this->legacyBusiness();
+        $this->openOrder($cancelled, 500)->update(['status' => 'cancelled']);
+        $this->assertSame(0, $this->modes->readiness($cancelled->id)['blockers']['orders_in_progress']);
+        $this->assertTrue($this->modes->readiness($cancelled->id)['eligible']);
+
+        // A test order never blocks.
+        $tested = $this->legacyBusiness();
+        $this->openOrder($tested, 500)->update(['is_test' => true]);
+        $this->assertTrue($this->modes->readiness($tested->id)['eligible']);
+
+        // An adjustment that no statement has picked up yet is still an open obligation.
+        $adjusted = $this->legacyBusiness();
+        DB::table('billing_adjustments')->insert([
+            'id' => (string) Str::uuid(), 'business_id' => $adjusted->id, 'adjustment_type' => 'manual_adjustment', 'amount_minor' => -500,
+            'currency' => 'PKR', 'reason' => 'Goodwill credit', 'recorded_by_type' => 'user', 'recorded_by_id' => 'admin', 'created_at' => now(), 'updated_at' => now(),
+        ]);
+        $this->assertBlocked($adjusted, 'adjustments_not_on_a_statement', $admin);
+    }
+
+    public function test_a_payment_claim_cannot_slip_in_beside_a_switch_to_prepaid(): void
+    {
+        $business = $this->legacyBusiness();
+        $service = app(CommercialPaymentService::class);
+
+        // The switch commits at the very moment the claim is waiting for the business lock: the mode row appears as the locked
+        // business row is read. The claim must see it and be refused (checking the mode before taking the lock would let it through).
+        $fired = false;
+        Business::retrieved(function (Business $model) use (&$fired, $business): void {
+            if ($fired || $model->id !== $business->id) {
+                return;
+            }
+            $fired = true;
+            DB::table('business_billing_modes')->insert([
+                'id' => (string) Str::uuid(), 'business_id' => $business->id, 'mode' => 'prepaid_payg', 'source' => 'switched',
+                'effective_from' => now(), 'created_at' => now(), 'updated_at' => now(),
+            ]);
+        });
+
+        try {
+            $this->assertThrowsAccounting('COMMERCIAL_PAYG_NO_STATEMENT_PAYMENTS', fn () => $service->submit($business->id, ['amount_minor' => 100, 'currency' => 'PKR', 'payment_method' => 'cash'], 'owner'));
+        } finally {
+            Business::getEventDispatcher()->forget('eloquent.retrieved: '.Business::class);
+        }
+        $this->assertTrue($fired);
+        $this->assertSame(0, DB::table('commercial_payments')->where('business_id', $business->id)->count());
+    }
+
+    public function test_approval_with_the_rollout_on_makes_a_restaurant_prepaid_only_together_with_its_pricing(): void
+    {
+        $this->seed(PlanSeeder::class);
+        $admin = User::factory()->create(['is_superadmin' => true]);
+
+        // No pricing template: the approval still works and warns, but the restaurant is NOT made prepaid (it would have no price).
+        $unpriced = $this->signUp('Unpriced Kitchen', 'unpriced@example.com');
+        $response = $this->actingAs($admin)->postJson("/api/v1/superadmin/businesses/{$unpriced->id}/approve", ['plan_id' => 'business', 'trial_days' => 14])->assertOk();
+        $this->assertStringContainsString('WARNING', json_encode($response->json()));
+        $this->assertSame(0, DB::table('business_billing_pricing_versions')->where('business_id', $unpriced->id)->count());
+        $this->assertSame(0, BusinessBillingMode::query()->where('business_id', $unpriced->id)->count());
+        $this->assertFalse($this->modes->isPrepaid($unpriced->id));
+
+        // With a template, the pricing and the prepaid mode appear together.
+        $this->configureTemplate();
+        $priced = $this->signUp('Priced Kitchen', 'priced@example.com');
+        $this->actingAs($admin)->postJson("/api/v1/superadmin/businesses/{$priced->id}/approve", ['plan_id' => 'business', 'trial_days' => 14])->assertOk();
+        $this->assertGreaterThan(0, DB::table('business_billing_pricing_versions')->where('business_id', $priced->id)->count());
+        $this->assertTrue($this->modes->isPrepaid($priced->id));
+    }
+
+    public function test_prepaid_billing_is_off_by_default_and_while_off_nothing_changes_for_anyone(): void
+    {
+        // The shipped default (no environment value) is off.
+        putenv('COMMERCIAL_PREPAID_BILLING_ENABLED');
+        unset($_ENV['COMMERCIAL_PREPAID_BILLING_ENABLED'], $_SERVER['COMMERCIAL_PREPAID_BILLING_ENABLED']);
+        $this->assertFalse((require base_path('config/commercial_billing.php'))['prepaid_enabled']);
+
+        config(['commercial_billing.prepaid_enabled' => false]);
+        $this->seed(PlanSeeder::class);
+        $admin = User::factory()->create(['is_superadmin' => true]);
+        $this->configureTemplate();
+
+        // A newly approved restaurant keeps weekly billing: priced as before, but not prepaid.
+        $new = $this->signUp('Weekly Forever Kitchen', 'weekly@example.com');
+        $this->actingAs($admin)->postJson("/api/v1/superadmin/businesses/{$new->id}/approve", ['plan_id' => 'business', 'trial_days' => 14])->assertOk();
+        $this->assertGreaterThan(0, DB::table('business_billing_pricing_versions')->where('business_id', $new->id)->count());
+        $this->assertSame(0, BusinessBillingMode::query()->count());
+        $this->assertFalse($this->modes->isPrepaid($new->id));
+
+        // The manual switch is refused, the wallet stays closed, and weekly statements still work.
+        $existing = $this->legacyBusiness();
+        $this->assertThrowsAccounting('COMMERCIAL_PREPAID_DISABLED', fn () => $this->modes->switchToPrepaid($existing->id, (string) $admin->id, 'Too early'));
+        $this->assertSame(1, Artisan::call('commercial:payg-switch', ['business' => $existing->id, '--actor' => (string) $admin->id, '--reason' => 'Too early']));
+        $this->assertStringContainsString('COMMERCIAL_PREPAID_DISABLED', Artisan::output());
+        $this->assertNull($this->modes->assignToNewBusiness($existing));
+        $this->assertSame(0, BusinessBillingMode::query()->count());
+
+        $this->chargedOrder($new, now());
+        $start = now()->startOfDay();
+        $this->assertSame(BusinessBillingStatement::STATUS_OPEN, app(CommercialStatementService::class)->generateDraft($new->id, $start, $start->copy()->addDay())->statement_status);
+        $owner = User::factory()->create();
+        BusinessMember::create(['business_id' => $new->id, 'user_id' => $owner->id, 'role' => 'owner', 'is_active' => true]);
+        $this->assertSame('pending_verification', app(CommercialPaymentService::class)->submit($new->id, ['amount_minor' => 100, 'currency' => 'PKR', 'payment_method' => 'cash'], (string) $owner->id)->status);
+    }
+
+    public function test_both_payment_paths_take_the_same_lock_on_a_reference(): void
+    {
+        $spy = new class extends ReferenceClaimLock
+        {
+            /** @var array<int, string> */
+            public array $keys = [];
+
+            public function acquire(string $method, string $reference): string
+            {
+                return $this->keys[] = parent::acquire($method, $reference);
+            }
+        };
+        $this->app->instance(ReferenceClaimLock::class, $spy);
+
+        $prepaid = $this->legacyBusiness();
+        $this->modes->assignToNewBusiness($prepaid);
+        $weekly = $this->legacyBusiness();
+        $owner = User::factory()->create();
+        $png = base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScL9xQAAAABJRU5ErkJggg==');
+
+        app(WalletTopUpService::class)->submit($prepaid, ['amount_minor' => 50_000, 'payment_method' => 'jazzcash', 'reference' => 'TID 123-456', 'idempotency_key' => 'lock-1'], UploadedFile::fake()->createWithContent('p.png', $png), (string) $owner->id);
+        $this->assertThrowsAccounting('COMMERCIAL_PAYMENT_REFERENCE_ALREADY_CLAIMED', fn () => app(CommercialPaymentService::class)->submit($weekly->id, ['amount_minor' => 100, 'currency' => 'PKR', 'payment_method' => 'jazzcash', 'external_reference' => 'tid123456'], 'owner'));
+
+        $this->assertSame(['jazzcash:TID123456', 'jazzcash:TID123456'], $spy->keys);
+    }
+
+    public function test_weekly_payments_and_prepaid_top_ups_still_work_for_their_own_restaurants(): void
+    {
+        $admin = User::factory()->create(['is_superadmin' => true]);
+        $owner = User::factory()->create();
+        $weekly = $this->legacyBusiness();
+        $this->pricing($weekly);
+        $this->chargedOrder($weekly, now());
+        $start = now()->startOfDay();
+        $statements = app(CommercialStatementService::class);
+        $statement = $statements->finalize($statements->generateDraft($weekly->id, $start, $start->copy()->addDay()), 'admin', 'close');
+        $payments = app(CommercialPaymentService::class);
+
+        // Weekly: submit, verify against the statement, reverse.
+        $payment = $payments->submit($weekly->id, ['amount_minor' => (int) $statement->final_payable_minor, 'currency' => 'PKR', 'payment_method' => 'raast', 'external_reference' => 'WEEKLY-REF-1'], (string) $owner->id);
+        $verified = $payments->verify($payment->id, [['statement_id' => $statement->id, 'amount_minor' => (int) $statement->final_payable_minor]], (string) $admin->id);
+        $this->assertSame(CommercialPayment::STATUS_VERIFIED, $verified->status);
+        $this->assertSame('paid', BusinessBillingStatement::withoutGlobalScopes()->find($statement->id)->collection_status);
+        $payments->reverse($payment->id, 'Bank recall', (string) $admin->id);
+        $this->assertSame(CommercialPayment::STATUS_REVERSED, $payment->fresh()->status);
+
+        // Prepaid: a top-up is submitted and verified into the wallet.
+        $prepaid = $this->legacyBusiness();
+        $this->modes->assignToNewBusiness($prepaid);
+        $topUp = app(WalletTopUpService::class)->submit($prepaid, ['amount_minor' => 50_000, 'payment_method' => 'bank_transfer', 'reference' => 'PREPAID-REF-1', 'idempotency_key' => 'reg-1'],
+            UploadedFile::fake()->createWithContent('p.png', base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScL9xQAAAABJRU5ErkJggg==')), (string) $owner->id);
+        app(WalletTopUpService::class)->verify($topUp->id, (string) $admin->id);
+        $this->assertSame(50_000, app(WalletService::class)->summary($prepaid->id)['balance_minor']);
+    }
+
     // ---- helpers ------------------------------------------------------------------------------------------------
 
     private function assertBlocked(Business $business, string $blocker, User $admin): void
@@ -340,6 +514,25 @@ class PaygCutoverTest extends TestCase
         $this->assertGreaterThan(0, $readiness['blockers'][$blocker], $blocker);
         $this->assertThrowsAccounting('COMMERCIAL_BILLING_MODE_NOT_READY', fn () => $this->modes->switchToPrepaid($business->id, (string) $admin->id, 'Try to move'));
         $this->assertFalse($this->modes->isPrepaid($business->id));
+    }
+
+    private function signUp(string $name, string $email): Business
+    {
+        $this->postJson('/api/v1/auth/signup', [
+            'name' => 'Owner '.$name, 'email' => $email, 'password' => 'Password123!', 'business_name' => $name,
+            'business_type' => 'restaurant', 'address' => 'Plot 22, Saddar, Hyderabad', 'phone' => '+9230011'.random_int(10000, 99999),
+        ])->assertStatus(201);
+
+        return Business::where('name', $name)->firstOrFail();
+    }
+
+    private function configureTemplate(): void
+    {
+        CommercialBillingPlatformSetting::updateOrCreate(['id' => CommercialBillingPlatformSetting::SINGLETON_ID], [
+            'default_rate_basis_points' => 300, 'default_billable_sources' => ['whatsapp_ai', 'table_qr', 'web'],
+            'default_eligible_components' => ['items', 'delivery'], 'default_discount_treatment' => 'after_discount',
+            'pdf_generation_enabled' => false, 'reminders_enabled' => true,
+        ]);
     }
 
     private function legacyBusiness(string $timezone = 'UTC'): Business

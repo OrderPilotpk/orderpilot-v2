@@ -35,12 +35,14 @@ final class CommercialPaygReadinessCommand extends Command
                 $business->id, mb_substr((string) $business->name, 0, 28), $r['eligible'] ? 'READY' : 'blocked',
                 $b['open_statements'], $b['finalized_statements_with_balance'], CommercialMoney::decimal($r['outstanding_minor']),
                 $b['payment_claims_awaiting_verification'], $b['fees_not_yet_on_a_statement'], CommercialMoney::decimal($r['unbilled_fee_minor']),
-                $b['fee_records_needing_review'] + $b['completed_orders_without_a_fee_record'],
+                $b['orders_in_progress'],
+                $b['fee_records_needing_review'] + $b['completed_orders_without_a_fee_record'] + $b['adjustments_not_on_a_statement'],
             ];
         });
 
-        $this->table(['business', 'name', 'move?', 'open stmts', 'unpaid stmts', 'owed PKR', 'claims waiting', 'unbilled fees', 'unbilled PKR', 'to review'], $rows);
+        $this->table(['business', 'name', 'move?', 'open stmts', 'unpaid stmts', 'owed PKR', 'claims waiting', 'unbilled fees', 'unbilled PKR', 'open orders', 'to review'], $rows);
         $this->info(count($rows).' weekly-billed restaurant(s) listed. Nothing was changed.');
+        $this->line('Prepaid billing rollout switch: '.($modes->prepaidEnabled() ? 'ON' : 'OFF (COMMERCIAL_PREPAID_BILLING_ENABLED); no restaurant can be moved while it is off.'));
 
         return self::SUCCESS;
     }

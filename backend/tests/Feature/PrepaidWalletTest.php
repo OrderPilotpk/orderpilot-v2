@@ -44,6 +44,7 @@ class PrepaidWalletTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
+        config(['commercial_billing.prepaid_enabled' => true]);
         $this->wallet = app(WalletService::class);
         $this->business = $this->makeBusiness('main');
         $this->superadmin = User::factory()->create(['is_superadmin' => true]);

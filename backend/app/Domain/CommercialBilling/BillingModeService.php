@@ -2,6 +2,7 @@
 
 namespace App\Domain\CommercialBilling;
 
+use App\Models\BillingAdjustment;
 use App\Models\Business;
 use App\Models\BusinessBillingMode;
 use App\Models\BusinessBillingPricingVersion;
@@ -26,6 +27,12 @@ use Illuminate\Support\Facades\DB;
  */
 final class BillingModeService
 {
+    /** Whether new restaurants may become prepaid at all (the rollout switch; off by default). */
+    public function prepaidEnabled(): bool
+    {
+        return (bool) config('commercial_billing.prepaid_enabled', false);
+    }
+
     public function isPrepaid(string $businessId): bool
     {
         return BusinessBillingMode::query()->where('business_id', $businessId)->where('mode', BusinessBillingMode::MODE_PREPAID)->exists();
@@ -53,15 +60,18 @@ final class BillingModeService
     }
 
     /**
-     * Puts a newly approved restaurant on prepaid billing. A restaurant that already has any billing history (a price,
-     * a statement, a fee record or a payment) is an existing account and is left exactly as it is. Idempotent.
+     * Whether a restaurant being approved is a genuinely new account that should become prepaid: the rollout is on, it is
+     * not prepaid yet and it has no billing history (a price, a statement, a fee record or a payment). Ask this BEFORE its
+     * pricing is created, because the new pricing itself counts as history.
      */
-    public function assignToNewBusiness(Business $business, ?string $actorId = null): ?BusinessBillingMode
+    public function isEligibleAsNewBusiness(Business $business): bool
     {
-        if ($this->isPrepaid((string) $business->id) || $this->hasBillingHistory((string) $business->id)) {
-            return null;
-        }
+        return $this->prepaidEnabled() && ! $this->isPrepaid((string) $business->id) && ! $this->hasBillingHistory((string) $business->id);
+    }
 
+    /** Records a new restaurant as prepaid. Idempotent. The caller has already decided it is eligible. */
+    public function markNewBusinessPrepaid(Business $business, ?string $actorId = null): ?BusinessBillingMode
+    {
         try {
             return DB::transaction(fn () => BusinessBillingMode::query()->create([
                 'business_id' => $business->id, 'mode' => BusinessBillingMode::MODE_PREPAID, 'source' => BusinessBillingMode::SOURCE_NEW,
@@ -74,6 +84,12 @@ final class BillingModeService
 
             return null;
         }
+    }
+
+    /** Eligibility check and record in one call, for a restaurant with no pricing step (nothing to keep consistent). */
+    public function assignToNewBusiness(Business $business, ?string $actorId = null): ?BusinessBillingMode
+    {
+        return $this->isEligibleAsNewBusiness($business) ? $this->markNewBusinessPrepaid($business, $actorId) : null;
     }
 
     public function hasBillingHistory(string $businessId): bool
@@ -103,6 +119,11 @@ final class BillingModeService
             'payment_claims_awaiting_verification' => CommercialPayment::withoutGlobalScopes()->where('business_id', $businessId)->where('status', CommercialPayment::STATUS_PENDING)->count(),
             'fees_not_yet_on_a_statement' => (clone $unbilled)->count(),
             'fee_records_needing_review' => OrderBillingEntry::withoutGlobalScopes()->where('business_id', $businessId)->where('billing_status', OrderBillingEntry::STATUS_PENDING)->count(),
+            'orders_in_progress' => RestaurantOrder::withoutGlobalScopes()->where('business_id', $businessId)->where('is_test', false)
+                ->whereNotIn('status', ['completed', 'cancelled', 'rejected'])->count(),
+            'adjustments_not_on_a_statement' => BillingAdjustment::withoutGlobalScopes()->where('business_id', $businessId)
+                ->whereNull('business_billing_statement_id')->whereNull('reversal_of_id')
+                ->whereNotExists(fn ($query) => $query->select(DB::raw(1))->from('billing_adjustments as r')->whereColumn('r.reversal_of_id', 'billing_adjustments.id'))->count(),
             'completed_orders_without_a_fee_record' => RestaurantOrder::withoutGlobalScopes()->where('business_id', $businessId)->where('status', 'completed')->where('is_test', false)
                 ->whereNotExists(fn ($query) => $query->select(DB::raw(1))->from('order_billing_entries')->whereColumn('order_billing_entries.restaurant_order_id', 'restaurant_orders.id'))->count(),
         ];
@@ -123,6 +144,10 @@ final class BillingModeService
      */
     public function switchToPrepaid(string $businessId, string $actorId, string $reason): BusinessBillingMode
     {
+        if (! $this->prepaidEnabled()) {
+            throw new CommercialAccountingException('COMMERCIAL_PREPAID_DISABLED: Prepaid billing is not switched on yet, so no restaurant can be moved to it.');
+        }
+
         $actor = User::query()->find($actorId);
         if (! $actor || ! $actor->is_superadmin) {
             throw new CommercialAccountingException('COMMERCIAL_BILLING_MODE_FORBIDDEN: Only a SuperAdmin can change a restaurant\'s billing mode.');

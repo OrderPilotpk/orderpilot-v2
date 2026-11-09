@@ -1,5 +1,7 @@
 <?php
 
+use App\Domain\CommercialBilling\BillingModeService;
+use App\Domain\CommercialBilling\CommercialPaymentService;
 use App\Domain\CommercialBilling\Wallet\WalletService;
 use App\Domain\CommercialBilling\Wallet\WalletTopUpService;
 use App\Models\Business;
@@ -13,6 +15,8 @@ require __DIR__.'/../../vendor/autoload.php';
 $app = require __DIR__.'/../../bootstrap/app.php';
 $app->loadEnvironmentFrom('.env.pgsql.testing');
 $app->make(Kernel::class)->bootstrap();
+
+config(['commercial_billing.prepaid_enabled' => true]);
 
 if (config('database.default') !== 'pgsql' || config('database.connections.pgsql.database') !== 'orderpilot_concurrency_test') {
     fwrite(STDERR, "Unsafe PostgreSQL concurrency worker configuration.\n");
@@ -76,6 +80,19 @@ try {
             ], $file, $payload['actor_id']);
 
             return ['topup_id' => $topUp->id];
+        })(),
+        'legacy_submit' => (function () use ($payload) {
+            $payment = app(CommercialPaymentService::class)->submit($payload['business_id'], [
+                'amount_minor' => 100, 'currency' => 'PKR', 'payment_method' => $payload['method'] ?? 'jazzcash',
+                'external_reference' => $payload['reference'], 'idempotency_key' => $payload['key'],
+            ], 'pg-weekly-owner');
+
+            return ['payment_id' => $payment->id];
+        })(),
+        'switch_mode' => (function () use ($payload) {
+            $mode = app(BillingModeService::class)->switchToPrepaid($payload['business_id'], $payload['admin_id'], 'Parallel switch');
+
+            return ['mode_id' => $mode->id];
         })(),
         default => throw new InvalidArgumentException('Unknown wallet worker action.'),
     };

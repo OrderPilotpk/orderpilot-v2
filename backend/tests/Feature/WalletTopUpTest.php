@@ -32,6 +32,7 @@ class WalletTopUpTest extends TestCase
     {
         parent::setUp();
         Storage::fake('local');
+        config(['commercial_billing.prepaid_enabled' => true]);
         config(['commercial_billing.payment_proof_disk' => null, 'filesystems.default' => 'local']);
         $this->admin = User::factory()->create(['is_superadmin' => true]);
     }

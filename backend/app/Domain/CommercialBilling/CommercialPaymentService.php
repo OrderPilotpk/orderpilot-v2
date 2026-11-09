@@ -22,9 +22,6 @@ final class CommercialPaymentService
     /** @param array<string, mixed> $attributes */
     public function submit(string $businessId, array $attributes, string $actorId): CommercialPayment
     {
-        // Weekly-statement payments belong to the old billing only. A prepaid restaurant tops up its wallet instead.
-        app(BillingModeService::class)->assertLegacyBilling($businessId, 'COMMERCIAL_PAYG_NO_STATEMENT_PAYMENTS', 'This restaurant pays from its prepaid wallet. Add funds with a wallet top-up instead.');
-
         $amountMinor = (int) ($attributes['amount_minor'] ?? 0);
         if ($amountMinor <= 0) {
             throw new InvalidArgumentException('COMMERCIAL_PAYMENT_AMOUNT_INVALID: Payment amount must be positive minor units.');
@@ -40,16 +37,6 @@ final class CommercialPaymentService
         $key = $this->normalizedNullableString($attributes['idempotency_key'] ?? null);
         $externalReference = $this->normalizedNullableString($attributes['external_reference'] ?? null);
 
-        // The one remaining way the same bank transaction could be credited twice: a weekly-billed restaurant's statement
-        // payment that uses a reference already claimed for a prepaid wallet top-up (the other direction is checked by the
-        // top-up). Prepaid restaurants cannot submit statement payments at all, so this single check is all that is needed.
-        if ($externalReference !== null) {
-            $referenceKey = $method.':'.strtoupper((string) preg_replace('/[^A-Za-z0-9]/', '', $externalReference));
-            if (WalletTopUp::withoutGlobalScopes()->where('reference_key', $referenceKey)->exists()) {
-                throw new CommercialAccountingException('COMMERCIAL_PAYMENT_REFERENCE_ALREADY_CLAIMED: This payment reference was already submitted.');
-            }
-        }
-
         try {
             return DB::transaction(function () use ($businessId, $attributes, $actorId, $amountMinor, $currency, $method, $key, $externalReference): CommercialPayment {
                 Business::query()->whereKey($businessId)->lockForUpdate()->firstOrFail();
@@ -60,6 +47,19 @@ final class CommercialPaymentService
                         ->first();
                     if ($existing) {
                         return $this->assertSameSubmissionIntent($existing, $amountMinor, $currency, $method, $externalReference);
+                    }
+                }
+
+                // Decided here, after the business row is locked: a switch to prepaid takes the same lock, so a claim can
+                // never slip in beside it. A weekly-statement payment belongs to the old billing only.
+                app(BillingModeService::class)->assertLegacyBilling($businessId, 'COMMERCIAL_PAYG_NO_STATEMENT_PAYMENTS', 'This restaurant pays from its prepaid wallet. Add funds with a wallet top-up instead.');
+
+                // One bank transaction, one claim, across restaurants and across both payment paths: take the shared lock, then
+                // look at the wallet top-ups. (Prepaid restaurants cannot submit here, so this is the only cross-path exposure.)
+                if ($externalReference !== null) {
+                    $referenceKey = app(ReferenceClaimLock::class)->acquire($method, $externalReference);
+                    if (WalletTopUp::withoutGlobalScopes()->where('reference_key', $referenceKey)->exists()) {
+                        throw new CommercialAccountingException('COMMERCIAL_PAYMENT_REFERENCE_ALREADY_CLAIMED: This payment reference was already submitted.');
                     }
                 }
 
@@ -112,6 +112,8 @@ final class CommercialPaymentService
         $normalized = $this->validateAllocations($allocations);
 
         return DB::transaction(function () use ($paymentId, $normalized, $actorId): CommercialPayment {
+            // Business row first (the same lock a billing-mode switch takes), then the payment and its statements.
+            Business::query()->whereKey(CommercialPayment::withoutGlobalScopes()->findOrFail($paymentId)->business_id)->lockForUpdate()->firstOrFail();
             $payment = CommercialPayment::withoutGlobalScopes()->lockForUpdate()->findOrFail($paymentId);
             if ($payment->status === CommercialPayment::STATUS_VERIFIED) {
                 $stored = CommercialPaymentAllocation::withoutGlobalScopes()

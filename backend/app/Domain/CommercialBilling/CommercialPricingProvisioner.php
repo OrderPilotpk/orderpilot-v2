@@ -17,7 +17,8 @@ use Throwable;
  * - From the end of the trial the template rate applies.
  * - A restaurant that already has any pricing version is never touched: a price set by hand always wins.
  * - If the template is not configured nothing is created and the caller is told, so the SuperAdmin can set it.
- * - A new restaurant (no billing history) is also put on prepaid billing here; see BillingModeService.
+ * - When prepaid billing is switched on, a new restaurant (no billing history) becomes prepaid in the same transaction that
+ *   creates its pricing; with no pricing it stays as it is and the SuperAdmin is told. See BillingModeService.
  */
 final class CommercialPricingProvisioner
 {
@@ -38,12 +39,9 @@ final class CommercialPricingProvisioner
     /** @return self::APPLIED|self::ALREADY_PRICED|self::TEMPLATE_NOT_CONFIGURED|self::FAILED */
     public function applyPlatformTemplate(Business $business, CarbonInterface $approvedAt, CarbonInterface $trialEndsAt, ?string $actorId = null): string
     {
-        // Every newly approved restaurant pays from the prepaid wallet; an existing account (any billing history) is left alone.
-        try {
-            $this->modes->assignToNewBusiness($business, $actorId);
-        } catch (Throwable $exception) {
-            Log::error('Prepaid billing mode could not be assigned after approval.', ['business_id' => $business->id, 'error' => class_basename($exception).': '.$exception->getMessage()]);
-        }
+        // Decided before any pricing exists (new pricing counts as history). Prepaid is recorded only together with the
+        // pricing, in the same transaction below, so an approved restaurant is never prepaid without a price.
+        $becomesPrepaid = $this->modes->isEligibleAsNewBusiness($business);
 
         $template = $this->policy->getPolicyView()['pricing_template'];
         if (! $template['configured']) {
@@ -63,7 +61,7 @@ final class CommercialPricingProvisioner
 
         try {
             // Both versions or none: a restaurant must never end up with only the free period.
-            DB::transaction(function () use ($business, $shared, $template, $approvedAt, $trialEndsAt, $actorId): void {
+            DB::transaction(function () use ($business, $shared, $template, $approvedAt, $trialEndsAt, $actorId, $becomesPrepaid): void {
                 $hasTrial = $trialEndsAt->greaterThan($approvedAt);
                 if ($hasTrial) {
                     $this->pricing->create($business->id, $shared + [
@@ -78,6 +76,10 @@ final class CommercialPricingProvisioner
                     'effective_from' => $hasTrial ? $trialEndsAt : $approvedAt,
                     'effective_until' => null,
                 ], $actorId);
+
+                if ($becomesPrepaid) {
+                    $this->modes->markNewBusinessPrepaid($business, $actorId);
+                }
             });
         } catch (Throwable $exception) {
             // Approval must still succeed; the SuperAdmin can set the pricing by hand.

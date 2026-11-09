@@ -7,6 +7,7 @@ use App\Domain\CommercialBilling\CommercialAccountingException;
 use App\Domain\CommercialBilling\CommercialAuditService;
 use App\Domain\CommercialBilling\CommercialMoney;
 use App\Domain\CommercialBilling\CommercialPaymentProofStorageService;
+use App\Domain\CommercialBilling\ReferenceClaimLock;
 use App\Models\Business;
 use App\Models\CommercialPayment;
 use App\Models\User;
@@ -34,6 +35,7 @@ final class WalletTopUpService
         private readonly CommercialPaymentProofStorageService $storage,
         private readonly CommercialAuditService $audit,
         private readonly BillingModeService $modes,
+        private readonly ReferenceClaimLock $references,
     ) {}
 
     /**
@@ -44,8 +46,6 @@ final class WalletTopUpService
      */
     public function submit(Business $business, array $attributes, UploadedFile $proof, string $actorId): WalletTopUp
     {
-        $this->modes->assertPrepaid((string) $business->id, 'WALLET_TOPUP_NOT_PREPAID', 'This restaurant still pays by weekly statement. Wallet top-ups are for prepaid restaurants.');
-
         $amount = (int) ($attributes['amount_minor'] ?? 0);
         $currency = strtoupper(trim((string) ($attributes['currency'] ?? WalletService::CURRENCY)));
         if ($currency !== WalletService::CURRENCY) {
@@ -70,7 +70,7 @@ final class WalletTopUpService
         }
 
         $prepared = $this->storage->prepare($proof);
-        $referenceKey = $method.':'.$normalized;
+        $referenceKey = ReferenceClaimLock::key($method, $reference);
         $intent = ['amount_minor' => $amount, 'payment_method' => $method, 'reference_key' => $referenceKey];
         $notes = isset($attributes['notes']) ? mb_substr(trim((string) $attributes['notes']), 0, 500) : null;
         $id = (string) Str::uuid();
@@ -83,6 +83,10 @@ final class WalletTopUpService
                 if ($existing = $this->byKey((string) $business->id, $key)) {
                     return $this->sameClaimOrFail($existing, $intent);
                 }
+                $this->modes->assertPrepaid((string) $business->id, 'WALLET_TOPUP_NOT_PREPAID', 'This restaurant still pays by weekly statement. Wallet top-ups are for prepaid restaurants.');
+
+                // The same lock a weekly-statement payment takes on this reference: the two paths cannot both claim it.
+                $this->references->acquire($method, $reference);
                 $this->assertNotAlreadyClaimed($referenceKey, $method, $reference, $prepared['sha256']);
 
                 $stored = $this->storage->store($prepared, (string) $business->id, $id);
