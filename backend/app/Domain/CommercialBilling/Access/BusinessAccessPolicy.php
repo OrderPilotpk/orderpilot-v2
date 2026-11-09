@@ -1,0 +1,142 @@
+<?php
+
+namespace App\Domain\CommercialBilling\Access;
+
+use App\Domain\CommercialBilling\BillingModeService;
+use App\Domain\CommercialBilling\Payg\PaygPricingResolver;
+use App\Domain\CommercialBilling\Wallet\WalletService;
+use App\Models\Business;
+use Throwable;
+
+/**
+ * One place that answers "what may this restaurant do right now?" for the trial / prepaid / weekly combinations.
+ *
+ * - A weekly-billed (legacy) restaurant keeps today's rule: an expired trial without a paid plan is locked out.
+ * - A prepaid PAYG restaurant is never locked out by an expired trial. Its dashboard, billing, wallet top-ups, orders and
+ *   inbox stay open, and its QR/Web ordering stays on (that ordering is commission-free). Only NEW paid WhatsApp AI orders
+ *   depend on verified wallet funds.
+ *
+ * It reads existing services only and writes nothing. The order hold in the wallet remains the final atomic authority on
+ * funds; the funds check here is an early, advisory gate for the bot, never a replacement for the hold.
+ */
+class BusinessAccessPolicy
+{
+    public const REASON_PENDING = 'ACCOUNT_PENDING_APPROVAL';
+
+    public const REASON_REJECTED = 'ACCOUNT_REJECTED';
+
+    public const REASON_SUSPENDED = 'ACCOUNT_SUSPENDED';
+
+    public const REASON_TRIAL_ACTIVE = 'TRIAL_ACTIVE';
+
+    public const REASON_PREPAID_FUNDED = 'PREPAID_FUNDED';
+
+    public const REASON_PREPAID_NEEDS_TOPUP = 'PREPAID_TOP_UP_REQUIRED';
+
+    public const REASON_LEGACY_TRIAL_EXPIRED = 'TRIAL_EXPIRED';
+
+    public const REASON_ACTIVE = 'ACTIVE';
+
+    public function __construct(
+        private readonly BillingModeService $modes,
+        private readonly WalletService $wallet,
+        private readonly PaygPricingResolver $payg,
+    ) {}
+
+    /** Approved and not suspended: the precondition for everything below. */
+    public function isOperational(Business $business): bool
+    {
+        return (bool) $business->is_active && ($business->approval_status ?? 'approved') === 'approved';
+    }
+
+    public function isPrepaid(Business $business): bool
+    {
+        return $this->modes->isPrepaid((string) $business->id);
+    }
+
+    /** Whether the owner's dashboard, billing, wallet, orders and inbox are open. */
+    public function canUseDashboard(Business $business): bool
+    {
+        if (! $this->isOperational($business)) {
+            return false;
+        }
+
+        return ! $business->isTrialExpired() || $this->isPrepaid($business);
+    }
+
+    /** Whether the public web menu and table QR ordering are open (still subject to every other storefront rule). */
+    public function canUseStorefront(Business $business): bool
+    {
+        if (! $business->isTrialExpired()) {
+            return true;
+        }
+
+        return $this->isOperational($business) && $this->isPrepaid($business);
+    }
+
+    /**
+     * Whether an expired-trial prepaid restaurant may take new paid AI orders: only with verified AVAILABLE funds (balance
+     * minus open holds; a pending top-up is not funds) that cover the largest commission one order can cost. False for every
+     * other kind of restaurant, so it only ever relaxes the expired-trial pause for prepaid restaurants.
+     */
+    public function expiredPrepaidMayTakeAiOrders(Business $business): bool
+    {
+        return $this->isOperational($business) && $this->isPrepaid($business) && $this->hasFundsForAnOrder($business);
+    }
+
+    /** Available verified funds against the largest commission exposure of one order under the pricing in force. */
+    public function hasFundsForAnOrder(Business $business): bool
+    {
+        return $this->wallet->summary((string) $business->id)['available_minor'] >= $this->maximumExposureMinor($business);
+    }
+
+    /** The largest fee one order can be charged: the cap of the effective pricing (the minimum fee when it has no cap). */
+    public function maximumExposureMinor(Business $business): int
+    {
+        try {
+            $version = $this->payg->previewFor($business, now());
+        } catch (Throwable) {
+            $version = null;
+        }
+        if ($version === null) {
+            return PHP_INT_MAX; // unknown pricing: fail closed
+        }
+
+        return max(1, (int) ($version->maximum_fee_minor ?? $version->minimum_fee_minor ?? 0));
+    }
+
+    /**
+     * A small, tenant-safe summary for the frontend. No amounts, no payment details.
+     *
+     * @return array{billing_mode: string, trial_state: string, wallet_state: string, new_ai_orders_permitted: bool, paid_features_restricted: bool, reason_code: string}
+     */
+    public function status(Business $business): array
+    {
+        $prepaid = $this->isPrepaid($business);
+        $operational = $this->isOperational($business);
+        $expired = $business->isTrialExpired();
+        $trialState = $business->trial_ends_at === null ? 'none' : ($expired ? 'expired' : 'active');
+        $funded = $prepaid && $this->hasFundsForAnOrder($business);
+        $walletState = ! $prepaid ? 'not_applicable' : ($funded ? 'sufficient' : 'insufficient');
+
+        $reason = match (true) {
+            ($business->approval_status ?? 'approved') === 'pending' => self::REASON_PENDING,
+            ($business->approval_status ?? 'approved') === 'rejected' => self::REASON_REJECTED,
+            ! $business->is_active => self::REASON_SUSPENDED,
+            $prepaid && $expired => $funded ? self::REASON_PREPAID_FUNDED : self::REASON_PREPAID_NEEDS_TOPUP,
+            $expired => self::REASON_LEGACY_TRIAL_EXPIRED,
+            $trialState === 'active' => self::REASON_TRIAL_ACTIVE,
+            default => self::REASON_ACTIVE,
+        };
+        $dashboard = $this->canUseDashboard($business);
+
+        return [
+            'billing_mode' => $prepaid ? 'prepaid' : 'weekly',
+            'trial_state' => $trialState,
+            'wallet_state' => $walletState,
+            'new_ai_orders_permitted' => $dashboard && $business->isAiEnabled(),
+            'paid_features_restricted' => ! $operational || ! $dashboard || ($prepaid && $expired && ! $funded),
+            'reason_code' => $reason,
+        ];
+    }
+}
