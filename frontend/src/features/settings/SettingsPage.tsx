@@ -62,7 +62,7 @@ import { KitchenDisplaysSection } from './KitchenDisplaysSection';
 import { WeeklyHoursEditor } from '../../components/shared/WeeklyHoursEditor';
 import { buildWeek, weekProblem } from '../../lib/businessHours';
 import { soundAlertService } from '../../services/soundAlert.service';
-import { BillingUsageSettings } from './components/BillingUsageSettings';
+import { BillingModeSwitch } from './components/BillingModeSwitch';
 import { StorefrontCustomDomainSection } from './StorefrontCustomDomainSection';
 
 export function SettingsPage() {
@@ -71,7 +71,9 @@ export function SettingsPage() {
   const requestedTab = searchParams.get('tab') || 'profile';
   const canViewCommercialBilling = ['owner', 'manager'].includes(String(currentUser?.role || '').toLowerCase());
   const canManageKitchenDisplays = ['owner', 'manager'].includes(String(currentUser?.role || '').toLowerCase());
-  const activeTab = requestedTab === 'usage_api' || requestedTab === 'billing' || (requestedTab === 'billing_usage' && !canViewCommercialBilling) ? 'profile' : requestedTab;
+  // The old link target ?tab=billing is the billing tab (billing_usage); anyone who cannot see billing lands on the profile.
+  const normalizedTab = requestedTab === 'billing' ? 'billing_usage' : requestedTab;
+  const activeTab = requestedTab === 'usage_api' || (normalizedTab === 'billing_usage' && !canViewCommercialBilling) ? 'profile' : normalizedTab;
   const queryClient = useQueryClient();
   const {
     connection,
@@ -2725,7 +2727,7 @@ export function SettingsPage() {
         </TabsContent>
 
         <TabsContent value="billing_usage" className="pt-4">
-          <BillingUsageSettings />
+          <BillingModeSwitch />
         </TabsContent>
       </Tabs>
     </div>

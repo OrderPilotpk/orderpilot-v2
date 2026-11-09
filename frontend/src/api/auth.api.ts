@@ -1,5 +1,5 @@
 import { apiClient } from './http';
-import { User, BusinessVertical } from '../types';
+import { User, BusinessVertical, AccessStatus } from '../types';
 import { queryClient } from '../app/providers';
 import { useNotificationStore } from '../store/notification.store';
 import { useUIStore } from '../store/ui.store';
@@ -72,6 +72,8 @@ interface MeApiResponse {
       role: string;
       currency: string;
       features?: Record<string, boolean>;
+      /** Absent when the backend does not report it: callers must not guess a billing mode or a funded state. */
+      access?: AccessStatus | null;
     }>;
   };
 }

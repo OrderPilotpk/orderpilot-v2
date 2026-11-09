@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { Workspace, BusinessVertical, User } from '../types';
+import { Workspace, BusinessVertical, User, AccessStatus } from '../types';
 import { purgeTenantState } from '../api/auth.api';
 
 export type WorkspaceStatus = 'idle' | 'loading' | 'ready' | 'error';
@@ -11,6 +11,14 @@ export interface WorkspaceMembership {
   role: string;
   currency?: string;
   features?: Record<string, boolean>;
+  /** Access status of THIS business, as last reported by /auth/me. Replaced wholesale on every refresh and cleared with the memberships. */
+  access?: AccessStatus | null;
+}
+
+/** The access status of the business currently open, or null when it is unknown. Never falls back to another business. */
+export function selectCurrentAccess(state: { currentWorkspace: { id: string }; businesses: WorkspaceMembership[] }): AccessStatus | null {
+  if (!state.currentWorkspace.id) return null;
+  return state.businesses.find((b) => b.id === state.currentWorkspace.id)?.access ?? null;
 }
 
 interface WorkspaceState {

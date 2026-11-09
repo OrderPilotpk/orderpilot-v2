@@ -8,6 +8,7 @@ import { OrderAlertCenter } from '../../features/alerts/OrderAlertCenter';
 import { WhatsAppReconnectBanner } from './WhatsAppReconnectBanner';
 import { useWorkspaceStore } from '../../store/workspace.store';
 import { useSubscription } from '../../hooks/useSubscription';
+import { useAccessStatus } from '../../hooks/useAccessStatus';
 
 // Lazy-loaded global operational drawers
 const OrderDetailDrawer = lazy(() =>
@@ -38,6 +39,14 @@ const InquiryDetailDrawer = lazy(() =>
 export function AppShell() {
   const { currentWorkspace, currentUser } = useWorkspaceStore();
   const { subscription } = useSubscription();
+  const { access } = useAccessStatus();
+  const isPrepaid = access?.billing_mode === 'prepaid';
+  // A prepaid restaurant whose trial ended and whose wallet cannot cover an order: the bot is paused until funds are added.
+  // Not shown when the owner switched AI off, or the plan has no AI, because a top-up alone would not turn it on.
+  const aiOffForOtherReason = currentWorkspace.features?.ai_bot === false
+    || ['PLAN_NOT_CONFIGURED', 'FEATURE_NOT_ENTITLED', 'AI_REQUESTED_DISABLED'].includes(String(currentWorkspace.aiDisabledReason || ''));
+  const showWalletBanner = isPrepaid && access?.trial_state === 'expired' && access?.reason_code === 'PREPAID_TOP_UP_REQUIRED' && !aiOffForOtherReason;
+  const canOpenBilling = ['owner', 'manager'].includes(String(currentUser?.role || '').toLowerCase());
   const isImpersonating = Boolean(
     currentUser?.is_superadmin && localStorage.getItem('orderpilot_impersonating_from_admin') === 'true'
   );
@@ -49,7 +58,26 @@ export function AppShell() {
 
       {/* Main App Container */}
       <div className="flex-1 flex flex-col min-w-0 lg:pl-64">
-        {subscription && (subscription.status === 'grace_period' || subscription.status === 'expired') && !isImpersonating && (
+        {showWalletBanner && !isImpersonating && (
+          <div role="status" data-testid="wallet-banner" className="px-4 py-2 text-xs flex flex-wrap items-center justify-between gap-2 z-40 sticky top-0 border-b font-medium bg-amber-50 text-amber-900 border-amber-200">
+            <div className="flex items-start gap-2">
+              <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+              <span>
+                <strong>WhatsApp AI is paused — wallet top-up required.</strong>{' '}
+                <span className="font-normal">Your orders, inbox and QR/Web ordering remain available.</span>
+              </span>
+            </div>
+            {canOpenBilling && (
+              <a
+                href="/settings?tab=billing_usage"
+                className="px-3 py-1 bg-amber-600 text-white rounded-lg text-xs font-bold hover:bg-amber-700 transition-colors shrink-0"
+              >
+                Add Wallet Funds
+              </a>
+            )}
+          </div>
+        )}
+        {subscription && !isPrepaid && (subscription.status === 'grace_period' || subscription.status === 'expired') && !isImpersonating && (
           <div className={`px-4 py-2 text-xs flex items-center justify-between z-40 sticky top-0 border-b font-medium shadow-xs ${
             subscription.status === 'expired'
               ? 'bg-rose-600 text-white border-rose-700'
@@ -64,7 +92,7 @@ export function AppShell() {
               </span>
             </div>
             <a
-              href="/settings?tab=billing"
+              href="/settings?tab=billing_usage"
               className="px-3 py-1 bg-white text-slate-900 rounded-lg text-xs font-bold hover:bg-slate-100 transition-colors shrink-0 shadow-xs"
             >
               Renew / Manage Plan

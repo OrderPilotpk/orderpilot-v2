@@ -114,7 +114,7 @@ describe('Real Authentication Flow', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
-  it('apiClient clears session and storage on terminal 403 error codes like TRIAL_EXPIRED', async () => {
+  it('apiClient clears session and storage on terminal 403 error codes like BUSINESS_SUSPENDED', async () => {
     localStorage.setItem('orderpilot_session_active', 'true');
     localStorage.setItem('orderpilot_business_id', 'biz_123');
 
@@ -124,7 +124,7 @@ describe('Real Authentication Flow', () => {
       statusText: 'Forbidden',
       json: async () => ({
         error: {
-          code: 'TRIAL_EXPIRED',
+          code: 'BUSINESS_SUSPENDED',
           message: 'Your 3-day trial period has expired.',
         },
       }),
