@@ -273,19 +273,23 @@ class Business extends Model
 
     public function isAiEnabled(): bool
     {
+        // A prepaid restaurant whose trial ended keeps the bot while its verified wallet funds cover an order. That is the one
+        // case in which an old expired-subscription record or the expired trial does not pause it; weekly restaurants never get it.
+        $trialExpired = $this->isTrialExpired();
+        $prepaidFunded = $trialExpired && app(BusinessAccessPolicy::class)->expiredPrepaidMayTakeAiOrders($this);
+
         // 1. If subscription is expired, auto-pause AI bot
         $latestSub = $this->relationLoaded('latestSubscription')
             ? $this->latestSubscription
             : $this->latestSubscription()->first();
 
-        if ($latestSub && $latestSub->status === 'expired') {
+        if ($latestSub && $latestSub->status === 'expired' && ! $prepaidFunded) {
             return false;
         }
 
         // 1b. An expired trial pauses the bot, the same way it blocks the dashboard login. A paid active
         // subscription, or a business with no trial date, is never affected (see isTrialExpired()).
-        // A prepaid restaurant is the exception: it keeps the bot while its verified wallet funds cover an order.
-        if ($this->isTrialExpired() && ! app(BusinessAccessPolicy::class)->expiredPrepaidMayTakeAiOrders($this)) {
+        if ($trialExpired && ! $prepaidFunded) {
             return false;
         }
 

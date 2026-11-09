@@ -90,19 +90,23 @@ class BusinessAccessPolicy
         return $this->wallet->summary((string) $business->id)['available_minor'] >= $this->maximumExposureMinor($business);
     }
 
-    /** The largest fee one order can be charged: the cap of the effective pricing (the minimum fee when it has no cap). */
+    /**
+     * The largest fee one order can be charged: the cap of the pricing in force. A pricing with no cap has no known maximum
+     * (a minimum fee is not a maximum), so it, missing pricing and any failure return PHP_INT_MAX and fail closed.
+     */
     public function maximumExposureMinor(Business $business): int
     {
         try {
             $version = $this->payg->previewFor($business, now());
         } catch (Throwable) {
-            $version = null;
+            return PHP_INT_MAX;
         }
-        if ($version === null) {
-            return PHP_INT_MAX; // unknown pricing: fail closed
+        $cap = $version?->maximum_fee_minor;
+        if ($cap === null || (int) $cap < 1) {
+            return PHP_INT_MAX;
         }
 
-        return max(1, (int) ($version->maximum_fee_minor ?? $version->minimum_fee_minor ?? 0));
+        return (int) $cap;
     }
 
     /**

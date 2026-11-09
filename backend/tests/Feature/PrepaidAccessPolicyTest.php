@@ -4,11 +4,15 @@ namespace Tests\Feature;
 
 use App\Domain\CommercialBilling\Access\BusinessAccessPolicy;
 use App\Domain\CommercialBilling\BillingModeService;
+use App\Domain\CommercialBilling\CommercialPricingVersionService;
 use App\Domain\CommercialBilling\Wallet\WalletService;
 use App\Models\Business;
 use App\Models\BusinessMember;
+use App\Models\Plan;
+use App\Models\Subscription;
 use App\Models\User;
 use App\Models\WalletTopUp;
+use Database\Seeders\PlanSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Storage;
@@ -240,6 +244,90 @@ class PrepaidAccessPolicyTest extends TestCase
             $this->assertTrue($business->fresh()->isAiEnabled(), 'AI needs no funds during the trial.');
             $this->assertSame('TRIAL_ACTIVE', app(BusinessAccessPolicy::class)->status($business->fresh())['reason_code']);
         }
+    }
+
+    // ---- correction: expired subscription records and uncapped pricing ---------------------------------------------------------
+
+    private function expiredSubscription(Business $business): void
+    {
+        $this->seed(PlanSeeder::class);
+        Subscription::create([
+            'business_id' => $business->id, 'plan_id' => (string) Plan::where('slug', 'business')->firstOrFail()->id, 'status' => 'expired',
+            'billing_cycle' => 'monthly', 'amount' => 5000, 'currency' => 'PKR', 'starts_at' => now()->subMonths(2), 'current_period_ends_at' => now()->subMonth(),
+        ]);
+    }
+
+    /** An explicit PAYG override for the restaurant, with or without a maximum fee. */
+    private function override(Business $business, ?int $maxFeeMinor): void
+    {
+        app(CommercialPricingVersionService::class)->create($business->id, [
+            'billing_model' => 'percentage', 'rate_basis_points' => 300, 'minimum_fee_minor' => 500, 'maximum_fee_minor' => $maxFeeMinor,
+            'billable_sources' => ['whatsapp_ai'], 'eligible_value_components' => ['items'], 'discount_treatment' => 'after_discount',
+            'charge_trigger' => 'completed', 'billing_cycle' => 'per_order', 'currency' => 'PKR', 'effective_from' => now()->subDay(),
+            'pricing_source' => 'payg_override',
+        ]);
+    }
+
+    public function test_an_expired_subscription_record_no_longer_blocks_a_funded_prepaid_restaurant_but_missing_funds_still_do(): void
+    {
+        [, $business] = $this->restaurant(prepaid: true);
+        $this->expiredSubscription($business);
+
+        $this->assertFalse($business->fresh()->isAiEnabled(), 'No funds: still paused.');
+
+        $this->fund($business, $this->exposure($business));
+        $this->assertTrue($business->fresh()->isAiEnabled(), 'Verified available funds restore the bot.');
+        $this->assertSame('PREPAID_FUNDED', app(BusinessAccessPolicy::class)->status($business->fresh())['reason_code']);
+    }
+
+    public function test_a_weekly_restaurant_with_an_expired_subscription_stays_paused_and_other_restrictions_hold(): void
+    {
+        [, $weekly] = $this->restaurant(prepaid: false);
+        $this->expiredSubscription($weekly);
+        $this->assertFalse($weekly->fresh()->isAiEnabled());
+
+        // A running trial with an expired subscription record is still paused (the exception is only for expired trials).
+        [, $running] = $this->restaurant(prepaid: true, trialDays: 5);
+        $this->expiredSubscription($running);
+        $this->fund($running, 10_000_000);
+        $this->assertFalse($running->fresh()->isAiEnabled());
+
+        [, $disabled] = $this->restaurant(prepaid: true);
+        $this->expiredSubscription($disabled);
+        $this->fund($disabled, 10_000_000);
+        $this->assertTrue($disabled->fresh()->isAiEnabled());
+        $disabled->forceFill(['metadata' => array_merge($disabled->metadata ?? [], ['ai_active' => false])])->save();
+        $this->assertFalse($disabled->fresh()->isAiEnabled(), 'AI switched off by the administrator stays off.');
+
+        [, $suspended] = $this->restaurant(prepaid: true, active: false);
+        $this->expiredSubscription($suspended);
+        $this->fund($suspended, 10_000_000);
+        $this->assertFalse(app(BusinessAccessPolicy::class)->expiredPrepaidMayTakeAiOrders($suspended->fresh()));
+        $this->assertFalse($suspended->fresh()->isAiEnabled());
+    }
+
+    public function test_uncapped_pricing_fails_closed_however_large_the_wallet_and_capped_overrides_still_work(): void
+    {
+        [, $uncapped] = $this->restaurant(prepaid: true);
+        $this->override($uncapped, null);
+        $this->fund($uncapped, 10_000_000);
+        $this->assertSame(PHP_INT_MAX, $this->exposure($uncapped));
+        $this->assertFalse($uncapped->fresh()->isAiEnabled());
+        $status = app(BusinessAccessPolicy::class)->status($uncapped->fresh());
+        $this->assertSame(['insufficient', 'PREPAID_TOP_UP_REQUIRED'], [$status['wallet_state'], $status['reason_code']]);
+
+        [, $capped] = $this->restaurant(prepaid: true);
+        $this->override($capped, 2_000);
+        $this->assertSame(2_000, $this->exposure($capped));
+        $this->fund($capped, 1_999);
+        $this->assertFalse($capped->fresh()->isAiEnabled());
+        $this->fund($capped, 1);
+        $this->assertTrue($capped->fresh()->isAiEnabled());
+
+        // The standard capped PAYG terms are unchanged.
+        [, $standard] = $this->restaurant(prepaid: true);
+        $this->assertGreaterThan(0, $this->exposure($standard));
+        $this->assertLessThan(PHP_INT_MAX, $this->exposure($standard));
     }
 
     // ---- 10. tenant and role isolation -------------------------------------------------------------------------------------
