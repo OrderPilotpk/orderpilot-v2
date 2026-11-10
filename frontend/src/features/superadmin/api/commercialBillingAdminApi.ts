@@ -410,12 +410,43 @@ export interface WalletTopUpClaim {
   reversal_reason: string | null;
 }
 
-export interface WalletTopUpFilters { status?: WalletTopUpStatus | ''; search?: string; page?: number; per_page?: number }
+export type BillingMode = 'prepaid_payg' | 'legacy_weekly';
+
+/** A restaurant's billing mode and live wallet position (integer paisa). Read-only. */
+export interface RestaurantWallet {
+  billing_mode: BillingMode;
+  is_prepaid: boolean;
+  wallet: { currency: string; balance_minor: number; reserved_minor: number; available_minor: number };
+}
+
+export type WalletTransactionType = 'credit' | 'reservation' | 'reservation_adjustment' | 'release' | 'debit' | 'reversal';
+
+/** One wallet ledger row for the SuperAdmin. Contains no customer, proof or actor details. */
+export interface RestaurantWalletTransaction {
+  id: string;
+  type: WalletTransactionType;
+  amount_minor: number;
+  balance_delta_minor: number;
+  reserved_delta_minor: number;
+  balance_after_minor: number;
+  currency: string;
+  source_type: string | null;
+  source_id: string | null;
+  order_number: string | null;
+  reference: string | null;
+  reverses_transaction_id: string | null;
+  reason: string | null;
+  created_at: string | null;
+}
+
+export interface WalletTopUpFilters { business_id?: string; status?: WalletTopUpStatus | ''; search?: string; page?: number; per_page?: number }
 
 const WALLET_TOPUPS = '/superadmin/commercial-billing/wallet-topups';
 
 export const commercialBillingAdminApi = {
   walletTopUps: async (filters: WalletTopUpFilters = {}) => apiClient<{ data: WalletTopUpClaim[]; meta: Page<WalletTopUpClaim>['meta'] }>(`${WALLET_TOPUPS}?${query({ ...filters })}`),
+  restaurantWallet: async (businessId: string) => (await apiClient<{ data: RestaurantWallet }>(`/superadmin/commercial-billing/businesses/${businessId}/wallet`)).data,
+  restaurantWalletTransactions: async (businessId: string, filters: { page?: number; per_page?: number } = {}) => apiClient<{ data: RestaurantWalletTransaction[]; meta: Page<RestaurantWalletTransaction>['meta'] }>(`/superadmin/commercial-billing/businesses/${businessId}/wallet/transactions?${query({ per_page: 20, ...filters })}`),
   walletTopUp: async (id: string) => (await apiClient<{ data: WalletTopUpClaim }>(`${WALLET_TOPUPS}/${id}`)).data,
   walletTopUpProof: (id: string) => apiBlob(`${WALLET_TOPUPS}/${id}/proof`),
   /** The wallet is credited by the server, once, only here. The browser never changes a balance. */

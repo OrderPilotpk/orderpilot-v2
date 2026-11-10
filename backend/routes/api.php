@@ -7,6 +7,7 @@ use App\Http\Controllers\Api\V1\AuthController;
 use App\Http\Controllers\Api\V1\CommercialBillingAdminController;
 use App\Http\Controllers\Api\V1\CommercialBillingController;
 use App\Http\Controllers\Api\V1\WalletController;
+use App\Http\Controllers\Api\V1\BusinessWalletAdminController;
 use App\Http\Controllers\Api\V1\WalletTopUpAdminController;
 use App\Http\Controllers\Api\V1\ConversationController;
 use App\Http\Controllers\Api\V1\CustomerController;
@@ -173,6 +174,8 @@ Route::prefix('v1')->group(function () {
                 Route::post('wallet-topups/{topUp}/reject', [WalletTopUpAdminController::class, 'reject'])->whereUuid('topUp');
                 Route::post('wallet-topups/{topUp}/reverse', [WalletTopUpAdminController::class, 'reverse'])->whereUuid('topUp');
                 Route::get('businesses/{business}', [CommercialBillingAdminController::class, 'business']);
+                Route::get('businesses/{business}/wallet', [BusinessWalletAdminController::class, 'show']);
+                Route::get('businesses/{business}/wallet/transactions', [BusinessWalletAdminController::class, 'transactions']);
                 Route::patch('businesses/{business}/billing-status', [CommercialBillingAdminController::class, 'updateStatus']);
                 Route::get('businesses/{business}/account-limit', [CommercialBillingAdminController::class, 'accountLimit']);
                 Route::patch('businesses/{business}/account-limit', [CommercialBillingAdminController::class, 'updateAccountLimit']);

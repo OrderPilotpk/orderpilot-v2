@@ -63,6 +63,7 @@ import {
   AccountProtectionSettingsSection,
 } from './AccountProtectionSection';
 import { WeeklyBillDetailDialog } from './WeeklyBillDetailDialog';
+import { BillingModeBadge, RestaurantWalletTab, WalletPositionCards } from './RestaurantWalletTab';
 
 interface RestaurantBillingDetailSheetProps {
   businessId: string | null;
@@ -95,6 +96,14 @@ export function RestaurantBillingDetailSheet({ businessId, onClose }: Restaurant
   });
 
   const businessData = businessQuery.data;
+
+  // Billing mode + wallet position (read-only). Shared query key with the Wallet tab, so it is fetched once.
+  const walletQuery = useQuery({
+    queryKey: ['admin-restaurant-wallet', businessId],
+    queryFn: () => commercialBillingAdminApi.restaurantWallet(businessId!),
+    enabled: !!businessId,
+  });
+  const walletData = walletQuery.data;
 
   // Selected Order for drawer
   const [selectedOrderId, setSelectedOrderId] = useState<string | null>(null);
@@ -131,6 +140,7 @@ export function RestaurantBillingDetailSheet({ businessId, onClose }: Restaurant
               </h2>
             </div>
             <div className="flex items-center gap-2">
+              {walletData && <BillingModeBadge mode={walletData.billing_mode} />}
               {businessData?.overview?.free_trial?.active && (
                 <Badge variant="outline" className="border-sky-300 bg-sky-50 text-sky-700" data-testid="free-trial-badge">
                   Free Trial &middot; {daysLeftLabel(businessData.overview.free_trial.days_remaining)}
@@ -153,6 +163,7 @@ export function RestaurantBillingDetailSheet({ businessId, onClose }: Restaurant
               <TabsTrigger value="orders" className="text-xs font-medium">Orders</TabsTrigger>
               <TabsTrigger value="bills" className="text-xs font-medium">Weekly Bills</TabsTrigger>
               <TabsTrigger value="payments" className="text-xs font-medium">Payments</TabsTrigger>
+              <TabsTrigger value="wallet" className="text-xs font-medium">Wallet</TabsTrigger>
               <TabsTrigger value="settings" className="text-xs font-medium">Settings</TabsTrigger>
             </TabsList>
           </Tabs>
@@ -184,6 +195,12 @@ export function RestaurantBillingDetailSheet({ businessId, onClose }: Restaurant
                   feeRatePercent={businessData.overview.current_fee_rate?.configured ? businessData.overview.current_fee_rate.percent : null}
                 />
               )}
+              {activeTab === 'overview' && walletData?.is_prepaid && (
+                <div className="mb-6 space-y-2" data-testid="overview-wallet-position">
+                  <div className="text-xs font-semibold uppercase tracking-wider text-slate-500">Prepaid wallet</div>
+                  <WalletPositionCards wallet={walletData.wallet} />
+                </div>
+              )}
               {activeTab === 'overview' && businessData && (
                 <DetailOverviewTab
                   data={businessData}
@@ -212,6 +229,7 @@ export function RestaurantBillingDetailSheet({ businessId, onClose }: Restaurant
                   }}
                 />
               )}
+              {activeTab === 'wallet' && <RestaurantWalletTab businessId={businessId} />}
               {activeTab === 'settings' && businessData && (
                 <DetailSettingsTab
                   businessId={businessId}
