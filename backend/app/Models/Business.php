@@ -74,6 +74,24 @@ class Business extends Model
         return now()->greaterThanOrEqualTo($this->trial_ends_at);
     }
 
+    /**
+     * True when the business has had an AI budget top-up applied (i.e. they have paid).
+     */
+    public function hasPaidTopUp(): bool
+    {
+        return $this->aiBudgetEntries()
+            ->where('entry_type', BusinessAiBudgetEntry::ENTRY_TYPE_TOP_UP)
+            ->exists();
+    }
+
+    /**
+     * Trial-expired state for super admin display: a paying (topped-up) business is not "trial expired".
+     */
+    public function isTrialExpiredForDisplay(): bool
+    {
+        return $this->isTrialExpired() && ! $this->hasPaidTopUp();
+    }
+
     public function isTrialActive(): bool
     {
         if (! $this->trial_ends_at) {
@@ -122,6 +140,15 @@ class Business extends Model
             ->where('trial_ends_at', '<=', now())
             ->whereDoesntHave('subscriptions', function ($subQuery) {
                 $subQuery->where('status', 'active')->where('amount', '>', 0);
+            });
+    }
+
+    /** Trial-expired businesses that have not paid via an AI budget top-up (super admin display). */
+    public function scopeTrialExpiredUnpaid(Builder $query): Builder
+    {
+        return $query->trialExpired()
+            ->whereDoesntHave('aiBudgetEntries', function ($q) {
+                $q->where('entry_type', BusinessAiBudgetEntry::ENTRY_TYPE_TOP_UP);
             });
     }
 
