@@ -129,8 +129,8 @@ class WorkspaceService
             'capabilities' => $business->capabilities(),
             'features' => [
                 'broadcast' => $business->hasFeature('broadcast'),
-                'analytics' => $business->hasFeature('analytics'),
-                'knowledge_faqs' => $business->hasFeature('knowledge_faqs'),
+                'analytics' => app(\App\Domain\CommercialBilling\Access\BusinessAccessPolicy::class)->featureEnabled($business, 'analytics'),
+                'knowledge_faqs' => app(\App\Domain\CommercialBilling\Access\BusinessAccessPolicy::class)->featureEnabled($business, 'knowledge_faqs'),
                 'ai_bot' => $aiEntitled,
                 'baileys_gateway' => $business->hasFeature('baileys_gateway'),
                 'meta_cloud_api' => $business->hasFeature('meta_cloud_api'),

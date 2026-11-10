@@ -29,7 +29,6 @@ import { useUIStore } from '../../store/ui.store';
 import { getVerticalConfig } from '../../verticals/registry';
 import { cn } from '../../lib/utils';
 import { authApi } from '../../api/auth.api';
-import { useAccessStatus } from '../../hooks/useAccessStatus';
 import { PREMIUM_FEATURE_BY_PATH, premiumLockFor } from '../../lib/premiumAccess';
 
 const iconMap: Record<string, any> = {
@@ -53,7 +52,6 @@ export function Sidebar() {
   const navigate = useNavigate();
   const location = useLocation();
   const { currentWorkspace, currentUser, clearAuth } = useWorkspaceStore();
-  const { access } = useAccessStatus();
   const { sidebarOpen, setSidebarOpen } = useUIStore();
   const config = getVerticalConfig(currentWorkspace.vertical);
 
@@ -359,7 +357,7 @@ export function Sidebar() {
                         // Premium entries stay visible; a small lock marks the ones that are not available right now.
                         const premiumFeature = PREMIUM_FEATURE_BY_PATH[item.href];
                         const locked = premiumFeature
-                          ? premiumLockFor(premiumFeature, currentWorkspace.features, access, Boolean(currentUser?.is_superadmin)) !== null
+                          ? premiumLockFor(premiumFeature, currentWorkspace.features, Boolean(currentUser?.is_superadmin)) !== null
                           : false;
                         return (
                           <NavLink

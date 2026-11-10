@@ -37,6 +37,13 @@ class BusinessAccessPolicy
 
     public const REASON_ACTIVE = 'ACTIVE';
 
+    /**
+     * Features that belong to every approved, active prepaid PAYG restaurant. Prepaid has one pay-as-you-go model, not plan tiers, so
+     * these come with the account: they depend neither on a legacy subscription plan nor on the wallet. The wallet only limits new
+     * paid WhatsApp AI orders. Only an explicit SuperAdmin disable (metadata feature_overrides) takes one away.
+     */
+    public const PREPAID_CORE_FEATURES = ['analytics', 'knowledge_faqs'];
+
     /** The plan (or a SuperAdmin override) does not include the feature. */
     public const DENIED_NOT_ENTITLED = 'FEATURE_NOT_ENTITLED';
 
@@ -100,11 +107,47 @@ class BusinessAccessPolicy
         if (! $this->isOperational($business)) {
             return self::DENIED_RESTRICTED;
         }
+        // Core features of an approved prepaid restaurant: available whatever the old plan says and whatever the wallet holds,
+        // unless a SuperAdmin switched that feature off for this restaurant on purpose.
+        if ($this->isPrepaidCoreFeature($business, $feature)) {
+            return $this->explicitlyDisabled($business, $feature) ? self::DENIED_NOT_ENTITLED : null;
+        }
         if (! $business->hasFeature($feature)) {
             return self::DENIED_NOT_ENTITLED;
         }
 
         return $this->premiumPaused($business) ? self::DENIED_RESTRICTED : null;
+    }
+
+    /** Whether this feature is a core feature of this restaurant: it is approved and active, prepaid, and the feature is on the core list. */
+    public function isPrepaidCoreFeature(Business $business, string $feature): bool
+    {
+        return in_array($feature, self::PREPAID_CORE_FEATURES, true) && $this->isOperational($business) && $this->isPrepaid($business);
+    }
+
+    /**
+     * The feature flag the dashboard shows for this restaurant. It is the same decision the API enforces, apart from the (separate)
+     * wallet pause of other paid features. A legacy plan that omits a core feature is not an intentional restriction.
+     */
+    public function featureEnabled(Business $business, string $feature): bool
+    {
+        if ($this->isPrepaidCoreFeature($business, $feature)) {
+            return ! $this->explicitlyDisabled($business, $feature);
+        }
+
+        return $business->hasFeature($feature);
+    }
+
+    /** True only for a deliberate SuperAdmin switch-off stored in the feature overrides, never for something a plan lacks. */
+    private function explicitlyDisabled(Business $business, string $feature): bool
+    {
+        $metadata = $business->metadata;
+        $override = is_array($metadata) ? ($metadata['feature_overrides'][$feature] ?? null) : null;
+        if (is_array($override)) {
+            return ($override['enabled'] ?? null) === false;
+        }
+
+        return $override !== null && ! (bool) $override;
     }
 
     /** An expired-trial prepaid restaurant without enough verified available funds: paid features are paused (operations are not). */

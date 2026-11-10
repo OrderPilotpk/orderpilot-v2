@@ -9,6 +9,7 @@ use App\Domain\AI\Runtime\BusinessAiRuntimePolicyResolver;
 use App\Domain\AI\Runtime\GlobalAiModelService;
 use App\Domain\AI\Runtime\ManagedGeminiCredentialService;
 use App\Domain\AI\Services\AiQualityEvaluationService;
+use App\Domain\CommercialBilling\Access\BusinessAccessPolicy;
 use App\Domain\CommercialBilling\BillingModeService;
 use App\Domain\CommercialBilling\CommercialAccountingException;
 use App\Domain\CommercialBilling\CommercialPricingProvisioner;
@@ -555,7 +556,8 @@ class SuperAdminController extends Controller
         ];
 
         $hasAuthoritativePlan = (bool) ($activeSub && $activeSub->plan);
-        $featureAccess = array_map(function ($feat) use ($business, $activeSub, $hasAuthoritativePlan) {
+        $accessPolicy = app(BusinessAccessPolicy::class);
+        $featureAccess = array_map(function ($feat) use ($business, $activeSub, $hasAuthoritativePlan, $accessPolicy) {
             $key = $feat['featureKey'];
             $planAccess = $hasAuthoritativePlan ? (bool) $activeSub->plan->hasFeature($key) : null;
 
@@ -565,7 +567,7 @@ class SuperAdminController extends Controller
                 'description' => $feat['description'],
                 'planAccess' => $planAccess,
                 'adminOverride' => $business->getFeatureOverride($key),
-                'finalAccess' => (bool) $business->hasFeature($key),
+                'finalAccess' => $accessPolicy->featureEnabled($business, $key),
                 'overrideReason' => $business->getFeatureOverrideReason($key),
             ];
         }, $featuresCatalog);
@@ -1221,7 +1223,7 @@ class SuperAdminController extends Controller
                 'is_active' => (bool) $business->is_active,
                 'features' => [
                     'broadcast' => $business->hasFeature('broadcast'),
-                    'analytics' => $business->hasFeature('analytics'),
+                    'analytics' => app(BusinessAccessPolicy::class)->featureEnabled($business, 'analytics'),
                     'ai_bot' => $business->hasFeature('ai_bot'),
                     'whatsapp_gateway' => $business->hasFeature('whatsapp_gateway'),
                 ],
@@ -1960,7 +1962,7 @@ class SuperAdminController extends Controller
         return ApiResponse::success([
             'message' => 'Feature override updated successfully',
             'feature_key' => $validated['feature_key'],
-            'enabled' => $business->hasFeature($validated['feature_key']),
+            'enabled' => app(BusinessAccessPolicy::class)->featureEnabled($business, $validated['feature_key']),
             'override' => $business->getFeatureOverride($validated['feature_key']),
             'reason' => $business->getFeatureOverrideReason($validated['feature_key']),
         ]);

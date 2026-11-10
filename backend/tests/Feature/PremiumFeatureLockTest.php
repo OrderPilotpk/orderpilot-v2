@@ -88,7 +88,40 @@ class PremiumFeatureLockTest extends TestCase
         }
     }
 
-    // ---- who may use paid features -----------------------------------------------------------------------------------------
+    private function faqPayload(): array
+    {
+        return ['question' => 'Do you deliver?', 'answer' => 'Yes, across the city.', 'category' => 'Delivery'];
+    }
+
+    /** Reads and real writes on both core features, so the test proves mutations and not only page loads. */
+    private function assertCoreFeaturesWork(User $user, Business $business): void
+    {
+        $this->assertPremiumOpen($user, $business);
+        $faq = $this->as($user, $business)->postJson('/api/v1/knowledge/faqs', $this->faqPayload())->assertCreated()->json('data.id');
+        $this->as($user, $business)->putJson('/api/v1/knowledge/faqs/'.$faq, ['question' => 'Do you deliver?', 'answer' => 'Yes, everywhere.'])->assertOk();
+        $this->as($user, $business)->deleteJson('/api/v1/knowledge/faqs/'.$faq)->assertOk();
+        $this->as($user, $business)->patchJson('/api/v1/workspace', ['ai_instructions' => 'Be brief and friendly.'])->assertOk();
+        $this->assertSame('Be brief and friendly.', $business->fresh()->metadata['ai_instructions']);
+    }
+
+    // ---- prepaid core features ------------------------------------------------------------------------------------------------
+
+    public function test_a_prepaid_restaurant_keeps_knowledge_and_analytics_with_an_empty_wallet_before_and_after_the_trial(): void
+    {
+        foreach ([5, -3] as $trialDays) {
+            // On any legacy plan, including one that omits these features.
+            foreach (['Business', 'Starter'] as $plan) {
+                [$owner, $business] = $this->restaurant(prepaid: true, trialDays: $trialDays, plan: $plan);
+                $this->assertSame(0, app(WalletService::class)->summary($business->id)['available_minor']);
+                $this->assertCoreFeaturesWork($owner, $business);
+            }
+        }
+
+        // A funded wallet changes nothing for these features.
+        [$owner, $business] = $this->restaurant(prepaid: true, trialDays: -3);
+        $this->fund($business, 10_000_000);
+        $this->assertCoreFeaturesWork($owner, $business);
+    }
 
     public function test_an_entitled_active_trial_restaurant_uses_premium_apis_without_wallet_funds(): void
     {
@@ -98,81 +131,108 @@ class PremiumFeatureLockTest extends TestCase
         }
     }
 
-    public function test_an_expired_prepaid_restaurant_needs_verified_available_funds(): void
+    public function test_the_wallet_only_limits_new_paid_whatsapp_ai_orders(): void
     {
         [$owner, $business] = $this->restaurant(prepaid: true, trialDays: -3);
+        $this->assertCoreFeaturesWork($owner, $business);
 
-        $this->assertPremiumLocked($owner, $business, 'PREMIUM_ACCESS_RESTRICTED');
+        $policy = app(BusinessAccessPolicy::class);
+        $status = $policy->status($business->fresh());
+        $this->assertSame(['prepaid', 'expired', 'insufficient', false, 'PREPAID_TOP_UP_REQUIRED'], [
+            $status['billing_mode'], $status['trial_state'], $status['wallet_state'], $status['new_ai_orders_permitted'], $status['reason_code'],
+        ]);
+        $this->assertFalse($business->fresh()->isAiEnabled(), 'New paid WhatsApp AI orders stay blocked with an empty wallet.');
 
-        // A pending claim is not funds.
+        // A pending claim is not funds; verified funds restore AI ordering.
         $this->fund($business, 10_000_000, WalletTopUp::STATUS_PENDING);
-        $this->assertPremiumLocked($owner, $business, 'PREMIUM_ACCESS_RESTRICTED');
-
-        // Verified funds that cover an order restore access.
-        $this->fund($business, app(BusinessAccessPolicy::class)->maximumExposureMinor($business));
-        $this->assertPremiumOpen($owner, $business);
+        $this->assertFalse($business->fresh()->isAiEnabled());
+        $this->fund($business, $policy->maximumExposureMinor($business));
+        $this->assertTrue($business->fresh()->isAiEnabled());
     }
 
-    public function test_funds_never_create_an_entitlement_and_the_refusal_says_the_plan_is_the_problem(): void
+    public function test_a_weekly_restaurant_keeps_its_plan_based_entitlements(): void
     {
-        [$owner, $business] = $this->restaurant(prepaid: true, trialDays: -3, plan: 'Starter');
-        $this->fund($business, 10_000_000);
+        [$owner, $starter] = $this->restaurant(prepaid: false, trialDays: 5, plan: 'Starter');
+        $this->assertPremiumLocked($owner, $starter, 'FEATURE_NOT_ENTITLED');
+        $this->as($owner, $starter)->getJson('/api/v1/analytics/overview')->assertJsonPath('error.message', 'This feature is not included in your current plan.');
+        $this->as($owner, $starter)->patchJson('/api/v1/workspace', ['ai_instructions' => 'x'])->assertStatus(403)->assertJsonPath('error.code', 'FEATURE_NOT_ENTITLED');
 
-        $this->assertPremiumLocked($owner, $business, 'FEATURE_NOT_ENTITLED');
-        $this->as($owner, $business)->getJson('/api/v1/analytics/overview')->assertJsonPath('error.message', 'This feature is not included in your current plan.');
-
-        // An unfunded, unentitled restaurant is also told it is the plan, never that funds would unlock it.
-        [$owner2, $business2] = $this->restaurant(prepaid: true, trialDays: -3, plan: 'Starter');
-        $this->assertPremiumLocked($owner2, $business2, 'FEATURE_NOT_ENTITLED');
+        [$owner2, $business] = $this->restaurant(prepaid: false, trialDays: 5, plan: 'Business');
+        $this->assertPremiumOpen($owner2, $business);
     }
 
-    public function test_an_explicit_superadmin_override_is_respected_both_ways(): void
+    public function test_an_explicit_superadmin_disable_stays_effective_for_prepaid_and_an_enable_still_works_for_weekly(): void
     {
-        [$owner, $business] = $this->restaurant(prepaid: false, trialDays: 5, plan: 'Starter');
-        $this->assertPremiumLocked($owner, $business, 'FEATURE_NOT_ENTITLED');
-        $business->setFeatureOverride('analytics', true, 'support grant');
-        $business->setFeatureOverride('knowledge_faqs', true, 'support grant');
-        $business->save();
-        $this->assertPremiumOpen($owner, $business->fresh());
-
-        [$owner2, $business2] = $this->restaurant(prepaid: false, trialDays: 5, plan: 'Business');
-        $business2->setFeatureOverride('analytics', false, 'abuse');
-        $business2->save();
-        $this->as($owner2, $business2->fresh())->getJson('/api/v1/analytics/overview')->assertStatus(403)->assertJsonPath('error.code', 'FEATURE_NOT_ENTITLED');
-        $this->as($owner2, $business2->fresh())->getJson('/api/v1/knowledge/faqs')->assertOk();
-    }
-
-    public function test_the_wallet_message_appears_only_when_the_plan_already_grants_the_feature(): void
-    {
+        // Prepaid: a deliberate switch-off wins over the prepaid core access.
         [$owner, $business] = $this->restaurant(prepaid: true, trialDays: -3);
+        $business->setFeatureOverride('analytics', false, 'abuse');
+        $business->setFeatureOverride('knowledge_faqs', false, 'abuse');
+        $business->save();
+        $business = $business->fresh();
+        $this->assertPremiumLocked($owner, $business, 'FEATURE_NOT_ENTITLED');
+        $this->as($owner, $business)->patchJson('/api/v1/workspace', ['name' => 'Renamed Hub', 'ai_instructions' => 'x'])
+            ->assertStatus(403)->assertJsonPath('error.code', 'FEATURE_NOT_ENTITLED');
+        $this->assertNotSame('Renamed Hub', $business->fresh()->name, 'A mixed request must not be partly applied.');
+        $this->as($owner, $business)->patchJson('/api/v1/workspace', ['name' => 'Renamed Hub'])->assertOk(); // operations unaffected
+        $flags = $this->as($owner, $business)->getJson('/api/v1/workspace')->assertOk()->json('data.features');
+        $this->assertSame([false, false], [$flags['analytics'], $flags['knowledge_faqs']]);
 
-        $this->as($owner, $business)->getJson('/api/v1/analytics/overview')->assertStatus(403)
-            ->assertJsonPath('error.code', 'PREMIUM_ACCESS_RESTRICTED')
-            ->assertJsonPath('error.message', 'Premium access is paused. Add verified wallet funds to restore eligible features.');
+        // One feature off, the other still on.
+        [$owner2, $partial] = $this->restaurant(prepaid: true, trialDays: -3);
+        $partial->setFeatureOverride('analytics', false, 'abuse');
+        $partial->save();
+        $this->as($owner2, $partial->fresh())->getJson('/api/v1/analytics/overview')->assertStatus(403)->assertJsonPath('error.code', 'FEATURE_NOT_ENTITLED');
+        $this->as($owner2, $partial->fresh())->getJson('/api/v1/knowledge/faqs')->assertOk();
+
+        // Weekly: the old override behaviour is unchanged (enable on a Starter plan, disable on Business).
+        [$owner3, $granted] = $this->restaurant(prepaid: false, trialDays: 5, plan: 'Starter');
+        $granted->setFeatureOverride('analytics', true, 'support grant');
+        $granted->setFeatureOverride('knowledge_faqs', true, 'support grant');
+        $granted->save();
+        $this->assertPremiumOpen($owner3, $granted->fresh());
+
+        [$owner4, $disabled] = $this->restaurant(prepaid: false, trialDays: 5, plan: 'Business');
+        $disabled->setFeatureOverride('analytics', false, 'abuse');
+        $disabled->save();
+        $this->as($owner4, $disabled->fresh())->getJson('/api/v1/analytics/overview')->assertStatus(403)->assertJsonPath('error.code', 'FEATURE_NOT_ENTITLED');
+    }
+
+    public function test_pending_rejected_and_suspended_prepaid_restaurants_gain_nothing(): void
+    {
+        $policy = app(BusinessAccessPolicy::class);
+        foreach ([['approval_status' => 'pending'], ['approval_status' => 'rejected'], ['is_active' => false]] as $state) {
+            [$owner, $business] = $this->restaurant(prepaid: true, trialDays: 5);
+            $business->forceFill($state)->save();
+            $business = $business->fresh();
+
+            $this->assertSame('PREMIUM_ACCESS_RESTRICTED', $policy->premiumFeatureDenial($business, 'analytics'));
+            $this->assertSame('PREMIUM_ACCESS_RESTRICTED', $policy->premiumFeatureDenial($business, 'knowledge_faqs'));
+            $this->as($owner, $business)->getJson('/api/v1/analytics/overview')->assertStatus(403);
+            $this->as($owner, $business)->getJson('/api/v1/knowledge/faqs')->assertStatus(403);
+            $this->as($owner, $business)->postJson('/api/v1/knowledge/faqs', $this->faqPayload())->assertStatus(403);
+            $this->as($owner, $business)->patchJson('/api/v1/workspace', ['ai_instructions' => 'x'])->assertStatus(403);
+            $this->assertArrayNotHasKey('ai_instructions', $business->fresh()->metadata ?? []);
+        }
     }
 
     // ---- the assistant instructions field ---------------------------------------------------------------------------------
 
-    public function test_ai_instructions_cannot_be_written_while_knowledge_is_restricted_and_the_request_is_refused_whole(): void
+    public function test_ai_instructions_follow_the_same_rule_and_operators_cannot_write_them(): void
     {
-        [$owner, $business] = $this->restaurant(prepaid: true, trialDays: -3);
-
-        $this->as($owner, $business)->patchJson('/api/v1/workspace', ['name' => 'Renamed Hub', 'ai_instructions' => 'Always upsell'])
-            ->assertStatus(403)->assertJsonPath('error.code', 'PREMIUM_ACCESS_RESTRICTED');
+        [$owner, $business] = $this->restaurant(prepaid: true, trialDays: -3, plan: 'Starter');
+        $this->as($owner, $business)->patchJson('/api/v1/workspace', ['name' => 'Renamed Hub', 'ai_instructions' => 'Always upsell'])->assertOk();
         $fresh = $business->fresh();
-        $this->assertNotSame('Renamed Hub', $fresh->name, 'A mixed request must not be partly applied.');
-        $this->assertArrayNotHasKey('ai_instructions', $fresh->metadata ?? []);
+        $this->assertSame(['Renamed Hub', 'Always upsell'], [$fresh->name, $fresh->metadata['ai_instructions']]);
 
-        [$starterOwner, $starter] = $this->restaurant(prepaid: false, trialDays: 5, plan: 'Starter');
-        $this->as($starterOwner, $starter)->patchJson('/api/v1/workspace', ['ai_instructions' => 'x'])->assertStatus(403)->assertJsonPath('error.code', 'FEATURE_NOT_ENTITLED');
+        // The existing size limit still applies.
+        $this->as($owner, $business)->patchJson('/api/v1/workspace', ['ai_instructions' => str_repeat('a', 2001)])->assertStatus(422);
 
-        // Entitled and funded: allowed.
-        $this->fund($business, 10_000_000);
-        $this->as($owner, $business)->patchJson('/api/v1/workspace', ['ai_instructions' => 'Always upsell'])->assertOk();
-        $this->assertSame('Always upsell', $business->fresh()->metadata['ai_instructions']);
+        // Role restrictions are unchanged.
+        [$operator, $opBusiness] = $this->restaurant(prepaid: true, trialDays: -3, role: 'operator');
+        $this->as($operator, $opBusiness)->patchJson('/api/v1/workspace', ['ai_instructions' => 'x'])->assertStatus(403);
     }
 
-    public function test_operational_settings_stay_editable_when_premium_is_locked(): void
+    public function test_operational_settings_stay_editable_on_every_plan_and_wallet_state(): void
     {
         [$owner, $business] = $this->restaurant(prepaid: true, trialDays: -3, plan: 'Starter');
 
@@ -186,7 +246,7 @@ class PremiumFeatureLockTest extends TestCase
 
     // ---- nothing operational is blocked ----------------------------------------------------------------------------------------
 
-    public function test_orders_inbox_wallet_billing_and_the_workspace_stay_open_while_premium_is_locked(): void
+    public function test_orders_inbox_wallet_billing_and_the_workspace_stay_open_with_an_empty_wallet(): void
     {
         [$owner, $business] = $this->restaurant(prepaid: true, trialDays: -3, plan: 'Starter');
 
@@ -195,7 +255,7 @@ class PremiumFeatureLockTest extends TestCase
         $this->as($owner, $business)->getJson('/api/v1/billing/wallet')->assertOk();
         $this->as($owner, $business)->getJson('/api/v1/billing/wallet/topups')->assertOk();
         $this->as($owner, $business)->getJson('/api/v1/billing/receiving-accounts')->assertOk();
-        $this->as($owner, $business)->getJson('/api/v1/workspace')->assertOk()->assertJsonPath('data.features.analytics', false);
+        $this->as($owner, $business)->getJson('/api/v1/workspace')->assertOk()->assertJsonPath('data.features.analytics', true)->assertJsonPath('data.features.knowledge_faqs', true);
         $this->as($owner, $business)->getJson('/api/v1/table-ordering/settings')->assertOk();
         $this->getJson('/api/v1/storefront/'.$business->slug.'/menu')->assertOk();
         $this->actingAs($owner)->getJson('/api/v1/auth/me')->assertOk();
@@ -208,10 +268,18 @@ class PremiumFeatureLockTest extends TestCase
         $this->assertTrue($features['analytics'] && $features['knowledge_faqs']);
         $this->assertArrayHasKey('broadcast', $features); // present (false unless the plan or an override grants it)
 
-        [$starterOwner, $starter] = $this->restaurant(prepaid: false, trialDays: 5, plan: 'Starter');
+        // Weekly Starter: the plan decides. Prepaid Starter: core features are on. /auth/me, login and the workspace agree.
+        [$starterOwner] = $this->restaurant(prepaid: false, trialDays: 5, plan: 'Starter');
         $me = $this->actingAs($starterOwner)->getJson('/api/v1/auth/me')->assertOk()->json('data.businesses.0.features');
         $this->assertSame([false, false], [$me['analytics'], $me['knowledge_faqs']]);
         $this->assertArrayHasKey('broadcast', $me);
+
+        [$prepaidOwner, $prepaid] = $this->restaurant(prepaid: true, trialDays: -3, plan: 'Starter');
+        $me = $this->actingAs($prepaidOwner)->getJson('/api/v1/auth/me')->assertOk()->json('data.businesses.0.features');
+        $workspace = $this->as($prepaidOwner, $prepaid)->getJson('/api/v1/workspace')->assertOk()->json('data.features');
+        $this->assertSame([true, true], [$me['analytics'], $me['knowledge_faqs']]);
+        $this->assertSame([$me['analytics'], $me['knowledge_faqs']], [$workspace['analytics'], $workspace['knowledge_faqs']]);
+        $this->assertFalse($me['broadcast']);
     }
 
     // ---- tenants, roles, legacy ---------------------------------------------------------------------------------------------------
