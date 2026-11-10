@@ -39,10 +39,25 @@ export interface PendingPaymentNotification {
   submitted_at?: string | null;
 }
 
+/** A prepaid wallet top-up claim waiting for verification. Metadata only: never the proof, its path or who submitted it. */
+export interface PendingWalletTopUpNotification {
+  id: string;
+  business_id: string;
+  business_name: string;
+  amount_minor: number;
+  amount_formatted: string;
+  currency: string;
+  payment_method: string;
+  reference?: string | null;
+  submitted_at?: string | null;
+}
+
 export interface SuperAdminNotifications {
   /** Restaurants' problems that are still open (see Business Issues). */
   open_issues?: number;
   pending_payments: { count: number; items: PendingPaymentNotification[] };
+  /** Prepaid wallet top-up claims; a separate workflow from the weekly statement payments above. Absent on an older API. */
+  pending_wallet_topups?: { count: number; items: PendingWalletTopUpNotification[] };
 }
 
 export interface BusinessItem {

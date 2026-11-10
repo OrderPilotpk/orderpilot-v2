@@ -387,7 +387,41 @@ export interface UpdateReceivingAccountPayload {
 const query = (values: Record<string, unknown>) => { const params = new URLSearchParams(); Object.entries(values).forEach(([key, value]) => { if (value !== '' && value !== undefined && value !== false && value !== null) params.set(key, value === true ? '1' : String(value)); }); return params.toString(); };
 const paymentDateBoundary = (value: string | undefined, boundary: 'start' | 'end') => value && /^\d{4}-\d{2}-\d{2}$/.test(value) ? `${value}T${boundary === 'start' ? '00:00:00.000' : '23:59:59.999'}Z` : value;
 
+export type WalletTopUpStatus = 'pending_verification' | 'verified' | 'rejected' | 'reversed';
+
+/** A prepaid wallet top-up claim as the SuperAdmin sees it. Amounts are integer paisa. No storage paths or hashes are ever included. */
+export interface WalletTopUpClaim {
+  id: string;
+  business_id: string;
+  business_name: string;
+  amount_minor: number;
+  currency: string;
+  payment_method: string;
+  reference: string | null;
+  status: WalletTopUpStatus;
+  notes: string | null;
+  has_proof: boolean;
+  proof_mime_type: string | null;
+  submitted_at: string | null;
+  verified_at: string | null;
+  rejected_at: string | null;
+  rejection_reason: string | null;
+  reversed_at: string | null;
+  reversal_reason: string | null;
+}
+
+export interface WalletTopUpFilters { status?: WalletTopUpStatus | ''; search?: string; page?: number; per_page?: number }
+
+const WALLET_TOPUPS = '/superadmin/commercial-billing/wallet-topups';
+
 export const commercialBillingAdminApi = {
+  walletTopUps: async (filters: WalletTopUpFilters = {}) => apiClient<{ data: WalletTopUpClaim[]; meta: Page<WalletTopUpClaim>['meta'] }>(`${WALLET_TOPUPS}?${query({ ...filters })}`),
+  walletTopUp: async (id: string) => (await apiClient<{ data: WalletTopUpClaim }>(`${WALLET_TOPUPS}/${id}`)).data,
+  walletTopUpProof: (id: string) => apiBlob(`${WALLET_TOPUPS}/${id}/proof`),
+  /** The wallet is credited by the server, once, only here. The browser never changes a balance. */
+  verifyWalletTopUp: async (id: string) => (await apiClient<{ data: WalletTopUpClaim }>(`${WALLET_TOPUPS}/${id}/verify`, { method: 'POST' })).data,
+  rejectWalletTopUp: async (id: string, reason: string) => (await apiClient<{ data: WalletTopUpClaim }>(`${WALLET_TOPUPS}/${id}/reject`, { method: 'POST', body: JSON.stringify({ reason }) })).data,
+  reverseWalletTopUp: async (id: string, reason: string) => (await apiClient<{ data: WalletTopUpClaim }>(`${WALLET_TOPUPS}/${id}/reverse`, { method: 'POST', body: JSON.stringify({ reason }) })).data,
   overview: async (filters: { period_start?: string; period_end?: string } = {}) => (await apiClient<{ data: CommercialKpis }>(`/superadmin/commercial-billing/overview?${query(filters)}`)).data,
   businesses: async (filters: BusinessFilters = {}) => apiClient<{ data: CommercialBusiness[]; meta: Page<CommercialBusiness>['meta'] }>(`/superadmin/commercial-billing/businesses?${query({ ...filters, per_page: filters.per_page ?? 20 })}`),
   allStatements: async (filters: StatementFilters = {}) => apiClient<{ data: Statement[]; meta: Page<Statement>['meta'] }>(`/superadmin/commercial-billing/statements?${query({ ...filters, per_page: filters.per_page ?? 20 })}`),
