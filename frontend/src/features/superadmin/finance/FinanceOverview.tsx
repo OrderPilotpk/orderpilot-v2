@@ -82,6 +82,7 @@ export function FinanceOverview() {
   });
 
   const overview = overviewQuery.data;
+  const prepaid = overview?.prepaid_wallet;
   const pendingReviewCount = pendingPaymentsQuery.data?.meta?.total ?? 0;
   const overdueCount = overview?.receivables?.overdue_statement_count ?? 0;
   const overdueMinor = overview?.receivables?.overdue?.minor ?? 0;
@@ -217,7 +218,7 @@ export function FinanceOverview() {
             <div className="text-2xl font-bold tracking-tight text-slate-900" data-testid="kpi-accrued-fees">
               {overview?.accrued_gross_fee?.formatted || 'Rs. 0.00'}
             </div>
-            <p className="mt-1 text-xs text-slate-500">Fees accrued from billable orders</p>
+            <p className="mt-1 text-xs text-slate-500">Order fees accrued from billable orders (not cash received)</p>
             <div className="mt-3 flex items-center gap-2 border-t border-slate-100 pt-2 text-[11px] text-slate-600">
               <span>{overview?.billable_orders ?? 0} orders</span>
               <span>·</span>
@@ -230,7 +231,7 @@ export function FinanceOverview() {
         <Card className="border-slate-200 shadow-sm transition hover:shadow-md">
           <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
             <CardTitle className="text-xs font-semibold uppercase tracking-wider text-slate-500">
-              Received
+              Weekly Bills Collected
             </CardTitle>
             <div className="rounded-md bg-blue-50 p-2 text-blue-600">
               <Wallet className="h-4 w-4" />
@@ -240,7 +241,7 @@ export function FinanceOverview() {
             <div className="text-2xl font-bold tracking-tight text-slate-900" data-testid="kpi-collected">
               {overview?.collected?.formatted || 'Rs. 0.00'}
             </div>
-            <p className="mt-1 text-xs text-slate-500">Settled against period bills</p>
+            <p className="mt-1 text-xs text-slate-500">Legacy weekly bills only; excludes prepaid wallets</p>
             <div className="mt-3 flex items-center gap-2 border-t border-slate-100 pt-2 text-[11px] text-slate-600">
               <span>Period payable:</span>
               <span className="font-semibold text-slate-800">{overview?.finalized_payable?.formatted || 'Rs. 0.00'}</span>
@@ -305,6 +306,61 @@ export function FinanceOverview() {
             </div>
           </CardContent>
         </Card>
+      </div>
+
+      {/* Prepaid PAYG wallets: separate from weekly bills; figures are never summed with them */}
+      <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm" data-testid="prepaid-wallet-section">
+        <div className="border-b border-slate-100 pb-3">
+          <h3 className="text-sm font-semibold text-slate-900">Prepaid Wallets (PAYG)</h3>
+          <p className="text-xs text-slate-500">Separate from weekly bills. These figures are not added to the weekly totals above.</p>
+        </div>
+
+        <div className="mt-4 grid grid-cols-1 gap-4 md:grid-cols-2">
+          <div className="rounded-lg border border-slate-200 p-4">
+            <div className="flex items-center gap-2">
+              <span className="text-xs font-semibold uppercase tracking-wider text-slate-500">Wallet Top-ups Received (net)</span>
+              <Badge variant="outline" className="h-5 border-slate-200 bg-slate-50 px-1.5 text-[10px] font-medium text-slate-600">Selected period</Badge>
+            </div>
+            <div className="mt-1 text-xl font-bold tracking-tight text-slate-900" data-testid="kpi-wallet-topups">
+              {prepaid?.net_topups_received?.formatted || 'Rs. 0.00'}
+            </div>
+            <p className="mt-1 text-xs text-slate-500">Verified top-ups minus reversals. Restaurant funds held in wallets, not OrderPilot revenue.</p>
+          </div>
+          <div className="rounded-lg border border-slate-200 p-4">
+            <div className="flex items-center gap-2">
+              <span className="text-xs font-semibold uppercase tracking-wider text-slate-500">PAYG Commissions Collected (net)</span>
+              <Badge variant="outline" className="h-5 border-slate-200 bg-slate-50 px-1.5 text-[10px] font-medium text-slate-600">Selected period</Badge>
+            </div>
+            <div className="mt-1 text-xl font-bold tracking-tight text-slate-900" data-testid="kpi-wallet-commissions">
+              {prepaid?.net_commissions_collected?.formatted || 'Rs. 0.00'}
+            </div>
+            <p className="mt-1 text-xs text-slate-500">Wallet charges for completed orders minus reversals. Held funds are not counted.</p>
+          </div>
+        </div>
+
+        <div className="mt-4 rounded-lg border border-dashed border-slate-300 bg-slate-50/60 p-3" data-testid="wallet-current-balances">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-xs font-semibold uppercase tracking-wider text-slate-600">Current wallet balances</span>
+            <Badge variant="outline" className="h-5 border-slate-300 bg-white px-1.5 text-[10px] font-medium text-slate-600">
+              As of now, not affected by the date selector
+            </Badge>
+            <span className="text-[11px] text-slate-500">{prepaid?.wallet_count ?? 0} wallets</span>
+          </div>
+          <div className="mt-2 grid grid-cols-3 gap-3">
+            <div>
+              <div className="text-[11px] font-medium uppercase tracking-wider text-slate-500">Total balance</div>
+              <div className="text-base font-bold text-slate-900" data-testid="kpi-wallet-balance">{prepaid?.current_balance?.formatted || 'Rs. 0.00'}</div>
+            </div>
+            <div>
+              <div className="text-[11px] font-medium uppercase tracking-wider text-slate-500">Reserved</div>
+              <div className="text-base font-bold text-slate-900" data-testid="kpi-wallet-reserved">{prepaid?.current_reserved?.formatted || 'Rs. 0.00'}</div>
+            </div>
+            <div>
+              <div className="text-[11px] font-medium uppercase tracking-wider text-slate-500">Available</div>
+              <div className="text-base font-bold text-slate-900" data-testid="kpi-wallet-available">{prepaid?.current_available?.formatted || 'Rs. 0.00'}</div>
+            </div>
+          </div>
+        </div>
       </div>
 
       {/* Needs Attention Section */}
