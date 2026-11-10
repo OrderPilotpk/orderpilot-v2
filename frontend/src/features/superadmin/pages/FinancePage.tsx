@@ -7,14 +7,16 @@ import { FinanceOverview } from '../finance/FinanceOverview';
 import { FinancePayments } from '../finance/FinancePayments';
 import { FinanceRestaurantBilling } from '../finance/FinanceRestaurantBilling';
 import { FinanceSetup } from '../finance/FinanceSetup';
+import { FinanceWalletTopUps } from '../finance/FinanceWalletTopUps';
 
-const financeSections = ['overview', 'restaurants', 'payments', 'costs', 'setup'] as const;
+const financeSections = ['overview', 'restaurants', 'payments', 'wallet-topups', 'costs', 'setup'] as const;
 type FinanceSection = (typeof financeSections)[number];
 
 const sectionLabels: Record<FinanceSection, string> = {
   overview: 'Overview',
   restaurants: 'Restaurant Billing',
   payments: 'Payments',
+  'wallet-topups': 'Wallet Top-ups',
   costs: 'Costs',
   setup: 'Setup',
 };
@@ -43,6 +45,7 @@ export function FinancePage() {
         <TabsContent value="overview"><FinanceOverview /></TabsContent>
         <TabsContent value="restaurants"><FinanceRestaurantBilling /></TabsContent>
         <TabsContent value="payments"><FinancePayments /></TabsContent>
+        <TabsContent value="wallet-topups"><FinanceWalletTopUps /></TabsContent>
         <TabsContent value="costs"><FinanceCosts /></TabsContent>
         <TabsContent value="setup"><FinanceSetup /></TabsContent>
       </Tabs>

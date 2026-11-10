@@ -44,7 +44,7 @@ import { TrialAlertItem } from '../../../api/superadmin.api';
 
 export function DashboardPage() {
   const navigate = useNavigate();
-  const { pendingPaymentCount, pendingPayments } = useAdminNotifications();
+  const { pendingPaymentCount, pendingPayments, pendingWalletTopUpCount, pendingWalletTopUps } = useAdminNotifications();
   const [dateRange, setDateRange] = useState('last_30');
   const [selectedType, setSelectedType] = useState<BusinessType | 'all'>('all');
   const [growthTimeframe, setGrowthTimeframe] = useState<'7d' | '14d' | '30d'>('30d');
@@ -155,6 +155,59 @@ export function DashboardPage() {
         selectedType={selectedType}
         onTypeChange={setSelectedType}
       />
+
+      {/* Prepaid wallet top-ups waiting for verification */}
+        {pendingWalletTopUpCount > 0 && (
+          <div className="bg-white rounded-2xl border border-amber-200 p-5 shadow-xs space-y-3" data-testid="pending-wallet-topups-panel">
+            <div className="flex items-center justify-between gap-3">
+              <div>
+                <div className="flex items-center gap-2">
+                  <h2 className="text-base font-bold text-brand-navy">Wallet Top-ups to verify</h2>
+                  <span className="px-2 py-0.5 text-[10px] font-bold bg-amber-100 text-amber-800 rounded-full">
+                    {pendingWalletTopUpCount} waiting
+                  </span>
+                </div>
+                <p className="text-xs text-brand-muted">Prepaid restaurants that sent money to their wallet and are waiting for you to confirm it</p>
+              </div>
+              <button
+                onClick={() => navigate('/admin/finance?section=wallet-topups')}
+                className="text-xs font-semibold text-brand-primary hover:text-brand-primary-hover flex items-center gap-1 shrink-0"
+              >
+                Open top-ups
+                <ArrowRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
+            <div className="space-y-2">
+              {pendingWalletTopUps.map((topUp) => (
+                <div
+                  key={topUp.id}
+                  className="p-3 rounded-xl bg-amber-50/60 border border-amber-200/70 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-2"
+                >
+                  <div className="space-y-0.5">
+                    <p className="font-bold text-brand-navy">
+                      {topUp.business_name} sent {topUp.amount_formatted}
+                    </p>
+                    <p className="text-brand-muted text-[11px]">
+                      {topUp.payment_method.replace('_', ' ')}
+                      {topUp.reference ? ` \u2022 Ref ${topUp.reference}` : ''}
+                      {topUp.submitted_at ? ` \u2022 ${new Date(topUp.submitted_at).toLocaleString()}` : ''}
+                    </p>
+                  </div>
+                  <button
+                    onClick={() => navigate('/admin/finance?section=wallet-topups')}
+                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-semibold text-amber-800 bg-amber-100 hover:bg-amber-200 border border-amber-300 shrink-0 self-start sm:self-auto"
+                  >
+                    Review
+                    <ArrowRight className="w-3 h-3" />
+                  </button>
+                </div>
+              ))}
+              {pendingWalletTopUpCount > pendingWalletTopUps.length && (
+                <p className="text-[11px] text-brand-muted">and {pendingWalletTopUpCount - pendingWalletTopUps.length} more in Wallet Top-ups</p>
+              )}
+            </div>
+          </div>
+        )}
 
       {/* Restaurant payments waiting for verification */}
         {pendingPaymentCount > 0 && (

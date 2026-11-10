@@ -46,7 +46,8 @@ export function AdminSidebar({ onNavClick, className }: AdminSidebarProps) {
   const navigate = useNavigate();
   const { currentUser, clearAuth } = useWorkspaceStore();
   const [profileDropdownOpen, setProfileDropdownOpen] = useState(false);
-  const { pendingPaymentCount, openIssueCount } = useAdminNotifications();
+  const { pendingPaymentCount, pendingWalletTopUpCount, openIssueCount } = useAdminNotifications();
+  const financeWaiting = pendingPaymentCount + pendingWalletTopUpCount;
 
   const navSections: NavSection[] = [
     {
@@ -67,8 +68,8 @@ export function AdminSidebar({ onNavClick, className }: AdminSidebarProps) {
         {
           to: '/admin/finance', label: 'Finance', icon: WalletCards,
           // Payments waiting for verification: the number shows here, and the link then opens them directly.
-          badge: pendingPaymentCount > 0 ? String(pendingPaymentCount > 99 ? '99+' : pendingPaymentCount) : undefined,
-          badgeTo: '/admin/finance?section=payments',
+          badge: financeWaiting > 0 ? String(financeWaiting > 99 ? '99+' : financeWaiting) : undefined,
+          badgeTo: pendingPaymentCount > 0 ? '/admin/finance?section=payments' : '/admin/finance?section=wallet-topups',
         },
         {
           to: '/admin/issues', label: 'Business Issues', icon: AlertTriangle,
