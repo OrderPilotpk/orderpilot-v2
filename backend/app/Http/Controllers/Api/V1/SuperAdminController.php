@@ -58,7 +58,7 @@ class SuperAdminController extends Controller
     {
         $totalBusinesses = Business::count();
         $trialActiveBusinesses = Business::trialActive()->count();
-        $trialExpiredBusinesses = Business::trialExpired()->count();
+        $trialExpiredBusinesses = Business::trialExpiredUnpaid()->count();
         $suspendedBusinesses = Business::where('is_active', false)
             ->where(fn ($q) => $q->where('approval_status', 'approved')->orWhereNull('approval_status'))
             ->count();
@@ -68,7 +68,7 @@ class SuperAdminController extends Controller
         $activeBusinesses = Business::where('is_active', true)
             ->where(fn ($q) => $q->where('approval_status', 'approved')->orWhereNull('approval_status'))
             ->whereNotIn('id', Business::trialActive()->select('id'))
-            ->whereNotIn('id', Business::trialExpired()->select('id'))
+            ->whereNotIn('id', Business::trialExpiredUnpaid()->select('id'))
             ->count();
 
         $totalUsers = User::count();
@@ -125,7 +125,7 @@ class SuperAdminController extends Controller
             ];
         })->values();
 
-        $trialAlerts = Business::trialExpired()
+        $trialAlerts = Business::trialExpiredUnpaid()
             ->with(['users'])
             ->latest('trial_ends_at')
             ->take(10)
@@ -180,7 +180,7 @@ class SuperAdminController extends Controller
                 ->take(6)
                 ->get()
                 ->map(function ($b) {
-                    $isTrialExpired = $b->isTrialExpired();
+                    $isTrialExpired = $b->isTrialExpiredForDisplay();
                     $isTrialActive = $b->isTrialActive();
 
                     $status = match ($b->approval_status) {
@@ -242,11 +242,11 @@ class SuperAdminController extends Controller
                 $query->where('is_active', true)
                     ->where(fn ($q) => $q->where('approval_status', 'approved')->orWhereNull('approval_status'))
                     ->whereNotIn('id', Business::trialActive()->select('id'))
-                    ->whereNotIn('id', Business::trialExpired()->select('id'));
+                    ->whereNotIn('id', Business::trialExpiredUnpaid()->select('id'));
             } elseif ($status === 'trial' || $status === 'trial_active') {
                 $query->trialActive();
             } elseif ($status === 'expired' || $status === 'trial_expired') {
-                $query->trialExpired();
+                $query->trialExpiredUnpaid();
             } elseif ($status === 'pending') {
                 $query->where('approval_status', 'pending');
             } elseif ($status === 'suspended') {
@@ -280,7 +280,7 @@ class SuperAdminController extends Controller
                 'approval_status' => $b->approval_status ?? 'approved',
                 'requested_plan' => $b->requested_plan ?? 'trial',
                 'trial_ends_at' => $b->trial_ends_at?->toIso8601String(),
-                'is_trial_expired' => $b->isTrialExpired(),
+                'is_trial_expired' => $b->isTrialExpiredForDisplay(),
                 'is_trial_active' => $b->isTrialActive(),
                 'plan' => $activeSub?->plan?->name ?? (ucfirst($b->requested_plan ?? 'Business').' Plan'),
                 'ai_enabled' => $b->isAiEnabled(),
@@ -471,7 +471,7 @@ class SuperAdminController extends Controller
             ] : null,
             'requested_plan' => $business->requested_plan,
             'business_trial_ends_at' => $business->trial_ends_at?->toIso8601String(),
-            'trial_expired' => $business->isTrialExpired(),
+            'trial_expired' => $business->isTrialExpiredForDisplay(),
         ];
 
         $computedStatus = match ($business->approval_status) {
@@ -479,7 +479,7 @@ class SuperAdminController extends Controller
             'rejected' => 'rejected',
             default => ! $business->is_active
                 ? 'suspended'
-                : ($business->isTrialExpired()
+                : ($business->isTrialExpiredForDisplay()
                     ? 'trial_expired'
                     : ($business->isTrialActive()
                         ? 'trial_active'
@@ -585,7 +585,7 @@ class SuperAdminController extends Controller
             'approval_status' => $business->approval_status ?? 'approved',
             'requested_plan' => $business->requested_plan ?? 'trial',
             'trial_ends_at' => $business->trial_ends_at?->toIso8601String(),
-            'is_trial_expired' => $business->isTrialExpired(),
+            'is_trial_expired' => $business->isTrialExpiredForDisplay(),
             'is_trial_active' => $business->isTrialActive(),
             'plan' => $computedPlan,
             'whatsappStatus' => $waConn?->status ?? 'disconnected',
