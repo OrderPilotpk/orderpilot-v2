@@ -29,6 +29,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use InvalidArgumentException;
+use Tests\Support\ConfiguresWalletReceivingAccounts;
 use Tests\TestCase;
 
 /**
@@ -38,6 +39,7 @@ use Tests\TestCase;
  */
 class PaygDynamicPricingTest extends TestCase
 {
+    use ConfiguresWalletReceivingAccounts;
     use RefreshDatabase;
 
     private PaygPricingSettingsService $settings;
@@ -317,6 +319,7 @@ class PaygDynamicPricingTest extends TestCase
         Carbon::setTestNow('2026-12-01 09:00:00');
         $business = $this->prepaidRestaurant(approvedDaysAgo: 40);
         $owner = User::factory()->create();
+        $this->configureWalletReceivingAccounts(['jazzcash']);
         $topUps = app(WalletTopUpService::class);
 
         $pending = $topUps->submit($business, $this->claim(50_000, 'OLD-MIN-1001'), $this->proof('a'), (string) $owner->id);
@@ -344,6 +347,7 @@ class PaygDynamicPricingTest extends TestCase
         Carbon::setTestNow('2026-12-01 09:00:00');
         $business = $this->prepaidRestaurant(approvedDaysAgo: 40);
         $owner = User::factory()->create();
+        $this->configureWalletReceivingAccounts(['jazzcash']);
         $this->settings->update($this->values(['minimum_topup_minor' => 200_000]), 'From the 5th', (string) $this->admin->id, Carbon::parse('2026-12-05 00:00:00'));
 
         app(WalletTopUpService::class)->submit($business, $this->claim(50_000, 'BEFORE-5TH-1'), $this->proof('d'), (string) $owner->id);

@@ -36,6 +36,7 @@ use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
+use Tests\Support\ConfiguresWalletReceivingAccounts;
 use Tests\TestCase;
 
 /**
@@ -45,6 +46,7 @@ use Tests\TestCase;
  */
 class PaygCutoverTest extends TestCase
 {
+    use ConfiguresWalletReceivingAccounts;
     use RefreshDatabase;
 
     private BillingModeService $modes;
@@ -52,6 +54,7 @@ class PaygCutoverTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
+        $this->configureWalletReceivingAccounts();
         config(['commercial_billing.prepaid_enabled' => true]);
         $this->modes = app(BillingModeService::class);
         Storage::fake('local');

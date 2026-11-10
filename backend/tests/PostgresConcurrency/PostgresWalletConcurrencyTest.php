@@ -173,6 +173,11 @@ class PostgresWalletConcurrencyTest extends TestCase
 
     public function test_parallel_claims_of_one_payment_reference_by_different_restaurants_create_one_claim(): void
     {
+        // A new claim needs a method SuperAdmin has set up: committed here so the worker processes see it.
+        \App\Models\CommercialReceivingAccount::query()->firstOrCreate(
+            ['method' => 'jazzcash', 'label' => 'PG concurrency JazzCash'],
+            ['account_title' => 'OrderPilot Pvt Ltd', 'account_number' => '03001234567', 'is_active' => true, 'display_order' => 0],
+        );
         $jobs = [];
         foreach (range(1, 6) as $n) {
             [$business, $owner] = $this->business();
@@ -208,6 +213,11 @@ class PostgresWalletConcurrencyTest extends TestCase
 
     public function test_a_wallet_top_up_and_a_weekly_payment_cannot_both_claim_one_bank_transaction(): void
     {
+        // A new claim needs a method SuperAdmin has set up: committed here so the worker processes see it.
+        \App\Models\CommercialReceivingAccount::query()->firstOrCreate(
+            ['method' => 'jazzcash', 'label' => 'PG concurrency JazzCash'],
+            ['account_title' => 'OrderPilot Pvt Ltd', 'account_number' => '03001234567', 'is_active' => true, 'display_order' => 0],
+        );
         $jobs = [];
         foreach (range(1, 3) as $n) {
             [$business, $owner] = $this->business();
