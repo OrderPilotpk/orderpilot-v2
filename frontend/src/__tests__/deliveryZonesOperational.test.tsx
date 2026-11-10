@@ -172,11 +172,12 @@ describe('Knowledge stays premium', () => {
     expect(screen.queryByText(/Delivery Zones/)).toBeNull();
   });
 
-  it('is locked for an entitled but wallet-paused restaurant', () => {
+  it('is open with an empty wallet after the trial: the wallet does not lock Knowledge', () => {
     open('owner', base, ALL, expiredUnfunded);
-    wrap(<PremiumFeatureGuard feature="knowledge_faqs"><KnowledgePage /></PremiumFeatureGuard>);
-    expect(screen.getByTestId('premium-locked').getAttribute('data-lock')).toBe('wallet_paused');
-    expect(knowledgeHook).not.toHaveBeenCalled();
+    wrap(<PremiumFeatureGuard feature="knowledge_faqs"><div>knowledge page</div></PremiumFeatureGuard>);
+    expect(screen.getByText('knowledge page')).toBeTruthy();
+    expect(screen.queryByTestId('premium-locked')).toBeNull();
+    expect(screen.queryByText(/Premium access is paused/)).toBeNull();
   });
 
   it('keeps working for an entitled restaurant: knowledge hooks run and the shared zone editor is still on the page', async () => {

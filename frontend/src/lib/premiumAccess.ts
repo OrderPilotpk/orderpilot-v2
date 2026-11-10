@@ -1,16 +1,14 @@
-import type { AccessStatus } from '../types';
-
-/** Paid features that are enforced by the backend and shown here as visible-but-locked. */
+/** Features the dashboard can show as visible-but-locked. Knowledge and Analytics are core features of a prepaid restaurant. */
 export type PremiumFeature = 'analytics' | 'knowledge_faqs' | 'broadcast';
 
 /**
  * Why a premium feature is locked (presentation only; the backend is the authority):
- * - not_entitled: the plan or a SuperAdmin override does not include it. Wallet funds would not change that.
- * - wallet_paused: the plan includes it, but an expired prepaid account has too little available verified funds.
- * - unknown: the entitlement or the access status could not be confirmed, so nothing is granted.
+ * - not_entitled: Laravel reports the feature as off for this restaurant (a legacy plan without it, or a SuperAdmin switch-off).
+ * - unknown: Laravel did not report the feature, so nothing is granted.
  * - unavailable: the feature has no working backend yet (Broadcast), whatever the plan says.
+ * The wallet is deliberately not part of this: it only limits new paid WhatsApp AI orders, never these pages.
  */
-export type PremiumLock = 'not_entitled' | 'wallet_paused' | 'unknown' | 'unavailable';
+export type PremiumLock = 'not_entitled' | 'unknown' | 'unavailable';
 
 export const PREMIUM_FEATURE_LABELS: Record<PremiumFeature, string> = {
   analytics: 'Analytics',
@@ -25,11 +23,13 @@ export const PREMIUM_FEATURE_BY_PATH: Record<string, PremiumFeature> = {
   '/broadcast': 'broadcast',
 };
 
-/** Returns null when the feature is available. */
+/**
+ * Returns null when the feature is available. The flags come from Laravel (/workspace and /auth/me), which applies the plan, the
+ * prepaid core-feature rule and any explicit SuperAdmin switch-off in one place; this only presents that answer.
+ */
 export function premiumLockFor(
   feature: PremiumFeature,
   features: Record<string, boolean> | undefined,
-  access: AccessStatus | null,
   isSuperAdmin = false,
 ): PremiumLock | null {
   // Broadcast has no working backend: it is never presented as usable.
@@ -39,10 +39,5 @@ export function premiumLockFor(
 
   const flag = features?.[feature];
   if (flag === undefined) return 'unknown';
-  if (flag === false) return 'not_entitled';
-
-  // Entitled. Without a reported access status nothing is granted.
-  if (!access) return 'unknown';
-  if (access.billing_mode === 'prepaid' && access.trial_state === 'expired' && access.wallet_state !== 'sufficient') return 'wallet_paused';
-  return null;
+  return flag ? null : 'not_entitled';
 }
