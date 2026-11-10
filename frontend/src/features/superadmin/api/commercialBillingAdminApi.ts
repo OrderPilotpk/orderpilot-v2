@@ -8,6 +8,15 @@ export interface CommercialReceivables {
   outstanding_statement_count: number;
   overdue_statement_count: number;
 }
+/** Prepaid wallet summary. Period amounts are ledger activity (can be negative after reversals); current_* are live snapshots. */
+export interface PrepaidWalletSummary {
+  net_topups_received: Money;
+  net_commissions_collected: Money;
+  current_balance: Money;
+  current_reserved: Money;
+  current_available: Money;
+  wallet_count: number;
+}
 export interface CommercialKpis {
   period: { start: string; end: string; semantics: string };
   active_billed_businesses: number;
@@ -23,6 +32,7 @@ export interface CommercialKpis {
   outstanding: Money;
   currency: string;
   receivables?: CommercialReceivables;
+  prepaid_wallet?: PrepaidWalletSummary;
 }
 export interface CommercialBusiness {
   id: string;

@@ -9,10 +9,14 @@ use App\Models\BusinessBillingStatement;
 use App\Models\CommercialAuditRecord;
 use App\Models\CommercialBillingCollection;
 use App\Models\OrderBillingEntry;
+use App\Models\BusinessWallet;
 use App\Models\User;
+use App\Models\WalletTransaction;
+use App\Domain\CommercialBilling\Wallet\WalletService;
 use Carbon\Carbon;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
 
 final class CommercialAdminReadService
 {
@@ -69,7 +73,56 @@ final class CommercialAdminReadService
                 'outstanding_statement_count' => $outstandingCount,
                 'overdue_statement_count' => $overdueCount,
             ],
+            'prepaid_wallet' => $this->prepaidWalletSummary($start, $end),
             'currency' => 'PKR',
+        ];
+    }
+
+    /**
+     * Read-only prepaid wallet summary, kept separate from the weekly-statement figures above (never added to them).
+     *
+     * Period amounts come from the append-only wallet ledger, dated by the moment each row was posted, over the same
+     * UTC [start,end) window as the rest of the overview. A reversal counts in the period it was posted, not the period
+     * of the row it undoes, so a later reversal shows as a negative in its own period. Nothing is clamped to zero.
+     *  - net_topups_received: verified top-up credits minus reversed credits (restaurant money received, NOT revenue).
+     *  - net_commissions_collected: completed-order wallet debits minus reversed debits (PAYG commission collected).
+     * Reservations, releases and reservation adjustments move held funds only and are never counted.
+     * The balance figures are the current state of all wallets and ignore the period.
+     *
+     * @return array<string, mixed>
+     */
+    private function prepaidWalletSummary(Carbon $start, Carbon $end): array
+    {
+        $inPeriod = fn (string $column) => fn ($query) => $query->where($column, '>=', $start)->where($column, '<', $end);
+
+        $sumLedger = fn (string $type, string $sourceType): int => (int) WalletTransaction::withoutGlobalScopes()
+            ->where('type', $type)->where('source_type', $sourceType)
+            ->where($inPeriod('created_at'))->sum('amount_minor');
+
+        // A reversal row is dated by its own posting time; the row it undoes tells us which flow (top-up or commission) it belongs to.
+        $sumReversals = fn (string $originalType, string $sourceType): int => (int) DB::table('wallet_transactions as r')
+            ->join('wallet_transactions as o', 'o.id', '=', 'r.reverses_transaction_id')
+            ->where('r.type', WalletTransaction::TYPE_REVERSAL)->where('o.type', $originalType)->where('o.source_type', $sourceType)
+            ->where($inPeriod('r.created_at'))->sum('r.amount_minor');
+
+        $netTopUps = $sumLedger(WalletTransaction::TYPE_CREDIT, WalletService::SOURCE_TOPUP)
+            - $sumReversals(WalletTransaction::TYPE_CREDIT, WalletService::SOURCE_TOPUP);
+        $netCommissions = $sumLedger(WalletTransaction::TYPE_DEBIT, WalletService::SOURCE_ORDER)
+            - $sumReversals(WalletTransaction::TYPE_DEBIT, WalletService::SOURCE_ORDER);
+
+        $totals = BusinessWallet::withoutGlobalScopes()
+            ->selectRaw('COUNT(*) as wallets, COALESCE(SUM(balance_minor), 0) as balance, COALESCE(SUM(reserved_minor), 0) as reserved')
+            ->first();
+        $balance = (int) ($totals->balance ?? 0);
+        $reserved = (int) ($totals->reserved ?? 0);
+
+        return [
+            'net_topups_received' => $this->money($netTopUps),
+            'net_commissions_collected' => $this->money($netCommissions),
+            'current_balance' => $this->money($balance),
+            'current_reserved' => $this->money($reserved),
+            'current_available' => $this->money($balance - $reserved),
+            'wallet_count' => (int) ($totals->wallets ?? 0),
         ];
     }
 
