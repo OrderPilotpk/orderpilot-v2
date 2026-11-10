@@ -83,6 +83,11 @@ final class WalletTopUpService
                 if ($existing = $this->byKey((string) $business->id, $key)) {
                     return $this->sameClaimOrFail($existing, $intent);
                 }
+                // A NEW claim needs a place to send the money that SuperAdmin has set up and left active. (A retry of a claim that
+                // already exists returned above, so it stays valid even if its account was switched off afterwards.)
+                if (! in_array($method, $this->policy->availableMethods(), true)) {
+                    throw new InvalidArgumentException('WALLET_TOPUP_METHOD_UNAVAILABLE: This payment method is not available right now. Choose another method or contact OrderPilot support.');
+                }
                 $this->modes->assertPrepaid((string) $business->id, 'WALLET_TOPUP_NOT_PREPAID', 'This restaurant still pays by weekly statement. Wallet top-ups are for prepaid restaurants.');
 
                 // The same lock a weekly-statement payment takes on this reference: the two paths cannot both claim it.

@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { AlertCircle, CheckCircle2, Loader2, RefreshCw, Upload, Wallet } from 'lucide-react';
 import { useWorkspaceStore } from '../../../store/workspace.store';
@@ -68,15 +68,29 @@ export function WalletBillingSettings() {
 
   const data = overview.data;
   const minimumMinor = data?.minimum_topup_minor ?? 0;
-  const methods = useMemo(() => data?.payment_methods ?? [], [data]);
-  const selectedMethod = method || methods[0] || '';
+  // Only what the server says is available, and (once the receiving accounts are loaded) only methods that also have an account to
+  // show. Nothing is offered on the strength of a fixed list.
+  const methods = useMemo(() => {
+    const offered = data?.payment_methods ?? [];
+    return accounts.data ? offered.filter((m) => accounts.data!.some((a) => a.method === m)) : offered;
+  }, [data, accounts.data]);
+  // The first available method by default; a choice that is no longer available is never kept.
+  const selectedMethod = methods.includes(method) ? method : (methods[0] ?? '');
   const matchingAccounts = (accounts.data ?? []).filter((a) => a.method === selectedMethod);
+  const accountsLoaded = accounts.isSuccess;
+  const noMethodsAvailable = Boolean(data) && (data!.payment_methods.length === 0 || (accountsLoaded && methods.length === 0));
+  // A top-up can be submitted only when the payment details of the selected method are really loaded and shown.
+  const canTopUp = accountsLoaded && methods.length > 0 && selectedMethod !== '' && matchingAccounts.length > 0;
+  useEffect(() => {
+    if (method && !methods.includes(method)) setMethod('');
+  }, [method, methods]);
 
   const submit = useMutation({
     mutationFn: async () => {
       const amountMinor = decimalToMinor(amount);
       if (amountMinor === null) throw new Error('Enter a valid amount in PKR (up to 2 decimals).');
       if (minimumMinor > 0 && amountMinor < minimumMinor) throw new Error(`The minimum top-up is ${formatPkrMinor(minimumMinor)}.`);
+      if (!canTopUp) throw new Error('Top-ups are not available right now because no payment details could be shown for this method.');
       if (!selectedMethod) throw new Error('Choose a payment method.');
       if (!reference.trim()) throw new Error('Enter the transaction reference.');
       const proofError = validateTopUpProof(file);
@@ -159,12 +173,23 @@ export function WalletBillingSettings() {
             <Button variant="outline" onClick={handleRefresh} disabled={refreshing} aria-label="Refresh wallet">
               <RefreshCw className={`w-3.5 h-3.5 mr-1.5 ${refreshing ? 'animate-spin' : ''}`} /> Refresh
             </Button>
-            <Button onClick={() => { setOpen((v) => !v); setSubmitted(false); }} disabled={!canSubmit} title={canSubmit ? undefined : 'Only the owner can add funds'}>
+            <Button onClick={() => { setOpen((v) => !v); setSubmitted(false); }} disabled={!canSubmit || !canTopUp} title={canSubmit ? undefined : 'Only the owner can add funds'}>
               Add Funds
             </Button>
           </div>
         </div>
         {!canSubmit && <p className="text-xs text-slate-500">Only the restaurant owner can submit a top-up. You can view the wallet and its history.</p>}
+        {noMethodsAvailable && (
+          <p role="status" data-testid="no-payment-methods" className="text-xs rounded-xl border border-amber-200 bg-amber-50 text-amber-900 p-3">
+            No payment methods are currently available. Please contact OrderPilot support.
+          </p>
+        )}
+        {accounts.isError && (
+          <div role="alert" className="flex flex-wrap items-center gap-2 text-xs rounded-xl border border-red-200 bg-red-50 text-red-800 p-3">
+            <span>The payment account details could not be loaded, so a top-up cannot be submitted right now.</span>
+            <Button variant="outline" size="sm" onClick={() => accounts.refetch()}>Try again</Button>
+          </div>
+        )}
         {submitted && (
           <div role="status" className="flex items-start gap-2 text-xs rounded-xl border border-emerald-200 bg-emerald-50 text-emerald-900 p-3">
             <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
@@ -173,7 +198,7 @@ export function WalletBillingSettings() {
         )}
       </Card>
 
-      {canSubmit && open && (
+      {canSubmit && open && canTopUp && (
         <Card className="p-4 sm:p-5 rounded-2xl border border-slate-200 bg-white">
           <form onSubmit={handleSubmit} className="space-y-4" aria-label="Add wallet funds">
             {matchingAccounts.length > 0 && (
@@ -226,7 +251,7 @@ export function WalletBillingSettings() {
               </div>
             )}
             <div className="flex justify-end">
-              <Button type="submit" disabled={submit.isPending}>
+              <Button type="submit" disabled={submit.isPending || !canTopUp}>
                 {submit.isPending ? <Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin" /> : <Upload className="w-3.5 h-3.5 mr-1.5" />}
                 Submit top-up
               </Button>

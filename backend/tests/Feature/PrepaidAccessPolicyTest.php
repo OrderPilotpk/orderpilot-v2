@@ -17,11 +17,13 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
+use Tests\Support\ConfiguresWalletReceivingAccounts;
 use Tests\TestCase;
 
 /** An expired trial no longer locks a prepaid restaurant out; weekly and unapproved restaurants keep their restrictions. */
 class PrepaidAccessPolicyTest extends TestCase
 {
+    use ConfiguresWalletReceivingAccounts;
     use RefreshDatabase;
 
     private const PASSWORD = 'Password123!';
@@ -33,6 +35,7 @@ class PrepaidAccessPolicyTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
+        $this->configureWalletReceivingAccounts();
         Storage::fake('local');
         config(['commercial_billing.prepaid_enabled' => true, 'commercial_billing.payment_proof_disk' => null, 'filesystems.default' => 'local']);
         $this->admin = User::factory()->create(['is_superadmin' => true]);

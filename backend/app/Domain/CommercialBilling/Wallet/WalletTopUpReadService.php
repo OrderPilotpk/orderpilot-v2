@@ -18,7 +18,7 @@ final class WalletTopUpReadService
         return [
             'wallet' => $this->wallet->summary((string) $business->id),
             'minimum_topup_minor' => $this->policy->minimumMinor((string) $business->id),
-            'payment_methods' => $this->policy->allowedMethods(),
+            'payment_methods' => $this->policy->availableMethods(),
             'pending_topups' => WalletTopUp::withoutGlobalScopes()->where('business_id', $business->id)->where('status', WalletTopUp::STATUS_PENDING)->count(),
         ];
     }

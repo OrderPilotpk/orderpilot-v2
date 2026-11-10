@@ -63,6 +63,12 @@ function wrap(ui: React.ReactElement, path = '/') {
   );
 }
 
+const account = (method: string, number = '0300-1112223') => ({
+  id: `acct-${method}`, method, label: METHOD_NAME[method] ?? method, provider_name: method === 'bank_transfer' ? 'Test Bank' : null, account_title: 'OrderPilot Pvt',
+  account_number: method === 'bank_transfer' ? null : number, iban: method === 'bank_transfer' ? 'PK00TEST0000000000000001' : null, raast_id: null, instructions: null,
+});
+const METHOD_NAME: Record<string, string> = { jazzcash: 'JazzCash', bank_transfer: 'Bank Transfer', easypaisa: 'EasyPaisa' };
+
 const proof = (name = 'proof.png', type = 'image/png', size = 1000) => {
   const file = new File(['x'], name, { type });
   Object.defineProperty(file, 'size', { value: size });
@@ -75,7 +81,8 @@ beforeEach(() => {
   vi.clearAllMocks();
   api.getOverview.mockResolvedValue(overview());
   api.getTopUps.mockResolvedValue({ data: [], meta: { current_page: 1, last_page: 1, per_page: 10, total: 0 } });
-  api.getReceivingAccounts.mockResolvedValue([]);
+  // The methods the server offers each have a configured receiving account unless a test says otherwise.
+  api.getReceivingAccounts.mockResolvedValue([account('jazzcash'), account('bank_transfer')]);
 });
 afterEach(cleanup);
 
@@ -284,14 +291,72 @@ describe('the wallet screen', () => {
     expect(screen.getByTestId('wallet-balance').textContent).toBe('Rs. 0.00');
   });
 
-  it('uses configured receiving accounts for the chosen method and invents none', async () => {
+  it('offers only methods that have a configured receiving account, and shows the details of the selected one', async () => {
     openRestaurant('a', 'owner', access());
-    api.getReceivingAccounts.mockResolvedValue([{ id: 'x', method: 'jazzcash', label: 'JazzCash', provider_name: null, account_title: 'OrderPilot Pvt', account_number: '0300-1112223', iban: null, raast_id: null, instructions: null }]);
+    api.getOverview.mockResolvedValue({ ...overview(), payment_methods: ['jazzcash', 'bank_transfer', 'easypaisa'] });
+    api.getReceivingAccounts.mockResolvedValue([account('jazzcash', '0300-1112223'), account('bank_transfer')]); // nothing for EasyPaisa
     wrap(<WalletBillingSettings />);
     fireEvent.click(await screen.findByText('Add Funds'));
+
+    const options = Array.from((screen.getByLabelText('Payment method') as HTMLSelectElement).options).map((o) => o.value);
+    expect(options).toEqual(['jazzcash', 'bank_transfer']);
+    expect((screen.getByLabelText('Payment method') as HTMLSelectElement).value).toBe('jazzcash'); // first available by default
     expect((await screen.findByTestId('receiving-accounts')).textContent).toContain('0300-1112223');
+
     fireEvent.change(screen.getByLabelText('Payment method'), { target: { value: 'bank_transfer' } });
-    expect(screen.queryByTestId('receiving-accounts')).toBeNull();
+    expect(screen.getByTestId('receiving-accounts').textContent).toContain('PK00TEST0000000000000001');
+    expect(screen.getByTestId('receiving-accounts').textContent).not.toContain('0300-1112223');
+  });
+
+  it('with no payment methods available it says so, blocks Add Funds and invents nothing', async () => {
+    openRestaurant('a', 'owner', access());
+    api.getOverview.mockResolvedValue({ ...overview(), payment_methods: [] });
+    api.getReceivingAccounts.mockResolvedValue([]);
+    wrap(<WalletBillingSettings />);
+    expect((await screen.findByTestId('no-payment-methods')).textContent).toBe('No payment methods are currently available. Please contact OrderPilot support.');
+    expect((screen.getByText('Add Funds').closest('button') as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(screen.getByText('Add Funds'));
+    expect(screen.queryByLabelText('Add wallet funds')).toBeNull();
+    expect(api.submitTopUp).not.toHaveBeenCalled();
+    // The wallet and its history stay visible.
+    expect(screen.getByTestId('wallet-balance')).toBeTruthy();
+    expect(screen.getByText('Top-up history')).toBeTruthy();
+  });
+
+  it('a method the server offers but with no receiving account to show is not offered or submittable', async () => {
+    openRestaurant('a', 'owner', access());
+    api.getReceivingAccounts.mockResolvedValue([]); // the server lists methods, but there is nothing to display
+    wrap(<WalletBillingSettings />);
+    expect((await screen.findByTestId('no-payment-methods'))).toBeTruthy();
+    expect((screen.getByText('Add Funds').closest('button') as HTMLButtonElement).disabled).toBe(true);
+    expect(api.submitTopUp).not.toHaveBeenCalled();
+  });
+
+  it('when the receiving accounts cannot be loaded, submission is blocked and a retry is offered', async () => {
+    openRestaurant('a', 'owner', access());
+    localStorage.setItem('orderpilot_session_active', 'true');
+    api.getReceivingAccounts.mockRejectedValueOnce(new ApiError('Server error', 500));
+    wrap(<WalletBillingSettings />);
+    expect((await screen.findByText(/payment account details could not be loaded/)).textContent).toContain('cannot be submitted');
+    expect((screen.getByText('Add Funds').closest('button') as HTMLButtonElement).disabled).toBe(true);
+    expect(api.submitTopUp).not.toHaveBeenCalled();
+    expect(localStorage.getItem('orderpilot_session_active')).toBe('true');
+
+    fireEvent.click(screen.getByText('Try again'));
+    await waitFor(() => expect((screen.getByText('Add Funds').closest('button') as HTMLButtonElement).disabled).toBe(false));
+  });
+
+  it('clears a selected method that is no longer available after the wallet is refreshed', async () => {
+    openRestaurant('a', 'owner', access());
+    wrap(<WalletBillingSettings />);
+    fireEvent.click(await screen.findByText('Add Funds'));
+    fireEvent.change(screen.getByLabelText('Payment method'), { target: { value: 'bank_transfer' } });
+    expect((screen.getByLabelText('Payment method') as HTMLSelectElement).value).toBe('bank_transfer');
+
+    api.getOverview.mockResolvedValue({ ...overview(), payment_methods: ['jazzcash'] }); // SuperAdmin switched Bank Transfer off
+    fireEvent.click(screen.getByLabelText('Refresh wallet'));
+    await waitFor(() => expect((screen.getByLabelText('Payment method') as HTMLSelectElement).value).toBe('jazzcash'));
+    expect(Array.from((screen.getByLabelText('Payment method') as HTMLSelectElement).options).map((o) => o.value)).toEqual(['jazzcash']);
   });
 
   it('keeps the session and offers a retry when the wallet cannot be loaded', async () => {

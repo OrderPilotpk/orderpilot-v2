@@ -17,11 +17,13 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
+use Tests\Support\ConfiguresWalletReceivingAccounts;
 use Tests\TestCase;
 
 /** Manual wallet top-ups: claim with a private proof, independent SuperAdmin verification, one atomic credit. */
 class WalletTopUpTest extends TestCase
 {
+    use ConfiguresWalletReceivingAccounts;
     use RefreshDatabase;
 
     private User $admin;
@@ -31,6 +33,7 @@ class WalletTopUpTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
+        $this->configureWalletReceivingAccounts();
         Storage::fake('local');
         config(['commercial_billing.prepaid_enabled' => true]);
         config(['commercial_billing.payment_proof_disk' => null, 'filesystems.default' => 'local']);
