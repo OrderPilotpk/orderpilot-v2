@@ -6,6 +6,7 @@ use App\Models\Business;
 use App\Models\BusinessBillingStatement;
 use App\Models\CommercialPayment;
 use App\Models\CommercialPaymentAllocation;
+use App\Models\WalletTopUp;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
@@ -46,6 +47,19 @@ final class CommercialPaymentService
                         ->first();
                     if ($existing) {
                         return $this->assertSameSubmissionIntent($existing, $amountMinor, $currency, $method, $externalReference);
+                    }
+                }
+
+                // Decided here, after the business row is locked: a switch to prepaid takes the same lock, so a claim can
+                // never slip in beside it. A weekly-statement payment belongs to the old billing only.
+                app(BillingModeService::class)->assertLegacyBilling($businessId, 'COMMERCIAL_PAYG_NO_STATEMENT_PAYMENTS', 'This restaurant pays from its prepaid wallet. Add funds with a wallet top-up instead.');
+
+                // One bank transaction, one claim, across restaurants and across both payment paths: take the shared lock, then
+                // look at the wallet top-ups. (Prepaid restaurants cannot submit here, so this is the only cross-path exposure.)
+                if ($externalReference !== null) {
+                    $referenceKey = app(ReferenceClaimLock::class)->acquire($method, $externalReference);
+                    if (WalletTopUp::withoutGlobalScopes()->where('reference_key', $referenceKey)->exists()) {
+                        throw new CommercialAccountingException('COMMERCIAL_PAYMENT_REFERENCE_ALREADY_CLAIMED: This payment reference was already submitted.');
                     }
                 }
 
@@ -98,6 +112,8 @@ final class CommercialPaymentService
         $normalized = $this->validateAllocations($allocations);
 
         return DB::transaction(function () use ($paymentId, $normalized, $actorId): CommercialPayment {
+            // Business row first (the same lock a billing-mode switch takes), then the payment and its statements.
+            Business::query()->whereKey(CommercialPayment::withoutGlobalScopes()->findOrFail($paymentId)->business_id)->lockForUpdate()->firstOrFail();
             $payment = CommercialPayment::withoutGlobalScopes()->lockForUpdate()->findOrFail($paymentId);
             if ($payment->status === CommercialPayment::STATUS_VERIFIED) {
                 $stored = CommercialPaymentAllocation::withoutGlobalScopes()
@@ -116,6 +132,7 @@ final class CommercialPaymentService
             if ($payment->status !== CommercialPayment::STATUS_PENDING) {
                 throw new CommercialAccountingException('COMMERCIAL_PAYMENT_NOT_PENDING: Only pending payments can be verified.');
             }
+            app(BillingModeService::class)->assertLegacyBilling((string) $payment->business_id, 'COMMERCIAL_PAYG_NO_STATEMENT_PAYMENTS', 'This restaurant pays from its prepaid wallet; a statement payment cannot be verified.');
             if ($normalized->sum('amount_minor') !== (int) $payment->amount_minor) {
                 throw new CommercialAccountingException('COMMERCIAL_PAYMENT_ALLOCATION_TOTAL_MISMATCH: Allocations must equal the payment amount.');
             }

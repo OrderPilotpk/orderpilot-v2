@@ -2,8 +2,10 @@
 
 namespace App\Domain\CommercialBilling;
 
+use App\Domain\CommercialBilling\Wallet\WalletService;
 use App\Models\BusinessBillingPricingVersion;
 use App\Models\RestaurantOrder;
+use App\Models\WalletReservation;
 
 final class CommercialOrderEligibilityService
 {
@@ -29,7 +31,9 @@ final class CommercialOrderEligibilityService
             return $this->result(false, (string) $source['reason'], $source, null);
         }
 
-        $pricing = $this->pricing->resolve((string) $order->business_id, $order->completed_at);
+        // An order on the prepaid wallet path keeps the pricing version pinned when it was accepted. Every other
+        // order is priced, exactly as before, with the version in force when it was completed.
+        $pricing = $this->pinnedPricing($order) ?? $this->pricing->resolve((string) $order->business_id, $order->completed_at);
         if (! $pricing) {
             return $this->result(false, 'missing_pricing', $source, null);
         }
@@ -41,6 +45,15 @@ final class CommercialOrderEligibilityService
         }
 
         return $this->result(true, 'eligible', $source, $pricing);
+    }
+
+    private function pinnedPricing(RestaurantOrder $order): ?BusinessBillingPricingVersion
+    {
+        $pin = WalletReservation::withoutGlobalScopes()
+            ->where('business_id', $order->business_id)->where('source_type', WalletService::SOURCE_ORDER)->where('source_id', (string) $order->id)
+            ->value('pricing_version_id');
+
+        return $pin ? BusinessBillingPricingVersion::withoutGlobalScopes()->where('business_id', $order->business_id)->find($pin) : null;
     }
 
     /** @return array{eligible: bool, reason: string, source: array<string, mixed>, pricing: ?BusinessBillingPricingVersion} */

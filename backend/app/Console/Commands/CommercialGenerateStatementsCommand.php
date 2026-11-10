@@ -8,6 +8,7 @@ use App\Models\BusinessBillingStatement;
 use Carbon\Carbon;
 use Carbon\CarbonInterface;
 use Illuminate\Console\Command;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use Throwable;
@@ -27,7 +28,9 @@ final class CommercialGenerateStatementsCommand extends Command
             return self::FAILURE;
         }
 
-        $query = Business::query()->where('commercial_billing_status', 'active')->whereHas('commercialPricingVersions');
+        // Prepaid restaurants have no weekly statements, so the schedule never even looks at them.
+        $query = Business::query()->where('commercial_billing_status', 'active')->whereHas('commercialPricingVersions')
+            ->whereNotIn('id', DB::table('business_billing_modes')->where('mode', 'prepaid_payg')->select('business_id'));
         if ($businessId = $this->option('business')) {
             $query->whereKey($businessId);
         }

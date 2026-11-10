@@ -5,8 +5,13 @@ namespace App\Domain\Restaurant\Services;
 use App\Domain\AI\Services\DeliveryAddressGrounder;
 use App\Domain\AI\Services\OrderConfirmationGuard;
 use App\Domain\AI\Services\ServerIssuedAuthorizationContext;
+use App\Domain\CommercialBilling\BillingModeService;
 use App\Domain\CommercialBilling\CommercialOrderIntakeGuard;
+use App\Domain\CommercialBilling\CommercialOrderRestrictedException;
 use App\Domain\CommercialBilling\CommercialSourceNormalizer;
+use App\Domain\CommercialBilling\Payg\PaygPricingRefreshException;
+use App\Domain\CommercialBilling\Wallet\WalletInsufficientFundsException;
+use App\Domain\CommercialBilling\Wallet\WalletOrderLifecycle;
 use App\Models\Business;
 use App\Models\Cart;
 use App\Models\Customer;
@@ -22,6 +27,7 @@ use App\Services\DeliveryZoneService;
 use App\Support\PhoneNormalizer;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use InvalidArgumentException;
 
 class RestaurantOrderService
@@ -347,6 +353,10 @@ class RestaurantOrderService
                 ]);
             }
 
+            // 8b. A prepaid restaurant's commission is held now, in this same transaction: if the wallet cannot hold it, the
+            // order, its items and the cart change are all undone and the customer is told ordering is unavailable.
+            $this->holdWalletCommission($order, $isTestOrder);
+
             // 9. Convert active Cart & Consume Confirmation Guard State
             $cart->update(['status' => 'converted']);
             if ($cart->conversation) {
@@ -360,6 +370,28 @@ class RestaurantOrderService
 
             return $this->formatForAi($order->fresh(['items', 'customer']), false);
         });
+    }
+
+    /**
+     * Holds the order's commission for a prepaid restaurant (genuine, non-test WhatsApp AI orders only; weekly restaurants and
+     * every other order are untouched). The hold is a real atomic reservation, never a balance check. A shortfall or a pricing
+     * problem becomes the existing, customer-safe "ordering temporarily unavailable" error with no financial detail.
+     */
+    private function holdWalletCommission(RestaurantOrder $order, bool $isTestOrder): void
+    {
+        if ($isTestOrder || ! app(BillingModeService::class)->isPrepaid((string) $order->business_id)) {
+            return;
+        }
+
+        try {
+            app(WalletOrderLifecycle::class)->reserveForOrder($order->load('items'));
+        } catch (WalletInsufficientFundsException|PaygPricingRefreshException $exception) {
+            Log::warning('Prepaid order refused: its commission could not be held.', [
+                'business_id' => $order->business_id, 'reason' => $exception instanceof WalletInsufficientFundsException ? 'wallet_insufficient_funds' : 'pricing_refresh_failed',
+            ]);
+
+            throw new CommercialOrderRestrictedException;
+        }
     }
 
     /**

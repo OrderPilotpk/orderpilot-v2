@@ -736,3 +736,16 @@ export interface AgencyService {
 export type AgencyInquiryStatus = InquiryStatus;
 export type AgencyInquiry = Inquiry;
 
+
+/**
+ * Read-only access status the backend reports per restaurant in /auth/me. It never contains amounts or payment details.
+ * Always read it through the business it belongs to; never assume a funded or weekly state when it is missing.
+ */
+export interface AccessStatus {
+  billing_mode: 'prepaid' | 'weekly';
+  trial_state: 'none' | 'active' | 'expired';
+  wallet_state: 'not_applicable' | 'sufficient' | 'insufficient';
+  new_ai_orders_permitted: boolean;
+  paid_features_restricted: boolean;
+  reason_code: string;
+}

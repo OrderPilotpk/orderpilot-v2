@@ -59,6 +59,40 @@ final class CommercialReceivingAccountService
     }
 
     /**
+     * The payment methods that currently have at least one active, complete receiving account (where a customer can really send
+     * money). "Complete" repeats the creation rules: a title, and a bank name with an account number or IBAN, or a Raast ID, or a
+     * wallet number, depending on the method.
+     *
+     * @return array<int, string>
+     */
+    public function activeMethods(): array
+    {
+        return CommercialReceivingAccount::query()
+            ->where('is_active', true)
+            ->get()
+            ->filter(fn (CommercialReceivingAccount $account): bool => $this->isComplete($account))
+            ->pluck('method')
+            ->unique()
+            ->values()
+            ->all();
+    }
+
+    private function isComplete(CommercialReceivingAccount $account): bool
+    {
+        $filled = fn (?string $value): bool => $value !== null && trim($value) !== '';
+        if (! $filled($account->account_title)) {
+            return false;
+        }
+
+        return match ($account->method) {
+            CommercialReceivingAccount::METHOD_BANK_TRANSFER => $filled($account->provider_name) && ($filled($account->account_number) || $filled($account->iban)),
+            CommercialReceivingAccount::METHOD_RAAST => $filled($account->raast_id),
+            CommercialReceivingAccount::METHOD_EASYPAISA, CommercialReceivingAccount::METHOD_JAZZCASH => $filled($account->account_number),
+            default => false,
+        };
+    }
+
+    /**
      * Returns snapshot of active receiving accounts for statement finalization.
      * Ordered deterministically: display_order ASC, created_at ASC, id ASC.
      * Only display/payment fields. No is_active, timestamps, or audit metadata.

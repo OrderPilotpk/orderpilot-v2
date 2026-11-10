@@ -25,6 +25,7 @@ class AnalyticsHardeningTest extends TestCase
     {
         $user = User::factory()->create();
         $business = Business::create([
+            'plan' => 'Business',
             'name' => 'Hardened Analytics Restaurant',
             'slug' => 'hardened-analytics-'.uniqid(),
             'type' => 'restaurant',
@@ -857,6 +858,7 @@ class AnalyticsHardeningTest extends TestCase
     {
         $user = User::factory()->create();
         $clinicBusiness = Business::create([
+            'plan' => 'Business',
             'name' => 'Lahore Dental Clinic',
             'slug' => 'lahore-dental-clinic-'.uniqid(),
             'type' => 'clinic',

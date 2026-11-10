@@ -68,6 +68,7 @@ class KnowledgeHardeningPhase1Test extends TestCase
         $user = User::factory()->create();
         $slug = 'pizza-pilot-'.Str::random(8);
         $business = Business::create([
+            'plan' => 'Business',
             'name' => 'Pizza Pilot',
             'slug' => $slug,
             'type' => 'restaurant',

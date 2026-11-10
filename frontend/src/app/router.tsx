@@ -315,6 +315,8 @@ function DynamicAnalytics() {
   );
 }
 
+import { PremiumFeatureGuard } from '../components/shared/PremiumFeatureGuard';
+
 // Capability Guard: Rejects navigation if active vertical lacks required capability
 import { authApi } from '../api/auth.api';
 
@@ -332,9 +334,6 @@ export function CapabilityGuard({
   const vertical = currentWorkspace.vertical;
   const config = getVerticalConfig(vertical);
   if (!config.capabilities.includes(requiredCapability)) {
-    return <Navigate to="/dashboard" replace />;
-  }
-  if (requiredCapability === 'broadcast' && !currentWorkspace.features?.broadcast) {
     return <Navigate to="/dashboard" replace />;
   }
   return children;
@@ -520,17 +519,27 @@ export const router = createBrowserRouter([{
         path: 'broadcast',
         element: (
           <CapabilityGuard requiredCapability="broadcast">
-            <BroadcastPage />
+            <PremiumFeatureGuard feature="broadcast">
+              <BroadcastPage />
+            </PremiumFeatureGuard>
           </CapabilityGuard>
         ),
       },
       {
         path: 'analytics',
-        element: <DynamicAnalytics />,
+        element: (
+          <PremiumFeatureGuard feature="analytics">
+            <DynamicAnalytics />
+          </PremiumFeatureGuard>
+        ),
       },
       {
         path: 'knowledge',
-        element: <KnowledgePage />,
+        element: (
+          <PremiumFeatureGuard feature="knowledge_faqs">
+            <KnowledgePage />
+          </PremiumFeatureGuard>
+        ),
       },
       {
         path: 'settings',
@@ -625,17 +634,27 @@ export const router = createBrowserRouter([{
             path: 'broadcast',
             element: (
               <CapabilityGuard requiredCapability="broadcast">
-                <BroadcastPage />
+                <PremiumFeatureGuard feature="broadcast">
+                  <BroadcastPage />
+                </PremiumFeatureGuard>
               </CapabilityGuard>
             ),
           },
           {
             path: 'analytics',
-            element: <DynamicAnalytics />,
+            element: (
+          <PremiumFeatureGuard feature="analytics">
+            <DynamicAnalytics />
+          </PremiumFeatureGuard>
+        ),
           },
           {
             path: 'knowledge',
-            element: <KnowledgePage />,
+            element: (
+          <PremiumFeatureGuard feature="knowledge_faqs">
+            <KnowledgePage />
+          </PremiumFeatureGuard>
+        ),
           },
           {
             path: 'settings',

@@ -48,6 +48,9 @@ final class CommercialStatementService
                 return $statement;
             }
 
+            // A restaurant that pays from its prepaid wallet never gets a weekly statement (an old finalized one stays readable).
+            app(BillingModeService::class)->assertLegacyBilling($businessId, 'COMMERCIAL_PAYG_NO_STATEMENTS', 'This restaurant pays from its prepaid wallet, so weekly statements are not generated.');
+
             if (! $statement) {
                 try {
                     $statement = BusinessBillingStatement::withoutGlobalScopes()->create([
@@ -100,6 +103,7 @@ final class CommercialStatementService
                 if ($current->statement_status !== BusinessBillingStatement::STATUS_OPEN) {
                     throw new CommercialAccountingException('COMMERCIAL_STATEMENT_NOT_OPEN: Only open statements can be finalized.');
                 }
+                app(BillingModeService::class)->assertLegacyBilling($businessId, 'COMMERCIAL_PAYG_NO_STATEMENTS', 'This restaurant pays from its prepaid wallet, so weekly statements are not finalized.');
 
                 $entries = $this->entriesForPeriod($current, false, true);
                 $claimed = BusinessBillingStatementItem::withoutGlobalScopes()
@@ -252,6 +256,11 @@ final class CommercialStatementService
 
     private function entriesForPeriod(BusinessBillingStatement $statement, bool $excludeClaimed = true, bool $lock = false): Collection
     {
+        // Defence in depth: a prepaid restaurant's fees are charged to the wallet only, never to a statement.
+        if (app(BillingModeService::class)->isPrepaid((string) $statement->business_id)) {
+            return new Collection;
+        }
+
         $query = OrderBillingEntry::withoutGlobalScopes()
             ->with('order')
             ->where('business_id', $statement->business_id)
@@ -261,6 +270,14 @@ final class CommercialStatementService
                     ->where('completed_at', '>=', $statement->period_start)
                     ->where('completed_at', '<', $statement->period_end);
             });
+        // An order on the prepaid wallet path is charged to the wallet only, whatever became of it (settled, released,
+        // refunded): it never appears on a weekly statement, so it can never be billed twice.
+        $query->whereNotExists(function ($wallet) {
+            $wallet->select(DB::raw(1))->from('wallet_reservations')
+                ->whereColumn('wallet_reservations.business_id', 'order_billing_entries.business_id')
+                ->where('wallet_reservations.source_type', 'restaurant_order')
+                ->whereRaw('wallet_reservations.source_id = CAST(order_billing_entries.restaurant_order_id AS VARCHAR(64))');
+        });
         if ($excludeClaimed) {
             $query->whereDoesntHave('statementItem');
         }

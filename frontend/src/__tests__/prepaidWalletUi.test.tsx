@@ -1,0 +1,383 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { ApiError } from '../api/http';
+import { useWorkspaceStore } from '../store/workspace.store';
+import { walletBillingApi, formatPkrMinor, decimalToMinor, validateTopUpProof } from '../features/settings/api/walletBillingApi';
+import { WalletBillingSettings } from '../features/settings/components/WalletBillingSettings';
+import { BillingModeSwitch } from '../features/settings/components/BillingModeSwitch';
+import { AppShell } from '../components/layout/AppShell';
+import type { AccessStatus } from '../types';
+
+vi.mock('../features/settings/api/walletBillingApi', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../features/settings/api/walletBillingApi')>();
+  return {
+    ...actual,
+    walletBillingApi: { getOverview: vi.fn(), getTopUps: vi.fn(), getReceivingAccounts: vi.fn(), submitTopUp: vi.fn() },
+  };
+});
+vi.mock('../features/settings/components/BillingUsageSettings', () => ({ BillingUsageSettings: () => <div>weekly billing screen</div> }));
+vi.mock('../components/layout/Sidebar', () => ({ Sidebar: () => null }));
+vi.mock('../components/layout/Topbar', () => ({ Topbar: () => null }));
+vi.mock('../components/layout/WhatsAppReconnectBanner', () => ({ WhatsAppReconnectBanner: () => null }));
+vi.mock('../features/alerts/OrderAlertCenter', () => ({ OrderAlertCenter: () => null }));
+vi.mock('../hooks/useSubscription', () => ({ useSubscription: () => ({ subscription: subscriptionState.value }) }));
+vi.mock('../api/auth.api', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../api/auth.api')>();
+  return { ...actual, authApi: { ...actual.authApi, me: vi.fn() } };
+});
+
+const subscriptionState: { value: any } = { value: undefined };
+const api = vi.mocked(walletBillingApi);
+
+const access = (overrides: Partial<AccessStatus> = {}): AccessStatus => ({
+  billing_mode: 'prepaid', trial_state: 'expired', wallet_state: 'insufficient',
+  new_ai_orders_permitted: false, paid_features_restricted: true, reason_code: 'PREPAID_TOP_UP_REQUIRED', ...overrides,
+});
+
+function openRestaurant(id: string, role: string, status: AccessStatus | undefined, extra: Record<string, unknown> = {}) {
+  const store = useWorkspaceStore.getState();
+  store.clearAuth();
+  store.setBusinesses([{ id, role, access: status }]);
+  store.setWorkspace({ id, name: 'Hub', ...extra } as any);
+  store.setUser({ role: role as any });
+}
+
+const overview = (over: Partial<{ balance: number; reserved: number; pending: number }> = {}) => ({
+  wallet: { currency: 'PKR', balance_minor: over.balance ?? 1_234_500, reserved_minor: over.reserved ?? 200_000, available_minor: (over.balance ?? 1_234_500) - (over.reserved ?? 200_000) },
+  minimum_topup_minor: 50_000, payment_methods: ['jazzcash', 'bank_transfer'], pending_topups: over.pending ?? 0,
+});
+const topUp = (over: Record<string, unknown> = {}) => ({
+  id: 't1', amount_minor: 500_000, currency: 'PKR', payment_method: 'jazzcash', reference: 'JC-1', status: 'pending_verification', notes: null,
+  submitted_at: '2026-11-10T10:00:00Z', verified_at: null, rejected_at: null, rejection_reason: null, reversed_at: null, reversal_reason: null, ...over,
+});
+
+function wrap(ui: React.ReactElement, path = '/') {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(
+    <QueryClientProvider client={client}>
+      <MemoryRouter initialEntries={[path]}>{ui}</MemoryRouter>
+    </QueryClientProvider>,
+  );
+}
+
+const account = (method: string, number = '0300-1112223') => ({
+  id: `acct-${method}`, method, label: METHOD_NAME[method] ?? method, provider_name: method === 'bank_transfer' ? 'Test Bank' : null, account_title: 'OrderPilot Pvt',
+  account_number: method === 'bank_transfer' ? null : number, iban: method === 'bank_transfer' ? 'PK00TEST0000000000000001' : null, raast_id: null, instructions: null,
+});
+const METHOD_NAME: Record<string, string> = { jazzcash: 'JazzCash', bank_transfer: 'Bank Transfer', easypaisa: 'EasyPaisa' };
+
+const proof = (name = 'proof.png', type = 'image/png', size = 1000) => {
+  const file = new File(['x'], name, { type });
+  Object.defineProperty(file, 'size', { value: size });
+  return file;
+};
+
+beforeEach(() => {
+  localStorage.clear();
+  subscriptionState.value = undefined;
+  vi.clearAllMocks();
+  api.getOverview.mockResolvedValue(overview());
+  api.getTopUps.mockResolvedValue({ data: [], meta: { current_page: 1, last_page: 1, per_page: 10, total: 0 } });
+  // The methods the server offers each have a configured receiving account unless a test says otherwise.
+  api.getReceivingAccounts.mockResolvedValue([account('jazzcash'), account('bank_transfer')]);
+});
+afterEach(cleanup);
+
+describe('money helpers', () => {
+  it('formats paisa as PKR without float drift and parses PKR input to exact paisa', () => {
+    expect(formatPkrMinor(1_234_500)).toBe('Rs. 12,345.00');
+    expect(formatPkrMinor(5)).toBe('Rs. 0.05');
+    expect(decimalToMinor('500')).toBe(50_000);
+    expect(decimalToMinor('19.99')).toBe(1_999);
+    expect(decimalToMinor('0')).toBeNull();
+    expect(decimalToMinor('1.234')).toBeNull();
+  });
+
+  it('accepts only images or PDFs of at most 10 MB', () => {
+    expect(validateTopUpProof(null)).toMatch(/Attach/);
+    expect(validateTopUpProof(proof('a.png', 'image/png', 11 * 1024 * 1024))).toMatch(/10 MB/);
+    expect(validateTopUpProof(proof('a.exe', 'application/x-msdownload'))).toMatch(/JPG, PNG/);
+    expect(validateTopUpProof(proof('a.pdf', 'application/pdf'))).toBeNull();
+  });
+});
+
+describe('the wallet banner', () => {
+  const shell = () => wrap(<Routes><Route element={<AppShell />}><Route path="/" element={<div>page</div>} /></Route></Routes>);
+
+  it('warns an expired prepaid restaurant with an empty wallet and links to the billing tab', () => {
+    openRestaurant('a', 'owner', access());
+    shell();
+    expect(screen.getByTestId('wallet-banner').textContent).toContain('WhatsApp AI is paused — wallet top-up required.');
+    expect(screen.getByTestId('wallet-banner').textContent).toContain('Your orders, inbox and QR/Web ordering remain available.');
+    expect(screen.getByText('Add Wallet Funds').getAttribute('href')).toBe('/settings?tab=billing_usage');
+  });
+
+  it('shows no wallet warning when funded, during an active prepaid trial, for weekly restaurants or when status is unknown', () => {
+    for (const status of [
+      access({ wallet_state: 'sufficient', reason_code: 'PREPAID_FUNDED', paid_features_restricted: false, new_ai_orders_permitted: true }),
+      access({ trial_state: 'active', reason_code: 'TRIAL_ACTIVE', paid_features_restricted: false }),
+      access({ billing_mode: 'weekly', wallet_state: 'not_applicable', reason_code: 'TRIAL_EXPIRED' }),
+      undefined,
+    ]) {
+      openRestaurant('a', 'owner', status);
+      const view = shell();
+      expect(screen.queryByTestId('wallet-banner')).toBeNull();
+      view.unmount();
+    }
+  });
+
+  it('does not promise that a top-up enables AI when the owner switched AI off or the plan has none', () => {
+    openRestaurant('a', 'owner', access(), { aiDisabledReason: 'AI_REQUESTED_DISABLED' });
+    shell();
+    expect(screen.queryByTestId('wallet-banner')).toBeNull();
+  });
+
+  it('has no Add Funds link for roles that cannot open billing, and stays hidden in the SuperAdmin support view', () => {
+    openRestaurant('a', 'operator', access());
+    shell();
+    expect(screen.getByTestId('wallet-banner')).toBeTruthy();
+    expect(screen.queryByText('Add Wallet Funds')).toBeNull();
+    cleanup();
+
+    openRestaurant('a', 'owner', access());
+    useWorkspaceStore.getState().setUser({ is_superadmin: true });
+    localStorage.setItem('orderpilot_impersonating_from_admin', 'true');
+    shell();
+    expect(screen.queryByTestId('wallet-banner')).toBeNull();
+    expect(screen.getByText(/Support View/)).toBeTruthy();
+  });
+
+  it('keeps the existing subscription banner for weekly restaurants, pointing at the real billing tab', () => {
+    openRestaurant('a', 'owner', access({ billing_mode: 'weekly', wallet_state: 'not_applicable', reason_code: 'TRIAL_EXPIRED' }));
+    subscriptionState.value = { status: 'expired' };
+    shell();
+    expect(screen.getByText(/subscription has expired/)).toBeTruthy();
+    expect(screen.getByText('Renew / Manage Plan').getAttribute('href')).toBe('/settings?tab=billing_usage');
+  });
+});
+
+describe('which billing screen is shown', () => {
+  it('prepaid shows the wallet and weekly shows the existing billing screen', async () => {
+    openRestaurant('a', 'owner', access());
+    wrap(<BillingModeSwitch />);
+    expect(await screen.findByTestId('wallet-billing')).toBeTruthy();
+    expect(screen.queryByText('weekly billing screen')).toBeNull();
+    cleanup();
+
+    openRestaurant('b', 'owner', access({ billing_mode: 'weekly', wallet_state: 'not_applicable' }));
+    wrap(<BillingModeSwitch />);
+    expect(screen.getByText('weekly billing screen')).toBeTruthy();
+    expect(screen.queryByTestId('wallet-billing')).toBeNull();
+  });
+
+  it('shows neither when the billing mode is unknown, and offers a retry', () => {
+    openRestaurant('a', 'owner', undefined);
+    wrap(<BillingModeSwitch />);
+    expect(screen.getByText(/temporarily unavailable/)).toBeTruthy();
+    expect(screen.queryByTestId('wallet-billing')).toBeNull();
+    expect(screen.queryByText('weekly billing screen')).toBeNull();
+    expect(screen.getByText('Try again')).toBeTruthy();
+  });
+});
+
+describe('the wallet screen', () => {
+  const fill = async (amount = '600', reference = 'JC-99') => {
+    fireEvent.click(await screen.findByText('Add Funds'));
+    fireEvent.change(screen.getByLabelText('Amount in PKR'), { target: { value: amount } });
+    fireEvent.change(screen.getByLabelText('Transaction reference'), { target: { value: reference } });
+    fireEvent.change(screen.getByLabelText('Payment proof'), { target: { files: [proof()] } });
+  };
+
+  it('shows balance, held and available funds in PKR and the pending count', async () => {
+    openRestaurant('a', 'owner', access());
+    api.getOverview.mockResolvedValue(overview({ pending: 2 }));
+    wrap(<WalletBillingSettings />);
+    expect((await screen.findByTestId('wallet-balance')).textContent).toBe('Rs. 12,345.00');
+    expect(screen.getByTestId('wallet-reserved').textContent).toBe('Rs. 2,000.00');
+    expect(screen.getByTestId('wallet-available').textContent).toBe('Rs. 10,345.00');
+    expect(screen.getByText(/2 top-ups awaiting verification/)).toBeTruthy();
+    expect(screen.getByText(/Minimum top-up Rs. 500.00/)).toBeTruthy();
+  });
+
+  it('an owner submits multipart-ready data with a proof and a stable idempotency key, and the balance does not change', async () => {
+    openRestaurant('a', 'owner', access());
+    api.submitTopUp.mockResolvedValue(topUp() as any);
+    wrap(<WalletBillingSettings />);
+    await fill();
+    fireEvent.click(screen.getByText('Submit top-up'));
+
+    expect(await screen.findByText(/Top-up submitted for verification. Wallet funds will be added only after approval./)).toBeTruthy();
+    const call = api.submitTopUp.mock.calls[0][0];
+    expect(call).toMatchObject({ amountMinor: 60_000, paymentMethod: 'jazzcash', reference: 'JC-99' });
+    expect(call.file).toBeInstanceOf(File);
+    expect(call.idempotencyKey.length).toBeGreaterThan(8);
+    expect(screen.getByTestId('wallet-balance').textContent).toBe('Rs. 12,345.00');
+  });
+
+  it('a failed submission is retried with the same key, an edited one gets a new key, and double clicks send once', async () => {
+    openRestaurant('a', 'owner', access());
+    let release: (v: any) => void = () => undefined;
+    api.submitTopUp.mockRejectedValueOnce(new ApiError('Network down', 500)).mockImplementationOnce(() => new Promise((r) => { release = r; })).mockResolvedValue(topUp() as any);
+    wrap(<WalletBillingSettings />);
+    await fill();
+
+    fireEvent.click(screen.getByText('Submit top-up'));
+    expect(await screen.findByRole('alert')).toBeTruthy();
+    fireEvent.click(screen.getByText('Submit top-up'));
+    await waitFor(() => expect(api.submitTopUp).toHaveBeenCalledTimes(2));
+    fireEvent.click(screen.getByText('Submit top-up')); // while the second request is in flight
+    expect(api.submitTopUp).toHaveBeenCalledTimes(2);
+    expect(api.submitTopUp.mock.calls[1][0].idempotencyKey).toBe(api.submitTopUp.mock.calls[0][0].idempotencyKey);
+
+    release(topUp());
+    await screen.findByText(/Top-up submitted for verification/);
+  });
+
+  it('validates the amount, minimum and proof before sending anything, and shows backend errors safely', async () => {
+    openRestaurant('a', 'owner', access());
+    localStorage.setItem('orderpilot_session_active', 'true');
+    wrap(<WalletBillingSettings />);
+    await fill('100'); // below the PKR 500 minimum
+    fireEvent.click(screen.getByText('Submit top-up'));
+    expect((await screen.findByRole('alert')).textContent).toContain('minimum top-up is Rs. 500.00');
+    expect(api.submitTopUp).not.toHaveBeenCalled();
+
+    fireEvent.change(screen.getByLabelText('Amount in PKR'), { target: { value: '600' } });
+    fireEvent.change(screen.getByLabelText('Payment proof'), { target: { files: [proof('big.png', 'image/png', 11 * 1024 * 1024)] } });
+    fireEvent.click(screen.getByText('Submit top-up'));
+    await waitFor(() => expect(screen.getByRole('alert').textContent).toContain('10 MB'));
+    expect(api.submitTopUp).not.toHaveBeenCalled();
+
+    api.submitTopUp.mockRejectedValue(new ApiError('This payment reference has already been used.', 422));
+    fireEvent.change(screen.getByLabelText('Payment proof'), { target: { files: [proof()] } });
+    fireEvent.click(screen.getByText('Submit top-up'));
+    await waitFor(() => expect(screen.getByRole('alert').textContent).toContain('already been used'));
+    expect(localStorage.getItem('orderpilot_session_active')).toBe('true'); // a form error never ends the session
+  });
+
+  it('a manager can view the wallet but the Add Funds action is disabled', async () => {
+    openRestaurant('a', 'manager', access());
+    wrap(<WalletBillingSettings />);
+    const button = (await screen.findByText('Add Funds')) as HTMLButtonElement;
+    expect(button.closest('button')!.disabled).toBe(true);
+    fireEvent.click(button);
+    expect(screen.queryByLabelText('Add wallet funds')).toBeNull();
+    expect(screen.getByText(/Only the restaurant owner can submit a top-up/)).toBeTruthy();
+    expect(screen.getByTestId('wallet-balance')).toBeTruthy();
+  });
+
+  it('shows pending, rejected and verified top-ups with their own states and never as credit before verification', async () => {
+    openRestaurant('a', 'owner', access());
+    api.getOverview.mockResolvedValue(overview({ balance: 0, reserved: 0, pending: 1 }));
+    api.getTopUps.mockResolvedValue({
+      data: [
+        topUp({ id: 'p', status: 'pending_verification', amount_minor: 100_000 }),
+        topUp({ id: 'r', status: 'rejected', rejection_reason: 'Reference not found', amount_minor: 200_000 }),
+        topUp({ id: 'v', status: 'verified', amount_minor: 300_000 }),
+      ],
+      meta: { current_page: 1, last_page: 1, per_page: 10, total: 3 },
+    });
+    wrap(<WalletBillingSettings />);
+    const rows = await screen.findAllByTestId('topup-row');
+    expect(rows).toHaveLength(3);
+    expect(rows[0].textContent).toContain('Awaiting verification');
+    expect(rows[0].textContent).toContain('Not yet added to your wallet.');
+    expect(rows[1].textContent).toContain('Rejected');
+    expect(rows[1].textContent).toContain('Reference not found');
+    expect(rows[2].textContent).toContain('Added to wallet');
+    expect(screen.getByTestId('wallet-balance').textContent).toBe('Rs. 0.00');
+  });
+
+  it('offers only methods that have a configured receiving account, and shows the details of the selected one', async () => {
+    openRestaurant('a', 'owner', access());
+    api.getOverview.mockResolvedValue({ ...overview(), payment_methods: ['jazzcash', 'bank_transfer', 'easypaisa'] });
+    api.getReceivingAccounts.mockResolvedValue([account('jazzcash', '0300-1112223'), account('bank_transfer')]); // nothing for EasyPaisa
+    wrap(<WalletBillingSettings />);
+    fireEvent.click(await screen.findByText('Add Funds'));
+
+    const options = Array.from((screen.getByLabelText('Payment method') as HTMLSelectElement).options).map((o) => o.value);
+    expect(options).toEqual(['jazzcash', 'bank_transfer']);
+    expect((screen.getByLabelText('Payment method') as HTMLSelectElement).value).toBe('jazzcash'); // first available by default
+    expect((await screen.findByTestId('receiving-accounts')).textContent).toContain('0300-1112223');
+
+    fireEvent.change(screen.getByLabelText('Payment method'), { target: { value: 'bank_transfer' } });
+    expect(screen.getByTestId('receiving-accounts').textContent).toContain('PK00TEST0000000000000001');
+    expect(screen.getByTestId('receiving-accounts').textContent).not.toContain('0300-1112223');
+  });
+
+  it('with no payment methods available it says so, blocks Add Funds and invents nothing', async () => {
+    openRestaurant('a', 'owner', access());
+    api.getOverview.mockResolvedValue({ ...overview(), payment_methods: [] });
+    api.getReceivingAccounts.mockResolvedValue([]);
+    wrap(<WalletBillingSettings />);
+    expect((await screen.findByTestId('no-payment-methods')).textContent).toBe('No payment methods are currently available. Please contact OrderPilot support.');
+    expect((screen.getByText('Add Funds').closest('button') as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(screen.getByText('Add Funds'));
+    expect(screen.queryByLabelText('Add wallet funds')).toBeNull();
+    expect(api.submitTopUp).not.toHaveBeenCalled();
+    // The wallet and its history stay visible.
+    expect(screen.getByTestId('wallet-balance')).toBeTruthy();
+    expect(screen.getByText('Top-up history')).toBeTruthy();
+  });
+
+  it('a method the server offers but with no receiving account to show is not offered or submittable', async () => {
+    openRestaurant('a', 'owner', access());
+    api.getReceivingAccounts.mockResolvedValue([]); // the server lists methods, but there is nothing to display
+    wrap(<WalletBillingSettings />);
+    expect((await screen.findByTestId('no-payment-methods'))).toBeTruthy();
+    expect((screen.getByText('Add Funds').closest('button') as HTMLButtonElement).disabled).toBe(true);
+    expect(api.submitTopUp).not.toHaveBeenCalled();
+  });
+
+  it('when the receiving accounts cannot be loaded, submission is blocked and a retry is offered', async () => {
+    openRestaurant('a', 'owner', access());
+    localStorage.setItem('orderpilot_session_active', 'true');
+    api.getReceivingAccounts.mockRejectedValueOnce(new ApiError('Server error', 500));
+    wrap(<WalletBillingSettings />);
+    expect((await screen.findByText(/payment account details could not be loaded/)).textContent).toContain('cannot be submitted');
+    expect((screen.getByText('Add Funds').closest('button') as HTMLButtonElement).disabled).toBe(true);
+    expect(api.submitTopUp).not.toHaveBeenCalled();
+    expect(localStorage.getItem('orderpilot_session_active')).toBe('true');
+
+    fireEvent.click(screen.getByText('Try again'));
+    await waitFor(() => expect((screen.getByText('Add Funds').closest('button') as HTMLButtonElement).disabled).toBe(false));
+  });
+
+  it('clears a selected method that is no longer available after the wallet is refreshed', async () => {
+    openRestaurant('a', 'owner', access());
+    wrap(<WalletBillingSettings />);
+    fireEvent.click(await screen.findByText('Add Funds'));
+    fireEvent.change(screen.getByLabelText('Payment method'), { target: { value: 'bank_transfer' } });
+    expect((screen.getByLabelText('Payment method') as HTMLSelectElement).value).toBe('bank_transfer');
+
+    api.getOverview.mockResolvedValue({ ...overview(), payment_methods: ['jazzcash'] }); // SuperAdmin switched Bank Transfer off
+    fireEvent.click(screen.getByLabelText('Refresh wallet'));
+    await waitFor(() => expect((screen.getByLabelText('Payment method') as HTMLSelectElement).value).toBe('jazzcash'));
+    expect(Array.from((screen.getByLabelText('Payment method') as HTMLSelectElement).options).map((o) => o.value)).toEqual(['jazzcash']);
+  });
+
+  it('keeps the session and offers a retry when the wallet cannot be loaded', async () => {
+    openRestaurant('a', 'owner', access());
+    localStorage.setItem('orderpilot_session_active', 'true');
+    api.getOverview.mockRejectedValue(new ApiError('Server error', 500));
+    wrap(<WalletBillingSettings />);
+    expect(await screen.findByText(/could not be loaded. Your session is still active/)).toBeTruthy();
+    expect(localStorage.getItem('orderpilot_session_active')).toBe('true');
+  });
+
+  it('keeps balances of different restaurants apart', async () => {
+    openRestaurant('a', 'owner', access());
+    api.getOverview.mockImplementation(async () => (useWorkspaceStore.getState().currentWorkspace.id === 'a' ? overview({ balance: 111_100, reserved: 0 }) : overview({ balance: 999_900, reserved: 0 })) as any);
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const view = render(<QueryClientProvider client={client}><MemoryRouter><WalletBillingSettings /></MemoryRouter></QueryClientProvider>);
+    expect((await screen.findByTestId('wallet-balance')).textContent).toBe('Rs. 1,111.00');
+
+    // Switch restaurant: cache entries are keyed by restaurant id, so A's balance is never shown for B.
+    openRestaurant('b', 'owner', access());
+    view.rerender(<QueryClientProvider client={client}><MemoryRouter><WalletBillingSettings /></MemoryRouter></QueryClientProvider>);
+    await waitFor(() => expect(screen.getByTestId('wallet-balance').textContent).toBe('Rs. 9,999.00'));
+  });
+});

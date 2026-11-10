@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api\V1;
 
+use App\Domain\CommercialBilling\Access\BusinessAccessPolicy;
 use App\Exceptions\BusinessSuspendedException;
 use App\Exceptions\EmailVerificationRequiredException;
 use App\Http\Controllers\Controller;
@@ -11,6 +12,7 @@ use App\Services\AuthService;
 use App\Services\PlatformSettingsService;
 use App\Services\SuperAdminTwoFactorService;
 use App\Support\ApiResponse;
+use Illuminate\Database\QueryException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
@@ -79,6 +81,7 @@ class AuthController extends Controller
                 'nullable',
                 Rule::requiredIf(function () use ($request) {
                     $type = $request->input('business_type');
+
                     return empty($type) || $type === 'restaurant';
                 }),
                 'string',
@@ -89,6 +92,7 @@ class AuthController extends Controller
             'business_name' => [
                 Rule::requiredIf(function () use ($request) {
                     $type = $request->input('business_type');
+
                     return empty($type) || $type === 'restaurant';
                 }),
                 'string',
@@ -137,6 +141,7 @@ class AuthController extends Controller
                 'nullable',
                 Rule::requiredIf(function () use ($request) {
                     $type = $request->input('business_type');
+
                     return empty($type) || $type === 'restaurant';
                 }),
                 'string',
@@ -176,7 +181,7 @@ class AuthController extends Controller
 
         try {
             $result = $this->authService->signup($validated);
-        } catch (\Illuminate\Database\QueryException $e) {
+        } catch (QueryException $e) {
             $msg = strtolower($e->getMessage());
             $isUniqueViolation = str_contains($msg, 'unique') || in_array($e->getCode(), [23505, 1062, 19, '23505'], true);
             // Check only known email-constraint identifiers. Checking for 'email' anywhere
@@ -381,7 +386,8 @@ class AuthController extends Controller
                 'timezone' => $result['business']->timezone,
                 'features' => [
                     'broadcast' => $result['business']->hasFeature('broadcast'),
-                    'analytics' => $result['business']->hasFeature('analytics'),
+                    'analytics' => app(BusinessAccessPolicy::class)->featureEnabled($result['business'], 'analytics'),
+                    'knowledge_faqs' => app(BusinessAccessPolicy::class)->featureEnabled($result['business'], 'knowledge_faqs'),
                     'ai_bot' => $result['business']->hasFeature('ai_bot'),
                     'baileys_gateway' => $result['business']->hasFeature('baileys_gateway'),
                     'meta_cloud_api' => $result['business']->hasFeature('meta_cloud_api'),
@@ -454,7 +460,7 @@ class AuthController extends Controller
             ->where('businesses.is_active', true)
             ->where('businesses.approval_status', 'approved')
             ->get()
-            ->filter(fn ($b) => ! $b->isTrialExpired() || $user->isSuperAdmin())
+            ->filter(fn ($b) => app(BusinessAccessPolicy::class)->canUseDashboard($b) || $user->isSuperAdmin())
             ->values();
 
         // If Super Admin specified an X-Business-Id or X-Workspace-Id header, include that target business
@@ -482,6 +488,7 @@ class AuthController extends Controller
             ],
             'businesses' => $businesses->map(fn ($b) => [
                 'id' => $b->id,
+                'access' => app(BusinessAccessPolicy::class)->status($b),
                 'name' => $b->name,
                 'type' => $b->type->value,
                 'role' => $b->pivot?->role ?? 'owner',
@@ -489,7 +496,8 @@ class AuthController extends Controller
                 'currency' => $b->currency,
                 'features' => [
                     'broadcast' => $b->hasFeature('broadcast'),
-                    'analytics' => $b->hasFeature('analytics'),
+                    'analytics' => app(BusinessAccessPolicy::class)->featureEnabled($b, 'analytics'),
+                    'knowledge_faqs' => app(BusinessAccessPolicy::class)->featureEnabled($b, 'knowledge_faqs'),
                     'ai_bot' => $b->hasFeature('ai_bot'),
                     'baileys_gateway' => $b->hasFeature('baileys_gateway'),
                     'meta_cloud_api' => $b->hasFeature('meta_cloud_api'),
@@ -652,11 +660,12 @@ class AuthController extends Controller
         $email = strtolower(trim($validated['email']));
         $ip = $request->ip() ?? '127.0.0.1';
 
-        $emailKey = 'resend_verification_email:' . sha1($email);
-        $ipKey = 'resend_verification_ip:' . $ip;
+        $emailKey = 'resend_verification_email:'.sha1($email);
+        $ipKey = 'resend_verification_ip:'.$ip;
 
         if (RateLimiter::tooManyAttempts($emailKey, 3) || RateLimiter::tooManyAttempts($ipKey, 10)) {
             $seconds = max(RateLimiter::availableIn($emailKey), RateLimiter::availableIn($ipKey));
+
             return ApiResponse::error(
                 'TOO_MANY_REQUESTS',
                 "Too many verification requests. Please wait {$seconds} seconds before trying again.",
@@ -706,15 +715,15 @@ class AuthController extends Controller
         }
 
         if (preg_match('/^923\d{9}$/', $clean)) {
-            return '+' . $clean;
+            return '+'.$clean;
         }
 
         if (preg_match('/^03\d{9}$/', $clean)) {
-            return '+92' . substr($clean, 1);
+            return '+92'.substr($clean, 1);
         }
 
         if (preg_match('/^3\d{9}$/', $clean)) {
-            return '+92' . $clean;
+            return '+92'.$clean;
         }
 
         return null;

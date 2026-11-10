@@ -164,6 +164,40 @@ export interface BusinessFilters { page?: number; per_page?: number; search?: st
 export interface OrderFilters { page?: number; search?: string; source?: string; billing_status?: string; pricing_version_id?: string; period_start?: string; period_end?: string }
 export interface StatementFilters { page?: number; per_page?: number; business_id?: string; search?: string; status?: string; collection_status?: string; outstanding_only?: boolean; period_start?: string; period_end?: string }
 
+/** The SuperAdmin's prepaid pay-as-you-go terms (versioned; see the PAYG pricing section in Finance > Setup). */
+export interface PaygTerms {
+  id: string | null;
+  version: number;
+  source: 'built_in_default' | 'superadmin';
+  commission_basis_points: number;
+  commission_percent: string;
+  max_fee_minor: number;
+  minimum_topup_minor: number;
+  effective_from: string | null;
+}
+export interface PaygHistoryRow extends PaygTerms {
+  status: 'current' | 'scheduled' | 'superseded' | 'replaced';
+  reason: string;
+  created_by_id: string | null;
+  created_at: string | null;
+}
+export interface PaygPricingView {
+  prepaid_billing_enabled: boolean;
+  current: PaygTerms;
+  scheduled: PaygHistoryRow | null;
+  defaults: PaygTerms;
+  history: PaygHistoryRow[];
+  fixed_rules: { billable_sources: string[]; trial_commission_basis_points: number; qr_web_commission_basis_points: number; charge_trigger: string };
+  limits: { commission_basis_points: [number, number]; max_fee_minor: [number, number]; minimum_topup_minor: [number, number]; max_days_ahead: number };
+}
+export interface UpdatePaygPricingPayload {
+  reason: string;
+  commission_basis_points: number;
+  max_fee_minor: number;
+  minimum_topup_minor: number;
+  effective_from?: string | null;
+}
+
 export function percentToBasisPoints(value: string): number | null {
   const trimmed = value.trim();
   if (!trimmed) {
@@ -353,7 +387,41 @@ export interface UpdateReceivingAccountPayload {
 const query = (values: Record<string, unknown>) => { const params = new URLSearchParams(); Object.entries(values).forEach(([key, value]) => { if (value !== '' && value !== undefined && value !== false && value !== null) params.set(key, value === true ? '1' : String(value)); }); return params.toString(); };
 const paymentDateBoundary = (value: string | undefined, boundary: 'start' | 'end') => value && /^\d{4}-\d{2}-\d{2}$/.test(value) ? `${value}T${boundary === 'start' ? '00:00:00.000' : '23:59:59.999'}Z` : value;
 
+export type WalletTopUpStatus = 'pending_verification' | 'verified' | 'rejected' | 'reversed';
+
+/** A prepaid wallet top-up claim as the SuperAdmin sees it. Amounts are integer paisa. No storage paths or hashes are ever included. */
+export interface WalletTopUpClaim {
+  id: string;
+  business_id: string;
+  business_name: string;
+  amount_minor: number;
+  currency: string;
+  payment_method: string;
+  reference: string | null;
+  status: WalletTopUpStatus;
+  notes: string | null;
+  has_proof: boolean;
+  proof_mime_type: string | null;
+  submitted_at: string | null;
+  verified_at: string | null;
+  rejected_at: string | null;
+  rejection_reason: string | null;
+  reversed_at: string | null;
+  reversal_reason: string | null;
+}
+
+export interface WalletTopUpFilters { status?: WalletTopUpStatus | ''; search?: string; page?: number; per_page?: number }
+
+const WALLET_TOPUPS = '/superadmin/commercial-billing/wallet-topups';
+
 export const commercialBillingAdminApi = {
+  walletTopUps: async (filters: WalletTopUpFilters = {}) => apiClient<{ data: WalletTopUpClaim[]; meta: Page<WalletTopUpClaim>['meta'] }>(`${WALLET_TOPUPS}?${query({ ...filters })}`),
+  walletTopUp: async (id: string) => (await apiClient<{ data: WalletTopUpClaim }>(`${WALLET_TOPUPS}/${id}`)).data,
+  walletTopUpProof: (id: string) => apiBlob(`${WALLET_TOPUPS}/${id}/proof`),
+  /** The wallet is credited by the server, once, only here. The browser never changes a balance. */
+  verifyWalletTopUp: async (id: string) => (await apiClient<{ data: WalletTopUpClaim }>(`${WALLET_TOPUPS}/${id}/verify`, { method: 'POST' })).data,
+  rejectWalletTopUp: async (id: string, reason: string) => (await apiClient<{ data: WalletTopUpClaim }>(`${WALLET_TOPUPS}/${id}/reject`, { method: 'POST', body: JSON.stringify({ reason }) })).data,
+  reverseWalletTopUp: async (id: string, reason: string) => (await apiClient<{ data: WalletTopUpClaim }>(`${WALLET_TOPUPS}/${id}/reverse`, { method: 'POST', body: JSON.stringify({ reason }) })).data,
   overview: async (filters: { period_start?: string; period_end?: string } = {}) => (await apiClient<{ data: CommercialKpis }>(`/superadmin/commercial-billing/overview?${query(filters)}`)).data,
   businesses: async (filters: BusinessFilters = {}) => apiClient<{ data: CommercialBusiness[]; meta: Page<CommercialBusiness>['meta'] }>(`/superadmin/commercial-billing/businesses?${query({ ...filters, per_page: filters.per_page ?? 20 })}`),
   allStatements: async (filters: StatementFilters = {}) => apiClient<{ data: Statement[]; meta: Page<Statement>['meta'] }>(`/superadmin/commercial-billing/statements?${query({ ...filters, per_page: filters.per_page ?? 20 })}`),
@@ -382,6 +450,8 @@ export const commercialBillingAdminApi = {
   audit: async (id: string, page = 1) => apiClient<{ data: CommercialAuditLog[]; meta?: Page<CommercialAuditLog>['meta'] }>(`/superadmin/commercial-billing/businesses/${id}/audit?page=${page}&per_page=30`),
   setupPolicy: async () => (await apiClient<{ data: CommercialPlatformPolicy }>('/superadmin/commercial-billing/setup/policy')).data,
   updateSetupPolicy: async (body: UpdateCommercialPlatformPolicyPayload) => (await apiClient<{ data: CommercialPlatformPolicy }>('/superadmin/commercial-billing/setup/policy', { method: 'PATCH', body: JSON.stringify(body) })).data,
+  paygPricing: async () => (await apiClient<{ data: PaygPricingView }>('/superadmin/commercial-billing/setup/payg-pricing')).data,
+  updatePaygPricing: async (body: UpdatePaygPricingPayload) => (await apiClient<{ data: PaygPricingView }>('/superadmin/commercial-billing/setup/payg-pricing', { method: 'PATCH', body: JSON.stringify(body) })).data,
   setupAudit: async (filters: { page?: number; per_page?: number } = {}) => apiClient<{ data: CommercialPolicyAuditRow[]; meta: Page<CommercialPolicyAuditRow>['meta'] }>(`/superadmin/commercial-billing/setup/audit?${query({ per_page: filters.per_page ?? 15, ...filters })}`),
   receivingAccounts: async () => (await apiClient<{ data: CommercialReceivingAccount[] }>('/superadmin/commercial-billing/setup/receiving-accounts')).data,
   createReceivingAccount: async (body: CreateReceivingAccountPayload) => (await apiClient<{ data: CommercialReceivingAccount }>('/superadmin/commercial-billing/setup/receiving-accounts', { method: 'POST', body: JSON.stringify(body) })).data,

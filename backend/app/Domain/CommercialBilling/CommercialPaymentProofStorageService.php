@@ -92,6 +92,30 @@ final class CommercialPaymentProofStorageService
         ]);
     }
 
+    /** Streams a private proof that is kept on another record (a wallet top-up), with the same safe headers. */
+    public function responseForStored(string $disk, string $path, string $mimeType, int $sizeBytes, string $downloadName): StreamedResponse
+    {
+        $storage = Storage::disk($disk);
+        if (! $storage->exists($path)) {
+            Log::warning('Stored payment proof references a missing storage object.', ['download' => $downloadName]);
+            throw new RuntimeException('COMMERCIAL_PAYMENT_PROOF_FILE_MISSING: Payment proof file is unavailable.');
+        }
+        $stream = $storage->readStream($path);
+        if (! is_resource($stream)) {
+            throw new RuntimeException('COMMERCIAL_PAYMENT_PROOF_FILE_MISSING: Payment proof file is unavailable.');
+        }
+
+        return response()->stream(function () use ($stream): void {
+            fpassthru($stream);
+            fclose($stream);
+        }, 200, [
+            'Content-Type' => $mimeType,
+            'Content-Disposition' => 'inline; filename="'.$downloadName.'.'.$this->extension($mimeType).'"',
+            'Content-Length' => (string) $sizeBytes,
+            'X-Content-Type-Options' => 'nosniff',
+        ]);
+    }
+
     private function disk(): string
     {
         $disk = trim((string) config('commercial_billing.payment_proof_disk'));

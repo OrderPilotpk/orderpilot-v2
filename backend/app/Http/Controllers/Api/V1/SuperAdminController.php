@@ -2,10 +2,17 @@
 
 namespace App\Http\Controllers\Api\V1;
 
+use App\Domain\Agent\BotHealthReport;
+use App\Domain\Agent\Integration\AgentKernelRouting;
 use App\Domain\AI\Clients\GeminiLlmClient;
 use App\Domain\AI\Runtime\BusinessAiRuntimePolicyResolver;
 use App\Domain\AI\Runtime\GlobalAiModelService;
 use App\Domain\AI\Runtime\ManagedGeminiCredentialService;
+use App\Domain\AI\Services\AiQualityEvaluationService;
+use App\Domain\CommercialBilling\Access\BusinessAccessPolicy;
+use App\Domain\CommercialBilling\BillingModeService;
+use App\Domain\CommercialBilling\CommercialAccountingException;
+use App\Domain\CommercialBilling\CommercialPricingProvisioner;
 use App\Enums\BusinessMemberRole;
 use App\Http\Controllers\Controller;
 use App\Models\AiProviderCall;
@@ -126,6 +133,7 @@ class SuperAdminController extends Controller
             ->map(function ($b) {
                 $owner = $b->users->first();
                 $diffSecs = $b->trial_ends_at ? max(0, (int) (now()->timestamp - $b->trial_ends_at->timestamp)) : 0;
+
                 return [
                     'business_id' => (string) $b->id,
                     'business_name' => $b->name,
@@ -178,7 +186,7 @@ class SuperAdminController extends Controller
                     $status = match ($b->approval_status) {
                         'pending' => 'pending',
                         'rejected' => 'rejected',
-                        default => !$b->is_active
+                        default => ! $b->is_active
                             ? 'suspended'
                             : ($isTrialExpired
                                 ? 'trial_expired'
@@ -200,7 +208,7 @@ class SuperAdminController extends Controller
                         'is_trial_active' => $isTrialActive,
                         'is_trial_expired' => $isTrialExpired,
                         'status' => $status,
-                        'plan' => $activeSub?->plan?->name ?? (ucfirst($b->requested_plan ?? 'Business') . ' Plan'),
+                        'plan' => $activeSub?->plan?->name ?? (ucfirst($b->requested_plan ?? 'Business').' Plan'),
                         'ai_enabled' => $b->isAiEnabled(),
                         'whatsapp_status' => $b->whatsappConnection?->status ?? 'disconnected',
                         'created_at' => $b->created_at?->toIso8601String(),
@@ -274,7 +282,7 @@ class SuperAdminController extends Controller
                 'trial_ends_at' => $b->trial_ends_at?->toIso8601String(),
                 'is_trial_expired' => $b->isTrialExpired(),
                 'is_trial_active' => $b->isTrialActive(),
-                'plan' => $activeSub?->plan?->name ?? (ucfirst($b->requested_plan ?? 'Business') . ' Plan'),
+                'plan' => $activeSub?->plan?->name ?? (ucfirst($b->requested_plan ?? 'Business').' Plan'),
                 'ai_enabled' => $b->isAiEnabled(),
                 'owner' => $owner ? [
                     'id' => $owner->id,
@@ -469,7 +477,7 @@ class SuperAdminController extends Controller
         $computedStatus = match ($business->approval_status) {
             'pending' => 'pending',
             'rejected' => 'rejected',
-            default => !$business->is_active
+            default => ! $business->is_active
                 ? 'suspended'
                 : ($business->isTrialExpired()
                     ? 'trial_expired'
@@ -548,7 +556,8 @@ class SuperAdminController extends Controller
         ];
 
         $hasAuthoritativePlan = (bool) ($activeSub && $activeSub->plan);
-        $featureAccess = array_map(function ($feat) use ($business, $activeSub, $hasAuthoritativePlan) {
+        $accessPolicy = app(BusinessAccessPolicy::class);
+        $featureAccess = array_map(function ($feat) use ($business, $activeSub, $hasAuthoritativePlan, $accessPolicy) {
             $key = $feat['featureKey'];
             $planAccess = $hasAuthoritativePlan ? (bool) $activeSub->plan->hasFeature($key) : null;
 
@@ -558,7 +567,7 @@ class SuperAdminController extends Controller
                 'description' => $feat['description'],
                 'planAccess' => $planAccess,
                 'adminOverride' => $business->getFeatureOverride($key),
-                'finalAccess' => (bool) $business->hasFeature($key),
+                'finalAccess' => $accessPolicy->featureEnabled($business, $key),
                 'overrideReason' => $business->getFeatureOverrideReason($key),
             ];
         }, $featuresCatalog);
@@ -640,7 +649,7 @@ class SuperAdminController extends Controller
                 'platform_mode' => (string) config('agent.rollout.mode', 'off'),
                 'kernel_available' => (bool) config('agent.kernel.enabled', false),
                 'override' => $business->getFeatureOverride('ai_kernel'),
-                'uses_new_assistant' => \App\Domain\Agent\Integration\AgentKernelRouting::rolloutCoversBusiness($business),
+                'uses_new_assistant' => AgentKernelRouting::rolloutCoversBusiness($business),
                 'pilot_here' => (bool) config('agent.pilot.enabled', false) && (string) config('agent.pilot.business_id', '') === (string) $business->id,
             ],
             'metrics' => [
@@ -747,12 +756,12 @@ class SuperAdminController extends Controller
         $business->save();
 
         // The restaurant gets its commercial pricing now (free during the trial, the platform rate after it).
-        $pricingResult = app(\App\Domain\CommercialBilling\CommercialPricingProvisioner::class)
+        $pricingResult = app(CommercialPricingProvisioner::class)
             ->applyPlatformTemplate($business, $approvedAt, $business->trial_ends_at, (string) $request->user()?->id);
         $pricingNote = match ($pricingResult) {
-            \App\Domain\CommercialBilling\CommercialPricingProvisioner::APPLIED => ' Commercial pricing was applied from the platform template.',
-            \App\Domain\CommercialBilling\CommercialPricingProvisioner::TEMPLATE_NOT_CONFIGURED => ' WARNING: the platform pricing template is not configured, so this restaurant has no commercial pricing yet. Set the template or add its pricing by hand.',
-            \App\Domain\CommercialBilling\CommercialPricingProvisioner::FAILED => ' WARNING: commercial pricing could not be applied. Add the pricing of this restaurant by hand.',
+            CommercialPricingProvisioner::APPLIED => ' Commercial pricing was applied from the platform template.',
+            CommercialPricingProvisioner::TEMPLATE_NOT_CONFIGURED => ' WARNING: the platform pricing template is not configured, so this restaurant has no commercial pricing yet. Set the template or add its pricing by hand.',
+            CommercialPricingProvisioner::FAILED => ' WARNING: commercial pricing could not be applied. Add the pricing of this restaurant by hand.',
             default => '',
         };
 
@@ -1071,75 +1080,95 @@ class SuperAdminController extends Controller
         ]);
 
         $configuredTrialDays = app(PlatformSettingsService::class)->getTrialDays();
-        $result = DB::transaction(function () use ($validated, $configuredTrialDays) {
-            $user = User::create([
-                'name' => $validated['name'],
-                'email' => $validated['email'],
-                'phone' => $validated['phone'] ?? null,
-                'password' => Hash::make($validated['password']),
-                'is_superadmin' => false,
-            ]);
-
-            $businessName = $validated['business_name'];
-            $businessType = $validated['business_type'];
-            $activateImmediately = $validated['activate_immediately'] ?? true;
-            $requestedPlan = strtolower($validated['plan_id'] ?? 'business');
-
-            $business = Business::create([
-                'name' => $businessName,
-                'slug' => strtolower(Str::slug($businessName).'-'.Str::random(5)),
-                'type' => $businessType,
-                'phone' => $validated['phone'] ?? null,
-                'currency' => $validated['currency'] ?? 'PKR',
-                'timezone' => 'Asia/Karachi',
-                'is_active' => $activateImmediately,
-                'approval_status' => $activateImmediately ? 'approved' : 'pending',
-                'requested_plan' => $requestedPlan,
-                'trial_ends_at' => $activateImmediately ? now()->addDays($configuredTrialDays) : null,
-            ]);
-
-            BusinessMember::create([
-                'business_id' => $business->id,
-                'user_id' => $user->id,
-                'role' => 'owner',
-                'is_active' => true,
-            ]);
-
-            for ($day = 0; $day <= 6; $day++) {
-                BusinessHour::create([
-                    'business_id' => $business->id,
-                    'day_of_week' => $day,
-                    'open_time' => '09:00:00',
-                    'close_time' => '22:00:00',
-                    'is_closed' => false,
+        try {
+            $result = DB::transaction(function () use ($validated, $configuredTrialDays, $request) {
+                $user = User::create([
+                    'name' => $validated['name'],
+                    'email' => $validated['email'],
+                    'phone' => $validated['phone'] ?? null,
+                    'password' => Hash::make($validated['password']),
+                    'is_superadmin' => false,
                 ]);
-            }
 
-            if ($activateImmediately) {
-                $planSlug = $requestedPlan === 'trial' ? 'business' : $requestedPlan;
-                $plan = Plan::where('id', $planSlug)
-                    ->orWhere('slug', $planSlug)
-                    ->orWhere('id', 'plan-'.$planSlug)
-                    ->first() ?: Plan::where('slug', 'business')->first();
+                $businessName = $validated['business_name'];
+                $businessType = $validated['business_type'];
+                $activateImmediately = $validated['activate_immediately'] ?? true;
+                $requestedPlan = strtolower($validated['plan_id'] ?? 'business');
 
-                Subscription::create([
-                    'business_id' => $business->id,
-                    'plan_id' => $plan ? $plan->id : 'plan-business',
-                    'status' => 'trialing',
-                    'billing_cycle' => 'monthly',
-                    'amount' => 0.00,
-                    'currency' => $business->currency ?? 'PKR',
-                    'starts_at' => now(),
-                    'trial_ends_at' => now()->addDays($configuredTrialDays),
-                    'current_period_ends_at' => now()->addDays($configuredTrialDays),
+                $business = Business::create([
+                    'name' => $businessName,
+                    'slug' => strtolower(Str::slug($businessName).'-'.Str::random(5)),
+                    'type' => $businessType,
+                    'phone' => $validated['phone'] ?? null,
+                    'currency' => $validated['currency'] ?? 'PKR',
+                    'timezone' => 'Asia/Karachi',
+                    'is_active' => $activateImmediately,
+                    'approval_status' => $activateImmediately ? 'approved' : 'pending',
+                    'requested_plan' => $requestedPlan,
+                    'trial_ends_at' => $activateImmediately ? now()->addDays($configuredTrialDays) : null,
                 ]);
-            }
 
-            return [
-                'user' => $user,
-                'business' => $business,
-            ];
-        });
+                BusinessMember::create([
+                    'business_id' => $business->id,
+                    'user_id' => $user->id,
+                    'role' => 'owner',
+                    'is_active' => true,
+                ]);
+
+                for ($day = 0; $day <= 6; $day++) {
+                    BusinessHour::create([
+                        'business_id' => $business->id,
+                        'day_of_week' => $day,
+                        'open_time' => '09:00:00',
+                        'close_time' => '22:00:00',
+                        'is_closed' => false,
+                    ]);
+                }
+
+                if ($activateImmediately) {
+                    $planSlug = $requestedPlan === 'trial' ? 'business' : $requestedPlan;
+                    $plan = Plan::where('id', $planSlug)
+                        ->orWhere('slug', $planSlug)
+                        ->orWhere('id', 'plan-'.$planSlug)
+                        ->first() ?: Plan::where('slug', 'business')->first();
+
+                    Subscription::create([
+                        'business_id' => $business->id,
+                        'plan_id' => $plan ? $plan->id : 'plan-business',
+                        'status' => 'trialing',
+                        'billing_cycle' => 'monthly',
+                        'amount' => 0.00,
+                        'currency' => $business->currency ?? 'PKR',
+                        'starts_at' => now(),
+                        'trial_ends_at' => now()->addDays($configuredTrialDays),
+                        'current_period_ends_at' => now()->addDays($configuredTrialDays),
+                    ]);
+
+                    // Same commercial set-up as approving a registration: while the prepaid rollout is on, a new account is priced
+                    // (free trial, then the PAYG terms) and recorded as prepaid in one step. With the rollout off nothing changes and
+                    // the account stays on weekly billing. A prepaid-intended account is never left half set up: if that set-up
+                    // fails, this whole creation (owner, business, hours, subscription) is rolled back.
+                    $modes = app(BillingModeService::class);
+                    if ($modes->isEligibleAsNewBusiness($business)) {
+                        $result = app(CommercialPricingProvisioner::class)
+                            ->applyPlatformTemplate($business, now(), $business->trial_ends_at, (string) $request->user()?->id);
+                        if ($result !== CommercialPricingProvisioner::APPLIED || ! $modes->isPrepaid((string) $business->id)) {
+                            throw new CommercialAccountingException('PREPAID_INIT_FAILED: Prepaid billing could not be set up for the new business.');
+                        }
+                    }
+                }
+
+                return [
+                    'user' => $user,
+                    'business' => $business,
+                ];
+            });
+        } catch (CommercialAccountingException $exception) {
+            // Nothing was created (the transaction rolled back).
+            Log::error('SuperAdmin business creation rolled back.', ['error' => $exception->getMessage()]);
+
+            return ApiResponse::error('PREPAID_INIT_FAILED', 'The business was not created because its prepaid billing could not be set up. Nothing was saved; check the PAYG pricing settings and try again.', 500);
+        }
 
         return ApiResponse::success([
             'id' => $result['business']->id,
@@ -1194,7 +1223,7 @@ class SuperAdminController extends Controller
                 'is_active' => (bool) $business->is_active,
                 'features' => [
                     'broadcast' => $business->hasFeature('broadcast'),
-                    'analytics' => $business->hasFeature('analytics'),
+                    'analytics' => app(BusinessAccessPolicy::class)->featureEnabled($business, 'analytics'),
                     'ai_bot' => $business->hasFeature('ai_bot'),
                     'whatsapp_gateway' => $business->hasFeature('whatsapp_gateway'),
                 ],
@@ -1265,7 +1294,7 @@ class SuperAdminController extends Controller
     /** How the bot has been doing over the last N hours (default 24): turns, failures, delay, throttling, flagged chats. */
     public function botHealth(Request $request): JsonResponse
     {
-        return ApiResponse::success(app(\App\Domain\Agent\BotHealthReport::class)->build((int) $request->query('hours', 24)));
+        return ApiResponse::success(app(BotHealthReport::class)->build((int) $request->query('hours', 24)));
     }
 
     public function systemHealth(): JsonResponse
@@ -1933,7 +1962,7 @@ class SuperAdminController extends Controller
         return ApiResponse::success([
             'message' => 'Feature override updated successfully',
             'feature_key' => $validated['feature_key'],
-            'enabled' => $business->hasFeature($validated['feature_key']),
+            'enabled' => app(BusinessAccessPolicy::class)->featureEnabled($business, $validated['feature_key']),
             'override' => $business->getFeatureOverride($validated['feature_key']),
             'reason' => $business->getFeatureOverrideReason($validated['feature_key']),
         ]);
@@ -2057,7 +2086,7 @@ class SuperAdminController extends Controller
         $businessId = $request->query('business_id');
         $days = (int) $request->query('days', 30);
 
-        $evalService = app(\App\Domain\AI\Services\AiQualityEvaluationService::class);
+        $evalService = app(AiQualityEvaluationService::class);
         $result = $evalService->evaluate($businessId ? (string) $businessId : null, $days);
 
         return ApiResponse::success($result);

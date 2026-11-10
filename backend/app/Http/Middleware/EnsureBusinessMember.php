@@ -2,6 +2,7 @@
 
 namespace App\Http\Middleware;
 
+use App\Domain\CommercialBilling\Access\BusinessAccessPolicy;
 use App\Domain\MultiTenancy\CurrentBusinessResolver;
 use App\Models\BusinessMember;
 use App\Services\PlatformSettingsService;
@@ -80,7 +81,7 @@ class EnsureBusinessMember
             );
         }
 
-        if ($business->isTrialExpired() && ! $user->isSuperAdmin()) {
+        if ($business->isTrialExpired() && ! $user->isSuperAdmin() && ! app(BusinessAccessPolicy::class)->canUseDashboard($business)) {
             $supportEmail = app(PlatformSettingsService::class)->getSupportEmail();
 
             return ApiResponse::error(

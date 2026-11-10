@@ -123,9 +123,10 @@ export async function apiClient<T>(
 
     const isImpersonating = typeof window !== 'undefined' && localStorage.getItem('orderpilot_impersonating_from_admin') === 'true';
     const isAuthEndpoint = endpoint.includes('/auth/login') || endpoint.includes('/auth/signup');
+    // TRIAL_EXPIRED is deliberately not terminal: a prepaid restaurant keeps its session after the trial ends, and a weekly
+    // restaurant that is locked out gets an error screen (retry / sign out) instead of a silent logout.
     const TERMINAL_AUTH_CODES = [
       'BUSINESS_SUSPENDED',
-      'TRIAL_EXPIRED',
       'REGISTRATION_PENDING',
       'REGISTRATION_REJECTED',
       'FORBIDDEN_WORKSPACE',
@@ -192,7 +193,7 @@ export async function apiBlob(endpoint: string, options: RequestInit = {}): Prom
     const errObj = errorData?.error || errorData;
     const message = errObj?.message || errorData?.message || `Request failed (${response.status}). Please try again.`;
     const errCode = errObj?.code || errorData?.code || errorData?.error?.code;
-    const terminalCodes = ['BUSINESS_SUSPENDED', 'TRIAL_EXPIRED', 'REGISTRATION_PENDING', 'REGISTRATION_REJECTED', 'FORBIDDEN_WORKSPACE'];
+    const terminalCodes = ['BUSINESS_SUSPENDED', 'REGISTRATION_PENDING', 'REGISTRATION_REJECTED', 'FORBIDDEN_WORKSPACE'];
     const isImpersonating = typeof window !== 'undefined' && localStorage.getItem('orderpilot_impersonating_from_admin') === 'true';
     const isAuthEndpoint = endpoint.includes('/auth/login') || endpoint.includes('/auth/signup');
     if (!isImpersonating && !isAuthEndpoint && (response.status === 401 || (response.status === 403 && terminalCodes.includes(errCode)))) {

@@ -1,0 +1,306 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Eye, Loader2, Search, ShieldCheck } from 'lucide-react';
+import { toast } from 'sonner';
+import { Badge } from '../../../components/ui/badge';
+import { Button } from '../../../components/ui/button';
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '../../../components/ui/dialog';
+import { Input } from '../../../components/ui/input';
+import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '../../../components/ui/sheet';
+import { formatPkrMinor } from '../../settings/api/walletBillingApi';
+import { commercialBillingAdminApi, type WalletTopUpClaim, type WalletTopUpStatus } from '../api/commercialBillingAdminApi';
+
+const STATUSES: Array<[WalletTopUpStatus, string]> = [
+  ['pending_verification', 'Pending'],
+  ['verified', 'Verified'],
+  ['rejected', 'Rejected'],
+  ['reversed', 'Reversed'],
+];
+
+const statusLabel = (value: WalletTopUpStatus) => STATUSES.find(([key]) => key === value)?.[1] ?? value;
+const date = (value: string | null) => (value ? new Date(value).toLocaleString() : '—');
+const method = (value: string) => value.replace('_', ' ');
+const amount = (claim: Pick<WalletTopUpClaim, 'amount_minor' | 'currency'>) =>
+  claim.currency === 'PKR' ? formatPkrMinor(claim.amount_minor) : `${claim.currency} ${(claim.amount_minor / 100).toFixed(2)}`;
+
+/**
+ * Prepaid wallet top-up claims. Verifying, rejecting and reversing only call the existing SuperAdmin endpoints: the server credits
+ * the wallet (once), and this screen never changes a balance itself. Uploaded proof is evidence, never an automatic confirmation.
+ */
+export function FinanceWalletTopUps() {
+  const queryClient = useQueryClient();
+  const [search, setSearch] = useState('');
+  const [status, setStatus] = useState<WalletTopUpStatus | ''>('pending_verification');
+  const [page, setPage] = useState(1);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [verifyOpen, setVerifyOpen] = useState(false);
+  const [fundsConfirmed, setFundsConfirmed] = useState(false);
+  const [reasonMode, setReasonMode] = useState<'reject' | 'reverse' | null>(null);
+  const [reason, setReason] = useState('');
+  const [proof, setProof] = useState<{ id: string; url: string } | null>(null);
+  const [proofError, setProofError] = useState<string | null>(null);
+  const [proofLoading, setProofLoading] = useState(false);
+  const proofUrlRef = useRef<string | null>(null);
+  const proofRequestRef = useRef(0);
+  const selectedRef = useRef<string | null>(null);
+  // One financial action at a time: set synchronously, so even two clicks in the same tick send a single request.
+  const actionLock = useRef(false);
+
+  const clearProof = useCallback(() => {
+    proofRequestRef.current += 1;
+    if (proofUrlRef.current) URL.revokeObjectURL(proofUrlRef.current);
+    proofUrlRef.current = null;
+    setProof(null);
+    setProofError(null);
+    setProofLoading(false);
+  }, []);
+
+  const select = useCallback((id: string) => {
+    selectedRef.current = id;
+    clearProof();
+    setSelectedId(id);
+  }, [clearProof]);
+
+  const close = useCallback(() => {
+    selectedRef.current = null;
+    clearProof();
+    setSelectedId(null);
+    setVerifyOpen(false);
+    setReasonMode(null);
+  }, [clearProof]);
+
+  useEffect(() => () => clearProof(), [clearProof]);
+  useEffect(() => { setPage(1); }, [search, status]);
+
+  const filters = { page, per_page: 20, status: status || undefined, search: search.trim() || undefined };
+  const list = useQuery({ queryKey: ['finance-wallet-topups', filters], queryFn: () => commercialBillingAdminApi.walletTopUps(filters) });
+  const selected = useQuery({ queryKey: ['finance-wallet-topup', selectedId], queryFn: () => commercialBillingAdminApi.walletTopUp(selectedId!), enabled: !!selectedId });
+  const claim = selected.data;
+
+  // After any decision the list, the open claim and the pending count in the notifications are all re-read from the server.
+  const refresh = () => {
+    queryClient.invalidateQueries({ queryKey: ['finance-wallet-topups'] });
+    queryClient.invalidateQueries({ queryKey: ['finance-wallet-topup', selectedId] });
+    queryClient.invalidateQueries({ queryKey: ['admin-notifications'] });
+  };
+
+  const verify = useMutation({
+    mutationFn: () => commercialBillingAdminApi.verifyWalletTopUp(claim!.id),
+    onSuccess: () => { toast.success('Top-up verified. The wallet was credited.'); setVerifyOpen(false); setFundsConfirmed(false); refresh(); },
+    // Typically a 422 because another admin already processed the claim: show the server's message and re-read the real state.
+    onError: (error: Error) => { toast.error(error.message); refresh(); },
+    onSettled: () => { actionLock.current = false; },
+  });
+
+  const decide = useMutation({
+    mutationFn: () => reasonMode === 'reject'
+      ? commercialBillingAdminApi.rejectWalletTopUp(claim!.id, reason.trim())
+      : commercialBillingAdminApi.reverseWalletTopUp(claim!.id, reason.trim()),
+    onSuccess: () => { toast.success(reasonMode === 'reject' ? 'Top-up rejected. Nothing was credited.' : 'Verification reversed.'); setReasonMode(null); setReason(''); refresh(); },
+    onError: (error: Error) => { toast.error(error.message); refresh(); },
+    onSettled: () => { actionLock.current = false; },
+  });
+
+  const run = (mutation: { mutate: () => void; isPending: boolean }) => {
+    if (actionLock.current || mutation.isPending) return;
+    actionLock.current = true;
+    mutation.mutate();
+  };
+
+  const viewProof = async () => {
+    if (!claim || proofLoading) return;
+    const id = claim.id;
+    const requestId = ++proofRequestRef.current;
+    if (proofUrlRef.current) URL.revokeObjectURL(proofUrlRef.current);
+    proofUrlRef.current = null;
+    setProof(null);
+    setProofError(null);
+    setProofLoading(true);
+    try {
+      const url = URL.createObjectURL(await commercialBillingAdminApi.walletTopUpProof(id));
+      if (requestId !== proofRequestRef.current || selectedRef.current !== id) {
+        URL.revokeObjectURL(url);
+        return;
+      }
+      proofUrlRef.current = url;
+      setProof({ id, url });
+    } catch (error) {
+      if (requestId === proofRequestRef.current && selectedRef.current === id) {
+        setProofError(error instanceof Error ? error.message : 'Proof could not be loaded.');
+      }
+    } finally {
+      if (requestId === proofRequestRef.current) setProofLoading(false);
+    }
+  };
+
+  const rows = list.data?.data ?? [];
+
+  return (
+    <div className="space-y-5" data-testid="wallet-topups">
+      <header>
+        <p className="text-xs font-bold uppercase tracking-[.18em] text-emerald-600">Platform Finance</p>
+        <h1 className="mt-1 text-2xl font-bold text-slate-900">Wallet Top-ups</h1>
+        <p className="mt-1 text-sm text-slate-500">Prepaid restaurants asking to add funds to their wallet. This is separate from weekly statement payments.</p>
+        <p className="mt-3 flex gap-2 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
+          <ShieldCheck className="h-4 w-4 shrink-0" />Submitted proof is evidence only. Verify only after confirming the money in OrderPilot&apos;s receiving account.
+        </p>
+      </header>
+
+      <div className="flex flex-wrap gap-2 rounded-2xl border bg-white p-3">
+        <div className="relative min-w-52 flex-1">
+          <Search className="absolute left-3 top-3 h-4 w-4 text-slate-400" />
+          <Input aria-label="Search top-ups" value={search} onChange={(event) => setSearch(event.target.value)} className="pl-9" placeholder="Transaction reference" />
+        </div>
+        <select aria-label="Filter top-up status" value={status} onChange={(event) => setStatus(event.target.value as WalletTopUpStatus | '')} className="rounded-xl border px-3 text-sm">
+          <option value="">All statuses</option>
+          {STATUSES.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+        </select>
+      </div>
+
+      <section className="overflow-x-auto rounded-2xl border bg-white">
+        <table className="min-w-[860px] w-full text-sm">
+          <thead className="bg-slate-50 text-left text-xs text-slate-500">
+            <tr>{['Restaurant', 'Amount', 'Method', 'Reference', 'Submitted', 'Status', 'Action'].map((header) => <th className="p-4 font-semibold" key={header}>{header}</th>)}</tr>
+          </thead>
+          <tbody>
+            {list.isLoading ? (
+              <tr><td colSpan={7} className="p-8 text-center"><Loader2 className="mx-auto animate-spin" aria-label="Loading top-ups" /></td></tr>
+            ) : list.isError ? (
+              <tr><td colSpan={7} className="p-8 text-center">Wallet top-ups could not be loaded. <button className="underline" onClick={() => list.refetch()}>Try again</button></td></tr>
+            ) : rows.length ? rows.map((row) => (
+              <tr key={row.id} className="border-t hover:bg-slate-50" data-testid="topup-claim-row">
+                <td className="p-4 font-medium">{row.business_name || 'Restaurant'}</td>
+                <td className="p-4">{amount(row)}</td>
+                <td className="p-4 capitalize">{method(row.payment_method)}</td>
+                <td className="p-4">{row.reference || '—'}</td>
+                <td className="p-4 text-xs">{date(row.submitted_at)}</td>
+                <td className="p-4"><StatusBadge value={row.status} /></td>
+                <td className="p-4"><Button size="sm" variant="outline" onClick={() => select(row.id)}>Review</Button></td>
+              </tr>
+            )) : (
+              <tr><td colSpan={7} className="p-8 text-center text-slate-500">{status === 'pending_verification' ? 'No wallet top-ups need checking.' : 'No wallet top-ups found.'}</td></tr>
+            )}
+          </tbody>
+        </table>
+      </section>
+
+      <div className="flex justify-end gap-2 text-sm">
+        <Button variant="outline" size="sm" disabled={page === 1} onClick={() => setPage(page - 1)}>Previous</Button>
+        <span className="py-2">Page {list.data?.meta.current_page || 1} of {list.data?.meta.last_page || 1}</span>
+        <Button variant="outline" size="sm" disabled={!list.data || page >= list.data.meta.last_page} onClick={() => setPage(page + 1)}>Next</Button>
+      </div>
+
+      <Sheet open={!!selectedId} onOpenChange={(open) => !open && close()}>
+        <SheetContent className="overflow-y-auto">
+          <SheetHeader>
+            <SheetTitle>Top-up review</SheetTitle>
+            <SheetDescription>{claim?.business_name || 'Loading top-up details'}</SheetDescription>
+          </SheetHeader>
+          {selected.isLoading ? <Loader2 className="mt-8 animate-spin" aria-label="Loading top-up" /> : selected.isError ? (
+            <p className="mt-6 text-sm text-rose-600">This top-up could not be loaded.</p>
+          ) : claim && (
+            <div className="space-y-5 pt-5">
+              <div className="grid grid-cols-2 gap-3 text-sm">
+                <Info label="Restaurant" value={claim.business_name} />
+                <Info label="Amount" value={amount(claim)} />
+                <Info label="Status" value={statusLabel(claim.status)} />
+                <Info label="Method" value={method(claim.payment_method)} />
+                <Info label="Reference" value={claim.reference || '—'} />
+                <Info label="Submitted" value={date(claim.submitted_at)} />
+                <Info label="Notes" value={claim.notes || 'None'} />
+              </div>
+              <History claim={claim} />
+              <section>
+                <h3 className="font-semibold">Proof</h3>
+                {claim.has_proof ? (
+                  <div className="mt-2 rounded-xl border p-3 text-sm">
+                    <Button size="sm" variant="outline" onClick={viewProof} disabled={proofLoading}>
+                      <Eye className="mr-1 h-4 w-4" />{proofLoading ? 'Loading proof…' : 'View Proof'}
+                    </Button>
+                    {proofError && <p className="mt-2 text-xs text-rose-600" role="alert">{proofError}</p>}
+                    {proof?.id === claim.id && (
+                      <div className="mt-3 h-72 overflow-hidden rounded border">
+                        {claim.proof_mime_type === 'application/pdf'
+                          ? <iframe title="Payment proof preview" src={proof.url} className="h-full w-full" />
+                          : <img src={proof.url} alt="Payment proof" className="h-full w-full object-contain" />}
+                      </div>
+                    )}
+                    <p className="mt-2 text-xs text-amber-700">Evidence only — confirm against the receiving account.</p>
+                  </div>
+                ) : <p className="text-sm text-slate-500">No proof attached.</p>}
+              </section>
+              {claim.status === 'pending_verification' && (
+                <div className="flex gap-2">
+                  <Button onClick={() => { setFundsConfirmed(false); setVerifyOpen(true); }}>Verify Payment</Button>
+                  <Button variant="destructive" onClick={() => { setReason(''); setReasonMode('reject'); }}>Reject</Button>
+                </div>
+              )}
+              {claim.status === 'verified' && <Button variant="destructive" onClick={() => { setReason(''); setReasonMode('reverse'); }}>Reverse Verification</Button>}
+            </div>
+          )}
+        </SheetContent>
+      </Sheet>
+
+      <Dialog open={verifyOpen} onOpenChange={(open) => !verify.isPending && setVerifyOpen(open)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Verify wallet top-up</DialogTitle>
+            <DialogDescription>
+              {claim ? `${claim.business_name} · ${amount(claim)} · ${method(claim.payment_method)}${claim.reference ? ` · Ref ${claim.reference}` : ''}` : ''}
+            </DialogDescription>
+          </DialogHeader>
+          <p className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
+            The uploaded proof alone is not confirmation of payment. Verifying credits the restaurant&apos;s wallet and cannot be repeated for this claim.
+          </p>
+          <label className="flex items-start gap-2 text-sm">
+            <input type="checkbox" className="mt-1" checked={fundsConfirmed} onChange={(event) => setFundsConfirmed(event.target.checked)} aria-label="I confirmed the funds were received" />
+            <span>I confirmed that {claim ? amount(claim) : 'this amount'} was actually received in OrderPilot&apos;s receiving account.</span>
+          </label>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setVerifyOpen(false)} disabled={verify.isPending}>Cancel</Button>
+            <Button disabled={!fundsConfirmed || verify.isPending || !claim} onClick={() => run(verify)}>
+              {verify.isPending ? 'Verifying…' : 'Verify and credit wallet'}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={!!reasonMode} onOpenChange={(open) => !open && !decide.isPending && (setReasonMode(null), setReason(''))}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>{reasonMode === 'reject' ? 'Reject wallet top-up' : 'Reverse verification'}</DialogTitle>
+            <DialogDescription>
+              {reasonMode === 'reject'
+                ? 'Rejecting does not credit the wallet. The restaurant can submit a new claim if needed.'
+                : 'Reversal removes this credit from the wallet through the ledger and may reduce the restaurant’s available balance, including funds held for open orders.'}
+            </DialogDescription>
+          </DialogHeader>
+          <label className="text-sm font-medium">Reason
+            <Input value={reason} onChange={(event) => setReason(event.target.value)} aria-label="Reason" maxLength={500} />
+          </label>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => { setReasonMode(null); setReason(''); }} disabled={decide.isPending}>Cancel</Button>
+            <Button variant="destructive" disabled={!reason.trim() || decide.isPending} onClick={() => run(decide)}>
+              {reasonMode === 'reject' ? 'Reject top-up' : 'Reverse verification'}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </div>
+  );
+}
+
+function StatusBadge({ value }: { value: WalletTopUpStatus }) {
+  return <Badge variant={value === 'verified' ? 'success' : value === 'pending_verification' ? 'warning' : value === 'reversed' ? 'secondary' : 'danger'}>{statusLabel(value)}</Badge>;
+}
+
+function Info({ label, value }: { label: string; value: string }) {
+  return <div><p className="text-xs text-slate-500">{label}</p><p className="font-medium capitalize">{value}</p></div>;
+}
+
+function History({ claim }: { claim: WalletTopUpClaim }) {
+  if (claim.status === 'verified') return <section className="text-sm"><h3 className="font-semibold">Verification history</h3><p>Verified at {date(claim.verified_at)}</p></section>;
+  if (claim.status === 'rejected') return <section className="text-sm"><h3 className="font-semibold">Rejection history</h3><p>Rejected at {date(claim.rejected_at)}</p><p className="text-slate-500">{claim.rejection_reason || 'No reason recorded.'}</p></section>;
+  if (claim.status === 'reversed') return <section className="text-sm"><h3 className="font-semibold">Reversal history</h3><p>Verified at {date(claim.verified_at)}</p><p>Reversed at {date(claim.reversed_at)}</p><p className="text-slate-500">{claim.reversal_reason || 'No reason recorded.'}</p></section>;
+  return null;
+}
