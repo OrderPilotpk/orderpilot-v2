@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { useInRouterContext, useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Eye, Loader2, Search, ShieldCheck } from 'lucide-react';
 import { toast } from 'sonner';
@@ -27,10 +28,17 @@ const amount = (claim: Pick<WalletTopUpClaim, 'amount_minor' | 'currency'>) =>
  * Prepaid wallet top-up claims. Verifying, rejecting and reversing only call the existing SuperAdmin endpoints: the server credits
  * the wallet (once), and this screen never changes a balance itself. Uploaded proof is evidence, never an automatic confirmation.
  */
-export function FinanceWalletTopUps() {
+function FinanceWalletTopUpsContent({
+  businessIdParam,
+  clearBusinessFilter,
+}: {
+  businessIdParam?: string;
+  clearBusinessFilter?: () => void;
+} = {}) {
   const queryClient = useQueryClient();
   const [search, setSearch] = useState('');
-  const [status, setStatus] = useState<WalletTopUpStatus | ''>('pending_verification');
+  // The general queue opens on claims that need checking; a restaurant's view opens on its whole history (every status).
+  const [status, setStatus] = useState<WalletTopUpStatus | ''>(businessIdParam ? '' : 'pending_verification');
   const [page, setPage] = useState(1);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [verifyOpen, setVerifyOpen] = useState(false);
@@ -70,9 +78,16 @@ export function FinanceWalletTopUps() {
   }, [clearProof]);
 
   useEffect(() => () => clearProof(), [clearProof]);
-  useEffect(() => { setPage(1); }, [search, status]);
+  // Arriving at another restaurant while mounted (e.g. browser history) shows that restaurant's full history from page 1.
+  const lastBusinessId = useRef(businessIdParam);
+  useEffect(() => {
+    if (lastBusinessId.current === businessIdParam) return;
+    lastBusinessId.current = businessIdParam;
+    if (businessIdParam) setStatus('');
+  }, [businessIdParam]);
+  useEffect(() => { setPage(1); }, [search, status, businessIdParam]);
 
-  const filters = { page, per_page: 20, status: status || undefined, search: search.trim() || undefined };
+  const filters = { page, per_page: 20, business_id: businessIdParam, status: status || undefined, search: search.trim() || undefined };
   const list = useQuery({ queryKey: ['finance-wallet-topups', filters], queryFn: () => commercialBillingAdminApi.walletTopUps(filters) });
   const selected = useQuery({ queryKey: ['finance-wallet-topup', selectedId], queryFn: () => commercialBillingAdminApi.walletTopUp(selectedId!), enabled: !!selectedId });
   const claim = selected.data;
@@ -134,6 +149,10 @@ export function FinanceWalletTopUps() {
   };
 
   const rows = list.data?.data ?? [];
+  const filteredName = businessIdParam ? rows.find((row) => row.business_id === businessIdParam)?.business_name : undefined;
+  const emptyMessage = businessIdParam
+    ? (status === 'pending_verification' ? 'No pending top-ups for this restaurant.' : 'No wallet top-ups found for this restaurant.')
+    : (status === 'pending_verification' ? 'No wallet top-ups need checking.' : 'No wallet top-ups found.');
 
   return (
     <div className="space-y-5" data-testid="wallet-topups">
@@ -145,6 +164,22 @@ export function FinanceWalletTopUps() {
           <ShieldCheck className="h-4 w-4 shrink-0" />Submitted proof is evidence only. Verify only after confirming the money in OrderPilot&apos;s receiving account.
         </p>
       </header>
+
+      {businessIdParam && (
+        <div className="flex items-center justify-between gap-3 rounded-xl border border-blue-200 bg-blue-50 px-4 py-2.5 text-xs text-blue-900" data-testid="topups-business-filter">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="font-semibold">Filtered for restaurant:</span>
+            {filteredName && <span className="font-semibold">{filteredName}</span>}
+            <code className="rounded bg-blue-100 px-1.5 py-0.5 font-mono">{businessIdParam}</code>
+            <span className="text-blue-800">This list shows claims, not wallet totals. The live balance is on the restaurant&apos;s Wallet tab.</span>
+          </div>
+          {clearBusinessFilter && (
+            <Button type="button" size="sm" variant="ghost" onClick={clearBusinessFilter} className="h-6 shrink-0 text-xs text-blue-700 hover:bg-blue-100">
+              Clear filter
+            </Button>
+          )}
+        </div>
+      )}
 
       <div className="flex flex-wrap gap-2 rounded-2xl border bg-white p-3">
         <div className="relative min-w-52 flex-1">
@@ -178,7 +213,7 @@ export function FinanceWalletTopUps() {
                 <td className="p-4"><Button size="sm" variant="outline" onClick={() => select(row.id)}>Review</Button></td>
               </tr>
             )) : (
-              <tr><td colSpan={7} className="p-8 text-center text-slate-500">{status === 'pending_verification' ? 'No wallet top-ups need checking.' : 'No wallet top-ups found.'}</td></tr>
+              <tr><td colSpan={7} className="p-8 text-center text-slate-500">{emptyMessage}</td></tr>
             )}
           </tbody>
         </table>
@@ -288,6 +323,21 @@ export function FinanceWalletTopUps() {
       </Dialog>
     </div>
   );
+}
+
+function FinanceWalletTopUpsWithRouter() {
+  const [searchParams, setSearchParams] = useSearchParams();
+  const businessIdParam = searchParams.get('business_id') || undefined;
+  const clearBusinessFilter = () => {
+    const next = new URLSearchParams(searchParams);
+    next.delete('business_id');
+    setSearchParams(next);
+  };
+  return <FinanceWalletTopUpsContent businessIdParam={businessIdParam} clearBusinessFilter={clearBusinessFilter} />;
+}
+
+export function FinanceWalletTopUps() {
+  return useInRouterContext() ? <FinanceWalletTopUpsWithRouter /> : <FinanceWalletTopUpsContent />;
 }
 
 function StatusBadge({ value }: { value: WalletTopUpStatus }) {

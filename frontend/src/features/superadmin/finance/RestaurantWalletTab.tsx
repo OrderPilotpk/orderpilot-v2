@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { AlertCircle, Loader2, RefreshCw } from 'lucide-react';
+import { Link } from 'react-router-dom';
+import { AlertCircle, ExternalLink, Loader2, RefreshCw } from 'lucide-react';
 import { Badge } from '../../../components/ui/badge';
 import { Button } from '../../../components/ui/button';
 import {
@@ -138,7 +139,16 @@ export function RestaurantWalletTab({ businessId }: { businessId: string }) {
       )}
 
       <section>
-        <h4 className="mb-2 text-sm font-semibold text-slate-900">Top-up history</h4>
+        <div className="mb-2 flex items-center justify-between gap-2">
+          <h4 className="text-sm font-semibold text-slate-900">Top-up history</h4>
+          <Link
+            to={`/admin/finance?section=wallet-topups&business_id=${encodeURIComponent(businessId)}`}
+            className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700 hover:underline"
+            data-testid="view-in-wallet-topups"
+          >
+            View in Wallet Top-ups <ExternalLink className="h-3 w-3" />
+          </Link>
+        </div>
         {topUpsQuery.isError ? (
           <ErrorBox message="Failed to load top-ups" onRetry={() => topUpsQuery.refetch()} />
         ) : (
