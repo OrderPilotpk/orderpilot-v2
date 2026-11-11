@@ -324,7 +324,7 @@ export function FinanceCosts() {
                 </div>
               )}
               <p className="text-[11px] text-slate-500 pt-1 border-t border-slate-100 leading-tight">
-                Calculated from metered managed-mode usage using versioned Gemini pricing. Not reconciled against a provider invoice.
+                OrderPilot&apos;s own AI spend: metered managed-mode calls priced from the versioned Gemini catalog and, when Bedrock pricing is enabled, the configured AWS Bedrock price list. Calls that cannot be priced are counted under Cost Not Calculated, not as zero. Not reconciled against a provider invoice.
               </p>
             </CardContent>
           </Card>
@@ -424,7 +424,7 @@ export function FinanceCosts() {
                 </div>
               )}
               <p className="text-[11px] text-slate-500 pt-1 border-t border-slate-100 leading-tight">
-                Calculated metered provider cost across managed, BYOK and unclassified calls.
+                Calculated metered provider cost across managed, BYOK and unclassified calls. Includes BYOK value, which is not an OrderPilot expense; use Managed AI Provider Cost for OrderPilot&apos;s own AI spend.
               </p>
             </CardContent>
           </Card>
@@ -441,7 +441,7 @@ export function FinanceCosts() {
             {unresolvedCalls === 0 && incompleteCalls === 0 && unclassifiedMinor === 0 && pkrUnconvertedCalls === 0 ? (
               <Badge variant="outline" className="border-emerald-200 bg-emerald-50 text-emerald-700 font-medium">
                 <CheckCircle2 className="h-3 w-3 mr-1" />
-                Authoritative (100% Calculated)
+                All Recorded Calls Calculated
               </Badge>
             ) : (
               <Badge variant="outline" className="border-amber-200 bg-amber-50 text-amber-700 font-medium">
@@ -497,9 +497,12 @@ export function FinanceCosts() {
       <div className="rounded-xl border border-sky-200/80 bg-sky-50/50 p-3.5 flex items-start gap-2.5 text-xs text-sky-900">
         <Info className="h-4 w-4 text-sky-600 mt-0.5 shrink-0" />
         <div className="space-y-0.5">
-          <p className="font-semibold">Authoritative Scope Notice</p>
+          <p className="font-semibold">Cost Coverage</p>
+          <p className="text-sky-700 text-[11px] leading-relaxed" data-testid="cost-coverage-notice">
+            Covers metered AI provider calls recorded by OrderPilot: Gemini, and AWS Bedrock (Nova and Claude models) when Bedrock pricing is enabled. Until then, and for any model or embedding call without a configured rate, those calls appear under Cost Not Calculated rather than as zero cost.
+          </p>
           <p className="text-sky-700 text-[11px] leading-relaxed">
-            Current authoritative cost tracking covers Gemini provider usage. Other platform operating expenses (such as WhatsApp transport or hosting infrastructure) are not yet represented in this cost ledger.
+            Not tracked in this ledger: WhatsApp transport, hosting and infrastructure, and other operating expenses.
           </p>
         </div>
       </div>
