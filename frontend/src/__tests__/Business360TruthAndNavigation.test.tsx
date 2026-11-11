@@ -458,6 +458,17 @@ describe('Business360TruthAndNavigation.test.tsx', () => {
     expect(container.textContent).toContain('Fees This Week');
     expect(container.textContent).toContain('Amount Due');
 
+    // Accrued fees are not debt; weekly dues are separate and survive a mode change; wallet money is not fees.
+    const hint = (id: string) => container.querySelector(`[data-testid="${id}"]`)?.textContent ?? '';
+    expect(container.textContent).toContain('An accrued fee is not necessarily unpaid.');
+    expect(hint('b360-fees-hint')).toContain('not necessarily unpaid');
+    expect(hint('b360-due-hint')).toContain('Unpaid finalized weekly bills only');
+    const note = hint('b360-billing-note');
+    expect(note).toContain('even after a restaurant moves to prepaid billing');
+    expect(note).toContain('wallet top-ups are the restaurant');
+    expect(note).toContain('not fees');
+    expect(note).toContain('wallet commissions collected');
+
     const financeCta = container.querySelector('a[href*="/admin/finance?section=restaurants"]');
     expect(financeCta).not.toBeNull();
     expect(financeCta?.getAttribute('href')).toBe(

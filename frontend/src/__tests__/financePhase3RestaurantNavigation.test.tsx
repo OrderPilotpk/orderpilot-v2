@@ -21,7 +21,7 @@ vi.mock('../features/superadmin/api/commercialBillingAdminApi', async (importOri
       verifyWalletTopUp: vi.fn(), rejectWalletTopUp: vi.fn(), reverseWalletTopUp: vi.fn(),
       payments: vi.fn(), payment: vi.fn(), statements: vi.fn(), paymentProof: vi.fn(),
       verifyPayment: vi.fn(), rejectPayment: vi.fn(), reversePayment: vi.fn(),
-      restaurantWallet: vi.fn(), restaurantWalletTransactions: vi.fn(),
+      restaurantWallet: vi.fn(), restaurantWalletTransactions: vi.fn(), restaurantWalletSummary: vi.fn(),
     },
   };
 });
@@ -327,6 +327,7 @@ describe('Restaurant wallet tab navigation', () => {
   it('links to the restaurant\'s Wallet Top-ups history', async () => {
     api.restaurantWallet.mockResolvedValue({ billing_mode: 'prepaid_payg', is_prepaid: true, wallet: { currency: 'PKR', balance_minor: 0, reserved_minor: 0, available_minor: 0 } });
     api.restaurantWalletTransactions.mockResolvedValue({ data: [], meta: meta(0) } as never);
+    api.restaurantWalletSummary.mockResolvedValue({ business_id: 'biz-1', period: { start: '', end: '', semantics: '[start,end)' }, currency: 'PKR', net_topups_received: { minor: 0, formatted: 'Rs. 0.00', currency: 'PKR' }, net_commissions_collected: { minor: 0, formatted: 'Rs. 0.00', currency: 'PKR' } });
     wrap(<RestaurantWalletTab businessId="biz-1" />, '/admin/finance?section=restaurants&business_id=biz-1&detail_tab=wallet');
 
     const link = await screen.findByRole('link', { name: /View in Wallet Top-ups/ });

@@ -429,6 +429,18 @@ export interface RestaurantWallet {
   wallet: { currency: string; balance_minor: number; reserved_minor: number; available_minor: number };
 }
 
+/**
+ * One restaurant's wallet flows posted in a UTC [start,end) period, aggregated by the server from the whole ledger.
+ * Top-ups are restaurant funds, not revenue; commissions are fees already included in accrued fees. Neither is a sum to add.
+ */
+export interface RestaurantWalletPeriodSummary {
+  business_id: string;
+  period: { start: string; end: string; semantics: string };
+  currency: string;
+  net_topups_received: Money;
+  net_commissions_collected: Money;
+}
+
 export type WalletTransactionType = 'credit' | 'reservation' | 'reservation_adjustment' | 'release' | 'debit' | 'reversal';
 
 /** One wallet ledger row for the SuperAdmin. Contains no customer, proof or actor details. */
@@ -456,6 +468,7 @@ const WALLET_TOPUPS = '/superadmin/commercial-billing/wallet-topups';
 export const commercialBillingAdminApi = {
   walletTopUps: async (filters: WalletTopUpFilters = {}) => apiClient<{ data: WalletTopUpClaim[]; meta: Page<WalletTopUpClaim>['meta'] }>(`${WALLET_TOPUPS}?${query({ ...filters })}`),
   restaurantWallet: async (businessId: string) => (await apiClient<{ data: RestaurantWallet }>(`/superadmin/commercial-billing/businesses/${businessId}/wallet`)).data,
+  restaurantWalletSummary: async (businessId: string, period: { period_start: string; period_end: string }) => (await apiClient<{ data: RestaurantWalletPeriodSummary }>(`/superadmin/commercial-billing/businesses/${businessId}/wallet/summary?${query(period)}`)).data,
   restaurantWalletTransactions: async (businessId: string, filters: { page?: number; per_page?: number } = {}) => apiClient<{ data: RestaurantWalletTransaction[]; meta: Page<RestaurantWalletTransaction>['meta'] }>(`/superadmin/commercial-billing/businesses/${businessId}/wallet/transactions?${query({ per_page: 20, ...filters })}`),
   walletTopUp: async (id: string) => (await apiClient<{ data: WalletTopUpClaim }>(`${WALLET_TOPUPS}/${id}`)).data,
   walletTopUpProof: (id: string) => apiBlob(`${WALLET_TOPUPS}/${id}/proof`),

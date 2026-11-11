@@ -93,22 +93,7 @@ final class CommercialAdminReadService
      */
     private function prepaidWalletSummary(Carbon $start, Carbon $end): array
     {
-        $inPeriod = fn (string $column) => fn ($query) => $query->where($column, '>=', $start)->where($column, '<', $end);
-
-        $sumLedger = fn (string $type, string $sourceType): int => (int) WalletTransaction::withoutGlobalScopes()
-            ->where('type', $type)->where('source_type', $sourceType)
-            ->where($inPeriod('created_at'))->sum('amount_minor');
-
-        // A reversal row is dated by its own posting time; the row it undoes tells us which flow (top-up or commission) it belongs to.
-        $sumReversals = fn (string $originalType, string $sourceType): int => (int) DB::table('wallet_transactions as r')
-            ->join('wallet_transactions as o', 'o.id', '=', 'r.reverses_transaction_id')
-            ->where('r.type', WalletTransaction::TYPE_REVERSAL)->where('o.type', $originalType)->where('o.source_type', $sourceType)
-            ->where($inPeriod('r.created_at'))->sum('r.amount_minor');
-
-        $netTopUps = $sumLedger(WalletTransaction::TYPE_CREDIT, WalletService::SOURCE_TOPUP)
-            - $sumReversals(WalletTransaction::TYPE_CREDIT, WalletService::SOURCE_TOPUP);
-        $netCommissions = $sumLedger(WalletTransaction::TYPE_DEBIT, WalletService::SOURCE_ORDER)
-            - $sumReversals(WalletTransaction::TYPE_DEBIT, WalletService::SOURCE_ORDER);
+        ['net_topups_minor' => $netTopUps, 'net_commissions_minor' => $netCommissions] = $this->walletLedgerNets($start, $end);
 
         $totals = BusinessWallet::withoutGlobalScopes()
             ->selectRaw('COUNT(*) as wallets, COALESCE(SUM(balance_minor), 0) as balance, COALESCE(SUM(reserved_minor), 0) as reserved')
@@ -123,6 +108,62 @@ final class CommercialAdminReadService
             'current_reserved' => $this->money($reserved),
             'current_available' => $this->money($balance - $reserved),
             'wallet_count' => (int) ($totals->wallets ?? 0),
+        ];
+    }
+
+    /**
+     * Read-only prepaid wallet period totals for ONE restaurant, with exactly the ledger rules of the platform summary
+     * (see prepaidWalletSummary): UTC [start,end) by posting time, reversals in the period they were posted, pending and
+     * rejected top-ups never counted (they never reach the ledger). Top-ups are restaurant funds, not revenue; commissions
+     * are fees already included in accrued fees, so neither is to be added to accrual figures. Default period: this month.
+     *
+     * @param  array<string, mixed>  $filters
+     * @return array<string, mixed>
+     */
+    public function restaurantWalletPeriodSummary(Business $business, array $filters = []): array
+    {
+        $timezone = config('app.timezone', 'UTC');
+        $start = ! empty($filters['period_start']) ? Carbon::parse($filters['period_start'])->utc() : Carbon::now($timezone)->startOfMonth()->utc();
+        $end = ! empty($filters['period_end']) ? Carbon::parse($filters['period_end'])->utc() : $start->copy()->addMonth();
+        ['net_topups_minor' => $netTopUps, 'net_commissions_minor' => $netCommissions] = $this->walletLedgerNets($start, $end, (string) $business->id);
+
+        return [
+            'business_id' => (string) $business->id,
+            'period' => ['start' => $start->toIso8601String(), 'end' => $end->toIso8601String(), 'semantics' => '[start,end)'],
+            'currency' => WalletService::CURRENCY,
+            'net_topups_received' => $this->money($netTopUps, WalletService::CURRENCY),
+            'net_commissions_collected' => $this->money($netCommissions, WalletService::CURRENCY),
+        ];
+    }
+
+    /**
+     * Net wallet ledger flows posted in [start,end), for every wallet or only one restaurant's.
+     *  - net top-ups: top-up credits minus reversals of top-up credits.
+     *  - net commissions: order debits minus reversals of order debits.
+     * A reversal row is dated by its own posting time; the row it undoes tells which flow it belongs to.
+     *
+     * @return array{net_topups_minor: int, net_commissions_minor: int}
+     */
+    private function walletLedgerNets(Carbon $start, Carbon $end, ?string $businessId = null): array
+    {
+        $inPeriod = fn (string $column) => fn ($query) => $query->where($column, '>=', $start)->where($column, '<', $end);
+
+        $sumLedger = fn (string $type, string $sourceType): int => (int) WalletTransaction::withoutGlobalScopes()
+            ->when($businessId !== null, fn ($query) => $query->where('business_id', $businessId))
+            ->where('type', $type)->where('source_type', $sourceType)
+            ->where($inPeriod('created_at'))->sum('amount_minor');
+
+        $sumReversals = fn (string $originalType, string $sourceType): int => (int) DB::table('wallet_transactions as r')
+            ->join('wallet_transactions as o', 'o.id', '=', 'r.reverses_transaction_id')
+            ->when($businessId !== null, fn ($query) => $query->where('r.business_id', $businessId)->where('o.business_id', $businessId))
+            ->where('r.type', WalletTransaction::TYPE_REVERSAL)->where('o.type', $originalType)->where('o.source_type', $sourceType)
+            ->where($inPeriod('r.created_at'))->sum('r.amount_minor');
+
+        return [
+            'net_topups_minor' => $sumLedger(WalletTransaction::TYPE_CREDIT, WalletService::SOURCE_TOPUP)
+                - $sumReversals(WalletTransaction::TYPE_CREDIT, WalletService::SOURCE_TOPUP),
+            'net_commissions_minor' => $sumLedger(WalletTransaction::TYPE_DEBIT, WalletService::SOURCE_ORDER)
+                - $sumReversals(WalletTransaction::TYPE_DEBIT, WalletService::SOURCE_ORDER),
         ];
     }
 

@@ -625,7 +625,7 @@ export function Business360DetailPage() {
             <div className="flex items-center justify-between border-b border-brand-border/60 pb-3">
               <div>
                 <h2 className="text-base font-bold text-brand-navy">OrderPilot Billing Summary</h2>
-                <p className="text-xs text-brand-muted">Commercial fee accruals & receivables overview</p>
+                <p className="text-xs text-brand-muted">Fees accrued on orders and weekly bills still owed. An accrued fee is not necessarily unpaid.</p>
               </div>
               <a
                 href={`/admin/finance?section=restaurants&business_id=${business.id}&detail_tab=overview`}
@@ -690,6 +690,7 @@ export function Business360DetailPage() {
                         ? `Rs. ${(commercialData.overview.current_week.estimated_fee.minor / 100).toFixed(2)}`
                         : '—')}
                   </span>
+                  <span className="mt-1 block text-[10px] text-brand-muted" data-testid="b360-fees-hint">Accrued on completed orders, not necessarily unpaid</span>
                 </div>
 
                 <div className="bg-amber-50 p-3 rounded-xl border border-amber-200">
@@ -700,6 +701,7 @@ export function Business360DetailPage() {
                         ? `Rs. ${(commercialData.overview.receivables.amount_due.minor / 100).toFixed(2)}`
                         : '—')}
                   </span>
+                  <span className="mt-1 block text-[10px] text-amber-800" data-testid="b360-due-hint">Unpaid finalized weekly bills only</span>
                 </div>
 
                 <div className="bg-rose-50 p-3 rounded-xl border border-rose-200">
@@ -710,8 +712,16 @@ export function Business360DetailPage() {
                         ? `Rs. ${(commercialData.overview.receivables.overdue.minor / 100).toFixed(2)}`
                         : '—')}
                   </span>
+                  <span className="mt-1 block text-[10px] text-rose-800">Weekly bills past their due date</span>
                 </div>
               </div>
+            )}
+            {!isCommercialLoading && !isCommercialError && (
+              <p className="text-[11px] text-brand-muted" data-testid="b360-billing-note">
+                Weekly bills due stay here even after a restaurant moves to prepaid billing. Prepaid fees are collected from the wallet
+                as orders complete; wallet top-ups are the restaurant&apos;s own funds, not fees. See Finance → Restaurant Billing → Wallet
+                for wallet commissions collected and the balance.
+              </p>
             )}
           </div>
 
