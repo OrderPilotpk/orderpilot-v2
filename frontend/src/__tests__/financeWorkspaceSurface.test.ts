@@ -28,6 +28,9 @@ describe('Finance workspace foundation', () => {
     expect(financePage).toContain('<TabsContent value="payments"><FinancePayments /></TabsContent>');
     expect(financePage).toContain(": 'overview'");
     expect(financePage).toContain('value={activeSection}');
-    expect(financePage).toContain('setSearchParams({ section })');
+    // Switching sections starts from the section alone; only a restaurant filter between claim queues is carried over.
+    expect(financePage).toContain("new URLSearchParams({ section: to })");
+    expect(financePage).toContain("restaurantScopedSections: readonly FinanceSection[] = ['payments', 'wallet-topups']");
+    expect(financePage).toContain('setSearchParams(financeSectionParams(searchParams, activeSection, section as FinanceSection))');
   });
 });

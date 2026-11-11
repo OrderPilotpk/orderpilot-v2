@@ -7,6 +7,17 @@
 
 ## 📜 DECISION RECORDS
 
+### ADR-068: SuperAdmin Finance Phase 3 — Restaurant-Scoped Claim Queues and Reporting Boundaries
+- **Status**: `ACTIVE`
+- **Valid-From**: 2026-11-11
+- **Scope**: Frontend navigation, filtering and labelling only (`FinanceWalletTopUps`, `FinancePayments`, `FinancePage`, `RestaurantWalletTab`). No backend, schema, wallet mutation, pricing, settlement, RBAC or tenant-access change.
+- **Restaurant scope**: `/admin/finance?section=wallet-topups&business_id=<id>` passes `business_id` to the existing `GET superadmin/commercial-billing/wallet-topups` filter and opens on **all statuses** (full history). Without `business_id` the queue still defaults to `pending_verification`. The restaurant is part of the React Query key; changing it resets pagination; Clear filter removes only `business_id`.
+- **Section switching**: Tab changes start from `?section=<to>` alone. `business_id` is carried only between the restaurant-scoped claim queues `payments` and `wallet-topups`; restaurant-sheet params (`detail_tab`), periods and other filters never leak into another section. Each switch is a history entry.
+- **Labelling**: The `payments` section is "Weekly Payments" (legacy weekly statement payments); prepaid wallet top-ups are only in "Wallet Top-ups".
+- **Reporting rule**: Verified top-up credits are advance customer funding, not OrderPilot revenue. `CommercialAdminReadService::prepaidWalletSummary` already reports net verified top-ups (ledger credits minus credit reversals dated by their own posting time; pending/rejected never reach the ledger) and net PAYG commissions (order debits minus debit reversals) for a `[start,end)` ledger-posting period, separate from weekly collections. It was reused unchanged.
+- **Known limitation (deferred)**: There is no restaurant-specific period summary endpoint, so the restaurant-filtered Wallet Top-ups view shows claims only and deliberately no totals; totals are never derived from a paginated page. The restaurant's live balance/reserved/available is on its Wallet tab. Separately, the platform Overview's "OrderPilot Fees"/billable-order accrual and account-limit exposure count prepaid wallet-settled `OrderBillingEntry` rows as well — to be corrected in a later phase.
+- **Validation**: `financePhase3RestaurantNavigation.test.tsx` 14 tests; 19 Finance-related frontend test files 213 tests passed; `npm run build` (tsc + Vite) passed.
+
 ### ADR-067: Restaurant-to-OrderPilot Commercial Payment Lifecycle
 - **Status**: `ACTIVE`
 - **Valid-From**: 2026-10-02

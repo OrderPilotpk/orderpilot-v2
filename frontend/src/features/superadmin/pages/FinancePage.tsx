@@ -15,11 +15,22 @@ type FinanceSection = (typeof financeSections)[number];
 const sectionLabels: Record<FinanceSection, string> = {
   overview: 'Overview',
   restaurants: 'Restaurant Billing',
-  payments: 'Payments',
+  payments: 'Weekly Payments',
   'wallet-topups': 'Wallet Top-ups',
   costs: 'Costs',
   setup: 'Setup',
 };
+
+// Claim queues that can be narrowed to one restaurant. Only between these is a restaurant filter carried over.
+const restaurantScopedSections: readonly FinanceSection[] = ['payments', 'wallet-topups'];
+
+/** The next URL for a section switch: the section alone, plus business_id only when moving between restaurant-scoped queues. */
+export function financeSectionParams(current: URLSearchParams, from: FinanceSection, to: FinanceSection): URLSearchParams {
+  const next = new URLSearchParams({ section: to });
+  const businessId = current.get('business_id');
+  if (businessId && restaurantScopedSections.includes(from) && restaurantScopedSections.includes(to)) next.set('business_id', businessId);
+  return next;
+}
 
 export function FinancePage() {
   const [searchParams, setSearchParams] = useSearchParams();
@@ -36,7 +47,7 @@ export function FinancePage() {
         primaryAction={<Badge variant="outline" className="border-emerald-300 bg-emerald-50 text-xs font-semibold text-emerald-700">Internal</Badge>}
       />
 
-      <Tabs value={activeSection} onValueChange={(section) => setSearchParams({ section })}>
+      <Tabs value={activeSection} onValueChange={(section) => setSearchParams(financeSectionParams(searchParams, activeSection, section as FinanceSection))}>
         <div className="overflow-x-auto pb-1">
           <TabsList className="min-w-max justify-start bg-slate-100/80">
             {financeSections.map((section) => <TabsTrigger key={section} value={section}>{sectionLabels[section]}</TabsTrigger>)}
