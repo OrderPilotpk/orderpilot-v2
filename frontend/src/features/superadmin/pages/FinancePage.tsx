@@ -43,7 +43,7 @@ export function FinancePage() {
     <div className="space-y-5">
       <AdminHeader
         title="Finance"
-        subtitle="Revenue, restaurant billing, payments, and OrderPilot operating costs in one place."
+        subtitle="Weekly billing, prepaid wallets, payments, and metered AI provider costs in one place."
         primaryAction={<Badge variant="outline" className="border-emerald-300 bg-emerald-50 text-xs font-semibold text-emerald-700">Internal</Badge>}
       />
 

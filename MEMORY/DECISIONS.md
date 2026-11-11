@@ -7,6 +7,14 @@
 
 ## 📜 DECISION RECORDS
 
+### ADR-071: Finance Costs Coverage and Setup Billing-Type Grouping (Finance Phase 5)
+- **Status**: `ACTIVE`
+- **Valid-From**: 2026-11-11
+- **Scope**: Wording and grouping only in `FinanceCosts`, `FinanceSetup`, `ReceivingAccountsSection`, `FinancePage`. No calculation, API, pricing control, version history, restriction, receiving-account or billing-rule change.
+- **Costs coverage (verified)**: `/superadmin/ai/overview` sums priced (`cost_status = calculated`, finalized) `ai_provider_calls` by `provider_mode` (managed / business_api = BYOK / unclassified). Gemini calls are priced from the versioned Gemini catalog. Bedrock Converse calls (Nova, Claude) are recorded with the same metering and priced from `config('ai.bedrock.pricing.rates')` (AWS price list `aws-bedrock-price-list-2026-10-30`) only when `AI_BEDROCK_PRICING_ENABLED` is true (default false in config and both deploy workflows); otherwise they stay `unresolved`. Models or embedding calls without a configured rate (e.g. Titan embeddings) also stay unresolved. Unresolved calls are counted in "Cost Not Calculated", never as zero. The total card includes BYOK value, which is not an OrderPilot expense. WhatsApp transport, hosting and other operating expenses are not in this ledger.
+- **Setup grouping**: "Legacy Weekly Billing" (fee template, bills and payment terms, reminders), "Prepaid PAYG Billing" (versioned PAYG pricing) and "Shared by Both Billing Types" (receiving accounts, account protection, policy history). Verified: the default template only prices restaurants not made prepaid on approval; receiving accounts also gate which wallet top-up methods are offered; PAYG pricing changes are written to the same policy audit; account exposure is weekly debt only (ADR-069).
+- **Deferred**: The Costs page cannot show whether Bedrock pricing is currently enabled (the overview API does not expose the flag), so the wording is conditional. No legacy subscription/plan labels exist in the Finance components; `PlansBillingPage` (outside Finance, read-only, mock feature matrix) was not changed.
+
 ### ADR-070: Restaurant-Level Prepaid Wallet Period Totals (Finance Phase 4B)
 - **Status**: `ACTIVE`
 - **Valid-From**: 2026-11-11
