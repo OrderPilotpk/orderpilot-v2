@@ -10,6 +10,7 @@ import { WalletBillingSettings } from '../features/settings/components/WalletBil
 import { BillingModeSwitch } from '../features/settings/components/BillingModeSwitch';
 import { AppShell } from '../components/layout/AppShell';
 import type { AccessStatus } from '../types';
+import { authApi } from '../api/auth.api';
 
 vi.mock('../features/settings/api/walletBillingApi', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../features/settings/api/walletBillingApi')>();
@@ -379,5 +380,90 @@ describe('the wallet screen', () => {
     openRestaurant('b', 'owner', access());
     view.rerender(<QueryClientProvider client={client}><MemoryRouter><WalletBillingSettings /></MemoryRouter></QueryClientProvider>);
     await waitFor(() => expect(screen.getByTestId('wallet-balance').textContent).toBe('Rs. 9,999.00'));
+  });
+});
+
+describe('the wallet warning follows a top-up verified elsewhere', () => {
+  const me = vi.mocked(authApi.me);
+  const funded = () => access({ wallet_state: 'sufficient', reason_code: 'PREPAID_FUNDED', paid_features_restricted: false, new_ai_orders_permitted: true });
+  // What /auth/me reports: every membership of the user, each with its own access status.
+  const meReports = (...entries: Array<[string, AccessStatus]>) => ({ businesses: entries.map(([id, status]) => ({ id, role: 'owner', access: status })) }) as any;
+  const banner = () => screen.queryByTestId('wallet-banner');
+  let visibility: DocumentVisibilityState = 'visible';
+  const setVisibility = (state: DocumentVisibilityState) => {
+    visibility = state;
+    document.dispatchEvent(new Event('visibilitychange'));
+  };
+  const walletPage = (client = new QueryClient({ defaultOptions: { queries: { retry: false } } })) => (
+    <QueryClientProvider client={client}>
+      <MemoryRouter initialEntries={['/settings']}>
+        <Routes><Route element={<AppShell />}><Route path="/settings" element={<WalletBillingSettings />} /></Route></Routes>
+      </MemoryRouter>
+    </QueryClientProvider>
+  );
+
+  beforeEach(() => {
+    visibility = 'visible';
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => visibility });
+  });
+
+  it('opening the wallet re-reads the access status once, so verified sufficient funds clear the warning', async () => {
+    openRestaurant('a', 'owner', access());
+    me.mockResolvedValue(meReports(['a', funded()]));
+    render(walletPage());
+    expect(banner()).not.toBeNull(); // the stored status from login still says insufficient
+
+    await waitFor(() => expect(banner()).toBeNull());
+    expect(me).toHaveBeenCalledTimes(1);
+    await new Promise((r) => setTimeout(r, 60));
+    expect(me).toHaveBeenCalledTimes(1); // no polling
+  });
+
+  it('keeps the warning while funds stay insufficient, clears it on return after verification, and brings it back when funds are held', async () => {
+    openRestaurant('a', 'owner', access());
+    me.mockResolvedValue(meReports(['a', access()]));
+    render(walletPage());
+    await waitFor(() => expect(me).toHaveBeenCalledTimes(1));
+    expect(banner()).not.toBeNull();
+    const overviewCalls = api.getOverview.mock.calls.length;
+
+    // The owner leaves the tab while a SuperAdmin verifies the transfer: nothing is fetched while away.
+    setVisibility('hidden');
+    expect(me).toHaveBeenCalledTimes(1);
+
+    me.mockResolvedValue(meReports(['a', funded()]));
+    setVisibility('visible');
+    await waitFor(() => expect(banner()).toBeNull());
+    expect(me).toHaveBeenCalledTimes(2);
+    await waitFor(() => expect(api.getOverview.mock.calls.length).toBeGreaterThan(overviewCalls)); // the wallet is re-read too
+
+    // Later the available funds no longer cover an order (for example held for open orders): the warning returns on the next visit.
+    setVisibility('hidden');
+    me.mockResolvedValue(meReports(['a', access({ wallet_state: 'insufficient', reason_code: 'PREPAID_TOP_UP_REQUIRED' })]));
+    setVisibility('visible');
+    await waitFor(() => expect(banner()).not.toBeNull());
+    expect(me).toHaveBeenCalledTimes(3);
+  });
+
+  it('a status that arrives after switching restaurants is never shown for the other restaurant', async () => {
+    let resolveA!: (value: unknown) => void;
+    me.mockImplementationOnce(() => new Promise((r) => { resolveA = r; }) as any);
+    openRestaurant('a', 'owner', access());
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const view = render(walletPage(client));
+    await waitFor(() => expect(me).toHaveBeenCalledTimes(1));
+
+    // Switch to B (still insufficient) before A's answer comes back; B's own re-read also says insufficient.
+    me.mockResolvedValue(meReports(['b', access()]));
+    openRestaurant('b', 'owner', access());
+    view.rerender(walletPage(client));
+    await waitFor(() => expect(me).toHaveBeenCalledTimes(2));
+
+    // A's late answer says A is funded: it must not replace B's status, so B keeps its warning.
+    resolveA(meReports(['a', funded()]));
+    await new Promise((r) => setTimeout(r, 30));
+    expect(useWorkspaceStore.getState().currentWorkspace.id).toBe('b');
+    expect(useWorkspaceStore.getState().businesses.map((b) => b.id)).toEqual(['b']);
+    expect(banner()).not.toBeNull();
   });
 });

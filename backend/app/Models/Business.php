@@ -12,6 +12,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Database\Eloquent\SoftDeletes;
+use Illuminate\Support\Facades\DB;
 
 class Business extends Model
 {
@@ -75,13 +76,22 @@ class Business extends Model
     }
 
     /**
-     * True when the business has had an AI budget top-up applied (i.e. they have paid).
+     * True when the business has paid OrderPilot money that still stands, for SuperAdmin trial reporting only:
+     *  - a legacy AI budget top-up entry, or
+     *  - a prepaid wallet top-up a SuperAdmin verified that is still verified. Pending and rejected claims were never
+     *    funds, and a reversed verification is money that was not received, so none of those count.
+     * Spending the wallet down does not undo the payment: whether the wallet can fund new AI orders is a separate state
+     * (BusinessAccessPolicy wallet_state). Access control (isTrialExpired) and the trial date are not affected.
      */
     public function hasPaidTopUp(): bool
     {
         return $this->aiBudgetEntries()
             ->where('entry_type', BusinessAiBudgetEntry::ENTRY_TYPE_TOP_UP)
-            ->exists();
+            ->exists()
+            || DB::table('wallet_topups')
+                ->where('business_id', $this->id)
+                ->where('status', WalletTopUp::STATUS_VERIFIED)
+                ->exists();
     }
 
     /**
@@ -143,12 +153,17 @@ class Business extends Model
             });
     }
 
-    /** Trial-expired businesses that have not paid via an AI budget top-up (super admin display). */
+    /** Trial-expired businesses with no standing payment (see hasPaidTopUp), for SuperAdmin display and counts. */
     public function scopeTrialExpiredUnpaid(Builder $query): Builder
     {
         return $query->trialExpired()
             ->whereDoesntHave('aiBudgetEntries', function ($q) {
                 $q->where('entry_type', BusinessAiBudgetEntry::ENTRY_TYPE_TOP_UP);
+            })
+            ->whereNotExists(function ($q) {
+                $q->select(DB::raw(1))->from('wallet_topups')
+                    ->whereColumn('wallet_topups.business_id', 'businesses.id')
+                    ->where('wallet_topups.status', WalletTopUp::STATUS_VERIFIED);
             });
     }
 

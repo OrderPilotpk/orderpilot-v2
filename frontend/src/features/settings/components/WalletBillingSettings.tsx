@@ -130,6 +130,29 @@ export function WalletBillingSettings() {
     }
   };
 
+  // A SuperAdmin verifies top-ups elsewhere, so the access status behind the shell's wallet warning can be out of date. It is re-read
+  // once when this screen opens (or another restaurant's wallet opens) and once each time the owner comes back to this tab, never on a
+  // timer. The answer is applied only if the same restaurant is still open (useAccessStatus), and the warning then follows the server:
+  // it clears when verified available funds are sufficient and stays while they are not, including funds held for open orders.
+  useEffect(() => {
+    if (!workspaceId) return;
+    refreshAccess().catch(() => undefined);
+  }, [workspaceId, refreshAccess]);
+
+  useEffect(() => {
+    if (!workspaceId) return;
+    const onReturn = () => {
+      if (document.visibilityState !== 'visible') return;
+      void Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['wallet-overview', workspaceId] }),
+        queryClient.invalidateQueries({ queryKey: ['wallet-topups', workspaceId] }),
+        refreshAccess().catch(() => undefined),
+      ]);
+    };
+    document.addEventListener('visibilitychange', onReturn);
+    return () => document.removeEventListener('visibilitychange', onReturn);
+  }, [workspaceId, queryClient, refreshAccess]);
+
   if (overview.isLoading) {
     return <div className="py-12 flex justify-center text-slate-400"><Loader2 className="w-5 h-5 animate-spin" aria-label="Loading wallet" /></div>;
   }
