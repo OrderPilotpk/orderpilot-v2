@@ -44,6 +44,49 @@ export function FinanceRestaurantBilling() {
     return getFinancePeriodRange(period, urlStart, urlEnd);
   }, [period, urlStart, urlEnd]);
 
+  // Period selection writes period/start/end into the URL and keeps every other param (business_id, detail_tab, filters),
+  // so an open restaurant stays open and its Wallet tab totals follow the same period. Each change is a history entry.
+  const [customStart, setCustomStart] = useState(urlStart);
+  const [customEnd, setCustomEnd] = useState(urlEnd);
+  const [customError, setCustomError] = useState<string | null>(null);
+  useEffect(() => {
+    // Browser back/forward: the inputs follow the URL.
+    setCustomStart(urlStart);
+    setCustomEnd(urlEnd);
+  }, [urlStart, urlEnd]);
+
+  const updatePeriod = (newPeriod: string, startVal?: string, endVal?: string) => {
+    const next = new URLSearchParams(searchParams);
+    next.set('period', newPeriod);
+    if (newPeriod === 'custom' && startVal && endVal) {
+      next.set('start', startVal);
+      next.set('end', endVal);
+    } else {
+      next.delete('start');
+      next.delete('end');
+    }
+    setCustomError(null);
+    setSearchParams(next);
+  };
+
+  const handleApplyCustom = () => {
+    if (!customStart || !customEnd) {
+      setCustomError('Both start and end dates are required.');
+      return;
+    }
+    if (new Date(customStart) >= new Date(customEnd)) {
+      setCustomError('End date must be after start date.');
+      return;
+    }
+    updatePeriod('custom', customStart, customEnd);
+  };
+
+  const handleResetPeriod = () => {
+    setCustomStart('');
+    setCustomEnd('');
+    updatePeriod('current');
+  };
+
   // Restaurant Filters state
   const [search, setSearch] = useState(searchParams.get('search') || '');
   const [debouncedSearch, setDebouncedSearch] = useState(search);
@@ -67,6 +110,12 @@ export function FinanceRestaurantBilling() {
   const [collectionStatus, setCollectionStatus] = useState('');
   const [statementPage, setStatementPage] = useState(1);
   const [selectedBillTarget, setSelectedBillTarget] = useState<{ businessId: string; statementId: string } | null>(null);
+
+  // A new period starts both lists from their first page.
+  useEffect(() => {
+    setPage(1);
+    setStatementPage(1);
+  }, [range.period_start, range.period_end]);
 
   // Debounce restaurant search
   useEffect(() => {
@@ -189,12 +238,23 @@ export function FinanceRestaurantBilling() {
     <div className="space-y-5">
       {/* Activity Period & Global Actions Indicator */}
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3 shadow-sm">
-        <div className="flex items-center gap-2 text-xs">
+        <div className="flex flex-wrap items-center gap-2 text-xs">
           <Calendar className="h-4 w-4 text-slate-500" />
           <span className="font-semibold text-slate-700">Activity Period:</span>
-          <span className="text-slate-900 font-medium">{range.label}</span>
+          <span className="text-slate-900 font-medium" data-testid="restaurant-billing-period-label">{range.label}</span>
           <span className="text-slate-400">·</span>
-          <span className="text-slate-500">Activity columns reflect this period</span>
+          <span className="text-slate-500">Activity columns and wallet period totals reflect this period</span>
+          <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Activity period">
+            <Button type="button" size="sm" variant={period === 'current' ? 'default' : 'outline'} onClick={() => updatePeriod('current')} className="h-7 text-xs font-medium">
+              Current Month
+            </Button>
+            <Button type="button" size="sm" variant={period === 'previous' ? 'default' : 'outline'} onClick={() => updatePeriod('previous')} className="h-7 text-xs font-medium">
+              Previous Month
+            </Button>
+            <Button type="button" size="sm" variant={period === 'custom' ? 'default' : 'outline'} onClick={() => updatePeriod('custom', customStart, customEnd)} className="h-7 text-xs font-medium">
+              Custom Range
+            </Button>
+          </div>
         </div>
 
         {/* Secondary Action: Browse Weekly Bills */}
@@ -213,6 +273,18 @@ export function FinanceRestaurantBilling() {
           Browse Weekly Bills
         </Button>
       </div>
+
+      {period === 'custom' && (
+        <div className="flex flex-wrap items-center gap-3 rounded-lg border border-slate-200 bg-slate-50/80 p-3 text-xs" data-testid="restaurant-billing-custom-range">
+          <span className="text-slate-600 font-medium">Select Range:</span>
+          <Input type="date" aria-label="Period start date" value={customStart} onChange={(e) => setCustomStart(e.target.value)} className="h-8 w-36 bg-white text-xs" />
+          <span className="text-slate-400">to</span>
+          <Input type="date" aria-label="Period end date" value={customEnd} onChange={(e) => setCustomEnd(e.target.value)} className="h-8 w-36 bg-white text-xs" />
+          <Button type="button" size="sm" onClick={handleApplyCustom} className="h-8 text-xs">Apply Range</Button>
+          <Button type="button" size="sm" variant="ghost" onClick={handleResetPeriod} className="h-8 text-xs text-slate-500">Reset</Button>
+          {customError && <span className="text-rose-600" role="alert">{customError}</span>}
+        </div>
+      )}
 
       {/* Filter Bar */}
       <div className="flex flex-wrap items-center gap-2.5 rounded-xl border border-slate-200 bg-white p-3.5 shadow-sm">

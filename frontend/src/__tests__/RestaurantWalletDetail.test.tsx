@@ -16,6 +16,7 @@ vi.mock('../features/superadmin/api/commercialBillingAdminApi', async (importOri
       accountLimit: vi.fn(),
       restaurantWallet: vi.fn(),
       restaurantWalletTransactions: vi.fn(),
+      restaurantWalletSummary: vi.fn(),
       walletTopUps: vi.fn(),
       statements: vi.fn(),
       payments: vi.fn(),
@@ -39,6 +40,15 @@ const tx = (id: string, type: string, extra: Record<string, unknown> = {}) => ({
   id, type, amount_minor: 0, balance_delta_minor: 0, reserved_delta_minor: 0, balance_after_minor: 0, currency: 'PKR',
   source_type: null, source_id: null, order_number: null, reference: null, reverses_transaction_id: null, reason: null,
   created_at: '2026-10-02T10:00:00Z', ...extra,
+});
+
+const rs = (minor: number) => ({ minor, formatted: `${minor < 0 ? '-' : ''}Rs. ${(Math.abs(minor) / 100).toFixed(2)}`, currency: 'PKR' });
+const periodSummary = (topUps: number, commissions: number, businessId = 'biz-1') => ({
+  business_id: businessId,
+  period: { start: '2026-10-01T00:00:00+00:00', end: '2026-11-01T00:00:00+00:00', semantics: '[start,end)' },
+  currency: 'PKR',
+  net_topups_received: rs(topUps),
+  net_commissions_collected: rs(commissions),
 });
 
 const prepaid = {
@@ -85,6 +95,7 @@ describe('Restaurant billing detail: wallet visibility', () => {
     api.orders.mockResolvedValue({ data: [], meta: meta(0) } as never);
     api.walletTopUps.mockResolvedValue({ data: [], meta: meta(0) });
     api.restaurantWalletTransactions.mockResolvedValue({ data: [], meta: meta(0) });
+    api.restaurantWalletSummary.mockResolvedValue(periodSummary(0, 0));
   });
 
   afterEach(() => {
@@ -92,12 +103,12 @@ describe('Restaurant billing detail: wallet visibility', () => {
     container.remove();
   });
 
-  const render = async (tab = 'overview') => {
+  const render = async (tab = 'overview', extra = '') => {
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
     await act(async () => {
       root.render(
         <QueryClientProvider client={queryClient}>
-          <MemoryRouter initialEntries={[`/admin/finance?detail_tab=${tab}`]}>
+          <MemoryRouter initialEntries={[`/admin/finance?detail_tab=${tab}${extra}`]}>
             <Routes>
               <Route path="/admin/finance" element={<RestaurantBillingDetailSheet businessId="biz-1" onClose={() => {}} />} />
             </Routes>
@@ -211,6 +222,62 @@ describe('Restaurant billing detail: wallet visibility', () => {
     expect(text()).toContain('Failed to load top-ups');
     expect(text()).toContain('Failed to load wallet transactions');
     expect(byId('wallet-balance')).toContain('PKR 0');
+  });
+
+  it('Wallet tab shows period totals for the Restaurant Billing period from the URL, beside the live position', async () => {
+    api.restaurantWallet.mockResolvedValue(prepaid);
+    api.restaurantWalletSummary.mockResolvedValue(periodSummary(120000, 4500));
+    await render('wallet', '&section=restaurants&business_id=biz-1&period=custom&start=2026-10-01&end=2026-10-31');
+
+    // The custom range is inclusive of its end day, so the API gets the exclusive UTC end of 1 Nov.
+    expect(api.restaurantWalletSummary).toHaveBeenCalledWith('biz-1', {
+      period_start: '2026-10-01T00:00:00.000Z',
+      period_end: '2026-11-01T00:00:00.000Z',
+    });
+    expect(byId('wallet-period-label')).toContain('2026-10-01 to 2026-10-31');
+    expect(byId('wallet-period-topups')).toContain('Rs. 1200.00');
+    expect(byId('wallet-period-commissions')).toContain('Rs. 45.00');
+    const totals = byId('wallet-period-totals');
+    expect(totals).toContain('not OrderPilot revenue');
+    expect(totals).toContain('Already part of accrued fees');
+    // The live position, top-up history and ledger are all still there.
+    expect(byId('wallet-balance')).toContain('PKR 9,700');
+    expect(document.querySelector('[data-testid="wallet-topups-table"]')).not.toBeNull();
+    expect(document.querySelector('[data-testid="wallet-transactions-table"]')).not.toBeNull();
+  });
+
+  it('Wallet tab period totals default to the current UTC month and show an empty note when nothing was posted', async () => {
+    api.restaurantWallet.mockResolvedValue(prepaid);
+    await render('wallet');
+
+    const now = new Date();
+    const start = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1)).toISOString();
+    const end = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1)).toISOString();
+    expect(api.restaurantWalletSummary).toHaveBeenCalledWith('biz-1', { period_start: start, period_end: end });
+    expect(byId('wallet-period-label')).toContain('Current Month');
+    expect(byId('wallet-period-empty')).toContain('No wallet top-ups or commissions were posted in this period.');
+  });
+
+  it('Wallet tab shows negative period totals as they are (a later reversal), never clamped', async () => {
+    api.restaurantWallet.mockResolvedValue(prepaid);
+    api.restaurantWalletSummary.mockResolvedValue(periodSummary(-100000, -3000));
+    await render('wallet');
+    expect(byId('wallet-period-topups')).toContain('-Rs. 1000.00');
+    expect(byId('wallet-period-commissions')).toContain('-Rs. 30.00');
+    expect(document.querySelector('[data-testid="wallet-period-empty"]')).toBeNull();
+  });
+
+  it('Wallet tab shows a period totals error with retry, independently of the live position', async () => {
+    api.restaurantWallet.mockResolvedValue(prepaid);
+    api.restaurantWalletSummary.mockRejectedValueOnce(new Error('boom')).mockResolvedValue(periodSummary(5000, 0));
+    await render('wallet');
+
+    expect(text()).toContain('Failed to load period totals');
+    expect(byId('wallet-balance')).toContain('PKR 9,700');
+    const retry = [...document.querySelectorAll('[data-testid="wallet-period-totals"] button')].find((b) => b.textContent?.includes('Retry'))!;
+    await act(async () => { (retry as HTMLButtonElement).click(); });
+    for (let i = 0; i < 4; i++) await act(async () => { await new Promise((r) => setTimeout(r, 20)); });
+    expect(byId('wallet-period-topups')).toContain('Rs. 50.00');
   });
 
   it('Wallet tab shows an error when the wallet summary cannot be loaded', async () => {

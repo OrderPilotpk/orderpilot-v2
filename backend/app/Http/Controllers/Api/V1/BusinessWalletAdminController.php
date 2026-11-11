@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api\V1;
 
 use App\Domain\CommercialBilling\BillingModeService;
+use App\Domain\CommercialBilling\CommercialAdminReadService;
 use App\Domain\CommercialBilling\Wallet\WalletService;
 use App\Domain\CommercialBilling\Wallet\WalletTopUpReadService;
 use App\Http\Controllers\Controller;
@@ -19,6 +20,7 @@ class BusinessWalletAdminController extends Controller
         private readonly BillingModeService $modes,
         private readonly WalletService $wallet,
         private readonly WalletTopUpReadService $read,
+        private readonly CommercialAdminReadService $reports,
     ) {}
 
     public function show(Business $business): JsonResponse
@@ -30,6 +32,14 @@ class BusinessWalletAdminController extends Controller
             'is_prepaid' => $mode === BusinessBillingMode::MODE_PREPAID,
             'wallet' => $this->wallet->summary((string) $business->id),
         ]);
+    }
+
+    /** Net top-ups received and net PAYG commissions collected by this restaurant in a UTC [period_start, period_end) window. */
+    public function summary(Request $request, Business $business): JsonResponse
+    {
+        $data = $request->validate(['period_start' => ['nullable', 'date'], 'period_end' => ['nullable', 'date', 'after:period_start']]);
+
+        return ApiResponse::success($this->reports->restaurantWalletPeriodSummary($business, $data));
     }
 
     public function transactions(Request $request, Business $business): JsonResponse

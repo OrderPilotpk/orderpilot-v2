@@ -63,6 +63,7 @@ import {
   AccountProtectionSettingsSection,
 } from './AccountProtectionSection';
 import { WeeklyBillDetailDialog } from './WeeklyBillDetailDialog';
+import { getFinancePeriodRange } from './financePeriod';
 import { BillingModeBadge, RestaurantWalletTab, WalletPositionCards } from './RestaurantWalletTab';
 
 interface RestaurantBillingDetailSheetProps {
@@ -104,6 +105,15 @@ export function RestaurantBillingDetailSheet({ businessId, onClose }: Restaurant
     enabled: !!businessId,
   });
   const walletData = walletQuery.data;
+
+  // The Restaurant Billing activity period (URL period/start/end), so the Wallet tab's period totals match the list.
+  const periodParam = searchParams.get('period') || 'current';
+  const periodStartParam = searchParams.get('start') || '';
+  const periodEndParam = searchParams.get('end') || '';
+  const activityPeriod = useMemo(
+    () => getFinancePeriodRange(periodParam, periodStartParam, periodEndParam),
+    [periodParam, periodStartParam, periodEndParam],
+  );
 
   // Selected Order for drawer
   const [selectedOrderId, setSelectedOrderId] = useState<string | null>(null);
@@ -229,7 +239,7 @@ export function RestaurantBillingDetailSheet({ businessId, onClose }: Restaurant
                   }}
                 />
               )}
-              {activeTab === 'wallet' && <RestaurantWalletTab businessId={businessId} />}
+              {activeTab === 'wallet' && <RestaurantWalletTab businessId={businessId} period={activityPeriod} />}
               {activeTab === 'settings' && businessData && (
                 <DetailSettingsTab
                   businessId={businessId}

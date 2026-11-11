@@ -7,6 +7,16 @@
 
 ## 📜 DECISION RECORDS
 
+### ADR-070: Restaurant-Level Prepaid Wallet Period Totals (Finance Phase 4B)
+- **Status**: `ACTIVE`
+- **Valid-From**: 2026-11-11
+- **Scope**: New read-only `GET /api/v1/superadmin/commercial-billing/businesses/{business}/wallet/summary?period_start&period_end` (same SuperAdmin group, same validation as `overview`), the Restaurant Wallet tab, and Business 360 wording. No wallet writes, checkout, settlement, payment verification, account limits, pricing, schema or routes outside this one GET.
+- **One rule set**: `CommercialAdminReadService::walletLedgerNets(start, end, ?businessId)` is the single ledger aggregation used by both the platform `prepaid_wallet` summary (unscoped, results unchanged) and `restaurantWalletPeriodSummary` (scoped). Net top-ups = top-up credits − reversals of top-up credits; net commissions = order debits − reversals of order debits; UTC `[start,end)` by posting time; a reversal counts in the period it was posted and may make a period negative; pending/rejected claims never reach the ledger. The restaurant scope filters both the ledger rows and both sides of the reversal join by `business_id`. Default period: current UTC month.
+- **Response**: `business_id`, `period {start,end,semantics}`, `currency`, `net_topups_received`, `net_commissions_collected` (money objects). Deliberately no live balance or weekly figures, so nothing is summed with them.
+- **UI**: The Wallet tab's "Selected period" section uses the Restaurant Billing activity period (URL `period`/`start`/`end` via `getFinancePeriodRange`, passed by `RestaurantBillingDetailSheet`; current month when absent). Query key `['admin-restaurant-wallet-summary', businessId, period_start, period_end]`. Live position, top-up history and ledger are unchanged. Business 360 keeps its labels and adds hints: accrued fees are not necessarily unpaid, Amount Due/Overdue are weekly bills only and persist after a switch to prepaid, top-ups are restaurant funds and wallet commissions live in Finance → Restaurant Billing → Wallet.
+- **Period picker**: Restaurant Billing has its own Current Month / Previous Month / Custom Range selector (same `getFinancePeriodRange` and validation as the Overview). It writes `period`/`start`/`end` while keeping every other param (`business_id`, `detail_tab`, filters), pushes a history entry per change (back/forward restore the period and custom inputs), and resets both list pages to 1. Switching Finance tabs still starts from the section alone (ADR-068, unchanged), so the period resets to the current month when moving between sections by tab. The detail sheet is modal, so in the UI the period is chosen with the sheet closed or arrives through the URL/history; an open restaurant stays open across any period change.
+- **Validation**: `SuperAdminRestaurantWalletSummaryTest` 7 tests / 40 assertions; 10 related backend suites 116 tests passed; 14 affected frontend files 149 tests passed; `npm run build` passed.
+
 ### ADR-069: Prepaid Wallet-Path Orders Are Never Weekly Account Exposure (Finance Phase 4A)
 - **Status**: `ACTIVE`
 - **Valid-From**: 2026-11-11

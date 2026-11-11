@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import { AlertCircle, ExternalLink, Loader2, RefreshCw } from 'lucide-react';
@@ -12,6 +12,7 @@ import {
   type WalletTopUpClaim,
   type WalletTransactionType,
 } from '../api/commercialBillingAdminApi';
+import { getFinancePeriodRange } from './financePeriod';
 
 const MODE_LABEL = { prepaid_payg: 'Prepaid PAYG', legacy_weekly: 'Legacy Weekly Billing' } as const;
 
@@ -89,10 +90,59 @@ function ErrorBox({ message, onRetry }: { message: string; onRetry: () => void }
 
 const when = (iso: string | null) => (iso ? new Date(iso).toLocaleString() : '—');
 
+type ReportingPeriod = { period_start: string; period_end: string; label: string };
+
+/**
+ * Net wallet flows for the selected period, aggregated by the server over the whole ledger (never from a page of rows).
+ * Shown beside, never added to, accrued fees or weekly bills.
+ */
+function WalletPeriodTotals({ businessId, period }: { businessId: string; period: ReportingPeriod }) {
+  const summaryQuery = useQuery({
+    queryKey: ['admin-restaurant-wallet-summary', businessId, period.period_start, period.period_end],
+    queryFn: () => commercialBillingAdminApi.restaurantWalletSummary(businessId, { period_start: period.period_start, period_end: period.period_end }),
+  });
+  const summary = summaryQuery.data;
+  const empty = summary && summary.net_topups_received.minor === 0 && summary.net_commissions_collected.minor === 0;
+
+  const cell = (label: string, value: string, testId: string, hint: string) => (
+    <div className="rounded-xl border border-slate-200 bg-white p-4">
+      <div className="text-xs font-semibold uppercase tracking-wider text-slate-500">{label}</div>
+      <div className="mt-2 text-xl font-bold text-slate-900" data-testid={testId}>{value}</div>
+      <p className="mt-1 text-xs text-slate-500">{hint}</p>
+    </div>
+  );
+
+  return (
+    <section data-testid="wallet-period-totals">
+      <div className="mb-2 flex flex-wrap items-center gap-2">
+        <h4 className="text-sm font-semibold text-slate-900">Selected period</h4>
+        <Badge variant="outline" className="border-slate-200 bg-slate-50 text-[10px] font-medium text-slate-600" data-testid="wallet-period-label">{period.label}</Badge>
+        <span className="text-[11px] text-slate-500">UTC, by ledger posting date</span>
+      </div>
+      {summaryQuery.isLoading ? (
+        <div className="flex justify-center p-6"><Loader2 className="h-5 w-5 animate-spin text-slate-400" aria-label="Loading period totals" /></div>
+      ) : summaryQuery.isError || !summary ? (
+        <ErrorBox message="Failed to load period totals" onRetry={() => summaryQuery.refetch()} />
+      ) : (
+        <>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            {cell('Top-ups Received (net)', summary.net_topups_received.formatted, 'wallet-period-topups',
+              'Verified top-ups minus reversals posted in this period. Restaurant funds, not OrderPilot revenue.')}
+            {cell('PAYG Commissions Collected (net)', summary.net_commissions_collected.formatted, 'wallet-period-commissions',
+              'Order fees charged to the wallet minus reversals. Already part of accrued fees, not extra revenue.')}
+          </div>
+          {empty && <p className="mt-2 text-xs text-slate-500" data-testid="wallet-period-empty">No wallet top-ups or commissions were posted in this period.</p>}
+        </>
+      )}
+    </section>
+  );
+}
+
 /** Read-only wallet tab: position, top-up history and the wallet ledger. Verification stays in the Wallet Top-ups queue. */
-export function RestaurantWalletTab({ businessId }: { businessId: string }) {
+export function RestaurantWalletTab({ businessId, period }: { businessId: string; period?: ReportingPeriod }) {
   const [topUpPage, setTopUpPage] = useState(1);
   const [txPage, setTxPage] = useState(1);
+  const reportingPeriod = useMemo(() => period ?? getFinancePeriodRange('current'), [period]);
 
   const walletQuery = useQuery({
     queryKey: ['admin-restaurant-wallet', businessId],
@@ -137,6 +187,8 @@ export function RestaurantWalletTab({ businessId }: { businessId: string }) {
           <WalletPositionCards wallet={walletQuery.data.wallet} />
         </>
       )}
+
+      <WalletPeriodTotals businessId={businessId} period={reportingPeriod} />
 
       <section>
         <div className="mb-2 flex items-center justify-between gap-2">

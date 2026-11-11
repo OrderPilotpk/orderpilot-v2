@@ -176,6 +176,7 @@ Route::prefix('v1')->group(function () {
                 Route::get('businesses/{business}', [CommercialBillingAdminController::class, 'business']);
                 Route::get('businesses/{business}/wallet', [BusinessWalletAdminController::class, 'show']);
                 Route::get('businesses/{business}/wallet/transactions', [BusinessWalletAdminController::class, 'transactions']);
+                Route::get('businesses/{business}/wallet/summary', [BusinessWalletAdminController::class, 'summary']);
                 Route::patch('businesses/{business}/billing-status', [CommercialBillingAdminController::class, 'updateStatus']);
                 Route::get('businesses/{business}/account-limit', [CommercialBillingAdminController::class, 'accountLimit']);
                 Route::patch('businesses/{business}/account-limit', [CommercialBillingAdminController::class, 'updateAccountLimit']);
