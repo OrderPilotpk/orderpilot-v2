@@ -109,6 +109,12 @@ describe('Finance Overview prepaid wallet section', () => {
     expect(section).toContain('not added to the weekly totals');
     expect(section).not.toMatch(/Revenue\s*\(/i);
     expect(byId('kpi-wallet-topups')).not.toContain('Rs. 300.00');
+
+    // Accrued OrderPilot Fees already include prepaid commissions, so the two must never be read as additive revenue.
+    expect(byId('kpi-accrued-fees-scope')).toContain('weekly and prepaid restaurants');
+    expect(byId('kpi-accrued-fees-scope')).toContain('Includes the prepaid wallet commissions below');
+    expect(byId('kpi-wallet-commissions-scope')).toContain('included in OrderPilot Fees, not extra revenue');
+    expect(section).toContain('never add them to it');
   });
 
   it('labels wallet balances as current and unaffected by the date selector', async () => {
