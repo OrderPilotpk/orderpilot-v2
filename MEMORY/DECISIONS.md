@@ -7,6 +7,16 @@
 
 ## 📜 DECISION RECORDS
 
+### ADR-069: Prepaid Wallet-Path Orders Are Never Weekly Account Exposure (Finance Phase 4A)
+- **Status**: `ACTIVE`
+- **Valid-From**: 2026-11-11
+- **Scope**: `CommercialAccountExposureService::calculateExposure` (read-only exposure used by account limits, restriction checks, the SuperAdmin Account Protection panel and the tenant overview) and Finance Overview labels. No change to checkout, holds, settlement, refunds, statements, payment verification, ledger writes, schema or routes.
+- **Root cause**: Exposure counted every `charged` `OrderBillingEntry` without a statement item as unbilled weekly debt. Wallet-path orders never get a statement item (`CommercialStatementService::entriesForPeriod` excludes them), so each wallet-collected prepaid fee — and any adjustment on such an entry — accumulated as phantom debt, could push a prepaid restaurant to `limit_exceeded` and make it restrictable.
+- **Rule**: An entry is excluded from unbilled fees, and its entry-linked adjustments from unbilled adjustments, when a `wallet_reservations` row exists for (`business_id`, `restaurant_order`, order id) — the same historical evidence as `entriesForPeriod` and `WalletService::orderIsOnWalletPath`, valid whether the hold was settled, released or refunded and independent of the restaurant's current billing mode. Weekly-era orders have no hold, so their unbilled fees and all finalized unpaid statements (including ones reopened after a switch to prepaid, e.g. by a reversed collection) remain exposure. Adjustments on open statements are unchanged.
+- **Reporting**: `accrued_gross_fee`/`billable_orders` intentionally keep prepaid fees (fees earned, not cash). `prepaid_wallet.net_commissions_collected` is the cash already collected for that subset, so the Overview now states it is included in OrderPilot Fees and must never be added to it. Top-ups remain customer funds; weekly collections remain separate.
+- **Deferred**: Tenant `CommercialReadService` `estimated_charges`/`current_week.estimated_fee` also include wallet-path fees (an accrual; only the weekly owner screen shows them, and prepaid owners see the wallet screen instead). The admin businesses list accrual columns likewise include prepaid fees. No per-restaurant period wallet summary exists. PostgreSQL-specific tests were not run for this read-only change; the SQL mirrors `entriesForPeriod`.
+- **Validation**: `PrepaidWalletExposureTest` 6 tests / 45 assertions (4 fail on the previous service, 2 preservation tests pass on both); 15 related commercial/wallet suites 167 tests passed; affected frontend 9 files / 102 tests passed; `npm run build` passed.
+
 ### ADR-068: SuperAdmin Finance Phase 3 — Restaurant-Scoped Claim Queues and Reporting Boundaries
 - **Status**: `ACTIVE`
 - **Valid-From**: 2026-11-11

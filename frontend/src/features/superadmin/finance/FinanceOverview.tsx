@@ -218,7 +218,7 @@ export function FinanceOverview() {
             <div className="text-2xl font-bold tracking-tight text-slate-900" data-testid="kpi-accrued-fees">
               {overview?.accrued_gross_fee?.formatted || 'Rs. 0.00'}
             </div>
-            <p className="mt-1 text-xs text-slate-500">Order fees accrued from billable orders (not cash received)</p>
+            <p className="mt-1 text-xs text-slate-500" data-testid="kpi-accrued-fees-scope">Order fees accrued from billable orders of weekly and prepaid restaurants (not cash received). Includes the prepaid wallet commissions below.</p>
             <div className="mt-3 flex items-center gap-2 border-t border-slate-100 pt-2 text-[11px] text-slate-600">
               <span>{overview?.billable_orders ?? 0} orders</span>
               <span>·</span>
@@ -312,7 +312,7 @@ export function FinanceOverview() {
       <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm" data-testid="prepaid-wallet-section">
         <div className="border-b border-slate-100 pb-3">
           <h3 className="text-sm font-semibold text-slate-900">Prepaid Wallets (PAYG)</h3>
-          <p className="text-xs text-slate-500">Separate from weekly bills. These figures are not added to the weekly totals above.</p>
+          <p className="text-xs text-slate-500">Separate from weekly bills. These figures are not added to the weekly totals above, and prepaid commissions are already part of OrderPilot Fees, so never add them to it.</p>
         </div>
 
         <div className="mt-4 grid grid-cols-1 gap-4 md:grid-cols-2">
@@ -334,7 +334,7 @@ export function FinanceOverview() {
             <div className="mt-1 text-xl font-bold tracking-tight text-slate-900" data-testid="kpi-wallet-commissions">
               {prepaid?.net_commissions_collected?.formatted || 'Rs. 0.00'}
             </div>
-            <p className="mt-1 text-xs text-slate-500">Wallet charges for completed orders minus reversals. Held funds are not counted.</p>
+            <p className="mt-1 text-xs text-slate-500" data-testid="kpi-wallet-commissions-scope">Wallet charges for completed orders minus reversals. Held funds are not counted. Cash already collected from fees included in OrderPilot Fees, not extra revenue.</p>
           </div>
         </div>
 

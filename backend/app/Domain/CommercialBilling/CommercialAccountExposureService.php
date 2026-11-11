@@ -2,11 +2,13 @@
 
 namespace App\Domain\CommercialBilling;
 
+use App\Domain\CommercialBilling\Wallet\WalletService;
 use App\Models\BillingAdjustment;
 use App\Models\Business;
 use App\Models\BusinessBillingStatement;
 use App\Models\CommercialBillingAccountControl;
 use App\Models\OrderBillingEntry;
+use Illuminate\Support\Facades\DB;
 
 final class CommercialAccountExposureService
 {
@@ -33,13 +35,18 @@ final class CommercialAccountExposureService
             ->where('outstanding_minor', '>', 0)
             ->sum('outstanding_minor');
 
+        // Unbilled weekly debt is a charged fee that a future weekly statement can still bill. An order on the prepaid wallet
+        // path never can (CommercialStatementService::entriesForPeriod excludes it by the same rule), so it is not exposure.
         $unbilledFeeMinor = (int) OrderBillingEntry::withoutGlobalScopes()
             ->where('business_id', $business->id)
             ->where('billing_status', OrderBillingEntry::STATUS_CHARGED)
             ->where('currency', $currency)
             ->whereDoesntHave('statementItem')
+            ->whereNotExists(fn ($wallet) => $this->walletPathEvidence($wallet))
             ->sum('fee_amount_minor');
 
+        // An adjustment on a wallet-path entry can never reach a statement either (statements only pull adjustments of the
+        // entries they bill), so it is excluded with its entry. Adjustments on an open statement still count.
         $unbilledAdjustmentsMinor = (int) BillingAdjustment::withoutGlobalScopes()
             ->where('business_id', $business->id)
             ->where('currency', $currency)
@@ -48,7 +55,8 @@ final class CommercialAccountExposureService
                     $stmt->where('statement_status', BusinessBillingStatement::STATUS_OPEN);
                 })->orWhereHas('entry', function ($entry) {
                     $entry->where('billing_status', OrderBillingEntry::STATUS_CHARGED)
-                        ->whereDoesntHave('statementItem');
+                        ->whereDoesntHave('statementItem')
+                        ->whereNotExists(fn ($wallet) => $this->walletPathEvidence($wallet));
                 });
             })
             ->sum('amount_minor');
@@ -64,6 +72,20 @@ final class CommercialAccountExposureService
             'unbilled_accrued_minor' => $unbilledAccruedMinor,
             'exposure_minor' => $exposureMinor,
         ];
+    }
+
+    /**
+     * Historical evidence that an order was on the prepaid wallet path: funds were held for it at acceptance. It is the
+     * same rule as CommercialStatementService::entriesForPeriod and WalletService::orderIsOnWalletPath, and it holds
+     * whatever happened to the hold afterwards (settled, released, refunded) and whatever the restaurant's current billing
+     * mode is. Weekly-billed orders never have a hold, so they stay exposure even after a switch to prepaid.
+     */
+    private function walletPathEvidence($query): void
+    {
+        $query->select(DB::raw(1))->from('wallet_reservations')
+            ->whereColumn('wallet_reservations.business_id', 'order_billing_entries.business_id')
+            ->where('wallet_reservations.source_type', WalletService::SOURCE_ORDER)
+            ->whereRaw('wallet_reservations.source_id = CAST(order_billing_entries.restaurant_order_id AS VARCHAR(64))');
     }
 
     /**
