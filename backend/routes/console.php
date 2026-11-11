@@ -89,3 +89,17 @@ Schedule::command('subscription:process-lifecycle')
     ->withoutOverlapping(30)
     ->onOneServer()
     ->name('subscription-lifecycle-processing');
+
+Schedule::command('billing:process-notification-outbox')
+    ->everyFiveMinutes()
+    ->timezone(config('app.timezone'))
+    ->withoutOverlapping(10)
+    ->onOneServer()
+    ->name('billing-process-notification-outbox');
+
+Schedule::command('billing:reconcile-notification-outbox')
+    ->hourly()
+    ->timezone(config('app.timezone'))
+    ->withoutOverlapping(15)
+    ->onOneServer()
+    ->name('billing-reconcile-notification-outbox');

@@ -1111,6 +1111,8 @@ class SuperAdminController extends Controller
                     'trial_ends_at' => $subscription->trial_ends_at,
                 ])->save();
 
+                event(new \App\Domain\Billing\Events\MonthlyTrialStartedEvent($subscription, $approvalAt, $actorId));
+
                 return ['business' => $business->fresh(), 'contract' => $contract, 'subscription' => $subscription->fresh(), 'already_approved' => false];
             });
         } catch (LogicException $exception) {

@@ -79,6 +79,11 @@ class AppServiceProvider extends ServiceProvider
             KnowledgeIndexer::class,
             NativeKnowledgeIndexer::class
         );
+
+        $this->app->singleton(
+            \App\Domain\Billing\Contracts\BillingNotificationTransportInterface::class,
+            \App\Domain\Billing\Transports\NullBillingNotificationTransport::class
+        );
     }
 
     /**
@@ -86,6 +91,11 @@ class AppServiceProvider extends ServiceProvider
      */
     public function boot(): void
     {
+        \Illuminate\Support\Facades\Event::listen(
+            \App\Domain\Billing\Events\BillingDomainEventInterface::class,
+            \App\Domain\Billing\Listeners\QueueBillingNotificationListener::class
+        );
+
         // Default ceiling for the whole API: a logged-in client (by its token) gets 600 requests a minute, which
         // is far above what a dashboard or kitchen screen polls; anything without a token is counted by address.
         \Illuminate\Support\Facades\RateLimiter::for('api', function (\Illuminate\Http\Request $request) {

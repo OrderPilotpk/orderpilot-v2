@@ -76,6 +76,8 @@ final class CommercialPaymentService
                     $key,
                 );
 
+                event(new \App\Domain\Billing\Events\PpoPaymentSubmittedEvent($payment, now(), $actorId));
+
                 return $payment;
             });
         } catch (QueryException $exception) {
@@ -183,7 +185,10 @@ final class CommercialPaymentService
                 ['status' => CommercialPayment::STATUS_VERIFIED, 'allocations' => $normalized->all()],
             );
 
-            return $payment->fresh(['allocations.statement']);
+            $freshPayment = $payment->fresh(['allocations.statement']);
+            event(new \App\Domain\Billing\Events\PpoPaymentVerifiedEvent($freshPayment, now(), $actorId));
+
+            return $freshPayment;
         });
     }
 
@@ -211,7 +216,10 @@ final class CommercialPaymentService
             ]);
             $this->audit->record($payment->business_id, 'payment_rejected', $payment, 'user', $actorId, $reason, $payment->external_reference, ['status' => CommercialPayment::STATUS_PENDING], ['status' => CommercialPayment::STATUS_REJECTED]);
 
-            return $payment->fresh();
+            $freshPayment = $payment->fresh();
+            event(new \App\Domain\Billing\Events\PpoPaymentRejectedEvent($freshPayment, $reason, now(), $actorId));
+
+            return $freshPayment;
         });
     }
 
@@ -249,7 +257,10 @@ final class CommercialPaymentService
             }
             $this->audit->record($payment->business_id, 'payment_reversed', $payment, 'user', $actorId, $reason, $payment->external_reference, ['status' => CommercialPayment::STATUS_VERIFIED], ['status' => CommercialPayment::STATUS_REVERSED]);
 
-            return $payment->fresh(['allocations.statement']);
+            $freshPayment = $payment->fresh(['allocations.statement']);
+            event(new \App\Domain\Billing\Events\PpoPaymentReversedEvent($freshPayment, $reason, now(), $actorId));
+
+            return $freshPayment;
         });
     }
 

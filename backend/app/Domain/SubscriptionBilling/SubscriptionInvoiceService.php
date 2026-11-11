@@ -414,6 +414,8 @@ final class SubscriptionInvoiceService
                     'policy_version' => $policyVersion,
                 ] + ($supersedesInvoiceId !== null ? ['supersedes_invoice_id' => $supersedesInvoiceId] : []));
 
+                event(new \App\Domain\Billing\Events\MonthlyInvoiceIssuedEvent($invoice, $issuedAt, $actorId));
+
                 return $invoice;
             });
         } catch (QueryException $exception) {

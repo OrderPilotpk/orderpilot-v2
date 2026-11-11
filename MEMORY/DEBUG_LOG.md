@@ -1,5 +1,48 @@
 # Verbatim Error & Failed Attempt Drawer (DEBUG_LOG)
 
+### [2026-11-03] Entry ID: DUAL-BILLING-OUTBOX-001 | Component: @w-backend / @w-billing / @w-notifications
+- **Task**: D3.01 Billing Domain Events & Notification Outbox: Implemented after-commit billing domain events, auditable deduplicated notification outbox, strict financial preflight recheck guards, exponential retry backoff, tenant recipient resolver, truthful channel disabled/suppressed transport, crashed worker stale-lock recovery, and idempotent source-ledger reconciliation.
+- **Invariants Enforced**:
+  1. *After-Commit Event Creation & Reconciliation Durability*: Billing events implement `BillingDomainEventInterface` (extending `ShouldDispatchAfterCommit`). Events are held by Laravel until database transactions commit; rollbacks purge pending callbacks and create zero outbox rows. Post-commit crashes or listener failures are safely recovered by `BillingNotificationReconciliationService` (`billing:reconcile-notification-outbox`), which scans committed financial ledgers and enqueues missing records idempotently. Under no circumstances do outbox errors affect committed financial ledgers.
+  2. *Auditable Outbox & Deduplication*: `billing_notification_outbox` enforces compound unique `dedupe_key` (`hash('sha256', "{$eventType}:{$entityId}{$qualifier}:{$channel}:{$recipientAddress}")`). Distinct reminder stages (`due`, `overdue_3`, `overdue_7`) and consecutive billing periods generate separate unique hashes, while replays of the same event are safely skipped.
+  3. *Truthful Delivery (No-Op Transport Gate)*: Under no circumstances does `NullBillingNotificationTransport` claim external delivery success. Simulated or disabled channels explicitly transition to `status = 'suppressed'` with `suppression_reason = 'CHANNEL_DISABLED'`, leaving `sent_at = null` and preventing false delivery audit logs.
+  4. *Financial Preflight Suppression*: Before dispatching any reminder, `BillingNotificationPreflightGuard` evaluates authoritative live state. Overdue or due reminders for already-paid statements/invoices (`outstanding_minor <= 0`), or statements fully covered by pending payments, are suppressed immediately (`STATEMENT_ALREADY_PAID`, `STATEMENT_COVERED_BY_PENDING_PAYMENT`, `INVOICE_ALREADY_PAID`).
+  5. *Recipient & Consent Safety*: Commercial collection notifications to customer contacts are strictly blocked (`INVALID_RECIPIENT_TYPE`). Unresolved or invalid recipient addresses transition to `suppressed` (`RECIPIENT_UNAVAILABLE`, `INVALID_EMAIL_RECIPIENT`). Cross-tenant recipient leakage is prevented.
+  6. *Worker Crash Recovery & Concurrency*: Abandoned `processing` records older than 10 minutes from crashed workers are automatically detected by `scopePending()` and reclaimed under row locks. External transport calls occur outside the DB transaction to avoid holding database locks.
+  7. *PPO & Monthly Ledger Isolation*: Outbox records explicitly store `billing_model` (`pay_per_order` vs `monthly_subscription`). Preflight guards and event models query only their respective domain entities and never cross ledgers.
+- **Root Cause & Fix**:
+  1. `backend/database/migrations/2026_11_03_000002_create_billing_notification_outbox_table.php`:
+     - Additive migration creating `billing_notification_outbox` with unique dedupe key, status indexes, and foreign keys.
+  2. `backend/app/Models/BillingNotificationOutbox.php`:
+     - Eloquent model with status constants (`queued`, `processing`, `sent`, `failed`, `suppressed`), channel constants, and `scopePending()` with stale processing recovery.
+  3. `backend/app/Domain/Billing/Events/`:
+     - `BillingDomainEventInterface` and `BillingDomainEvent` abstract base class implementing `ShouldDispatchAfterCommit` with optional `$dedupeQualifier`.
+     - Semantic events covering all V3 Section 12.1 requirements.
+  4. `backend/app/Domain/Billing/Services/`:
+     - `BillingRecipientResolverService`: Authoritative owner and contact resolution with strict tenant boundary.
+     - `BillingNotificationPreflightGuard`: Rechecks live financial balance, invoice settlement, statement status, and recipient validity before message dispatch.
+     - `BillingNotificationOutboxService`: Deduplicates with qualifier, deep-sanitizes, and writes outbox rows.
+     - `BillingNotificationOutboxDispatcherService`: Processes pending records, enforces preflight guards, invokes transport outside DB lock, handles `suppressed` transport responses, and computes exponential retry delays.
+     - `BillingNotificationReconciliationService`: Idempotently scans committed source ledgers (statements, invoices, payments) to recover missing outbox entries after system crashes.
+  5. `backend/app/Domain/Billing/Contracts/BillingNotificationTransportInterface.php` & `Transports/NullBillingNotificationTransport.php`:
+     - Pluggable transport contract supporting `suppressed` state and mockable null transport for D3.01 (never claims external delivery).
+  6. `backend/app/Console/Commands/BillingProcessNotificationOutboxCommand.php`, `BillingReconcileNotificationOutboxCommand.php`, & `routes/console.php`:
+     - Registered `billing:process-notification-outbox` (every 5 min) and `billing:reconcile-notification-outbox` (hourly) commands with overlap protection.
+  7. `backend/app/Providers/AppServiceProvider.php`:
+     - Bound `BillingNotificationTransportInterface` to `NullBillingNotificationTransport` and wired `BillingDomainEventInterface` listener to `QueueBillingNotificationListener`.
+  8. `backend/tests/Feature/BillingNotificationOutboxTest.php`:
+     - 18 feature tests (110 assertions) verifying after-commit creation, rollback safety, deduplication, worker idempotency, overdue suppression, retry/exhaustion, tenant isolation, sensitive data sanitization, financial transaction resilience, null transport truthfulness, reconciliation durability recovery, crashed worker recovery, and recipient safety.
+- **Validation [PASS]**:
+  - `BillingNotificationOutboxTest`: 18/18 passed (110 assertions).
+  - `CommercialBillingReminderTest`: 33/33 passed (117 assertions).
+  - `CommercialPaymentLifecycleTest`: 14/14 passed (63 assertions).
+  - `SubscriptionPaymentLifecycleTest`: 8/8 passed (36 assertions).
+  - `SubscriptionBillingApiFoundationTest`: 17/17 passed (189 assertions).
+  - `DualBillingIntegrationAcceptanceTest`: 7/7 passed (107 assertions).
+  - Full Backend Test Suite: 2,497/2,497 passed (15,300 assertions).
+  - `git diff --check`: PASS (0 whitespace errors).
+- **Status**: SUCCESS / D3.01 READY FOR LOCAL COMMIT.
+
 ### [2026-11-02] Entry ID: DUAL-BILLING-PAYMENTS-STAFF-001 | Component: @w-backend / @w-frontend / @w-superadmin / @w-finance
 - **Task**: D2.08 Payments & Staff: Hardened cross-ledger payment review lifecycle (PPO and Monthly), enforced server-side proof requirements and duplicate-action protection, verified staff-seat quota enforcement with downgrade semantics and concurrency row locks, and documented staff invitation delivery boundaries.
 - **Invariants Enforced**:

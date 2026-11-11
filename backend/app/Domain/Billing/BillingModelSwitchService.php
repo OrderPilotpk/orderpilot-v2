@@ -204,6 +204,7 @@ final class BillingModelSwitchService
             }
             $this->audit->record($business->id, 'billing_model_switch', $new, 'user', $actorId, $reason, null,
                 ['model' => $current->billing_model, 'contract_id' => $current->id], $result, $idempotencyKey);
+            event(new \App\Domain\Billing\Events\BillingModelSwitchedEvent($business->id, $new, $current->billing_model, now(), $actorId));
             return $result;
         }, 3);
     }

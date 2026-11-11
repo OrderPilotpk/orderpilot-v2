@@ -37,6 +37,7 @@ final class SubscriptionPaymentService
                 if ($key && ($existing = SubscriptionPayment::query()->where('business_id', $businessId)->where('idempotency_key', $key)->first())) return $this->sameIntent($existing, $amount, $currency, $method, $reference);
                 $payment = SubscriptionPayment::create(['business_id'=>$businessId,'amount_minor'=>$amount,'currency'=>$currency,'payment_method'=>$method,'external_reference'=>$reference,'status'=>SubscriptionPayment::STATUS_PENDING,'submitted_at'=>now(),'submitted_by_type'=>'user','submitted_by_id'=>$actorId,'idempotency_key'=>$key,'notes'=>$this->nullable($attributes['notes'] ?? null)]);
                 $this->audit->record($businessId, null, 'subscription_payment_submitted', $actorId, null, ['payment_id'=>$payment->id,'amount_minor'=>$amount,'currency'=>$currency,'payment_method'=>$method,'status'=>$payment->status]);
+                event(new \App\Domain\Billing\Events\MonthlyPaymentSubmittedEvent($payment, now(), $actorId));
                 return $payment;
             });
         } catch (QueryException $exception) {
@@ -152,7 +153,9 @@ final class SubscriptionPaymentService
             $payment->update(['status'=>SubscriptionPayment::STATUS_VERIFIED,'verified_at'=>$verifiedAt,'verified_by_type'=>'user','verified_by_id'=>$actorId]);
             foreach ($invoices as $invoice) $this->recalculate($invoice);
             $this->audit->record($payment->business_id, null, 'subscription_payment_verified', $actorId, ['status'=>SubscriptionPayment::STATUS_PENDING], ['payment_id'=>$payment->id,'status'=>SubscriptionPayment::STATUS_VERIFIED,'allocations'=>$normalized->all()]);
-            return $payment->fresh('allocations');
+            $freshPayment = $payment->fresh('allocations');
+            event(new \App\Domain\Billing\Events\MonthlyPaymentVerifiedEvent($freshPayment, $verifiedAt, $actorId));
+            return $freshPayment;
         }, 3);
     }
 
@@ -231,7 +234,13 @@ final class SubscriptionPaymentService
             foreach ($invoices as $invoice) $this->recalculate($invoice);
             if ($reverse) foreach ($invoices as $invoice) app(\App\Domain\Billing\BillingModelSwitchService::class)->cancelUnfundedScheduledSwitch($invoice, $actorId, $reason);
             $this->audit->record($payment->business_id, null, $reverse ? 'subscription_payment_reversed' : 'subscription_payment_rejected', $actorId, ['status'=>$reverse ? SubscriptionPayment::STATUS_VERIFIED : SubscriptionPayment::STATUS_PENDING], ['payment_id'=>$payment->id,'status'=>$payment->status,'reason'=>$reason]);
-            return $payment->fresh('allocations');
+            $freshPayment = $payment->fresh('allocations');
+            if ($reverse) {
+                event(new \App\Domain\Billing\Events\MonthlyPaymentReversedEvent($freshPayment, $reason, now(), $actorId));
+            } else {
+                event(new \App\Domain\Billing\Events\MonthlyPaymentRejectedEvent($freshPayment, $reason, now(), $actorId));
+            }
+            return $freshPayment;
         }, 3);
     }
 

@@ -156,7 +156,12 @@ final class SubscriptionLifecycleService
         $new = ['status' => $to, 'grace_ends_at' => $subscription->fresh()->grace_ends_at?->toIso8601String(), 'at' => $at->toIso8601String()];
         $this->audit->record($subscription->business_id, $subscription->id, $event, $actorId, $old, $new, $metadata ?: null);
 
-        return $subscription->fresh();
+        $fresh = $subscription->fresh();
+        if ($to === 'suspended') {
+            event(new \App\Domain\Billing\Events\MonthlySubscriptionSuspendedEvent($fresh, $event, $at, $actorId));
+        }
+
+        return $fresh;
     }
 
     private function advancePaidPeriods(BusinessSubscription $subscription, CarbonImmutable $at, ?string $actorId): void

@@ -293,10 +293,25 @@ final class CommercialBillingReminderService
             'created_at' => $now,
         ]);
 
-        return CommercialBillingReminderEvent::query()
+        $eventRecord = CommercialBillingReminderEvent::query()
             ->where('business_billing_statement_id', $statementId)
             ->where('event_type', $eventType)
             ->first();
+
+        if ($eventRecord !== null) {
+            $statement = BusinessBillingStatement::withoutGlobalScopes()->find($statementId);
+            if ($statement) {
+                if ($eventType === CommercialBillingReminderEvent::EVENT_BILL_READY) {
+                    event(new \App\Domain\Billing\Events\PpoStatementBillReadyEvent($statement, $now, null, $eventRecord->id));
+                } elseif (in_array($eventType, [CommercialBillingReminderEvent::EVENT_PRE_DUE, CommercialBillingReminderEvent::EVENT_DUE], true)) {
+                    event(new \App\Domain\Billing\Events\PpoStatementDueEvent($statement, $eventType, $now, null, $eventRecord->id));
+                } elseif (in_array($eventType, [CommercialBillingReminderEvent::EVENT_OVERDUE_3, CommercialBillingReminderEvent::EVENT_OVERDUE_7], true)) {
+                    event(new \App\Domain\Billing\Events\PpoStatementOverdueEvent($statement, $eventType, $now, null, $eventRecord->id));
+                }
+            }
+        }
+
+        return $eventRecord;
     }
 
     /**
