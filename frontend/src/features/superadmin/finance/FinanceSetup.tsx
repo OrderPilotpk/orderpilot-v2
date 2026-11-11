@@ -92,6 +92,16 @@ function formatAuditTimestamp(isoString: string): string {
   }
 }
 
+/** A short heading that groups the Setup cards by the billing type they apply to. */
+function SetupGroupHeading({ title, description, testId }: { title: string; description: string; testId: string }) {
+  return (
+    <div className="border-b border-slate-200 pb-2 pt-2" data-testid={testId}>
+      <h3 className="text-sm font-bold uppercase tracking-wider text-slate-700">{title}</h3>
+      <p className="mt-0.5 text-xs text-slate-500">{description}</p>
+    </div>
+  );
+}
+
 export function FinanceSetup() {
   const [, setSearchParams] = useSearchParams();
   const queryClient = useQueryClient();
@@ -385,7 +395,8 @@ export function FinanceSetup() {
         <div>
           <h2 className="text-xl font-bold tracking-tight text-slate-900">Commercial Billing Setup</h2>
           <p className="text-sm text-slate-500">
-            Manage the default fee template, weekly billing rules, payment terms and automatic reminders used by OrderPilot.
+            Settings for both ways restaurants pay OrderPilot: legacy weekly billing (fee template, weekly bills, payment terms,
+            reminders) and prepaid PAYG wallets (commission, maximum fee, minimum top-up). Receiving accounts and policy history are shared.
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -401,6 +412,12 @@ export function FinanceSetup() {
           </Button>
         </div>
       </div>
+
+      <SetupGroupHeading
+        testId="setup-group-weekly"
+        title="Legacy Weekly Billing"
+        description="Applies to restaurants billed by weekly bills. Prepaid PAYG restaurants never receive weekly bills, and new prepaid restaurants are priced from the PAYG terms below instead of this template."
+      />
 
       {/* Main Grid: Policy Configuration */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
@@ -423,7 +440,7 @@ export function FinanceSetup() {
               )}
             </div>
             <CardDescription className="text-xs text-slate-500 mt-1">
-              Used when provisioning pricing for restaurants. Existing restaurant pricing versions are not changed automatically.
+              Used when provisioning pricing for weekly-billed restaurants. Existing restaurant pricing versions are not changed automatically.
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-5 text-sm">
@@ -806,8 +823,20 @@ export function FinanceSetup() {
         </CardContent>
       </Card>
 
+      <SetupGroupHeading
+        testId="setup-group-prepaid"
+        title="Prepaid PAYG Billing"
+        description="Applies to prepaid restaurants: fees are charged to their wallet as orders complete. Wallet top-ups are restaurant funds, not OrderPilot revenue."
+      />
+
       {/* SECTION: Prepaid PAYG pricing and minimum top-up (versioned) */}
       <PaygPricingSection />
+
+      <SetupGroupHeading
+        testId="setup-group-shared"
+        title="Shared by Both Billing Types"
+        description="Receiving accounts, account protection and the policy history serve weekly and prepaid restaurants alike."
+      />
 
       {/* SECTION: OrderPilot Receiving Accounts */}
       <ReceivingAccountsSection />
@@ -824,6 +853,7 @@ export function FinanceSetup() {
           </div>
           <CardDescription className="text-xs text-slate-500 mt-1">
             Account exposure limits and ordering restriction thresholds are configured per restaurant from Restaurant Billing.
+            Exposure counts weekly-billing debt only (unpaid weekly bills and fees not yet on a bill); fees already collected from a prepaid wallet are never exposure.
           </CardDescription>
         </CardHeader>
         <CardContent className="pt-0">
@@ -852,7 +882,7 @@ export function FinanceSetup() {
             </Badge>
           </div>
           <CardDescription className="text-xs text-slate-500 mt-1">
-            Immutable audit trail of changes made to platform billing settings and receiving accounts.
+            Immutable audit trail of changes made to platform billing settings, prepaid PAYG pricing and receiving accounts.
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">

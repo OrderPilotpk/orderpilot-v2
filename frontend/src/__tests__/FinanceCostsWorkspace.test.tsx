@@ -167,7 +167,12 @@ describe('Finance Costs Workspace UI', () => {
     // Managed PKR is 700.00
     expect(managedCard?.textContent).toContain('700.00');
     expect(managedCard?.textContent).not.toContain('1,050.00'); // total should not be here
-    expect(managedCard?.textContent).toContain('Calculated from metered managed-mode usage using versioned Gemini pricing. Not reconciled against a provider invoice.');
+    // Managed spend covers Gemini and, when enabled, Bedrock; unpriced calls are never shown as zero.
+    expect(managedCard?.textContent).toContain('OrderPilot\'s own AI spend');
+    expect(managedCard?.textContent).toContain('versioned Gemini catalog');
+    expect(managedCard?.textContent).toContain('when Bedrock pricing is enabled, the configured AWS Bedrock price list');
+    expect(managedCard?.textContent).toContain('counted under Cost Not Calculated, not as zero');
+    expect(managedCard?.textContent).toContain('Not reconciled against a provider invoice.');
   });
 
   it('3. BYOK card is clearly labelled as NOT OrderPilot expense', async () => {
@@ -188,6 +193,7 @@ describe('Finance Costs Workspace UI', () => {
     expect(totalCard).toBeDefined();
     expect(totalCard?.textContent).toContain('1,050.00');
     expect(totalCard?.textContent).toContain('Calculated metered provider cost across managed, BYOK and unclassified calls.');
+    expect(totalCard?.textContent).toContain('Includes BYOK value, which is not an OrderPilot expense');
   });
 
   it('5. unresolved calls never render as Rs. 0 calculated cost', async () => {
@@ -275,7 +281,12 @@ describe('Finance Costs Workspace UI', () => {
 
   it('12. displays explanatory notice that authoritative data covers AI provider metering only', async () => {
     await renderComponent();
-    expect(container.textContent).toContain('Current authoritative cost tracking covers Gemini provider usage');
+    const coverage = container.querySelector('[data-testid="cost-coverage-notice"]')?.textContent ?? '';
+    expect(container.textContent).toContain('Cost Coverage');
+    expect(coverage).toContain('Gemini, and AWS Bedrock (Nova and Claude models) when Bedrock pricing is enabled');
+    expect(coverage).toContain('appear under Cost Not Calculated rather than as zero cost');
+    expect(container.textContent).toContain('Not tracked in this ledger: WhatsApp transport, hosting and infrastructure, and other operating expenses.');
+    expect(container.textContent).not.toContain('covers Gemini provider usage');
     expect(container.textContent).not.toContain('Platform Cost: Rs. 0');
   });
 

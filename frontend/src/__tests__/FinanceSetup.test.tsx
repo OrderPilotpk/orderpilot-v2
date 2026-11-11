@@ -390,6 +390,34 @@ describe('FinanceSetup Component', () => {
     expect(document.body.textContent).not.toContain('fake-admin');
   });
 
+  it('groups settings into legacy weekly, prepaid PAYG and shared sections in that order', async () => {
+    await renderComponent();
+    await vi.waitFor(() => expect(document.querySelector('[data-testid="setup-group-weekly"]')).toBeTruthy());
+
+    const text = (id: string) => document.querySelector(`[data-testid="${id}"]`)?.textContent ?? '';
+    expect(text('setup-group-weekly')).toContain('Legacy Weekly Billing');
+    expect(text('setup-group-weekly')).toContain('new prepaid restaurants are priced from the PAYG terms below');
+    expect(text('setup-group-prepaid')).toContain('Prepaid PAYG Billing');
+    expect(text('setup-group-prepaid')).toContain('Wallet top-ups are restaurant funds, not OrderPilot revenue.');
+    expect(text('setup-group-shared')).toContain('Shared by Both Billing Types');
+
+    // Weekly cards sit under the weekly heading, PAYG pricing under the prepaid heading, receiving accounts and history under shared.
+    const body = document.body.textContent ?? '';
+    const at = (s: string) => body.indexOf(s);
+    expect(at('Legacy Weekly Billing')).toBeLessThan(at('Commercial Billing Rules'));
+    expect(at('Automatic Reminders')).toBeLessThan(at('Prepaid PAYG Billing'));
+    // (The PAYG pricing card itself, rendered between these two headings, is covered by paygPricingSection.test.tsx.)
+    expect(at('Prepaid PAYG Billing')).toBeLessThan(at('Shared by Both Billing Types'));
+    expect(at('Shared by Both Billing Types')).toBeLessThan(at('OrderPilot Receiving Accounts'));
+    expect(at('OrderPilot Receiving Accounts')).toBeLessThan(at('Policy History'));
+
+    expect(body).toContain('Used when provisioning pricing for weekly-billed restaurants.');
+    expect(body).toContain('when topping up a prepaid wallet');
+    expect(body).toContain('a wallet top-up method is offered only while it has an active account');
+    expect(body).toContain('Exposure counts weekly-billing debt only');
+    expect(body).toContain('prepaid PAYG pricing and receiving accounts');
+  });
+
   it('provides Account Limits CTA routing to Restaurant Billing and OrderPilot Receiving Accounts section', async () => {
     await renderComponent();
 
