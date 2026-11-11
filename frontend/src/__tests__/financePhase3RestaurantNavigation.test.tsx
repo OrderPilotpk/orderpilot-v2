@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, useLocation, useNavigate } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
@@ -41,7 +41,7 @@ const claim = (over: Partial<WalletTopUpClaim> = {}): WalletTopUpClaim => ({
 const meta = (total: number, last = 1, current = 1) => ({ current_page: current, last_page: last, per_page: 20, total });
 
 // Each restaurant has its own claims in every status; the mock honours business_id like the real endpoint does.
-const claimsFor: Record<string, WalletTopUpClaim[]> = {
+const seedClaims = (): Record<string, WalletTopUpClaim[]> => ({
   'biz-1': [
     claim({ id: 'a1', status: 'pending_verification', reference: 'HUB-PENDING' }),
     claim({ id: 'a2', status: 'verified', reference: 'HUB-VERIFIED', verified_at: '2026-11-10T11:00:00Z' }),
@@ -49,7 +49,8 @@ const claimsFor: Record<string, WalletTopUpClaim[]> = {
     claim({ id: 'a4', status: 'reversed', reference: 'HUB-REVERSED', verified_at: '2026-11-10T11:00:00Z', reversed_at: '2026-11-10T12:00:00Z' }),
   ],
   'biz-2': [claim({ id: 'b1', business_id: 'biz-2', business_name: 'Lahore Grill', status: 'verified', reference: 'GRILL-1' })],
-};
+});
+let claimsFor = seedClaims();
 const allClaims = () => Object.values(claimsFor).flat();
 
 function topUpsImpl(filters: { business_id?: string; status?: string; page?: number } = {}) {
@@ -86,6 +87,7 @@ const clickTab = (name: RegExp) => {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  claimsFor = seedClaims();
   api.walletTopUps.mockImplementation(topUpsImpl as never);
   api.walletTopUp.mockImplementation(async (id: string) => allClaims().find((row) => row.id === id)!);
   api.payments.mockResolvedValue({ data: [], meta: meta(0) } as never);
@@ -189,6 +191,76 @@ describe('Wallet Top-ups: restaurant filter from the URL', () => {
     fireEvent.change(screen.getByLabelText('Reason'), { target: { value: 'Reference not found' } });
     fireEvent.click(screen.getByRole('button', { name: 'Reject top-up' }));
     await waitFor(() => expect(api.rejectWalletTopUp).toHaveBeenCalledWith('a1', 'Reference not found'));
+  });
+});
+
+describe('Wallet Top-ups: review state when the restaurant changes', () => {
+  beforeEach(() => {
+    (URL as any).createObjectURL = vi.fn(() => 'blob:proof-a');
+    (URL as any).revokeObjectURL = vi.fn();
+  });
+
+  const openReviewOf = async (reference: string) => {
+    const row = (await screen.findByText(reference)).closest('tr')!;
+    fireEvent.click(within(row).getByRole('button', { name: 'Review' }));
+    await screen.findByText('Top-up review');
+  };
+
+  it('closes restaurant A\'s review, proof preview and verify confirmation when navigating to restaurant B', async () => {
+    claimsFor['biz-1'][0] = claim({ id: 'a1', status: 'pending_verification', reference: 'HUB-PENDING', has_proof: true, proof_mime_type: 'image/png' });
+    api.walletTopUpProof.mockResolvedValue(new Blob(['x'], { type: 'image/png' }));
+    wrap(<FinanceWalletTopUps />, '/admin/finance?section=wallet-topups&business_id=biz-1');
+    await openReviewOf('HUB-PENDING');
+
+    fireEvent.click(await screen.findByRole('button', { name: /View Proof/ }));
+    expect(await screen.findByAltText('Payment proof')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Verify Payment' }));
+    fireEvent.click(await screen.findByLabelText('I confirmed the funds were received'));
+    expect((screen.getByRole('button', { name: 'Verify and credit wallet' }) as HTMLButtonElement).disabled).toBe(false);
+
+    act(() => navigateTo('/admin/finance?section=wallet-topups&business_id=biz-2'));
+
+    expect(await screen.findByText('GRILL-1')).toBeTruthy();
+    await waitFor(() => expect(screen.queryByText('Top-up review')).toBeNull());
+    expect(screen.queryByText('Verify wallet top-up')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Verify and credit wallet' })).toBeNull();
+    expect(screen.queryByAltText('Payment proof')).toBeNull();
+    expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:proof-a');
+    expect(api.verifyWalletTopUp).not.toHaveBeenCalled();
+  });
+
+  it('closes an open reject reason dialog when the restaurant filter is removed from the URL (e.g. browser back)', async () => {
+    wrap(<FinanceWalletTopUps />, '/admin/finance?section=wallet-topups&business_id=biz-1');
+    await openReviewOf('HUB-PENDING');
+    fireEvent.click(await screen.findByRole('button', { name: 'Reject' }));
+    fireEvent.change(screen.getByLabelText('Reason'), { target: { value: 'Wrong amount' } });
+
+    // The modal blocks the page, so only a URL change (history, link) can change the scope while it is open.
+    act(() => navigateTo('/admin/finance?section=wallet-topups'));
+
+    expect(await screen.findByText('GRILL-1')).toBeTruthy();
+    await waitFor(() => expect(screen.queryByText('Reject wallet top-up')).toBeNull());
+    expect(screen.queryByText('Top-up review')).toBeNull();
+    expect(api.rejectWalletTopUp).not.toHaveBeenCalled();
+  });
+
+  it('after switching, restaurant B\'s claim can be reviewed and verified normally', async () => {
+    const pendingB = claim({ id: 'b2', business_id: 'biz-2', business_name: 'Lahore Grill', status: 'pending_verification', reference: 'GRILL-PENDING' });
+    claimsFor['biz-2'].push(pendingB);
+    api.verifyWalletTopUp.mockResolvedValue({ ...pendingB, status: 'verified' });
+    wrap(<FinanceWalletTopUps />, '/admin/finance?section=wallet-topups&business_id=biz-1');
+    await openReviewOf('HUB-PENDING');
+
+    act(() => navigateTo('/admin/finance?section=wallet-topups&business_id=biz-2'));
+    await waitFor(() => expect(screen.queryByText('Top-up review')).toBeNull());
+
+    await openReviewOf('GRILL-PENDING');
+    fireEvent.click(await screen.findByRole('button', { name: 'Verify Payment' }));
+    expect(screen.getAllByText('Lahore Grill').length).toBeGreaterThan(0);
+    fireEvent.click(await screen.findByLabelText('I confirmed the funds were received'));
+    fireEvent.click(screen.getByRole('button', { name: 'Verify and credit wallet' }));
+    await waitFor(() => expect(api.verifyWalletTopUp).toHaveBeenCalledTimes(1));
+    expect(api.verifyWalletTopUp).toHaveBeenCalledWith('b2');
   });
 });
 

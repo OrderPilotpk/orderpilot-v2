@@ -79,12 +79,15 @@ function FinanceWalletTopUpsContent({
 
   useEffect(() => () => clearProof(), [clearProof]);
   // Arriving at another restaurant while mounted (e.g. browser history) shows that restaurant's full history from page 1.
+  // Any open review, proof preview and verify/reject/reverse dialog belongs to the previous scope, so it is closed: a claim
+  // from one restaurant must never stay actionable under another restaurant's filter.
   const lastBusinessId = useRef(businessIdParam);
   useEffect(() => {
     if (lastBusinessId.current === businessIdParam) return;
     lastBusinessId.current = businessIdParam;
+    close();
     if (businessIdParam) setStatus('');
-  }, [businessIdParam]);
+  }, [businessIdParam, close]);
   useEffect(() => { setPage(1); }, [search, status, businessIdParam]);
 
   const filters = { page, per_page: 20, business_id: businessIdParam, status: status || undefined, search: search.trim() || undefined };
