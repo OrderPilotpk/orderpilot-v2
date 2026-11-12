@@ -37,6 +37,9 @@ class BusinessAccessPolicy
 
     public const REASON_ACTIVE = 'ACTIVE';
 
+    /** PAYG after the trial, but the restaurant's pricing cannot be read: topping up would not help, so it is not "top up". */
+    public const REASON_PRICING_UNAVAILABLE = 'PRICING_UNAVAILABLE';
+
     /**
      * Features that belong to every approved, active prepaid PAYG restaurant. Prepaid has one pay-as-you-go model, not plan tiers, so
      * these come with the account: they depend neither on a legacy subscription plan nor on the wallet. The wallet only limits new
@@ -89,7 +92,7 @@ class BusinessAccessPolicy
 
     /**
      * Whether an expired-trial prepaid restaurant may take new paid AI orders: only with verified AVAILABLE funds (balance
-     * minus open holds; a pending top-up is not funds) that cover the largest commission one order can cost. False for every
+     * minus open holds; a pending top-up is not funds) that reach the admission floor (admissionFloorMinor). False for every
      * other kind of restaurant, so it only ever relaxes the expired-trial pause for prepaid restaurants.
      */
     public function expiredPrepaidMayTakeAiOrders(Business $business): bool
@@ -156,32 +159,49 @@ class BusinessAccessPolicy
         return $this->isPrepaid($business) && $business->isTrialExpired() && ! $this->hasFundsForAnOrder($business);
     }
 
-    /** Available verified funds against the largest commission exposure of one order under the pricing in force. */
+    /**
+     * Whether verified AVAILABLE funds reach the admission floor of the pricing in force. This is the early gate for the bot
+     * only. The exact commission of each order is held atomically when that order is created
+     * (WalletOrderLifecycle::reserveForOrder, under the wallet row lock), and an order the wallet cannot cover is refused on
+     * its own. The dashboard, billing and every other order stay open.
+     */
     public function hasFundsForAnOrder(Business $business): bool
     {
-        return $this->wallet->summary((string) $business->id)['available_minor'] >= $this->maximumExposureMinor($business);
+        $floor = $this->admissionFloorMinor($business);
+
+        return $floor !== null && $this->wallet->summary((string) $business->id)['available_minor'] >= $floor;
     }
 
     /**
-     * The largest fee one order can be charged: the cap of the pricing in force. A pricing with no cap has no known maximum
-     * (a minimum fee is not a maximum), so it, missing pricing and any failure return PHP_INT_MAX and fail closed.
+     * The least available funds a NEW paid order could need under the pricing in force (billing contract C-6). It replaces
+     * the old "largest possible fee" check, which had to fail closed (PHP_INT_MAX) for any price without a cap.
+     *  - a capped price (pre-Phase-3 terms, kept as they are): its cap, the most one order can cost (unchanged behaviour);
+     *  - an uncapped price: its minimum fee, or 1 paisa; the order's exact fee is then checked when the order is created;
+     *  - a price that cannot charge anything (0%, or a cap of 0): 0;
+     *  - no price, or the pricing cannot be read: null. Nothing can be priced, so no paid order is admitted. There is no
+     *    synthetic "infinite" exposure.
+     * During the free trial every order costs 0, so the floor is that of the first paid order once the trial ends.
      */
-    public function maximumExposureMinor(Business $business): int
+    public function admissionFloorMinor(Business $business): ?int
     {
-        // During the free trial every order costs 0, so "funded" means: covers the first paid order once the trial ends.
-        // (The 0% trial version has no cap and would otherwise always report an unknown, i.e. infinite, exposure.)
         $at = $business->trial_ends_at !== null && now()->lessThan($business->trial_ends_at) ? $business->trial_ends_at : now();
         try {
             $version = $this->payg->previewFor($business, $at);
         } catch (Throwable) {
-            return PHP_INT_MAX;
+            return null;
         }
-        $cap = $version?->maximum_fee_minor;
-        if ($cap === null || (int) $cap < 1) {
-            return PHP_INT_MAX;
+        if ($version === null) {
+            return null;
+        }
+        $minimum = max(0, (int) ($version->minimum_fee_minor ?? 0));
+        if ((int) $version->rate_basis_points === 0 && $minimum === 0) {
+            return 0;
+        }
+        if ($version->maximum_fee_minor !== null) {
+            return max(0, (int) $version->maximum_fee_minor);
         }
 
-        return (int) $cap;
+        return max(1, $minimum);
     }
 
     /**
@@ -195,6 +215,7 @@ class BusinessAccessPolicy
         $operational = $this->isOperational($business);
         $expired = $business->isTrialExpired();
         $trialState = $business->trial_ends_at === null ? 'none' : ($expired ? 'expired' : 'active');
+        $priced = ! $prepaid || $this->admissionFloorMinor($business) !== null;
         $funded = $prepaid && $this->hasFundsForAnOrder($business);
         $walletState = ! $prepaid ? 'not_applicable' : ($funded ? 'sufficient' : 'insufficient');
 
@@ -202,6 +223,7 @@ class BusinessAccessPolicy
             ($business->approval_status ?? 'approved') === 'pending' => self::REASON_PENDING,
             ($business->approval_status ?? 'approved') === 'rejected' => self::REASON_REJECTED,
             ! $business->is_active => self::REASON_SUSPENDED,
+            $prepaid && $expired && ! $priced => self::REASON_PRICING_UNAVAILABLE,
             $prepaid && $expired => $funded ? self::REASON_PREPAID_FUNDED : self::REASON_PREPAID_NEEDS_TOPUP,
             $expired => self::REASON_LEGACY_TRIAL_EXPIRED,
             $trialState === 'active' => self::REASON_TRIAL_ACTIVE,

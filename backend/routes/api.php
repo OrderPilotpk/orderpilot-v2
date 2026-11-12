@@ -177,6 +177,8 @@ Route::prefix('v1')->group(function () {
                 Route::get('businesses/{business}/wallet', [BusinessWalletAdminController::class, 'show']);
                 Route::get('businesses/{business}/wallet/transactions', [BusinessWalletAdminController::class, 'transactions']);
                 Route::get('businesses/{business}/wallet/summary', [BusinessWalletAdminController::class, 'summary']);
+                // Full refund of one order's wallet commission (SuperAdmin only, D6).
+                Route::post('businesses/{business}/orders/{order}/commission-refund', [CommercialBillingAdminController::class, 'refundOrderCommission'])->whereUuid('order')->middleware('throttle:30,1');
                 Route::patch('businesses/{business}/billing-status', [CommercialBillingAdminController::class, 'updateStatus']);
                 Route::get('businesses/{business}/account-limit', [CommercialBillingAdminController::class, 'accountLimit']);
                 Route::patch('businesses/{business}/account-limit', [CommercialBillingAdminController::class, 'updateAccountLimit']);

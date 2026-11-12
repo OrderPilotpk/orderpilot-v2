@@ -57,7 +57,11 @@ final class CommercialAdminReadService
             // ORDER-LEDGER ACCRUAL
             'billable_orders' => (int) (clone $chargedEntries)->count(),
             'eligible_order_value' => $this->money((int) (clone $chargedEntries)->sum('eligible_value_minor')),
-            'accrued_gross_fee' => $this->money((int) (clone $chargedEntries)->sum('fee_amount_minor')),
+            'accrued_gross_fee' => $this->money($grossFee = (int) (clone $chargedEntries)->sum('fee_amount_minor')),
+            // Order billing entries are immutable, so a refunded wallet commission stays in the gross. Refunds posted in the
+            // period (SuperAdmin commission refunds, D6) are reported here and deducted for the net.
+            'refunded_fee' => $this->money($refundedFee = $this->walletLedgerNets($start, $end)['commission_refunds_minor']),
+            'accrued_net_fee' => $this->money($grossFee - $refundedFee),
 
             // STATEMENT/COLLECTION ACCOUNTING
             'statemented_payable' => $this->money((int) (clone $statements)->sum('final_payable_minor')),
@@ -93,7 +97,7 @@ final class CommercialAdminReadService
      */
     private function prepaidWalletSummary(Carbon $start, Carbon $end): array
     {
-        ['net_topups_minor' => $netTopUps, 'net_commissions_minor' => $netCommissions] = $this->walletLedgerNets($start, $end);
+        ['net_topups_minor' => $netTopUps, 'net_commissions_minor' => $netCommissions, 'commission_refunds_minor' => $refunds] = $this->walletLedgerNets($start, $end);
 
         $totals = BusinessWallet::withoutGlobalScopes()
             ->selectRaw('COUNT(*) as wallets, COALESCE(SUM(balance_minor), 0) as balance, COALESCE(SUM(reserved_minor), 0) as reserved')
@@ -104,6 +108,7 @@ final class CommercialAdminReadService
         return [
             'net_topups_received' => $this->money($netTopUps),
             'net_commissions_collected' => $this->money($netCommissions),
+            'commissions_refunded' => $this->money($refunds), // already deducted from net_commissions_collected
             'current_balance' => $this->money($balance),
             'current_reserved' => $this->money($reserved),
             'current_available' => $this->money($balance - $reserved),
@@ -132,6 +137,7 @@ final class CommercialAdminReadService
             'period' => ['start' => $start->toIso8601String(), 'end' => $end->toIso8601String(), 'semantics' => '[start,end)'],
             'currency' => WalletService::CURRENCY,
             'net_topups_received' => $this->money($netTopUps, WalletService::CURRENCY),
+            // Net of commission refunds (D6): a refund posted in the period is deducted here, in that period.
             'net_commissions_collected' => $this->money($netCommissions, WalletService::CURRENCY),
         ];
     }
@@ -142,7 +148,9 @@ final class CommercialAdminReadService
      *  - net commissions: order debits minus reversals of order debits.
      * A reversal row is dated by its own posting time; the row it undoes tells which flow it belongs to.
      *
-     * @return array{net_topups_minor: int, net_commissions_minor: int}
+     *  - commission refunds: the reversals of order debits on their own (SuperAdmin commission refunds, D6).
+     *
+     * @return array{net_topups_minor: int, net_commissions_minor: int, commission_refunds_minor: int}
      */
     private function walletLedgerNets(Carbon $start, Carbon $end, ?string $businessId = null): array
     {
@@ -159,11 +167,13 @@ final class CommercialAdminReadService
             ->where('r.type', WalletTransaction::TYPE_REVERSAL)->where('o.type', $originalType)->where('o.source_type', $sourceType)
             ->where($inPeriod('r.created_at'))->sum('r.amount_minor');
 
+        $commissionRefunds = $sumReversals(WalletTransaction::TYPE_DEBIT, WalletService::SOURCE_ORDER);
+
         return [
             'net_topups_minor' => $sumLedger(WalletTransaction::TYPE_CREDIT, WalletService::SOURCE_TOPUP)
                 - $sumReversals(WalletTransaction::TYPE_CREDIT, WalletService::SOURCE_TOPUP),
-            'net_commissions_minor' => $sumLedger(WalletTransaction::TYPE_DEBIT, WalletService::SOURCE_ORDER)
-                - $sumReversals(WalletTransaction::TYPE_DEBIT, WalletService::SOURCE_ORDER),
+            'net_commissions_minor' => $sumLedger(WalletTransaction::TYPE_DEBIT, WalletService::SOURCE_ORDER) - $commissionRefunds,
+            'commission_refunds_minor' => $commissionRefunds,
         ];
     }
 

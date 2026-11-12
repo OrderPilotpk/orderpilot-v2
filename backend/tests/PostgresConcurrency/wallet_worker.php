@@ -5,6 +5,7 @@ use App\Domain\CommercialBilling\BillingModeService;
 use App\Domain\CommercialBilling\CommercialPaymentService;
 use App\Domain\CommercialBilling\Payg\PaygPricingResolver;
 use App\Domain\CommercialBilling\Payg\PaygPricingSettingsService;
+use App\Domain\CommercialBilling\Wallet\CommissionRefundService;
 use App\Domain\CommercialBilling\Wallet\WalletOrderLifecycle;
 use App\Domain\CommercialBilling\Wallet\WalletService;
 use App\Domain\CommercialBilling\Wallet\WalletTopUpService;
@@ -32,6 +33,16 @@ if (config('database.default') !== 'pgsql' || config('database.connections.pgsql
 [$script, $encoded, $barrier, $expected] = array_pad($argv, 4, null);
 $payload = json_decode(base64_decode((string) $encoded), true, 512, JSON_THROW_ON_ERROR);
 $expected = (int) $expected;
+
+// A job may switch commercial billing settings for its own process (e.g. the Phase 3 commission terms). Only that namespace.
+foreach ((array) ($payload['config'] ?? []) as $key => $value) {
+    if (! str_starts_with((string) $key, 'commercial_billing.')) {
+        fwrite(STDERR, 'Refusing a non-commercial-billing config key.
+');
+        exit(2);
+    }
+    config([$key => $value]);
+}
 
 // Every worker announces itself and waits until all of them are here, so the operations really start together.
 DB::table('wallet_worker_barriers')->insert(['barrier' => $barrier, 'worker_id' => (string) Str::uuid(), 'created_at' => now()]);
@@ -126,6 +137,13 @@ try {
             $out = app(WalletOrderLifecycle::class)->reserveForOrder($order);
 
             return ['reservation_id' => $out['reservation']->id ?? null];
+        })(),
+        'refund_commission' => (function () use ($payload) {
+            $result = app(CommissionRefundService::class)->refund(
+                $payload['business_id'], $payload['order_id'], 'incorrect_charge', 'Parallel refund', $payload['key'], $payload['admin_id'],
+            );
+
+            return ['reversal_transaction_id' => $result->reversalTransactionId, 'replayed' => $result->replayed];
         })(),
         'complete_order' => (function () use ($payload) {
             $order = RestaurantOrder::withoutGlobalScopes()->findOrFail($payload['order_id']);

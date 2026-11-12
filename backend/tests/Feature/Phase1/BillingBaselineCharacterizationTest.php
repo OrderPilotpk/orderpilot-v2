@@ -23,7 +23,6 @@ use App\Models\WalletTopUp;
 use Database\Seeders\PlanSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
-use Illuminate\Support\Facades\File;
 use PHPUnit\Framework\Attributes\Group;
 use ReflectionClass;
 use Tests\Support\ConfiguresCommercialPricingTemplate;
@@ -33,7 +32,8 @@ use Tests\TestCase;
  * Characterization of the billing baseline at develop 2e81c9e (see PHASE_0_BASELINE.md, BILLING_POLICY_CONTRACT_V1.md).
  *
  * Phase 2 retired the legacy tests for repeat approval, unvalidated trial_days, approval without pricing, trial wallet_state
- * and the negative-wallet zero hold: their executable targets are in BillingContractTargetSpecTest.
+ * and the negative-wallet zero hold; Phase 3 retired the capless-override PHP_INT_MAX block and "reverseSettlement has no
+ * caller". Their executable targets are in BillingContractTargetSpecTest.
  *
  * Every test here PASSES against today's code and records what the code does now. Two kinds:
  *  - INVARIANT: behaviour the contract keeps. A later phase must keep it green.
@@ -211,7 +211,7 @@ class BillingBaselineCharacterizationTest extends TestCase
         $this->assertFalse($business->fresh()->isTrialExpired());
     }
 
-    /** INVARIANT (today): a normally priced, funded PAYG restaurant after its trial is admitted (cap 7500 ≤ funds). Contract T12 control. */
+    /** INVARIANT: a restaurant on the capped launch terms, funded with at least its cap, is admitted after its trial (unchanged by Phase 3). */
     public function test_a_capped_global_payg_restaurant_with_funds_is_admitted_after_the_trial(): void
     {
         $business = $this->directPrepaidBusiness(-1);
@@ -220,26 +220,9 @@ class BillingBaselineCharacterizationTest extends TestCase
         app(CommercialPricingVersionService::class)->create((string) $business->id, $resolver->attributes($business, $terms, now()->subDays(20)));
         $this->fund($business, 10_000);
 
-        $this->assertSame(7_500, $this->policy()->maximumExposureMinor($business));
+        $this->assertSame(7_500, $this->policy()->admissionFloorMinor($business));
         $this->assertTrue($this->policy()->hasFundsForAnOrder($business));
         $this->assertSame('PREPAID_FUNDED', $this->policy()->status($business)['reason_code']);
-    }
-
-    /** LEGACY (fixed by Phase 3, D2/T12): a capless override blocks a funded restaurant (PHP_INT_MAX exposure). */
-    public function test_legacy_a_capless_override_blocks_a_funded_restaurant_after_the_trial(): void
-    {
-        $business = $this->directPrepaidBusiness(-1);
-        app(CommercialPricingVersionService::class)->create((string) $business->id, [
-            'rate_basis_points' => 200, 'minimum_fee_minor' => null, 'maximum_fee_minor' => null,
-            'billable_sources' => ['whatsapp_ai'], 'eligible_value_components' => ['items', 'delivery'], 'discount_treatment' => 'after_discount',
-            'currency' => 'PKR', 'effective_from' => now()->subDays(20), 'effective_until' => null, 'pricing_source' => PaygPricingResolver::SOURCE_OVERRIDE,
-        ]);
-        $this->fund($business, 10_000_000);
-
-        $this->assertSame(PHP_INT_MAX, $this->policy()->maximumExposureMinor($business));
-        $this->assertFalse($this->policy()->hasFundsForAnOrder($business));
-        $this->assertFalse($this->policy()->expiredPrepaidMayTakeAiOrders($business));
-        $this->assertSame('PREPAID_TOP_UP_REQUIRED', $this->policy()->status($business)['reason_code']);
     }
 
     /** LEGACY (fixed by Phase 7): an expired, unfunded prepaid restaurant keeps the public storefront (no grace lifecycle). */
@@ -253,20 +236,25 @@ class BillingBaselineCharacterizationTest extends TestCase
 
     // ---- commission (contract §5, D2) --------------------------------------------------------------------------------
 
-    /** LEGACY (changed by Phase 3, D2, forward-only): launch fallback terms are 3%, PKR 75 cap, PKR 500 minimum top-up. */
-    public function test_legacy_launch_fallback_terms(): void
+    /**
+     * INVARIANT (until the Phase 3 terms are activated): while COMMERCIAL_PAYG_COMMISSION_V2 is off, the built-in terms are still
+     * the launch terms — 3%, PKR 75 cap, items + delivery, PKR 500 minimum top-up. Deploying Phase 3 activates nothing.
+     */
+    public function test_while_the_commission_v2_switch_is_off_the_built_in_terms_are_the_launch_terms(): void
     {
+        config(['commercial_billing.payg_commission_v2' => false]);
         $terms = app(PaygPricingSettingsService::class)->defaults();
         $this->assertSame(300, $terms->commissionBasisPoints);
         $this->assertSame(7_500, $terms->maxFeeMinor);
         $this->assertSame(50_000, $terms->minimumTopupMinor);
         $this->assertSame(['whatsapp_ai'], PaygPricingSettingsService::BILLABLE_SOURCES);
-        $this->assertSame(['items', 'delivery'], PaygPricingSettingsService::ELIGIBLE_COMPONENTS);
+        $this->assertSame(['items', 'delivery'], $terms->eligibleComponents);
+        $this->assertSame(PaygPricingSettingsService::LAUNCH_ELIGIBLE_COMPONENTS, $terms->eligibleComponents);
         $this->assertSame('after_discount', PaygPricingSettingsService::DISCOUNT_TREATMENT);
     }
 
-    /** LEGACY (changed by Phase 3, D2): today's fee includes delivery and is capped at PKR 75. Old versions must keep doing this. */
-    public function test_legacy_current_fee_includes_delivery_and_is_capped(): void
+    /** INVARIANT (D2 is forward-only): a price built from the launch terms keeps charging items + delivery, capped at PKR 75, forever. */
+    public function test_a_launch_terms_price_keeps_charging_items_plus_delivery_capped(): void
     {
         $version = new BusinessBillingPricingVersion([
             'rate_basis_points' => 300, 'minimum_fee_minor' => null, 'maximum_fee_minor' => 7_500,
@@ -286,16 +274,6 @@ class BillingBaselineCharacterizationTest extends TestCase
         ]);
         $this->assertSame(150_000, $result['eligible_value_minor']);
         $this->assertSame(['components', 'discount_treatment', 'items_minor', 'item_lines', 'delivery_minor', 'discount_minor', 'order_total_minor', 'eligible_value_minor'], array_keys($result['breakdown']));
-    }
-
-    /** LEGACY (fixed by Phase 3, D6): the commission reversal helper exists but nothing in app/ calls it. */
-    public function test_legacy_reverse_settlement_has_no_caller_in_the_application(): void
-    {
-        $callers = collect(File::allFiles(app_path()))
-            ->filter(fn ($file) => str_contains($file->getContents(), '->reverseSettlement('))
-            ->map(fn ($file) => $file->getRelativePathname())->values()->all();
-
-        $this->assertSame([], $callers);
     }
 
     // ---- AI cost (contract §6, invariant "no AI surcharge") ----------------------------------------------------------

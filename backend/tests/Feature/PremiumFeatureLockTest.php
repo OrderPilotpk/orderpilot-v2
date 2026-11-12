@@ -146,7 +146,7 @@ class PremiumFeatureLockTest extends TestCase
         // A pending claim is not funds; verified funds restore AI ordering.
         $this->fund($business, 10_000_000, WalletTopUp::STATUS_PENDING);
         $this->assertFalse($business->fresh()->isAiEnabled());
-        $this->fund($business, $policy->maximumExposureMinor($business));
+        $this->fund($business, $policy->admissionFloorMinor($business));
         $this->assertTrue($business->fresh()->isAiEnabled());
     }
 

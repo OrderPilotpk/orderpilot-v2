@@ -26,7 +26,11 @@ final class PaygPricingSettingsService
     /** What PAYG bills at launch: completed WhatsApp AI orders only. QR and web ordering are free. */
     public const BILLABLE_SOURCES = ['whatsapp_ai'];
 
-    public const ELIGIBLE_COMPONENTS = ['items', 'delivery'];
+    /** The original basis: items + delivery, after discount. Every price built before Phase 3 keeps it. */
+    public const LAUNCH_ELIGIBLE_COMPONENTS = ['items', 'delivery'];
+
+    /** Phase 3 basis (D2): the discounted items subtotal only; delivery, taxes and tips are not charged. */
+    public const ITEMS_ONLY_COMPONENTS = ['items'];
 
     public const DISCOUNT_TREATMENT = 'after_discount';
 
@@ -42,14 +46,34 @@ final class PaygPricingSettingsService
 
     public function __construct(private readonly CommercialPlatformPolicyAuditService $audit) {}
 
-    /** The approved launch defaults, used while no SuperAdmin version exists. */
+    /** Whether the Phase 3 commission terms (5%, items only, no per-order maximum) are switched on. Off by default. */
+    public function commissionV2Enabled(): bool
+    {
+        return (bool) config('commercial_billing.payg_commission_v2', false);
+    }
+
+    /**
+     * The built-in terms, used while no SuperAdmin version exists: the Phase 3 terms when switched on, otherwise the original
+     * launch terms. Either way their id is null, so a restaurant already priced from built-in terms keeps its price when the
+     * switch changes (PaygPricingResolver refreshes a price only when a different SAVED version takes effect).
+     */
     public function defaults(): PaygPricingTerms
     {
-        $d = (array) config('commercial_billing.payg_defaults', []);
+        $v2 = $this->commissionV2Enabled();
+        $d = (array) config($v2 ? 'commercial_billing.payg_defaults' : 'commercial_billing.payg_launch_defaults', []);
+        $cap = array_key_exists('max_fee_minor', $d) ? $d['max_fee_minor'] : ($v2 ? null : 7500);
 
         return new PaygPricingTerms(
-            null, 0, (int) ($d['commission_basis_points'] ?? 300), (int) ($d['max_fee_minor'] ?? 7500), (int) ($d['minimum_topup_minor'] ?? 50000), null,
+            null, 0, (int) ($d['commission_basis_points'] ?? ($v2 ? 500 : 300)), $cap === null ? null : (int) $cap,
+            (int) ($d['minimum_topup_minor'] ?? 50000), null,
+            array_values((array) ($d['eligible_value_components'] ?? $this->componentsForNewTerms())),
         );
+    }
+
+    /** The order value newly saved terms charge on: items only once Phase 3 is switched on, the original basis before. */
+    public function componentsForNewTerms(): array
+    {
+        return $this->commissionV2Enabled() ? self::ITEMS_ONLY_COMPONENTS : self::LAUNCH_ELIGIBLE_COMPONENTS;
     }
 
     /** The terms in force at a moment (default: now). */
@@ -98,15 +122,17 @@ final class PaygPricingSettingsService
             'scheduled' => $scheduled,
             'defaults' => $this->defaults()->toArray(),
             'history' => $history,
+            'commission_v2_enabled' => $this->commissionV2Enabled(),
             'fixed_rules' => [
                 'billable_sources' => self::BILLABLE_SOURCES,
+                'eligible_value_components_for_new_terms' => $this->componentsForNewTerms(),
                 'trial_commission_basis_points' => 0,
                 'qr_web_commission_basis_points' => 0,
                 'charge_trigger' => 'completed',
             ],
             'limits' => [
                 'commission_basis_points' => [0, self::MAX_COMMISSION_BASIS_POINTS],
-                'max_fee_minor' => [1, self::MAX_FEE_MINOR_LIMIT],
+                'max_fee_minor' => [1, self::MAX_FEE_MINOR_LIMIT], // or null: no per-order maximum
                 'minimum_topup_minor' => [self::MIN_TOPUP_MINOR_LOW, self::MIN_TOPUP_MINOR_HIGH],
                 'max_days_ahead' => self::MAX_DAYS_AHEAD,
             ],
@@ -116,6 +142,8 @@ final class PaygPricingSettingsService
     /**
      * Creates the next version. `effective_from` defaults to now; it cannot be in the past (a few minutes of clock drift are
      * absorbed by treating it as now, so it can never precede the version in force) and cannot be more than a year ahead.
+     *
+     * `max_fee_minor` null means no per-order maximum. The new version charges on componentsForNewTerms().
      *
      * @param  array{commission_basis_points: mixed, max_fee_minor: mixed, minimum_topup_minor: mixed}  $values
      */
@@ -130,7 +158,8 @@ final class PaygPricingSettingsService
             throw new InvalidArgumentException('PAYG_PRICING_REASON_REQUIRED: A reason of 3 to 500 characters is required.');
         }
         $bp = $this->wholeNumber($values['commission_basis_points'] ?? null, 'commission_basis_points', 0, self::MAX_COMMISSION_BASIS_POINTS);
-        $cap = $this->wholeNumber($values['max_fee_minor'] ?? null, 'max_fee_minor', 1, self::MAX_FEE_MINOR_LIMIT);
+        $cap = ($values['max_fee_minor'] ?? null) === null ? null : $this->wholeNumber($values['max_fee_minor'], 'max_fee_minor', 1, self::MAX_FEE_MINOR_LIMIT);
+        $components = $this->componentsForNewTerms();
         $min = $this->wholeNumber($values['minimum_topup_minor'] ?? null, 'minimum_topup_minor', self::MIN_TOPUP_MINOR_LOW, self::MIN_TOPUP_MINOR_HIGH);
 
         $now = now();
@@ -145,15 +174,15 @@ final class PaygPricingSettingsService
             throw new InvalidArgumentException('PAYG_PRICING_EFFECTIVE_TOO_FAR: The effective time cannot be more than a year ahead.');
         }
         $before = $this->effectiveAt($from);
-        if ($before->commissionBasisPoints === $bp && $before->maxFeeMinor === $cap && $before->minimumTopupMinor === $min) {
+        if ($before->commissionBasisPoints === $bp && $before->maxFeeMinor === $cap && $before->minimumTopupMinor === $min && $before->eligibleComponents === $components) {
             throw new InvalidArgumentException('PAYG_PRICING_UNCHANGED: These are already the terms in force at that time.');
         }
 
         try {
-            return DB::transaction(function () use ($bp, $cap, $min, $from, $reason, $actorId, $before, $now): PaygPricingSetting {
+            return DB::transaction(function () use ($bp, $cap, $min, $components, $from, $reason, $actorId, $before, $now): PaygPricingSetting {
                 $row = PaygPricingSetting::query()->create([
                     'version' => (int) PaygPricingSetting::query()->max('version') + 1,
-                    'commission_basis_points' => $bp, 'max_fee_minor' => $cap, 'minimum_topup_minor' => $min,
+                    'commission_basis_points' => $bp, 'max_fee_minor' => $cap, 'eligible_value_components' => $components, 'minimum_topup_minor' => $min,
                     'effective_from' => $from, 'reason' => $reason, 'created_by_id' => $actorId, 'created_at' => $now,
                 ]);
                 $this->audit->record('payg_pricing_changed', $reason, $actorId, $before->toArray(), PaygPricingTerms::fromRow($row)->toArray());

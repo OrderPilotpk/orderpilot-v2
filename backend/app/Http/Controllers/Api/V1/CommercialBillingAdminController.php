@@ -24,6 +24,8 @@ use App\Domain\CommercialBilling\CommercialStatementPdfDownloadService;
 use App\Domain\CommercialBilling\CommercialStatementService;
 use App\Domain\CommercialBilling\Payg\PaygPricingResolver;
 use App\Domain\CommercialBilling\Payg\PaygPricingSettingsService;
+use App\Domain\CommercialBilling\Wallet\CommissionRefundException;
+use App\Domain\CommercialBilling\Wallet\CommissionRefundService;
 use App\Models\Business;
 use App\Models\BusinessBillingStatement;
 use App\Models\CommercialReceivingAccount;
@@ -448,7 +450,8 @@ final class CommercialBillingAdminController
         $data = $request->validate([
             'reason' => ['required', 'string', 'min:3', 'max:500'],
             'commission_basis_points' => ['required', 'integer', 'min:0', 'max:'.PaygPricingSettingsService::MAX_COMMISSION_BASIS_POINTS],
-            'max_fee_minor' => ['required', 'integer', 'min:1', 'max:'.PaygPricingSettingsService::MAX_FEE_MINOR_LIMIT],
+            // Always sent; null means "no per-order maximum" (Phase 3 terms), a number is a cap in paisa.
+            'max_fee_minor' => ['present', 'nullable', 'integer', 'min:1', 'max:'.PaygPricingSettingsService::MAX_FEE_MINOR_LIMIT],
             'minimum_topup_minor' => ['required', 'integer', 'min:'.PaygPricingSettingsService::MIN_TOPUP_MINOR_LOW, 'max:'.PaygPricingSettingsService::MIN_TOPUP_MINOR_HIGH],
             'effective_from' => ['nullable', 'date'],
         ]);
@@ -465,6 +468,28 @@ final class CommercialBillingAdminController
         } catch (InvalidArgumentException|CommercialAccountingException $exception) {
             return response()->json(['message' => $exception->getMessage()], 422);
         }
+    }
+
+    /**
+     * SuperAdmin-only FULL refund of one order's wallet commission (billing contract §8, D6). The order status is not changed
+     * and the order money is not refunded. A retry with the same idempotency key returns the first result.
+     */
+    public function refundOrderCommission(Request $request, string $business, string $order): JsonResponse
+    {
+        $data = $request->validate([
+            'reason_code' => ['required', 'string', 'in:'.implode(',', CommissionRefundService::REASON_CODES)],
+            'reason' => ['required', 'string', 'min:3', 'max:500'],
+            'idempotency_key' => ['required', 'string', 'min:8', 'max:160'],
+        ]);
+
+        try {
+            $result = app(CommissionRefundService::class)
+                ->refund($business, $order, $data['reason_code'], $data['reason'], $data['idempotency_key'], (string) $request->user()->id);
+        } catch (CommissionRefundException $e) {
+            return ApiResponse::error($e->errorCode, $e->getMessage(), $e->status);
+        }
+
+        return ApiResponse::success($result->toArray());
     }
 
     public function receivingAccounts(): JsonResponse

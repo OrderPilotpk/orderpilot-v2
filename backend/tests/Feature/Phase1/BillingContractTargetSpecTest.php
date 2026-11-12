@@ -7,12 +7,18 @@ use App\Domain\CommercialBilling\BillingModeService;
 use App\Domain\CommercialBilling\Payg\PaygPricingResolver;
 use App\Domain\CommercialBilling\Payg\PaygPricingSettingsService;
 use App\Domain\CommercialBilling\Wallet\WalletInsufficientFundsException;
+use App\Domain\CommercialBilling\Wallet\WalletOrderLifecycle;
 use App\Domain\CommercialBilling\Wallet\WalletService;
 use App\Models\Business;
 use App\Models\BusinessBillingPricingVersion;
+use App\Models\BusinessMember;
+use App\Models\Customer;
+use App\Models\RestaurantOrder;
+use App\Models\RestaurantOrderItem;
 use App\Models\Subscription;
 use App\Models\User;
 use App\Models\WalletTopUp;
+use App\Models\WalletTransaction;
 use Database\Seeders\PlanSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
@@ -23,7 +29,8 @@ use Tests\TestCase;
 /**
  * TARGET specifications for BILLING_POLICY_CONTRACT_V1.md (decisions D1–D7, plan V1.1 §21).
  *
- * Phase 2 (trial, approval, subscription compatibility, D5, access status) targets are EXECUTABLE and must pass.
+ * Phase 2 (trial, approval, subscription compatibility, D5, access status) and Phase 3 (D2, T12, D6) targets are EXECUTABLE
+ * and must pass.
  * Targets of later phases stay SKIPPED with the phase that will enable them: a skipped test is NOT a passing test. The phase
  * that implements a rule removes its markTestSkipped() line (and retires the matching "legacy_" characterization) in the
  * same PR. Do not delete a target to make a phase "green"; change the contract first.
@@ -295,49 +302,89 @@ class BillingContractTargetSpecTest extends TestCase
         $this->fund($business, 100_000);
         $status = $policy->status($business);
         $this->assertSame(['active', 'sufficient', 'TRIAL_ACTIVE'], [$status['trial_state'], $status['wallet_state'], $status['reason_code']]);
-        $this->assertSame(7_500, $policy->maximumExposureMinor($business), 'the first paid order after the trial, under the launch terms');
+        $this->assertSame(7_500, $policy->admissionFloorMinor($business), 'the first paid order after the trial, under the launch terms');
         $this->assertTrue($status['new_ai_orders_permitted'] === $business->isAiEnabled());
     }
 
-    // ---- D2 / §5.3: commission (Phase 3) -------------------------------------------------------------------------------
+    // ---- D2 / §5.3: commission (Phase 3: executable) ------------------------------------------------------------------
 
     /** D2 / T07 / T08: new versions charge 5% on discounted items only, no cap: PKR 2,000 + PKR 200 delivery = PKR 100. */
     public function test_target_d2_new_versions_charge_five_percent_on_items_only_without_cap(): void
     {
-        $this->markTestSkipped('PENDING Phase 3 (D2): eligible components are fixed at items+delivery and new versions carry the PKR 75 cap.');
-
+        config(['commercial_billing.payg_commission_v2' => true]); // implemented, activated only by this switch
         $terms = app(PaygPricingSettingsService::class)->defaults();
-        $this->assertSame(500, $terms->commissionBasisPoints);
-        $this->assertSame(['items'], PaygPricingSettingsService::ELIGIBLE_COMPONENTS);
-        // Then: an order of PKR 2,000 items + PKR 200 delivery settles a debit of exactly 10_000 paisa; PKR 5,000 settles 25_000.
+        $this->assertSame([500, null, ['items']], [$terms->commissionBasisPoints, $terms->maxFeeMinor, $terms->eligibleComponents]);
+
+        $business = $this->pendingBusiness();
+        $this->approve($business)->assertOk();
+        $paid = BusinessBillingPricingVersion::withoutGlobalScopes()->where('business_id', $business->id)->where('pricing_source', PaygPricingResolver::SOURCE_GLOBAL)->sole();
+        $this->assertSame([500, null, ['items']], [(int) $paid->rate_basis_points, $paid->maximum_fee_minor, $paid->eligible_value_components]);
+
+        $fee = fn (string $items, string $delivery) => $this->feeWith($paid, $items, $delivery);
+        $this->assertSame(10_000, $fee('2000.00', '200.00'), 'PKR 2,000 items + PKR 200 delivery → PKR 100');
+        $this->assertSame(25_000, $fee('5000.00', '0.00'), 'PKR 5,000 → PKR 250, no PKR 75 cap');
+        // End to end (hold, settlement, debit): Phase3\CommissionAdmissionRefundTest.
     }
 
-    /** T12 / §5.3: admission compares the exact fee of this order to available funds; there is no PHP_INT_MAX fallback. */
+    /** T12 / §5.3: an uncapped, funded restaurant is admitted; there is no PHP_INT_MAX fallback. */
     public function test_target_t12_uncapped_funded_restaurant_is_admitted_by_order_specific_check(): void
     {
-        $this->markTestSkipped('PENDING Phase 3 (§5.3): maximumExposureMinor returns PHP_INT_MAX without a cap; see legacy_capless_override test.');
+        config(['commercial_billing.payg_commission_v2' => true]);
+        $business = $this->pendingBusiness();
+        Carbon::setTestNow('2026-11-01 09:00:00');
+        $this->approve($business)->assertOk();
+        Carbon::setTestNow('2026-11-20 09:00:00'); // trial over
+        $business = $business->fresh();
+        $policy = app(BusinessAccessPolicy::class);
 
-        $business = Business::firstOrFail();
-        $this->assertTrue(app(BusinessAccessPolicy::class)->expiredPrepaidMayTakeAiOrders($business));
-        $this->assertNotSame(PHP_INT_MAX, app(BusinessAccessPolicy::class)->maximumExposureMinor($business));
+        $this->assertSame(1, $policy->admissionFloorMinor($business), 'no cap: the bot is admitted from any positive balance');
+        $this->assertFalse($policy->expiredPrepaidMayTakeAiOrders($business));
+        $this->fund($business, 1);
+        $this->assertTrue($policy->expiredPrepaidMayTakeAiOrders($business->fresh()));
+        $this->assertSame('PREPAID_FUNDED', $policy->status($business->fresh())['reason_code']);
+        // The exact fee of each order is then held atomically at creation; an order the wallet cannot cover is refused alone
+        // (Phase3\CommissionAdmissionRefundTest::test_an_order_the_wallet_cannot_cover_is_refused_alone_and_the_restaurant_stays_open).
     }
 
-    // ---- D6: SuperAdmin full commission refund (Phase 3) ---------------------------------------------------------------
+    // ---- D6: SuperAdmin full commission refund (Phase 3: executable) -------------------------------------------------
 
     /** D6: SuperAdmin-only full reversal of a settled commission, exactly once; owner forbidden; order status unchanged. */
     public function test_target_d6_superadmin_full_commission_refund_exactly_once(): void
     {
-        $this->markTestSkipped('PENDING Phase 3 (D6): no refund endpoint exists; reverseSettlement has no caller. Route below is PROPOSED.');
+        $business = $this->pendingBusiness();
+        $this->approve($business)->assertOk();
+        $this->fund($business->fresh(), 50_000);
+        $customer = Customer::create(['business_id' => $business->id, 'name' => 'Refund Customer', 'phone' => '+923009998877']);
+        $order = RestaurantOrder::create([
+            'business_id' => $business->id, 'order_number' => 'D6-'.uniqid(), 'customer_id' => $customer->id, 'status' => 'completed',
+            'fulfillment_type' => 'pickup', 'subtotal' => '2000.00', 'delivery_fee' => '0.00', 'discount' => '0.00', 'total' => '2000.00',
+            'payment_method' => 'cod', 'payment_status' => 'paid', 'source' => 'whatsapp_ai', 'is_test' => false, 'placed_at' => now()->subHour(), 'completed_at' => now(),
+        ]);
+        $wallet = app(WalletService::class);
+        $wallet->reserve((string) $business->id, 10_000, WalletService::SOURCE_ORDER, (string) $order->id, 'order:'.$order->id.':reserve');
+        $wallet->settle((string) $business->id, WalletService::SOURCE_ORDER, (string) $order->id, 10_000, 'order:'.$order->id.':settle');
 
-        $businessId = 'business-with-a-completed-settled-whatsapp-ai-order';
-        $orderId = 'its-order-id';
-        $route = "/api/v1/superadmin/commercial-billing/businesses/{$businessId}/orders/{$orderId}/commission-refund";
-        $body = ['reason_code' => 'incorrect_charge', 'reason' => 'Charged twice by mistake', 'idempotency_key' => 'refund-1'];
+        $route = "/api/v1/superadmin/commercial-billing/businesses/{$business->id}/orders/{$order->id}/commission-refund";
+        $body = ['reason_code' => 'incorrect_charge', 'reason' => 'Charged twice by mistake', 'idempotency_key' => 'refund-1-target'];
 
-        $this->actingAs($this->superAdmin)->postJson($route, $body)->assertOk();
-        $this->actingAs($this->superAdmin)->postJson($route, $body)->assertOk(); // replay: same result, no second credit
-        // Then: exactly one wallet reversal row referencing the original debit; order status still 'completed'; audit row with actor+reason.
-        // And: the restaurant owner gets 403 on the same route.
+        $this->actingAs($this->superAdmin)->postJson($route, $body)->assertOk()->assertJsonPath('data.replayed', false);
+        $this->actingAs($this->superAdmin)->postJson($route, $body)->assertOk()->assertJsonPath('data.replayed', true); // replay: no second credit
+        $this->assertSame(1, WalletTransaction::withoutGlobalScopes()->where('business_id', $business->id)->where('type', 'reversal')->count());
+        $this->assertSame(50_000, $wallet->summary((string) $business->id)['balance_minor']);
+        $this->assertSame('completed', $order->fresh()->status);
+
+        $owner = User::factory()->create(['email_verified_at' => now()]);
+        BusinessMember::create(['business_id' => $business->id, 'user_id' => $owner->id, 'role' => 'owner', 'is_active' => true]);
+        $this->actingAs($owner)->postJson($route, $body)->assertStatus(403);
+    }
+
+    private function feeWith(BusinessBillingPricingVersion $version, string $items, string $delivery): int
+    {
+        $order = (new RestaurantOrder)->setRawAttributes(['delivery_fee' => $delivery, 'discount' => '0.00', 'total' => number_format((float) $items + (float) $delivery, 2, '.', ''), 'source' => 'whatsapp_ai'], true)
+            ->setRelation('items', collect([(new RestaurantOrderItem)->setRawAttributes(['line_total' => $items], true)]));
+        $method = (new \ReflectionClass(WalletOrderLifecycle::class))->getMethod('feeFor');
+
+        return (int) $method->invoke(app(WalletOrderLifecycle::class), $order, $version);
     }
 
     // ---- §4 / Phase 7: grace -------------------------------------------------------------------------------------------

@@ -1,0 +1,73 @@
+// @vitest-environment happy-dom
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { PaygPricingSection } from '../features/superadmin/finance/PaygPricingSection';
+import { commercialBillingAdminApi, type PaygPricingView, type PaygTerms } from '../features/superadmin/api/commercialBillingAdminApi';
+
+vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
+
+/** Phase 3 terms: 5% of the discounted items, no per-order maximum. */
+const uncapped: PaygTerms = {
+  id: null, version: 0, source: 'built_in_default', commission_basis_points: 500, commission_percent: '5',
+  max_fee_minor: null, eligible_value_components: ['items'], minimum_topup_minor: 50000, effective_from: null,
+};
+
+function view(current: PaygTerms): PaygPricingView {
+  return {
+    prepaid_billing_enabled: true,
+    commission_v2_enabled: true,
+    current,
+    scheduled: null,
+    defaults: current,
+    history: [{ ...current, status: 'current', reason: 'Approved launch defaults', created_by_id: null, created_at: null }],
+    fixed_rules: { billable_sources: ['whatsapp_ai'], trial_commission_basis_points: 0, qr_web_commission_basis_points: 0, charge_trigger: 'completed' },
+    limits: { commission_basis_points: [0, 10000], max_fee_minor: [1, 10000000], minimum_topup_minor: [100, 10000000], max_days_ahead: 366 },
+  };
+}
+
+function renderSection() {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(
+    <QueryClientProvider client={client}>
+      <PaygPricingSection />
+    </QueryClientProvider>,
+  );
+}
+
+describe('PAYG terms without a per-order maximum', () => {
+  beforeEach(() => vi.restoreAllMocks());
+  afterEach(() => cleanup());
+
+  it('says there is no maximum and what the commission is charged on, instead of showing a false amount', async () => {
+    vi.spyOn(commercialBillingAdminApi, 'paygPricing').mockResolvedValue(view(uncapped));
+    renderSection();
+
+    expect(await screen.findByTestId('payg-current-cap')).toHaveProperty('textContent', 'No maximum');
+    expect(screen.getByTestId('payg-current-commission').textContent).toBe('5%');
+    expect(screen.getByTestId('payg-current-basis').textContent).toContain('delivery is not charged');
+    expect(screen.queryByText('PKR 0')).toBeNull();
+  });
+
+  it('keeps "no maximum" when only another value changes (sends null, not 0)', async () => {
+    vi.spyOn(commercialBillingAdminApi, 'paygPricing').mockResolvedValue(view(uncapped));
+    const update = vi.spyOn(commercialBillingAdminApi, 'updatePaygPricing').mockResolvedValue(view(uncapped));
+    renderSection();
+    await screen.findByTestId('payg-current-cap');
+
+    fireEvent.change(screen.getByLabelText('New commission percent'), { target: { value: '4' } });
+    fireEvent.change(screen.getByLabelText('Reason for this change'), { target: { value: 'Pilot rate' } });
+    fireEvent.click(screen.getByText('Save as a new version'));
+
+    await waitFor(() => expect(update).toHaveBeenCalled());
+    expect(update.mock.calls[0][0]).toMatchObject({ commission_basis_points: 400, max_fee_minor: null, minimum_topup_minor: 50000 });
+  });
+
+  it('still shows the launch terms basis and cap for a capped price', async () => {
+    vi.spyOn(commercialBillingAdminApi, 'paygPricing').mockResolvedValue(view({ ...uncapped, commission_basis_points: 300, commission_percent: '3', max_fee_minor: 7500, eligible_value_components: ['items', 'delivery'] }));
+    renderSection();
+
+    expect(await screen.findByTestId('payg-current-cap')).toHaveProperty('textContent', 'PKR 75');
+    expect(screen.getByTestId('payg-current-basis').textContent).toContain('items and delivery');
+  });
+});
