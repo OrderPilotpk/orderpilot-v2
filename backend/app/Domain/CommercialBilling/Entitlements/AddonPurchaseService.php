@@ -27,6 +27,7 @@ use InvalidArgumentException;
  *  - periods: a purchase starts now if nothing of that SKU is active, else it is a renewal starting at the current period's
  *    end (contiguous; unique per business, SKU and start);
  *  - immutable audit: business_addon_purchases rows are never updated or deleted, and each names its wallet transaction.
+ *  - no purchase during the free trial (ADDON_TRIAL_ACTIVE): no advance-purchase contract is approved.
  * Trial, core features and Meta usage never reach this service, so they never debit a wallet. No automatic renewal exists.
  */
 final class AddonPurchaseService
@@ -69,6 +70,12 @@ final class AddonPurchaseService
                 $terms = $this->catalog->sellable($sku);
                 if ($terms === null) {
                     throw new InvalidArgumentException('ADDON_NOT_PURCHASABLE: This add-on cannot be bought now.');
+                }
+                // No advance-purchase contract is approved: while the free trial covers the add-on's features (every feature of a
+                // sellable SKU is a trial entitlement during the trial), a paid purchase is refused. Nothing is held or debited and
+                // the trial dates are not touched. What a purchase made before the trial ends would mean is not decided.
+                if ($business->isTrialActive()) {
+                    throw new InvalidArgumentException('ADDON_TRIAL_ACTIVE: Your free trial already includes this add-on. It can be bought after the trial ends.');
                 }
 
                 $now = CarbonImmutable::now()->startOfSecond();

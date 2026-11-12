@@ -88,6 +88,26 @@ class PostgresAddonEntitlementConcurrencyTest extends TestCase
         $this->assertTrue(app(WalletService::class)->verifyIntegrity((string) $business->id)['ok']);
     }
 
+    /** Review P1: no paid purchase while the trial covers the add-on, even under concurrent retries; nothing held or debited. */
+    public function test_parallel_purchases_during_the_trial_are_all_refused_and_touch_nothing(): void
+    {
+        $sku = $this->sku();
+        $business = $this->fundedRestaurant(500_000);
+        $start = now()->subDays(3)->startOfSecond();
+        $business->forceFill(['trial_started_at' => $start, 'trial_ends_at' => $start->copy()->addDays(14)])->save();
+        $walletRows = WalletTransaction::withoutGlobalScopes()->where('business_id', $business->id)->count();
+
+        $results = collect($this->workers(array_map(fn (int $n) => ['action' => 'purchase_addon', 'business_id' => (string) $business->id, 'sku' => $sku, 'key' => "t{$n}-".Str::random(6),
+            'config' => ['commercial_billing.addon_purchases_enabled' => true, 'commercial_billing.prepaid_enabled' => true]], range(1, 6))));
+
+        $this->assertTrue($results->every(fn (array $r) => $r['ok'] === false && str_contains((string) $r['error'], 'ADDON_TRIAL_ACTIVE')), json_encode($results->all()));
+        $this->assertSame(0, BusinessAddonPurchase::query()->where('business_id', $business->id)->count());
+        $this->assertSame($walletRows, WalletTransaction::withoutGlobalScopes()->where('business_id', $business->id)->count(), 'nothing held or debited');
+        $this->assertSame([500_000, 0], [app(WalletService::class)->summary((string) $business->id)['balance_minor'], app(WalletService::class)->summary((string) $business->id)['reserved_minor']]);
+        $fresh = $business->fresh();
+        $this->assertSame([$start->toDateTimeString(), $start->copy()->addDays(14)->toDateTimeString()], [$fresh->trial_started_at->toDateTimeString(), $fresh->trial_ends_at->toDateTimeString()], 'trial dates untouched');
+    }
+
     public function test_core_entitlements_never_touch_the_wallet_under_load(): void
     {
         $business = $this->fundedRestaurant(100_000);

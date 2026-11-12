@@ -65,7 +65,7 @@ class EntitlementController extends Controller
             $status = match ($code) {
                 'ADDON_PURCHASES_DISABLED', 'ADDON_NOT_ELIGIBLE' => 403,
                 'ADDON_NOT_PURCHASABLE' => 404,
-                'ADDON_IDEMPOTENCY_KEY_REUSED', 'ADDON_PURCHASE_CONFLICT' => 409,
+                'ADDON_IDEMPOTENCY_KEY_REUSED', 'ADDON_PURCHASE_CONFLICT', 'ADDON_TRIAL_ACTIVE' => 409,
                 'ADDON_INSUFFICIENT_FUNDS' => 402,
                 default => 422,
             };

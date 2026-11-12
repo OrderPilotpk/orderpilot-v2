@@ -1,7 +1,7 @@
 # PHASE 6 — Canonical feature entitlements and paid add-on foundation (report)
 
 **Plan:** Master Plan V1.1, Phase 6 · **Contract:** `docs/billing/BILLING_POLICY_CONTRACT_V1.md` §2, S-5, new §5a (E-1 … E-10), §12, §13.10, §15.4, §16
-**Date:** 2026-11-13 · **Status:** STOPPED — AWAITING REVIEW. Phase 7 (grace) not started.
+**Date:** 2026-11-13 · **Status:** STOPPED — AWAITING RE-REVIEW (review round 1 applied, §9). Phase 7 (grace) not started. Draft PR #107.
 
 ## 1. Branch, base, PR
 
@@ -33,7 +33,7 @@ Product decision taken during the phase (asked, answered 2026-11-13): **implemen
 
 ### 3.1 One canonical resolver (E-1, E-2)
 - `EntitlementResolver` is the only decision; **`Business::hasFeature()` delegates to it**, so all ~50 existing guards (API, bot and its tools, workers, dashboard flags) changed consistently without touching each one. `BusinessAccessPolicy::featureEnabled()` / `premiumFeatureDenial()` delegate too.
-- PAYG precedence: not operational → `administratively_denied` · unknown/unimplemented → `unavailable` · explicit SuperAdmin switch-off → `administratively_denied` · add-on candidate covered by a **sellable** SKU → `trial` (trial active) / `paid_addon` (paid period covers now) / `not_purchased` · otherwise `core`. Plans, subscription tiers and expiry are never inputs; the wallet is not an entitlement input.
+- PAYG precedence: not operational → `administratively_denied` · unknown/unimplemented → `unavailable` · explicit SuperAdmin switch-off → `administratively_denied` · add-on candidate → `trial` (a sellable SKU covers it, trial active) / `paid_addon` (an active period whose *purchased catalog version* covers it — §9) / `not_purchased` (a sellable SKU covers it) · otherwise `core`. Plans, subscription tiers and expiry are never inputs; the wallet is not an entitlement input.
 - Legacy weekly: unchanged plan semantics via `Business::legacyPlanHasFeature()` (the old body, verbatim), reported as `core`/`not_purchased` (source `legacy_plan`) or `administratively_denied`. Only change: unimplemented `broadcast` is `unavailable` for everyone.
 - `Entitlement` value: `feature, state, allowed, source, reason_code, addon_sku, ends_at`.
 
@@ -160,3 +160,63 @@ What the tests prove:
 2. **Query cost:** each `hasFeature()` call now runs a billing-mode lookup (and, for add-on candidates, a purchase lookup). Fine for current volumes; per-request memoization may be needed for large SuperAdmin lists.
 3. The compatibility subscription row is still written on approval (S-2) and still read by legacy screens; it no longer affects PAYG entitlements.
 4. Frontend pages other than the premium guard still show role-based text for any 403 (pre-existing).
+
+## 9. Review round 1 (PR #107) — corrections
+
+### 9.1 Findings → outcome
+
+| # | Finding | Fix |
+|---|---|---|
+| 1 (P1) | `EntitlementResolver::payg()` resolved a feature from the SKU's **latest** sellable version and then matched any paid period **by SKU**. A new version that added a feature granted it to tenants whose purchase was pinned to an older version that never covered it. | The paid check is now **independent of the latest version**: an active period counts only if the catalog version it was **purchased under** (`business_addon_purchases.catalog_version_id → addon_catalog_versions.features`) covers the feature, for any SKU. The latest sellable version is used only to decide `trial` and `not_purchased`. Precedence: (a) a sellable SKU covers it and the trial is active → `trial`; (b) an active period whose purchased version covers it → `paid_addon`; (c) a sellable SKU covers it → `not_purchased`; (d) otherwise `core`. A period stays honoured until it ends when sales are switched off or the SKU is retired (unchanged guarantee). Deterministic: periods by latest end then SKU; the `not_purchased` hint is the first sellable SKU by name. |
+| 2 (P1) | `AddonPurchaseService::purchase()` allowed an immediate paid purchase during the 14-day trial; no advance-purchase contract exists. | Refused with **`ADDON_TRIAL_ACTIVE` (409)** while the trial is active. Every feature of a sellable SKU is a trial entitlement during the trial, so this is exactly "while the trial covers the feature". The check runs inside the business row lock, after the idempotency replay and the sellability check, and **before any wallet call**: nothing is held or debited, trial dates are untouched. From `trial_ends_at` on (end-exclusive), the purchase is an ordinary post-trial purchase whose period starts after the trial. No post-trial "prepaid" semantics were invented. |
+
+### 9.2 Files changed in this round
+
+| File | Change |
+|---|---|
+| `app/Domain/CommercialBilling/Entitlements/EntitlementResolver.php` | paid coverage from the purchased version (`purchasedPeriodCovering`); removed the SKU-based `activePeriod` |
+| `app/Domain/CommercialBilling/Entitlements/AddonPurchaseService.php` | `ADDON_TRIAL_ACTIVE` before any wallet effect |
+| `app/Http/Controllers/Api/V1/EntitlementController.php` | `ADDON_TRIAL_ACTIVE` → 409 |
+| `tests/Feature/Phase6/CanonicalEntitlementsTest.php` | + 3 tests |
+| `tests/PostgresConcurrency/PostgresAddonEntitlementConcurrencyTest.php` | + 1 test |
+| `docs/billing/BILLING_POLICY_CONTRACT_V1.md` | E-2 (purchased-version coverage), E-7 (no purchase during the trial), §12 code |
+
+No schema change: the purchased version was already pinned on every period (`catalog_version_id`).
+
+### 9.3 Results (final code of this round)
+
+| Suite | Result |
+|---|---|
+| `tests/Feature/Phase6` (SQLite / PostgreSQL) | **18 / 18 passed** (270 assertions) |
+| Full backend suite (SQLite) | **2,658 passed, 1 skipped, 0 failed** (16,749 assertions) = 2,655 + 3 new |
+| `PostgresConcurrency`, fresh DB, run 1 / run 2 | **88 / 88 passed** (incl. 4 add-on tests) |
+| `PostgresFinancialCycle`, fresh DB, run 1 / run 2 | 2 errors, 4 failures, 1 skipped — the **unchanged pre-existing baseline** |
+| `PostgresAddonEntitlementConcurrencyTest` rerun on the same non-fresh DB | 4 passed (rerun-safe) |
+| `PrepaidAccessPolicyTest` on PostgreSQL | 15 passed |
+| Frontend, full Vitest / `tsc --noEmit` | **119 files, 1,062 tests passed** / clean (no frontend change in this round) |
+| Pint (changed files) | passed |
+
+New tests prove:
+- **A → B version change:** v1 of a SKU covers table ordering (A); restaurant 1 buys it; v2 replaces A with voice ordering (B) at a new price.
+  - Restaurant 1 keeps A (`paid_addon`) and is **not** granted B (`not_purchased`).
+  - Restaurant 2 buys afterwards, pinned to v2 and its price: it gets B; A is core for it, since no SKU sells A any more.
+  - With sales switched off, and after the SKU is retired, both periods keep exactly their own coverage. Restaurant 1's B becomes core once nothing sells it.
+  - Exactly two debits (99,900 and 50,000 paisa), and both balances are exact.
+- **Two sellable SKUs covering one feature:** the `not_purchased` hint is deterministic. A buyer of the second SKU gets the feature from the SKU it actually bought, plus that SKU's second feature. The other restaurant gets neither, with no wallet row; the buyer has one debit.
+- **Trial (SQLite, API):** 409 `ADDON_TRIAL_ACTIVE` with funds available; no purchase row, no wallet row, balance and held funds unchanged, trial dates unchanged, entitlement still `trial`. The last trial second is still refused. At `trial_ends_at` the purchase succeeds, and its period starts at the trial end.
+- **Trial (PostgreSQL):** six parallel purchase attempts with distinct keys during the trial are all `ADDON_TRIAL_ACTIVE`. No period, no wallet row, balance 500,000 and nothing held, trial dates unchanged.
+
+**Negative controls** (each reintroduced, then restored and re-verified):
+
+| Defect reintroduced | Result |
+|---|---|
+| The original resolver (`HEAD` before this round) | the version-change test and the two-SKU test fail |
+| Trial check removed (SQLite) | the trial API test fails |
+| Trial check removed (PostgreSQL) | the parallel trial test fails |
+
+### 9.4 Remaining risks and decisions (updated)
+
+1. **Advance purchase before the trial ends** is not possible. If product wants it, the contract must define when the paid period starts, what happens at the trial end, and refund rules.
+2. **Buying two SKUs that cover the same feature** is allowed and both are charged (each a separate, exact, idempotent period). Whether to refuse overlapping coverage, or credit it, is a product decision.
+3. **A feature dropped by a newer version** stays paid for existing periods until they end. A renewal is pinned to the then-latest version, so on renewal the tenant gets the new coverage and loses dropped features. This should be stated in the commercial terms.
+4. Unchanged from §8: behaviour change for existing PAYG restaurants on deploy (intended by S-5); per-call lookup cost; the compatibility subscription row is still written; role-based 403 text on other pages.

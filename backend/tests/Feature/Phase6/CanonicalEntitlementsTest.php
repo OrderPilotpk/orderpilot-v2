@@ -334,6 +334,94 @@ class CanonicalEntitlementsTest extends TestCase
         $this->actingAs($this->owner($business))->getJson('/api/v1/superadmin/commercial-billing/addon-catalog')->assertStatus(403);
     }
 
+    // ---- review: paid coverage is the purchased catalog version; no purchase during the trial ------------------------
+
+    public function test_a_paid_period_keeps_exactly_the_coverage_of_the_catalog_version_it_was_bought_under(): void
+    {
+        config(['commercial_billing.addon_purchases_enabled' => true]);
+        $early = $this->prepaidRestaurant(approvedDaysAgo: 30);
+        $late = $this->prepaidRestaurant(approvedDaysAgo: 30);
+        $this->fund($early, 300_000);
+        $this->fund($late, 300_000);
+        $catalog = app(AddonCatalogService::class);
+        $purchases = app(AddonPurchaseService::class);
+        $v1 = $this->approvedSku('ordering_plus', ['table_ordering'], 99_900, 30, now()->subDay());
+        $first = $purchases->purchase((string) $early->id, 'ordering_plus', 'e1', null)['purchase'];
+        $this->assertSame((string) $v1->id, $first->catalog_version_id);
+
+        // Version 2 of the same SKU replaces feature A (table ordering) with feature B (voice ordering), at a new price.
+        $v2 = $catalog->recordVersion('ordering_plus', 'Ordering plus', ['voice_ordering'], 50_000, 30, 'approved', now()->subMinute(), 'TEST-ONLY-2', null, (string) $this->admin->id);
+
+        $state = fn (Business $b, string $f) => $this->resolver->resolve($b->fresh(), $f)->state;
+        $this->assertSame([Entitlement::PAID_ADDON, Entitlement::NOT_PURCHASED], [$state($early, 'table_ordering'), $state($early, 'voice_ordering')],
+            'the old purchase keeps A and is NOT granted B, which its version did not cover');
+
+        $second = $purchases->purchase((string) $late->id, 'ordering_plus', 'l1', null)['purchase'];
+        $this->assertSame([(string) $v2->id, 50_000], [$second->catalog_version_id, $second->amount_minor], 'a new purchase is pinned to the new version and its price');
+        $this->assertSame([Entitlement::PAID_ADDON, Entitlement::CORE], [$state($late, 'voice_ordering'), $state($late, 'table_ordering')],
+            'the new purchase covers B; A is no longer sold by any SKU, so it is core');
+
+        // Sales switched off, then the SKU retired: the paid periods stay honoured with their own coverage until they end.
+        config(['commercial_billing.addon_purchases_enabled' => false]);
+        $this->assertSame([Entitlement::PAID_ADDON, Entitlement::CORE], [$state($early, 'table_ordering'), $state($early, 'voice_ordering')]);
+        config(['commercial_billing.addon_purchases_enabled' => true]);
+        $catalog->recordVersion('ordering_plus', 'Ordering plus', ['voice_ordering'], null, null, 'retired', null, null, 'Retired', (string) $this->admin->id);
+        $this->assertSame([Entitlement::PAID_ADDON, Entitlement::PAID_ADDON], [$state($early, 'table_ordering'), $state($late, 'voice_ordering')]);
+        $this->assertSame(Entitlement::CORE, $state($early, 'voice_ordering'), 'retired: nothing sells B, and the old purchase never covered it');
+
+        // Exactly two debits, each the pinned price; nothing else touched the wallets.
+        $debits = WalletTransaction::withoutGlobalScopes()->where('source_type', WalletService::SOURCE_ADDON)->where('type', WalletTransaction::TYPE_DEBIT)->orderBy('amount_minor')->pluck('amount_minor')->map(fn ($a) => (int) $a)->all();
+        $this->assertSame([50_000, 99_900], $debits);
+        $this->assertSame([200_100, 250_000], [app(WalletService::class)->summary((string) $early->id)['balance_minor'], app(WalletService::class)->summary((string) $late->id)['balance_minor']]);
+    }
+
+    public function test_two_sellable_skus_covering_one_feature_each_grant_it_only_when_bought(): void
+    {
+        config(['commercial_billing.addon_purchases_enabled' => true]);
+        $buyer = $this->prepaidRestaurant(approvedDaysAgo: 30);
+        $other = $this->prepaidRestaurant(approvedDaysAgo: 30);
+        $this->fund($buyer, 200_000);
+        $this->approvedSku('alpha_pack', ['table_ordering'], 99_900, 30, now()->subDay());
+        $this->approvedSku('beta_pack', ['table_ordering', 'voice_ordering'], 120_000, 30, now()->subDay());
+
+        $none = $this->resolver->resolve($other->fresh(), 'table_ordering');
+        $this->assertSame([Entitlement::NOT_PURCHASED, 'alpha_pack'], [$none->state, $none->addonSku], 'deterministic SKU hint');
+
+        app(AddonPurchaseService::class)->purchase((string) $buyer->id, 'beta_pack', 'b1', null);
+        $table = $this->resolver->resolve($buyer->fresh(), 'table_ordering');
+        $this->assertSame([Entitlement::PAID_ADDON, 'beta_pack'], [$table->state, $table->addonSku], 'the SKU actually bought, not the hint');
+        $this->assertSame(Entitlement::PAID_ADDON, $this->resolver->resolve($buyer->fresh(), 'voice_ordering')->state);
+        $this->assertSame(Entitlement::NOT_PURCHASED, $this->resolver->resolve($other->fresh(), 'voice_ordering')->state);
+        $this->assertSame([0, 1], [WalletTransaction::withoutGlobalScopes()->where('business_id', $other->id)->count(),
+            WalletTransaction::withoutGlobalScopes()->where('business_id', $buyer->id)->where('source_type', WalletService::SOURCE_ADDON)->where('type', WalletTransaction::TYPE_DEBIT)->count()]);
+    }
+
+    public function test_a_paid_add_on_cannot_be_bought_while_the_trial_covers_it(): void
+    {
+        config(['commercial_billing.addon_purchases_enabled' => true]);
+        $business = $this->prepaidRestaurant(approvedDaysAgo: 3);
+        $trialEnds = $business->trial_ends_at->copy();
+        $trialStarted = $business->trial_started_at->copy();
+        $this->fund($business, 500_000);
+        $this->approvedSku('table_qr', ['table_ordering'], 99_900, 30, now()->subDay());
+        $walletRows = WalletTransaction::withoutGlobalScopes()->where('business_id', $business->id)->count();
+        $api = $this->actingAs($this->owner($business))->withHeader('X-Business-Id', $business->id);
+
+        $api->postJson('/api/v1/billing/addons/table_qr/purchase', ['idempotency_key' => 'trial-1'])->assertStatus(409)->assertJsonPath('error.code', 'ADDON_TRIAL_ACTIVE');
+
+        $this->assertSame([0, $walletRows], [BusinessAddonPurchase::query()->count(), WalletTransaction::withoutGlobalScopes()->where('business_id', $business->id)->count()], 'nothing held or debited');
+        $this->assertSame([500_000, 0], [app(WalletService::class)->summary((string) $business->id)['balance_minor'], app(WalletService::class)->summary((string) $business->id)['reserved_minor']]);
+        $this->assertEquals([$trialStarted, $trialEnds], [$business->fresh()->trial_started_at, $business->fresh()->trial_ends_at], 'trial dates untouched');
+        $this->assertSame(Entitlement::TRIAL, $this->resolver->resolve($business->fresh(), 'table_ordering')->state);
+
+        // The last trial second is still refused; from the end instant on, the purchase is an ordinary post-trial purchase.
+        Carbon::setTestNow($trialEnds->copy()->subSecond());
+        $api->postJson('/api/v1/billing/addons/table_qr/purchase', ['idempotency_key' => 'trial-2'])->assertStatus(409)->assertJsonPath('error.code', 'ADDON_TRIAL_ACTIVE');
+        Carbon::setTestNow($trialEnds);
+        $bought = $api->postJson('/api/v1/billing/addons/table_qr/purchase', ['idempotency_key' => 'after-1'])->assertStatus(201)->json('data');
+        $this->assertSame([$trialEnds->toIso8601String(), 99_900], [$bought['period_starts_at'], $bought['amount_minor']], 'the paid period starts after the trial, never inside it');
+    }
+
     // ---- helpers ---------------------------------------------------------------------------------------------------
 
     private function prepaidRestaurant(int $approvedDaysAgo): Business

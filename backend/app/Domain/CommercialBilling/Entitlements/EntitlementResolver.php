@@ -15,8 +15,9 @@ use App\Models\BusinessAddonPurchase;
  *   1. account not operational (pending / rejected / suspended)             → administratively_denied (source account)
  *   2. unknown or unimplemented feature                                     → unavailable (never enabled by the trial or anyone)
  *   3. an explicit SuperAdmin switch-off (feature_overrides enabled=false)  → administratively_denied
- *   4. an add-on candidate covered by a SELLABLE SKU (AddonCatalogService):
- *        trial active → trial;  else a paid period covering now → paid_addon;  else → not_purchased
+ *   4. an add-on candidate: a sellable SKU covers it and the trial is active → trial; else an active paid period whose
+ *      PURCHASED catalog version covers it → paid_addon (any SKU; honoured until it ends, even after sales stop or the SKU
+ *      is retired); else a sellable SKU covers it → not_purchased
  *   5. otherwise (core features, and add-on candidates without a sellable SKU) → core
  *   A SuperAdmin "force on" override does not grant a sellable add-on (there is no free-grant state); it is ignored for PAYG.
  *
@@ -87,22 +88,21 @@ final class EntitlementResolver
             return new Entitlement($feature, Entitlement::ADMINISTRATIVELY_DENIED, Entitlement::SOURCE_ADMIN_OVERRIDE, self::REASON_ADMIN_DISABLED);
         }
 
-        $sku = $this->catalog->sellableFor($feature);
-        if ($sku !== null) {
-            if ($business->isTrialActive()) {
-                return new Entitlement($feature, Entitlement::TRIAL, Entitlement::SOURCE_TRIAL, null, $sku->sku, $business->trial_ends_at?->toIso8601String());
+        if (FeatureCatalog::isAddonCandidate($feature)) {
+            $sellable = $this->catalog->sellableFor($feature);
+            if ($sellable !== null && $business->isTrialActive()) {
+                return new Entitlement($feature, Entitlement::TRIAL, Entitlement::SOURCE_TRIAL, null, $sellable->sku, $business->trial_ends_at?->toIso8601String());
             }
-            $period = $this->activePeriod($business, $sku->sku);
+            // Paid coverage is decided by the catalog version each period was PURCHASED under, never by the SKU's latest
+            // version: a later version that adds a feature does not grant it to an older purchase, and one that drops a feature
+            // does not take it away. A period stays honoured until it ends even if sales are switched off or the SKU retired.
+            $period = $this->purchasedPeriodCovering($business, $feature);
             if ($period !== null) {
-                return new Entitlement($feature, Entitlement::PAID_ADDON, Entitlement::SOURCE_ADDON_PURCHASE, null, $sku->sku, $period->period_ends_at->toIso8601String());
+                return new Entitlement($feature, Entitlement::PAID_ADDON, Entitlement::SOURCE_ADDON_PURCHASE, null, $period->sku, $period->period_ends_at->toIso8601String());
             }
-
-            return new Entitlement($feature, Entitlement::NOT_PURCHASED, Entitlement::SOURCE_ADDON_CATALOG, self::REASON_NOT_PURCHASED, $sku->sku);
-        }
-
-        // A period bought while the SKU was sellable stays honoured until it ends, even if sales are switched off later.
-        foreach ($this->purchasedSkusCovering($business, $feature) as $period) {
-            return new Entitlement($feature, Entitlement::PAID_ADDON, Entitlement::SOURCE_ADDON_PURCHASE, null, $period->sku, $period->period_ends_at->toIso8601String());
+            if ($sellable !== null) {
+                return new Entitlement($feature, Entitlement::NOT_PURCHASED, Entitlement::SOURCE_ADDON_CATALOG, self::REASON_NOT_PURCHASED, $sellable->sku);
+            }
         }
 
         return new Entitlement($feature, Entitlement::CORE, Entitlement::SOURCE_CATALOG);
@@ -126,27 +126,16 @@ final class EntitlementResolver
             : new Entitlement($feature, Entitlement::NOT_PURCHASED, Entitlement::SOURCE_LEGACY_PLAN, self::REASON_NOT_IN_PLAN);
     }
 
-    private function activePeriod(Business $business, string $sku): ?BusinessAddonPurchase
+    /** The active paid period (latest ending first) whose purchased catalog version covers the feature, or null. */
+    private function purchasedPeriodCovering(Business $business, string $feature): ?BusinessAddonPurchase
     {
-        $now = now();
-
-        return BusinessAddonPurchase::query()->where('business_id', $business->id)->where('sku', $sku)
-            ->where('period_starts_at', '<=', $now)->where('period_ends_at', '>', $now)->orderByDesc('period_ends_at')->first();
-    }
-
-    /** @return iterable<BusinessAddonPurchase> active periods of SKUs whose purchased version covered the feature */
-    private function purchasedSkusCovering(Business $business, string $feature): iterable
-    {
-        if (! FeatureCatalog::isAddonCandidate($feature)) {
-            return [];
-        }
         $now = now();
 
         return BusinessAddonPurchase::query()->where('business_addon_purchases.business_id', $business->id)
             ->where('period_starts_at', '<=', $now)->where('period_ends_at', '>', $now)
             ->join('addon_catalog_versions as v', 'v.id', '=', 'business_addon_purchases.catalog_version_id')
-            ->orderByDesc('period_ends_at')->get(['business_addon_purchases.*', 'v.features as covered'])
-            ->filter(fn ($p) => in_array($feature, (array) json_decode((string) $p->covered, true), true));
+            ->orderByDesc('period_ends_at')->orderBy('business_addon_purchases.sku')->get(['business_addon_purchases.*', 'v.features as covered'])
+            ->first(fn ($p) => in_array($feature, (array) json_decode((string) $p->covered, true), true));
     }
 
     /** Only a deliberate SuperAdmin switch-off in feature_overrides; never something a legacy plan lacks. */
