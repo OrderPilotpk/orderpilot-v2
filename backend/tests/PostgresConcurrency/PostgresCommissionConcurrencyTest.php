@@ -3,7 +3,8 @@
 namespace Tests\PostgresConcurrency;
 
 use App\Domain\CommercialBilling\BillingModeService;
-use App\Domain\CommercialBilling\CommercialPricingProvisioner;
+use App\Domain\CommercialBilling\CommercialPricingVersionService;
+use App\Domain\CommercialBilling\Payg\PaygPricingResolver;
 use App\Domain\CommercialBilling\Wallet\CommissionRefundService;
 use App\Domain\CommercialBilling\Wallet\WalletOrderLifecycle;
 use App\Domain\CommercialBilling\Wallet\WalletService;
@@ -79,7 +80,10 @@ class PostgresCommissionConcurrencyTest extends TestCase
         $this->assertSame(25_000, $summary['balance_minor']);
         $this->assertSame($holds->sum(), $summary['reserved_minor']);
         $this->assertGreaterThanOrEqual(0, $summary['available_minor'], 'never more held than the wallet has');
-        $this->assertLessThan(3_000, $summary['available_minor'], 'every order that could still fit was granted');
+        // No order was refused that would have fitted: each refused order's exact fee exceeds what is still available.
+        // (Not "available < smallest fee": when every small order was granted, the remainder can legitimately be left over.)
+        $refused = $fees->except($holds->keys()->all());
+        $this->assertTrue($refused->every(fn (int $fee) => $fee > $summary['available_minor']), json_encode(['available' => $summary['available_minor'], 'refused' => $refused]));
         $this->assertSame(['ok' => true, 'issues' => []], app(WalletService::class)->verifyIntegrity($business->id));
     }
 
@@ -105,6 +109,42 @@ class PostgresCommissionConcurrencyTest extends TestCase
         $this->assertSame(['ok' => true, 'issues' => []], app(WalletService::class)->verifyIntegrity($business->id));
     }
 
+    /** Review P0: two DIFFERENT orders of one restaurant, refunded at the same moment with the SAME key: exactly one succeeds. */
+    public function test_one_refund_key_racing_on_two_orders_refunds_exactly_one(): void
+    {
+        foreach (range(1, 3) as $round) {
+            $business = $this->fundedPaidRestaurant(50_000);
+            $a = $this->chargedOrder($business);
+            $b = $this->chargedOrder($business);
+            $key = "contested-key-{$round}";
+
+            $jobs = [];
+            foreach (range(1, 3) as $n) {
+                foreach ([$a, $b] as $order) {
+                    $jobs[] = ['action' => 'refund_commission', 'business_id' => $business->id, 'order_id' => (string) $order->id, 'key' => $key, 'admin_id' => (string) $this->admin->id];
+                }
+            }
+            $results = collect($this->workers($jobs));
+
+            $firstHand = $results->filter(fn ($r) => $r['ok'] && $r['result']['replayed'] === false);
+            $this->assertCount(1, $firstHand, "round {$round}: ".json_encode($results->values()));
+            $this->assertTrue($results->where('ok', false)->every(fn (array $r) => str_contains((string) $r['error'], 'already used for another')), json_encode($results->values()));
+            $reversals = WalletTransaction::withoutGlobalScopes()->where('business_id', $business->id)->where('type', 'reversal')->get();
+            $this->assertCount(1, $reversals, 'one order refunded, the other untouched');
+            $this->assertSame(1, CommercialAuditRecord::withoutGlobalScopes()->where('business_id', $business->id)->where('action', CommissionRefundService::AUDIT_ACTION)->count());
+            $this->assertSame(40_000, app(WalletService::class)->summary($business->id)['balance_minor'], '50,000 − 2 × 10,000 + one 10,000 refund');
+
+            // The winner's own retry still replays; the loser can still be refunded with a new key.
+            $winner = (string) $reversals->first()->source_id === (string) $a->id ? $a : $b;
+            $loser = $winner->is($a) ? $b : $a;
+            $retry = app(CommissionRefundService::class)->refund($business->id, (string) $winner->id, 'incorrect_charge', 'Parallel refund', $key, (string) $this->admin->id);
+            $this->assertTrue($retry->replayed);
+            app(CommissionRefundService::class)->refund($business->id, (string) $loser->id, 'incorrect_charge', 'Separate refund', "{$key}-b", (string) $this->admin->id);
+            $this->assertSame(50_000, app(WalletService::class)->summary($business->id)['balance_minor']);
+            $this->assertSame(['ok' => true, 'issues' => []], app(WalletService::class)->verifyIntegrity($business->id));
+        }
+    }
+
     public function test_a_refund_racing_new_orders_keeps_the_wallet_consistent(): void
     {
         $business = $this->fundedPaidRestaurant(20_000);
@@ -127,16 +167,26 @@ class PostgresCommissionConcurrencyTest extends TestCase
 
     // --------------------------------------------------------------------------------------------------------------
 
-    /** Approved 40 days ago (trial over), priced from the Phase 3 terms, funded through a verified top-up. */
+    /**
+     * Prepaid, trial long over, priced at exactly the Phase 3 terms (5%, no cap, items only), funded through a verified top-up.
+     *
+     * The price is a restaurant OVERRIDE at those terms, not a global price. This suite shares one database with the other
+     * PostgreSQL suites (no refresh), and a restaurant left on the global terms would be counted by the activation safeguard
+     * (PaygPricingSettingsService::impactOf) when a later suite saves global terms. The fee engine is the same either way.
+     */
     private function fundedPaidRestaurant(int $amountMinor): Business
     {
         $business = Business::create([
             'name' => 'PG Commission '.uniqid(), 'slug' => 'pg-commission-'.uniqid(), 'type' => 'restaurant', 'phone' => '+923001234567',
             'currency' => 'PKR', 'is_active' => true, 'approval_status' => 'approved',
         ]);
-        $approved = now()->subDays(40);
-        $this->assertSame(CommercialPricingProvisioner::APPLIED, app(CommercialPricingProvisioner::class)->applyPlatformTemplate($business, $approved, $approved->copy()->addDays(14)));
+        app(BillingModeService::class)->assignToNewBusiness($business);
         $this->assertTrue(app(BillingModeService::class)->isPrepaid($business->id));
+        app(CommercialPricingVersionService::class)->create($business->id, [
+            'rate_basis_points' => 500, 'minimum_fee_minor' => null, 'maximum_fee_minor' => null, 'billable_sources' => ['whatsapp_ai'],
+            'eligible_value_components' => ['items'], 'discount_treatment' => 'after_discount', 'currency' => 'PKR',
+            'effective_from' => now()->subDays(26), 'pricing_source' => PaygPricingResolver::SOURCE_OVERRIDE,
+        ]);
 
         $owner = User::factory()->create();
         $unique = Str::lower(Str::random(12));

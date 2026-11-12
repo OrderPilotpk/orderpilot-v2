@@ -173,11 +173,14 @@ class BusinessAccessPolicy
     }
 
     /**
-     * The least available funds a NEW paid order could need under the pricing in force (billing contract C-6). It replaces
-     * the old "largest possible fee" check, which had to fail closed (PHP_INT_MAX) for any price without a cap.
-     *  - a capped price (pre-Phase-3 terms, kept as they are): its cap, the most one order can cost (unchanged behaviour);
-     *  - an uncapped price: its minimum fee, or 1 paisa; the order's exact fee is then checked when the order is created;
-     *  - a price that cannot charge anything (0%, or a cap of 0): 0;
+     * The least available funds a NEW paid order could need under the pricing in force (billing contract C-6). This is the
+     * bot's early gate only, so it is the SMALLEST positive fee any order can cost, never the largest: a capped price's cap
+     * is the most an order can cost and says nothing about a cheaper order (a restaurant with PKR 30 can still take an order
+     * whose exact commission is PKR 10). The exact fee of each order is then held atomically when the order is created, and
+     * an order the wallet cannot cover is refused alone.
+     *  - a price that can charge something: its minimum fee, or 1 paisa (capped and uncapped alike; caps are unchanged and
+     *    still bound every fee);
+     *  - a price that cannot charge anything (0% with no minimum, or a cap of 0): 0;
      *  - no price, or the pricing cannot be read: null. Nothing can be priced, so no paid order is admitted. There is no
      *    synthetic "infinite" exposure.
      * During the free trial every order costs 0, so the floor is that of the first paid order once the trial ends.
@@ -194,14 +197,12 @@ class BusinessAccessPolicy
             return null;
         }
         $minimum = max(0, (int) ($version->minimum_fee_minor ?? 0));
-        if ((int) $version->rate_basis_points === 0 && $minimum === 0) {
+        $cap = $version->maximum_fee_minor === null ? null : (int) $version->maximum_fee_minor;
+        if (($cap !== null && $cap <= 0) || ((int) $version->rate_basis_points === 0 && $minimum === 0)) {
             return 0;
         }
-        if ($version->maximum_fee_minor !== null) {
-            return max(0, (int) $version->maximum_fee_minor);
-        }
 
-        return max(1, $minimum);
+        return max(1, $cap === null ? $minimum : min($minimum, $cap));
     }
 
     /**

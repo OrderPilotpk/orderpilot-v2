@@ -156,6 +156,7 @@ Route::prefix('v1')->group(function () {
                 Route::get('setup/audit', [CommercialBillingAdminController::class, 'setupAudit']);
                 Route::get('setup/payg-pricing', [CommercialBillingAdminController::class, 'getPaygPricing']);
                 Route::patch('setup/payg-pricing', [CommercialBillingAdminController::class, 'updatePaygPricing']);
+                Route::post('setup/payg-pricing/impact', [CommercialBillingAdminController::class, 'previewPaygPricingImpact']);
                 Route::get('overview', [CommercialBillingAdminController::class, 'overview']);
                 Route::get('businesses', [CommercialBillingAdminController::class, 'businesses']);
                 Route::get('statements', [CommercialBillingAdminController::class, 'allStatements']);

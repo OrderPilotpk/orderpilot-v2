@@ -211,7 +211,10 @@ class BillingBaselineCharacterizationTest extends TestCase
         $this->assertFalse($business->fresh()->isTrialExpired());
     }
 
-    /** INVARIANT: a restaurant on the capped launch terms, funded with at least its cap, is admitted after its trial (unchanged by Phase 3). */
+    /**
+     * INVARIANT: a funded restaurant on the capped launch terms is admitted after its trial. Since the Phase 3 review the bot's
+     * floor is the smallest fee an order can cost (1 paisa here), not the PKR 75 cap; the cap still bounds each fee.
+     */
     public function test_a_capped_global_payg_restaurant_with_funds_is_admitted_after_the_trial(): void
     {
         $business = $this->directPrepaidBusiness(-1);
@@ -220,7 +223,7 @@ class BillingBaselineCharacterizationTest extends TestCase
         app(CommercialPricingVersionService::class)->create((string) $business->id, $resolver->attributes($business, $terms, now()->subDays(20)));
         $this->fund($business, 10_000);
 
-        $this->assertSame(7_500, $this->policy()->admissionFloorMinor($business));
+        $this->assertSame(1, $this->policy()->admissionFloorMinor($business));
         $this->assertTrue($this->policy()->hasFundsForAnOrder($business));
         $this->assertSame('PREPAID_FUNDED', $this->policy()->status($business)['reason_code']);
     }

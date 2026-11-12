@@ -211,6 +211,19 @@ export interface UpdatePaygPricingPayload {
   max_fee_minor: number | null;
   minimum_topup_minor: number;
   effective_from?: string | null;
+  /** Only when the server reported an impact: the exact number of affected restaurants being confirmed. */
+  confirmed_affected_restaurants?: number;
+}
+
+/** What a PAYG terms change would do to restaurants on the global terms (409 PAYG_PRICING_IMPACT_CONFIRMATION_REQUIRED). */
+export interface PaygPricingImpact {
+  restaurants_on_global_terms: number;
+  basis_change: number;
+  cap_removed: number;
+  affected_restaurants: number;
+  requires_confirmation: boolean;
+  new_max_fee_minor: number | null;
+  new_eligible_value_components: string[];
 }
 
 export function percentToBasisPoints(value: string): number | null {

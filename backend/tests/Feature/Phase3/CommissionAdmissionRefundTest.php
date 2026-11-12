@@ -20,6 +20,7 @@ use App\Models\Business;
 use App\Models\BusinessBillingPricingVersion;
 use App\Models\BusinessMember;
 use App\Models\CommercialAuditRecord;
+use App\Models\CommercialPlatformPolicyAudit;
 use App\Models\Conversation;
 use App\Models\Customer;
 use App\Models\MenuCategory;
@@ -33,8 +34,10 @@ use App\Models\WalletReservation;
 use App\Models\WalletTopUp;
 use App\Models\WalletTransaction;
 use Carbon\Carbon;
+use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Queue;
+use Illuminate\Support\Str;
 use Tests\TestCase;
 
 /**
@@ -158,7 +161,9 @@ class CommissionAdmissionRefundTest extends TestCase
         $cases = [
             'uncapped, no minimum (new terms)' => [null, null, 500, 1],
             'uncapped, PKR 5 minimum' => [null, 500, 500, 500],
-            'capped at PKR 75 (launch terms)' => [7_500, null, 300, 7_500],
+            'capped at PKR 75, no minimum (launch terms): not the cap' => [7_500, null, 300, 1],
+            'capped at PKR 75 with a PKR 5 minimum' => [7_500, 500, 300, 500],
+            'a cap of 0 (cannot charge anything)' => [0, null, 300, 0],
             '0% with no minimum' => [null, null, 0, 0],
         ];
         foreach ($cases as $label => [$cap, $minimum, $rate, $floor]) {
@@ -321,6 +326,178 @@ class CommissionAdmissionRefundTest extends TestCase
         $this->assertSame([10_000, 10_000, 0], [$after['accrued_gross_fee']['minor'], $after['refunded_fee']['minor'], $after['accrued_net_fee']['minor']]);
         $this->assertSame([0, 10_000], [$after['prepaid_wallet']['net_commissions_collected']['minor'], $after['prepaid_wallet']['commissions_refunded']['minor']]);
         $this->assertSame(50_000, $after['prepaid_wallet']['net_topups_received']['minor'], 'a refund is not a top-up');
+    }
+
+    // ---- Phase 3 review fixes ------------------------------------------------------------------------------------------
+
+    /** Review P0: one idempotency key can refund at most one order per restaurant, whatever the order. */
+    public function test_the_same_refund_key_can_never_refund_a_second_order_of_the_restaurant(): void
+    {
+        [$business, $first] = $this->chargedOrder();
+        $this->fund($business, 50_000);
+        $second = $this->chargeOrderIn($business, '1000.00'); // PKR 50 commission
+        $body = ['reason_code' => 'incorrect_charge', 'reason' => 'Wrong order charged', 'idempotency_key' => 'shared-refund-key'];
+
+        $this->refund($business, $first, $body)->assertOk()->assertJsonPath('data.replayed', false);
+        $this->refund($business, $second, $body)->assertStatus(409)->assertJsonPath('error.code', 'COMMISSION_REFUND_KEY_REUSED');
+        $this->refund($business, $first, $body)->assertOk()->assertJsonPath('data.replayed', true); // same-order retry still replays
+
+        $this->assertSame(1, WalletTransaction::withoutGlobalScopes()->where('business_id', $business->id)->where('type', 'reversal')->count());
+        $this->assertFalse(WalletTransaction::withoutGlobalScopes()->where('type', 'reversal')->where('source_id', (string) $second->id)->exists());
+    }
+
+    /** Review P0 backstop: the database refuses a second refund audit row with the same key; no other audit row is constrained. */
+    public function test_the_database_refuses_a_duplicate_refund_key_but_leaves_other_audit_records_alone(): void
+    {
+        $a = $this->business();
+        $b = $this->business();
+        $row = fn (Business $business, string $action, string $key) => CommercialAuditRecord::withoutGlobalScopes()->create([
+            'business_id' => $business->id, 'action' => $action, 'auditable_type' => 'test', 'auditable_id' => (string) Str::uuid(),
+            'actor_type' => 'user', 'actor_id' => (string) $this->admin->id, 'idempotency_key' => $key,
+        ]);
+
+        $row($a, CommissionRefundService::AUDIT_ACTION, 'k-1');
+        $row($b, CommissionRefundService::AUDIT_ACTION, 'k-1');          // another restaurant may use the same key
+        $row($a, 'payg_pricing_changed', 'k-1');                          // other actions are not constrained
+        $row($a, 'payg_pricing_changed', 'k-1');
+        $row($a, CommissionRefundService::AUDIT_ACTION, 'k-2');
+
+        $this->expectException(QueryException::class);
+        $row($a, CommissionRefundService::AUDIT_ACTION, 'k-1');
+    }
+
+    /** Review P1: a restaurant on the capped launch terms with PKR 30 takes an order whose exact commission is PKR 9.99. */
+    public function test_a_capped_restaurant_with_pkr_30_takes_an_order_whose_exact_fee_fits(): void
+    {
+        config(['commercial_billing.payg_commission_v2' => false]);
+        $business = $this->prepaidRestaurant();
+        $business->forceFill(['trial_ends_at' => now()->subDays(26), 'ai_enabled' => true, 'metadata' => array_merge((array) $business->metadata, ['ai_active' => true])])->save();
+        $this->fund($business, 3_000);
+        $policy = app(BusinessAccessPolicy::class);
+
+        $this->assertSame(1, $policy->admissionFloorMinor($business->fresh()), 'the floor is the smallest fee, not the PKR 75 cap');
+        $this->assertTrue($business->fresh()->isAiEnabled());
+        $this->assertSame('PREPAID_FUNDED', $policy->status($business->fresh())['reason_code']);
+
+        $fits = $this->orderFrom($this->placeOrder($business, 'Fits', 333)); // 3% of PKR 333 = 999 paisa
+        $this->assertSame(999, $this->holdOf($fits));
+        try {
+            $this->placeOrder($business, 'Too Big', 2_000); // 3% of PKR 2,000 = PKR 60 > PKR 20.01 left
+            $this->fail('An order whose exact fee exceeds what is left must be refused.');
+        } catch (CommercialOrderRestrictedException) {
+        }
+        $this->assertSame(['balance_minor' => 3_000, 'reserved_minor' => 999], $this->pick($business));
+        $this->assertSame(7_500, (int) $this->paidVersion($business)->maximum_fee_minor, 'the cap itself is unchanged');
+    }
+
+    /** Review P1: a refund never edits the immutable billing entry; finance reads derive and show it next to the gross. */
+    public function test_a_refunded_order_keeps_its_gross_entry_and_finance_reads_show_the_refund(): void
+    {
+        [$business, $order] = $this->chargedOrder();
+        $kept = $this->chargeOrderIn($business, '1000.00');
+        $entry = OrderBillingEntry::withoutGlobalScopes()->where('restaurant_order_id', $order->id)->sole();
+        $before = $entry->getAttributes();
+
+        $this->refund($business, $order, ['reason_code' => 'dispute_upheld', 'reason' => 'Customer dispute upheld', 'idempotency_key' => 'refund-key-5000'])->assertOk();
+
+        $this->assertSame($before, $entry->fresh()->getAttributes(), 'the billing entry is not changed by a refund');
+        $period = http_build_query(['period_start' => '2026-11-01', 'period_end' => '2027-01-01']);
+        $rows = collect($this->actingAs($this->admin)->getJson("/api/v1/superadmin/commercial-billing/businesses/{$business->id}/orders?{$period}")->assertOk()->json('data'))->keyBy('order_number');
+
+        $refunded = $rows[$order->order_number];
+        $this->assertSame(['charged', 10_000, 10_000, 0], [$refunded['billing_status'], $refunded['fee']['minor'], $refunded['commission_refund']['refunded']['minor'], $refunded['net_fee']['minor']]);
+        $this->assertNotNull($refunded['commission_refund']['refunded_at']);
+        $notRefunded = $rows[$kept->order_number];
+        $this->assertSame([null, 5_000, 5_000], [$notRefunded['commission_refund'], $notRefunded['fee']['minor'], $notRefunded['net_fee']['minor']]);
+
+        $detail = $this->actingAs($this->admin)->getJson("/api/v1/superadmin/commercial-billing/businesses/{$business->id}/orders/{$entry->id}")->assertOk()->json('data');
+        $this->assertSame([10_000, 0], [$detail['commission_refund']['refunded']['minor'], $detail['net_fee']['minor']]);
+
+        $owner = User::factory()->create(['email_verified_at' => now()]);
+        BusinessMember::create(['business_id' => $business->id, 'user_id' => $owner->id, 'role' => 'owner', 'is_active' => true]);
+        $ownerRow = collect($this->actingAs($owner)->withHeader('X-Business-Id', $business->id)->getJson("/api/v1/billing/orders?{$period}")->assertOk()->json('data'))
+            ->firstWhere('order_number', $order->order_number);
+        $this->assertSame([10_000, 0], [$ownerRow['commission_refund']['refunded']['minor'], $ownerRow['net_fee']['minor']], 'the restaurant sees its own refund');
+    }
+
+    /** Review P1 (activation): switching the new terms on changes no saved terms and no restaurant priced from them. */
+    public function test_switching_the_new_terms_on_does_not_change_saved_terms_or_their_restaurants(): void
+    {
+        config(['commercial_billing.payg_commission_v2' => false]);
+        $business = $this->prepaidRestaurant();
+        $this->savePayg(['commission_basis_points' => 400, 'max_fee_minor' => 9_000, 'minimum_topup_minor' => 50_000])->assertOk();
+        $priced = app(PaygPricingResolver::class)->versionForNewOrder($business->fresh(), now()); // adopts the saved terms
+        $this->assertSame([400, 9_000, ['items', 'delivery']], [(int) $priced->rate_basis_points, (int) $priced->maximum_fee_minor, $priced->eligible_value_components]);
+        $versions = BusinessBillingPricingVersion::withoutGlobalScopes()->where('business_id', $business->id)->count();
+
+        config(['commercial_billing.payg_commission_v2' => true]);
+
+        $terms = app(PaygPricingSettingsService::class)->effectiveAt(now());
+        $this->assertSame([400, 9_000, ['items', 'delivery']], [$terms->commissionBasisPoints, $terms->maxFeeMinor, $terms->eligibleComponents], 'the saved row is read exactly as saved');
+        $this->assertSame((string) $priced->id, (string) app(PaygPricingResolver::class)->versionForNewOrder($business->fresh(), now())->id);
+        $this->assertSame($versions, BusinessBillingPricingVersion::withoutGlobalScopes()->where('business_id', $business->id)->count());
+    }
+
+    /** Review P1 (activation): a global change that would move restaurants to the new basis or remove their cap needs exact confirmation. */
+    public function test_a_global_change_moving_restaurants_to_the_new_basis_or_no_cap_needs_exact_confirmation(): void
+    {
+        config(['commercial_billing.payg_commission_v2' => false]);
+        $onGlobal = $this->prepaidRestaurant();                    // launch terms: 3%, PKR 75, items + delivery
+        $inTrial = $this->prepaidRestaurant(approvedDaysAgo: 2);    // its paid global price starts after the trial: counted too
+        $override = $this->business();
+        app(BillingModeService::class)->assignToNewBusiness($override);
+        app(CommercialPricingVersionService::class)->create($override->id, [
+            'rate_basis_points' => 250, 'maximum_fee_minor' => 5_000, 'billable_sources' => ['whatsapp_ai'], 'eligible_value_components' => ['items', 'delivery'],
+            'discount_treatment' => 'after_discount', 'currency' => 'PKR', 'effective_from' => now()->subDays(30), 'pricing_source' => PaygPricingResolver::SOURCE_OVERRIDE,
+        ]);
+        config(['commercial_billing.payg_commission_v2' => true]);
+        // 4.5%: with the switch on the built-in terms already are 5% / no cap / items, so saving those would be "unchanged".
+        $values = ['commission_basis_points' => 450, 'max_fee_minor' => null, 'minimum_topup_minor' => 50_000];
+        $rows = PaygPricingSetting::query()->count();
+
+        $refused = $this->savePayg($values)->assertStatus(409)->assertJsonPath('error.code', 'PAYG_PRICING_IMPACT_CONFIRMATION_REQUIRED');
+        $impact = $refused->json('error.details.impact');
+        $this->assertSame([2, 2, 2, 2, true], [$impact['restaurants_on_global_terms'], $impact['affected_restaurants'], $impact['basis_change'], $impact['cap_removed'], $impact['requires_confirmation']], 'the override is never counted');
+        $this->assertSame($rows, PaygPricingSetting::query()->count(), 'nothing saved');
+        $this->actingAs($this->admin)->postJson('/api/v1/superadmin/commercial-billing/setup/payg-pricing/impact', ['max_fee_minor' => null])->assertOk()->assertJsonPath('data.affected_restaurants', 2);
+
+        $this->savePayg($values + ['confirmed_affected_restaurants' => 1])->assertStatus(409); // a stale or wrong number never passes
+        $this->savePayg($values + ['confirmed_affected_restaurants' => 2])->assertOk();
+
+        $moved = app(PaygPricingResolver::class)->versionForNewOrder($onGlobal->fresh(), now());
+        $this->assertSame([450, null, ['items']], [(int) $moved->rate_basis_points, $moved->maximum_fee_minor, $moved->eligible_value_components], 'confirmed: it moves at its next order');
+        $this->assertSame(250, (int) app(CommercialPricingVersionService::class)->resolve($override->id, now())->rate_basis_points, 'an override never moves');
+        $audit = CommercialPlatformPolicyAudit::query()->where('action', 'payg_pricing_changed')->latest('created_at')->firstOrFail();
+        $this->assertSame(2, data_get($audit->new_values, 'impact.affected_restaurants'), 'the confirmed impact is audited with the change');
+        $this->assertNotNull($inTrial);
+    }
+
+    /** Review P1 (activation): removing a cap needs confirmation even with the switch off; a rate-only change does not. */
+    public function test_removing_a_cap_needs_confirmation_but_a_rate_change_on_the_same_basis_does_not(): void
+    {
+        config(['commercial_billing.payg_commission_v2' => false]);
+        $this->prepaidRestaurant();
+
+        $this->savePayg(['commission_basis_points' => 300, 'max_fee_minor' => null, 'minimum_topup_minor' => 50_000])
+            ->assertStatus(409)->assertJsonPath('error.details.impact.cap_removed', 1)->assertJsonPath('error.details.impact.basis_change', 0);
+        $this->savePayg(['commission_basis_points' => 350, 'max_fee_minor' => 7_500, 'minimum_topup_minor' => 50_000])->assertOk();
+    }
+
+    /** With no restaurant on the global terms there is nothing to confirm. */
+    public function test_no_confirmation_is_needed_when_no_restaurant_would_move(): void
+    {
+        $this->savePayg(['commission_basis_points' => 450, 'max_fee_minor' => null, 'minimum_topup_minor' => 50_000])->assertOk();
+        // Saving exactly the built-in terms again is refused as unchanged (422), never silently re-saved.
+        $this->assertStringContainsString('PAYG_PRICING_UNCHANGED', $this->savePayg(['commission_basis_points' => 450, 'max_fee_minor' => null, 'minimum_topup_minor' => 50_000])->assertStatus(422)->json('message'));
+    }
+
+    private function chargeOrderIn(Business $business, string $items): RestaurantOrder
+    {
+        $order = $this->rawOrder($business, items: $items);
+        app(WalletOrderLifecycle::class)->reserveForOrder($order);
+        $this->complete($order);
+
+        return $order->fresh();
     }
 
     // ---- helpers ---------------------------------------------------------------------------------------------------

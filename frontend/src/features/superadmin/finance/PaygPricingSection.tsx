@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Calendar, Info, Percent, Save, Wallet } from 'lucide-react';
 import { toast } from 'sonner';
+import { ApiError } from '../../../api/http';
 import { Badge } from '../../../components/ui/badge';
 import { Button } from '../../../components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '../../../components/ui/card';
@@ -15,6 +16,7 @@ import {
   parseDecimalToMinor,
   percentToBasisPoints,
   type PaygHistoryRow,
+  type PaygPricingImpact,
   type PaygTerms,
 } from '../api/commercialBillingAdminApi';
 
@@ -95,22 +97,34 @@ export function PaygPricingSection() {
   const reasonOk = reason.trim().length >= 3 && reason.trim().length <= 500;
   const canSave = changed && reasonOk && errors.length === 0;
 
+  // Set when the server refused the save because it would move existing restaurants (see PaygPricingImpact).
+  const [impact, setImpact] = useState<PaygPricingImpact | null>(null);
+
   const save = useMutation({
-    mutationFn: () =>
+    mutationFn: (confirmed?: number) =>
       commercialBillingAdminApi.updatePaygPricing({
         reason: reason.trim(),
         commission_basis_points: proposed.bp as number,
         max_fee_minor: proposed.capMinor,
         minimum_topup_minor: proposed.minMinor as number,
         effective_from: localToIso(effective),
+        ...(confirmed === undefined ? {} : { confirmed_affected_restaurants: confirmed }),
       }),
     onSuccess: () => {
+      setImpact(null);
       toast.success('PAYG pricing saved as a new version.');
       setCommission(''); setCap(''); setMinimum(''); setEffective(''); setReason('');
       void queryClient.invalidateQueries({ queryKey: ['commercial-setup-payg-pricing'] });
       void queryClient.invalidateQueries({ queryKey: ['commercial-setup-audit'] });
     },
-    onError: (error: unknown) => toast.error(error instanceof Error ? error.message : 'Could not save the PAYG pricing.'),
+    onError: (error: unknown) => {
+      const details = error instanceof ApiError ? (error.details as { impact?: PaygPricingImpact } | undefined) : undefined;
+      if (error instanceof ApiError && error.code === 'PAYG_PRICING_IMPACT_CONFIRMATION_REQUIRED' && details?.impact) {
+        setImpact(details.impact);
+        return;
+      }
+      toast.error(error instanceof Error ? error.message : 'Could not save the PAYG pricing.');
+    },
   });
 
   if (query.isLoading) {
@@ -231,10 +245,29 @@ export function PaygPricingSection() {
 
         <div className="space-y-2">
           <Input aria-label="Reason for this change" placeholder="Reason for change (required, 3-500 characters)" value={reason} onChange={(e) => setReason(e.target.value)} maxLength={500} />
-          <Button type="button" disabled={!canSave || save.isPending} onClick={() => save.mutate()}>
+          <Button type="button" disabled={!canSave || save.isPending} onClick={() => { setImpact(null); save.mutate(undefined); }}>
             <Save className="mr-1.5 h-4 w-4" /> {save.isPending ? 'Saving…' : 'Save as a new version'}
           </Button>
         </div>
+
+        {impact && (
+          <div role="alert" className="space-y-2 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900" data-testid="payg-impact">
+            <p className="font-semibold">This change affects restaurants that already have a price.</p>
+            <p>
+              At their next order, {impact.affected_restaurants} restaurant(s) would move:
+              {impact.basis_change > 0 && ` ${impact.basis_change} to a different commission basis (${impact.new_eligible_value_components.includes('delivery') ? 'items and delivery' : 'items only, delivery not charged'})`}
+              {impact.basis_change > 0 && impact.cap_removed > 0 && ' and'}
+              {impact.cap_removed > 0 && ` ${impact.cap_removed} to no per-order maximum`}.
+              Orders already placed keep their price.
+            </p>
+            <div className="flex gap-2">
+              <Button type="button" variant="destructive" disabled={save.isPending} data-testid="payg-impact-confirm" onClick={() => save.mutate(impact.affected_restaurants)}>
+                Confirm and save for {impact.affected_restaurants} restaurant(s)
+              </Button>
+              <Button type="button" variant="outline" onClick={() => setImpact(null)}>Cancel</Button>
+            </div>
+          </div>
+        )}
 
         <div>
           <h4 className="mb-2 text-sm font-semibold text-slate-800">Version history</h4>

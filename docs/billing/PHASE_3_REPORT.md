@@ -1,7 +1,7 @@
 # PHASE 3 — Commission engine, uncapped admission and commission refunds (report)
 
 **Plan:** `ORDERPILOT_COMMISSION_PAYG_MASTER_IMPLEMENTATION_PLAN_V1_1.md` (§5.3, §21: D1/D2/D6) · **Contract:** `docs/billing/BILLING_POLICY_CONTRACT_V1.md` §7–§9
-**Date:** 2026-11-12 · **Status:** STOPPED — AWAITING REVIEW. Phase 4 not started.
+**Date:** 2026-11-12 · **Status:** STOPPED — AWAITING REVIEW (review round 1 applied, §9). Phase 4 not started. Draft PR #103.
 
 ## 1. Branch, base, PR
 
@@ -148,3 +148,76 @@ STAGING/PROD CHANGES: NONE
 NEXT PHASE: Phase 4 — recommendation only; not started
 STATUS: STOPPED — AWAITING REVIEW
 ```
+
+---
+
+## 9. Review round 1 (PR #103) — fixes
+
+### 9.1 Findings → outcome
+
+| # | Finding | Root cause | Fix | Evidence |
+|---|---|---|---|---|
+| 1 (P0) | The same refund idempotency key could refund two **different** orders concurrently | The service locked only the order. `commercial_audit_records.idempotency_key` has no uniqueness, so two transactions on different orders could both pass the "key already used?" check. | (a) **Serialization:** all refunds of one restaurant take its row lock first (`SELECT … FOR UPDATE`, lock order business → order → wallet, the same order creation and listing use, so no new deadlock path). (b) **Backstop:** new migration `2026_11_14_000002` adds a **partial** unique index `commercial_audit_refund_idempotency_unique (business_id, idempotency_key) WHERE action = 'wallet_commission_refunded' AND idempotency_key IS NOT NULL`. No other or historical audit row is constrained or rewritten. A violation is caught **outside** the transaction, so its wallet reversal is rolled back too, and the caller gets 409 `COMMISSION_REFUND_KEY_REUSED`. Same-order retries still replay. | Postgres: `test_one_refund_key_racing_on_two_orders_refunds_exactly_one`, 6 workers (3 per order, same key) × 3 rounds → exactly 1 first-hand success, every other worker refused with "already used for another"; 1 reversal, 1 audit record; the winner's retry replays; the loser is refundable with a new key. **Negative control:** with the business lock and the index removed (throw-away DB only, restored byte-for-byte afterwards), the same test **fails** with 2 refunds. Afterwards PostgreSQL refused to create the unique index over the duplicates that run produced, which also shows the backstop works. SQLite: sequential same key on another order → 409; replay → 200; DB refuses a duplicate refund key, allows the same key for another restaurant or another audit action. |
+| 2 (P1) | A capped (launch-terms) restaurant needed the full PKR 75 available before taking any order | `admissionFloorMinor()` returned the **cap**, the most an order can cost, as the bot's gate. | The floor is now the **smallest** fee an order can cost: the minimum fee or 1 paisa, for capped and uncapped prices alike (0 if the price cannot charge anything). Caps are unchanged and still bound every fee. The exact per-order hold stays authoritative. | `test_a_capped_restaurant_with_pkr_30_takes_an_order_whose_exact_fee_fits`: PKR 30 wallet, launch terms; a PKR 333 order holds 999 paisa (accepted); a PKR 2,000 order (fee PKR 60) is refused; cap still 7,500. Floor cases: capped/no minimum → 1, capped/PKR 5 minimum → 500, cap 0 → 0. Updated: `PrepaidAccessPolicyTest` (capped override floor = its PKR 5 minimum; launch terms floor = 1), the Phase 1 capped-admission invariant, and the trial-funding target. |
+| 3 (P1) | Contract R-4 said the billing entry is "marked reversed"; the code keeps it `charged` | Contract wording did not match the immutable-ledger design. | **Kept immutable gross entries** and updated the contract: refund status is **derived** from the wallet reversal. The read models (`CommercialReadService::orders()`/`order()`, shared by the owner and SuperAdmin order screens) now return `commission_refund` (amount, time, reversal id) and `net_fee`, loaded in one batched query per page; `fee`/`billing_status` stay the gross. Contract R-4/R-5 rewritten. | `test_a_refunded_order_keeps_its_gross_entry_and_finance_reads_show_the_refund`: the entry's attributes are identical before and after; admin list → `charged`, fee 10,000, refunded 10,000, net 0; an unrefunded row → `commission_refund: null`, net = fee; admin detail and the owner's own list show the same. |
+| 4 (P1) | Activation safeguards | Built-in terms never move a priced restaurant, but a SuperAdmin **save** of global terms moves every restaurant on global terms at its next order. With the switch on, that save would silently change their basis to items-only and could remove their cap. | Switch stays **off** by default. `PaygPricingSettingsService::impactOf()` counts restaurants with a global price in force at or after the effective time whose basis would change (`basis_change`) or whose cap would be removed (`cap_removed`). Overrides, trials and legacy prices are never counted. `update()` refuses such a save with 409 `PAYG_PRICING_IMPACT_CONFIRMATION_REQUIRED` plus `error.details.impact`, unless `confirmed_affected_restaurants` equals exactly the current `affected_restaurants`, so a stale or blind confirmation fails. New `POST …/setup/payg-pricing/impact` previews without saving. The confirmed impact is stored in the PAYG audit row. Finance › Setup shows the impact and a "Confirm and save for N restaurant(s)" button. Rate or minimum changes on the same basis and cap keep today's behaviour. | `test_switching_the_new_terms_on_does_not_change_saved_terms_or_their_restaurants` (saved 4% / PKR 90 / items + delivery read unchanged; same version id; no new version). `test_a_global_change_moving_restaurants_…`: 2 global restaurants (one still in trial) + 1 override → impact 2/2/2, nothing saved; preview = 2; confirm 1 → 409; confirm 2 → 200; the restaurant moves at its next order; the override is untouched; impact audited. Removing a cap with the switch off needs confirmation; a rate-only change does not; no restaurants → no confirmation. Frontend: impact panel and exact-number resend. |
+| 5 | Verification | — | §9.3 | §9.3 |
+
+### 9.2 A test defect found and fixed in my earlier Phase 3 commit
+
+`PostgresCommissionConcurrencyTest::test_parallel_uncapped_orders_…` asserted `available < 3,000` ("every order that could still fit was granted"). That is wrong whenever all four PKR 600 orders win: 4 × 3,000 + 10,000 = 22,000 held leaves exactly 3,000 with no small order left to use it, a legitimate outcome. It failed 4 of 5 runs in this round (it had passed 3/3 before by chance). **The money was always correct**; the invariant now asserted is "every refused order's exact fee exceeds what is still available". It then passed **10 consecutive runs**.
+
+**A second finding in this round, on the PostgreSQL suites:** the first full `PostgresConcurrency` run after the fixes had 1 error and 1 failure, in the *older* `PostgresWalletConcurrencyTest` (`…refresh_a_stale_restaurant…`, `…payg_terms_never_share_a_version_number`). Cause: these suites share one database without refreshing it, and run alphabetically. My `PostgresCommissionConcurrencyTest` ran first and left 6 restaurants on items-only *global* prices; the older test then saved launch-basis global terms, and the new activation safeguard **correctly** refused that save as "would move 6 restaurants to a different basis". The fix is in my test, not the safeguard and not the older test: its restaurants now get an explicit `payg_override` at exactly the Phase 3 terms (5%, no cap, items only). Overrides never follow the global terms, and the fee engine is identical. Afterwards: 73/73 on two consecutive fresh databases. The P0 negative control above was run before this change; the race logic it exercises is unchanged.
+
+### 9.3 Evidence (this round, on the pushed code)
+
+| Command | Result |
+|---|---|
+| `php artisan test tests/Feature/Phase3` | **23 passed** (186 assertions) |
+| Full backend `BAILEYS_GATEWAY_URL=http://localhost:3001 APP_URL=http://localhost php artisan test` | **2593 passed, 1 skipped, 0 failed** (16,138 assertions). The skip is T15 (Phase 7). |
+| `PostgresCommissionConcurrencyTest` | 10 consecutive runs OK (4 tests) after the §9.2 fix |
+| `PostgresConcurrency` suite after `migrate:fresh` on a new throw-away `pgvector/pgvector:pg16` | **OK (73 tests)** on two consecutive fresh databases (69 baseline + 4 Phase 3). First attempt: 1 error + 1 failure, explained in §9.2. |
+| `PostgresFinancialCycle` | 2 errors, 4 failures, 1 skipped: **pre-existing**, identical to Phase 0–3 (stale legacy AI-budget suite, not in CI) |
+| Phase 1–3 + `PrepaidAccessPolicyTest` + `WalletOrderIntegrationTest` against PostgreSQL | **106 passed, 1 skipped** (T15) |
+| Migration `2026_11_14_000002` on PostgreSQL 16: migrate → rollback → migrate; `pg_indexes` shows the partial index | OK |
+| Frontend full `vitest` (cwd `D:\…`) | **118 files / 1054 tests passed** (1053 + 1 new) |
+| `tsc --noEmit -p .` | **0 errors** |
+| `pint --test` on changed PHP | pass (except `routes/api.php`, which already failed on the base and was not reformatted) |
+
+### 9.4 Exact files changed in this round
+
+**Backend**
+- `app/Domain/CommercialBilling/Wallet/CommissionRefundService.php`: business-row serialization; unique-violation mapping; `refundLocked()`
+- new `database/migrations/2026_11_14_000002_add_commission_refund_idempotency_index.php`
+- `app/Domain/CommercialBilling/Access/BusinessAccessPolicy.php`: floor = smallest fee
+- `app/Domain/CommercialBilling/CommercialReadService.php`: derived `commission_refund`, `net_fee`
+- `app/Domain/CommercialBilling/Payg/PaygPricingSettingsService.php`: `impactOf()`, `previewImpact()`, confirmation in `update()`, impact in audit
+- new `app/Domain/CommercialBilling/Payg/PaygPricingImpactException.php`
+- `app/Http/Controllers/Api/V1/CommercialBillingAdminController.php`: `confirmed_affected_restaurants`, 409 with impact, `previewPaygPricingImpact()`
+- `routes/api.php`: `POST setup/payg-pricing/impact`
+
+**Backend tests**
+- `tests/Feature/Phase3/CommissionAdmissionRefundTest.php`: +8 tests; floor cases
+- `tests/PostgresConcurrency/PostgresCommissionConcurrencyTest.php`: +1 race (P0), corrected invariant (§9.2), restaurants priced by an override at the Phase 3 terms so no global price leaks into later suites (§9.2)
+- `tests/Feature/PrepaidAccessPolicyTest.php`
+- `tests/Feature/Phase1/BillingBaselineCharacterizationTest.php`
+- `tests/Feature/Phase1/BillingContractTargetSpecTest.php`
+
+**Frontend**
+- `src/features/superadmin/api/commercialBillingAdminApi.ts`: `PaygPricingImpact`, `confirmed_affected_restaurants`
+- `src/features/superadmin/finance/PaygPricingSection.tsx`: impact panel, confirmation
+- `src/__tests__/paygUncappedTerms.test.tsx`: +1 test
+
+**Docs**
+- `docs/billing/BILLING_POLICY_CONTRACT_V1.md`: R-4, R-5, C-6, new C-11
+- this report
+
+### 9.5 Residual risks (updated)
+
+1. **Activation (unchanged decision):** Phase 3 terms remain inactive (`COMMERCIAL_PAYG_COMMISSION_V2=false`). Activation needs sign-off.
+2. **The confirmation guards basis and cap only.** A rate-only global change still moves every restaurant on the global terms at its next order without confirmation (the existing, documented behaviour). If rate changes should also require confirmation, that is a one-condition change in `impactOf()`.
+3. **The confirmation is count-based.** It proves the SuperAdmin saw the current number, not which restaurants. A per-restaurant list in the preview is a Phase 9 UX item.
+4. The bot's gate is now 1 paisa for prices without a minimum (capped or not). A customer can chat with a near-empty wallet and be refused at order creation (customer-safe message).
+5. Refund serialization takes the restaurant's row lock, which order creation also takes. Refunds are rare SuperAdmin actions, so contention is negligible, but a refund briefly queues new orders of that restaurant.
+6. The partial unique index is plain SQL supported by PostgreSQL and SQLite. Any other engine would need its own equivalent (none is used).
+7. Carried over: no refund UI; no maximum-order-value guard; refund-period vs completion-period reporting difference; no automated Postgres gate in CI; stale `PostgresFinancialCycle`; local `.env` overrides needed for 4 tests.

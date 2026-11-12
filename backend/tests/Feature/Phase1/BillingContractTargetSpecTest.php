@@ -302,7 +302,7 @@ class BillingContractTargetSpecTest extends TestCase
         $this->fund($business, 100_000);
         $status = $policy->status($business);
         $this->assertSame(['active', 'sufficient', 'TRIAL_ACTIVE'], [$status['trial_state'], $status['wallet_state'], $status['reason_code']]);
-        $this->assertSame(7_500, $policy->admissionFloorMinor($business), 'the first paid order after the trial, under the launch terms');
+        $this->assertSame(1, $policy->admissionFloorMinor($business), 'the smallest fee of the first paid order after the trial (launch terms, no minimum)');
         $this->assertTrue($status['new_ai_orders_permitted'] === $business->isAiEnabled());
     }
 

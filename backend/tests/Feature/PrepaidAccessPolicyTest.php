@@ -170,8 +170,10 @@ class PrepaidAccessPolicyTest extends TestCase
         $this->assertGreaterThan(0, $needed);
         $this->assertLessThan(PHP_INT_MAX, $needed);
 
-        $this->fund($business, $needed - 1);
-        $this->assertFalse($business->fresh()->isAiEnabled());
+        if ($needed > 1) {
+            $this->fund($business, $needed - 1);
+        }
+        $this->assertFalse($business->fresh()->isAiEnabled(), 'below the admission floor (an empty wallet for the launch terms, whose floor is 1 paisa)');
 
         $this->fund($business, 1);
         $business = $business->fresh();
@@ -327,17 +329,19 @@ class PrepaidAccessPolicyTest extends TestCase
         $status = app(BusinessAccessPolicy::class)->status($uncapped->fresh());
         $this->assertSame(['sufficient', 'PREPAID_FUNDED'], [$status['wallet_state'], $status['reason_code']]);
 
+        // Phase 3 review: a capped price no longer needs its whole cap available — only the smallest fee an order can cost
+        // (its PKR 5 minimum). The cap itself is unchanged and still bounds every fee.
         [, $capped] = $this->restaurant(prepaid: true);
         $this->override($capped, 2_000);
-        $this->assertSame(2_000, $this->exposure($capped));
-        $this->fund($capped, 1_999);
+        $this->assertSame(500, $this->exposure($capped));
+        $this->fund($capped, 499);
         $this->assertFalse($capped->fresh()->isAiEnabled());
         $this->fund($capped, 1);
         $this->assertTrue($capped->fresh()->isAiEnabled());
 
-        // The standard capped launch terms are unchanged (switch off): the floor is still their PKR 75 cap.
+        // The standard capped launch terms (switch off, PKR 75 cap, no minimum): any positive balance admits the bot.
         [, $standard] = $this->restaurant(prepaid: true);
-        $this->assertSame(7_500, $this->exposure($standard));
+        $this->assertSame(1, $this->exposure($standard));
     }
 
     // ---- 10. tenant and role isolation -------------------------------------------------------------------------------------
