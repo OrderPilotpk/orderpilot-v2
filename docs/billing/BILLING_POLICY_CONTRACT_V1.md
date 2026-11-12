@@ -114,6 +114,18 @@ State machine: `pending → approved` (once) · `pending → rejected` · `appro
 - A-2 The legacy managed-fee snapshot (`managed_service_fee_pkr`, `billable_ai_total_pkr`) is historical data only for the PAYG cohort; it must never be wired to the wallet or a statement for PAYG.
 - A-3 Every managed call is attributed to its business (today: `ai_provider_calls.business_id` required). Unknown cost/FX stays **unresolved**, never shown as PKR 0.
 - A-4 Runtime spend is currently unlimited (`authorizeManagedRuntime` always approves). Any future limit must not surprise-charge the restaurant or block safe trial use; it protects OrderPilot's cost, it is not a customer price (Phase 4/7 design).
+- A-5 **Cost basis (Phase 4).** OrderPilot's AI expense is `provider_cost_pkr` of **managed** calls: provider USD price × the historical FX snapshot of the call. The retired managed fee and `billable_ai_total_pkr` are never cost or revenue. Restaurant-paid (BYOK, `business_api`) calls cost OrderPilot 0 and are only counted.
+- A-6 **Every call in exactly one bucket:**
+  - **resolved:** USD and PKR known. This includes `unresolved_fee`, because the unresolved part there is only the legacy fee.
+  - **unconverted:** USD known, PKR not yet.
+  - **unpriced:** the cost is unknown.
+  - **no usage:** a genuine 0.
+  - **metering incomplete:** the cost is unknown.
+  - **restaurant-paid (BYOK).**
+  Unknown costs are counted and flag the figures `complete: false`; they are never shown as 0. Failed calls with usage are costed. Calls are attributed to their restaurant whether or not they led to an order.
+- A-7 **Period and late resolution.** A call belongs to the period of its own time (`started_at`, else `created_at`). That is also the instant its FX snapshot is chosen for, so a cost resolved later (e.g. when the FX rate is entered) lands in the call's original period. A past period's AI cost can change only while it still has unresolved calls. Re-financializing never double-counts, because the report is derived from the call rows, not from events.
+- A-8 **Estimated vs invoiced.** Per-call and per-restaurant AI costs are **estimates** (usage × price catalog × FX). Provider invoices are recorded separately (`ai_provider_invoice_records`, append-only; corrections supersede) and compared with the estimate for the same provider and period: invoiced, estimated, difference, and the count of calls with unknown cost. Invoices are platform-level and are **not** allocated to restaurants. No figure is called "verified" or "reconciled" per restaurant.
+- A-9 **Contribution (SuperAdmin only).** Per restaurant and period: gross commission (charged entries by order completion) − commission refunded (by posting time) = net commission; net commission − estimated, resolved AI cost = **contribution after estimated AI provider cost**. Meta messaging, other direct costs and overhead are excluded; it is not profit. Wallet top-ups are reported beside it as restaurant money, never as revenue. Each restaurant's AI cost is rounded half-up to paisa once, and totals are sums of the rounded rows. Endpoints: `GET /api/v1/superadmin/commercial-billing/contribution`, `…/contribution/businesses/{business}`, `GET|POST …/ai-provider-invoices`.
 
 ## 10. Meta / WhatsApp usage contract (D7 first, metering later)
 

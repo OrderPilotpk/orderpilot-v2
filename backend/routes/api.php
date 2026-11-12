@@ -158,6 +158,11 @@ Route::prefix('v1')->group(function () {
                 Route::patch('setup/payg-pricing', [CommercialBillingAdminController::class, 'updatePaygPricing']);
                 Route::post('setup/payg-pricing/impact', [CommercialBillingAdminController::class, 'previewPaygPricingImpact']);
                 Route::get('overview', [CommercialBillingAdminController::class, 'overview']);
+                // Phase 4: per-restaurant contribution after estimated AI provider cost, and provider invoices (SuperAdmin only).
+                Route::get('contribution', [\App\Http\Controllers\Api\V1\RestaurantContributionAdminController::class, 'index']);
+                Route::get('contribution/businesses/{business}', [\App\Http\Controllers\Api\V1\RestaurantContributionAdminController::class, 'show'])->whereUuid('business');
+                Route::get('ai-provider-invoices', [\App\Http\Controllers\Api\V1\RestaurantContributionAdminController::class, 'invoices']);
+                Route::post('ai-provider-invoices', [\App\Http\Controllers\Api\V1\RestaurantContributionAdminController::class, 'recordInvoice'])->middleware('throttle:30,1');
                 Route::get('businesses', [CommercialBillingAdminController::class, 'businesses']);
                 Route::get('statements', [CommercialBillingAdminController::class, 'allStatements']);
                 Route::get('payments', [CommercialBillingAdminController::class, 'payments']);

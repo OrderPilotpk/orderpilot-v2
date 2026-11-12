@@ -3,6 +3,7 @@
 use App\Domain\Business\Services\BusinessApprovalService;
 use App\Domain\CommercialBilling\BillingModeService;
 use App\Domain\CommercialBilling\CommercialPaymentService;
+use App\Domain\CommercialBilling\Contribution\AiProviderInvoiceService;
 use App\Domain\CommercialBilling\Payg\PaygPricingResolver;
 use App\Domain\CommercialBilling\Payg\PaygPricingSettingsService;
 use App\Domain\CommercialBilling\Wallet\CommissionRefundService;
@@ -12,8 +13,10 @@ use App\Domain\CommercialBilling\Wallet\WalletTopUpService;
 use App\Domain\Restaurant\Services\RestaurantOrderActionService;
 use App\Models\Business;
 use App\Models\RestaurantOrder;
+use Carbon\Carbon;
 use Illuminate\Contracts\Console\Kernel;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
@@ -137,6 +140,19 @@ try {
             $out = app(WalletOrderLifecycle::class)->reserveForOrder($order);
 
             return ['reservation_id' => $out['reservation']->id ?? null];
+        })(),
+        'financialize_ai_calls' => (function () {
+            Artisan::call('ai:financialize-provider-calls');
+
+            return ['output' => trim(Artisan::output())];
+        })(),
+        'record_ai_invoice' => (function () use ($payload) {
+            $record = app(AiProviderInvoiceService::class)->record(
+                $payload['provider'], Carbon::parse($payload['period_start']), Carbon::parse($payload['period_end']),
+                $payload['amount_usd'], $payload['reference'], null, $payload['admin_id'],
+            );
+
+            return ['id' => (string) $record->id];
         })(),
         'refund_commission' => (function () use ($payload) {
             $result = app(CommissionRefundService::class)->refund(
