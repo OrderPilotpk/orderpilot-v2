@@ -1,0 +1,200 @@
+# OrderPilot Billing Policy Contract — V1
+
+**Status:** Phase 1 deliverable — for review. Binding product decisions are D1–D7 (plan V1.1 §21.2). Items marked **PROPOSED** need product sign-off before any rollout; items marked **PENDING SIGN-OFF** are launch hypotheses, not approved values.
+**Source of truth:** `ORDERPILOT_COMMISSION_PAYG_MASTER_IMPLEMENTATION_PLAN_V1_1.md` (§21 overrides older wording). Baseline: `develop` @ `2e81c9ee76467925e72cc6efbb81e023aebda8a2`, evidence in `docs/billing/PHASE_0_BASELINE.md`.
+**Executable form:** `backend/tests/Feature/Phase1/BillingBaselineCharacterizationTest.php` (what the code does today) and `backend/tests/Feature/Phase1/BillingContractTargetSpecTest.php` (what this contract requires; skipped until built). §16 maps each rule to its tests.
+
+Language rule for every customer-facing string derived from this contract: plain English (Urdu-ready), never internal names such as `prepaid_payg`, `basis_points`, `idempotency`.
+
+---
+
+## 1. Terms and units
+
+| Term | Meaning |
+|---|---|
+| Minor unit | Paisa. All wallet, commission and add-on amounts are **integer paisa** (`*_minor`). No floats. Provider source costs (AI USD, FX, Meta) use decimal strings and are converted once, at a recorded FX snapshot. |
+| Rounding | `round_half_up(value_minor × rate_bps / 10000)` — today's `CommercialMoney::multiplyBasisPoints` (`intdiv(x·bps + 5000, 10000)`). Kept. |
+| Available funds | `balance_minor − reserved_minor` of `business_wallets`. Pending top-ups are never funds. |
+| Order creation | The successful server-side transaction that inserts a `restaurant_orders` row (today `RestaurantOrderService::createFromCart`, and the storefront/dashboard creators). **Not** restaurant confirmation/acceptance. (D1) |
+| Trial instant | `approved_at` — the single moment a pending business becomes approved. |
+| PAYG cohort | Businesses whose `business_billing_modes.mode = prepaid` (product name "Pay as you go"). |
+| Legacy cohorts | Weekly-statement businesses; legacy AI-budget/statement records; legacy `subscriptions`/`plans`. Their history is never rewritten. |
+
+## 2. Account state model
+
+State is **multidimensional**; one display label is derived from it and is never accounting truth.
+
+| Dimension | Values | Source of truth (today → target) |
+|---|---|---|
+| approval | pending · approved · rejected · archived | `businesses.approval_status` |
+| operational | active · manually_suspended | `businesses.is_active` (+ suspension metadata) |
+| trial | not_started · active · ended | `trial_ends_at` today → `trial_started_at` + `trial_ends_at`, both written once at approval (Phase 2) |
+| funding | funded · insufficient · negative | wallet summary vs. the **exact fee of the next order** (Phase 3); never "cap" based |
+| commercial_access | healthy · grace · paused | none today → durable transitions (Phase 7) |
+| entitlement (per feature) | core · trial · paid_addon · not_purchased · administratively_denied · unavailable | plan/subscription today → canonical entitlements (Phase 6) |
+| whatsapp_budget | within_allowance · billable · near_cap · blocked_by_limit · direct_billed · unknown | none today → Phase 5 |
+
+**Precedence (highest first):** (1) security / approval / manual suspension / explicit admin prohibition → (2) trial entitlement, only for capabilities that really work → (3) active paid add-on → (4) core → (5) `NOT_PURCHASED` / `UNAVAILABLE` / `ACCESS_PAUSED` with an actionable message. A top-up never overrides (1).
+
+Display labels (derived): *Waiting for approval*, *On free trial (N days left)*, *Active*, *Top up to resume new AI orders*, *Paused*, *Suspended*.
+
+## 3. Trial contract (D3)
+
+- T-1 Signup starts nothing: no trial, no pricing, no wallet, no subscription charge. *(today: holds — characterized)*
+- T-2 The trial starts at the approval instant and lasts **exactly 14 days**; end is exclusive (`now >= trial_ends_at` ⇒ ended). Stored in UTC, shown in the restaurant's timezone.
+- T-3 Trial dates are written **once**. No extension by any path: no endpoint, no UI, no scheduler, no repeat approval, no request parameter, no platform-setting change applied to an existing business.
+- T-4 A verified top-up during the trial does not move, shorten or end the trial, does not make commission collectible, and does not buy anything.
+- T-5 Trial unlock is capability-aware: features without a working backend (broadcast, voice) stay "Not available yet" even in the trial.
+- T-6 Manual suspension during the trial wins over the trial.
+- T-7 The trial-length platform setting (`PlatformSettingsService::getTrialDays`, 0..365) **must not** govern new PAYG approvals. **PROPOSED:** keep the setting for legacy display only and pin PAYG to the constant 14.
+
+## 4. Approval contract (D3, T03)
+
+State machine: `pending → approved` (once) · `pending → rejected` · `approved ⇄ suspended` (via `is_active`, separate endpoint) · `* → archived`. No other transition into `approved`.
+
+| Request | Result |
+|---|---|
+| Approve a `pending` business | 200. In **one** DB transaction under a row lock on the business: approval fields, `trial_started_at`, `trial_ends_at`, billing mode, the 0% trial pricing version + the post-trial version, the compatibility subscription (§5). If any part fails, nothing commits. |
+| Approve a business that is not `pending` | **409 `BUSINESS_ALREADY_APPROVED`** (or `BUSINESS_NOT_PENDING` for rejected/archived). Dates, pricing, subscription unchanged. |
+| `trial_days` present with any value other than 14 (incl. 0, negative) for a PAYG approval | **422** validation error on `trial_days`. The business stays `pending`. |
+| Concurrent double approval | Exactly one succeeds; the other gets 409. |
+| Provisioning cannot complete (e.g. no pricing source) | Approval does not commit: **409 `COMMERCIAL_PRICING_NOT_PROVISIONED`** with a plain message for the SuperAdmin (**PROPOSED** code). A business that is *already* half-provisioned in production is fixed by a separate, audited repair action — never by re-approval. |
+| `storeBusiness` (SuperAdmin direct creation) | Same rules as approval. |
+
+## 5. Subscription compatibility (D4)
+
+- S-1 The legacy `subscriptions` table and records stay for now (compatibility; some UI and `Business::hasFeature` read them).
+- S-2 A new PAYG approval may still write one compatibility row, but with **amount 0** and never a customer charge. It is not a price, not an invoice, and never shown as "subscription paid".
+- S-3 For the PAYG cohort, `isTrialExpired()` / `isTrialActive()` **ignore subscriptions entirely** (today any active paid subscription disables expiry — `Business.php:71-73`).
+- S-4 Legacy (non-PAYG) businesses keep their historical contract semantics until their cohort is migrated (Phase 10). Their rows are not rewritten to fake trial semantics.
+- S-5 Core PAYG features — including the WhatsApp AI bot — must not depend on a plan/subscription after day 14. Today `Business::isAiEnabled()` calls the plan-based `hasFeature('ai_bot')`; removing or expiring the compatibility subscription would switch the bot off. The canonical entitlement (Phase 6, or an interim core list in Phase 2) must replace that dependency **before** any subscription is removed or expired. `app:check-subscription-expirations` stays unscheduled until then.
+
+## 6. Wallet contract
+
+- W-1 The wallet is append-only (`wallet_transactions`: credit, reservation, adjustment, debit, release, reversal). No "set balance" operation exists or will be added. Corrections are reversals/adjustments with actor, reason and the original transaction id.
+- W-2 Only **verified** top-ups credit the wallet (`pending → verified/rejected`, `verified → reversed`). Verification is SuperAdmin-only, never by the submitter. Minimum top-up: current PKR 500 (`payg_pricing_settings`, env fallback `WALLET_MINIMUM_TOPUP_MINOR`), audited setting.
+- W-3 Every mutation carries business id, immutable source reference, idempotency key, currency, integer amount, timestamp; is guarded by DB uniqueness and a wallet row lock (today: `wallet_tx_idempotency_unique`, `wallet_tx_source_unique`, `wallet_tx_reverses_unique`, `wallet_reservations_source_unique`, `lockForUpdate` in `WalletService::execute`). Kept.
+- W-4 A top-up is **customer money held**, not OrderPilot revenue (Finance Overview already separates it — keep).
+- W-5 **Negative balance (D5):** only a reversal can make the balance negative.
+  - a. A **zero-amount** hold (a 0% trial order) is allowed on a negative wallet. Today `WalletService::reserve` refuses it (`0 > available`) — must change.
+  - b. Any **positive** hold, add-on purchase or renewal is refused while available funds are below its exact amount.
+  - c. Already-created orders, admin corrections, refunds, billing access and audit stay possible.
+  - d. A negative wallet raises a SuperAdmin finance incident (Phase 7). Manual anti-fraud suspension is independent and higher precedence.
+- W-6 The `COMMERCIAL_PREPAID_BILLING_ENABLED` flag only controls whether *new* businesses become PAYG. It never moves an existing PAYG business back to weekly billing (today: holds — `BillingModeService::isPrepaid` ignores the flag).
+
+## 7. Commission contract (D1, D2)
+
+- C-1 **What is charged:** completed orders whose server-set source normalizes to `whatsapp_ai`. QR (`table_qr`) and web orders are not commissioned at launch. The client can never choose the source.
+- C-2 **Pin time (D1):** the pricing version and trial/paid eligibility are pinned at **order creation**, in the same transaction that creates the order and its hold. An order created at `trial_ends_at − 1s` keeps 0% even if accepted or completed later; an order created at/after `trial_ends_at` gets the paid version. Stale provisional orders are handled by existing domain expiry, never by repricing.
+- C-3 **Formula (new versions, D2):** `fee_minor = round_half_up(eligible_minor × rate_bps / 10000)` where `eligible_minor = max(0, Σ item line totals − order discount)`. Delivery, taxes, tips and pass-through amounts are excluded. Examples: PKR 2,000 items + PKR 200 delivery at 5% → **PKR 100.00 (10,000 paisa)**; PKR 5,000 items → PKR 250.
+- C-4 **Default rate:** 5% for new PAYG versions, admin-configurable globally, with audited per-business override (business override wins; effective dates required). **PENDING SIGN-OFF** for rollout; the value is a setting, not a hard-coded constant.
+- C-5 **No per-order fee cap on new versions.** Old versions keep their cap and their items+delivery basis forever; their snapshots are immutable.
+- C-6 **Admission (plan §5.3):** before an order is created, compute *that order's* exact fee from its pinned version and compare it with available funds under the wallet lock. Create order + hold atomically, or neither. No synthetic exposure such as `PHP_INT_MAX`; a missing/failed pricing lookup fails closed **for that order** with a clear reason, not for the whole account. A separate **maximum single-order value** (abuse guard, PROPOSED value) is not a commission cap.
+- C-7 **Shipping rule:** cap removal, rate change and the new admission check ship together in one PR with Postgres concurrency tests. None of them may ship alone.
+- C-8 **Settlement:** exactly once on completion; settle ≤ hold; a failure rolls the completion back (today: holds). Cancel/reject releases the hold.
+- C-9 **Changes after creation:** no order-value edit path exists today. If one is added, the hold is resized atomically before the larger exposure commits.
+- C-10 **Forward-only:** a new global rate applies to orders created after its effective time. Accepted/created orders, settled entries and historical wallet rows are never repriced. Existing negotiated rates (`payg_override`) and legacy cohorts move only by explicit, contract-aware cutover (Phase 10).
+
+## 8. Commission refund contract (D6)
+
+- R-1 Who: **SuperAdmin only.** A restaurant may request a review (support path); it can never trigger a wallet credit.
+- R-2 What: a **full** reversal of one settled commission debit. Partial refunds are out of scope until a separate policy is approved. Food/order principal is never refunded through this action.
+- R-3 Valid reasons (enumerated, plus free text): `dispute_upheld`, `incorrect_charge`, `duplicate_charge`, `administrative_correction`.
+- R-4 Effect: one `reversal` wallet transaction referencing the original debit (`wallet_tx_reverses_unique` already prevents a second one), via `WalletOrderLifecycle::reverseSettlement` → `WalletService::reverse`; the order status is **unchanged**; the billing entry is marked reversed; audit row with actor, reason, original transaction id; reporting shows the commission as reversed in the period of the reversal.
+- R-5 Idempotent: replaying the same request returns the same result and credits nothing more.
+- R-6 Tenant-scoped: the order must belong to the business in the route.
+- R-7 **PROPOSED route:** `POST /api/v1/superadmin/commercial-billing/businesses/{business}/orders/{order}/commission-refund` with `reason_code`, `reason`, `idempotency_key`.
+
+## 9. AI cost contract
+
+- A-1 **No AI surcharge.** Managed AI provider cost is an OrderPilot expense inside the commission economics. No AI amount ever debits a restaurant wallet. Executable guard: `test_invariant_the_wallet_ledger_has_no_ai_source_type` (must stay green in every phase).
+- A-2 The legacy managed-fee snapshot (`managed_service_fee_pkr`, `billable_ai_total_pkr`) is historical data only for the PAYG cohort; it must never be wired to the wallet or a statement for PAYG.
+- A-3 Every managed call is attributed to its business (today: `ai_provider_calls.business_id` required). Unknown cost/FX stays **unresolved**, never shown as PKR 0.
+- A-4 Runtime spend is currently unlimited (`authorizeManagedRuntime` always approves). Any future limit must not surprise-charge the restaurant or block safe trial use; it protects OrderPilot's cost, it is not a customer price (Phase 4/7 design).
+
+## 10. Meta / WhatsApp usage contract (D7 first, metering later)
+
+- M-1 **Now (Track B, capture only):** from signed Meta Cloud webhooks, persist the minimal normalized billing facts of each status — provider message id, status, phone-number id, business, connection, `pricing.billable`, `pricing.pricing_model`, `pricing.category`, `pricing.type`, `conversation.id/origin.type/expiration`, provider timestamp — with no message text, no customer name, no full recipient number (hash only). Duplicates are idempotent; statuses arriving before the message row exists are still captured. These rows are kept beyond the 14-day gateway-audit cleanup under their own retention rule. No charges, rates or allowance logic.
+- M-2 **Later (Phase 5):** the 1,000 free **service** messages are per **WhatsApp business phone number per Meta billing month** — not per restaurant, not templates. Templates follow their own category/market rates. Count chargeable messages on delivery or provider-confirmed billability, never on "sent". Incoming messages are never outbound billable.
+- M-3 **Billing owner:** if Meta bills the restaurant directly, OrderPilot shows usage only and never debits the wallet. Only an OrderPilot-billed number may be passed through at cost, if the signed commercial policy enables it. Unknown ownership never auto-debits.
+- M-4 Meta Cloud allowance rules are never applied to Baileys connections.
+- M-5 Usage shown to customers is labelled *estimated* until reconciled with provider billing.
+
+## 11. Access-control contract (launch target, plan §4.2)
+
+| Situation | Owner login & Billing | Existing orders | New WhatsApp AI orders | Public QR/web orders |
+|---|---|---|---|---|
+| Pending / rejected | Status page only | — | No | No |
+| Trial | Yes | Yes | Yes, 0% | Yes where implemented |
+| Trial + verified top-up | Yes ("used after <date>") | Yes | Yes, 0% | Yes |
+| After trial, funds ≥ next order's exact fee | Yes | Yes | Yes | Per entitlement |
+| After trial, funds < next fee (incl. negative) | **Yes, never a login trap** | Yes | **No**, immediately | Grace (PROPOSED 72 h), then paused with a friendly message |
+| Suspended | Recovery/support path only | SuperAdmin-defined | No | No |
+
+Enforcement is in Laravel on every entry point (API, public storefront, bots/agent tools, queues, KDS sessions), never only in React. Today: expired weekly owners are locked out (`TrialExpiredException`); expired PAYG owners can log in (keep); the expired-PAYG storefront is open regardless of funds (to change, Phase 7).
+
+## 12. API error mapping
+
+| Code | HTTP | When | Status |
+|---|---|---|---|
+| `REGISTRATION_PENDING` / `REGISTRATION_REJECTED` | 403 | login to an unapproved business | existing |
+| `BUSINESS_SUSPENDED` | 403 | suspended business | existing |
+| `TRIAL_EXPIRED` | 403 | legacy weekly business after trial | existing (legacy only) |
+| `PREPAID_TOP_UP_REQUIRED` | (status reason) | PAYG after trial, funds below next fee | existing reason code |
+| `FEATURE_NOT_ENTITLED` / `PREMIUM_ACCESS_RESTRICTED` | 403 | premium route denied | existing |
+| `WALLET_INSUFFICIENT_FUNDS` | 422 | positive hold/purchase above available funds | existing (internal) |
+| `ORDERING_TEMPORARILY_UNAVAILABLE` | 403 | order refused because its commission could not be held, or the account is restricted (`CommercialOrderRestrictedException`) | existing; customer-safe message kept. The owner-facing reason must say "top up" vs "restricted" separately (Phase 2/8) |
+| `WALLET_SETTLEMENT_FAILED` | 409 | completion rolled back | existing |
+| `BUSINESS_ALREADY_APPROVED` / `BUSINESS_NOT_PENDING` | 409 | repeat or invalid approval | **PROPOSED** (D3) |
+| `trial_days` validation error | 422 | override of the fixed trial | **PROPOSED** (D3) |
+| `COMMERCIAL_PRICING_NOT_PROVISIONED` | 409 | approval could not provision pricing | **PROPOSED** (T03) |
+| `COMMISSION_REFUND_NOT_ELIGIBLE` / `COMMISSION_ALREADY_REFUNDED` | 422 / 200 replay | refund rules R-1..R-6 | **PROPOSED** (D6) |
+
+## 13. Financial invariants (must hold after every phase)
+
+1. No customer wallet debit for AI cost. (A-1)
+2. A top-up is never revenue; earned commission, add-on revenue and top-ups are reported separately.
+3. One settlement per order; settle ≤ hold; one reversal per debit.
+4. `balance = Σ credits − Σ debits ± reversals/adjustments` and `reserved = Σ open holds` for every wallet (`WalletService::verifyIntegrity`).
+5. Available funds never go below zero through a positive hold, purchase or renewal; only reversals create negative balances.
+6. No pricing snapshot, settled entry or historical wallet row is mutated; corrections are new rows.
+7. No trial date is changed after approval.
+8. Every money/entitlement-changing admin action records actor, reason, old/new values, effective time.
+
+## 14. Migration and cutover invariants
+
+- Additive schema only; no table or historical row deleted or rewritten to simplify UI.
+- New pricing rules are new versions with effective times; existing negotiated and legacy versions are untouched.
+- Cohort cutover (weekly → PAYG, capless overrides, paid subscriptions) needs a per-business dry-run report and to-the-paisa reconciliation before any write (Phase 10), and counts-only production inventory first (plan §21.4 Track C, **not yet authorized**).
+- Every financial change ships with a replay/rollback (compensating entry) plan and green Postgres concurrency tests.
+
+## 15. Still requiring product sign-off (not decided by D1–D7)
+
+1. Final default commission (5% suggested) and whether any existing tenant is moved.
+2. Maximum single-order value (abuse guard) and its value.
+3. Grace length (72 h suggested) and exactly which capabilities it covers.
+4. Add-on SKUs and prices (PKR 2,000 / 500 / 999 are hypotheses).
+5. Meta pass-through enablement and disclosure text; billing-owner data source.
+6. Retention period for captured Meta billing facts (Track B proposes 400 days; needs privacy sign-off).
+7. Whether `trial_days`/trial-length setting is removed or kept read-only for legacy.
+
+## 16. Traceability
+
+| Rule | Characterization (today, green) | Target (skipped until built) | Phase |
+|---|---|---|---|
+| T-1/T-2 | `test_signup_starts_no_trial_and_approval_starts_it` | `test_target_d3_trial_is_exactly_fourteen_days_end_exclusive` | 2 |
+| T-3, §4 repeat | `test_legacy_repeat_approval_resets_the_trial_end_while_pricing_keeps_the_original_end` | `test_target_d3_repeat_approval_is_a_conflict_and_changes_nothing` | 2 |
+| §4 trial_days | `test_legacy_zero_trial_days_…`, `test_legacy_negative_trial_days_are_accepted` | `test_target_d3_trial_days_override_is_unprocessable` | 2 |
+| §4 T03 | `test_legacy_approval_commits_without_any_pricing_when_the_template_is_missing` | `test_target_t03_failed_provisioning_leaves_no_half_approved_business` | 2 |
+| S-3 | `test_legacy_an_active_paid_subscription_bypasses_trial_expiry` | `test_target_d4_payg_subscription_is_zero_amount_and_never_bypasses_trial` | 2 |
+| T-4 | `test_a_top_up_verified_during_the_trial_is_credited_and_the_trial_end_is_unchanged` | — (invariant) | — |
+| §2 funding | `test_legacy_trial_wallet_state_is_insufficient_even_when_funded` | `test_target_trial_wallet_state_reflects_verified_funds` | 2 |
+| W-5 (D5) | `test_legacy_a_negative_wallet_refuses_a_zero_amount_hold` | `test_target_d5_zero_hold_is_allowed_on_a_negative_wallet_but_positive_is_not` | 2/3 |
+| C-3..C-5 (D2) | `test_legacy_launch_fallback_terms`, `test_legacy_current_fee_includes_delivery_and_is_capped`, `test_the_eligible_value_has_no_tax_or_tip_component` | `test_target_d2_new_versions_charge_five_percent_on_items_only_without_cap` | 3 |
+| C-6 | `test_a_capped_global_payg_restaurant_with_funds_is_admitted_after_the_trial`, `test_legacy_a_capless_override_blocks_a_funded_restaurant_after_the_trial` | `test_target_t12_uncapped_funded_restaurant_is_admitted_by_order_specific_check` | 3 |
+| C-2 (D1) | existing `WalletOrderIntegrationTest` (hold at creation) | `test_target_d1_order_created_before_trial_end_keeps_zero_percent` | 2 |
+| R-* (D6) | `test_legacy_reverse_settlement_has_no_caller_in_the_application` | `test_target_d6_superadmin_full_commission_refund_exactly_once` | 3 |
+| A-1 | `test_invariant_the_wallet_ledger_has_no_ai_source_type` | — (invariant, all phases) | all |
+| A-4 | `test_legacy_managed_ai_runtime_is_always_authorized` | — (design pending) | 4/7 |
+| §11 grace | `test_legacy_expired_unfunded_prepaid_storefront_stays_open` | `test_target_t15_storefront_pauses_after_grace` | 7 |
+| M-1 (D7) | Track B branch tests (`MetaBillingStatusCaptureTest`) | — | Track B |
