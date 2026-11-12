@@ -18,10 +18,12 @@ use Illuminate\Support\Str;
  *
  * Only whitelisted fields are kept: no message content, no customer name, no recipient number (a keyed hash instead),
  * no Meta error text (codes only). Nothing is priced or charged. Replays and duplicates are ignored: an event whose
- * evidence is already held by a stored row of the same (message, status) is a duplicate, and identical concurrent retries
+ * every value is already held by the stored rows of the same (message, status) is a duplicate, and identical concurrent retries
  * collapse on the unique (business, message, status, evidence fingerprint) key. Phase 5 review: a later same-status event
- * that ADDS evidence (e.g. pricing or a recipient the first lacked) is kept as a further immutable row, at most
- * MAX_VARIANTS per (message, status). Rows are never updated.
+ * that ADDS a field value not already present in the union of the stored variants (e.g. pricing or a recipient the
+ * first lacked, or a contradicting value) is kept as a further immutable row, at most MAX_VARIANTS per (message, status).
+ * Writers of one (business, message, status) are serialized on PostgreSQL (transaction-scoped advisory lock inside the
+ * capture savepoint), so the limit holds under concurrency. Rows are never updated.
  */
 final class MetaBillingStatusRecorder
 {
@@ -91,17 +93,29 @@ final class MetaBillingStatusRecorder
         // Its own transaction (a savepoint when nested): on PostgreSQL a failed statement aborts the enclosing transaction,
         // so a capture failure (lookup or insert) must roll back only itself and never break the webhook's own processing.
         return DB::transaction(function () use ($row, $messageId): string {
-            // Phase 5 review: a later signed event with the same status is kept only if it adds evidence that no stored row
-            // of that (message, status) already has. Identical retries and less informative repeats are duplicates. A
-            // variant is a further immutable row; the ledger counts per message, never per row, so nothing counts twice.
+            // Final review: serialize writers of one (business, message, status) so the variant check and the insert are
+            // atomic and MAX_VARIANTS holds under concurrency. Transaction-scoped: released when the enclosing transaction
+            // ends (never held past the webhook request); it takes no table lock, so other messages are not blocked.
+            if (DB::getDriverName() === 'pgsql') {
+                DB::select('SELECT pg_advisory_xact_lock(hashtextextended(?, 0))', ['wa_billing_event:'.$row['business_id'].'|'.$messageId.'|'.$row['status']]);
+            }
+            // A later signed event with the same status is kept only if it adds a field value that no stored row of that
+            // (message, status) has: it is compared with the UNION of all stored variants, so a combination of values that
+            // are already stored across several rows is a duplicate. A new or contradicting value is kept (it is evidence
+            // for conflict detection). Rows are immutable; the ledger counts per message, never per row.
             $stored = WhatsAppMessageBillingEvent::withoutGlobalScopes()->where('business_id', $row['business_id'])
                 ->where('provider_message_id', $messageId)->where('status', $row['status'])->toBase()->get();
-            $evidence = WhatsAppMessageBillingEvent::evidenceOf($row);
+            $known = [];
             foreach ($stored as $existing) {
-                $known = WhatsAppMessageBillingEvent::evidenceOf((array) $existing);
-                if (array_filter($evidence, fn ($value, $field) => $value !== null && $known[$field] !== $value, ARRAY_FILTER_USE_BOTH) === []) {
-                    return self::DUPLICATE;
+                foreach (WhatsAppMessageBillingEvent::evidenceOf((array) $existing) as $field => $value) {
+                    if ($value !== null) {
+                        $known[$field][var_export($value, true)] = true;
+                    }
                 }
+            }
+            $new = array_filter(WhatsAppMessageBillingEvent::evidenceOf($row), fn ($value, $field) => $value !== null && ! isset($known[$field][var_export($value, true)]), ARRAY_FILTER_USE_BOTH);
+            if ($stored->isNotEmpty() && $new === []) {
+                return self::DUPLICATE;
             }
             if ($stored->count() >= self::MAX_VARIANTS) {
                 return self::VARIANT_LIMIT; // bounded storage; the disagreement is already visible in the stored variants

@@ -39,7 +39,8 @@ use Throwable;
  *               historical FX snapshot when in USD. No market / category / rate / FX → counted as unpriced, never 0.
  * - coverage    a period is only complete if captured evidence exists for all of it (capture on, not before the first
  *               retained fact, not older than the retention period). Otherwise every figure is flagged incomplete, so an
- *               old or uncaptured period can never look like a complete zero.
+ *               old or uncaptured period can never look like a complete zero. A period that has not fully ended is
+ *               `period_in_progress` (observed to date, never complete).
  */
 final class WhatsAppUsageLedger
 {
@@ -54,6 +55,9 @@ final class WhatsAppUsageLedger
     public const COVERAGE_BEFORE_EVIDENCE = 'before_first_retained_evidence';
 
     public const COVERAGE_OUT_OF_RETENTION = 'out_of_retention';
+
+    /** The period has not fully elapsed: its figures are observed to date, never final. */
+    public const COVERAGE_PERIOD_IN_PROGRESS = 'period_in_progress';
 
     public function __construct(
         private readonly WhatsAppBillingOwnershipService $owners,
@@ -75,21 +79,25 @@ final class WhatsAppUsageLedger
      * Whether captured evidence covers [start, end). Evidence starts at the oldest retained fact (capture start, or what
      * pruning left) and never reaches further back than the retention period.
      *
-     * @return array{status: string, complete: bool, evidence_from: ?string, retention_days: int, retention_floor: string, capture_enabled: bool, note: ?string}
+     * @return array{status: string, complete: bool, evidence_from: ?string, retention_days: int, retention_floor: string, capture_enabled: bool, note: ?string, period_elapsed: bool, observed_until: string}
      */
     public function coverage(CarbonInterface $start, CarbonInterface $end): array
     {
         $start = CarbonImmutable::instance($start)->utc();
+        $end = CarbonImmutable::instance($end)->utc();
+        $now = CarbonImmutable::now('UTC');
         $enabled = (bool) config('services.meta.billing_capture_enabled', false);
         $from = WhatsAppMessageBillingEvent::withoutGlobalScopes()->min('received_at');
         $from = $from === null ? null : CarbonImmutable::parse($from, 'UTC');
-        $floor = CarbonImmutable::now('UTC')->subDays($this->retentionDays());
+        $floor = $now->subDays($this->retentionDays());
 
         [$status, $note] = match (true) {
             ! $enabled => [self::COVERAGE_CAPTURE_DISABLED, 'Meta billing capture is off, so usage cannot be complete.'],
             $start->lessThan($floor) => [self::COVERAGE_OUT_OF_RETENTION, 'The period starts before the retention period; its evidence may have been pruned.'],
             $from === null => [self::COVERAGE_NO_EVIDENCE, 'No Meta billing evidence has been captured yet.'],
             $start->lessThan($from) => [self::COVERAGE_BEFORE_EVIDENCE, 'The period starts before the oldest retained Meta billing evidence.'],
+            // Statuses of messages delivered before now can still arrive, and later deliveries will add usage.
+            $end->greaterThan($now) => [self::COVERAGE_PERIOD_IN_PROGRESS, 'The period has not ended yet: figures are observed to date and will change.'],
             default => [self::COVERAGE_COMPLETE, null],
         };
 
@@ -97,6 +105,7 @@ final class WhatsAppUsageLedger
             'status' => $status, 'complete' => $status === self::COVERAGE_COMPLETE,
             'evidence_from' => $from?->toIso8601String(), 'retention_days' => $this->retentionDays(),
             'retention_floor' => $floor->toIso8601String(), 'capture_enabled' => $enabled, 'note' => $note,
+            'period_elapsed' => ! $end->greaterThan($now), 'observed_until' => ($end->greaterThan($now) ? $now : $end)->toIso8601String(),
         ];
     }
 

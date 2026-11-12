@@ -50,7 +50,7 @@ class WhatsAppUsageMeteringTest extends TestCase
         Http::preventStrayRequests();
         Config::set('services.meta.app_secret', self::SECRET);
         Config::set('services.meta.billing_capture_enabled', true);
-        Carbon::setTestNow('2026-10-31 12:00:00');
+        Carbon::setTestNow('2026-11-02 12:00:00'); // October has fully elapsed
         $this->admin = User::factory()->create(['is_superadmin' => true]);
     }
 

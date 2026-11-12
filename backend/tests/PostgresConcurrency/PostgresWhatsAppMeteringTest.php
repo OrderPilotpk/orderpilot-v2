@@ -5,6 +5,7 @@ namespace Tests\PostgresConcurrency;
 use App\Domain\AI\Pricing\DecimalMath;
 use App\Domain\CommercialBilling\Wallet\WalletService;
 use App\Domain\WhatsApp\Billing\WhatsAppUsageLedger;
+use App\Domain\WhatsApp\Services\MetaBillingStatusRecorder;
 use App\Models\Business;
 use App\Models\User;
 use App\Models\WalletTransaction;
@@ -183,6 +184,52 @@ class PostgresWhatsAppMeteringTest extends TestCase
 
         $n = $this->ledger($business, '2024-08-01 00:00:00', '2024-09-01 00:00:00')['numbers'][0];
         $this->assertSame([30, 30, 0, 0, 0], [$n['delivered'], $n['billable'], $n['unknown_pricing'], $n['conflicting_pricing'], $n['evidence']['conflicting_messages']]);
+    }
+
+    /**
+     * Final review P1: six workers each send a DISTINCT evidence variant of the same `delivered` status for 20 messages at
+     * once. Writers of one (business, message, status) are serialized, so exactly MAX_VARIANTS rows exist per message (never
+     * more), exactly one worker captures each message first, and every message is counted once.
+     */
+    public function test_parallel_distinct_variants_never_exceed_the_variant_limit(): void
+    {
+        [$business, $connection, $number] = $this->restaurant();
+        $files = [];
+        foreach (range(0, 5) as $w) {
+            $batch = [];
+            foreach (range(1, 20) as $n) {
+                $at = Carbon::parse('2024-09-10 08:00:00')->addMinutes($n);
+                // Each worker's provider timestamp differs by a second: a distinct fingerprint and a new value for the union.
+                $batch[] = ['id' => "wamid.pg.limit.{$number}.{$n}", 'status' => 'delivered', 'timestamp' => (string) ($at->timestamp + $w), 'recipient_id' => '8801712345678',
+                    'pricing' => ['billable' => true, 'pricing_model' => 'PMP', 'category' => 'utility', 'type' => 'regular']];
+            }
+            $files[$w] = tempnam(sys_get_temp_dir(), 'pgwa');
+            file_put_contents($files[$w], json_encode($batch, JSON_THROW_ON_ERROR));
+        }
+        $jobs = array_map(fn (int $w) => ['action' => 'record_meta_statuses', 'connection_id' => (string) $connection->id, 'phone_number_id' => $number,
+            'statuses_file' => $files[$w]], range(0, 5));
+        try {
+            $results = $this->workers($jobs);
+        } finally {
+            array_map('unlink', $files);
+        }
+
+        $this->assertTrue(collect($results)->every(fn (array $r) => $r['ok'] === true), json_encode($results));
+        $outcomes = collect($results)->reduce(function (array $c, array $r) {
+            foreach ($r['result']['outcomes'] as $k => $v) {
+                $c[$k] = ($c[$k] ?? 0) + $v;
+            }
+
+            return $c;
+        }, []);
+        ksort($outcomes);
+        $this->assertSame(['captured' => 20, 'enriched' => 80, 'variant_limit' => 20], $outcomes, 'per message: 1 captured, 4 enriched, 1 refused');
+        $perMessage = DB::table('whatsapp_message_billing_events')->where('phone_number_id', $number)->selectRaw('provider_message_id, COUNT(*) AS n')
+            ->groupBy('provider_message_id')->pluck('n', 'provider_message_id')->map(fn ($n) => (int) $n)->unique()->values()->all();
+        $this->assertSame([MetaBillingStatusRecorder::MAX_VARIANTS], $perMessage, 'exactly MAX_VARIANTS rows for every message, never more');
+
+        $n = $this->ledger($business, '2024-09-01 00:00:00', '2024-10-01 00:00:00')['numbers'][0];
+        $this->assertSame([20, 20, 0], [$n['delivered'], $n['billable'], $n['evidence']['conflicting_messages']], 'every message counted once');
     }
 
     // --------------------------------------------------------------------------------------------------------------

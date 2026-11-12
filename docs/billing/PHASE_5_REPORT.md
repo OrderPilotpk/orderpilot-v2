@@ -1,7 +1,7 @@
 # PHASE 5 — WhatsApp Meta billing evidence, usage metering, ownership-aware cost and reporting (report)
 
 **Plan:** `ORDERPILOT_COMMISSION_PAYG_MASTER_IMPLEMENTATION_PLAN_V1_1.md` §6 / Phase 5 · **Contract:** `docs/billing/BILLING_POLICY_CONTRACT_V1.md` §10 (M-2, M-3 extended; new M-6 … M-9), §13.9 (new invariant)
-**Date:** 2026-11-12 · **Status:** STOPPED — AWAITING RE-REVIEW (review round 1 applied, §10). Phase 6 not started. Draft PR #105 against `feat/phase-4-ai-cost-contribution`.
+**Date:** 2026-11-12 · **Status:** STOPPED — AWAITING FINAL PHASE 5 REVIEW (review rounds 1 and 2 applied, §10–§11). Phase 6 not started. Draft PR #105 against `feat/phase-4-ai-cost-contribution`.
 
 ## 1. Branch, base, PR
 
@@ -238,3 +238,70 @@ New tests prove:
 2. Whether `billable` / category can legitimately differ between `sent`, `delivered` and `read`. Treated as a conflict (fail closed) until staging shows otherwise.
 3. Whether Meta's free-entry-point or free-customer-service `pricing.type` values are stable across statuses (pricing-type conflicts are informational only).
 4. Meta's billing month and timezone. The retention proposal (400 days) still needs privacy sign-off; coverage makes any older period explicitly incomplete either way.
+
+## 11. Review round 2 (PR #105 at `755e50d`) — corrections
+
+### 11.1 Findings → outcome
+
+| # | Finding | Fix |
+|---|---|---|
+| 1 (P1) | The five-variant limit was checked before inserting, but concurrent writers with **distinct** fingerprints were not serialized, so the limit could be exceeded. | Inside the existing capture savepoint, PostgreSQL takes `pg_advisory_xact_lock(hashtextextended('wa_billing_event:<business>\|<message>\|<status>', 0))` before reading the stored variants. The read, the duplicate/limit check and the insert are therefore atomic per (business, message, status). The lock is transaction-scoped: released when the enclosing transaction ends, never held past the request, and other messages are not blocked. Webhook failure isolation is unchanged: the lock takes no table lock and runs inside the same savepoint, and #101's failure test still passes on PostgreSQL. SQLite serializes writes by itself. |
+| 2 (P2) | An incoming event was compared with each stored row on its own, so a combination of values already stored across several variants created a redundant row. | The event is compared with the **union** of the stored variants' non-null field values. It is a duplicate if every non-null value is already present somewhere in the union. A new value, including one that contradicts a stored value, is still stored (it is what conflict detection needs). |
+| 3 (P1) | `coverage()` could report `complete` for a period ending in the future. | New explicit incomplete state **`period_in_progress`**: any period whose end is after now (the current month, a period started in the past but ending in the future, or a future period). Only a fully elapsed period can be `complete`. Coverage also returns `period_elapsed` and `observed_until` (= now while in progress, else the period end). The default current-month restaurant view is therefore always "observed to date". As before, anything but `complete` makes every estimate, `orderpilot_borne.complete`, `meta_cost.all_evidence_resolved` and the PAYG `contribution_after_ai_and_meta.costs_resolved` false. |
+
+Known limit: a fully elapsed period can still receive *delayed* statuses after its end (Meta retries). It is `complete` once elapsed, and late evidence changes it, as for any estimate (§10.2). A settling delay before a period counts as final would need a policy decision.
+
+### 11.2 Files changed in this round
+
+| File | Change |
+|---|---|
+| `app/Domain/WhatsApp/Services/MetaBillingStatusRecorder.php` | per-(business, message, status) advisory lock inside the savepoint; union-of-variants duplicate check; docblock |
+| `app/Domain/WhatsApp/Billing/WhatsAppUsageLedger.php` | `period_in_progress`, `period_elapsed`, `observed_until` |
+| `tests/Feature/Phase5/WhatsAppEvidenceReviewTest.php` | + union-duplicate test, + frozen-clock in-progress test; clock moved to 2026-11-02 (October elapsed) |
+| `tests/Feature/Phase5/WhatsAppUsageMeteringTest.php` | clock moved to 2026-11-02 so its October assertions are about an elapsed period |
+| `tests/PostgresConcurrency/PostgresWhatsAppMeteringTest.php` | + six-worker distinct-variant test |
+| `docs/billing/BILLING_POLICY_CONTRACT_V1.md` | M-10 (+ `period_in_progress`), M-11 (union rule, lock) |
+
+No schema change in this round: migration `2026_11_16_000004` is unchanged, and its down/up verification is in §10.4.
+
+### 11.3 Results (final code of this round)
+
+| Suite | Result |
+|---|---|
+| `tests/Feature/Phase5` (SQLite / PostgreSQL) | **24 passed** (128 assertions) / **24 passed** |
+| `tests/Feature/MetaBillingStatusCaptureTest.php` (SQLite / PostgreSQL) | **9 / 9 passed** (44) |
+| `tests/Feature/Phase4` (SQLite / PostgreSQL) | **14 / 14 passed** (165) |
+| Full backend suite (SQLite) | **2,640 passed, 1 skipped, 0 failed** (16,475 assertions; +2 tests this round) |
+| `PostgresConcurrency`, fresh DB, run 1 / run 2 | **84 passed / 84 passed** (1,086 / 1,090 assertions; the per-variant checks depend on race interleaving) |
+| `PostgresFinancialCycle`, fresh DB, run 1 / run 2 | 2 errors, 4 failures, 1 skipped, the **unchanged pre-existing baseline** |
+| `PostgresWhatsAppMeteringTest` rerun on the same non-fresh DB | **5 passed** (rerun-safe) |
+| Pint (changed files) | passed |
+
+**New tests:**
+- **Six-worker PostgreSQL:** each worker sends a distinct evidence variant of the same `delivered` status for 20 messages at once. Exactly 5 rows (= `MAX_VARIANTS`) per message, never more. Outcomes total 20 `captured` / 80 `enriched` / 20 `variant_limit`, so per message 1 / 4 / 1. 20 delivered, 20 billable, each message counted once.
+- **Union duplicate:** a row with billable + model and a row with recipient + category already exist, so an event combining all of them → `duplicate`. A contradicting `billable: false` → `enriched` (kept), and the message becomes `conflicting_pricing`. Three rows, one message.
+- **Frozen clock, now = 2026-10-15 12:00:**
+
+  | Period | Coverage |
+  |---|---|
+  | October (current month) | `period_in_progress`, `observed_until` = now |
+  | Sep → Dec (ends in the future) | `period_in_progress` |
+  | November (future) | `period_in_progress` |
+  | September (fully elapsed) | `complete` |
+  | a period ending exactly now | `complete` (end-exclusive) |
+
+  The contribution report and per-number estimate for October are incomplete even with all evidence priced; September is complete. The restaurant's default (current-month) view shows `period_in_progress`.
+
+**Negative controls.** Each was reintroduced temporarily; the code was then restored and re-verified:
+
+| Change | Result |
+|---|---|
+| Lock removed (PostgreSQL) | the six-worker test **failed in 3 of 3 runs**: up to 108 `captured` instead of 20, so up to 6 rows per message, over the limit |
+| Per-row duplicate comparison | the union test fails |
+| `period_in_progress` disabled | the in-progress test fails |
+
+### 11.4 Still open (unchanged)
+
+- 400-day retention remains an **unapproved proposal** (privacy sign-off).
+- Real-Meta assumptions in §7 and §10.6.
+- `META_BILLING_CAPTURE_ENABLED` stays `false`; `COMMERCIAL_PAYG_COMMISSION_V2` stays `false`.

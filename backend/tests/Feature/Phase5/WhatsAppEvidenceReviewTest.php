@@ -46,7 +46,7 @@ class WhatsAppEvidenceReviewTest extends TestCase
         Http::preventStrayRequests();
         Config::set('services.meta.app_secret', self::SECRET);
         Config::set('services.meta.billing_capture_enabled', true);
-        Carbon::setTestNow('2026-10-31 12:00:00');
+        Carbon::setTestNow('2026-11-02 12:00:00'); // October has fully elapsed
         $this->admin = User::factory()->create(['is_superadmin' => true]);
     }
 
@@ -246,7 +246,7 @@ class WhatsAppEvidenceReviewTest extends TestCase
         $this->evidenceSince($business, '2026-09-01 00:00:00');
         $this->assertSame('before_first_retained_evidence', $status('2026-08-01', '2026-09-01'));
         $this->assertSame('complete', $status(...self::OCT));
-        $this->assertSame('out_of_retention', $status('2025-08-01', '2025-09-01'), 'older than 400 days (floor 2025-09-26)');
+        $this->assertSame('out_of_retention', $status('2025-08-01', '2025-09-01'), 'older than 400 days (floor 2025-09-28)');
 
         // An old period with evidence still present (pruning has not run) is flagged, never complete.
         $this->fact($business, 'pn-611', 'old', '2025-08-10 09:00:00', 'utility', true, 'regular');
@@ -269,6 +269,64 @@ class WhatsAppEvidenceReviewTest extends TestCase
 
         $data = $this->actingAs($owner)->withHeader('X-Business-Id', $business->id)->getJson('/api/v1/billing/whatsapp-usage?period_start=2025-08-01&period_end=2025-09-01')->assertOk()->json('data');
         $this->assertSame(['out_of_retention', false], [$data['evidence_coverage']['status'], $data['evidence_coverage']['complete']]);
+    }
+
+    // ---- final review: union duplicates, in-progress periods ------------------------------------------------------
+
+    public function test_an_event_whose_values_are_all_already_stored_across_several_variants_is_a_duplicate(): void
+    {
+        [$business, $connection] = $this->restaurant('pn-612', 'waba-612');
+        $recorder = app(MetaBillingStatusRecorder::class);
+        $t = (string) Carbon::parse('2026-10-10 10:00:00')->timestamp;
+        $pricingOnly = ['id' => 'wamid.u', 'status' => 'delivered', 'timestamp' => $t, 'pricing' => ['billable' => true, 'pricing_model' => 'PMP']];          // no recipient, no category
+        $recipientAndCategory = ['id' => 'wamid.u', 'status' => 'delivered', 'timestamp' => $t, 'recipient_id' => '923001112233', 'pricing' => ['category' => 'utility']];
+        $combined = ['id' => 'wamid.u', 'status' => 'delivered', 'timestamp' => $t, 'recipient_id' => '923001112233',
+            'pricing' => ['billable' => true, 'pricing_model' => 'PMP', 'category' => 'utility']];                                                          // every value already stored, split over two rows
+        $contradicting = ['id' => 'wamid.u', 'status' => 'delivered', 'timestamp' => $t, 'recipient_id' => '923001112233',
+            'pricing' => ['billable' => false, 'pricing_model' => 'PMP', 'category' => 'utility']];
+
+        $this->assertSame(
+            [MetaBillingStatusRecorder::CAPTURED, MetaBillingStatusRecorder::ENRICHED, MetaBillingStatusRecorder::DUPLICATE, MetaBillingStatusRecorder::ENRICHED, MetaBillingStatusRecorder::DUPLICATE],
+            [$recorder->record($connection, 'pn-612', $pricingOnly), $recorder->record($connection, 'pn-612', $recipientAndCategory), $recorder->record($connection, 'pn-612', $combined),
+                $recorder->record($connection, 'pn-612', $contradicting), $recorder->record($connection, 'pn-612', $combined)],
+            'the combined event adds nothing; the contradicting one adds billable=false and is kept for conflict detection',
+        );
+        $this->assertSame(3, WhatsAppMessageBillingEvent::withoutGlobalScopes()->where('provider_message_id', 'wamid.u')->count());
+        $n = $this->number($business, 'pn-612');
+        $this->assertSame([1, 1, 1, 0], [$n['delivered'], $n['conflicting_pricing'], $n['evidence']['conflicts']['billable'], $n['billable']]);
+    }
+
+    public function test_a_period_that_has_not_fully_elapsed_is_never_complete(): void
+    {
+        config(['commercial_billing.prepaid_enabled' => true]);
+        Carbon::setTestNow('2026-10-15 12:00:00');
+        [$business] = $this->restaurant('pn-613', 'waba-613');
+        app(BillingModeService::class)->assignToNewBusiness($business);
+        $this->evidenceSince($business, '2026-08-01 00:00:00');
+        $this->fact($business, 'pn-613', 'sep', '2026-09-10 09:00:00', 'service', false, 'free_customer_service');
+        $this->fact($business, 'pn-613', 'oct', '2026-10-10 09:00:00', 'service', false, 'free_customer_service');
+        $ledger = app(WhatsAppUsageLedger::class);
+        $coverage = fn (string $from, string $to) => $ledger->coverage(Carbon::parse($from), Carbon::parse($to));
+
+        $current = $coverage('2026-10-01', '2026-11-01');
+        $this->assertSame(['period_in_progress', false, false, '2026-10-15T12:00:00+00:00'], [$current['status'], $current['complete'], $current['period_elapsed'], $current['observed_until']]);
+        $this->assertSame('period_in_progress', $coverage('2026-09-01', '2026-12-01')['status'], 'a period ending in the future, though it started in the past');
+        $this->assertSame('period_in_progress', $coverage('2026-11-01', '2026-12-01')['status'], 'a future period');
+        $elapsed = $coverage('2026-09-01', '2026-10-01');
+        $this->assertSame(['complete', true, true, '2026-10-01T00:00:00+00:00'], [$elapsed['status'], $elapsed['complete'], $elapsed['period_elapsed'], $elapsed['observed_until']]);
+        $this->assertSame('complete', $coverage('2026-10-15 00:00:00', '2026-10-15 12:00:00')['status'], 'a period ending exactly now has elapsed (end-exclusive)');
+
+        $report = fn (string $from, string $to) => app(RestaurantContributionService::class)->forPeriod(Carbon::parse($from), Carbon::parse($to), (string) $business->id);
+        $now = $report('2026-10-01', '2026-11-01');
+        $this->assertSame(['period_in_progress', false, false], [$now['rows'][0]['meta_cost']['evidence_coverage'], $now['rows'][0]['meta_cost']['all_evidence_resolved'], $now['totals']['payg']['contribution_after_ai_and_meta']['costs_resolved']]);
+        $this->assertFalse($this->ledger(['2026-10-01', '2026-11-01'])[(string) $business->id]['numbers'][0]['cost']['estimated_complete'], 'even with all evidence priced');
+        $sep = $report('2026-09-01', '2026-10-01');
+        $this->assertSame(['complete', true, true], [$sep['rows'][0]['meta_cost']['evidence_coverage'], $sep['rows'][0]['meta_cost']['all_evidence_resolved'], $sep['totals']['payg']['contribution_after_ai_and_meta']['costs_resolved']]);
+
+        $owner = User::factory()->create(['email_verified_at' => now()]);
+        BusinessMember::create(['business_id' => $business->id, 'user_id' => $owner->id, 'role' => 'owner', 'is_active' => true]);
+        $default = $this->actingAs($owner)->withHeader('X-Business-Id', $business->id)->getJson('/api/v1/billing/whatsapp-usage')->assertOk()->json('data');
+        $this->assertSame(['period_in_progress', false], [$default['evidence_coverage']['status'], $default['evidence_coverage']['complete']], 'the default (current month) view is observed to date');
     }
 
     // ---------------------------------------------------------------------------------------------------------------
