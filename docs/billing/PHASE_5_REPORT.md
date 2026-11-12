@@ -7,7 +7,7 @@
 
 | | |
 |---|---|
-| Branch | `feat/phase-5-whatsapp-metering` |
+| Branch | `feat/phase-5-whatsapp-metering` (Phase 5 commit `8cd8c01`) |
 | Base | `ea42e4f` = head of `feat/phase-4-ai-cost-contribution` (Draft PR #104), stacked on #103 → #102 → #100 → `develop` `2e81c9e` |
 | Dependency | PR #101 (Meta billing status capture, `ff9582b`) is **merged into this branch** (merge commit `a8c9aea`), as chosen by the product owner ("stack on #101"). PR #101's own branch is **unchanged**. Until #101 merges, this PR's diff also shows #101's files. |
 | PR | Draft, **base `feat/phase-4-ai-cost-contribution`** |
