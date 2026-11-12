@@ -5,6 +5,7 @@ namespace App\Domain\CommercialBilling\Contribution;
 use App\Domain\AI\Pricing\DecimalMath;
 use App\Models\AiProviderInvoiceRecord;
 use App\Models\User;
+use Carbon\CarbonImmutable;
 use Carbon\CarbonInterface;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Collection;
@@ -20,14 +21,28 @@ use InvalidArgumentException;
  * what it is. Unpriced or unmetered calls are reported as a count, because their cost is unknown, so a comparison never
  * presents an incomplete estimate as complete.
  *
- * Records are append-only. A correction is a new record that supersedes exactly one earlier record, and only the latest
- * record of a chain is "current".
+ * Model (Phase 4 review): ONE active reconciliation per provider and period. A provider/period slot has revisions 1, 2, …;
+ * the latest is current. Records are append-only; a correction is the next revision of the same slot. Periods of one
+ * provider never overlap, so no estimated cost is compared against two invoices.
  */
 final class AiProviderInvoiceService
 {
     public function __construct(private readonly AiProviderCostLedger $ledger) {}
 
-    /** @throws InvalidArgumentException */
+    /**
+     * Records a provider invoice for a provider and period (USD), as ONE active reconciliation per provider/period:
+     *  - no `$supersedesId`: the first record (revision 1) of that slot. Refused if the slot already has a record
+     *    (409 `AI_PROVIDER_INVOICE_PERIOD_EXISTS`: correct the current record instead) or if the period overlaps another
+     *    period of the same provider (409 `AI_PROVIDER_INVOICE_PERIOD_OVERLAP`), so no estimate is ever compared twice.
+     *  - `$supersedesId`: a correction, i.e. the next revision of the SAME slot. The record it names must be the current
+     *    (latest) revision of exactly this provider and period. Another provider or period is refused
+     *    (422 `AI_PROVIDER_INVOICE_CROSS_PERIOD_CORRECTION`; no period-reclassification contract exists), and an earlier
+     *    revision is refused (409 `AI_PROVIDER_INVOICE_STALE_CORRECTION`).
+     * Concurrent writers for one provider are serialized (transaction-scoped advisory lock on PostgreSQL). The unique
+     * (provider, period_start, period_end, revision), (provider, invoice_reference) and supersedes_id indexes are the backstop.
+     *
+     * @throws InvalidArgumentException
+     */
     public function record(string $provider, CarbonInterface $start, CarbonInterface $end, string $amountUsd, string $reference, ?string $notes, string $actorId, ?string $supersedesId = null): AiProviderInvoiceRecord
     {
         $actor = User::query()->find($actorId);
@@ -38,6 +53,8 @@ final class AiProviderInvoiceService
         if (! preg_match('/^[a-z0-9_-]{2,40}$/', $provider)) {
             throw new InvalidArgumentException('AI_PROVIDER_INVOICE_PROVIDER_INVALID: Name the provider (for example gemini or bedrock).');
         }
+        $start = CarbonImmutable::instance($start)->utc()->startOfSecond();
+        $end = CarbonImmutable::instance($end)->utc()->startOfSecond();
         if (! $end->greaterThan($start)) {
             throw new InvalidArgumentException('AI_PROVIDER_INVOICE_PERIOD_INVALID: The period must end after it starts.');
         }
@@ -51,21 +68,45 @@ final class AiProviderInvoiceService
 
         try {
             return DB::transaction(function () use ($provider, $start, $end, $amountUsd, $reference, $notes, $actorId, $supersedesId): AiProviderInvoiceRecord {
-                if ($supersedesId !== null) {
-                    $previous = AiProviderInvoiceRecord::query()->whereKey($supersedesId)->lockForUpdate()->first();
-                    if (! $previous || $previous->provider !== $provider) {
-                        throw new InvalidArgumentException('AI_PROVIDER_INVOICE_SUPERSEDES_INVALID: The record to correct does not exist for this provider.');
+                if (DB::getDriverName() === 'pgsql') {
+                    DB::select('SELECT pg_advisory_xact_lock(?)', [crc32('ai_provider_invoice:'.$provider)]);
+                }
+                $sameSlot = fn () => AiProviderInvoiceRecord::query()->where('provider', $provider)->where('period_start', $start)->where('period_end', $end);
+
+                if ($supersedesId === null) {
+                    if ($sameSlot()->exists()) {
+                        throw new InvalidArgumentException('AI_PROVIDER_INVOICE_PERIOD_EXISTS: This provider and period already have a reconciliation. Record a correction of its current record instead.');
                     }
+                    $overlap = AiProviderInvoiceRecord::query()->where('provider', $provider)->where('period_start', '<', $end)->where('period_end', '>', $start)->exists();
+                    if ($overlap) {
+                        throw new InvalidArgumentException('AI_PROVIDER_INVOICE_PERIOD_OVERLAP: This period overlaps another invoice period of the same provider; the same costs would be compared twice.');
+                    }
+                    $revision = 1;
+                } else {
+                    $previous = AiProviderInvoiceRecord::query()->whereKey($supersedesId)->lockForUpdate()->first();
+                    if (! $previous || $previous->provider !== $provider || ! $previous->period_start->equalTo($start) || ! $previous->period_end->equalTo($end)) {
+                        throw new InvalidArgumentException('AI_PROVIDER_INVOICE_CROSS_PERIOD_CORRECTION: A correction must be for the same provider and exactly the same period as the record it corrects.');
+                    }
+                    if ((int) $sameSlot()->max('revision') !== (int) $previous->revision) {
+                        throw new InvalidArgumentException('AI_PROVIDER_INVOICE_STALE_CORRECTION: That record was already corrected. Correct its current record instead.');
+                    }
+                    $revision = (int) $previous->revision + 1;
                 }
 
                 return AiProviderInvoiceRecord::query()->create([
                     'provider' => $provider, 'period_start' => $start, 'period_end' => $end, 'invoiced_amount_usd' => $amountUsd,
-                    'invoice_reference' => $reference, 'notes' => $notes, 'supersedes_id' => $supersedesId, 'recorded_by_id' => $actorId, 'created_at' => now(),
+                    'invoice_reference' => $reference, 'notes' => $notes, 'revision' => $revision, 'supersedes_id' => $supersedesId,
+                    'recorded_by_id' => $actorId, 'created_at' => now(),
                 ]);
             });
         } catch (QueryException $exception) {
-            if (str_contains(strtolower($exception->getMessage()), 'unique') || in_array((string) $exception->getCode(), ['23000', '23505'], true)) {
-                throw new InvalidArgumentException('AI_PROVIDER_INVOICE_DUPLICATE: This invoice reference is already recorded, or that record was already corrected.');
+            $message = strtolower($exception->getMessage());
+            if (str_contains($message, 'unique') || in_array((string) $exception->getCode(), ['23000', '23505'], true)) {
+                throw new InvalidArgumentException(match (true) {
+                    str_contains($message, 'reference') => 'AI_PROVIDER_INVOICE_DUPLICATE: This invoice reference is already recorded.',
+                    $supersedesId === null => 'AI_PROVIDER_INVOICE_PERIOD_EXISTS: This provider and period already have a reconciliation.',
+                    default => 'AI_PROVIDER_INVOICE_STALE_CORRECTION: That record was already corrected.',
+                });
             }
 
             throw $exception;
@@ -103,6 +144,7 @@ final class AiProviderInvoiceService
             'provider' => $record->provider,
             'period' => ['start' => $record->period_start->toIso8601String(), 'end' => $record->period_end->toIso8601String(), 'semantics' => '[start,end)'],
             'invoice_reference' => $record->invoice_reference,
+            'revision' => (int) $record->revision,
             'supersedes_id' => $record->supersedes_id,
             'invoiced_usd' => DecimalMath::normalize((string) $record->invoiced_amount_usd),
             'estimated_usd' => DecimalMath::normalize($estimatedUsd),

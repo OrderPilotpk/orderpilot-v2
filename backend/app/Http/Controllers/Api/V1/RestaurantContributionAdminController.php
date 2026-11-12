@@ -83,7 +83,10 @@ class RestaurantContributionAdminController extends Controller
         } catch (InvalidArgumentException $e) {
             [$code, $message] = array_pad(explode(': ', $e->getMessage(), 2), 2, $e->getMessage());
 
-            return ApiResponse::error($code, $message, str_ends_with($code, '_DUPLICATE') ? 409 : 422);
+            // A conflict with what is already recorded is 409; an invalid request (incl. a cross-period correction) is 422.
+            $conflict = in_array($code, ['AI_PROVIDER_INVOICE_DUPLICATE', 'AI_PROVIDER_INVOICE_PERIOD_EXISTS', 'AI_PROVIDER_INVOICE_PERIOD_OVERLAP', 'AI_PROVIDER_INVOICE_STALE_CORRECTION'], true);
+
+            return ApiResponse::error($code, $message, $conflict ? 409 : 422);
         }
 
         return ApiResponse::success($this->invoices->compare($record), [], 201);

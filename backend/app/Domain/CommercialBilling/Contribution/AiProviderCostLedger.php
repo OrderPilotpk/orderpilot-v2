@@ -57,6 +57,9 @@ final class AiProviderCostLedger
 
             if ($bucket === 'byok') {
                 $row['byok']['calls']++;
+                foreach (['input' => 'input_tokens', 'output' => 'output_tokens', 'total' => 'total_tokens'] as $key => $column) {
+                    $row['restaurant_paid_tokens'][$key] += (int) ($call->{$column} ?? 0);
+                }
                 $out[$b] = $row;
 
                 continue;
@@ -70,7 +73,7 @@ final class AiProviderCostLedger
                 $row['unconverted']['cost_usd'] = DecimalMath::add($row['unconverted']['cost_usd'], (string) $call->provider_cost_usd);
             }
             foreach (['input' => 'input_tokens', 'output' => 'output_tokens', 'total' => 'total_tokens'] as $key => $column) {
-                $row['tokens'][$key] += (int) ($call->{$column} ?? 0);
+                $row['managed_tokens'][$key] += (int) ($call->{$column} ?? 0);
             }
 
             $model = (string) ($call->actual_model ?: $call->requested_model);
@@ -92,7 +95,9 @@ final class AiProviderCostLedger
 
         foreach ($out as $b => $row) {
             $out[$b]['by_model'] = array_values($row['by_model']);
-            $out[$b]['complete'] = $row['unconverted']['calls'] + $row['unpriced']['calls'] + $row['metering_incomplete']['calls'] === 0;
+            // Every CAPTURED managed call has a resolved PKR cost (nothing unconverted, unpriced or unmetered). It says nothing about
+            // provider invoices: per-restaurant costs are never invoice-verified (see AiProviderInvoiceService).
+            $out[$b]['all_captured_managed_costs_resolved'] = $row['unconverted']['calls'] + $row['unpriced']['calls'] + $row['metering_incomplete']['calls'] === 0;
         }
 
         return $out;
@@ -126,7 +131,8 @@ final class AiProviderCostLedger
             'unconverted' => ['calls' => 0, 'cost_usd' => '0'],
             'unpriced' => ['calls' => 0], 'no_usage' => ['calls' => 0], 'metering_incomplete' => ['calls' => 0],
             'byok' => ['calls' => 0],
-            'tokens' => ['input' => 0, 'output' => 0, 'total' => 0],
+            'managed_tokens' => ['input' => 0, 'output' => 0, 'total' => 0],          // OrderPilot-paid calls only
+            'restaurant_paid_tokens' => ['input' => 0, 'output' => 0, 'total' => 0],  // BYOK calls, informational
             'by_model' => [],
         ];
     }

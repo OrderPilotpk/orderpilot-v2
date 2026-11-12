@@ -149,7 +149,7 @@ try {
         'record_ai_invoice' => (function () use ($payload) {
             $record = app(AiProviderInvoiceService::class)->record(
                 $payload['provider'], Carbon::parse($payload['period_start']), Carbon::parse($payload['period_end']),
-                $payload['amount_usd'], $payload['reference'], null, $payload['admin_id'],
+                $payload['amount_usd'], $payload['reference'], null, $payload['admin_id'], $payload['supersedes_id'] ?? null,
             );
 
             return ['id' => (string) $record->id];

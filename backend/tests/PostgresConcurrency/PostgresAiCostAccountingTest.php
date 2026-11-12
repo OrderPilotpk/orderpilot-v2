@@ -3,6 +3,7 @@
 namespace Tests\PostgresConcurrency;
 
 use App\Domain\AI\Pricing\DecimalMath;
+use App\Domain\CommercialBilling\Contribution\AiProviderInvoiceService;
 use App\Domain\CommercialBilling\Contribution\RestaurantContributionService;
 use App\Domain\CommercialBilling\Wallet\WalletService;
 use App\Models\AiProviderCall;
@@ -104,15 +105,69 @@ class PostgresAiCostAccountingTest extends TestCase
 
     public function test_one_invoice_reference_recorded_in_parallel_is_stored_once(): void
     {
+        $provider = $this->provider();
         $reference = 'PG-INV-'.Str::upper(Str::random(8));
-        $results = $this->workers(array_fill(0, 6, [
-            'action' => 'record_ai_invoice', 'provider' => 'gemini', 'period_start' => self::START, 'period_end' => self::END,
-            'amount_usd' => '12.5', 'reference' => $reference, 'admin_id' => (string) $this->admin->id,
-        ]));
+        $results = $this->workers(array_fill(0, 6, $this->invoiceJob($provider, self::START, self::END, $reference)));
 
         $this->assertCount(1, collect($results)->where('ok', true), json_encode($results));
-        $this->assertTrue(collect($results)->where('ok', false)->every(fn (array $r) => str_contains((string) $r['error'], 'AI_PROVIDER_INVOICE_DUPLICATE')), json_encode($results));
-        $this->assertSame(1, AiProviderInvoiceRecord::query()->where('invoice_reference', $reference)->count());
+        $this->assertTrue(collect($results)->where('ok', false)->every(fn (array $r) => preg_match('/AI_PROVIDER_INVOICE_(DUPLICATE|PERIOD_EXISTS)/', (string) $r['error']) === 1), json_encode($results));
+        $this->assertSame(1, AiProviderInvoiceRecord::query()->where('provider', $provider)->count());
+    }
+
+    /** Review P1: different invoice documents for the SAME provider/period at once: exactly one becomes the reconciliation. */
+    public function test_different_references_for_one_provider_period_in_parallel_create_one_active_reconciliation(): void
+    {
+        $provider = $this->provider();
+        $jobs = array_map(fn (int $n) => $this->invoiceJob($provider, self::START, self::END, "PG-SLOT-{$n}-".Str::random(5)), range(1, 6));
+
+        $results = collect($this->workers($jobs));
+
+        $this->assertCount(1, $results->where('ok', true), json_encode($results));
+        $this->assertTrue($results->where('ok', false)->every(fn (array $r) => str_contains((string) $r['error'], 'AI_PROVIDER_INVOICE_PERIOD_EXISTS')), json_encode($results));
+        $this->assertSame([1], AiProviderInvoiceRecord::query()->where('provider', $provider)->pluck('revision')->all());
+    }
+
+    /** Review P1: overlapping (not identical) periods of one provider at once: exactly one is stored, none double-compared. */
+    public function test_overlapping_periods_recorded_in_parallel_store_only_one(): void
+    {
+        $provider = $this->provider();
+        $base = Carbon::parse(self::START);
+        $jobs = array_map(fn (int $n) => $this->invoiceJob($provider, $base->copy()->addDays($n)->toDateTimeString(), $base->copy()->addDays($n + 20)->toDateTimeString(), "PG-OVL-{$n}-".Str::random(5)), range(0, 5));
+
+        $results = collect($this->workers($jobs));
+
+        $this->assertCount(1, $results->where('ok', true), json_encode($results));
+        $this->assertTrue($results->where('ok', false)->every(fn (array $r) => preg_match('/AI_PROVIDER_INVOICE_PERIOD_(OVERLAP|EXISTS)/', (string) $r['error']) === 1), json_encode($results));
+        $this->assertSame(1, AiProviderInvoiceRecord::query()->where('provider', $provider)->count());
+    }
+
+    /** Review P1: several corrections of the same current record at once: exactly one becomes revision 2; the rest are stale. */
+    public function test_parallel_corrections_of_one_record_produce_one_next_revision(): void
+    {
+        $provider = $this->provider();
+        $first = app(AiProviderInvoiceService::class)
+            ->record($provider, Carbon::parse(self::START), Carbon::parse(self::END), '10', 'PG-BASE-'.Str::random(6), null, (string) $this->admin->id);
+        $jobs = array_map(fn (int $n) => $this->invoiceJob($provider, self::START, self::END, "PG-FIX-{$n}-".Str::random(5)) + ['supersedes_id' => (string) $first->id], range(1, 6));
+
+        $results = collect($this->workers($jobs));
+
+        $this->assertCount(1, $results->where('ok', true), json_encode($results));
+        $this->assertTrue($results->where('ok', false)->every(fn (array $r) => str_contains((string) $r['error'], 'AI_PROVIDER_INVOICE_STALE_CORRECTION')), json_encode($results));
+        $this->assertSame([1, 2], AiProviderInvoiceRecord::query()->where('provider', $provider)->orderBy('revision')->pluck('revision')->all());
+        $current = app(AiProviderInvoiceService::class)->comparisons(Carbon::parse(self::START), Carbon::parse(self::END));
+        $this->assertSame([2], collect($current)->where('provider', $provider)->pluck('revision')->values()->all(), 'one current record for the slot');
+    }
+
+    /** A provider name unique to this run: the suites share one database and invoice slots are unique per provider/period. */
+    private function provider(): string
+    {
+        return 'pgtest-'.Str::lower(Str::random(10));
+    }
+
+    /** @return array<string, mixed> */
+    private function invoiceJob(string $provider, string $start, string $end, string $reference): array
+    {
+        return ['action' => 'record_ai_invoice', 'provider' => $provider, 'period_start' => $start, 'period_end' => $end, 'amount_usd' => '12.5', 'reference' => $reference, 'admin_id' => (string) $this->admin->id];
     }
 
     // --------------------------------------------------------------------------------------------------------------

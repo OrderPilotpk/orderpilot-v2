@@ -1,7 +1,7 @@
 # PHASE 4 — Internal AI provider cost accounting and restaurant contribution (report)
 
 **Plan:** `ORDERPILOT_COMMISSION_PAYG_MASTER_IMPLEMENTATION_PLAN_V1_1.md` §5.5 / Phase 4 · **Contract:** `docs/billing/BILLING_POLICY_CONTRACT_V1.md` §9 (new A-5 … A-9)
-**Date:** 2026-11-12 · **Status:** STOPPED — AWAITING REVIEW. Phase 5 not started.
+**Date:** 2026-11-12 · **Status:** STOPPED — AWAITING RE-REVIEW (review round 1 applied, §9). Phase 5 not started. Draft PR #104.
 
 ## 1. Branch, base, PR
 
@@ -136,3 +136,54 @@ STAGING/PROD CHANGES: NONE
 NEXT PHASE: Phase 5 — recommendation only; not started
 STATUS: STOPPED — AWAITING REVIEW
 ```
+
+---
+
+## 9. Review round 1 (PR #104) — corrections
+
+Sections 1–8 above describe the first Phase 4 commit (`5c6a5b9`). Where this section differs, **this section is current**: the response shape of the contribution report and the invoice model changed.
+
+### 9.1 Findings → outcome
+
+| # | Finding | Root cause | Fix (model chosen) | Evidence |
+|---|---|---|---|---|
+| 1 (P1) | Two active invoices could exist for one provider/period (different references), each compared against the full period's estimate; a correction could supersede an invoice of another period | Uniqueness was only on `(provider, invoice_reference)`; a correction checked only the provider | **One active reconciliation per provider and exact period**, the simplest model that fits "record what the provider billed for a period":<br>• the slot has revisions 1, 2, …, and the latest is active;<br>• new column `revision` + DB unique `(provider, period_start, period_end, revision)` (the table's migration was amended in place, since it is new in this unmerged, never-deployed PR);<br>• a second first-record for a slot → 409 `AI_PROVIDER_INVOICE_PERIOD_EXISTS`;<br>• a period overlapping another of the same provider → 409 `…_PERIOD_OVERLAP`, so no estimate is ever compared twice;<br>• a correction must name the **current** record of exactly that provider and period: other provider/period → 422 `…_CROSS_PERIOD_CORRECTION` (no reclassification contract is defined), earlier revision → 409 `…_STALE_CORRECTION`;<br>• writers for one provider are serialized with a transaction-scoped PostgreSQL advisory lock, and the unique indexes are the backstop. | SQLite: `test_a_provider_period_has_exactly_one_active_reconciliation_and_periods_never_overlap`, `test_a_correction_must_be_the_next_revision_of_the_same_provider_and_period`. PostgreSQL (6 processes each): different references for one slot → 1 stored, 5 × `PERIOD_EXISTS`; overlapping periods → 1 stored; 6 corrections of one record → exactly one revision 2, 5 × `STALE_CORRECTION`; the same reference → 1 stored. **Negative control:** with the advisory lock removed (throw-away DB, restored byte-for-byte), the overlap race stored **all 6** in 2 of 3 runs. |
+| 2 (P1) | Weekly and PAYG gross were added together, but only wallet refunds were subtracted, so `net`/`contribution` implied weekly adjustments were accounted for | Two accounting models in one total. Traced: weekly `billing_adjustments` are signed (waiver/refund/correction negative, reversals undo); a statement's payable = gross + adjustments attached to it or its entries; statements are open/finalized/disputed and settle through collections; adjustments are not blocked for converted PAYG restaurants. | **Separated, with explicit exclusions** (no silent combination):<br>• each row has `billing_model` `payg` / `weekly` / `mixed`; an entry is PAYG when its order is on the wallet path (has a wallet reservation, the rule weekly statements already use);<br>• **PAYG:** gross → wallet refunds → net → **contribution**;<br>• **weekly:** `accrued_gross`, `adjustments_recorded` (signed, by type, recorded in the period) and `accrued_after_recorded_adjustments`, with `statement_reconciled: false`. Contribution is `null`, `excluded: true`, `WEEKLY_BILLING_NOT_RECONCILED`;<br>• **mixed** (both in one period, e.g. converted mid-period): excluded, `MIXED_BILLING_IN_PERIOD`;<br>• totals per model (`totals.payg` / `totals.weekly` / `totals.mixed`); AI cost is still shown for everyone. | `test_a_weekly_restaurant_with_a_waiver_is_reported_apart_and_excluded_from_contribution`: weekly 9,000 − 2,500 waiver = 6,500 accrued, contribution excluded, AI PKR 28 shown; PAYG totals contain only the PAYG restaurant. `test_a_restaurant_with_both_models_in_the_period_is_excluded_as_mixed`. |
+| 3 | `ai_cost.complete` was ambiguous; token totals were silently managed-only | Naming | `complete` → **`all_captured_managed_costs_resolved`** (every captured OrderPilot-paid call has a PKR cost), plus **`invoice_verified: false`** on every restaurant and in the totals. Contribution has `ai_costs_resolved`. Tokens: **`managed_tokens`** (OrderPilot-paid only) and **`restaurant_paid_tokens`** (BYOK, informational). Notes explain all of this. | figures test asserts both token sets (BYOK 50/5/55 apart) and `invoice_verified: false` |
+| — | Invariant: AI cost never debits a wallet | — | Unchanged: no write path | `test_ai_cost_never_touches_a_restaurant_wallet`; Postgres parallel financialization leaves the wallet untouched; `test_invariant_the_wallet_ledger_has_no_ai_source_type` |
+
+### 9.2 Results (this round, on the pushed code)
+
+| Command | Result |
+|---|---|
+| `php artisan test tests/Feature/Phase4` | **14 passed** (165 assertions) |
+| Full backend `BAILEYS_GATEWAY_URL=http://localhost:3001 APP_URL=http://localhost php artisan test` | **2607 passed, 1 skipped, 0 failed** (16,303 assertions). The skip is T15 (Phase 7). |
+| `PostgresAiCostAccountingTest` | **OK (6 tests)**, 3 consecutive runs on the same DB |
+| `PostgresConcurrency` suite after `migrate:fresh` | **OK (79 tests)** on two consecutive fresh databases (76 + 3) |
+| `PostgresFinancialCycle` | 2 errors, 4 failures, 1 skipped: **pre-existing**, unchanged since Phase 0 |
+| Phase 1/3/4 feature suites against PostgreSQL | **65 passed, 1 skipped** |
+| Frontend | not run this round: no frontend file changed (last full run 1054/1054, `tsc` 0 errors) |
+| `pint --test` | pass on every changed PHP file |
+
+### 9.3 Files changed in this round
+
+- `database/migrations/2026_11_15_000001_create_ai_provider_invoice_records_table.php`: `revision`, unique slot-revision index (amended; the table is new in this PR)
+- `app/Models/AiProviderInvoiceRecord.php`: `revision`
+- `app/Domain/CommercialBilling/Contribution/AiProviderInvoiceService.php`: slot model, overlap and cross-period checks, advisory lock, error mapping
+- `app/Http/Controllers/Api/V1/RestaurantContributionAdminController.php`: 409 for conflicts
+- `app/Domain/CommercialBilling/Contribution/RestaurantContributionService.php`: PAYG/weekly/mixed separation and per-model totals
+- `app/Domain/CommercialBilling/Contribution/AiProviderCostLedger.php`: `managed_tokens`, `restaurant_paid_tokens`, `all_captured_managed_costs_resolved`
+- `tests/Feature/Phase4/RestaurantContributionTest.php`: +4 tests; existing assertions moved to the new shape
+- `tests/PostgresConcurrency/PostgresAiCostAccountingTest.php`: +3 races; per-run provider names
+- `tests/PostgresConcurrency/wallet_worker.php`: `supersedes_id` in `record_ai_invoice`
+- `docs/billing/BILLING_POLICY_CONTRACT_V1.md`: A-8, A-9
+- this report
+
+### 9.4 Remaining risks (updated)
+
+1. **Weekly restaurants have no contribution figure.** Reconciling weekly statements (adjustments per statement period, disputes, collections) into an accrual contribution is a separate, explicitly defined piece of work, most naturally Phase 9/10. Until then the report shows weekly figures as recorded and says they are not reconciled.
+2. **Mixed periods are excluded entirely**, including their PAYG part, to avoid netting across models. Their figures are still visible in the row.
+3. **Invoice periods must match exactly to be corrected**, and must not overlap. An invoice that genuinely spans an odd range has to be entered as its own non-overlapping slot. Re-classifying a period needs a contract that does not exist yet.
+4. **The overlap race test is probabilistic.** Without the lock it failed in 2 of 3 runs, so a regression would be caught often but not on every run. The exact-slot and correction races are also backed by unique indexes.
+5. **The advisory lock is PostgreSQL-only.** SQLite (tests only) serializes writes anyway; no other engine is used.
+6. Carried over from §7: Bedrock calls unpriced by default; manual FX; estimates only; no automatic re-pricing; report performance at large volume; no UI; no Postgres CI gate; stale `PostgresFinancialCycle`.

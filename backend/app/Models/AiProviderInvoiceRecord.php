@@ -18,12 +18,12 @@ class AiProviderInvoiceRecord extends Model
     protected $table = 'ai_provider_invoice_records';
 
     protected $fillable = [
-        'provider', 'period_start', 'period_end', 'invoiced_amount_usd', 'invoice_reference', 'notes', 'supersedes_id', 'recorded_by_id', 'created_at',
+        'provider', 'period_start', 'period_end', 'invoiced_amount_usd', 'invoice_reference', 'notes', 'revision', 'supersedes_id', 'recorded_by_id', 'created_at',
     ];
 
     protected function casts(): array
     {
-        return ['period_start' => 'datetime', 'period_end' => 'datetime', 'invoiced_amount_usd' => 'decimal:12', 'created_at' => 'datetime'];
+        return ['period_start' => 'datetime', 'period_end' => 'datetime', 'invoiced_amount_usd' => 'decimal:12', 'revision' => 'integer', 'created_at' => 'datetime'];
     }
 
     protected static function booted(): void

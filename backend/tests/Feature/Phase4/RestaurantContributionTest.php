@@ -3,7 +3,9 @@
 namespace Tests\Feature\Phase4;
 
 use App\Domain\CommercialBilling\BillingModeService;
+use App\Domain\CommercialBilling\CommercialAdjustmentService;
 use App\Domain\CommercialBilling\CommercialPricingProvisioner;
+use App\Domain\CommercialBilling\CommercialPricingVersionService;
 use App\Domain\CommercialBilling\Contribution\RestaurantContributionService;
 use App\Domain\CommercialBilling\Wallet\CommissionRefundService;
 use App\Domain\CommercialBilling\Wallet\WalletOrderLifecycle;
@@ -15,6 +17,7 @@ use App\Models\Business;
 use App\Models\BusinessMember;
 use App\Models\Customer;
 use App\Models\FxRateSnapshot;
+use App\Models\OrderBillingEntry;
 use App\Models\RestaurantOrder;
 use App\Models\RestaurantOrderItem;
 use App\Models\User;
@@ -71,20 +74,23 @@ class RestaurantContributionTest extends TestCase
         $this->aiCall($business, ['cost_status' => 'unresolved', 'provider_cost_usd' => null, 'financial_status' => 'no_provider_cost', 'started_at' => $at]);
         $this->aiCall($business, ['cost_status' => 'no_usage', 'provider_cost_usd' => null, 'financial_status' => 'no_provider_cost', 'started_at' => $at]);
         $this->aiCall($business, ['metering_state' => 'incomplete', 'status' => 'failed', 'provider_cost_usd' => null, 'started_at' => $at]);
-        $this->aiCall($business, ['provider_mode' => 'business_api', 'provider_cost_usd' => '9', 'provider_cost_pkr' => '2520', 'financial_status' => 'not_billable', 'started_at' => $at]); // restaurant-paid
+        $this->aiCall($business, ['provider_mode' => 'business_api', 'provider_cost_usd' => '9', 'provider_cost_pkr' => '2520', 'financial_status' => 'not_billable', 'started_at' => $at, 'input_tokens' => 50, 'output_tokens' => 5, 'total_tokens' => 55]); // restaurant-paid
 
         $row = $this->report(self::OCT)['rows'][0];
 
-        $this->assertSame([6_000, 0, 6_000], [$row['commission']['gross']['minor'], $row['commission']['refunded']['minor'], $row['commission']['net']['minor']]);
+        $this->assertSame([6_000, 0, 6_000], [$row['commission']['payg']['gross']['minor'], $row['commission']['payg']['refunded']['minor'], $row['commission']['payg']['net']['minor']]);
         $this->assertSame('153.736790092280', $row['ai_cost']['estimated_pkr_exact'], '3.45679… + 140 + 10 + 0.28; no mark-up, no BYOK');
         $this->assertSame(15_374, $row['ai_cost']['estimated']['minor'], 'PKR 153.7368 → 15,374 paisa (half up)');
         $this->assertSame(6_000 - 15_374, $row['contribution']['minor']);
         $this->assertSame(['total' => 9, 'resolved' => 4, 'unconverted' => 1, 'unpriced' => 1, 'no_usage' => 1, 'metering_incomplete' => 1, 'restaurant_paid_byok' => 1, 'failed' => 2], $row['ai_cost']['calls']);
         $this->assertSame('0.100000000000', $row['ai_cost']['unconverted_usd_exact'], 'known in USD, not yet in PKR: shown, not costed as 0');
-        $this->assertFalse($row['ai_cost']['complete']);
-        $this->assertFalse($row['contribution']['complete'], 'a contribution with unresolved AI cost is flagged incomplete');
+        $this->assertFalse($row['ai_cost']['all_captured_managed_costs_resolved']);
+        $this->assertFalse($row['ai_cost']['invoice_verified'], 'resolved per call is never invoice verification');
+        $this->assertFalse($row['contribution']['ai_costs_resolved'], 'a contribution with unresolved AI cost is flagged');
+        $this->assertSame('payg', $row['billing_model']);
         $this->assertSame('estimated', $row['ai_cost']['basis']);
-        $this->assertSame(['input' => 1000, 'output' => 200, 'total' => 1200], $row['ai_cost']['tokens']);
+        $this->assertSame(['input' => 1000, 'output' => 200, 'total' => 1200], $row['ai_cost']['managed_tokens'], 'managed (OrderPilot-paid) calls only');
+        $this->assertSame(['input' => 50, 'output' => 5, 'total' => 55], $row['ai_cost']['restaurant_paid_tokens'], 'BYOK tokens reported apart, never costed');
     }
 
     public function test_a_restaurant_with_ai_cost_and_no_orders_appears_with_a_negative_contribution(): void
@@ -94,8 +100,8 @@ class RestaurantContributionTest extends TestCase
 
         $row = $this->report(self::OCT)['rows'][0];
 
-        $this->assertSame([(string) $business->id, 0, 28_000, -28_000], [$row['business']['id'], $row['commission']['gross']['minor'], $row['ai_cost']['estimated']['minor'], $row['contribution']['minor']]);
-        $this->assertTrue($row['contribution']['complete']);
+        $this->assertSame([(string) $business->id, 0, 28_000, -28_000], [$row['business']['id'], $row['commission']['payg']['gross']['minor'], $row['ai_cost']['estimated']['minor'], $row['contribution']['minor']]);
+        $this->assertTrue($row['contribution']['ai_costs_resolved']);
     }
 
     public function test_wallet_top_ups_are_reported_beside_the_contribution_and_never_as_revenue(): void
@@ -106,8 +112,8 @@ class RestaurantContributionTest extends TestCase
 
         $report = $this->report(self::OCT);
 
-        $this->assertSame([50_000, 6_000, 6_000], [$report['rows'][0]['wallet_topups_received']['minor'], $report['rows'][0]['commission']['gross']['minor'], $report['rows'][0]['contribution']['minor']]);
-        $this->assertSame([50_000, 6_000], [$report['totals']['wallet_topups_received']['minor'], $report['totals']['contribution']['minor']]);
+        $this->assertSame([50_000, 6_000, 6_000], [$report['rows'][0]['wallet_topups_received']['minor'], $report['rows'][0]['commission']['payg']['gross']['minor'], $report['rows'][0]['contribution']['minor']]);
+        $this->assertSame([50_000, 6_000], [$report['totals']['wallet_topups_received']['minor'], $report['totals']['payg']['contribution']['minor']]);
     }
 
     public function test_a_refund_reduces_net_commission_in_the_period_it_is_posted_and_never_the_original_one(): void
@@ -121,8 +127,8 @@ class RestaurantContributionTest extends TestCase
 
         $oct = $this->report(self::OCT)['rows'][0];
         $nov = $this->report(self::NOV)['rows'][0];
-        $this->assertSame([6_000, 0, 6_000], [$oct['commission']['gross']['minor'], $oct['commission']['refunded']['minor'], $oct['commission']['net']['minor']], 'October is history: unchanged');
-        $this->assertSame([0, 6_000, -6_000], [$nov['commission']['gross']['minor'], $nov['commission']['refunded']['minor'], $nov['commission']['net']['minor']]);
+        $this->assertSame([6_000, 0, 6_000], [$oct['commission']['payg']['gross']['minor'], $oct['commission']['payg']['refunded']['minor'], $oct['commission']['payg']['net']['minor']], 'October is history: unchanged');
+        $this->assertSame([0, 6_000, -6_000], [$nov['commission']['payg']['gross']['minor'], $nov['commission']['payg']['refunded']['minor'], $nov['commission']['payg']['net']['minor']]);
     }
 
     // ---- late resolution, history, no double counting ---------------------------------------------------------------
@@ -144,7 +150,7 @@ class RestaurantContributionTest extends TestCase
 
         $oct = $this->report(self::OCT)['rows'][0];
         $this->assertSame([1, 0, '70.375000000000', 7_038], [$oct['ai_cost']['calls']['resolved'], $oct['ai_cost']['calls']['unconverted'], $oct['ai_cost']['estimated_pkr_exact'], $oct['ai_cost']['estimated']['minor']]);
-        $this->assertTrue($oct['ai_cost']['complete']);
+        $this->assertTrue($oct['ai_cost']['all_captured_managed_costs_resolved']);
         $this->assertSame([], $this->report(self::NOV)['rows'], 'November is unaffected by resolving an October call');
         $this->assertSame('281.500000000000', (string) $call->fresh()->financial_breakdown['fx']['rate'], 'the FX snapshot used is preserved on the call');
     }
@@ -241,6 +247,127 @@ class RestaurantContributionTest extends TestCase
 
         $this->expectException(\LogicException::class);
         AiProviderInvoiceRecord::query()->firstOrFail()->update(['invoiced_amount_usd' => '0']);
+    }
+
+    // ---- review: weekly and PAYG are not combined ------------------------------------------------------------------
+
+    /** Review P1: a weekly restaurant's fees and its waiver are shown as recorded, and it has no contribution figure. */
+    public function test_a_weekly_restaurant_with_a_waiver_is_reported_apart_and_excluded_from_contribution(): void
+    {
+        $weekly = $this->weeklyRestaurant();
+        $this->weeklyChargedEntry($weekly, 9_000, '2026-10-12 10:00:00');
+        app(CommercialAdjustmentService::class)->waive($weekly->id, 2_500, 'Goodwill waiver for a service outage', ['recorded_by_id' => (string) $this->admin->id, 'idempotency_key' => 'waiver-p4-1']);
+        $this->aiCall($weekly, ['provider_cost_usd' => '0.1', 'provider_cost_pkr' => '28', 'financial_status' => 'internal_only', 'started_at' => '2026-10-12 11:00:00']);
+        $payg = $this->prepaidRestaurant();
+        $this->completedOrder($payg, '2000.00');
+
+        $report = $this->report(self::OCT);
+        $row = collect($report['rows'])->firstWhere('business.id', (string) $weekly->id);
+
+        $this->assertSame('weekly', $row['billing_model']);
+        $this->assertSame([0, 0], [$row['commission']['payg']['gross']['minor'], $row['commission']['payg']['net']['minor']], 'nothing weekly is counted as PAYG');
+        $this->assertSame([9_000, -2_500, 6_500, false], [
+            $row['commission']['weekly']['accrued_gross']['minor'], $row['commission']['weekly']['adjustments_recorded']['minor'],
+            $row['commission']['weekly']['accrued_after_recorded_adjustments']['minor'], $row['commission']['weekly']['statement_reconciled'],
+        ]);
+        $this->assertSame(['waiver' => -2_500], $row['commission']['weekly']['adjustments_by_type']);
+        $this->assertSame([null, true, 'WEEKLY_BILLING_NOT_RECONCILED'], [$row['contribution']['minor'], $row['contribution']['excluded'], $row['contribution']['exclusion_reason']]);
+        $this->assertSame(2_800, $row['ai_cost']['estimated']['minor'], 'its AI cost is still shown');
+
+        $this->assertSame([1, 6_000, 6_000], [$report['totals']['payg']['restaurants'], $report['totals']['payg']['net']['minor'], $report['totals']['payg']['contribution']['minor']], 'PAYG totals hold PAYG only');
+        $this->assertSame([1, 9_000, -2_500, 6_500, 2_800], [
+            $report['totals']['weekly']['restaurants'], $report['totals']['weekly']['accrued_gross']['minor'], $report['totals']['weekly']['adjustments_recorded']['minor'],
+            $report['totals']['weekly']['accrued_after_recorded_adjustments']['minor'], $report['totals']['weekly']['ai_cost_estimated']['minor'],
+        ]);
+        $this->assertSame(2_800, $report['totals']['ai_cost']['estimated']['minor']);
+    }
+
+    /** Review P1: a restaurant with both PAYG and weekly fees in the period is excluded, not netted across models. */
+    public function test_a_restaurant_with_both_models_in_the_period_is_excluded_as_mixed(): void
+    {
+        $business = $this->prepaidRestaurant();
+        $this->completedOrder($business, '2000.00');                  // PAYG wallet order
+        $this->weeklyChargedEntry($business, 4_000, '2026-10-02 09:00:00'); // a weekly entry from before its conversion
+
+        $row = $this->report(self::OCT)['rows'][0];
+
+        $this->assertSame(['mixed', 6_000, 4_000, null, 'MIXED_BILLING_IN_PERIOD'], [
+            $row['billing_model'], $row['commission']['payg']['gross']['minor'], $row['commission']['weekly']['accrued_gross']['minor'],
+            $row['contribution']['minor'], $row['contribution']['exclusion_reason'],
+        ]);
+    }
+
+    // ---- review: one active reconciliation per provider and period -------------------------------------------------
+
+    public function test_a_provider_period_has_exactly_one_active_reconciliation_and_periods_never_overlap(): void
+    {
+        $first = $this->recordInvoice(['provider' => 'gemini', 'invoiced_amount_usd' => '1.00', 'invoice_reference' => 'G-OCT-A'] + self::OCT)->assertStatus(201)->json('data');
+        $this->assertSame(1, $first['revision']);
+
+        $this->recordInvoice(['provider' => 'gemini', 'invoiced_amount_usd' => '2.00', 'invoice_reference' => 'G-OCT-B'] + self::OCT)
+            ->assertStatus(409)->assertJsonPath('error.code', 'AI_PROVIDER_INVOICE_PERIOD_EXISTS');
+        $this->recordInvoice(['provider' => 'gemini', 'invoiced_amount_usd' => '2.00', 'invoice_reference' => 'G-MID', 'period_start' => '2026-10-15T00:00:00Z', 'period_end' => '2026-11-15T00:00:00Z'])
+            ->assertStatus(409)->assertJsonPath('error.code', 'AI_PROVIDER_INVOICE_PERIOD_OVERLAP');
+        $this->recordInvoice(['provider' => 'gemini', 'invoiced_amount_usd' => '3.00', 'invoice_reference' => 'G-NOV'] + self::NOV)->assertStatus(201); // adjacent: fine
+        $this->recordInvoice(['provider' => 'bedrock', 'invoiced_amount_usd' => '4.00', 'invoice_reference' => 'B-OCT'] + self::OCT)->assertStatus(201); // other provider: fine
+
+        $current = collect($this->actingAs($this->admin)->getJson('/api/v1/superadmin/commercial-billing/ai-provider-invoices?'.http_build_query(self::OCT))->assertOk()->json('data'));
+        $this->assertSame(['bedrock' => 1, 'gemini' => 1], $current->countBy('provider')->sortKeys()->all(), 'one active record per provider for October');
+        $this->assertSame(1, AiProviderInvoiceRecord::query()->where('provider', 'gemini')->where('period_start', '2026-10-01 00:00:00')->count());
+    }
+
+    public function test_a_correction_must_be_the_next_revision_of_the_same_provider_and_period(): void
+    {
+        $oct = $this->recordInvoice(['provider' => 'gemini', 'invoiced_amount_usd' => '1.00', 'invoice_reference' => 'G-OCT-1'] + self::OCT)->json('data');
+        $nov = $this->recordInvoice(['provider' => 'gemini', 'invoiced_amount_usd' => '1.00', 'invoice_reference' => 'G-NOV-1'] + self::NOV)->json('data');
+        $bedrock = $this->recordInvoice(['provider' => 'bedrock', 'invoiced_amount_usd' => '1.00', 'invoice_reference' => 'B-OCT-1'] + self::OCT)->json('data');
+
+        $this->recordInvoice(['provider' => 'gemini', 'invoiced_amount_usd' => '1.10', 'invoice_reference' => 'G-X-1', 'supersedes_id' => $nov['id']] + self::OCT)
+            ->assertStatus(422)->assertJsonPath('error.code', 'AI_PROVIDER_INVOICE_CROSS_PERIOD_CORRECTION');
+        $this->recordInvoice(['provider' => 'gemini', 'invoiced_amount_usd' => '1.10', 'invoice_reference' => 'G-X-2', 'supersedes_id' => $bedrock['id']] + self::OCT)
+            ->assertStatus(422)->assertJsonPath('error.code', 'AI_PROVIDER_INVOICE_CROSS_PERIOD_CORRECTION');
+
+        $r2 = $this->recordInvoice(['provider' => 'gemini', 'invoiced_amount_usd' => '1.20', 'invoice_reference' => 'G-OCT-2', 'supersedes_id' => $oct['id']] + self::OCT)->assertStatus(201)->json('data');
+        $this->assertSame([2, $oct['id']], [$r2['revision'], $r2['supersedes_id']]);
+        $this->recordInvoice(['provider' => 'gemini', 'invoiced_amount_usd' => '1.30', 'invoice_reference' => 'G-OCT-3', 'supersedes_id' => $oct['id']] + self::OCT)
+            ->assertStatus(409)->assertJsonPath('error.code', 'AI_PROVIDER_INVOICE_STALE_CORRECTION');
+
+        $current = collect($this->actingAs($this->admin)->getJson('/api/v1/superadmin/commercial-billing/ai-provider-invoices?'.http_build_query(self::OCT))->assertOk()->json('data'))->firstWhere('provider', 'gemini');
+        $this->assertSame(['G-OCT-2', 2, '1.200000000000'], [$current['invoice_reference'], $current['revision'], $current['invoiced_usd']]);
+    }
+
+    private function weeklyRestaurant(): Business
+    {
+        $business = Business::create([
+            'name' => 'P4 Weekly '.uniqid(), 'slug' => 'p4-weekly-'.uniqid(), 'type' => 'restaurant', 'phone' => '+923001234567', 'currency' => 'PKR', 'timezone' => 'UTC',
+            'is_active' => true, 'approval_status' => 'approved',
+        ]);
+        $this->assertFalse(app(BillingModeService::class)->isPrepaid($business->id));
+
+        return $business;
+    }
+
+    /** A charged weekly-path entry (no wallet hold) for an order completed at $completedAt. */
+    private function weeklyChargedEntry(Business $business, int $feeMinor, string $completedAt): void
+    {
+        $version = app(CommercialPricingVersionService::class)->resolve((string) $business->id, Carbon::parse($completedAt))
+            ?? app(CommercialPricingVersionService::class)->create($business->id, [
+                'rate_basis_points' => 200, 'billable_sources' => ['whatsapp_ai'], 'eligible_value_components' => ['items'], 'discount_treatment' => 'after_discount',
+                'currency' => 'PKR', 'effective_from' => '2026-01-01 00:00:00', 'effective_until' => '2026-10-03 00:00:00',
+            ]);
+        $customer = Customer::create(['business_id' => $business->id, 'name' => 'Weekly Customer', 'phone' => '+92300'.random_int(1000000, 9999999)]);
+        $order = RestaurantOrder::create([
+            'business_id' => $business->id, 'order_number' => 'P4W-'.uniqid(), 'customer_id' => $customer->id, 'status' => 'completed',
+            'fulfillment_type' => 'pickup', 'subtotal' => '1000.00', 'delivery_fee' => '0.00', 'discount' => '0.00', 'total' => '1000.00',
+            'payment_method' => 'cod', 'payment_status' => 'paid', 'source' => 'whatsapp_ai', 'is_test' => false,
+            'placed_at' => Carbon::parse($completedAt)->subHour(), 'completed_at' => $completedAt,
+        ]);
+        OrderBillingEntry::withoutGlobalScopes()->create([
+            'business_id' => $business->id, 'restaurant_order_id' => $order->id, 'order_number_snapshot' => $order->order_number, 'source_snapshot' => 'whatsapp_ai',
+            'pricing_version_id' => $version->id, 'order_value_minor' => 100_000, 'eligible_value_minor' => 100_000, 'billing_model_snapshot' => 'percentage',
+            'rate_snapshot_basis_points' => 200, 'fee_amount_minor' => $feeMinor, 'currency' => 'PKR', 'billing_status' => 'charged',
+            'calculation_breakdown' => [], 'finalized_at' => $completedAt,
+        ]);
     }
 
     // ---- helpers ---------------------------------------------------------------------------------------------------

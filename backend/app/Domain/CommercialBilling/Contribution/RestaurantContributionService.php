@@ -3,10 +3,13 @@
 namespace App\Domain\CommercialBilling\Contribution;
 
 use App\Domain\AI\Pricing\DecimalMath;
+use App\Domain\CommercialBilling\BillingModeService;
 use App\Domain\CommercialBilling\CommercialMoney;
 use App\Domain\CommercialBilling\Wallet\WalletService;
+use App\Models\BillingAdjustment;
 use App\Models\Business;
 use App\Models\OrderBillingEntry;
+use App\Models\WalletReservation;
 use App\Models\WalletTransaction;
 use Carbon\CarbonInterface;
 use Illuminate\Support\Facades\DB;
@@ -15,43 +18,67 @@ use Illuminate\Support\Facades\DB;
  * Per-restaurant contribution for a period (Phase 4, plan §5.5, contract §9). SuperAdmin-only and read-only: every figure is
  * derived from immutable source rows, and nothing is written.
  *
- *   gross commission      charged order billing entries whose order completed in the period (the same rule as the Finance
- *                         overview), weekly and prepaid alike
- *   commission refunded   SuperAdmin refunds (wallet reversals of order debits) posted in the period (contract R-4)
- *   net commission        gross − refunded
- *   AI provider cost      OrderPilot's ESTIMATED provider cost of the restaurant's managed AI calls in the period
- *                         (AiProviderCostLedger), unresolved calls counted separately, never as 0
- *   contribution          net commission − estimated, resolved AI provider cost
+ * Two accounting models are kept APART (Phase 4 review), because they settle commission differently:
  *
- * It is "contribution after estimated AI provider cost": Meta messaging, other direct costs and overhead are not in it (not
- * tracked yet), and it is not profit. Wallet top-ups are reported beside it as restaurant money received; they are never
- * revenue and never enter it. AI cost is OrderPilot's expense and never a restaurant charge.
+ *  PAYG (prepaid wallet; an order is on the wallet path when it has a wallet reservation, as in WalletService):
+ *    gross       charged billing entries of wallet-path orders completed in the period
+ *    refunded    SuperAdmin commission refunds = wallet reversals of order debits, posted in the period (contract R-4)
+ *    net         gross − refunded: final for the wallet, nothing else settles it
+ *    contribution  net − estimated, resolved AI provider cost
  *
- * Rounding: each restaurant's exact AI cost is rounded half-up to paisa once, and platform totals are the sums of the
- * rounded restaurant rows, so the table always adds up.
+ *  WEEKLY (legacy statements):
+ *    accrued gross         charged billing entries of non-wallet orders completed in the period
+ *    adjustments recorded  billing adjustments (waivers, refunds, corrections, manual, reversals; signed) recorded in the period
+ *    These are shown as recorded, NOT reconciled. A weekly fee is settled through statements: statement adjustments,
+ *    disputes and collections apply per statement period, not per order completion. A weekly (or mixed) restaurant
+ *    therefore has NO contribution figure here; it is excluded with an explicit reason instead of being combined with the
+ *    PAYG model.
+ *
+ * AI provider cost is OrderPilot's ESTIMATED expense (AiProviderCostLedger) and never a restaurant charge. It is shown for
+ * every restaurant. `all_captured_managed_costs_resolved` means every captured managed call has a resolved PKR cost; it
+ * never means "verified against a provider invoice" (`invoice_verified` is always false per restaurant).
+ * Wallet top-ups are restaurant money received, reported beside the figures and never as revenue.
+ *
+ * Rounding: each restaurant's exact AI cost is rounded half-up to paisa once; totals are sums of the rounded rows.
  */
 final class RestaurantContributionService
 {
-    public const LABEL = 'Contribution after estimated AI provider cost (before Meta messaging, other direct costs and overhead)';
+    public const LABEL = 'Contribution after estimated AI provider cost (PAYG only; before Meta messaging, other direct costs and overhead)';
 
-    public function __construct(private readonly AiProviderCostLedger $ai) {}
+    public const EXCLUDED_WEEKLY = 'WEEKLY_BILLING_NOT_RECONCILED';
+
+    public const EXCLUDED_MIXED = 'MIXED_BILLING_IN_PERIOD';
+
+    public function __construct(private readonly AiProviderCostLedger $ai, private readonly BillingModeService $modes) {}
 
     /** @return array{period: array<string, string>, rows: list<array<string, mixed>>, totals: array<string, mixed>, notes: array<string, string>} */
     public function forPeriod(CarbonInterface $start, CarbonInterface $end, ?string $businessId = null): array
     {
-        $gross = $this->grossCommission($start, $end, $businessId);
+        [$paygGross, $weeklyGross, $paygEntries, $weeklyEntries] = $this->grossByModel($start, $end, $businessId);
         $refunded = $this->refundedCommission($start, $end, $businessId);
+        $adjustments = $this->weeklyAdjustments($start, $end, $businessId);
         $topUps = $this->netTopUps($start, $end, $businessId);
         $ai = $this->ai->summarize($start, $end, $businessId);
 
-        $ids = array_values(array_unique(array_merge(array_keys($gross), array_keys($refunded), array_keys($topUps), array_keys($ai))));
+        $ids = array_values(array_unique(array_merge(
+            array_keys($paygGross), array_keys($weeklyGross), array_keys($refunded), array_keys($adjustments), array_keys($topUps), array_keys($ai),
+        )));
         $names = Business::withTrashed()->whereIn('id', $ids)->pluck('name', 'id')->all();
 
         $rows = [];
         foreach ($ids as $id) {
-            $rows[] = $this->row($id, $names[$id] ?? null, $gross[$id] ?? 0, $refunded[$id] ?? 0, $topUps[$id] ?? 0, $ai[$id] ?? null);
+            $hasPayg = ($paygEntries[$id] ?? 0) > 0 || ($refunded[$id] ?? 0) !== 0;
+            $hasWeekly = ($weeklyEntries[$id] ?? 0) > 0 || ($adjustments[$id]['count'] ?? 0) > 0;
+            $model = match (true) {
+                $hasPayg && $hasWeekly => 'mixed',
+                $hasWeekly => 'weekly',
+                $hasPayg => 'payg',
+                default => $this->modes->isPrepaid($id) ? 'payg' : 'weekly',
+            };
+            $rows[] = $this->row($id, $names[$id] ?? null, $model, $paygGross[$id] ?? 0, $refunded[$id] ?? 0, $weeklyGross[$id] ?? 0, $adjustments[$id] ?? null, $topUps[$id] ?? 0, $ai[$id] ?? null);
         }
-        usort($rows, fn (array $a, array $b) => $a['contribution']['minor'] <=> $b['contribution']['minor'] ?: strcmp((string) $a['business']['name'], (string) $b['business']['name']));
+        usort($rows, fn (array $a, array $b) => [$a['contribution']['minor'] === null ? 1 : 0, $a['contribution']['minor'] ?? 0, (string) $a['business']['name']]
+            <=> [$b['contribution']['minor'] === null ? 1 : 0, $b['contribution']['minor'] ?? 0, (string) $b['business']['name']]);
 
         return [
             'period' => ['start' => $start->toIso8601String(), 'end' => $end->toIso8601String(), 'semantics' => '[start,end)'],
@@ -59,9 +86,11 @@ final class RestaurantContributionService
             'totals' => $this->totals($rows),
             'notes' => [
                 'label' => self::LABEL,
+                'billing_models' => 'PAYG and weekly are reported separately. Contribution is computed for PAYG restaurants only. Weekly figures are accrued gross fees and adjustments as recorded, not reconciled with statements, disputes or collections, so weekly and mixed restaurants have no contribution here.',
                 'ai_cost_basis' => 'estimated',
-                'ai_cost_basis_detail' => 'Provider usage × provider price catalog × historical FX per call. Not reconciled to provider invoices per restaurant; provider invoices are platform-level (see ai-provider-invoices).',
-                'commission_period' => 'Gross by order completion time; refunds by refund posting time.',
+                'ai_cost_basis_detail' => 'Provider usage × provider price catalog × historical FX per call. "all_captured_managed_costs_resolved" means every captured OrderPilot-paid call has a PKR cost; it is not provider-invoice verification. Provider invoices are platform-level (see ai-provider-invoices) and are not allocated to restaurants.',
+                'tokens' => 'managed_tokens: OrderPilot-paid calls only. restaurant_paid_tokens: BYOK calls (no OrderPilot cost).',
+                'commission_period' => 'Gross by order completion time; refunds and weekly adjustments by the time they were recorded.',
                 'ai_period' => 'By the time of each AI call; a cost resolved later lands in the call\'s own period.',
                 'wallet_topups' => 'Restaurant money received (a liability), never revenue; not part of contribution.',
             ],
@@ -69,35 +98,53 @@ final class RestaurantContributionService
     }
 
     /** @return array<string, mixed> */
-    private function row(string $id, ?string $name, int $grossMinor, int $refundedMinor, int $topUpsMinor, ?array $ai): array
+    private function row(string $id, ?string $name, string $model, int $paygGrossMinor, int $refundedMinor, int $weeklyGrossMinor, ?array $adjustments, int $topUpsMinor, ?array $ai): array
     {
         $ai ??= ['calls' => 0, 'failed_calls' => 0, 'resolved' => ['calls' => 0, 'cost_usd' => '0', 'cost_pkr' => '0'], 'unconverted' => ['calls' => 0, 'cost_usd' => '0'],
             'unpriced' => ['calls' => 0], 'no_usage' => ['calls' => 0], 'metering_incomplete' => ['calls' => 0], 'byok' => ['calls' => 0],
-            'tokens' => ['input' => 0, 'output' => 0, 'total' => 0], 'by_model' => [], 'complete' => true];
+            'managed_tokens' => ['input' => 0, 'output' => 0, 'total' => 0], 'restaurant_paid_tokens' => ['input' => 0, 'output' => 0, 'total' => 0],
+            'by_model' => [], 'all_captured_managed_costs_resolved' => true];
         $aiMinor = DecimalMath::toMinorUnitsHalfUp($ai['resolved']['cost_pkr']);
-        $netMinor = $grossMinor - $refundedMinor;
+        $paygNetMinor = $paygGrossMinor - $refundedMinor;
+        $adjustmentMinor = (int) ($adjustments['minor'] ?? 0);
+        $resolved = $ai['all_captured_managed_costs_resolved'];
+
+        $contribution = $model === 'payg'
+            ? $this->money($paygNetMinor - $aiMinor) + ['excluded' => false, 'exclusion_reason' => null, 'ai_costs_resolved' => $resolved, 'label' => self::LABEL]
+            : ['minor' => null, 'formatted' => null, 'currency' => 'PKR', 'excluded' => true,
+                'exclusion_reason' => $model === 'mixed' ? self::EXCLUDED_MIXED : self::EXCLUDED_WEEKLY, 'ai_costs_resolved' => $resolved, 'label' => self::LABEL];
 
         return [
             'business' => ['id' => $id, 'name' => $name],
-            'commission' => ['gross' => $this->money($grossMinor), 'refunded' => $this->money($refundedMinor), 'net' => $this->money($netMinor)],
+            'billing_model' => $model,
+            'commission' => [
+                'payg' => ['gross' => $this->money($paygGrossMinor), 'refunded' => $this->money($refundedMinor), 'net' => $this->money($paygNetMinor)],
+                'weekly' => [
+                    'accrued_gross' => $this->money($weeklyGrossMinor),
+                    'adjustments_recorded' => $this->money($adjustmentMinor),
+                    'adjustments_by_type' => $adjustments['by_type'] ?? [],
+                    'accrued_after_recorded_adjustments' => $this->money($weeklyGrossMinor + $adjustmentMinor),
+                    'statement_reconciled' => false,
+                ],
+            ],
             'ai_cost' => [
                 'basis' => 'estimated',
+                'invoice_verified' => false,
+                'all_captured_managed_costs_resolved' => $resolved,
                 'estimated' => $this->money($aiMinor),
                 'estimated_pkr_exact' => DecimalMath::normalize($ai['resolved']['cost_pkr']),
                 'estimated_usd_exact' => DecimalMath::normalize($ai['resolved']['cost_usd']),
-                'complete' => $ai['complete'],
                 'calls' => [
                     'total' => $ai['calls'], 'resolved' => $ai['resolved']['calls'], 'unconverted' => $ai['unconverted']['calls'],
                     'unpriced' => $ai['unpriced']['calls'], 'no_usage' => $ai['no_usage']['calls'], 'metering_incomplete' => $ai['metering_incomplete']['calls'],
                     'restaurant_paid_byok' => $ai['byok']['calls'], 'failed' => $ai['failed_calls'],
                 ],
                 'unconverted_usd_exact' => DecimalMath::normalize($ai['unconverted']['cost_usd']),
-                'tokens' => $ai['tokens'],
-                'by_model' => array_map(fn (array $m) => $m + [
-                    'resolved_cost' => $this->money(DecimalMath::toMinorUnitsHalfUp($m['resolved_cost_pkr'])),
-                ], $ai['by_model']),
+                'managed_tokens' => $ai['managed_tokens'],
+                'restaurant_paid_tokens' => $ai['restaurant_paid_tokens'],
+                'by_model' => array_map(fn (array $m) => $m + ['resolved_cost' => $this->money(DecimalMath::toMinorUnitsHalfUp($m['resolved_cost_pkr']))], $ai['by_model']),
             ],
-            'contribution' => $this->money($netMinor - $aiMinor) + ['complete' => $ai['complete'], 'label' => self::LABEL],
+            'contribution' => $contribution,
             'wallet_topups_received' => $this->money($topUpsMinor),
         ];
     }
@@ -105,41 +152,101 @@ final class RestaurantContributionService
     /** @param  list<array<string, mixed>>  $rows @return array<string, mixed> */
     private function totals(array $rows): array
     {
-        $sum = fn (callable $pick): int => array_sum(array_map($pick, $rows));
-        $calls = fn (string $k): int => $sum(fn ($r) => $r['ai_cost']['calls'][$k]);
+        $of = fn (string $model) => array_values(array_filter($rows, fn (array $r) => $r['billing_model'] === $model));
+        $sum = fn (array $set, callable $pick): int => array_sum(array_map($pick, $set));
+        $allResolved = fn (array $set): bool => array_reduce($set, fn (bool $c, array $r) => $c && $r['ai_cost']['all_captured_managed_costs_resolved'], true);
+        [$payg, $weekly, $mixed] = [$of('payg'), $of('weekly'), $of('mixed')];
+        $callKeys = ['total', 'resolved', 'unconverted', 'unpriced', 'no_usage', 'metering_incomplete', 'restaurant_paid_byok', 'failed'];
 
         return [
             'restaurants' => count($rows),
-            'commission' => [
-                'gross' => $this->money($sum(fn ($r) => $r['commission']['gross']['minor'])),
-                'refunded' => $this->money($sum(fn ($r) => $r['commission']['refunded']['minor'])),
-                'net' => $this->money($sum(fn ($r) => $r['commission']['net']['minor'])),
+            'payg' => [
+                'restaurants' => count($payg),
+                'gross' => $this->money($sum($payg, fn ($r) => $r['commission']['payg']['gross']['minor'])),
+                'refunded' => $this->money($sum($payg, fn ($r) => $r['commission']['payg']['refunded']['minor'])),
+                'net' => $this->money($sum($payg, fn ($r) => $r['commission']['payg']['net']['minor'])),
+                'ai_cost_estimated' => $this->money($sum($payg, fn ($r) => $r['ai_cost']['estimated']['minor'])),
+                'contribution' => $this->money($sum($payg, fn ($r) => $r['contribution']['minor'])) + ['ai_costs_resolved' => $allResolved($payg), 'label' => self::LABEL],
+            ],
+            'weekly' => [
+                'restaurants' => count($weekly),
+                'accrued_gross' => $this->money($sum($weekly, fn ($r) => $r['commission']['weekly']['accrued_gross']['minor'])),
+                'adjustments_recorded' => $this->money($sum($weekly, fn ($r) => $r['commission']['weekly']['adjustments_recorded']['minor'])),
+                'accrued_after_recorded_adjustments' => $this->money($sum($weekly, fn ($r) => $r['commission']['weekly']['accrued_after_recorded_adjustments']['minor'])),
+                'ai_cost_estimated' => $this->money($sum($weekly, fn ($r) => $r['ai_cost']['estimated']['minor'])),
+                'statement_reconciled' => false,
+                'contribution' => ['excluded' => true, 'exclusion_reason' => self::EXCLUDED_WEEKLY],
+            ],
+            'mixed' => [
+                'restaurants' => count($mixed),
+                'ai_cost_estimated' => $this->money($sum($mixed, fn ($r) => $r['ai_cost']['estimated']['minor'])),
+                'contribution' => ['excluded' => true, 'exclusion_reason' => self::EXCLUDED_MIXED],
             ],
             'ai_cost' => [
                 'basis' => 'estimated',
-                'estimated' => $this->money($sum(fn ($r) => $r['ai_cost']['estimated']['minor'])),
-                'complete' => array_reduce($rows, fn (bool $c, array $r) => $c && $r['ai_cost']['complete'], true),
-                'calls' => array_combine(
-                    ['total', 'resolved', 'unconverted', 'unpriced', 'no_usage', 'metering_incomplete', 'restaurant_paid_byok', 'failed'],
-                    array_map($calls, ['total', 'resolved', 'unconverted', 'unpriced', 'no_usage', 'metering_incomplete', 'restaurant_paid_byok', 'failed']),
-                ),
+                'invoice_verified' => false,
+                'estimated' => $this->money($sum($rows, fn ($r) => $r['ai_cost']['estimated']['minor'])),
+                'all_captured_managed_costs_resolved' => $allResolved($rows),
+                'calls' => array_combine($callKeys, array_map(fn (string $k) => $sum($rows, fn ($r) => $r['ai_cost']['calls'][$k]), $callKeys)),
             ],
-            'contribution' => $this->money($sum(fn ($r) => $r['contribution']['minor'])) + [
-                'complete' => array_reduce($rows, fn (bool $c, array $r) => $c && $r['contribution']['complete'], true), 'label' => self::LABEL,
-            ],
-            'wallet_topups_received' => $this->money($sum(fn ($r) => $r['wallet_topups_received']['minor'])),
+            'wallet_topups_received' => $this->money($sum($rows, fn ($r) => $r['wallet_topups_received']['minor'])),
         ];
     }
 
-    /** @return array<string, int> */
-    private function grossCommission(CarbonInterface $start, CarbonInterface $end, ?string $businessId): array
+    /**
+     * Charged entries of orders completed in the period, split by model: an order with a wallet reservation is on the PAYG
+     * wallet path (WalletService::orderIsOnWalletPath), every other charged entry is weekly.
+     *
+     * @return array{0: array<string, int>, 1: array<string, int>, 2: array<string, int>, 3: array<string, int>}
+     */
+    private function grossByModel(CarbonInterface $start, CarbonInterface $end, ?string $businessId): array
     {
-        return OrderBillingEntry::withoutGlobalScopes()
+        $entries = OrderBillingEntry::withoutGlobalScopes()
             ->where('billing_status', OrderBillingEntry::STATUS_CHARGED)
             ->whereHas('order', fn ($q) => $q->where('completed_at', '>=', $start)->where('completed_at', '<', $end))
             ->when($businessId !== null, fn ($q) => $q->where('business_id', $businessId))
-            ->groupBy('business_id')->selectRaw('business_id, SUM(fee_amount_minor) as minor')
-            ->pluck('minor', 'business_id')->map(fn ($v) => (int) $v)->all();
+            ->get(['business_id', 'restaurant_order_id', 'fee_amount_minor']);
+
+        $walletPath = [];
+        foreach ($entries->pluck('restaurant_order_id')->map(fn ($id) => (string) $id)->chunk(500) as $chunk) {
+            WalletReservation::withoutGlobalScopes()->where('source_type', WalletService::SOURCE_ORDER)->whereIn('source_id', $chunk->values()->all())
+                ->pluck('source_id')->each(function ($id) use (&$walletPath) {
+                    $walletPath[(string) $id] = true;
+                });
+        }
+
+        $paygGross = $weeklyGross = $paygCount = $weeklyCount = [];
+        foreach ($entries as $entry) {
+            $b = (string) $entry->business_id;
+            if (isset($walletPath[(string) $entry->restaurant_order_id])) {
+                $paygGross[$b] = ($paygGross[$b] ?? 0) + (int) $entry->fee_amount_minor;
+                $paygCount[$b] = ($paygCount[$b] ?? 0) + 1;
+            } else {
+                $weeklyGross[$b] = ($weeklyGross[$b] ?? 0) + (int) $entry->fee_amount_minor;
+                $weeklyCount[$b] = ($weeklyCount[$b] ?? 0) + 1;
+            }
+        }
+
+        return [$paygGross, $weeklyGross, $paygCount, $weeklyCount];
+    }
+
+    /** Weekly billing adjustments recorded in the period (signed: waivers and refunds are negative). @return array<string, array{minor: int, count: int, by_type: array<string, int>}> */
+    private function weeklyAdjustments(CarbonInterface $start, CarbonInterface $end, ?string $businessId): array
+    {
+        $out = [];
+        BillingAdjustment::withoutGlobalScopes()
+            ->where('created_at', '>=', $start)->where('created_at', '<', $end)
+            ->when($businessId !== null, fn ($q) => $q->where('business_id', $businessId))
+            ->groupBy('business_id', 'adjustment_type')->selectRaw('business_id, adjustment_type, SUM(amount_minor) as minor, COUNT(*) as n')
+            ->get()->each(function ($row) use (&$out) {
+                $b = (string) $row->business_id;
+                $out[$b] ??= ['minor' => 0, 'count' => 0, 'by_type' => []];
+                $out[$b]['minor'] += (int) $row->minor;
+                $out[$b]['count'] += (int) $row->n;
+                $out[$b]['by_type'][(string) $row->adjustment_type] = (int) $row->minor;
+            });
+
+        return $out;
     }
 
     /** SuperAdmin commission refunds: reversals of order debits, by posting time. @return array<string, int> */

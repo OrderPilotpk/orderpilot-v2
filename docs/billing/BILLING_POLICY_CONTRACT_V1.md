@@ -124,8 +124,22 @@ State machine: `pending → approved` (once) · `pending → rejected` · `appro
   - **restaurant-paid (BYOK).**
   Unknown costs are counted and flag the figures `complete: false`; they are never shown as 0. Failed calls with usage are costed. Calls are attributed to their restaurant whether or not they led to an order.
 - A-7 **Period and late resolution.** A call belongs to the period of its own time (`started_at`, else `created_at`). That is also the instant its FX snapshot is chosen for, so a cost resolved later (e.g. when the FX rate is entered) lands in the call's original period. A past period's AI cost can change only while it still has unresolved calls. Re-financializing never double-counts, because the report is derived from the call rows, not from events.
-- A-8 **Estimated vs invoiced.** Per-call and per-restaurant AI costs are **estimates** (usage × price catalog × FX). Provider invoices are recorded separately (`ai_provider_invoice_records`, append-only; corrections supersede) and compared with the estimate for the same provider and period: invoiced, estimated, difference, and the count of calls with unknown cost. Invoices are platform-level and are **not** allocated to restaurants. No figure is called "verified" or "reconciled" per restaurant.
-- A-9 **Contribution (SuperAdmin only).** Per restaurant and period: gross commission (charged entries by order completion) − commission refunded (by posting time) = net commission; net commission − estimated, resolved AI cost = **contribution after estimated AI provider cost**. Meta messaging, other direct costs and overhead are excluded; it is not profit. Wallet top-ups are reported beside it as restaurant money, never as revenue. Each restaurant's AI cost is rounded half-up to paisa once, and totals are sums of the rounded rows. Endpoints: `GET /api/v1/superadmin/commercial-billing/contribution`, `…/contribution/businesses/{business}`, `GET|POST …/ai-provider-invoices`.
+- A-8 **Estimated vs invoiced (one active reconciliation per provider and period).** Per-call and per-restaurant AI costs are **estimates** (usage × price catalog × FX). A provider invoice is recorded per **provider and exact period** (`ai_provider_invoice_records`, append-only):
+  - Revision 1 is the first record. Each correction is the next revision of the **same** slot. The latest revision is the active reconciliation.
+  - The database enforces unique `(provider, period_start, period_end, revision)`.
+  - A second record for the same slot is refused (409 `AI_PROVIDER_INVOICE_PERIOD_EXISTS`), and so is a period overlapping another period of the provider (409 `…_PERIOD_OVERLAP`). Concurrent writers are serialized per provider.
+  - A correction must name the **current** record of exactly that provider and period. Another provider or period gives 422 `…_CROSS_PERIOD_CORRECTION`: there is no period-reclassification contract. An earlier revision gives 409 `…_STALE_CORRECTION`.
+  - The active record is compared with the estimate for the same provider and period: invoiced, estimated, difference, and calls with unknown cost.
+  - Invoices are platform-level and **not** allocated to restaurants. No per-restaurant figure is "verified" (`invoice_verified: false`).
+- A-9 **Contribution (SuperAdmin only), PAYG and weekly kept apart.** Each restaurant row has a `billing_model`. An order is PAYG when it is on the wallet path (it has a wallet reservation).
+  - **PAYG:** gross commission (charged entries by order completion) − commission refunded (wallet reversals by posting time) = net. Net − estimated, resolved AI cost = **contribution after estimated AI provider cost**.
+  - **Weekly:** shown as accrued gross plus billing adjustments (waivers, refunds, corrections, manual, reversals; signed) recorded in the period, with `statement_reconciled: false`. Weekly fees settle through statements (statement adjustments, disputes, collections per statement period), so a weekly restaurant gets **no** contribution figure (`excluded`, `WEEKLY_BILLING_NOT_RECONCILED`). A restaurant with both models in the period is excluded the same way (`MIXED_BILLING_IN_PERIOD`).
+  - **Totals** are kept per model.
+  - `ai_cost.all_captured_managed_costs_resolved` means every captured OrderPilot-paid call has a resolved PKR cost. It is not invoice verification.
+  - `managed_tokens` counts OrderPilot-paid calls only; `restaurant_paid_tokens` (BYOK) is reported apart.
+  - Meta messaging, other direct costs and overhead are excluded; this is not profit. Wallet top-ups are reported beside it, never as revenue.
+  - Each restaurant's AI cost is rounded half-up to paisa once, and totals are sums of the rounded rows.
+  - Endpoints: `GET /api/v1/superadmin/commercial-billing/contribution`, `…/contribution/businesses/{business}`, `GET|POST …/ai-provider-invoices`.
 
 ## 10. Meta / WhatsApp usage contract (D7 first, metering later)
 
