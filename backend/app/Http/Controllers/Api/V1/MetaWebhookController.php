@@ -366,6 +366,10 @@ class MetaWebhookController extends Controller
                 // Handle Delivery / Read Statuses
                 if (!empty($value['statuses'])) {
                     foreach ($value['statuses'] as $statusUpdate) {
+                        if (is_array($statusUpdate)) {
+                            $this->captureBillingStatus($connection, $phoneNumberId, $statusUpdate);
+                        }
+
                         $canonicalEvent = [
                             'event_id' => $statusUpdate['id'] . '_' . ($statusUpdate['status'] ?? 'status'),
                             'event_type' => 'message.status',
@@ -385,5 +389,22 @@ class MetaWebhookController extends Controller
         }
 
         return response()->json(['status' => 'success']);
+    }
+
+    /**
+     * Keeps the billing facts of one status (capture only, see MetaBillingStatusRecorder). It must never change how the
+     * webhook is processed: a failure is logged without customer data and the status is still handled as before.
+     */
+    private function captureBillingStatus(WhatsAppConnection $connection, ?string $phoneNumberId, array $statusUpdate): void
+    {
+        try {
+            app(\App\Domain\WhatsApp\Services\MetaBillingStatusRecorder::class)->record($connection, $phoneNumberId, $statusUpdate);
+        } catch (\Throwable $e) {
+            Log::warning('META_BILLING_CAPTURE_FAILED: a Meta status billing fact could not be stored.', [
+                'business_id' => $connection->business_id,
+                'connection_id' => $connection->id,
+                'error' => class_basename($e),
+            ]);
+        }
     }
 }

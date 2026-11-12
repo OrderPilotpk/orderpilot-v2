@@ -59,6 +59,9 @@ return [
         'system_user_token' => env('META_SYSTEM_USER_TOKEN'),
         // "typing…" shown to the customer while the bot works on the reply (set false to switch it off).
         'typing_indicator' => filter_var(env('META_TYPING_INDICATOR', true), FILTER_VALIDATE_BOOLEAN),
+        // Keep the billing facts (pricing/conversation classification, no content) of signed status webhooks in
+        // whatsapp_message_billing_events. Capture only: nothing is priced or charged. Off until the table is migrated.
+        'billing_capture_enabled' => filter_var(env('META_BILLING_CAPTURE_ENABLED', false), FILTER_VALIDATE_BOOLEAN),
     ],
 ];
 
