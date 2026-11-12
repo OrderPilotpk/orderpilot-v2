@@ -108,7 +108,7 @@ class MetaBillingStatusCaptureTest extends TestCase
         // The set of columns, not their order (an added column lands last on SQLite, which ignores ->after()).
         $expected = ['id', 'business_id', 'whatsapp_connection_id', 'phone_number_id', 'provider_message_id', 'status', 'provider_status_at', 'billable', 'pricing_model',
             'pricing_category', 'pricing_type', 'conversation_id', 'conversation_origin_type', 'conversation_expires_at', 'recipient_hash', 'recipient_country_code', 'error_codes',
-            'capture_version', 'received_at'];
+            'capture_version', 'evidence_hash', 'received_at'];
         $actual = Schema::getColumnListing('whatsapp_message_billing_events');
         sort($expected);
         sort($actual);

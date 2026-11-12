@@ -49,6 +49,7 @@ Verified on PostgreSQL 16 (`pgvector/pgvector:pg16`, same image as CI): migrate 
 
 - Captured only for Meta Cloud webhooks that pass `X-Hub-Signature-256` and resolve to exactly one connection (`resolveConnection`), so `business_id` always comes from the platform's own record, never from the payload.
 - One row per (business, message, status); the first delivery wins; retries and out-of-order statuses are harmless.
+  - **Phase 5 (branch `feat/phase-5-whatsapp-metering`, review fix):** the first row still stands, but a later signed event with the same status that adds evidence (e.g. pricing or a recipient the first lacked) is kept as a further immutable row, unique per (business, message, status, `evidence_hash`), at most 5 per (message, status). Identical retries remain duplicates. See contract M-11.
 - Statuses whose `Message` is not stored yet are captured anyway (the processor still returns `unknown_message` as before).
 - Baileys events never reach this path.
 - Insert runs in its own transaction (savepoint when nested). On PostgreSQL a failed statement would otherwise abort the surrounding transaction and turn the webhook into a 500 — found by running the tests on Postgres.

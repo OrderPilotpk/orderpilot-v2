@@ -17,8 +17,11 @@ use Illuminate\Support\Str;
  * processor ignores as "unknown_message") is still recorded here, and the gateway-audit cleanup does not remove it.
  *
  * Only whitelisted fields are kept: no message content, no customer name, no recipient number (a keyed hash instead),
- * no Meta error text (codes only). Nothing is priced or charged. Replays and duplicates are ignored by a unique key, so the
- * first delivery of a (message, status) pair wins and webhook retries never create a second row.
+ * no Meta error text (codes only). Nothing is priced or charged. Replays and duplicates are ignored: an event whose
+ * evidence is already held by a stored row of the same (message, status) is a duplicate, and identical concurrent retries
+ * collapse on the unique (business, message, status, evidence fingerprint) key. Phase 5 review: a later same-status event
+ * that ADDS evidence (e.g. pricing or a recipient the first lacked) is kept as a further immutable row, at most
+ * MAX_VARIANTS per (message, status). Rows are never updated.
  */
 final class MetaBillingStatusRecorder
 {
@@ -29,6 +32,14 @@ final class MetaBillingStatusRecorder
     public const DISABLED = 'disabled';
 
     public const INVALID = 'invalid';
+
+    /** A later same-status event with evidence no stored row had (Phase 5 review). */
+    public const ENRICHED = 'enriched';
+
+    /** Too many distinct variants of one (message, status); not stored. */
+    public const VARIANT_LIMIT = 'variant_limit';
+
+    public const MAX_VARIANTS = 5;
 
     public function enabled(): bool
     {
@@ -53,9 +64,7 @@ final class MetaBillingStatusRecorder
         $conversation = is_array($status['conversation'] ?? null) ? $status['conversation'] : [];
         $origin = is_array($conversation['origin'] ?? null) ? $conversation['origin'] : [];
 
-        // Its own transaction (a savepoint when nested): on PostgreSQL a failed statement aborts the enclosing transaction,
-        // so a capture failure must roll back only itself and never break the webhook's own processing.
-        $inserted = DB::transaction(fn (): int => WhatsAppMessageBillingEvent::withoutGlobalScopes()->insertOrIgnore([
+        $row = [
             'id' => (string) Str::uuid(),
             'business_id' => (string) $connection->business_id,
             'whatsapp_connection_id' => (string) $connection->id,
@@ -76,9 +85,35 @@ final class MetaBillingStatusRecorder
             'error_codes' => $this->errorCodes($status['errors'] ?? null),
             'capture_version' => WhatsAppMessageBillingEvent::CAPTURE_VERSION,
             'received_at' => now(),
-        ]));
+        ];
+        $row['evidence_hash'] = WhatsAppMessageBillingEvent::evidenceHash($row);
 
-        return $inserted > 0 ? self::CAPTURED : self::DUPLICATE;
+        // Its own transaction (a savepoint when nested): on PostgreSQL a failed statement aborts the enclosing transaction,
+        // so a capture failure (lookup or insert) must roll back only itself and never break the webhook's own processing.
+        return DB::transaction(function () use ($row, $messageId): string {
+            // Phase 5 review: a later signed event with the same status is kept only if it adds evidence that no stored row
+            // of that (message, status) already has. Identical retries and less informative repeats are duplicates. A
+            // variant is a further immutable row; the ledger counts per message, never per row, so nothing counts twice.
+            $stored = WhatsAppMessageBillingEvent::withoutGlobalScopes()->where('business_id', $row['business_id'])
+                ->where('provider_message_id', $messageId)->where('status', $row['status'])->toBase()->get();
+            $evidence = WhatsAppMessageBillingEvent::evidenceOf($row);
+            foreach ($stored as $existing) {
+                $known = WhatsAppMessageBillingEvent::evidenceOf((array) $existing);
+                if (array_filter($evidence, fn ($value, $field) => $value !== null && $known[$field] !== $value, ARRAY_FILTER_USE_BOTH) === []) {
+                    return self::DUPLICATE;
+                }
+            }
+            if ($stored->count() >= self::MAX_VARIANTS) {
+                return self::VARIANT_LIMIT; // bounded storage; the disagreement is already visible in the stored variants
+            }
+            $inserted = WhatsAppMessageBillingEvent::withoutGlobalScopes()->insertOrIgnore($row);
+
+            return match (true) {
+                $inserted === 0 => self::DUPLICATE,
+                $stored->isEmpty() => self::CAPTURED,
+                default => self::ENRICHED,
+            };
+        });
     }
 
     private function string(mixed $value, int $max): ?string

@@ -118,7 +118,8 @@ class PostgresWhatsAppMeteringTest extends TestCase
         }
 
         $may = $this->ledger($business, '2024-05-01 00:00:00', '2024-06-01 00:00:00')['numbers'][0];
-        $this->assertSame(['allowance_limit' => 1000, 'service_delivered' => 1002, 'allowance_used' => 1000, 'allowance_remaining' => 0], $may['months']['2024-05']);
+        // evidence_complete depends on the oldest row in this shared database (other suites write too), so it is not asserted here.
+        $this->assertSame(['allowance_limit' => 1000, 'service_delivered' => 1002, 'allowance_used' => 1000, 'allowance_remaining' => 0], array_diff_key($may['months']['2024-05'], ['evidence_complete' => true]));
         $this->assertSame([1002, 1000, 2], [$may['delivered'], $may['free'], $may['billable']]);
         $this->assertSame(['billable_within_free_allowance' => 0, 'free_beyond_allowance' => 0], $may['mismatches'], 'the 1,000th is free and the 1,001st billable, as Meta reported');
 
@@ -138,6 +139,50 @@ class PostgresWhatsAppMeteringTest extends TestCase
         $this->assertCount(1, $results->where('ok', true), json_encode($results));
         $this->assertTrue($results->where('ok', false)->every(fn (array $r) => str_contains((string) $r['error'], 'WHATSAPP_BILLING_OWNER_NOT_LATER')), json_encode($results));
         $this->assertSame(1, WhatsAppNumberBillingOwner::query()->where('phone_number_id', $number)->count());
+    }
+
+    /**
+     * Review fix 3: parallel deliveries of the same `delivered` status, some without pricing and some with it. Richer evidence
+     * is kept (one priced row per message), identical retries collapse, at most two rows per message and status, and every
+     * message is still counted exactly once and classified from the priced evidence.
+     */
+    public function test_parallel_bare_and_priced_events_of_one_status_keep_the_richer_evidence_and_count_once(): void
+    {
+        [$business, $connection, $number] = $this->restaurant();
+        $bare = [];
+        $priced = [];
+        foreach (range(1, 30) as $n) {
+            $id = "wamid.pg.enrich.{$number}.{$n}";
+            $at = (string) Carbon::parse('2024-08-10 08:00:00')->addMinutes($n)->timestamp;
+            $bare[] = ['id' => $id, 'status' => 'delivered', 'timestamp' => $at, 'recipient_id' => '8801712345678'];
+            $priced[] = ['id' => $id, 'status' => 'delivered', 'timestamp' => $at, 'recipient_id' => '8801712345678',
+                'pricing' => ['billable' => true, 'pricing_model' => 'PMP', 'category' => 'utility', 'type' => 'regular']];
+        }
+        $files = [];
+        foreach ([$bare, $priced] as $i => $batch) {
+            $files[$i] = tempnam(sys_get_temp_dir(), 'pgwa');
+            file_put_contents($files[$i], json_encode($batch, JSON_THROW_ON_ERROR));
+        }
+        $jobs = array_map(fn (int $w) => ['action' => 'record_meta_statuses', 'connection_id' => (string) $connection->id, 'phone_number_id' => $number,
+            'statuses_file' => $files[$w % 2]], range(1, 6));
+        try {
+            $results = $this->workers($jobs);
+        } finally {
+            array_map('unlink', $files);
+        }
+
+        $this->assertTrue(collect($results)->every(fn (array $r) => $r['ok'] === true), json_encode($results));
+        $rows = DB::table('whatsapp_message_billing_events')->where('phone_number_id', $number)->get();
+        $stored = collect($results)->sum(fn (array $r) => ($r['result']['outcomes']['captured'] ?? 0) + ($r['result']['outcomes']['enriched'] ?? 0));
+        $this->assertSame($rows->count(), $stored, 'every stored row was reported as stored by exactly one worker');
+        foreach ($rows->groupBy('provider_message_id') as $messageId => $variants) {
+            $this->assertLessThanOrEqual(2, $variants->count(), $messageId);
+            $this->assertSame(1, $variants->where('billable', true)->count(), "{$messageId}: the priced evidence is stored exactly once");
+        }
+        $this->assertTrue($rows->every(fn ($r) => $r->evidence_hash === WhatsAppMessageBillingEvent::evidenceHash((array) $r)), 'fingerprints are stable on raw PostgreSQL rows');
+
+        $n = $this->ledger($business, '2024-08-01 00:00:00', '2024-09-01 00:00:00')['numbers'][0];
+        $this->assertSame([30, 30, 0, 0, 0], [$n['delivered'], $n['billable'], $n['unknown_pricing'], $n['conflicting_pricing'], $n['evidence']['conflicting_messages']]);
     }
 
     // --------------------------------------------------------------------------------------------------------------
@@ -169,12 +214,14 @@ class PostgresWhatsAppMeteringTest extends TestCase
     /** @return array<string, mixed> */
     private function fact(Business $business, WhatsAppConnection $connection, string $number, string $id, Carbon $at, string $category, bool $billable, string $type): array
     {
-        return [
+        $row = [
             'id' => (string) Str::uuid(), 'business_id' => (string) $business->id, 'whatsapp_connection_id' => (string) $connection->id, 'phone_number_id' => $number,
             'provider_message_id' => $id, 'status' => 'delivered', 'provider_status_at' => $at, 'billable' => $billable, 'pricing_model' => 'PMP',
             'pricing_category' => $category, 'pricing_type' => $type, 'recipient_country_code' => self::MARKET, 'capture_version' => WhatsAppMessageBillingEvent::CAPTURE_VERSION,
             'received_at' => $at,
         ];
+
+        return $row + ['evidence_hash' => WhatsAppMessageBillingEvent::evidenceHash($row)];
     }
 
     /** @return array<string, mixed> */

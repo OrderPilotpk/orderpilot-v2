@@ -1,7 +1,7 @@
 # PHASE 5 — WhatsApp Meta billing evidence, usage metering, ownership-aware cost and reporting (report)
 
 **Plan:** `ORDERPILOT_COMMISSION_PAYG_MASTER_IMPLEMENTATION_PLAN_V1_1.md` §6 / Phase 5 · **Contract:** `docs/billing/BILLING_POLICY_CONTRACT_V1.md` §10 (M-2, M-3 extended; new M-6 … M-9), §13.9 (new invariant)
-**Date:** 2026-11-12 · **Status:** STOPPED — AWAITING REVIEW. Phase 6 not started. Draft PR to be opened against `feat/phase-4-ai-cost-contribution`.
+**Date:** 2026-11-12 · **Status:** STOPPED — AWAITING RE-REVIEW (review round 1 applied, §10). Phase 6 not started. Draft PR #105 against `feat/phase-4-ai-cost-contribution`.
 
 ## 1. Branch, base, PR
 
@@ -37,7 +37,7 @@
 ### 3.2 Usage ledger (`WhatsAppUsageLedger`, read-only, derived from captured facts)
 - **Delivered** = any `delivered` or `read` status; time = earliest such provider time (else received time). That time decides the period and the month. Send attempts, `sent` alone and `failed` never count as delivered; `failed` without delivery → `failed_not_delivered`.
 - Statuses are consolidated per (business, provider message id): duplicates, retries, delayed and out-of-order statuses count once. Statuses are loaded from 31 days before the window so a message delivered before the window is not counted in it.
-- **Free / billable / unknown** from Meta's own `pricing.billable` (pricing from `delivered`, else `read`, `sent`, `failed`). Categories from `pricing.category`, else `unknown`. Free messages broken down by `pricing.type`.
+- **Free / billable / unknown** from Meta's own `pricing.billable` (**superseded in review round 1**: resolved per field across all statuses, contradictions flagged — §10.1). Categories from `pricing.category`, else `unknown`. Free messages broken down by `pricing.type`.
 - **Allowance per business number per UTC calendar month** (`free_service_messages_per_number_month`, default 1000), counted from the 1st of the month even for a mid-month report. Per month: `allowance_limit`, `service_delivered`, `allowance_used`, `allowance_remaining`.
 - **Cross-check, not correction**: `mismatches.billable_within_free_allowance`, `mismatches.free_beyond_allowance`.
 
@@ -152,3 +152,89 @@ What the tests prove (selection):
 ## 9. Not done (out of scope, by instruction)
 
 Wallet debits or pass-through for Meta usage; Meta invoice reconciliation; frontend screens; add-on subscriptions; grace period; Phase 6. No merge, deploy, shared/production migration, production data access or setting change. `COMMERCIAL_PAYG_COMMISSION_V2=false`.
+
+## 10. Review round 1 (PR #105) — corrections
+
+### 10.1 Findings → outcome
+
+| # | Finding | Fix |
+|---|---|---|
+| 1 | `consolidate()` took one whole status row (the first with category **or** billable): with category on `delivered` and `billable` only on `read`, signed evidence was lost. | **Field-aware resolution.** `billable`, category, pricing type and market are each resolved on their own from all rows of the message: the first row that has the field, ordered `delivered` → `read` → `sent` → `failed`, then provider time, received time, id (deterministic). **Contradictions are flagged, not guessed:** different `billable` values → `conflicting_pricing` (neither free nor billable); different categories → category `conflicting`, unpriced (`unresolved_category`); different markets → `unresolved_market`. A pricing-type disagreement is reported only. Per number: `evidence.conflicts{billable, category, country_code, pricing_type}`, `evidence.conflicting_messages`, `evidence.fields_from_several_statuses`. A billable message with an unknown category is now `unresolved_category` (before: a rate lookup for "unknown" → `unresolved_rate`). |
+| 2 | `cost()` returned early on a missing market or rate **before** `by_owner` was updated, so an unknown-owner billable message without a price was missing from `unknown_owner_billable_messages`. | **Owner classified first, independently of price.** Every billable or undetermined (unknown/conflicting pricing) message is counted under its owner before pricing: `by_owner.{owner}` = `billable_messages`, `undetermined_messages`, `priced_messages`, `unpriced_messages`, `unconverted_messages`, `pkr`. New `unknown_owner_undetermined_messages`. `orderpilot_borne` adds `billable_messages`, `priced_messages`, `unpriced_messages`, `undetermined_messages` and `complete` (covered period, every OrderPilot message determined/priced/converted, and no unknown-owner billable or undetermined message). Unknown is never OrderPilot cost. An unpriced **direct-billed** message no longer makes OrderPilot's own cost incomplete. Contribution `meta_cost.all_evidence_resolved` = `orderpilot_borne.complete` and also shows the unpriced/undetermined counts. |
+| 3 | The #101 unique key `(business, message, status)` kept only the first event of a status; a later signed event with the same status carrying pricing or a recipient was dropped. | **Policy: append-only enrichment, never update.** The first row still stands. A later same-status event is stored as a further immutable row **only if it carries evidence no stored row of that (message, status) has** (pricing, recipient/market, conversation, errors, or a contradicting value). Identical retries and less-informative repeats are `duplicate`. New unique key `(business, message, status, evidence_hash)`; `evidence_hash` = sha256 of the canonical evidence fields (received time and ids excluded). At most 5 rows per (message, status) (`variant_limit` after that). Outcomes: `captured`, `enriched`, `duplicate`, `variant_limit`. The lookup, the duplicate check and the insert run in **one savepoint transaction**, so a capture failure never breaks webhook processing. This was found on PostgreSQL during this round: the lookup first ran outside the savepoint and turned a capture failure into a webhook 500. Counting stays per message, so a variant never counts twice; contradicting variants surface through fix 1. PR #101's branch is not modified. |
+| 4 | 400-day retention is a proposal; a period older than retained evidence could show zero Meta cost as complete. | **Explicit coverage state** (no extra retained aggregate, so no further data is kept). `evidence_coverage.status` = `complete`, `capture_disabled`, `no_evidence`, `before_first_retained_evidence` (the period starts before the oldest retained fact, i.e. capture start or what pruning left) or `out_of_retention` (it starts before now − retention days). Anything but `complete` makes per-number `estimated_complete`, `orderpilot_borne.complete`, `meta_cost.all_evidence_resolved`, `contribution_after_ai_and_meta.costs_resolved` and the PAYG total false. The contribution report has a top-level `meta_evidence_coverage`, so even a period with **no rows at all** is not a complete zero. Allowance months carry `evidence_complete`. Restaurant and SuperAdmin endpoints return the coverage. |
+
+Meta behaviour behind fix 3 (cannot be verified here): Meta documents that webhooks may be delivered more than once and out of order, and that retries repeat the same payload. Whether a later event with the **same** status can carry *more* pricing or recipient data than the first is not documented. The policy is safe either way: identical retries are deduplicated, and richer or contradicting variants are kept as evidence instead of being dropped or overwritten. Staging evidence needed: two deliveries of the same status for one message, compared field by field.
+
+### 10.2 Design choices and their limits
+
+- `evidence_from` is the oldest retained `received_at` (index added). It is a proxy for "capture started": it cannot see a period in the middle when capture was switched off and on again, and `capture_disabled` (capture off *now*) also flags historical periods, which is conservative (fails closed).
+- `out_of_retention` is decided by the period start against now − retention days, whether or not pruning has run yet.
+- Pruning is per row, so near the cutoff a message can lose its `delivered` row but keep `read`. Such periods are flagged by coverage anyway.
+- A same-status variant with a different provider timestamp is new evidence. Delivery time is still the earliest one.
+
+### 10.3 Files changed in this round
+
+| File | Change |
+|---|---|
+| `database/migrations/2026_11_16_000004_add_evidence_hash_to_whatsapp_message_billing_events.php` | new: `evidence_hash` (backfilled in place), unique key → (business, message, status, evidence_hash), index on `received_at`. Rollback deletes all but the first-received row of each (business, message, status), i.e. #101's own semantics, and restores #101's key. |
+| `app/Models/WhatsAppMessageBillingEvent.php` | `EVIDENCE_FIELDS`, `evidenceOf()` (canonical form from insert arrays or raw SQLite/PostgreSQL rows), `evidenceHash()` |
+| `app/Domain/WhatsApp/Services/MetaBillingStatusRecorder.php` | enrichment policy, `ENRICHED`, `VARIANT_LIMIT`, `MAX_VARIANTS = 5`, all inside one savepoint |
+| `app/Domain/WhatsApp/Billing/WhatsAppUsageLedger.php` | field-aware `consolidate()` with conflicts; owner counted before `price()`; `coverage()`, `emptySummary()`, `retentionDays()`; failed-only messages deduplicated per message |
+| `app/Domain/CommercialBilling/Contribution/RestaurantContributionService.php` | `meta_cost` uses `orderpilot_borne.complete`, adds unpriced/undetermined/unknown-undetermined counts and `evidence_coverage`; top-level `meta_evidence_coverage`; PAYG `costs_resolved` requires coverage |
+| `app/Http/Controllers/Api/V1/WhatsAppUsageController.php`, `WhatsAppUsageAdminController.php` | return coverage; `conflicting_pricing`; empty summaries carry coverage |
+| `tests/Feature/Phase5/WhatsAppEvidenceReviewTest.php` | new (8 tests) |
+| `tests/Feature/Phase5/WhatsAppMeteringFixtures.php` | new shared fixtures (moved from the Phase 5 test); `fact()` writes `evidence_hash` and any status; `evidenceSince()` |
+| `tests/Feature/Phase5/WhatsAppUsageMeteringTest.php` | uses the fixtures; months include `evidence_complete`; covered periods declare capture start |
+| `tests/Feature/MetaBillingStatusCaptureTest.php` | column set + `evidence_hash` |
+| `tests/PostgresConcurrency/PostgresWhatsAppMeteringTest.php` | + parallel bare/priced same-status test; fixtures carry `evidence_hash` |
+| `docs/billing/BILLING_POLICY_CONTRACT_V1.md` | M-2, M-3, M-6, M-7 updated; new M-10 (coverage), M-11 (enrichment); §16 |
+| `docs/billing/META_BILLING_STATUS_CAPTURE.md` | note: Phase 5 enrichment policy (this branch only) |
+
+### 10.4 Migration impact (this round)
+
+- One more additive migration on #101's table: nullable `evidence_hash` (backfilled deterministically, no data changed), unique key replaced, index on `received_at`. With capture off by default the table is empty in every environment, so the backfill is a no-op there.
+- Verified on the disposable PostgreSQL 16 with 2,486 captured rows (60 enrichment variants):
+  - **Rollback** left 2,426 rows (one per message and status) and restored #101's unique key.
+  - **Re-migrate** backfilled every fingerprint: 0 missing, 0 mismatched against `evidenceHash()` of the raw row. The new unique key and `received_at` index were present.
+- **Not run on any shared or production database.**
+
+### 10.5 Results (this round, on the final code)
+
+| Suite | Result |
+|---|---|
+| `tests/Feature/Phase5` (SQLite) | **22 passed** (115 assertions): 14 Phase 5 + 8 review |
+| `tests/Feature/MetaBillingStatusCaptureTest.php` (SQLite) | **9 passed** (44) |
+| `tests/Feature/Phase4` (SQLite) | **14 passed** (165) |
+| Full backend suite (SQLite) | **2,638 passed, 1 skipped, 0 failed** (16,462 assertions; +8 review tests) |
+| `PostgresConcurrency`, fresh DB, run 1 / run 2 | **83 passed / 83 passed** (1,076 / 1,080 assertions; the enrichment race checks each stored variant, and how many exist depends on interleaving) |
+| `PostgresFinancialCycle`, fresh DB, run 1 / run 2 | 2 errors, 4 failures, 1 skipped, the **unchanged pre-existing baseline** |
+| `PostgresWhatsAppMeteringTest` rerun on the same non-fresh DB | **4 passed** (rerun-safe) |
+| Phase 5 / capture / Phase 4 feature tests **on PostgreSQL** | **22 / 9 / 14 passed** |
+| Pint (changed files only) | passed |
+
+**Negative controls.** Each original defect was temporarily reintroduced, then the code was restored and re-verified (22/22):
+
+| Defect reintroduced | Result |
+|---|---|
+| Owner counted only after a price is found | the unknown-ownership test fails |
+| Whole-row pricing selection | 4 review tests fail (partial, conflicting, webhook out-of-order, enrichment) |
+| Coverage always complete | the coverage test fails |
+| #101 first-wins rule (no enrichment) | the enrichment test fails |
+
+New tests prove:
+- **Partial evidence:** fields are combined across statuses, including category on `sent` and billable on `read`, the free classification only on `sent`, and the market only on `read`.
+- **Conflicts:** contradictory billable, category and market are flagged and never classified. A pricing-type conflict is informational only. Results are deterministic.
+- **Signed webhooks:** partial, duplicated and out-of-order deliveries → one message at the delivered time, one row per status.
+- **Ownership:** unknown-owner messages without a rate, a market or pricing are counted and never become OrderPilot cost. An OrderPilot message without a rate keeps the cost incomplete. An unpriced direct-billed message does not.
+- **Enrichment:** captured → enriched → duplicate → duplicate; a contradicting variant is stored and makes the message conflicting; variant limit 5; one message counted once.
+- **Fingerprint:** identical from the insert array and from the raw row, on SQLite and PostgreSQL.
+- **Coverage:** `capture_disabled` → `no_evidence` → `before_first_retained_evidence` / `complete` / `out_of_retention`. An old period with evidence still present is incomplete. After pruning, a report with no rows still has `meta_evidence_coverage.complete = false` and PAYG `costs_resolved = false`. The restaurant endpoint shows `out_of_retention`.
+- **PostgreSQL:** six parallel workers send the same `delivered` status of 30 messages, half without and half with pricing → exactly one priced row per message, ≤ 2 rows per message, stored rows = workers' `captured` + `enriched`, 30 delivered / 30 billable / 0 conflicts.
+
+### 10.6 Unresolved real-Meta assumptions (in addition to §7)
+
+1. Whether a later event with the **same** status can carry more (or different) pricing/recipient data than the first. Handled either way; frequency unknown.
+2. Whether `billable` / category can legitimately differ between `sent`, `delivered` and `read`. Treated as a conflict (fail closed) until staging shows otherwise.
+3. Whether Meta's free-entry-point or free-customer-service `pricing.type` values are stable across statuses (pricing-type conflicts are informational only).
+4. Meta's billing month and timezone. The retention proposal (400 days) still needs privacy sign-off; coverage makes any older period explicitly incomplete either way.

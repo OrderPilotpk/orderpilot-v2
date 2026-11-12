@@ -8,38 +8,52 @@ use App\Models\WhatsAppMessageBillingEvent;
 use App\Models\WhatsAppNumberBillingOwner;
 use Carbon\CarbonImmutable;
 use Carbon\CarbonInterface;
+use Illuminate\Support\Collection;
 use Throwable;
 
 /**
  * WhatsApp usage and ESTIMATED Meta cost per restaurant and per WhatsApp BUSINESS NUMBER, built only from provider billing
  * EVIDENCE: the signed Meta status facts captured in whatsapp_message_billing_events (PR #101 + Phase 5). It never uses
- * send attempts, never writes, and never charges anyone (plan §6, contract M-1..M-5).
+ * send attempts, never writes, and never charges anyone (plan §6, contract M-1..M-9).
  *
- * Per message (one provider message id of one restaurant):
+ * Per message (one provider message id of one restaurant), from ALL its stored status rows:
  * - delivered   it has a `delivered` or `read` status. Its time is the earliest of those, and that is the period it belongs
  *               to. Only delivered messages can cost anything; `sent`-only or `failed` messages never do.
- * - category    Meta's `pricing.category` (service, utility, marketing, authentication, …). It is taken from the delivered
- *               status, else the read, sent or failed one. If missing → `unknown`.
- * - billable    Meta's `pricing.billable` from the same status. false = free (the reason is `pricing.type`, e.g.
- *               free_customer_service, free_entry_point). true = billable. Missing = unknown pricing, never assumed free or
- *               billable.
+ * - evidence    each field is resolved on its own (field-aware): billable, category, pricing type and recipient market are
+ *               each taken from the first row that HAS that field, in the order delivered → read → sent → failed, then
+ *               earliest provider time, then earliest received time, then id (deterministic). A field missing on one
+ *               status is therefore filled from another status of the same message.
+ * - conflicts   if the rows of a message carry DIFFERENT non-null values for billable, category or market, that field is not
+ *               guessed: billable → `conflicting` pricing (neither free nor billable), category → `conflicting`, market →
+ *               unresolved. Each is counted (`evidence.conflicts`) and makes the estimate incomplete. A pricing-type
+ *               disagreement is reported only (it does not change free/billable).
+ * - billable    Meta's `pricing.billable`: false = free (the reason is `pricing.type`), true = billable, missing = unknown
+ *               pricing, never assumed free or billable.
  * - allowance   the first N delivered SERVICE messages of each number in each calendar month (UTC) are the free allowance
- *               (config, default 1,000; plan §6.1). It is counted from the start of the month, even when the report period
- *               starts later. It is shown for visibility and cross-checked against Meta's own billable flag; disagreements
- *               are reported as mismatches, never silently "fixed".
- * - cost        only for billable messages: the rate card rate for (recipient market, category) at the delivery time, in its
- *               currency, converted to PKR with the historical FX snapshot when the rate is in USD. No market / no rate / no
- *               FX → counted as unresolved, never 0.
- * - owner       who Meta bills for the number at the delivery time (WhatsAppBillingOwnershipService). Unknown is never an
- *               OrderPilot expense.
- *
- * Duplicate, delayed and out-of-order statuses are harmless: capture keeps one row per (message, status), and this
- * consolidates them per message. A status that arrives late changes a past period's estimate, which is why all figures are
- * estimates until reconciled with Meta's invoice.
+ *               (config, default 1,000; plan §6.1), counted from the start of the month. Shown for visibility and
+ *               cross-checked against Meta's own flag; disagreements are reported as mismatches, never "fixed".
+ * - owner       who Meta bills for the number at the delivery time (WhatsAppBillingOwnershipService). It is classified for
+ *               EVERY billable or undetermined message before, and independently of, price resolution. Unknown is never
+ *               an OrderPilot expense.
+ * - cost        only for billable messages: the rate for (market, category) at the delivery time, converted to PKR with the
+ *               historical FX snapshot when in USD. No market / category / rate / FX → counted as unpriced, never 0.
+ * - coverage    a period is only complete if captured evidence exists for all of it (capture on, not before the first
+ *               retained fact, not older than the retention period). Otherwise every figure is flagged incomplete, so an
+ *               old or uncaptured period can never look like a complete zero.
  */
 final class WhatsAppUsageLedger
 {
-    private const PRICING_PREFERENCE = ['delivered', 'read', 'sent', 'failed'];
+    private const STATUS_PRECEDENCE = ['delivered' => 0, 'read' => 1, 'sent' => 2, 'failed' => 3];
+
+    public const COVERAGE_COMPLETE = 'complete';
+
+    public const COVERAGE_CAPTURE_DISABLED = 'capture_disabled';
+
+    public const COVERAGE_NO_EVIDENCE = 'no_evidence';
+
+    public const COVERAGE_BEFORE_EVIDENCE = 'before_first_retained_evidence';
+
+    public const COVERAGE_OUT_OF_RETENTION = 'out_of_retention';
 
     public function __construct(
         private readonly WhatsAppBillingOwnershipService $owners,
@@ -52,12 +66,48 @@ final class WhatsAppUsageLedger
         return max(0, (int) config('services.meta.free_service_messages_per_number_month', 1000));
     }
 
+    public function retentionDays(): int
+    {
+        return max(30, (int) config('services.meta.billing_capture_retention_days', 400));
+    }
+
+    /**
+     * Whether captured evidence covers [start, end). Evidence starts at the oldest retained fact (capture start, or what
+     * pruning left) and never reaches further back than the retention period.
+     *
+     * @return array{status: string, complete: bool, evidence_from: ?string, retention_days: int, retention_floor: string, capture_enabled: bool, note: ?string}
+     */
+    public function coverage(CarbonInterface $start, CarbonInterface $end): array
+    {
+        $start = CarbonImmutable::instance($start)->utc();
+        $enabled = (bool) config('services.meta.billing_capture_enabled', false);
+        $from = WhatsAppMessageBillingEvent::withoutGlobalScopes()->min('received_at');
+        $from = $from === null ? null : CarbonImmutable::parse($from, 'UTC');
+        $floor = CarbonImmutable::now('UTC')->subDays($this->retentionDays());
+
+        [$status, $note] = match (true) {
+            ! $enabled => [self::COVERAGE_CAPTURE_DISABLED, 'Meta billing capture is off, so usage cannot be complete.'],
+            $start->lessThan($floor) => [self::COVERAGE_OUT_OF_RETENTION, 'The period starts before the retention period; its evidence may have been pruned.'],
+            $from === null => [self::COVERAGE_NO_EVIDENCE, 'No Meta billing evidence has been captured yet.'],
+            $start->lessThan($from) => [self::COVERAGE_BEFORE_EVIDENCE, 'The period starts before the oldest retained Meta billing evidence.'],
+            default => [self::COVERAGE_COMPLETE, null],
+        };
+
+        return [
+            'status' => $status, 'complete' => $status === self::COVERAGE_COMPLETE,
+            'evidence_from' => $from?->toIso8601String(), 'retention_days' => $this->retentionDays(),
+            'retention_floor' => $floor->toIso8601String(), 'capture_enabled' => $enabled, 'note' => $note,
+        ];
+    }
+
     /** @return array<string, array<string, mixed>> keyed by business id */
     public function summarize(CarbonInterface $start, CarbonInterface $end, ?string $businessId = null): array
     {
         $start = CarbonImmutable::instance($start)->utc();
         $end = CarbonImmutable::instance($end)->utc();
         $windowStart = $start->startOfMonth(); // allowance counts from the start of the first month
+        $coverage = $this->coverage($start, $end);
+        $evidenceFrom = $coverage['evidence_from'] === null ? null : CarbonImmutable::parse($coverage['evidence_from']);
 
         $messages = $this->messages($windowStart, $end, $businessId);
         $ownerAt = $this->owners->resolver(array_values(array_unique(array_column($messages, 'phone_number_id'))));
@@ -86,8 +136,18 @@ final class WhatsAppUsageLedger
             $num['delivered']++;
             $num['delivered_by_category'][$m['category']] = ($num['delivered_by_category'][$m['category']] ?? 0) + 1;
             $num['owners_seen'][$owner] = true;
-            $num['months'][$month] ??= ['allowance_limit' => $limit, 'service_delivered' => 0, 'allowance_used' => 0, 'allowance_remaining' => $limit];
+            $monthStart = $m['delivered_at']->startOfMonth();
+            $num['months'][$month] ??= $this->month($limit, 0, $evidenceFrom !== null && ! $monthStart->lessThan($evidenceFrom));
+            foreach ($m['conflicts'] as $field) {
+                $num['evidence']['conflicts'][$field]++;
+            }
+            $num['evidence']['conflicting_messages'] += $m['conflicts'] === [] ? 0 : 1;
+            $num['evidence']['fields_from_several_statuses'] += $m['merged'] ? 1 : 0;
 
+            // Ownership is classified for every message that is or may be billable, before and independently of pricing.
+            if ($m['billable'] !== false) {
+                $num['cost']['by_owner'][$owner] ??= $this->emptyOwner();
+            }
             if ($m['billable'] === false) {
                 $num['free']++;
                 $reason = $m['pricing_type'] ?: 'meta_reported_free';
@@ -95,9 +155,11 @@ final class WhatsAppUsageLedger
             } elseif ($m['billable'] === true) {
                 $num['billable']++;
                 $num['billable_by_category'][$m['category']] = ($num['billable_by_category'][$m['category']] ?? 0) + 1;
-                $this->cost($num, $m, $owner, $rateAt);
+                $num['cost']['by_owner'][$owner]['billable_messages']++;
+                $this->price($num, $m, $owner, $rateAt);
             } else {
-                $num['unknown_pricing']++;
+                $m['pricing_conflict'] ? $num['conflicting_pricing']++ : $num['unknown_pricing']++;
+                $num['cost']['by_owner'][$owner]['undetermined_messages']++;
             }
             if ($withinAllowance === true && $m['billable'] === true) {
                 $num['mismatches']['billable_within_free_allowance']++;
@@ -112,10 +174,7 @@ final class WhatsAppUsageLedger
             [$n, $month] = explode('|', $slot);
             foreach ($out as $b => $row) {
                 if (isset($row['numbers'][$n]['months'][$month])) {
-                    $out[$b]['numbers'][$n]['months'][$month] = [
-                        'allowance_limit' => $limit, 'service_delivered' => $count,
-                        'allowance_used' => min($count, $limit), 'allowance_remaining' => max(0, $limit - $count),
-                    ];
+                    $out[$b]['numbers'][$n]['months'][$month] = $this->month($limit, $count, $row['numbers'][$n]['months'][$month]['evidence_complete']);
                 }
             }
         }
@@ -125,23 +184,44 @@ final class WhatsAppUsageLedger
         }
 
         foreach ($out as $b => $row) {
-            $out[$b] = $this->finish($row);
+            $out[$b] = $this->finish($row, $coverage);
         }
 
         return $out;
     }
 
-    /** @param array<string, mixed> $num */
-    private function cost(array &$num, array $m, string $owner, callable $rateAt): void
+    /** The figures of a restaurant with no captured Meta usage in the period (still carrying the period's coverage). */
+    public function emptySummary(array $coverage): array
     {
+        return $this->finish(['numbers' => []], $coverage);
+    }
+
+    /** @return array{allowance_limit: int, service_delivered: int, allowance_used: int, allowance_remaining: int, evidence_complete: bool} */
+    private function month(int $limit, int $count, bool $evidenceComplete): array
+    {
+        return ['allowance_limit' => $limit, 'service_delivered' => $count, 'allowance_used' => min($count, $limit), 'allowance_remaining' => max(0, $limit - $count), 'evidence_complete' => $evidenceComplete];
+    }
+
+    /** Price one billable message (its owner is already counted). @param array<string, mixed> $num */
+    private function price(array &$num, array $m, string $owner, callable $rateAt): void
+    {
+        $unpriced = function (string $reason) use (&$num, $owner): void {
+            $num['cost'][$reason]++;
+            $num['cost']['by_owner'][$owner]['unpriced_messages']++;
+        };
         if ($m['country_code'] === null) {
-            $num['cost']['unresolved_market']++;
+            $unpriced('unresolved_market');
+
+            return;
+        }
+        if (in_array($m['category'], ['unknown', 'conflicting'], true)) {
+            $unpriced('unresolved_category');
 
             return;
         }
         $rate = $rateAt($m['country_code'], $m['category'], $m['delivered_at']);
         if ($rate === null) {
-            $num['cost']['unresolved_rate']++;
+            $unpriced('unresolved_rate');
 
             return;
         }
@@ -158,20 +238,19 @@ final class WhatsAppUsageLedger
                 $pkr = null;
             }
         }
-        $byOwner = $num['cost']['by_owner'][$owner] ?? ['messages' => 0, 'pkr' => '0', 'unconverted_messages' => 0];
-        $byOwner['messages']++;
+        $byOwner = &$num['cost']['by_owner'][$owner];
+        $byOwner['priced_messages']++;
         if ($pkr === null) {
             $byOwner['unconverted_messages']++;
         } else {
             $byOwner['pkr'] = DecimalMath::add($byOwner['pkr'], $pkr);
         }
-        $num['cost']['by_owner'][$owner] = $byOwner;
     }
 
     /**
      * One consolidated record per delivered message whose delivery time is in [from, end).
      *
-     * @return list<array{business_id: string, phone_number_id: string, provider_message_id: string, delivered_at: CarbonImmutable, category: string, billable: ?bool, pricing_type: ?string, country_code: ?string}>
+     * @return list<array<string, mixed>>
      */
     private function messages(CarbonImmutable $from, CarbonImmutable $end, ?string $businessId): array
     {
@@ -201,19 +280,60 @@ final class WhatsAppUsageLedger
         return $records;
     }
 
-    private function consolidate(string $businessId, string $messageId, $statuses): ?array
+    /**
+     * Field-aware consolidation of all stored rows of one message (see the class comment).
+     *
+     * @param  Collection<int, WhatsAppMessageBillingEvent>  $statuses
+     */
+    private function consolidate(string $businessId, string $messageId, Collection $statuses): ?array
     {
         $time = fn (WhatsAppMessageBillingEvent $e) => CarbonImmutable::instance($e->provider_status_at ?? $e->received_at)->utc();
         $delivered = $statuses->filter(fn ($e) => in_array($e->status, ['delivered', 'read'], true));
         if ($delivered->isEmpty()) {
             return null;
         }
-        $pricing = null;
-        foreach (self::PRICING_PREFERENCE as $status) {
-            $pricing = $statuses->first(fn ($e) => $e->status === $status && ($e->pricing_category !== null || $e->billable !== null));
-            if ($pricing) {
-                break;
+        // Deterministic precedence: status, then provider time, then received time, then id.
+        $ordered = $statuses->sortBy([
+            fn ($a, $b) => (self::STATUS_PRECEDENCE[$a->status] ?? 9) <=> (self::STATUS_PRECEDENCE[$b->status] ?? 9),
+            fn ($a, $b) => $time($a) <=> $time($b),
+            fn ($a, $b) => CarbonImmutable::instance($a->received_at) <=> CarbonImmutable::instance($b->received_at),
+            fn ($a, $b) => strcmp((string) $a->id, (string) $b->id),
+        ])->values();
+
+        $conflicts = [];
+        $sources = [];
+        $resolve = function (string $field, callable $read) use ($ordered, &$conflicts, &$sources) {
+            $values = [];
+            $first = null;
+            foreach ($ordered as $row) {
+                $value = $read($row);
+                if ($value === null) {
+                    continue;
+                }
+                $values[var_export($value, true)] = true;
+                if ($first === null) {
+                    $first = ['value' => $value, 'row' => (string) $row->id];
+                }
             }
+            if (count($values) > 1) {
+                $conflicts[] = $field;
+
+                return ['value' => null, 'conflict' => true];
+            }
+            if ($first !== null) {
+                $sources[$field] = $first['row'];
+            }
+
+            return ['value' => $first['value'] ?? null, 'conflict' => false];
+        };
+
+        $billable = $resolve('billable', fn ($e) => $e->billable);
+        $category = $resolve('category', fn ($e) => $e->pricing_category === null ? null : strtolower((string) $e->pricing_category));
+        $market = $resolve('country_code', fn ($e) => $e->recipient_country_code);
+        $type = $resolve('pricing_type', fn ($e) => $e->pricing_type);
+        if ($type['conflict']) {
+            // Informational only: take the value of the highest-precedence row that has one, and keep the conflict visible.
+            $type['value'] = $ordered->first(fn ($e) => $e->pricing_type !== null)?->pricing_type;
         }
 
         return [
@@ -221,10 +341,13 @@ final class WhatsAppUsageLedger
             'phone_number_id' => (string) $statuses->first()->phone_number_id,
             'provider_message_id' => $messageId,
             'delivered_at' => $delivered->map($time)->sort()->first(),
-            'category' => $pricing?->pricing_category ? strtolower((string) $pricing->pricing_category) : 'unknown',
-            'billable' => $pricing?->billable,
-            'pricing_type' => $pricing?->pricing_type,
-            'country_code' => $statuses->first(fn ($e) => $e->recipient_country_code !== null)?->recipient_country_code,
+            'category' => $category['conflict'] ? 'conflicting' : ($category['value'] ?? 'unknown'),
+            'billable' => $billable['value'],
+            'pricing_conflict' => $billable['conflict'],
+            'pricing_type' => $type['value'],
+            'country_code' => $market['value'],
+            'conflicts' => $conflicts,
+            'merged' => count(array_unique(array_intersect_key($sources, ['billable' => 1, 'category' => 1, 'country_code' => 1]))) > 1,
         ];
     }
 
@@ -239,8 +362,9 @@ final class WhatsAppUsageLedger
                 ->whereColumn('d.business_id', 'whatsapp_message_billing_events.business_id')
                 ->whereColumn('d.provider_message_id', 'whatsapp_message_billing_events.provider_message_id')
                 ->whereIn('d.status', ['delivered', 'read']))
-            ->get(['business_id', 'phone_number_id'])
-            ->map(fn ($r) => ['business_id' => (string) $r->business_id, 'phone_number_id' => (string) $r->phone_number_id])->all();
+            ->get(['business_id', 'phone_number_id', 'provider_message_id'])
+            ->unique(fn ($r) => $r->business_id.'|'.$r->provider_message_id) // several failed variants are still one message
+            ->map(fn ($r) => ['business_id' => (string) $r->business_id, 'phone_number_id' => (string) $r->phone_number_id])->values()->all();
     }
 
     /** @return array<string, mixed> */
@@ -248,43 +372,66 @@ final class WhatsAppUsageLedger
     {
         return [
             'phone_number_id' => $phoneNumberId, 'delivered' => 0, 'delivered_by_category' => [], 'free' => 0, 'free_by_reason' => [],
-            'billable' => 0, 'billable_by_category' => [], 'unknown_pricing' => 0, 'failed_not_delivered' => 0, 'owners_seen' => [], 'months' => [],
+            'billable' => 0, 'billable_by_category' => [], 'unknown_pricing' => 0, 'conflicting_pricing' => 0, 'failed_not_delivered' => 0,
+            'owners_seen' => [], 'months' => [],
             'mismatches' => ['billable_within_free_allowance' => 0, 'free_beyond_allowance' => 0],
-            'cost' => ['by_currency' => [], 'by_owner' => [], 'unresolved_market' => 0, 'unresolved_rate' => 0, 'rate_version_ids' => []],
+            'evidence' => ['conflicting_messages' => 0, 'conflicts' => ['billable' => 0, 'category' => 0, 'country_code' => 0, 'pricing_type' => 0], 'fields_from_several_statuses' => 0],
+            'cost' => ['by_currency' => [], 'by_owner' => [], 'unresolved_market' => 0, 'unresolved_category' => 0, 'unresolved_rate' => 0, 'rate_version_ids' => []],
         ];
     }
 
-    /** @param array<string, mixed> $row @return array<string, mixed> */
-    private function finish(array $row): array
+    /** @return array{billable_messages: int, undetermined_messages: int, priced_messages: int, unpriced_messages: int, unconverted_messages: int, pkr: string} */
+    private function emptyOwner(): array
+    {
+        return ['billable_messages' => 0, 'undetermined_messages' => 0, 'priced_messages' => 0, 'unpriced_messages' => 0, 'unconverted_messages' => 0, 'pkr' => '0'];
+    }
+
+    /** @param array<string, mixed> $row @param array<string, mixed> $coverage @return array<string, mixed> */
+    private function finish(array $row, array $coverage): array
     {
         $numbers = [];
-        $orderpilotPkr = '0';
-        $orderpilotUnconverted = 0;
-        $unknownOwnerBillable = 0;
+        $orderpilot = $this->emptyOwner();
+        $unknown = $this->emptyOwner();
         $unresolved = 0;
         foreach ($row['numbers'] as $n) {
             $n['owners_seen'] = array_keys($n['owners_seen']);
             $n['cost']['rate_version_ids'] = array_keys($n['cost']['rate_version_ids']);
-            $n['cost']['estimated_complete'] = $n['unknown_pricing'] === 0 && $n['cost']['unresolved_market'] === 0 && $n['cost']['unresolved_rate'] === 0
+            $n['cost']['estimated_complete'] = $coverage['complete'] && $n['unknown_pricing'] === 0 && $n['conflicting_pricing'] === 0
+                && $n['cost']['unresolved_market'] === 0 && $n['cost']['unresolved_category'] === 0 && $n['cost']['unresolved_rate'] === 0
                 && array_sum(array_column($n['cost']['by_owner'], 'unconverted_messages')) === 0;
-            $op = $n['cost']['by_owner'][WhatsAppNumberBillingOwner::OWNER_ORDERPILOT] ?? null;
-            if ($op) {
-                $orderpilotPkr = DecimalMath::add($orderpilotPkr, $op['pkr']);
-                $orderpilotUnconverted += $op['unconverted_messages'];
+            foreach ([WhatsAppNumberBillingOwner::OWNER_ORDERPILOT => &$orderpilot, WhatsAppNumberBillingOwner::OWNER_UNKNOWN => &$unknown] as $owner => &$total) {
+                foreach ($n['cost']['by_owner'][$owner] ?? [] as $key => $value) {
+                    $total[$key] = $key === 'pkr' ? DecimalMath::add($total[$key], $value) : $total[$key] + $value;
+                }
             }
-            $unknownOwnerBillable += $n['cost']['by_owner'][WhatsAppNumberBillingOwner::OWNER_UNKNOWN]['messages'] ?? 0;
-            $unresolved += $n['unknown_pricing'] + $n['cost']['unresolved_market'] + $n['cost']['unresolved_rate'];
+            unset($total);
+            foreach ($n['cost']['by_owner'] as $owner => $o) {
+                $n['cost']['by_owner'][$owner]['pkr'] = DecimalMath::normalize($o['pkr']);
+            }
+            $unresolved += $n['unknown_pricing'] + $n['conflicting_pricing'] + $n['cost']['unresolved_market'] + $n['cost']['unresolved_category'] + $n['cost']['unresolved_rate'];
             ksort($n['months']);
             $numbers[] = $n;
         }
 
+        // OrderPilot's own cost is complete only if the period is covered by evidence, every OrderPilot-billed message is
+        // priced and converted and determined, and no message of an unknown owner could be OrderPilot's (fail closed).
+        $complete = $coverage['complete'] && $orderpilot['unpriced_messages'] === 0 && $orderpilot['unconverted_messages'] === 0
+            && $orderpilot['undetermined_messages'] === 0 && $unknown['billable_messages'] === 0 && $unknown['undetermined_messages'] === 0;
+
         return [
             'numbers' => $numbers,
+            'evidence_coverage' => $coverage,
             'orderpilot_borne' => [
-                'estimated_pkr' => DecimalMath::normalize($orderpilotPkr),
-                'unconverted_messages' => $orderpilotUnconverted,
+                'estimated_pkr' => DecimalMath::normalize($orderpilot['pkr']),
+                'billable_messages' => $orderpilot['billable_messages'],
+                'priced_messages' => $orderpilot['priced_messages'],
+                'unpriced_messages' => $orderpilot['unpriced_messages'],
+                'unconverted_messages' => $orderpilot['unconverted_messages'],
+                'undetermined_messages' => $orderpilot['undetermined_messages'],
+                'complete' => $complete,
             ],
-            'unknown_owner_billable_messages' => $unknownOwnerBillable,
+            'unknown_owner_billable_messages' => $unknown['billable_messages'],
+            'unknown_owner_undetermined_messages' => $unknown['undetermined_messages'],
             'unresolved_messages' => $unresolved,
         ];
     }

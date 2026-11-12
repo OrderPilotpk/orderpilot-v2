@@ -2,19 +2,15 @@
 
 namespace Tests\Feature\Phase5;
 
-use App\Domain\AI\Evaluation\FixtureRegistry;
 use App\Domain\CommercialBilling\BillingModeService;
 use App\Domain\CommercialBilling\Contribution\RestaurantContributionService;
 use App\Domain\CommercialBilling\Wallet\WalletService;
 use App\Domain\WhatsApp\Billing\CallingCode;
 use App\Domain\WhatsApp\Billing\WhatsAppRateCardService;
-use App\Domain\WhatsApp\Billing\WhatsAppUsageLedger;
 use App\Jobs\ProcessConversationMessage;
 use App\Jobs\SendWhatsAppMessage;
 use App\Models\Business;
 use App\Models\BusinessMember;
-use App\Models\Conversation;
-use App\Models\Customer;
 use App\Models\FxRateSnapshot;
 use App\Models\Message;
 use App\Models\User;
@@ -28,7 +24,6 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
-use Illuminate\Support\Str;
 use Tests\TestCase;
 
 /**
@@ -38,7 +33,7 @@ use Tests\TestCase;
  */
 class WhatsAppUsageMeteringTest extends TestCase
 {
-    use RefreshDatabase;
+    use RefreshDatabase, WhatsAppMeteringFixtures;
 
     private const SECRET = 'phase5_meta_app_secret';
 
@@ -115,6 +110,7 @@ class WhatsAppUsageMeteringTest extends TestCase
     {
         config(['services.meta.free_service_messages_per_number_month' => 3]);
         [$business] = $this->restaurant('pn-503', 'waba-503');
+        $this->evidenceSince($business, '2026-09-01 00:00:00');
         WhatsAppConnection::create(['business_id' => $business->id, 'session_id' => 'second-'.$business->id, 'transport' => 'meta_cloud', 'meta_phone_number_id' => 'pn-504', 'phone_number_id' => 'pn-504', 'meta_waba_id' => 'waba-504', 'status' => 'connected']);
         foreach (range(1, 5) as $i) { // first 3 free per Meta, then billable
             $this->fact($business, 'pn-503', "svc-{$i}", "2026-10-0{$i} 09:00:00", 'service', $i <= 3 ? false : true, $i <= 3 ? 'free_customer_service' : 'regular');
@@ -124,8 +120,8 @@ class WhatsAppUsageMeteringTest extends TestCase
         $this->fact($business, 'pn-503', 'svc-nov', '2026-11-01 00:00:00', 'service', false, 'free_customer_service'); // next month
 
         $oct = collect($this->ledger(self::OCT)[(string) $business->id]['numbers'])->keyBy('phone_number_id');
-        $this->assertSame(['allowance_limit' => 3, 'service_delivered' => 6, 'allowance_used' => 3, 'allowance_remaining' => 0], $oct['pn-503']['months']['2026-10']);
-        $this->assertSame(['allowance_limit' => 3, 'service_delivered' => 1, 'allowance_used' => 1, 'allowance_remaining' => 2], $oct['pn-504']['months']['2026-10'], 'each number has its own allowance');
+        $this->assertSame(['allowance_limit' => 3, 'service_delivered' => 6, 'allowance_used' => 3, 'allowance_remaining' => 0, 'evidence_complete' => true], $oct['pn-503']['months']['2026-10']);
+        $this->assertSame(['allowance_limit' => 3, 'service_delivered' => 1, 'allowance_used' => 1, 'allowance_remaining' => 2, 'evidence_complete' => true], $oct['pn-504']['months']['2026-10'], 'each number has its own allowance');
         $this->assertSame(['billable_within_free_allowance' => 0, 'free_beyond_allowance' => 0], $oct['pn-503']['mismatches']);
 
         // A report starting mid-month still counts the allowance from the 1st of the month.
@@ -221,6 +217,7 @@ class WhatsAppUsageMeteringTest extends TestCase
         config(['commercial_billing.prepaid_enabled' => true]);
         [$business] = $this->restaurant('pn-512', 'waba-512');
         app(BillingModeService::class)->assignToNewBusiness($business);
+        $this->evidenceSince($business, '2026-09-01 00:00:00');
         $this->owner($business, 'pn-512', WhatsAppNumberBillingOwner::OWNER_ORDERPILOT, '2026-09-01 00:00:00');
         app(WhatsAppRateCardService::class)->record('92', 'marketing', 'PKR', '12.345', Carbon::parse('2026-01-01'), 'Meta rate card (PKR)', null, (string) $this->admin->id);
         $this->fact($business, 'pn-512', 'mk1', '2026-10-10 09:00:00', 'marketing', true, 'regular');
@@ -321,76 +318,5 @@ class WhatsAppUsageMeteringTest extends TestCase
         $post(['rate' => '-1'])->assertStatus(422);
         $this->expectException(\LogicException::class);
         WhatsAppRateVersion::query()->firstOrFail()->update(['rate' => '0']);
-    }
-
-    // ---- helpers ---------------------------------------------------------------------------------------------------
-
-    /** @return array{0: Business, 1: WhatsAppConnection} */
-    private function restaurant(string $phoneNumberId, string $wabaId): array
-    {
-        $business = app(FixtureRegistry::class)->make('restaurant_default')->build()->business;
-        $business->forceFill(['name' => 'P5 '.(++$this->seq)])->save();
-        $business->setFeatureOverride('meta_cloud_api', true);
-        $business->save();
-        $connection = WhatsAppConnection::create([
-            'business_id' => $business->id, 'session_id' => (string) $business->id, 'transport' => 'meta_cloud', 'meta_waba_id' => $wabaId,
-            'meta_phone_number_id' => $phoneNumberId, 'phone_number_id' => $phoneNumberId, 'meta_access_token' => 'token_'.$this->seq,
-            'display_phone_number' => '+9200000'.$this->seq, 'status' => 'connected',
-        ]);
-
-        return [$business, $connection];
-    }
-
-    private function owner(Business $business, string $phoneNumberId, string $owner, string $from): void
-    {
-        WhatsAppNumberBillingOwner::query()->create([ // a historical record (the API is forward-only)
-            'phone_number_id' => $phoneNumberId, 'business_id' => $business->id, 'owner' => $owner, 'effective_from' => $from,
-            'reason' => 'Test fixture', 'set_by_id' => (string) $this->admin->id, 'created_at' => $from,
-        ]);
-    }
-
-    /** A captured delivered status, as the recorder writes it. */
-    private function fact(Business $business, string $phoneNumberId, string $messageId, string $at, string $category, ?bool $billable, ?string $type, ?string $country = '92'): void
-    {
-        WhatsAppMessageBillingEvent::withoutGlobalScopes()->create([
-            'business_id' => $business->id, 'phone_number_id' => $phoneNumberId, 'provider_message_id' => $messageId, 'status' => 'delivered',
-            'provider_status_at' => $at, 'billable' => $billable, 'pricing_model' => 'PMP', 'pricing_category' => $category, 'pricing_type' => $type,
-            'recipient_country_code' => $country, 'capture_version' => 'v1', 'received_at' => $at,
-        ]);
-    }
-
-    /** @return array<string, mixed> */
-    private function ledger(array $period): array
-    {
-        return app(WhatsAppUsageLedger::class)->summarize(Carbon::parse($period[0]), Carbon::parse($period[1]));
-    }
-
-    /** @return array<string, mixed> */
-    private function number(Business $business, string $phoneNumberId): array
-    {
-        return collect($this->ledger(self::OCT)[(string) $business->id]['numbers'])->firstWhere('phone_number_id', $phoneNumberId);
-    }
-
-    private function webhook(string $phoneNumberId, string $wabaId, array $statuses): void
-    {
-        $body = json_encode(['object' => 'whatsapp_business_account', 'entry' => [['id' => $wabaId, 'changes' => [['field' => 'messages', 'value' => [
-            'messaging_product' => 'whatsapp', 'metadata' => ['display_phone_number' => '15550000000', 'phone_number_id' => $phoneNumberId], 'statuses' => $statuses,
-        ]]]]]]);
-        $this->call('POST', '/api/v1/whatsapp/meta-webhook', [], [], [], [
-            'CONTENT_TYPE' => 'application/json', 'HTTP_X_HUB_SIGNATURE_256' => 'sha256='.hash_hmac('sha256', $body, self::SECRET),
-        ], $body)->assertOk();
-    }
-
-    /** @return array<string, mixed> */
-    private function statusPayload(string $wamid, string $status, int $timestamp, ?array $pricing): array
-    {
-        return array_filter(['id' => $wamid, 'status' => $status, 'timestamp' => (string) $timestamp, 'recipient_id' => '923001112233', 'pricing' => $pricing], fn ($v) => $v !== null);
-    }
-
-    private function conversationId(Business $business): string
-    {
-        $customer = Customer::create(['business_id' => $business->id, 'name' => 'C '.Str::random(4), 'phone' => '+92300'.random_int(1000000, 9999999)]);
-
-        return (string) Conversation::create(['business_id' => $business->id, 'customer_id' => $customer->id, 'status' => 'active', 'channel' => 'whatsapp'])->id;
     }
 }

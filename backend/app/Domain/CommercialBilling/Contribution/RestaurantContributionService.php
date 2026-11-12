@@ -65,6 +65,8 @@ final class RestaurantContributionService
         $topUps = $this->netTopUps($start, $end, $businessId);
         $ai = $this->ai->summarize($start, $end, $businessId);
         $meta = $this->meta->summarize($start, $end, $businessId);
+        $metaCoverage = $this->meta->coverage($start, $end);
+        $metaEmpty = $this->meta->emptySummary($metaCoverage); // a restaurant with no captured usage
 
         $ids = array_values(array_unique(array_merge(
             array_keys($paygGross), array_keys($weeklyGross), array_keys($refunded), array_keys($adjustments), array_keys($topUps), array_keys($ai), array_keys($meta),
@@ -81,7 +83,7 @@ final class RestaurantContributionService
                 $hasPayg => 'payg',
                 default => $this->modes->isPrepaid($id) ? 'payg' : 'weekly',
             };
-            $rows[] = $this->row($id, $names[$id] ?? null, $model, $paygGross[$id] ?? 0, $refunded[$id] ?? 0, $weeklyGross[$id] ?? 0, $adjustments[$id] ?? null, $topUps[$id] ?? 0, $ai[$id] ?? null, $meta[$id] ?? null);
+            $rows[] = $this->row($id, $names[$id] ?? null, $model, $paygGross[$id] ?? 0, $refunded[$id] ?? 0, $weeklyGross[$id] ?? 0, $adjustments[$id] ?? null, $topUps[$id] ?? 0, $ai[$id] ?? null, $meta[$id] ?? $metaEmpty);
         }
         usort($rows, fn (array $a, array $b) => [$a['contribution']['minor'] === null ? 1 : 0, $a['contribution']['minor'] ?? 0, (string) $a['business']['name']]
             <=> [$b['contribution']['minor'] === null ? 1 : 0, $b['contribution']['minor'] ?? 0, (string) $b['business']['name']]);
@@ -89,14 +91,16 @@ final class RestaurantContributionService
         return [
             'period' => ['start' => $start->toIso8601String(), 'end' => $end->toIso8601String(), 'semantics' => '[start,end)'],
             'rows' => $rows,
-            'totals' => $this->totals($rows),
+            'totals' => $this->totals($rows, $metaCoverage['complete']),
+            // Whether retained Meta evidence covers the whole period (never a silent, complete zero for an old period).
+            'meta_evidence_coverage' => $metaCoverage,
             'notes' => [
                 'label' => self::LABEL,
                 'billing_models' => 'PAYG and weekly are reported separately. Contribution is computed for PAYG restaurants only. Weekly figures are accrued gross fees and adjustments as recorded, not reconciled with statements, disputes or collections, so weekly and mixed restaurants have no contribution here.',
                 'ai_cost_basis' => 'estimated',
                 'ai_cost_basis_detail' => 'Provider usage × provider price catalog × historical FX per call. "all_captured_managed_costs_resolved" means every captured OrderPilot-paid call has a PKR cost; it is not provider-invoice verification. Provider invoices are platform-level (see ai-provider-invoices) and are not allocated to restaurants.',
                 'tokens' => 'managed_tokens: OrderPilot-paid calls only. restaurant_paid_tokens: BYOK calls (no OrderPilot cost).',
-                'meta_cost' => 'Estimated Meta cost of delivered, Meta-billable messages on numbers Meta bills ORDERPILOT for (rate card × recipient market × category; PKR via historical FX). Direct-billed numbers are never an OrderPilot cost; unknown-owner numbers are counted, never attributed. Not invoice-verified. Never charged to a restaurant.',
+                'meta_cost' => 'Estimated Meta cost of delivered, Meta-billable messages on numbers Meta bills ORDERPILOT for (rate card × recipient market × category; PKR via historical FX). Direct-billed numbers are never an OrderPilot cost; unknown-owner numbers are counted, never attributed. Complete only when the period is covered by retained Meta evidence (evidence_coverage) and every possibly-OrderPilot message is priced. Not invoice-verified. Never charged to a restaurant.',
                 'commission_period' => 'Gross by order completion time; refunds and weekly adjustments by the time they were recorded.',
                 'ai_period' => 'By the time of each AI call; a cost resolved later lands in the call\'s own period.',
                 'wallet_topups' => 'Restaurant money received (a liability), never revenue; not part of contribution.',
@@ -117,9 +121,10 @@ final class RestaurantContributionService
         $resolved = $ai['all_captured_managed_costs_resolved'];
         // Phase 5: Meta cost is OrderPilot's expense ONLY for numbers Meta bills OrderPilot for. Direct-billed numbers never are;
         // unknown-owner numbers are counted, never attributed (fail closed). Estimated from captured evidence and rate cards.
-        $meta ??= ['orderpilot_borne' => ['estimated_pkr' => '0', 'unconverted_messages' => 0], 'unknown_owner_billable_messages' => 0, 'unresolved_messages' => 0, 'numbers' => []];
+        // Complete only when the period is covered by retained evidence and every possibly-OrderPilot message is priced.
+        $meta ??= $this->meta->emptySummary(['status' => 'not_computed', 'complete' => false]);
         $metaMinor = DecimalMath::toMinorUnitsHalfUp($meta['orderpilot_borne']['estimated_pkr']);
-        $metaResolved = $meta['orderpilot_borne']['unconverted_messages'] === 0 && $meta['unknown_owner_billable_messages'] === 0 && $meta['unresolved_messages'] === 0;
+        $metaResolved = $meta['orderpilot_borne']['complete'];
 
         $contribution = $model === 'payg'
             ? $this->money($paygNetMinor - $aiMinor) + ['excluded' => false, 'exclusion_reason' => null, 'ai_costs_resolved' => $resolved, 'label' => self::LABEL]
@@ -162,7 +167,11 @@ final class RestaurantContributionService
                 'orderpilot_borne_estimated' => $this->money($metaMinor),
                 'orderpilot_borne_pkr_exact' => DecimalMath::normalize($meta['orderpilot_borne']['estimated_pkr']),
                 'orderpilot_borne_unconverted_messages' => $meta['orderpilot_borne']['unconverted_messages'],
+                'orderpilot_borne_unpriced_messages' => $meta['orderpilot_borne']['unpriced_messages'],
+                'orderpilot_borne_undetermined_messages' => $meta['orderpilot_borne']['undetermined_messages'],
                 'unknown_owner_billable_messages' => $meta['unknown_owner_billable_messages'],
+                'unknown_owner_undetermined_messages' => $meta['unknown_owner_undetermined_messages'],
+                'evidence_coverage' => $meta['evidence_coverage']['status'],
                 'unresolved_messages' => $meta['unresolved_messages'],
                 'numbers' => count($meta['numbers']),
                 'all_evidence_resolved' => $metaResolved,
@@ -175,7 +184,7 @@ final class RestaurantContributionService
     }
 
     /** @param  list<array<string, mixed>>  $rows @return array<string, mixed> */
-    private function totals(array $rows): array
+    private function totals(array $rows, bool $metaCovered): array
     {
         $of = fn (string $model) => array_values(array_filter($rows, fn (array $r) => $r['billing_model'] === $model));
         $sum = fn (array $set, callable $pick): int => array_sum(array_map($pick, $set));
@@ -194,7 +203,7 @@ final class RestaurantContributionService
                 'contribution' => $this->money($sum($payg, fn ($r) => $r['contribution']['minor'])) + ['ai_costs_resolved' => $allResolved($payg), 'label' => self::LABEL],
                 'meta_cost_orderpilot_borne_estimated' => $this->money($sum($payg, fn ($r) => $r['meta_cost']['orderpilot_borne_estimated']['minor'])),
                 'contribution_after_ai_and_meta' => $this->money($sum($payg, fn ($r) => $r['contribution_after_ai_and_meta']['minor'])) + [
-                    'costs_resolved' => array_reduce($payg, fn (bool $c, array $r) => $c && $r['contribution_after_ai_and_meta']['costs_resolved'], true),
+                    'costs_resolved' => $metaCovered && array_reduce($payg, fn (bool $c, array $r) => $c && $r['contribution_after_ai_and_meta']['costs_resolved'], true),
                 ],
             ],
             'weekly' => [

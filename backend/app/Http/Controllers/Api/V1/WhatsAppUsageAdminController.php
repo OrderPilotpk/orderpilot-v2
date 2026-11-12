@@ -34,6 +34,7 @@ class WhatsAppUsageAdminController extends Controller
         return ApiResponse::success([
             'period' => ['start' => $start->toIso8601String(), 'end' => $end->toIso8601String(), 'semantics' => '[start,end)'],
             'basis' => 'estimated', 'invoice_verified' => false, 'allowance_per_number_month' => $this->usage->allowancePerNumberMonth(),
+            'evidence_coverage' => $this->usage->coverage($start, $end),
             'restaurants' => collect($rows)->map(fn (array $row, string $id) => ['business' => ['id' => $id, 'name' => $names[$id] ?? null]] + $row)->values()->all(),
         ]);
     }
@@ -47,7 +48,7 @@ class WhatsAppUsageAdminController extends Controller
             'period' => ['start' => $start->toIso8601String(), 'end' => $end->toIso8601String(), 'semantics' => '[start,end)'],
             'business' => ['id' => (string) $model->id, 'name' => $model->name],
             'basis' => 'estimated', 'invoice_verified' => false,
-            'usage' => $this->usage->summarize($start, $end, (string) $model->id)[(string) $model->id] ?? ['numbers' => []],
+            'usage' => $this->usage->summarize($start, $end, (string) $model->id)[(string) $model->id] ?? $this->usage->emptySummary($this->usage->coverage($start, $end)),
         ]);
     }
 
