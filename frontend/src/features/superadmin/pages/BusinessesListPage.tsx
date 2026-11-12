@@ -247,7 +247,9 @@ export function BusinessesListPage() {
       await approveBusiness({ id, plan_id: planId });
       setActiveMenuId(null);
     } catch (e) {
+      // The server explains a refused approval (already approved, pricing not set up, …); show it, as Business 360 does.
       console.error('Failed to approve business registration', e);
+      window.alert(e instanceof Error && e.message ? e.message : 'The business could not be approved.');
     }
   };
 
@@ -257,6 +259,7 @@ export function BusinessesListPage() {
       setActiveMenuId(null);
     } catch (e) {
       console.error('Failed to reject business registration', e);
+      window.alert(e instanceof Error && e.message ? e.message : 'The registration could not be rejected.');
     }
   };
 

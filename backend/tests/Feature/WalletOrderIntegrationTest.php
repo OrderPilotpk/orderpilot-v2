@@ -268,6 +268,36 @@ class WalletOrderIntegrationTest extends TestCase
         $this->assertSame('settled', WalletReservation::withoutGlobalScopes()->where('source_id', (string) $order->id)->value('status'));
     }
 
+    /**
+     * D1 (billing contract C-2): the price is pinned when the order is CREATED. An order created in the last second of the
+     * trial stays free even when completed later; one created at the trial-end instant (end exclusive) is a paid order.
+     */
+    public function test_the_price_is_pinned_at_creation_on_both_sides_of_the_trial_end_second(): void
+    {
+        $business = $this->prepaidRestaurant(approvedDaysAgo: 0); // trial: 2026-12-01 12:00:00 → 2026-12-15 12:00:00
+        $this->fund($business, 50_000);
+
+        Carbon::setTestNow('2026-12-15 11:59:59');
+        $lastTrialSecond = $this->orderFrom($this->placeOrder($business, 'Last Trial Second'));
+        Carbon::setTestNow('2026-12-15 12:00:00');
+        $firstPaidSecond = $this->orderFrom($this->placeOrder($business, 'First Paid Second'));
+
+        $holds = fn () => WalletReservation::withoutGlobalScopes()->whereIn('source_id', [(string) $lastTrialSecond->id, (string) $firstPaidSecond->id])
+            ->pluck('amount_minor', 'source_id')->map(fn ($v) => (int) $v)->all();
+        $this->assertSame([(string) $lastTrialSecond->id => 0, (string) $firstPaidSecond->id => 7_500], $holds(), 'launch terms: 3%, capped at PKR 75');
+
+        Carbon::setTestNow('2026-12-15 18:00:00');
+        foreach ([$lastTrialSecond, $firstPaidSecond] as $order) {
+            $this->advanceToReady($order);
+            app(RestaurantOrderActionService::class)->complete($order->fresh());
+        }
+
+        $fees = OrderBillingEntry::withoutGlobalScopes()->whereIn('restaurant_order_id', [$lastTrialSecond->id, $firstPaidSecond->id])
+            ->pluck('fee_amount_minor', 'restaurant_order_id')->map(fn ($v) => (int) $v)->all();
+        $this->assertSame([(string) $lastTrialSecond->id => 0, (string) $firstPaidSecond->id => 7_500], $fees);
+        $this->assertSame(['balance_minor' => 42_500, 'reserved_minor' => 0], $this->pick($this->wallet->summary($business->id)));
+    }
+
     // ---- what stays free or unchanged -----------------------------------------------------------------------------
 
     public function test_qr_web_manual_and_test_orders_are_free_for_a_prepaid_restaurant(): void

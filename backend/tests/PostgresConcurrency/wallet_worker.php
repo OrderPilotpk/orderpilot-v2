@@ -1,5 +1,6 @@
 <?php
 
+use App\Domain\Business\Services\BusinessApprovalService;
 use App\Domain\CommercialBilling\BillingModeService;
 use App\Domain\CommercialBilling\CommercialPaymentService;
 use App\Domain\CommercialBilling\Payg\PaygPricingResolver;
@@ -64,6 +65,14 @@ try {
             $out = $wallet->resize($payload['business_id'], 'restaurant_order', $payload['source_id'], (int) $payload['amount_minor'], $payload['key']);
 
             return ['transaction_id' => $out['transaction']->id];
+        })(),
+        'approve_business' => (function () use ($payload) {
+            $result = app(BusinessApprovalService::class)->approve($payload['business_id'], [], $payload['admin_id']);
+
+            return ['approval_status' => $result->business->approval_status, 'trial_ends_at' => $result->business->trial_ends_at?->toIso8601String(), 'pricing' => $result->pricing];
+        })(),
+        'reject_business' => (function () use ($payload) {
+            return ['approval_status' => app(BusinessApprovalService::class)->reject($payload['business_id'])->approval_status];
         })(),
         'verify_topup' => (function () use ($payload) {
             $topUp = app(WalletTopUpService::class)->verify($payload['topup_id'], $payload['admin_id']);

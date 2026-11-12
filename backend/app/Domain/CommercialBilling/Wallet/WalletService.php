@@ -73,7 +73,9 @@ final class WalletService
             if ($existing) {
                 throw new CommercialAccountingException('WALLET_RESERVATION_EXISTS: Funds are already held (or were held) for this order.');
             }
-            if ($amountMinor > $wallet->availableMinor()) {
+            // A zero hold moves no money, so a negative wallet (after a reversed top-up) never blocks a 0% trial order (D5).
+            // Any positive hold still needs that much available.
+            if ($amountMinor > 0 && $amountMinor > $wallet->availableMinor()) {
                 throw new WalletInsufficientFundsException($amountMinor, $wallet->availableMinor());
             }
 

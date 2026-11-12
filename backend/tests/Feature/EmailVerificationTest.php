@@ -16,10 +16,12 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\URL;
+use Tests\Support\ConfiguresCommercialPricingTemplate;
 use Tests\TestCase;
 
 class EmailVerificationTest extends TestCase
 {
+    use ConfiguresCommercialPricingTemplate;
     use RefreshDatabase;
 
     protected function setUp(): void
@@ -319,6 +321,7 @@ class EmailVerificationTest extends TestCase
             'is_active' => true,
         ]);
 
+        $this->configureWeeklyPricingTemplate(); // a weekly approval must be able to price the restaurant (Phase 2, T03)
         $this->actingAs($superAdmin)
             ->postJson("/api/v1/superadmin/businesses/{$business->id}/approve", [
                 'plan_id' => 'business',

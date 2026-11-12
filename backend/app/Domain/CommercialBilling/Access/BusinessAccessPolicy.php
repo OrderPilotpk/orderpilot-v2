@@ -168,8 +168,11 @@ class BusinessAccessPolicy
      */
     public function maximumExposureMinor(Business $business): int
     {
+        // During the free trial every order costs 0, so "funded" means: covers the first paid order once the trial ends.
+        // (The 0% trial version has no cap and would otherwise always report an unknown, i.e. infinite, exposure.)
+        $at = $business->trial_ends_at !== null && now()->lessThan($business->trial_ends_at) ? $business->trial_ends_at : now();
         try {
-            $version = $this->payg->previewFor($business, now());
+            $version = $this->payg->previewFor($business, $at);
         } catch (Throwable) {
             return PHP_INT_MAX;
         }

@@ -10,10 +10,10 @@ use App\Domain\CommercialBilling\CommercialPricingVersionService;
 use App\Domain\CommercialBilling\EligibleOrderValueCalculator;
 use App\Domain\CommercialBilling\Payg\PaygPricingResolver;
 use App\Domain\CommercialBilling\Payg\PaygPricingSettingsService;
-use App\Domain\CommercialBilling\Wallet\WalletInsufficientFundsException;
 use App\Domain\CommercialBilling\Wallet\WalletOrderLifecycle;
 use App\Domain\CommercialBilling\Wallet\WalletService;
 use App\Models\Business;
+use App\Models\BusinessBillingMode;
 use App\Models\BusinessBillingPricingVersion;
 use App\Models\RestaurantOrder;
 use App\Models\RestaurantOrderItem;
@@ -26,10 +26,14 @@ use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\File;
 use PHPUnit\Framework\Attributes\Group;
 use ReflectionClass;
+use Tests\Support\ConfiguresCommercialPricingTemplate;
 use Tests\TestCase;
 
 /**
- * Phase 1 characterization of the billing baseline at develop 2e81c9e (see PHASE_0_BASELINE.md, BILLING_POLICY_CONTRACT_V1.md).
+ * Characterization of the billing baseline at develop 2e81c9e (see PHASE_0_BASELINE.md, BILLING_POLICY_CONTRACT_V1.md).
+ *
+ * Phase 2 retired the legacy tests for repeat approval, unvalidated trial_days, approval without pricing, trial wallet_state
+ * and the negative-wallet zero hold: their executable targets are in BillingContractTargetSpecTest.
  *
  * Every test here PASSES against today's code and records what the code does now. Two kinds:
  *  - INVARIANT: behaviour the contract keeps. A later phase must keep it green.
@@ -40,6 +44,7 @@ use Tests\TestCase;
 #[Group('phase1-characterization')]
 class BillingBaselineCharacterizationTest extends TestCase
 {
+    use ConfiguresCommercialPricingTemplate;
     use RefreshDatabase;
 
     private User $superAdmin;
@@ -139,6 +144,7 @@ class BillingBaselineCharacterizationTest extends TestCase
     /** INVARIANT: trial starts at approval, not signup; signup leaves no trial and no pricing. Contract T01/T05. */
     public function test_signup_starts_no_trial_and_approval_starts_it(): void
     {
+        config(['commercial_billing.prepaid_enabled' => true]);
         Carbon::setTestNow('2026-11-01 09:00:00');
         $business = $this->pendingBusiness();
         $this->assertNull($business->trial_ends_at);
@@ -150,30 +156,14 @@ class BillingBaselineCharacterizationTest extends TestCase
         $this->assertSame('2026-11-19 09:00:00', $business->fresh()->trial_ends_at->format('Y-m-d H:i:s'));
     }
 
-    /** LEGACY (fixed by Phase 2, D3): approving an approved business again resets the trial but not the pricing. */
-    public function test_legacy_repeat_approval_resets_the_trial_end_while_pricing_keeps_the_original_end(): void
+    /**
+     * LEGACY, WEEKLY COHORT ONLY (kept by contract S-4 until Phase 10): a 0-day weekly approval creates an active paid plan
+     * subscription, which keeps the trial from ever expiring. PAYG refuses trial_days other than 14 (see the D3 target).
+     */
+    public function test_legacy_weekly_zero_trial_days_creates_a_paid_subscription_and_the_trial_never_expires(): void
     {
-        config(['commercial_billing.prepaid_enabled' => true]);
-        $business = $this->pendingBusiness();
-        Carbon::setTestNow('2026-11-01 09:00:00');
-        $this->approve($business)->assertOk()->assertJsonPath('data.commercial_pricing', 'applied');
-        $trialVersion = $this->versions($business)->firstWhere('pricing_source', PaygPricingResolver::SOURCE_TRIAL);
-        $this->assertSame('2026-11-15 09:00:00', $trialVersion->effective_until->format('Y-m-d H:i:s'));
-
-        // The prepaid business is no longer "new", so the provisioner takes the weekly-template branch, which checks the
-        // template before ALREADY_PRICED: with no weekly template the SuperAdmin is told pricing is missing, which is false.
-        Carbon::setTestNow('2026-11-10 09:00:00');
-        $this->approve($business)->assertOk()->assertJsonPath('data.commercial_pricing', 'template_not_configured');
-
-        $this->assertSame('2026-11-24 09:00:00', $business->fresh()->trial_ends_at->format('Y-m-d H:i:s'), 'access trial was extended');
-        $this->assertSame('2026-11-15 09:00:00', $trialVersion->fresh()->effective_until->format('Y-m-d H:i:s'), 'pricing trial was not');
-        Carbon::setTestNow('2026-11-20 09:00:00');
-        $this->assertFalse($business->fresh()->isTrialExpired(), 'dashboard says trial while the paid version is in force');
-    }
-
-    /** LEGACY (fixed by Phase 2, D3/D4): trial_days=0 creates an active paid monthly subscription that disables trial expiry. */
-    public function test_legacy_zero_trial_days_creates_a_paid_subscription_and_the_trial_never_expires(): void
-    {
+        config(['commercial_billing.prepaid_enabled' => false]);
+        $this->configureWeeklyPricingTemplate();
         $business = $this->pendingBusiness();
         Carbon::setTestNow('2026-11-01 09:00:00');
         $this->approve($business, ['plan_id' => 'business', 'trial_days' => 0])->assertOk();
@@ -187,33 +177,15 @@ class BillingBaselineCharacterizationTest extends TestCase
         $this->assertFalse($business->fresh()->isTrialExpired());
     }
 
-    /** LEGACY (fixed by Phase 2, D3): trial_days is not validated; a negative value is accepted. */
-    public function test_legacy_negative_trial_days_are_accepted(): void
-    {
-        $business = $this->pendingBusiness();
-        Carbon::setTestNow('2026-11-10 09:00:00');
-        $this->approve($business, ['plan_id' => 'business', 'trial_days' => -5])->assertOk();
-        $this->assertSame('2026-11-05 09:00:00', $business->fresh()->trial_ends_at->format('Y-m-d H:i:s'));
-    }
-
-    /** LEGACY (fixed by Phase 2, T03): approval commits even when no pricing could be provisioned. */
-    public function test_legacy_approval_commits_without_any_pricing_when_the_template_is_missing(): void
-    {
-        config(['commercial_billing.prepaid_enabled' => false]);
-        $business = $this->pendingBusiness();
-
-        $this->approve($business)->assertOk()->assertJsonPath('data.commercial_pricing', 'template_not_configured');
-
-        $fresh = $business->fresh();
-        $this->assertSame('approved', $fresh->approval_status);
-        $this->assertTrue((bool) $fresh->is_active);
-        $this->assertCount(0, $this->versions($business));
-    }
-
-    /** LEGACY (fixed by Phase 2, D4): any active paid Subscription disables trial expiry. */
-    public function test_legacy_an_active_paid_subscription_bypasses_trial_expiry(): void
+    /**
+     * LEGACY, WEEKLY COHORT ONLY (kept by contract S-4): an active paid Subscription disables trial expiry of a weekly business.
+     * For PAYG it no longer does (D4 target).
+     */
+    public function test_legacy_weekly_an_active_paid_subscription_bypasses_trial_expiry(): void
     {
         $business = $this->directPrepaidBusiness(-3);
+        BusinessBillingMode::query()->where('business_id', $business->id)->delete(); // make it a weekly business
+        $business = $business->fresh();
         $this->assertTrue($business->isTrialExpired());
 
         Subscription::create([
@@ -237,22 +209,6 @@ class BillingBaselineCharacterizationTest extends TestCase
         $this->assertSame(500_000, app(WalletService::class)->summary((string) $business->id)['available_minor']);
         $this->assertSame($trialEnd, $business->fresh()->trial_ends_at->toIso8601String());
         $this->assertFalse($business->fresh()->isTrialExpired());
-    }
-
-    /** LEGACY (fixed by Phase 2/8): during the trial a funded wallet is reported as insufficient (trial version has no cap). */
-    public function test_legacy_trial_wallet_state_is_insufficient_even_when_funded(): void
-    {
-        config(['commercial_billing.prepaid_enabled' => true]);
-        $business = $this->pendingBusiness();
-        $this->approve($business)->assertOk()->assertJsonPath('data.commercial_pricing', 'applied');
-        $business = $business->fresh();
-        $this->fund($business, 1_000_000);
-
-        $this->assertSame(PHP_INT_MAX, $this->policy()->maximumExposureMinor($business));
-        $status = $this->policy()->status($business);
-        $this->assertSame('active', $status['trial_state']);
-        $this->assertSame('insufficient', $status['wallet_state']);
-        $this->assertSame('TRIAL_ACTIVE', $status['reason_code']);
     }
 
     /** INVARIANT (today): a normally priced, funded PAYG restaurant after its trial is admitted (cap 7500 ≤ funds). Contract T12 control. */
@@ -293,22 +249,6 @@ class BillingBaselineCharacterizationTest extends TestCase
         $this->assertSame(0, app(WalletService::class)->summary((string) $business->id)['available_minor']);
 
         $this->assertTrue($this->policy()->canUseStorefront($business));
-    }
-
-    /** LEGACY (fixed by Phase 2/3, D5): a negative wallet refuses even a zero-amount (0% trial) hold. */
-    public function test_legacy_a_negative_wallet_refuses_a_zero_amount_hold(): void
-    {
-        $business = $this->directPrepaidBusiness(10);
-        $wallet = app(WalletService::class);
-        $id = (string) $business->id;
-        $topUp = $this->fund($business, 60_000);
-        $wallet->reserve($id, 50_000, WalletService::SOURCE_ORDER, 'order-a', 'order:order-a:reserve');
-        $wallet->settle($id, WalletService::SOURCE_ORDER, 'order-a', 50_000, 'order:order-a:settle');
-        $wallet->reverseTopUpCredit($id, $topUp->fresh(), 'Phase 1 characterization: reversed transfer', (string) $this->superAdmin->id);
-        $this->assertSame(-50_000, $wallet->summary($id)['available_minor']);
-
-        $this->expectException(WalletInsufficientFundsException::class);
-        $wallet->reserve($id, 0, WalletService::SOURCE_ORDER, 'order-trial', 'order:order-trial:reserve');
     }
 
     // ---- commission (contract §5, D2) --------------------------------------------------------------------------------

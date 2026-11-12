@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use App\Domain\CommercialBilling\Access\BusinessAccessPolicy;
+use App\Domain\CommercialBilling\BillingModeService;
 use App\Domain\MultiTenancy\Traits\HasUuid;
 use App\Enums\BusinessType;
 use Illuminate\Database\Eloquent\Builder;
@@ -44,8 +45,32 @@ class Business extends Model
             'commercial_billing_status' => 'string',
             'ai_enabled' => 'boolean',
             'trial_ends_at' => 'datetime',
+            'trial_started_at' => 'datetime',
             'metadata' => 'array',
         ];
+    }
+
+    /**
+     * Trial dates written by an approval are final (billing contract §3, D3: no trial extension by any path). Once
+     * trial_started_at is set, neither it nor trial_ends_at can change. Businesses approved before this rule (NULL
+     * trial_started_at) keep their legacy behaviour.
+     */
+    protected static function booted(): void
+    {
+        static::updating(function (Business $business): void {
+            if ($business->getOriginal('trial_started_at') !== null && $business->isDirty(['trial_started_at', 'trial_ends_at'])) {
+                throw new \LogicException('TRIAL_DATES_IMMUTABLE: The free-trial dates of an approved business cannot be changed.');
+            }
+        });
+    }
+
+    /**
+     * A prepaid (PAYG) business's trial is governed by its approval dates alone (D4): no Subscription record, paid or not,
+     * can keep it open. Legacy weekly businesses keep the historical subscription semantics.
+     */
+    private function trialIgnoresSubscriptions(): bool
+    {
+        return $this->exists && app(BillingModeService::class)->isPrepaid((string) $this->id);
     }
 
     public function isPendingApproval(): bool
@@ -63,7 +88,11 @@ class Business extends Model
             return false;
         }
 
-        // If there's an active paid subscription, trial expiration doesn't block access
+        if ($this->trialIgnoresSubscriptions()) {
+            return now()->greaterThanOrEqualTo($this->trial_ends_at);
+        }
+
+        // Legacy weekly businesses only: an active paid subscription means trial expiration doesn't block access
         $activeSub = $this->relationLoaded('activeSubscription')
             ? $this->activeSubscription
             : $this->activeSubscription()->with('plan')->first();
@@ -114,6 +143,10 @@ class Business extends Model
 
         if (! $this->is_active) {
             return false;
+        }
+
+        if ($this->trialIgnoresSubscriptions()) {
+            return now()->lessThan($this->trial_ends_at);
         }
 
         $activeSub = $this->relationLoaded('activeSubscription')

@@ -9,6 +9,8 @@ use App\Domain\AI\Runtime\BusinessAiRuntimePolicyResolver;
 use App\Domain\AI\Runtime\GlobalAiModelService;
 use App\Domain\AI\Runtime\ManagedGeminiCredentialService;
 use App\Domain\AI\Services\AiQualityEvaluationService;
+use App\Domain\Business\Services\BusinessApprovalException;
+use App\Domain\Business\Services\BusinessApprovalService;
 use App\Domain\CommercialBilling\Access\BusinessAccessPolicy;
 use App\Domain\CommercialBilling\BillingModeService;
 use App\Domain\CommercialBilling\CommercialAccountingException;
@@ -731,63 +733,37 @@ class SuperAdminController extends Controller
     }
 
     /**
-     * Approve business registration request and initiate the free trial (length from platform settings) or chosen plan
+     * Approve a pending business registration: the one approval instant starts the free trial (exactly 14 days for a new
+     * PAYG restaurant) and its pricing, all in one transaction (BusinessApprovalService). A business that is not pending
+     * is a 409 and nothing changes; a trial length other than the allowed one is a 422; a business that cannot be priced
+     * is not approved (409).
      */
     public function approveBusiness(Request $request, string $id): JsonResponse
     {
-        $business = Business::findOrFail($id);
+        Business::findOrFail($id);
 
-        $planSlug = strtolower($request->input('plan_id', $business->requested_plan ?: 'business'));
-        if ($planSlug === 'trial') {
-            $planSlug = 'business';
+        try {
+            $result = app(BusinessApprovalService::class)
+                ->approve($id, $request->only(['plan_id', 'trial_days']), (string) $request->user()?->id);
+        } catch (BusinessApprovalException $e) {
+            return ApiResponse::error($e->errorCode, $e->getMessage(), 409);
         }
 
-        $plan = Plan::where('id', $planSlug)
-            ->orWhere('slug', $planSlug)
-            ->orWhere('id', 'plan-'.$planSlug)
-            ->first() ?: Plan::where('slug', 'business')->first();
-
-        $trialDays = (int) $request->input('trial_days', app(PlatformSettingsService::class)->getTrialDays());
-
-        $approvedAt = now();
-        $business->approval_status = 'approved';
-        $business->is_active = true;
-        $business->trial_ends_at = $approvedAt->copy()->addDays($trialDays);
-        $business->save();
-
-        // The restaurant gets its commercial pricing now (free during the trial, the platform rate after it).
-        $pricingResult = app(CommercialPricingProvisioner::class)
-            ->applyPlatformTemplate($business, $approvedAt, $business->trial_ends_at, (string) $request->user()?->id);
-        $pricingNote = match ($pricingResult) {
-            CommercialPricingProvisioner::APPLIED => ' Commercial pricing was applied from the platform template.',
-            CommercialPricingProvisioner::TEMPLATE_NOT_CONFIGURED => ' WARNING: the platform pricing template is not configured, so this restaurant has no commercial pricing yet. Set the template or add its pricing by hand.',
-            CommercialPricingProvisioner::FAILED => ' WARNING: commercial pricing could not be applied. Add the pricing of this restaurant by hand.',
-            default => '',
-        };
-
-        // Create or update active subscription for the free trial or plan
-        Subscription::updateOrCreate(
-            ['business_id' => $business->id],
-            [
-                'plan_id' => $plan ? $plan->id : 'plan-business',
-                'status' => $trialDays > 0 ? 'trialing' : 'active',
-                'billing_cycle' => 'monthly',
-                'amount' => $trialDays > 0 ? 0.00 : ($plan ? $plan->price_monthly : 0.00),
-                'currency' => $business->currency ?? 'PKR',
-                'starts_at' => now(),
-                'trial_ends_at' => now()->addDays($trialDays),
-                'current_period_ends_at' => now()->addDays($trialDays),
-            ]
-        );
+        $business = $result->business;
+        $pricingNote = $result->pricing === CommercialPricingProvisioner::APPLIED ? ' Commercial pricing was applied.' : ' Its existing commercial pricing was kept.';
+        $trialNote = $result->trialKept
+            ? 'Its original free trial dates were kept.'
+            : "{$result->trialDays}-day free trial started.";
 
         return ApiResponse::success([
             'id' => $business->id,
             'name' => $business->name,
             'approval_status' => 'approved',
             'is_active' => true,
-            'trial_ends_at' => $business->trial_ends_at->toIso8601String(),
-            'commercial_pricing' => $pricingResult,
-            'message' => "Registration approved! {$trialDays}-day free trial on Business Plan activated for {$business->name}.{$pricingNote}",
+            'trial_started_at' => $business->trial_started_at?->toIso8601String(),
+            'trial_ends_at' => $business->trial_ends_at?->toIso8601String(),
+            'commercial_pricing' => $result->pricing,
+            'message' => "Registration approved for {$business->name}. {$trialNote}{$pricingNote}",
         ]);
     }
 
@@ -796,10 +772,12 @@ class SuperAdminController extends Controller
      */
     public function rejectBusiness(Request $request, string $id): JsonResponse
     {
-        $business = Business::findOrFail($id);
-        $business->approval_status = 'rejected';
-        $business->is_active = false;
-        $business->save();
+        Business::findOrFail($id);
+        try {
+            $business = app(BusinessApprovalService::class)->reject($id);
+        } catch (BusinessApprovalException $e) {
+            return ApiResponse::error($e->errorCode, $e->getMessage(), 409);
+        }
 
         return ApiResponse::success([
             'id' => $business->id,
@@ -1079,7 +1057,10 @@ class SuperAdminController extends Controller
             'activate_immediately' => 'nullable|boolean',
         ]);
 
-        $configuredTrialDays = app(PlatformSettingsService::class)->getTrialDays();
+        // A new PAYG restaurant always gets the fixed 14-day trial (D3); the configurable length is legacy weekly only.
+        $configuredTrialDays = app(BillingModeService::class)->prepaidEnabled()
+            ? BusinessApprovalService::PAYG_TRIAL_DAYS
+            : app(PlatformSettingsService::class)->getTrialDays();
         try {
             $result = DB::transaction(function () use ($validated, $configuredTrialDays, $request) {
                 $user = User::create([
@@ -1107,6 +1088,10 @@ class SuperAdminController extends Controller
                     'requested_plan' => $requestedPlan,
                     'trial_ends_at' => $activateImmediately ? now()->addDays($configuredTrialDays) : null,
                 ]);
+                if ($activateImmediately) {
+                    // The creation instant is the approval instant; the dates are final from here (Business::booted).
+                    $business->forceFill(['trial_started_at' => now()])->save();
+                }
 
                 BusinessMember::create([
                     'business_id' => $business->id,

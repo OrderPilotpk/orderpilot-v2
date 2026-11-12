@@ -46,7 +46,7 @@ Display labels (derived): *Waiting for approval*, *On free trial (N days left)*,
 - T-4 A verified top-up during the trial does not move, shorten or end the trial, does not make commission collectible, and does not buy anything.
 - T-5 Trial unlock is capability-aware: features without a working backend (broadcast, voice) stay "Not available yet" even in the trial.
 - T-6 Manual suspension during the trial wins over the trial.
-- T-7 The trial-length platform setting (`PlatformSettingsService::getTrialDays`, 0..365) **must not** govern new PAYG approvals. **PROPOSED:** keep the setting for legacy display only and pin PAYG to the constant 14.
+- T-7 The trial-length platform setting (`PlatformSettingsService::getTrialDays`, 0..365) **must not** govern new PAYG approvals. **Implemented (Phase 2):** PAYG approvals and direct creations use the constant `BusinessApprovalService::PAYG_TRIAL_DAYS = 14`; the setting still governs legacy weekly approvals only.
 
 ## 4. Approval contract (D3, T03)
 
@@ -56,9 +56,11 @@ State machine: `pending → approved` (once) · `pending → rejected` · `appro
 |---|---|
 | Approve a `pending` business | 200. In **one** DB transaction under a row lock on the business: approval fields, `trial_started_at`, `trial_ends_at`, billing mode, the 0% trial pricing version + the post-trial version, the compatibility subscription (§5). If any part fails, nothing commits. |
 | Approve a business that is not `pending` | **409 `BUSINESS_ALREADY_APPROVED`** (or `BUSINESS_NOT_PENDING` for rejected/archived). Dates, pricing, subscription unchanged. |
+| Reject a business that is not `pending` | **409 `BUSINESS_NOT_PENDING`** (Phase 2): an approved business is stopped by suspension, never by rejection. |
+| Re-approve a restored (archived → pending) business | Approves, but **keeps the original trial dates and pricing** (`already_priced`); a trial is never restarted. |
 | `trial_days` present with any value other than 14 (incl. 0, negative) for a PAYG approval | **422** validation error on `trial_days`. The business stays `pending`. |
 | Concurrent double approval | Exactly one succeeds; the other gets 409. |
-| Provisioning cannot complete (e.g. no pricing source) | Approval does not commit: **409 `COMMERCIAL_PRICING_NOT_PROVISIONED`** with a plain message for the SuperAdmin (**PROPOSED** code). A business that is *already* half-provisioned in production is fixed by a separate, audited repair action — never by re-approval. |
+| Provisioning cannot complete (e.g. no pricing source) | Approval does not commit: **409 `COMMERCIAL_PRICING_NOT_PROVISIONED`** with a plain message for the SuperAdmin (implemented in Phase 2; applies to legacy weekly approvals too, which now need a configured template). A business that is *already* half-provisioned in production is fixed by a separate, audited repair action — never by re-approval. |
 | `storeBusiness` (SuperAdmin direct creation) | Same rules as approval. |
 
 ## 5. Subscription compatibility (D4)
@@ -145,9 +147,9 @@ Enforcement is in Laravel on every entry point (API, public storefront, bots/age
 | `WALLET_INSUFFICIENT_FUNDS` | 422 | positive hold/purchase above available funds | existing (internal) |
 | `ORDERING_TEMPORARILY_UNAVAILABLE` | 403 | order refused because its commission could not be held, or the account is restricted (`CommercialOrderRestrictedException`) | existing; customer-safe message kept. The owner-facing reason must say "top up" vs "restricted" separately (Phase 2/8) |
 | `WALLET_SETTLEMENT_FAILED` | 409 | completion rolled back | existing |
-| `BUSINESS_ALREADY_APPROVED` / `BUSINESS_NOT_PENDING` | 409 | repeat or invalid approval | **PROPOSED** (D3) |
-| `trial_days` validation error | 422 | override of the fixed trial | **PROPOSED** (D3) |
-| `COMMERCIAL_PRICING_NOT_PROVISIONED` | 409 | approval could not provision pricing | **PROPOSED** (T03) |
+| `BUSINESS_ALREADY_APPROVED` / `BUSINESS_NOT_PENDING` | 409 | repeat or invalid approval; rejecting a non-pending business | **implemented (Phase 2)** |
+| `VALIDATION_ERROR` with `error.details.trial_days` | 422 | PAYG: any value but 14; legacy weekly: not a whole number 0..365 | **implemented (Phase 2)** |
+| `COMMERCIAL_PRICING_NOT_PROVISIONED` | 409 | approval could not provision pricing (business stays pending) | **implemented (Phase 2)** |
 | `COMMISSION_REFUND_NOT_ELIGIBLE` / `COMMISSION_ALREADY_REFUNDED` | 422 / 200 replay | refund rules R-1..R-6 | **PROPOSED** (D6) |
 
 ## 13. Financial invariants (must hold after every phase)
@@ -182,17 +184,17 @@ Enforcement is in Laravel on every entry point (API, public storefront, bots/age
 
 | Rule | Characterization (today, green) | Target (skipped until built) | Phase |
 |---|---|---|---|
-| T-1/T-2 | `test_signup_starts_no_trial_and_approval_starts_it` | `test_target_d3_trial_is_exactly_fourteen_days_end_exclusive` | 2 |
-| T-3, §4 repeat | `test_legacy_repeat_approval_resets_the_trial_end_while_pricing_keeps_the_original_end` | `test_target_d3_repeat_approval_is_a_conflict_and_changes_nothing` | 2 |
-| §4 trial_days | `test_legacy_zero_trial_days_…`, `test_legacy_negative_trial_days_are_accepted` | `test_target_d3_trial_days_override_is_unprocessable` | 2 |
-| §4 T03 | `test_legacy_approval_commits_without_any_pricing_when_the_template_is_missing` | `test_target_t03_failed_provisioning_leaves_no_half_approved_business` | 2 |
-| S-3 | `test_legacy_an_active_paid_subscription_bypasses_trial_expiry` | `test_target_d4_payg_subscription_is_zero_amount_and_never_bypasses_trial` | 2 |
+| T-1/T-2 | `test_signup_starts_no_trial_and_approval_starts_it` | `test_target_d3_trial_is_exactly_fourteen_days_end_exclusive`, `test_target_d3_platform_trial_setting_does_not_govern_payg` — **executable** | 2 ✔ |
+| T-3, §4 repeat/restore/reject | (legacy test retired in Phase 2) | `test_target_d3_repeat_approval_is_a_conflict_and_changes_nothing`, `…_trial_dates_are_immutable_after_approval`, `…_restored_business_keeps_its_original_trial`, `…_a_rejected_or_archived_business_cannot_be_approved_directly`; Postgres `PostgresBusinessApprovalConcurrencyTest` — **executable** | 2 ✔ |
+| §4 trial_days | `test_legacy_weekly_zero_trial_days_…` (weekly cohort, kept by S-4) | `test_target_d3_trial_days_override_is_unprocessable`, `test_target_d3_legacy_weekly_trial_days_are_validated` — **executable** | 2 ✔ |
+| §4 T03 | (legacy test retired in Phase 2) | `test_target_t03_failed_provisioning_leaves_no_half_approved_business` — **executable** | 2 ✔ |
+| S-3/S-5 | `test_legacy_weekly_an_active_paid_subscription_bypasses_trial_expiry` (weekly cohort, kept by S-4) | `test_target_d4_payg_subscription_is_zero_amount_and_never_bypasses_trial`, `test_target_d4_subscription_expiry_job_skips_payg` — **executable** | 2 ✔ |
 | T-4 | `test_a_top_up_verified_during_the_trial_is_credited_and_the_trial_end_is_unchanged` | — (invariant) | — |
-| §2 funding | `test_legacy_trial_wallet_state_is_insufficient_even_when_funded` | `test_target_trial_wallet_state_reflects_verified_funds` | 2 |
-| W-5 (D5) | `test_legacy_a_negative_wallet_refuses_a_zero_amount_hold` | `test_target_d5_zero_hold_is_allowed_on_a_negative_wallet_but_positive_is_not` | 2/3 |
+| §2 funding | (legacy test retired in Phase 2) | `test_target_trial_wallet_state_reflects_verified_funds` — **executable** | 2 ✔ |
+| W-5 (D5) | (legacy test retired in Phase 2) | `test_target_d5_zero_hold_is_allowed_on_a_negative_wallet_but_positive_is_not`; Postgres `…_top_up_reversal_racing_trial_and_paid_holds…` — **executable** | 2 ✔ |
 | C-3..C-5 (D2) | `test_legacy_launch_fallback_terms`, `test_legacy_current_fee_includes_delivery_and_is_capped`, `test_the_eligible_value_has_no_tax_or_tip_component` | `test_target_d2_new_versions_charge_five_percent_on_items_only_without_cap` | 3 |
 | C-6 | `test_a_capped_global_payg_restaurant_with_funds_is_admitted_after_the_trial`, `test_legacy_a_capless_override_blocks_a_funded_restaurant_after_the_trial` | `test_target_t12_uncapped_funded_restaurant_is_admitted_by_order_specific_check` | 3 |
-| C-2 (D1) | existing `WalletOrderIntegrationTest` (hold at creation) | `test_target_d1_order_created_before_trial_end_keeps_zero_percent` | 2 |
+| C-2 (D1) | existing `WalletOrderIntegrationTest` (hold at creation) | `WalletOrderIntegrationTest::test_the_price_is_pinned_at_creation_on_both_sides_of_the_trial_end_second` — **executable** | 2 ✔ |
 | R-* (D6) | `test_legacy_reverse_settlement_has_no_caller_in_the_application` | `test_target_d6_superadmin_full_commission_refund_exactly_once` | 3 |
 | A-1 | `test_invariant_the_wallet_ledger_has_no_ai_source_type` | — (invariant, all phases) | all |
 | A-4 | `test_legacy_managed_ai_runtime_is_always_authorized` | — (design pending) | 4/7 |

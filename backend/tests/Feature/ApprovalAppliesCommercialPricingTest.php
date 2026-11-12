@@ -141,28 +141,34 @@ class ApprovalAppliesCommercialPricingTest extends TestCase
         $this->assertSame(500, $versions->first()->rate_basis_points);
     }
 
-    public function test_approving_again_does_not_add_more_prices(): void
+    /** Phase 2 (D3): a second approval is a conflict; it neither adds prices nor restarts the trial. */
+    public function test_approving_again_is_refused_and_adds_no_prices(): void
     {
         $this->template(200);
         $business = $this->pendingBusiness('Twice Grill');
 
         $this->approve($business)->assertOk();
-        $this->approve($business)->assertOk()->assertJsonPath('data.commercial_pricing', 'already_priced');
+        $trialEnd = $business->fresh()->trial_ends_at->toIso8601String();
+        $this->approve($business)->assertStatus(409)->assertJsonPath('error.code', 'BUSINESS_ALREADY_APPROVED');
 
         $this->assertCount(2, $this->versions($business));
+        $this->assertSame($trialEnd, $business->fresh()->trial_ends_at->toIso8601String());
     }
 
-    public function test_a_missing_template_is_reported_and_approval_still_works(): void
+    /** Phase 2 (T03): with no template the restaurant cannot be priced, so it is not approved and nothing is saved. */
+    public function test_a_missing_template_refuses_the_approval_and_leaves_the_business_pending(): void
     {
         $business = $this->pendingBusiness('Unpriced Grill');
 
-        $response = $this->approve($business)->assertOk();
+        $response = $this->approve($business)->assertStatus(409)->assertJsonPath('error.code', 'COMMERCIAL_PRICING_NOT_PROVISIONED');
 
-        $response->assertJsonPath('data.commercial_pricing', 'template_not_configured');
-        $this->assertStringContainsString('template is not configured', $response->json('data.message'));
+        $this->assertStringContainsString('template is not configured', $response->json('error.message'));
         $this->assertCount(0, $this->versions($business));
-        $this->assertSame('approved', $business->fresh()->approval_status);
-        $this->assertTrue($business->fresh()->is_active);
+        $fresh = $business->fresh();
+        $this->assertSame('pending', $fresh->approval_status);
+        $this->assertFalse((bool) $fresh->is_active);
+        $this->assertNull($fresh->trial_ends_at);
+        $this->assertNull($fresh->trial_started_at);
     }
 
     public function test_an_incomplete_template_counts_as_not_configured(): void
@@ -170,8 +176,9 @@ class ApprovalAppliesCommercialPricingTest extends TestCase
         CommercialBillingPlatformSetting::updateOrCreate(['id' => CommercialBillingPlatformSetting::SINGLETON_ID], ['default_rate_basis_points' => 200, 'default_billable_sources' => null, 'default_eligible_components' => null, 'default_discount_treatment' => null]);
         $business = $this->pendingBusiness('Half Grill');
 
-        $this->approve($business)->assertOk()->assertJsonPath('data.commercial_pricing', 'template_not_configured');
+        $this->approve($business)->assertStatus(409)->assertJsonPath('error.code', 'COMMERCIAL_PRICING_NOT_PROVISIONED');
         $this->assertCount(0, $this->versions($business));
+        $this->assertSame('pending', $business->fresh()->approval_status);
     }
 
     private function completedOrder(Business $business, Carbon $completedAt): RestaurantOrder
