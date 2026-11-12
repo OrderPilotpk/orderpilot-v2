@@ -115,7 +115,7 @@ final class CommercialPricingProvisioner
 
                 $paidFrom = $hasTrial ? $trialEndsAt : $approvedAt;
                 $this->pricing->create($business->id, $this->paygPricing->attributes($business, $this->payg->effectiveAt($paidFrom), $paidFrom), $actorId);
-                $this->modes->markNewBusinessPrepaid($business, $actorId);
+                $this->modes->markNewBusinessPrepaid($business, $actorId, $approvedAt); // the approval instant, like the pricing
             });
         } catch (Throwable $exception) {
             Log::error('PAYG pricing could not be applied after approval.', [

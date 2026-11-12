@@ -12,8 +12,6 @@ use App\Domain\AI\Services\AiQualityEvaluationService;
 use App\Domain\Business\Services\BusinessApprovalException;
 use App\Domain\Business\Services\BusinessApprovalService;
 use App\Domain\CommercialBilling\Access\BusinessAccessPolicy;
-use App\Domain\CommercialBilling\BillingModeService;
-use App\Domain\CommercialBilling\CommercialAccountingException;
 use App\Domain\CommercialBilling\CommercialPricingProvisioner;
 use App\Enums\BusinessMemberRole;
 use App\Http\Controllers\Controller;
@@ -1057,12 +1055,8 @@ class SuperAdminController extends Controller
             'activate_immediately' => 'nullable|boolean',
         ]);
 
-        // A new PAYG restaurant always gets the fixed 14-day trial (D3); the configurable length is legacy weekly only.
-        $configuredTrialDays = app(BillingModeService::class)->prepaidEnabled()
-            ? BusinessApprovalService::PAYG_TRIAL_DAYS
-            : app(PlatformSettingsService::class)->getTrialDays();
         try {
-            $result = DB::transaction(function () use ($validated, $configuredTrialDays, $request) {
+            $result = DB::transaction(function () use ($validated, $request) {
                 $user = User::create([
                     'name' => $validated['name'],
                     'email' => $validated['email'],
@@ -1072,26 +1066,21 @@ class SuperAdminController extends Controller
                 ]);
 
                 $businessName = $validated['business_name'];
-                $businessType = $validated['business_type'];
-                $activateImmediately = $validated['activate_immediately'] ?? true;
                 $requestedPlan = strtolower($validated['plan_id'] ?? 'business');
 
+                // Created as a pending registration; "activate immediately" is then exactly the registration approval
+                // (BusinessApprovalService): same trial rules, same pricing, same compatibility subscription, same refusals.
                 $business = Business::create([
                     'name' => $businessName,
                     'slug' => strtolower(Str::slug($businessName).'-'.Str::random(5)),
-                    'type' => $businessType,
+                    'type' => $validated['business_type'],
                     'phone' => $validated['phone'] ?? null,
                     'currency' => $validated['currency'] ?? 'PKR',
                     'timezone' => 'Asia/Karachi',
-                    'is_active' => $activateImmediately,
-                    'approval_status' => $activateImmediately ? 'approved' : 'pending',
+                    'is_active' => false,
+                    'approval_status' => 'pending',
                     'requested_plan' => $requestedPlan,
-                    'trial_ends_at' => $activateImmediately ? now()->addDays($configuredTrialDays) : null,
                 ]);
-                if ($activateImmediately) {
-                    // The creation instant is the approval instant; the dates are final from here (Business::booted).
-                    $business->forceFill(['trial_started_at' => now()])->save();
-                }
 
                 BusinessMember::create([
                     'business_id' => $business->id,
@@ -1110,37 +1099,10 @@ class SuperAdminController extends Controller
                     ]);
                 }
 
-                if ($activateImmediately) {
-                    $planSlug = $requestedPlan === 'trial' ? 'business' : $requestedPlan;
-                    $plan = Plan::where('id', $planSlug)
-                        ->orWhere('slug', $planSlug)
-                        ->orWhere('id', 'plan-'.$planSlug)
-                        ->first() ?: Plan::where('slug', 'business')->first();
-
-                    Subscription::create([
-                        'business_id' => $business->id,
-                        'plan_id' => $plan ? $plan->id : 'plan-business',
-                        'status' => 'trialing',
-                        'billing_cycle' => 'monthly',
-                        'amount' => 0.00,
-                        'currency' => $business->currency ?? 'PKR',
-                        'starts_at' => now(),
-                        'trial_ends_at' => now()->addDays($configuredTrialDays),
-                        'current_period_ends_at' => now()->addDays($configuredTrialDays),
-                    ]);
-
-                    // Same commercial set-up as approving a registration: while the prepaid rollout is on, a new account is priced
-                    // (free trial, then the PAYG terms) and recorded as prepaid in one step. With the rollout off nothing changes and
-                    // the account stays on weekly billing. A prepaid-intended account is never left half set up: if that set-up
-                    // fails, this whole creation (owner, business, hours, subscription) is rolled back.
-                    $modes = app(BillingModeService::class);
-                    if ($modes->isEligibleAsNewBusiness($business)) {
-                        $result = app(CommercialPricingProvisioner::class)
-                            ->applyPlatformTemplate($business, now(), $business->trial_ends_at, (string) $request->user()?->id);
-                        if ($result !== CommercialPricingProvisioner::APPLIED || ! $modes->isPrepaid((string) $business->id)) {
-                            throw new CommercialAccountingException('PREPAID_INIT_FAILED: Prepaid billing could not be set up for the new business.');
-                        }
-                    }
+                if ($validated['activate_immediately'] ?? true) {
+                    // A refusal (e.g. the restaurant cannot be priced) throws, which rolls back this whole creation.
+                    $business = app(BusinessApprovalService::class)
+                        ->approve((string) $business->id, ['plan_id' => $requestedPlan], (string) $request->user()?->id)->business;
                 }
 
                 return [
@@ -1148,11 +1110,11 @@ class SuperAdminController extends Controller
                     'business' => $business,
                 ];
             });
-        } catch (CommercialAccountingException $exception) {
-            // Nothing was created (the transaction rolled back).
-            Log::error('SuperAdmin business creation rolled back.', ['error' => $exception->getMessage()]);
+        } catch (BusinessApprovalException $exception) {
+            // Nothing was created (the transaction rolled back): no owner, business, hours, pricing, mode or subscription.
+            Log::error('SuperAdmin business creation rolled back.', ['error' => $exception->errorCode]);
 
-            return ApiResponse::error('PREPAID_INIT_FAILED', 'The business was not created because its prepaid billing could not be set up. Nothing was saved; check the PAYG pricing settings and try again.', 500);
+            return ApiResponse::error($exception->errorCode, 'The business was not created and nothing was saved. '.$exception->getMessage(), 409);
         }
 
         return ApiResponse::success([

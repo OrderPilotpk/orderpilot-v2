@@ -53,7 +53,10 @@ final class BusinessApprovalService
 
             $payg = $this->modes->isEligibleAsNewBusiness($business);
             $trialDays = $this->trialDays($input, $payg);
-            $approvedAt = now();
+            // One approval instant, passed to everything this approval writes: trial dates, pricing boundaries, billing mode and
+            // compatibility subscription (nothing below calls now() for those). Whole seconds, because the columns hold whole
+            // seconds: the in-memory value (used in the response and for comparisons) then equals what is stored.
+            $approvedAt = now()->startOfSecond();
             // A restored (archived, then pending again) business already had its trial: its dates are never restarted.
             $trialAlreadyStarted = $business->trial_started_at !== null || $business->trial_ends_at !== null;
 

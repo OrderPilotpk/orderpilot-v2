@@ -13,6 +13,7 @@ use App\Models\CommercialPayment;
 use App\Models\OrderBillingEntry;
 use App\Models\RestaurantOrder;
 use App\Models\User;
+use Carbon\CarbonInterface;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 
@@ -78,12 +79,12 @@ final class BillingModeService
     }
 
     /** Records a new restaurant as prepaid. Idempotent. The caller has already decided it is eligible. */
-    public function markNewBusinessPrepaid(Business $business, ?string $actorId = null): ?BusinessBillingMode
+    public function markNewBusinessPrepaid(Business $business, ?string $actorId = null, ?CarbonInterface $effectiveFrom = null): ?BusinessBillingMode
     {
         try {
             return DB::transaction(fn () => BusinessBillingMode::query()->create([
                 'business_id' => $business->id, 'mode' => BusinessBillingMode::MODE_PREPAID, 'source' => BusinessBillingMode::SOURCE_NEW,
-                'effective_from' => now(), 'set_by_id' => $actorId, 'reason' => 'New restaurant: prepaid pay-as-you-go from approval',
+                'effective_from' => $effectiveFrom ?? now(), 'set_by_id' => $actorId, 'reason' => 'New restaurant: prepaid pay-as-you-go from approval',
             ]));
         } catch (QueryException $exception) {
             if (! $this->isUniqueViolation($exception)) {
