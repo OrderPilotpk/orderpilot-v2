@@ -2,6 +2,8 @@
 
 namespace App\Services;
 
+use App\Domain\CommercialBilling\Access\BusinessAccessPolicy;
+use App\Domain\CommercialBilling\Entitlements\EntitlementResolver;
 use App\Domain\MultiTenancy\CurrentBusinessResolver;
 use App\Models\Business;
 use App\Models\BusinessHour;
@@ -83,20 +85,28 @@ class WorkspaceService
         $aiEntitled = $business->hasFeature('ai_bot');
         $aiEffectiveEnabled = $business->isAiEnabled();
 
+        // Phase 6: one canonical entitlement decision. PAYG restaurants have no plan: their AI is core, and after the trial
+        // only the wallet admission floor pauses NEW paid AI orders, which is reported as such (never as a plan problem).
+        $resolver = app(EntitlementResolver::class);
+        $payg = $resolver->isPaygCohort($business);
+        $entitlements = $resolver->forBusiness($business);
         $aiDisabledReason = null;
         if (! $aiEntitled) {
-            $aiDisabledReason = empty($business->plan) ? 'PLAN_NOT_CONFIGURED' : 'FEATURE_NOT_ENTITLED';
+            $aiDisabledReason = $payg
+                ? ($entitlements['ai_bot']->reasonCode ?? 'FEATURE_NOT_ENTITLED')
+                : (empty($business->plan) ? 'PLAN_NOT_CONFIGURED' : 'FEATURE_NOT_ENTITLED');
         } elseif (! $aiRequestedActive) {
             $aiDisabledReason = 'AI_REQUESTED_DISABLED';
         } elseif (! $aiEffectiveEnabled) {
-            $aiDisabledReason = 'ADMIN_OVERRIDE_DISABLED';
+            $aiDisabledReason = $payg && $business->isTrialExpired() ? BusinessAccessPolicy::REASON_PREPAID_NEEDS_TOPUP : 'ADMIN_OVERRIDE_DISABLED';
         }
 
         return [
             'id' => $business->id,
             'name' => $business->name,
             'slug' => $business->slug,
-            'plan' => $business->plan,
+            'plan' => $payg ? 'payg' : $business->plan,
+            'billing_model' => $payg ? 'payg' : 'legacy_weekly',
             'vertical' => $profile['vertical'],
             'business_type' => $profile['vertical'],
             'phone' => $profile['phone'],
@@ -138,7 +148,10 @@ class WorkspaceService
                 'catalog_sync' => $business->hasFeature('catalog_sync'),
                 'order_placement' => $business->hasFeature('order_placement'),
                 'voice_ordering' => $business->hasFeature('voice_ordering'),
+                'table_ordering' => $entitlements['table_ordering']->allowed(),
             ],
+            // The same decisions with their state (core / trial / paid_addon / not_purchased / administratively_denied / unavailable).
+            'entitlements' => array_map(fn ($e) => $e->toArray(), $entitlements),
             'role' => $membership?->role->value ?? 'operator',
             'whatsapp_status' => $whatsapp?->status ?? 'disconnected',
             'address' => $profile['address'],

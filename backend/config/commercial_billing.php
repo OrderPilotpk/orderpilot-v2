@@ -34,6 +34,13 @@ return [
     'prepaid_enabled' => (bool) env('COMMERCIAL_PREPAID_BILLING_ENABLED', false),
 
     /*
+    | Paid add-on purchases and renewals (Phase 6). OFF: add-on SKUs, prices, renewal periods and terms await product
+    | approval (contract §15.4). While off, no add-on is sold, no wallet is debited for one, and an add-on candidate
+    | feature resolves as core, even if an approved catalog version exists. Turning it on needs explicit authorization.
+    */
+    'addon_purchases_enabled' => (bool) env('COMMERCIAL_ADDON_PURCHASES_ENABLED', false),
+
+    /*
     | The built-in prepaid pay-as-you-go terms. They apply only until a SuperAdmin saves a version of the terms
     | (SuperAdmin > Finance > Setup); after that the saved versions rule. All amounts in paisa.
     |

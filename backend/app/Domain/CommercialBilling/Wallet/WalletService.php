@@ -41,6 +41,9 @@ final class WalletService
 
     public const SOURCE_ORDER = 'restaurant_order';
 
+    /** A paid add-on period (Phase 6). Only ever written by AddonPurchaseService, and only while add-on purchases are enabled. */
+    public const SOURCE_ADDON = 'addon_purchase';
+
     /** @return array{currency: string, balance_minor: int, reserved_minor: int, available_minor: int} */
     public function summary(string $businessId): array
     {

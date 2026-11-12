@@ -277,7 +277,7 @@ class WhatsAppUsageMeteringTest extends TestCase
         $this->actingAs($this->admin)->getJson('/api/v1/superadmin/commercial-billing/whatsapp-usage?period_start=2026-10-01&period_end=2026-11-01')->assertOk();
 
         $this->assertSame($before, [WalletTransaction::withoutGlobalScopes()->count(), app(WalletService::class)->summary($business->id)]);
-        $this->assertSame(['restaurant_order', 'wallet_topup'], collect((new \ReflectionClass(WalletService::class))->getConstants())->filter(fn ($v, $k) => str_starts_with($k, 'SOURCE_'))->values()->sort()->values()->all(), 'no Meta source type exists on the wallet');
+        $this->assertSame(['addon_purchase', 'restaurant_order', 'wallet_topup'], collect((new \ReflectionClass(WalletService::class))->getConstants())->filter(fn ($v, $k) => str_starts_with($k, 'SOURCE_'))->values()->sort()->values()->all(), 'no Meta source type exists on the wallet');
     }
 
     public function test_captured_billing_facts_are_pruned_after_the_retention_period_and_dry_run_deletes_nothing(): void

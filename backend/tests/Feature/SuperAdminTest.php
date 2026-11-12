@@ -226,12 +226,13 @@ class SuperAdminTest extends TestCase
                 'reason' => 'Trial marketing access',
             ]);
 
+        // Phase 6: the override is recorded, but broadcast is not implemented, so it stays unavailable (never enabled).
         $enableRes->assertStatus(200)
-            ->assertJsonPath('data.enabled', true)
+            ->assertJsonPath('data.enabled', false)
             ->assertJsonPath('data.override', true);
 
         $business->refresh();
-        $this->assertTrue($business->hasFeature('broadcast'));
+        $this->assertFalse($business->hasFeature('broadcast'));
 
         // 4. SuperAdmin disables broadcast back
         $disableRes = $this->actingAs($admin)

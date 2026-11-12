@@ -196,12 +196,16 @@ class PrepaidAccessPolicyTest extends TestCase
         $business->forceFill(['metadata' => array_merge($business->metadata ?? [], ['ai_active' => false])])->save();
         $this->assertFalse($business->fresh()->isAiEnabled(), 'AI switched off for the restaurant stays off.');
 
-        [, $unentitled] = $this->restaurant(prepaid: true);
-        $unentitled->forceFill(['plan' => null])->save();
-        $unentitled->forceFill(['metadata' => ['ai_active' => true, 'plan' => null]])->save();
-        $this->fund($unentitled, 10_000_000);
-        $this->assertFalse($unentitled->fresh()->hasFeature('ai_bot'));
-        $this->assertFalse($unentitled->fresh()->isAiEnabled(), 'Funds never create an AI entitlement.');
+        // Phase 6 (contract S-5 / E-2): a PAYG restaurant's AI is a core entitlement, not a plan feature, so having no plan does
+        // not remove it. Funds still never create an entitlement: an explicit SuperAdmin switch-off stays off whatever the wallet.
+        [, $planless] = $this->restaurant(prepaid: true);
+        $planless->forceFill(['plan' => null])->save();
+        $planless->forceFill(['metadata' => ['ai_active' => true, 'plan' => null]])->save();
+        $this->fund($planless, 10_000_000);
+        $this->assertTrue($planless->fresh()->hasFeature('ai_bot'), 'no plan: still core for PAYG');
+        $planless->fresh()->setFeatureOverride('ai_bot', false, 'Switched off');
+        $this->assertFalse($planless->fresh()->hasFeature('ai_bot'));
+        $this->assertFalse($planless->fresh()->isAiEnabled(), 'Funds never create an AI entitlement.');
     }
 
     public function test_a_weekly_restaurant_never_gets_the_bot_back_after_an_expired_trial_whatever_its_wallet(): void
@@ -291,11 +295,12 @@ class PrepaidAccessPolicyTest extends TestCase
         $this->expiredSubscription($weekly);
         $this->assertFalse($weekly->fresh()->isAiEnabled());
 
-        // A running trial with an expired subscription record is still paused (the exception is only for expired trials).
+        // Phase 6 (contract S-5): a PAYG restaurant never depends on a subscription record or its expiry, so a running trial
+        // with an expired (compatibility) subscription record keeps its bot. Before Phase 6 this paused it.
         [, $running] = $this->restaurant(prepaid: true, trialDays: 5);
         $this->expiredSubscription($running);
         $this->fund($running, 10_000_000);
-        $this->assertFalse($running->fresh()->isAiEnabled());
+        $this->assertTrue($running->fresh()->isAiEnabled());
 
         [, $disabled] = $this->restaurant(prepaid: true);
         $this->expiredSubscription($disabled);

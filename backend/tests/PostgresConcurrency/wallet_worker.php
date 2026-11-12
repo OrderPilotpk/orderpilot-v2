@@ -4,6 +4,7 @@ use App\Domain\Business\Services\BusinessApprovalService;
 use App\Domain\CommercialBilling\BillingModeService;
 use App\Domain\CommercialBilling\CommercialPaymentService;
 use App\Domain\CommercialBilling\Contribution\AiProviderInvoiceService;
+use App\Domain\CommercialBilling\Entitlements\AddonPurchaseService;
 use App\Domain\CommercialBilling\Payg\PaygPricingResolver;
 use App\Domain\CommercialBilling\Payg\PaygPricingSettingsService;
 use App\Domain\CommercialBilling\Wallet\CommissionRefundService;
@@ -196,6 +197,12 @@ try {
             );
 
             return ['id' => (string) $record->id];
+        })(),
+        // Phase 6: a paid add-on purchase (enable it for this process with config commercial_billing.addon_purchases_enabled).
+        'purchase_addon' => (function () use ($payload) {
+            $out = app(AddonPurchaseService::class)->purchase($payload['business_id'], $payload['sku'], $payload['key'], null);
+
+            return ['id' => (string) $out['purchase']->id, 'replayed' => $out['replayed'], 'starts' => $out['purchase']->period_starts_at->toIso8601String()];
         })(),
         default => throw new InvalidArgumentException('Unknown wallet worker action.'),
     };

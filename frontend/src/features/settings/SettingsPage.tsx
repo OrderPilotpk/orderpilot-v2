@@ -66,6 +66,20 @@ import { BillingModeSwitch } from './components/BillingModeSwitch';
 import { DeliveryZonesManager } from './components/DeliveryZonesManager';
 import { StorefrontCustomDomainSection } from './StorefrontCustomDomainSection';
 
+/**
+ * The AI status badge text, from the reason Laravel reported (Phase 6). A PAYG restaurant has no plan: its AI is a core feature,
+ * and after the trial only the wallet pauses new paid AI orders, which is said as such (never "plan not configured").
+ */
+export function aiStatusLabel(reason: string | null, hasPlan: boolean, entitled: boolean, requestedOn: boolean): string {
+  if (reason === 'PREPAID_TOP_UP_REQUIRED') return 'Paused — Top up your wallet to resume new AI orders';
+  if (reason === 'ADMIN_OVERRIDE_DISABLED') return 'Disabled by Admin Override';
+  if (reason === 'ACCOUNT_NOT_OPERATIONAL') return 'Unavailable — Account not active';
+  if (reason === 'PLAN_NOT_CONFIGURED' || (!reason && !hasPlan && !entitled)) return 'Unavailable — Plan not configured';
+  if (reason === 'FEATURE_NOT_ENTITLED' || !entitled) return 'Unavailable — Feature not entitled';
+  if (!requestedOn || reason === 'AI_REQUESTED_DISABLED') return 'Turned Off';
+  return 'Unavailable';
+}
+
 export function SettingsPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const { currentWorkspace, setWorkspace, currentUser, setUser } = useWorkspaceStore();
@@ -2514,11 +2528,12 @@ export function SettingsPage() {
                         </span>
                       ) : (
                         <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800">
-                          {!(settings?.plan ?? currentWorkspace.plan) ? 'Unavailable — Plan not configured' :
-                           !(settings?.aiEntitled ?? currentWorkspace.aiEntitled) ? 'Unavailable — Feature not entitled' :
-                           !aiActive ? 'Turned Off' :
-                           (settings?.aiDisabledReason ?? currentWorkspace.aiDisabledReason) === 'ADMIN_OVERRIDE_DISABLED' ? 'Disabled by Admin Override' :
-                           'Unavailable'}
+                          {aiStatusLabel(
+                            settings?.aiDisabledReason ?? currentWorkspace.aiDisabledReason ?? null,
+                            Boolean(settings?.plan ?? currentWorkspace.plan),
+                            Boolean(settings?.aiEntitled ?? currentWorkspace.aiEntitled),
+                            aiActive,
+                          )}
                         </span>
                       )}
                     </div>

@@ -287,7 +287,10 @@ class BillingBaselineCharacterizationTest extends TestCase
         $sources = collect((new ReflectionClass(WalletService::class))->getConstants())
             ->filter(fn ($value, string $name) => str_starts_with($name, 'SOURCE_'))->values()->sort()->values()->all();
 
-        $this->assertSame(['restaurant_order', 'wallet_topup'], $sources);
+        // Phase 6 adds exactly one source: a paid add-on period (AddonPurchaseService, refused while add-on purchases are off).
+        // Still an exact allow-list, so an AI (or Meta) source can never appear silently.
+        $this->assertSame(['addon_purchase', 'restaurant_order', 'wallet_topup'], $sources);
+        $this->assertEmpty(array_filter($sources, fn (string $s) => str_contains($s, 'ai') || str_contains($s, 'meta') || str_contains($s, 'whatsapp')));
     }
 
     /** LEGACY (addressed by Phase 4/7): managed AI runtime is never spend-limited. */

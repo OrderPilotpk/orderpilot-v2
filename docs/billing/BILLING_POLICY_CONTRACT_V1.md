@@ -31,7 +31,7 @@ State is **multidimensional**; one display label is derived from it and is never
 | trial | not_started · active · ended | `trial_ends_at` today → `trial_started_at` + `trial_ends_at`, both written once at approval (Phase 2) |
 | funding | funded · insufficient · negative | wallet summary vs. the **exact fee of the next order** (Phase 3); never "cap" based |
 | commercial_access | healthy · grace · paused | none today → durable transitions (Phase 7) |
-| entitlement (per feature) | core · trial · paid_addon · not_purchased · administratively_denied · unavailable | plan/subscription today → canonical entitlements (Phase 6) |
+| entitlement (per feature) | core · trial · paid_addon · not_purchased · administratively_denied · unavailable | **`EntitlementResolver` (Phase 6, §5a)**; `Business::hasFeature()` delegates to it |
 | whatsapp_budget | within_allowance · billable · near_cap · blocked_by_limit · direct_billed · unknown | none today → Phase 5 |
 
 **Precedence (highest first):** (1) security / approval / manual suspension / explicit admin prohibition → (2) trial entitlement, only for capabilities that really work → (3) active paid add-on → (4) core → (5) `NOT_PURCHASED` / `UNAVAILABLE` / `ACCESS_PAUSED` with an actionable message. A top-up never overrides (1).
@@ -69,7 +69,20 @@ State machine: `pending → approved` (once) · `pending → rejected` · `appro
 - S-2 A new PAYG approval may still write one compatibility row, but with **amount 0** and never a customer charge. It is not a price, not an invoice, and never shown as "subscription paid".
 - S-3 For the PAYG cohort, `isTrialExpired()` / `isTrialActive()` **ignore subscriptions entirely** (today any active paid subscription disables expiry — `Business.php:71-73`).
 - S-4 Legacy (non-PAYG) businesses keep their historical contract semantics until their cohort is migrated (Phase 10). Their rows are not rewritten to fake trial semantics.
-- S-5 Core PAYG features — including the WhatsApp AI bot — must not depend on a plan/subscription after day 14. Today `Business::isAiEnabled()` calls the plan-based `hasFeature('ai_bot')`; removing or expiring the compatibility subscription would switch the bot off. The canonical entitlement (Phase 6, or an interim core list in Phase 2) must replace that dependency **before** any subscription is removed or expired. `app:check-subscription-expirations` stays unscheduled until then.
+- S-5 Core PAYG features — including the WhatsApp AI bot — must not depend on a plan/subscription after day 14. Today `Business::isAiEnabled()` calls the plan-based `hasFeature('ai_bot')`; removing or expiring the compatibility subscription would switch the bot off. The canonical entitlement (Phase 6, or an interim core list in Phase 2) must replace that dependency **before** any subscription is removed or expired. `app:check-subscription-expirations` stays unscheduled until then. **Implemented (Phase 6):** PAYG `ai_bot` is a core entitlement, and `isAiEnabled()` no longer reads the subscription record or its expiry for PAYG (§5a E-2).
+
+## 5a. Entitlement contract (Phase 6)
+
+- E-1 **One decision.** `EntitlementResolver` is the only entitlement decision; `Business::hasFeature()`, `BusinessAccessPolicy::featureEnabled()/premiumFeatureDenial()`, the AI tools and capabilities, queue workers, `/auth/me`, `/workspace` flags and the SuperAdmin feature table all read it. React only displays it (`entitlements` in `/workspace`, `GET /billing/entitlements`).
+- E-2 **PAYG precedence:** (1) not approved/active → `administratively_denied` (account); (2) unknown or unimplemented feature → `unavailable`; (3) explicit SuperAdmin switch-off → `administratively_denied`; (4) an add-on candidate covered by a *sellable* SKU → `trial` while the trial is active, else `paid_addon` for a paid period covering now, else `not_purchased`; (5) otherwise `core`. A SuperAdmin force-on does not grant a sellable add-on. Plans, subscription tiers and subscription expiry are never inputs.
+- E-3 **Feature catalog** (`FeatureCatalog`): core = order placement, catalog, WhatsApp inbox, Baileys and Meta Cloud connections, WhatsApp AI, analytics, knowledge, menu flyers. Add-on candidates (implemented) = table QR ordering, voice-note ordering: **core until an add-on SKU covering them is approved and sales are enabled** (product decision 2026-11-13). Unavailable = broadcast (not implemented): never enabled, not by the trial, a plan or an override, for any cohort.
+- E-4 **Trial:** the immutable 14-day trial (end-exclusive at `trial_ends_at`) enables every implemented feature; it is the `trial` state only for features of a sellable add-on. It never enables an unavailable feature and never debits a wallet.
+- E-5 **Add-on catalog** (`addon_catalog_versions`, append-only): SKU, version, covered features (add-on candidates only), price (integer paisa), renewal period (days), status draft/approved/retired, effective time, product approval reference. An approved version needs all of them. **Nothing is seeded; no SKU, price or period is invented** (§15.4). Recording terms is not exposed over HTTP.
+- E-6 **Sellable** = `COMMERCIAL_ADDON_PURCHASES_ENABLED` (default **false**) and the latest version approved, in effect, priced > 0 and with a period. Only a sellable SKU turns its features from core into add-on features.
+- E-7 **Purchase / renewal accounting** (`AddonPurchaseService`, refused with `ADDON_PURCHASES_DISABLED` while off): one paid period per call, pinned to the catalog version; the exact price is held and settled on the wallet (`source_type = addon_purchase`) under the wallet row lock, refused when available funds are below it (W-5b); `(business, idempotency_key)` unique, a repeat returns the original period; purchases of one restaurant serialized by a business row lock; a renewal starts at the current period's end (contiguous, unique per business/SKU/start); `business_addon_purchases` is immutable and names its wallet transaction. Only approved PAYG restaurants can buy. No automatic renewal exists.
+- E-8 **No wallet effect** for trial entitlements, core features, Meta usage or any add-on that is not sellable. A paid period bought while sellable stays honoured until it ends.
+- E-9 **Legacy weekly** restaurants keep their plan semantics (`Business::legacyPlanHasFeature`, S-4), reported as `core` / `not_purchased` (source `legacy_plan`) or `administratively_denied`; only an unimplemented feature changes (unavailable). No subscription row is rewritten, backfilled or migrated.
+- E-10 **Billing responses:** `/subscription` reports PAYG as `billing_model: payg`, amount 0, real trial end, `plan: null`, entitlements; a legacy row with its *stored* amount; no row as `status: none` (no invented plan, price or period). `/subscription/plans` is empty for PAYG. `/workspace` `plan` is `payg` for PAYG, and `ai_disabled_reason` is `PREPAID_TOP_UP_REQUIRED` when only the wallet pauses new AI orders.
 
 ## 6. Wallet contract
 
@@ -194,6 +207,7 @@ Enforcement is in Laravel on every entry point (API, public storefront, bots/age
 | `COMMERCIAL_PRICING_NOT_PROVISIONED` | 409 | approval could not provision pricing (business stays pending) | **implemented (Phase 2)** |
 | `COMMISSION_REFUND_NOT_ELIGIBLE` (422), `COMMISSION_ALREADY_REFUNDED` (409, another key), `COMMISSION_REFUND_KEY_REUSED` (409), `COMMISSION_REFUND_ORDER_NOT_FOUND` (404, also for another tenant's order), `COMMISSION_REFUND_FORBIDDEN` (403); same key → 200 with `replayed: true` | | refund rules R-1..R-6 | **implemented (Phase 3)** |
 | `PRICING_UNAVAILABLE` | (status reason) | PAYG after trial but the restaurant's pricing cannot be read; not "top up" | **implemented (Phase 3)** |
+| `ADDON_PURCHASES_DISABLED` / `ADDON_NOT_ELIGIBLE` (403), `ADDON_NOT_PURCHASABLE` (404), `ADDON_IDEMPOTENCY_KEY_REUSED` / `ADDON_PURCHASE_CONFLICT` (409), `ADDON_INSUFFICIENT_FUNDS` (402); same key → 200 with `replayed: true` | | add-on purchase E-7 | **implemented (Phase 6)** |
 
 ## 13. Financial invariants (must hold after every phase)
 
@@ -206,6 +220,7 @@ Enforcement is in Laravel on every entry point (API, public storefront, bots/age
 7. No trial date is changed after approval.
 8. Every money/entitlement-changing admin action records actor, reason, old/new values, effective time.
 9. No wallet debit, hold or charge for Meta/WhatsApp usage, for any billing owner, without a separately approved pass-through policy. (M-3)
+10. No wallet debit for trial entitlements, core features or a non-sellable add-on; an add-on debit is exactly the pinned catalog price, once per idempotency key. (E-7, E-8)
 
 ## 14. Migration and cutover invariants
 
@@ -219,7 +234,7 @@ Enforcement is in Laravel on every entry point (API, public storefront, bots/age
 1. Final default commission (5% suggested) and whether any existing tenant is moved.
 2. Maximum single-order value (abuse guard) and its value.
 3. Grace length (72 h suggested) and exactly which capabilities it covers.
-4. Add-on SKUs and prices (PKR 2,000 / 500 / 999 are hypotheses).
+4. Add-on SKUs and prices (PKR 2,000 / 500 / 999 are hypotheses). Phase 6 built the foundation only: which features each SKU covers, prices, renewal periods, cancellation/refund terms, auto-renewal and the go-live of `COMMERCIAL_ADDON_PURCHASES_ENABLED` are open.
 5. Meta pass-through enablement and disclosure text; billing-owner data source (Phase 5 records it manually per number, SuperAdmin, forward only; default `unknown`).
 6. Retention period for captured Meta billing facts (400 days implemented as the default in Phase 5, minimum 30; still needs privacy sign-off).
 7. Whether `trial_days`/trial-length setting is removed or kept read-only for legacy.
@@ -250,3 +265,4 @@ Enforcement is in Laravel on every entry point (API, public storefront, bots/age
 | M-6, M-8, M-9 | — | `Phase5\…` rate card, contribution, restaurant view, pruning tests — **executable** | 5 ✔ |
 | M-2 evidence, M-3 owner, M-10, M-11 (review) | — | `Phase5\WhatsAppEvidenceReviewTest` (partial, conflicting, duplicated, out-of-order; owner counted without price; coverage states; enrichment and variant limit; fingerprint); Postgres parallel bare/priced same-status events — **executable** | 5 ✔ |
 | §13.9 | — | `Phase5\…::test_meta_usage_never_creates_a_wallet_transaction`; Postgres parallel capture (wallet rows unchanged) — **executable** (invariant, all phases) | 5 ✔ |
+| E-1..E-10 | — | `Phase6\CanonicalEntitlementsTest` (one decision everywhere, PAYG core on a Starter plan, AI independent of subscription expiry, trial boundary, admin denial, unavailable broadcast, legacy plan semantics, honest billing responses, purchases disabled, catalog validation, exact idempotent debit and contiguous renewals); Postgres `PostgresAddonEntitlementConcurrencyTest`; frontend `phase6Entitlements.test.tsx` — **executable** | 6 ✔ |

@@ -11,6 +11,8 @@ use App\Http\Controllers\Api\V1\BusinessWalletAdminController;
 use App\Http\Controllers\Api\V1\WalletTopUpAdminController;
 use App\Http\Controllers\Api\V1\ConversationController;
 use App\Http\Controllers\Api\V1\CustomerController;
+use App\Http\Controllers\Api\V1\EntitlementAdminController;
+use App\Http\Controllers\Api\V1\EntitlementController;
 use App\Http\Controllers\Api\V1\KnowledgeController;
 use App\Http\Controllers\Api\V1\KdsController;
 use App\Http\Controllers\Api\V1\KitchenStationController;
@@ -172,6 +174,9 @@ Route::prefix('v1')->group(function () {
                 Route::post('businesses/{business}/whatsapp-numbers/{phoneNumberId}/billing-owner', [WhatsAppUsageAdminController::class, 'setOwner'])->whereUuid('business')->middleware('throttle:30,1');
                 Route::get('whatsapp-rates', [WhatsAppUsageAdminController::class, 'rates']);
                 Route::post('whatsapp-rates', [WhatsAppUsageAdminController::class, 'recordRate'])->middleware('throttle:60,1');
+                // Phase 6: read-only entitlements and add-on catalog (no catalog writes or sales are exposed).
+                Route::get('businesses/{business}/entitlements', [EntitlementAdminController::class, 'show'])->whereUuid('business');
+                Route::get('addon-catalog', [EntitlementAdminController::class, 'catalog']);
                 Route::get('businesses', [CommercialBillingAdminController::class, 'businesses']);
                 Route::get('statements', [CommercialBillingAdminController::class, 'allStatements']);
                 Route::get('payments', [CommercialBillingAdminController::class, 'payments']);
@@ -257,6 +262,10 @@ Route::prefix('v1')->group(function () {
                 Route::get('orders', [CommercialBillingController::class, 'orders']);
                 // Phase 5: the restaurant's own WhatsApp usage and estimated Meta charges (never charged to the wallet).
                 Route::get('whatsapp-usage', [WhatsAppUsageController::class, 'show']);
+                // Phase 6: canonical feature entitlements and add-ons (purchases refused while COMMERCIAL_ADDON_PURCHASES_ENABLED is off).
+                Route::get('entitlements', [EntitlementController::class, 'index']);
+                Route::get('addons', [EntitlementController::class, 'addons']);
+                Route::post('addons/{sku}/purchase', [EntitlementController::class, 'purchase'])->middleware(['business.role:owner', 'throttle:10,1']);
                 Route::get('orders/{order}', [CommercialBillingController::class, 'order'])->whereUuid('order');
                 Route::get('statements', [CommercialBillingController::class, 'statements']);
                 Route::get('statements/{statement}', [CommercialBillingController::class, 'statement'])->whereUuid('statement');

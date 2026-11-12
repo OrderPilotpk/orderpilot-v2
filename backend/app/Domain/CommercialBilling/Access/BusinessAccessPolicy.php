@@ -3,6 +3,7 @@
 namespace App\Domain\CommercialBilling\Access;
 
 use App\Domain\CommercialBilling\BillingModeService;
+use App\Domain\CommercialBilling\Entitlements\EntitlementResolver;
 use App\Domain\CommercialBilling\Payg\PaygPricingResolver;
 use App\Domain\CommercialBilling\Wallet\WalletService;
 use App\Models\Business;
@@ -41,9 +42,8 @@ class BusinessAccessPolicy
     public const REASON_PRICING_UNAVAILABLE = 'PRICING_UNAVAILABLE';
 
     /**
-     * Features that belong to every approved, active prepaid PAYG restaurant. Prepaid has one pay-as-you-go model, not plan tiers, so
-     * these come with the account: they depend neither on a legacy subscription plan nor on the wallet. The wallet only limits new
-     * paid WhatsApp AI orders. Only an explicit SuperAdmin disable (metadata feature_overrides) takes one away.
+     * Kept for compatibility (Phase 2/3 callers and tests). Since Phase 6 the full core list is FeatureCatalog (TIER_CORE), resolved by
+     * EntitlementResolver; these two remain core there.
      */
     public const PREPAID_CORE_FEATURES = ['analytics', 'knowledge_faqs'];
 
@@ -57,6 +57,7 @@ class BusinessAccessPolicy
         private readonly BillingModeService $modes,
         private readonly WalletService $wallet,
         private readonly PaygPricingResolver $payg,
+        private readonly EntitlementResolver $entitlements,
     ) {}
 
     /** Approved and not suspended: the precondition for everything below. */
@@ -101,25 +102,18 @@ class BusinessAccessPolicy
     }
 
     /**
-     * Why a paid feature is refused right now, or null when it is available. The plan decides first: a restaurant whose plan lacks
-     * the feature is never told that wallet funds would unlock it. Only an expired-trial prepaid restaurant is paused for funds;
-     * an active trial and a weekly restaurant keep exactly the entitlements their plan or override gives them.
+     * Why a feature route is refused right now, or null when it is available. The canonical entitlement decides
+     * (EntitlementResolver, Phase 6): an allowed state (core / trial / paid add-on) passes; not purchased, administratively
+     * denied or unavailable is FEATURE_NOT_ENTITLED. A restaurant that is not approved and active is PREMIUM_ACCESS_RESTRICTED.
+     * The wallet is not an entitlement input: it only gates new paid WhatsApp AI orders (admission floor below).
      */
     public function premiumFeatureDenial(Business $business, string $feature): ?string
     {
         if (! $this->isOperational($business)) {
             return self::DENIED_RESTRICTED;
         }
-        // Core features of an approved prepaid restaurant: available whatever the old plan says and whatever the wallet holds,
-        // unless a SuperAdmin switched that feature off for this restaurant on purpose.
-        if ($this->isPrepaidCoreFeature($business, $feature)) {
-            return $this->explicitlyDisabled($business, $feature) ? self::DENIED_NOT_ENTITLED : null;
-        }
-        if (! $business->hasFeature($feature)) {
-            return self::DENIED_NOT_ENTITLED;
-        }
 
-        return $this->premiumPaused($business) ? self::DENIED_RESTRICTED : null;
+        return $this->entitlements->allows($business, $feature) ? null : self::DENIED_NOT_ENTITLED;
     }
 
     /** Whether this feature is a core feature of this restaurant: it is approved and active, prepaid, and the feature is on the core list. */
@@ -128,29 +122,10 @@ class BusinessAccessPolicy
         return in_array($feature, self::PREPAID_CORE_FEATURES, true) && $this->isOperational($business) && $this->isPrepaid($business);
     }
 
-    /**
-     * The feature flag the dashboard shows for this restaurant. It is the same decision the API enforces, apart from the (separate)
-     * wallet pause of other paid features. A legacy plan that omits a core feature is not an intentional restriction.
-     */
+    /** The feature flag the dashboard shows: exactly the canonical entitlement the API enforces. */
     public function featureEnabled(Business $business, string $feature): bool
     {
-        if ($this->isPrepaidCoreFeature($business, $feature)) {
-            return ! $this->explicitlyDisabled($business, $feature);
-        }
-
-        return $business->hasFeature($feature);
-    }
-
-    /** True only for a deliberate SuperAdmin switch-off stored in the feature overrides, never for something a plan lacks. */
-    private function explicitlyDisabled(Business $business, string $feature): bool
-    {
-        $metadata = $business->metadata;
-        $override = is_array($metadata) ? ($metadata['feature_overrides'][$feature] ?? null) : null;
-        if (is_array($override)) {
-            return ($override['enabled'] ?? null) === false;
-        }
-
-        return $override !== null && ! (bool) $override;
+        return $this->entitlements->allows($business, $feature);
     }
 
     /** An expired-trial prepaid restaurant without enough verified available funds: paid features are paused (operations are not). */

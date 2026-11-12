@@ -111,6 +111,23 @@ export interface Workspace {
   /** Reply sent when a customer sends a voice note (the bot cannot listen to them yet). Empty = built-in text. */
   voiceNoteMessage?: string | null;
   features?: Record<string, boolean>;
+  /** Phase 6: the canonical entitlement of each feature, exactly as Laravel enforces it (display only). */
+  entitlements?: Record<string, FeatureEntitlement>;
+  /** Phase 6: 'payg' (prepaid) or 'legacy_weekly'. */
+  billingModel?: 'payg' | 'legacy_weekly' | null;
+}
+
+/** contract §2: one feature's entitlement state for the open restaurant. */
+export type EntitlementState = 'core' | 'trial' | 'paid_addon' | 'not_purchased' | 'administratively_denied' | 'unavailable';
+
+export interface FeatureEntitlement {
+  feature: string;
+  state: EntitlementState;
+  allowed: boolean;
+  source: string;
+  reason_code: string | null;
+  addon_sku: string | null;
+  ends_at: string | null;
 }
 
 export interface DeliveryQuoteResponse {

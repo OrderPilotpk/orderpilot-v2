@@ -84,6 +84,8 @@ function mapWorkspace(d: any): Workspace {
     aiOnlyDuringOpenHours: d.ai_only_during_open_hours ?? false,
     voiceNoteMessage: d.voice_note_message ?? null,
     features: d.features || { broadcast: false },
+    entitlements: d.entitlements && typeof d.entitlements === 'object' ? d.entitlements : undefined,
+    billingModel: d.billing_model ?? null,
   };
 }
 
