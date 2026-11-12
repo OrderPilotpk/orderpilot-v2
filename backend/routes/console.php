@@ -41,6 +41,15 @@ Schedule::command('whatsapp:prune-gateway-events')
     ->onOneServer()
     ->name('whatsapp-gateway-event-pruning');
 
+// Phase 5: captured Meta billing facts are kept for a bounded period (services.meta.billing_capture_retention_days, default
+// 400), never indefinitely. Only rows older than that are deleted.
+Schedule::command('whatsapp:prune-billing-events')
+    ->dailyAt('02:30')
+    ->timezone(config('app.timezone'))
+    ->withoutOverlapping(30)
+    ->onOneServer()
+    ->name('whatsapp-billing-event-pruning');
+
 Schedule::command('messages:scrub-old')
     ->dailyAt('03:00')
     ->timezone(config('app.timezone'))

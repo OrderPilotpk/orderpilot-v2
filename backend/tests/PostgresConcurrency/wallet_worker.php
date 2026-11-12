@@ -11,8 +11,11 @@ use App\Domain\CommercialBilling\Wallet\WalletOrderLifecycle;
 use App\Domain\CommercialBilling\Wallet\WalletService;
 use App\Domain\CommercialBilling\Wallet\WalletTopUpService;
 use App\Domain\Restaurant\Services\RestaurantOrderActionService;
+use App\Domain\WhatsApp\Billing\WhatsAppBillingOwnershipService;
+use App\Domain\WhatsApp\Services\MetaBillingStatusRecorder;
 use App\Models\Business;
 use App\Models\RestaurantOrder;
+use App\Models\WhatsAppConnection;
 use Carbon\Carbon;
 use Illuminate\Contracts\Console\Kernel;
 use Illuminate\Http\UploadedFile;
@@ -172,6 +175,27 @@ try {
             $done = app(RestaurantOrderActionService::class)->cancel($order, 'Parallel cancellation');
 
             return ['status' => $done->status];
+        })(),
+        // Phase 5: the real capture path for a batch of Meta statuses (capture switched on for this action only).
+        'record_meta_statuses' => (function () use ($payload) {
+            config(['services.meta.billing_capture_enabled' => true]);
+            $connection = WhatsAppConnection::withoutGlobalScopes()->findOrFail($payload['connection_id']);
+            // A large batch arrives as a file (Windows caps a command line at 32K characters), only from the system temp dir.
+            $file = realpath((string) $payload['statuses_file']);
+            if ($file === false || ! str_starts_with($file, realpath(sys_get_temp_dir()).DIRECTORY_SEPARATOR)) {
+                throw new InvalidArgumentException('Refusing a statuses file outside the temp directory.');
+            }
+            $statuses = json_decode((string) file_get_contents($file), true, 512, JSON_THROW_ON_ERROR);
+            $outcomes = array_map(fn (array $status) => app(MetaBillingStatusRecorder::class)->record($connection, $payload['phone_number_id'], $status), $statuses);
+
+            return ['outcomes' => array_count_values($outcomes)];
+        })(),
+        'set_whatsapp_owner' => (function () use ($payload) {
+            $record = app(WhatsAppBillingOwnershipService::class)->set(
+                $payload['business_id'], $payload['phone_number_id'], $payload['owner'], isset($payload['effective_from']) ? Carbon::parse($payload['effective_from']) : null, 'Parallel owner change', $payload['admin_id'],
+            );
+
+            return ['id' => (string) $record->id];
         })(),
         default => throw new InvalidArgumentException('Unknown wallet worker action.'),
     };

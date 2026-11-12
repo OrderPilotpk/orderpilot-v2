@@ -32,6 +32,8 @@ use App\Http\Controllers\Api\V1\StorefrontController;
 use App\Http\Controllers\Api\V1\SubscriptionController;
 use App\Http\Controllers\Api\V1\SuperAdminController;
 use App\Http\Controllers\Api\V1\WhatsAppConnectionController;
+use App\Http\Controllers\Api\V1\WhatsAppUsageAdminController;
+use App\Http\Controllers\Api\V1\WhatsAppUsageController;
 use App\Http\Controllers\Api\V1\WorkspaceController;
 use App\Http\Middleware\EnsureStorefrontTrialActive;
 use App\Http\Middleware\EnsureSuperAdmin;
@@ -163,6 +165,13 @@ Route::prefix('v1')->group(function () {
                 Route::get('contribution/businesses/{business}', [\App\Http\Controllers\Api\V1\RestaurantContributionAdminController::class, 'show'])->whereUuid('business');
                 Route::get('ai-provider-invoices', [\App\Http\Controllers\Api\V1\RestaurantContributionAdminController::class, 'invoices']);
                 Route::post('ai-provider-invoices', [\App\Http\Controllers\Api\V1\RestaurantContributionAdminController::class, 'recordInvoice'])->middleware('throttle:30,1');
+                // Phase 5: WhatsApp usage, who Meta bills per number, and Meta rate cards (SuperAdmin only; nothing is charged).
+                Route::get('whatsapp-usage', [WhatsAppUsageAdminController::class, 'index']);
+                Route::get('whatsapp-usage/businesses/{business}', [WhatsAppUsageAdminController::class, 'show'])->whereUuid('business');
+                Route::get('businesses/{business}/whatsapp-numbers/{phoneNumberId}/billing-owner', [WhatsAppUsageAdminController::class, 'owners'])->whereUuid('business');
+                Route::post('businesses/{business}/whatsapp-numbers/{phoneNumberId}/billing-owner', [WhatsAppUsageAdminController::class, 'setOwner'])->whereUuid('business')->middleware('throttle:30,1');
+                Route::get('whatsapp-rates', [WhatsAppUsageAdminController::class, 'rates']);
+                Route::post('whatsapp-rates', [WhatsAppUsageAdminController::class, 'recordRate'])->middleware('throttle:60,1');
                 Route::get('businesses', [CommercialBillingAdminController::class, 'businesses']);
                 Route::get('statements', [CommercialBillingAdminController::class, 'allStatements']);
                 Route::get('payments', [CommercialBillingAdminController::class, 'payments']);
@@ -246,6 +255,8 @@ Route::prefix('v1')->group(function () {
                 Route::get('overview', [CommercialBillingController::class, 'overview']);
                 Route::get('reminders', [CommercialBillingController::class, 'reminders']);
                 Route::get('orders', [CommercialBillingController::class, 'orders']);
+                // Phase 5: the restaurant's own WhatsApp usage and estimated Meta charges (never charged to the wallet).
+                Route::get('whatsapp-usage', [WhatsAppUsageController::class, 'show']);
                 Route::get('orders/{order}', [CommercialBillingController::class, 'order'])->whereUuid('order');
                 Route::get('statements', [CommercialBillingController::class, 'statements']);
                 Route::get('statements/{statement}', [CommercialBillingController::class, 'statement'])->whereUuid('statement');

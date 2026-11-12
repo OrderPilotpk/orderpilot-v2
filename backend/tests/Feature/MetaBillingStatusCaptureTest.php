@@ -103,14 +103,16 @@ class MetaBillingStatusCaptureTest extends TestCase
         $this->assertSame(WhatsAppMessageBillingEvent::CAPTURE_VERSION, $event->capture_version);
 
         $this->assertSame(64, strlen((string) $event->recipient_hash));
+        $this->assertSame('92', $event->recipient_country_code, 'Phase 5: the market (calling code) is kept, never the number');
         $this->assertStringNotContainsString(self::RECIPIENT, json_encode($event->getAttributes()));
-        $this->assertSame(
-            ['id', 'business_id', 'whatsapp_connection_id', 'phone_number_id', 'provider_message_id', 'status', 'provider_status_at', 'billable', 'pricing_model',
-                'pricing_category', 'pricing_type', 'conversation_id', 'conversation_origin_type', 'conversation_expires_at', 'recipient_hash', 'error_codes',
-                'capture_version', 'received_at'],
-            Schema::getColumnListing('whatsapp_message_billing_events'),
-            'no column may hold message content, names or amounts',
-        );
+        // The set of columns, not their order (an added column lands last on SQLite, which ignores ->after()).
+        $expected = ['id', 'business_id', 'whatsapp_connection_id', 'phone_number_id', 'provider_message_id', 'status', 'provider_status_at', 'billable', 'pricing_model',
+            'pricing_category', 'pricing_type', 'conversation_id', 'conversation_origin_type', 'conversation_expires_at', 'recipient_hash', 'recipient_country_code', 'error_codes',
+            'capture_version', 'received_at'];
+        $actual = Schema::getColumnListing('whatsapp_message_billing_events');
+        sort($expected);
+        sort($actual);
+        $this->assertSame($expected, $actual, 'no column may hold message content, names or amounts');
     }
 
     public function test_retries_are_deduplicated_and_each_status_is_kept_once(): void

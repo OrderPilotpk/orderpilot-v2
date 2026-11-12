@@ -137,17 +137,28 @@ State machine: `pending → approved` (once) · `pending → rejected` · `appro
   - **Totals** are kept per model.
   - `ai_cost.all_captured_managed_costs_resolved` means every captured OrderPilot-paid call has a resolved PKR cost. It is not invoice verification.
   - `managed_tokens` counts OrderPilot-paid calls only; `restaurant_paid_tokens` (BYOK) is reported apart.
-  - Meta messaging, other direct costs and overhead are excluded; this is not profit. Wallet top-ups are reported beside it, never as revenue.
+  - Meta messaging is a separate, labelled step from Phase 5 (`contribution_after_ai_and_meta`, M-8); other direct costs and overhead are excluded; this is not profit. Wallet top-ups are reported beside it, never as revenue.
   - Each restaurant's AI cost is rounded half-up to paisa once, and totals are sums of the rounded rows.
   - Endpoints: `GET /api/v1/superadmin/commercial-billing/contribution`, `…/contribution/businesses/{business}`, `GET|POST …/ai-provider-invoices`.
 
 ## 10. Meta / WhatsApp usage contract (D7 first, metering later)
 
 - M-1 **Now (Track B, capture only):** from signed Meta Cloud webhooks, persist the minimal normalized billing facts of each status — provider message id, status, phone-number id, business, connection, `pricing.billable`, `pricing.pricing_model`, `pricing.category`, `pricing.type`, `conversation.id/origin.type/expiration`, provider timestamp — with no message text, no customer name, no full recipient number (hash only). Duplicates are idempotent; statuses arriving before the message row exists are still captured. These rows are kept beyond the 14-day gateway-audit cleanup under their own retention rule. No charges, rates or allowance logic.
-- M-2 **Later (Phase 5):** the 1,000 free **service** messages are per **WhatsApp business phone number per Meta billing month** — not per restaurant, not templates. Templates follow their own category/market rates. Count chargeable messages on delivery or provider-confirmed billability, never on "sent". Incoming messages are never outbound billable.
-- M-3 **Billing owner:** if Meta bills the restaurant directly, OrderPilot shows usage only and never debits the wallet. Only an OrderPilot-billed number may be passed through at cost, if the signed commercial policy enables it. Unknown ownership never auto-debits.
+- M-2 **Phase 5 (built):** the 1,000 free **service** messages are per **WhatsApp business phone number per calendar month (UTC)** — not per restaurant, not templates. The allowance is counted from the 1st of the month even when a report starts mid-month (`services.meta.free_service_messages_per_number_month`, default 1000). Templates follow their own category/market rates. Incoming messages are never outbound billable.
+  - **Evidence, not attempts.** A message counts only from captured Meta status facts (M-1): it is *delivered* if any `delivered` or `read` status exists for it, at the **earliest** such provider time; that time decides its month. `sent` alone, a send attempt in `messages`, or a `failed` status never counts as delivered (`failed` without a delivery is reported as `failed_not_delivered`).
+  - **One message, one count.** Facts are consolidated per (business, provider message id). Duplicates, retries, delayed and out-of-order statuses never count twice. Pricing is read from the `delivered` status, else `read`, `sent`, `failed`.
+  - **Free vs billable is Meta's own flag.** `billable: false` is free (reported by `pricing.type`, e.g. `free_customer_service`); `true` is billable; missing is `unknown_pricing` (never assumed free or billable). Categories: Meta's `pricing.category` (`service`, `utility`, `marketing`, `authentication`, `authentication_international`), else `unknown`.
+  - **Cross-check, never correction.** Where the allowance and Meta's flag disagree, it is reported (`mismatches.billable_within_free_allowance`, `mismatches.free_beyond_allowance`) and Meta's flag stays the evidence.
+- M-3 **Billing owner:** if Meta bills the restaurant directly, OrderPilot shows usage only and never debits the wallet. Only an OrderPilot-billed number may be passed through at cost, if the signed commercial policy enables it. Unknown ownership never auto-debits. **Phase 5:** no pass-through exists (no policy is signed); nothing is debited for any owner.
+  - Ownership is recorded per WhatsApp phone-number id (`whatsapp_number_billing_owners`, append-only): `restaurant_direct`, `orderpilot` or `unknown`, with effective time, reason (3–500 chars) and SuperAdmin actor. A number with no record is `unknown`.
+  - Changes are **forward only** (an effective time more than 5 minutes in the past is refused, 422 `WHATSAPP_BILLING_OWNER_RETROACTIVE`), each later than the current record (409 `…_NOT_LATER`), and only for a number connected to that restaurant (404 `…_NUMBER_NOT_FOUND`). Concurrent writers are serialized per number. Past usage is never re-attributed.
+  - A message's owner is the record in force at its delivery time.
 - M-4 Meta Cloud allowance rules are never applied to Baileys connections.
 - M-5 Usage shown to customers is labelled *estimated* until reconciled with provider billing.
+- M-6 **Estimated Meta cost (Phase 5).** Only for delivered, Meta-billable messages: the rate in force at delivery for (market, category) from the append-only rate card (`whatsapp_rate_versions`: market = recipient's calling code, category, currency, rate per message, effective time, source reference; SuperAdmin, unique per market/category/effective time). The rate versions used are listed as evidence. A missing market or rate is counted as unresolved and the figure is `estimated_complete: false`; it is never 0. Non-PKR estimates are converted with the FX snapshot in force at delivery (unconverted messages are counted, never dropped). Estimates are never invoice-verified (`invoice_verified: false`); Meta invoice reconciliation is not built.
+- M-7 **Who bears it.** Only messages on `orderpilot`-owned numbers are an OrderPilot cost (`orderpilot_borne`). Direct-billed numbers are shown, never an OrderPilot cost. Unknown-owner billable messages are counted (`unknown_owner_billable_messages`), never attributed to anyone (fail closed).
+- M-8 **Reporting.** Restaurant: `GET /api/v1/billing/whatsapp-usage` — its own numbers only: delivered by category, free/billable, unknown pricing, allowance used, estimated Meta charges by currency, who Meta bills (`you_directly`/`orderpilot`/`not_confirmed`), `charged_to_wallet: false`; never OrderPilot cost or margin. SuperAdmin: `GET …/superadmin/commercial-billing/whatsapp-usage[/businesses/{business}]`, `GET|POST …/businesses/{business}/whatsapp-numbers/{phoneNumberId}/billing-owner`, `GET|POST …/whatsapp-rates`. The contribution report adds `meta_cost` and, for PAYG, `contribution_after_ai_and_meta` (the AI-only `contribution` is unchanged).
+- M-9 **Retention.** Captured billing facts are deleted when received more than `services.meta.billing_capture_retention_days` ago (default **400**, minimum 30; daily `whatsapp:prune-billing-events`, `--dry-run` available). The rows hold no message text, names or full numbers (recipient HMAC hash + calling code only). 400 days is a **proposal** pending privacy sign-off (§15).
 
 ## 11. Access-control contract (launch target, plan §4.2)
 
@@ -190,6 +201,7 @@ Enforcement is in Laravel on every entry point (API, public storefront, bots/age
 6. No pricing snapshot, settled entry or historical wallet row is mutated; corrections are new rows.
 7. No trial date is changed after approval.
 8. Every money/entitlement-changing admin action records actor, reason, old/new values, effective time.
+9. No wallet debit, hold or charge for Meta/WhatsApp usage, for any billing owner, without a separately approved pass-through policy. (M-3)
 
 ## 14. Migration and cutover invariants
 
@@ -204,9 +216,10 @@ Enforcement is in Laravel on every entry point (API, public storefront, bots/age
 2. Maximum single-order value (abuse guard) and its value.
 3. Grace length (72 h suggested) and exactly which capabilities it covers.
 4. Add-on SKUs and prices (PKR 2,000 / 500 / 999 are hypotheses).
-5. Meta pass-through enablement and disclosure text; billing-owner data source.
-6. Retention period for captured Meta billing facts (Track B proposes 400 days; needs privacy sign-off).
+5. Meta pass-through enablement and disclosure text; billing-owner data source (Phase 5 records it manually per number, SuperAdmin, forward only; default `unknown`).
+6. Retention period for captured Meta billing facts (400 days implemented as the default in Phase 5, minimum 30; still needs privacy sign-off).
 7. Whether `trial_days`/trial-length setting is removed or kept read-only for legacy.
+8. Meta billing month: Phase 5 uses the UTC calendar month; confirm against Meta's billing timezone for each WABA (staging evidence).
 
 ## 16. Traceability
 
@@ -228,3 +241,7 @@ Enforcement is in Laravel on every entry point (API, public storefront, bots/age
 | A-4 | `test_legacy_managed_ai_runtime_is_always_authorized` | — (design pending) | 4/7 |
 | §11 grace | `test_legacy_expired_unfunded_prepaid_storefront_stays_open` | `test_target_t15_storefront_pauses_after_grace` | 7 |
 | M-1 (D7) | Track B branch tests (`MetaBillingStatusCaptureTest`) | — | Track B |
+| M-2 | — | `Phase5\WhatsAppUsageMeteringTest` (evidence not attempts, duplicates/out-of-order, allowance per number and month, mismatches, month end-exclusive); Postgres `PostgresWhatsAppMeteringTest` (parallel retries, 1,000/1,001 and month boundary) — **executable** | 5 ✔ |
+| M-3, M-7 | — | `Phase5\…::test_only_orderpilot_billed_numbers_are_an_orderpilot_cost_and_unknown_fails_closed`, `…_ownership_is_forward_only_tenant_checked_and_superadmin_only`; Postgres parallel owner changes — **executable** | 5 ✔ |
+| M-6, M-8, M-9 | — | `Phase5\…` rate card, contribution, restaurant view, pruning tests — **executable** | 5 ✔ |
+| §13.9 | — | `Phase5\…::test_meta_usage_never_creates_a_wallet_transaction`; Postgres parallel capture (wallet rows unchanged) — **executable** (invariant, all phases) | 5 ✔ |

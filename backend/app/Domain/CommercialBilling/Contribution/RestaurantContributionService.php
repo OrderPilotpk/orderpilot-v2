@@ -6,6 +6,7 @@ use App\Domain\AI\Pricing\DecimalMath;
 use App\Domain\CommercialBilling\BillingModeService;
 use App\Domain\CommercialBilling\CommercialMoney;
 use App\Domain\CommercialBilling\Wallet\WalletService;
+use App\Domain\WhatsApp\Billing\WhatsAppUsageLedger;
 use App\Models\BillingAdjustment;
 use App\Models\Business;
 use App\Models\OrderBillingEntry;
@@ -49,7 +50,11 @@ final class RestaurantContributionService
 
     public const EXCLUDED_MIXED = 'MIXED_BILLING_IN_PERIOD';
 
-    public function __construct(private readonly AiProviderCostLedger $ai, private readonly BillingModeService $modes) {}
+    public function __construct(
+        private readonly AiProviderCostLedger $ai,
+        private readonly BillingModeService $modes,
+        private readonly WhatsAppUsageLedger $meta,
+    ) {}
 
     /** @return array{period: array<string, string>, rows: list<array<string, mixed>>, totals: array<string, mixed>, notes: array<string, string>} */
     public function forPeriod(CarbonInterface $start, CarbonInterface $end, ?string $businessId = null): array
@@ -59,9 +64,10 @@ final class RestaurantContributionService
         $adjustments = $this->weeklyAdjustments($start, $end, $businessId);
         $topUps = $this->netTopUps($start, $end, $businessId);
         $ai = $this->ai->summarize($start, $end, $businessId);
+        $meta = $this->meta->summarize($start, $end, $businessId);
 
         $ids = array_values(array_unique(array_merge(
-            array_keys($paygGross), array_keys($weeklyGross), array_keys($refunded), array_keys($adjustments), array_keys($topUps), array_keys($ai),
+            array_keys($paygGross), array_keys($weeklyGross), array_keys($refunded), array_keys($adjustments), array_keys($topUps), array_keys($ai), array_keys($meta),
         )));
         $names = Business::withTrashed()->whereIn('id', $ids)->pluck('name', 'id')->all();
 
@@ -75,7 +81,7 @@ final class RestaurantContributionService
                 $hasPayg => 'payg',
                 default => $this->modes->isPrepaid($id) ? 'payg' : 'weekly',
             };
-            $rows[] = $this->row($id, $names[$id] ?? null, $model, $paygGross[$id] ?? 0, $refunded[$id] ?? 0, $weeklyGross[$id] ?? 0, $adjustments[$id] ?? null, $topUps[$id] ?? 0, $ai[$id] ?? null);
+            $rows[] = $this->row($id, $names[$id] ?? null, $model, $paygGross[$id] ?? 0, $refunded[$id] ?? 0, $weeklyGross[$id] ?? 0, $adjustments[$id] ?? null, $topUps[$id] ?? 0, $ai[$id] ?? null, $meta[$id] ?? null);
         }
         usort($rows, fn (array $a, array $b) => [$a['contribution']['minor'] === null ? 1 : 0, $a['contribution']['minor'] ?? 0, (string) $a['business']['name']]
             <=> [$b['contribution']['minor'] === null ? 1 : 0, $b['contribution']['minor'] ?? 0, (string) $b['business']['name']]);
@@ -90,6 +96,7 @@ final class RestaurantContributionService
                 'ai_cost_basis' => 'estimated',
                 'ai_cost_basis_detail' => 'Provider usage × provider price catalog × historical FX per call. "all_captured_managed_costs_resolved" means every captured OrderPilot-paid call has a PKR cost; it is not provider-invoice verification. Provider invoices are platform-level (see ai-provider-invoices) and are not allocated to restaurants.',
                 'tokens' => 'managed_tokens: OrderPilot-paid calls only. restaurant_paid_tokens: BYOK calls (no OrderPilot cost).',
+                'meta_cost' => 'Estimated Meta cost of delivered, Meta-billable messages on numbers Meta bills ORDERPILOT for (rate card × recipient market × category; PKR via historical FX). Direct-billed numbers are never an OrderPilot cost; unknown-owner numbers are counted, never attributed. Not invoice-verified. Never charged to a restaurant.',
                 'commission_period' => 'Gross by order completion time; refunds and weekly adjustments by the time they were recorded.',
                 'ai_period' => 'By the time of each AI call; a cost resolved later lands in the call\'s own period.',
                 'wallet_topups' => 'Restaurant money received (a liability), never revenue; not part of contribution.',
@@ -98,7 +105,7 @@ final class RestaurantContributionService
     }
 
     /** @return array<string, mixed> */
-    private function row(string $id, ?string $name, string $model, int $paygGrossMinor, int $refundedMinor, int $weeklyGrossMinor, ?array $adjustments, int $topUpsMinor, ?array $ai): array
+    private function row(string $id, ?string $name, string $model, int $paygGrossMinor, int $refundedMinor, int $weeklyGrossMinor, ?array $adjustments, int $topUpsMinor, ?array $ai, ?array $meta = null): array
     {
         $ai ??= ['calls' => 0, 'failed_calls' => 0, 'resolved' => ['calls' => 0, 'cost_usd' => '0', 'cost_pkr' => '0'], 'unconverted' => ['calls' => 0, 'cost_usd' => '0'],
             'unpriced' => ['calls' => 0], 'no_usage' => ['calls' => 0], 'metering_incomplete' => ['calls' => 0], 'byok' => ['calls' => 0],
@@ -108,6 +115,11 @@ final class RestaurantContributionService
         $paygNetMinor = $paygGrossMinor - $refundedMinor;
         $adjustmentMinor = (int) ($adjustments['minor'] ?? 0);
         $resolved = $ai['all_captured_managed_costs_resolved'];
+        // Phase 5: Meta cost is OrderPilot's expense ONLY for numbers Meta bills OrderPilot for. Direct-billed numbers never are;
+        // unknown-owner numbers are counted, never attributed (fail closed). Estimated from captured evidence and rate cards.
+        $meta ??= ['orderpilot_borne' => ['estimated_pkr' => '0', 'unconverted_messages' => 0], 'unknown_owner_billable_messages' => 0, 'unresolved_messages' => 0, 'numbers' => []];
+        $metaMinor = DecimalMath::toMinorUnitsHalfUp($meta['orderpilot_borne']['estimated_pkr']);
+        $metaResolved = $meta['orderpilot_borne']['unconverted_messages'] === 0 && $meta['unknown_owner_billable_messages'] === 0 && $meta['unresolved_messages'] === 0;
 
         $contribution = $model === 'payg'
             ? $this->money($paygNetMinor - $aiMinor) + ['excluded' => false, 'exclusion_reason' => null, 'ai_costs_resolved' => $resolved, 'label' => self::LABEL]
@@ -145,6 +157,19 @@ final class RestaurantContributionService
                 'by_model' => array_map(fn (array $m) => $m + ['resolved_cost' => $this->money(DecimalMath::toMinorUnitsHalfUp($m['resolved_cost_pkr']))], $ai['by_model']),
             ],
             'contribution' => $contribution,
+            'meta_cost' => [
+                'basis' => 'estimated', 'invoice_verified' => false,
+                'orderpilot_borne_estimated' => $this->money($metaMinor),
+                'orderpilot_borne_pkr_exact' => DecimalMath::normalize($meta['orderpilot_borne']['estimated_pkr']),
+                'orderpilot_borne_unconverted_messages' => $meta['orderpilot_borne']['unconverted_messages'],
+                'unknown_owner_billable_messages' => $meta['unknown_owner_billable_messages'],
+                'unresolved_messages' => $meta['unresolved_messages'],
+                'numbers' => count($meta['numbers']),
+                'all_evidence_resolved' => $metaResolved,
+            ],
+            'contribution_after_ai_and_meta' => $model === 'payg'
+                ? $this->money($paygNetMinor - $aiMinor - $metaMinor) + ['excluded' => false, 'exclusion_reason' => null, 'costs_resolved' => $resolved && $metaResolved]
+                : ['minor' => null, 'formatted' => null, 'currency' => 'PKR', 'excluded' => true, 'exclusion_reason' => $contribution['exclusion_reason'], 'costs_resolved' => $resolved && $metaResolved],
             'wallet_topups_received' => $this->money($topUpsMinor),
         ];
     }
@@ -167,6 +192,10 @@ final class RestaurantContributionService
                 'net' => $this->money($sum($payg, fn ($r) => $r['commission']['payg']['net']['minor'])),
                 'ai_cost_estimated' => $this->money($sum($payg, fn ($r) => $r['ai_cost']['estimated']['minor'])),
                 'contribution' => $this->money($sum($payg, fn ($r) => $r['contribution']['minor'])) + ['ai_costs_resolved' => $allResolved($payg), 'label' => self::LABEL],
+                'meta_cost_orderpilot_borne_estimated' => $this->money($sum($payg, fn ($r) => $r['meta_cost']['orderpilot_borne_estimated']['minor'])),
+                'contribution_after_ai_and_meta' => $this->money($sum($payg, fn ($r) => $r['contribution_after_ai_and_meta']['minor'])) + [
+                    'costs_resolved' => array_reduce($payg, fn (bool $c, array $r) => $c && $r['contribution_after_ai_and_meta']['costs_resolved'], true),
+                ],
             ],
             'weekly' => [
                 'restaurants' => count($weekly),

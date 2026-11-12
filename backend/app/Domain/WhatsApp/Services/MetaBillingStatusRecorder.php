@@ -2,6 +2,7 @@
 
 namespace App\Domain\WhatsApp\Services;
 
+use App\Domain\WhatsApp\Billing\CallingCode;
 use App\Models\WhatsAppConnection;
 use App\Models\WhatsAppMessageBillingEvent;
 use Carbon\CarbonImmutable;
@@ -70,6 +71,8 @@ final class MetaBillingStatusRecorder
             'conversation_origin_type' => $this->string($origin['type'] ?? null, 64),
             'conversation_expires_at' => $this->timestamp($conversation['expiration_timestamp'] ?? null),
             'recipient_hash' => $this->recipientHash($status['recipient_id'] ?? null),
+            // Phase 5: the market Meta prices the message in (calling code only, e.g. "92"), never the number itself.
+            'recipient_country_code' => CallingCode::of(is_string($status['recipient_id'] ?? null) ? $status['recipient_id'] : null),
             'error_codes' => $this->errorCodes($status['errors'] ?? null),
             'capture_version' => WhatsAppMessageBillingEvent::CAPTURE_VERSION,
             'received_at' => now(),
