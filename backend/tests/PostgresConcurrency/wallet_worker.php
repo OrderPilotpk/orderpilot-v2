@@ -1,17 +1,25 @@
 <?php
 
+use App\Domain\Business\Services\BusinessApprovalService;
 use App\Domain\CommercialBilling\BillingModeService;
 use App\Domain\CommercialBilling\CommercialPaymentService;
+use App\Domain\CommercialBilling\Contribution\AiProviderInvoiceService;
 use App\Domain\CommercialBilling\Payg\PaygPricingResolver;
 use App\Domain\CommercialBilling\Payg\PaygPricingSettingsService;
+use App\Domain\CommercialBilling\Wallet\CommissionRefundService;
 use App\Domain\CommercialBilling\Wallet\WalletOrderLifecycle;
 use App\Domain\CommercialBilling\Wallet\WalletService;
 use App\Domain\CommercialBilling\Wallet\WalletTopUpService;
 use App\Domain\Restaurant\Services\RestaurantOrderActionService;
+use App\Domain\WhatsApp\Billing\WhatsAppBillingOwnershipService;
+use App\Domain\WhatsApp\Services\MetaBillingStatusRecorder;
 use App\Models\Business;
 use App\Models\RestaurantOrder;
+use App\Models\WhatsAppConnection;
+use Carbon\Carbon;
 use Illuminate\Contracts\Console\Kernel;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
@@ -31,6 +39,16 @@ if (config('database.default') !== 'pgsql' || config('database.connections.pgsql
 [$script, $encoded, $barrier, $expected] = array_pad($argv, 4, null);
 $payload = json_decode(base64_decode((string) $encoded), true, 512, JSON_THROW_ON_ERROR);
 $expected = (int) $expected;
+
+// A job may switch commercial billing settings for its own process (e.g. the Phase 3 commission terms). Only that namespace.
+foreach ((array) ($payload['config'] ?? []) as $key => $value) {
+    if (! str_starts_with((string) $key, 'commercial_billing.')) {
+        fwrite(STDERR, 'Refusing a non-commercial-billing config key.
+');
+        exit(2);
+    }
+    config([$key => $value]);
+}
 
 // Every worker announces itself and waits until all of them are here, so the operations really start together.
 DB::table('wallet_worker_barriers')->insert(['barrier' => $barrier, 'worker_id' => (string) Str::uuid(), 'created_at' => now()]);
@@ -64,6 +82,14 @@ try {
             $out = $wallet->resize($payload['business_id'], 'restaurant_order', $payload['source_id'], (int) $payload['amount_minor'], $payload['key']);
 
             return ['transaction_id' => $out['transaction']->id];
+        })(),
+        'approve_business' => (function () use ($payload) {
+            $result = app(BusinessApprovalService::class)->approve($payload['business_id'], [], $payload['admin_id']);
+
+            return ['approval_status' => $result->business->approval_status, 'trial_ends_at' => $result->business->trial_ends_at?->toIso8601String(), 'pricing' => $result->pricing];
+        })(),
+        'reject_business' => (function () use ($payload) {
+            return ['approval_status' => app(BusinessApprovalService::class)->reject($payload['business_id'])->approval_status];
         })(),
         'verify_topup' => (function () use ($payload) {
             $topUp = app(WalletTopUpService::class)->verify($payload['topup_id'], $payload['admin_id']);
@@ -118,6 +144,26 @@ try {
 
             return ['reservation_id' => $out['reservation']->id ?? null];
         })(),
+        'financialize_ai_calls' => (function () {
+            Artisan::call('ai:financialize-provider-calls');
+
+            return ['output' => trim(Artisan::output())];
+        })(),
+        'record_ai_invoice' => (function () use ($payload) {
+            $record = app(AiProviderInvoiceService::class)->record(
+                $payload['provider'], Carbon::parse($payload['period_start']), Carbon::parse($payload['period_end']),
+                $payload['amount_usd'], $payload['reference'], null, $payload['admin_id'], $payload['supersedes_id'] ?? null,
+            );
+
+            return ['id' => (string) $record->id];
+        })(),
+        'refund_commission' => (function () use ($payload) {
+            $result = app(CommissionRefundService::class)->refund(
+                $payload['business_id'], $payload['order_id'], 'incorrect_charge', 'Parallel refund', $payload['key'], $payload['admin_id'],
+            );
+
+            return ['reversal_transaction_id' => $result->reversalTransactionId, 'replayed' => $result->replayed];
+        })(),
         'complete_order' => (function () use ($payload) {
             $order = RestaurantOrder::withoutGlobalScopes()->findOrFail($payload['order_id']);
             $done = app(RestaurantOrderActionService::class)->complete($order);
@@ -129,6 +175,27 @@ try {
             $done = app(RestaurantOrderActionService::class)->cancel($order, 'Parallel cancellation');
 
             return ['status' => $done->status];
+        })(),
+        // Phase 5: the real capture path for a batch of Meta statuses (capture switched on for this action only).
+        'record_meta_statuses' => (function () use ($payload) {
+            config(['services.meta.billing_capture_enabled' => true]);
+            $connection = WhatsAppConnection::withoutGlobalScopes()->findOrFail($payload['connection_id']);
+            // A large batch arrives as a file (Windows caps a command line at 32K characters), only from the system temp dir.
+            $file = realpath((string) $payload['statuses_file']);
+            if ($file === false || ! str_starts_with($file, realpath(sys_get_temp_dir()).DIRECTORY_SEPARATOR)) {
+                throw new InvalidArgumentException('Refusing a statuses file outside the temp directory.');
+            }
+            $statuses = json_decode((string) file_get_contents($file), true, 512, JSON_THROW_ON_ERROR);
+            $outcomes = array_map(fn (array $status) => app(MetaBillingStatusRecorder::class)->record($connection, $payload['phone_number_id'], $status), $statuses);
+
+            return ['outcomes' => array_count_values($outcomes)];
+        })(),
+        'set_whatsapp_owner' => (function () use ($payload) {
+            $record = app(WhatsAppBillingOwnershipService::class)->set(
+                $payload['business_id'], $payload['phone_number_id'], $payload['owner'], isset($payload['effective_from']) ? Carbon::parse($payload['effective_from']) : null, 'Parallel owner change', $payload['admin_id'],
+            );
+
+            return ['id' => (string) $record->id];
         })(),
         default => throw new InvalidArgumentException('Unknown wallet worker action.'),
     };

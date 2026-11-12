@@ -4,17 +4,22 @@ namespace Tests\Feature;
 
 use App\Models\Business;
 use App\Models\User;
+use Database\Seeders\PlanSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Tests\Support\ConfiguresCommercialPricingTemplate;
 use Tests\TestCase;
 
 class TrialAndApprovalTest extends TestCase
 {
+    use ConfiguresCommercialPricingTemplate;
     use RefreshDatabase;
 
     protected function setUp(): void
     {
         parent::setUp();
-        $this->seed(\Database\Seeders\PlanSeeder::class);
+        $this->seed(PlanSeeder::class);
+        // Weekly (legacy) approvals must be able to price the restaurant, or they are refused (Phase 2, T03).
+        $this->configureWeeklyPricingTemplate();
     }
 
     public function test_self_signup_creates_pending_business_and_blocks_direct_login(): void
@@ -135,9 +140,8 @@ class TrialAndApprovalTest extends TestCase
         $business = Business::where('name', 'Expired Diner')->first();
         $this->actingAs($superAdmin)->postJson("/api/v1/superadmin/businesses/{$business->id}/approve");
 
-        // Manually simulate trial expiration (set trial_ends_at 4 days ago)
-        $business->trial_ends_at = now()->subDays(4);
-        $business->save();
+        // Let the 14-day trial run out (trial dates are final after approval, so time moves instead of the date).
+        $this->travel(15)->days();
 
         // Verify owner's email so login can reach the trial check
         User::where('email', 'expired@test.com')->update(['email_verified_at' => now()]);
@@ -207,9 +211,8 @@ class TrialAndApprovalTest extends TestCase
     {
         $superAdmin = User::factory()->create(['is_superadmin' => true]);
         $business = $this->pendingBusiness('Message Diner', 'message@test.com');
-        $this->actingAs($superAdmin)->postJson("/api/v1/superadmin/businesses/{$business->id}/approve");
-        $business->trial_ends_at = now()->subDay();
-        $business->save();
+        $this->actingAs($superAdmin)->postJson("/api/v1/superadmin/businesses/{$business->id}/approve")->assertOk();
+        $this->travel(15)->days();
         User::where('email', 'message@test.com')->update(['email_verified_at' => now()]);
 
         $res = $this->postJson('/api/v1/auth/login', ['email' => 'message@test.com', 'password' => 'Password123!']);

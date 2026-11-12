@@ -11,10 +11,12 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Str;
+use Tests\Support\ConfiguresCommercialPricingTemplate;
 use Tests\TestCase;
 
 class AuthTest extends TestCase
 {
+    use ConfiguresCommercialPricingTemplate;
     use RefreshDatabase;
 
     public function test_user_can_signup_and_receives_pending_approval_notice(): void
@@ -1150,6 +1152,7 @@ class AuthTest extends TestCase
         ]);
 
         $admin = User::factory()->create(['is_superadmin' => true]);
+        $this->configureWeeklyPricingTemplate(); // an active weekly business must be priced (Phase 2, T03)
         $adminCreateResponse = $this->actingAs($admin)
             ->postJson('/api/v1/superadmin/businesses', [
                 'name' => 'Admin Created Owner',

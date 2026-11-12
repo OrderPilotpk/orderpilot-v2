@@ -22,6 +22,17 @@ class CommercialAuditRecord extends Model
         return ['old_values' => 'array', 'new_values' => 'array'];
     }
 
+    /**
+     * An audit record is written once and never changed (Phase 3: commission refunds rely on it). Nothing in the application
+     * updates one; a tenant purge removes them through the foreign key, which this does not affect.
+     */
+    protected static function booted(): void
+    {
+        static::updating(function (): void {
+            throw new \LogicException('COMMERCIAL_AUDIT_IMMUTABLE: A commercial audit record cannot be changed.');
+        });
+    }
+
     public function business(): BelongsTo
     {
         return $this->belongsTo(Business::class);

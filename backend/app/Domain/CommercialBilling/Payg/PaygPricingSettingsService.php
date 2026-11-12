@@ -4,6 +4,7 @@ namespace App\Domain\CommercialBilling\Payg;
 
 use App\Domain\CommercialBilling\CommercialAccountingException;
 use App\Domain\CommercialBilling\CommercialPlatformPolicyAuditService;
+use App\Models\BusinessBillingPricingVersion;
 use App\Models\PaygPricingSetting;
 use App\Models\User;
 use Carbon\CarbonInterface;
@@ -26,7 +27,11 @@ final class PaygPricingSettingsService
     /** What PAYG bills at launch: completed WhatsApp AI orders only. QR and web ordering are free. */
     public const BILLABLE_SOURCES = ['whatsapp_ai'];
 
-    public const ELIGIBLE_COMPONENTS = ['items', 'delivery'];
+    /** The original basis: items + delivery, after discount. Every price built before Phase 3 keeps it. */
+    public const LAUNCH_ELIGIBLE_COMPONENTS = ['items', 'delivery'];
+
+    /** Phase 3 basis (D2): the discounted items subtotal only; delivery, taxes and tips are not charged. */
+    public const ITEMS_ONLY_COMPONENTS = ['items'];
 
     public const DISCOUNT_TREATMENT = 'after_discount';
 
@@ -42,14 +47,34 @@ final class PaygPricingSettingsService
 
     public function __construct(private readonly CommercialPlatformPolicyAuditService $audit) {}
 
-    /** The approved launch defaults, used while no SuperAdmin version exists. */
+    /** Whether the Phase 3 commission terms (5%, items only, no per-order maximum) are switched on. Off by default. */
+    public function commissionV2Enabled(): bool
+    {
+        return (bool) config('commercial_billing.payg_commission_v2', false);
+    }
+
+    /**
+     * The built-in terms, used while no SuperAdmin version exists: the Phase 3 terms when switched on, otherwise the original
+     * launch terms. Either way their id is null, so a restaurant already priced from built-in terms keeps its price when the
+     * switch changes (PaygPricingResolver refreshes a price only when a different SAVED version takes effect).
+     */
     public function defaults(): PaygPricingTerms
     {
-        $d = (array) config('commercial_billing.payg_defaults', []);
+        $v2 = $this->commissionV2Enabled();
+        $d = (array) config($v2 ? 'commercial_billing.payg_defaults' : 'commercial_billing.payg_launch_defaults', []);
+        $cap = array_key_exists('max_fee_minor', $d) ? $d['max_fee_minor'] : ($v2 ? null : 7500);
 
         return new PaygPricingTerms(
-            null, 0, (int) ($d['commission_basis_points'] ?? 300), (int) ($d['max_fee_minor'] ?? 7500), (int) ($d['minimum_topup_minor'] ?? 50000), null,
+            null, 0, (int) ($d['commission_basis_points'] ?? ($v2 ? 500 : 300)), $cap === null ? null : (int) $cap,
+            (int) ($d['minimum_topup_minor'] ?? 50000), null,
+            array_values((array) ($d['eligible_value_components'] ?? $this->componentsForNewTerms())),
         );
+    }
+
+    /** The order value newly saved terms charge on: items only once Phase 3 is switched on, the original basis before. */
+    public function componentsForNewTerms(): array
+    {
+        return $this->commissionV2Enabled() ? self::ITEMS_ONLY_COMPONENTS : self::LAUNCH_ELIGIBLE_COMPONENTS;
     }
 
     /** The terms in force at a moment (default: now). */
@@ -98,15 +123,17 @@ final class PaygPricingSettingsService
             'scheduled' => $scheduled,
             'defaults' => $this->defaults()->toArray(),
             'history' => $history,
+            'commission_v2_enabled' => $this->commissionV2Enabled(),
             'fixed_rules' => [
                 'billable_sources' => self::BILLABLE_SOURCES,
+                'eligible_value_components_for_new_terms' => $this->componentsForNewTerms(),
                 'trial_commission_basis_points' => 0,
                 'qr_web_commission_basis_points' => 0,
                 'charge_trigger' => 'completed',
             ],
             'limits' => [
                 'commission_basis_points' => [0, self::MAX_COMMISSION_BASIS_POINTS],
-                'max_fee_minor' => [1, self::MAX_FEE_MINOR_LIMIT],
+                'max_fee_minor' => [1, self::MAX_FEE_MINOR_LIMIT], // or null: no per-order maximum
                 'minimum_topup_minor' => [self::MIN_TOPUP_MINOR_LOW, self::MIN_TOPUP_MINOR_HIGH],
                 'max_days_ahead' => self::MAX_DAYS_AHEAD,
             ],
@@ -117,9 +144,16 @@ final class PaygPricingSettingsService
      * Creates the next version. `effective_from` defaults to now; it cannot be in the past (a few minutes of clock drift are
      * absorbed by treating it as now, so it can never precede the version in force) and cannot be more than a year ahead.
      *
+     * `max_fee_minor` null means no per-order maximum. The new version charges on componentsForNewTerms().
+     *
+     * Restaurants on the global terms adopt a saved change at their next order (PaygPricingResolver). A change that would
+     * move any of them to a different commission basis, or remove their per-order maximum, is refused unless
+     * `$confirmedAffectedRestaurants` equals the number impactOf() reports at save time (PaygPricingImpactException). A stale
+     * or blind confirmation therefore never passes. A change of rate or minimum top-up alone keeps the existing behaviour.
+     *
      * @param  array{commission_basis_points: mixed, max_fee_minor: mixed, minimum_topup_minor: mixed}  $values
      */
-    public function update(array $values, string $reason, string $actorId, ?CarbonInterface $effectiveFrom = null): PaygPricingSetting
+    public function update(array $values, string $reason, string $actorId, ?CarbonInterface $effectiveFrom = null, ?int $confirmedAffectedRestaurants = null): PaygPricingSetting
     {
         $actor = User::query()->find($actorId);
         if (! $actor || ! $actor->is_superadmin) {
@@ -130,7 +164,8 @@ final class PaygPricingSettingsService
             throw new InvalidArgumentException('PAYG_PRICING_REASON_REQUIRED: A reason of 3 to 500 characters is required.');
         }
         $bp = $this->wholeNumber($values['commission_basis_points'] ?? null, 'commission_basis_points', 0, self::MAX_COMMISSION_BASIS_POINTS);
-        $cap = $this->wholeNumber($values['max_fee_minor'] ?? null, 'max_fee_minor', 1, self::MAX_FEE_MINOR_LIMIT);
+        $cap = ($values['max_fee_minor'] ?? null) === null ? null : $this->wholeNumber($values['max_fee_minor'], 'max_fee_minor', 1, self::MAX_FEE_MINOR_LIMIT);
+        $components = $this->componentsForNewTerms();
         $min = $this->wholeNumber($values['minimum_topup_minor'] ?? null, 'minimum_topup_minor', self::MIN_TOPUP_MINOR_LOW, self::MIN_TOPUP_MINOR_HIGH);
 
         $now = now();
@@ -145,18 +180,22 @@ final class PaygPricingSettingsService
             throw new InvalidArgumentException('PAYG_PRICING_EFFECTIVE_TOO_FAR: The effective time cannot be more than a year ahead.');
         }
         $before = $this->effectiveAt($from);
-        if ($before->commissionBasisPoints === $bp && $before->maxFeeMinor === $cap && $before->minimumTopupMinor === $min) {
+        if ($before->commissionBasisPoints === $bp && $before->maxFeeMinor === $cap && $before->minimumTopupMinor === $min && $before->eligibleComponents === $components) {
             throw new InvalidArgumentException('PAYG_PRICING_UNCHANGED: These are already the terms in force at that time.');
+        }
+        $impact = $this->impactOf($cap, $components, $from);
+        if ($impact['requires_confirmation'] && $confirmedAffectedRestaurants !== $impact['affected_restaurants']) {
+            throw new PaygPricingImpactException($impact);
         }
 
         try {
-            return DB::transaction(function () use ($bp, $cap, $min, $from, $reason, $actorId, $before, $now): PaygPricingSetting {
+            return DB::transaction(function () use ($bp, $cap, $min, $components, $from, $reason, $actorId, $before, $now, $impact): PaygPricingSetting {
                 $row = PaygPricingSetting::query()->create([
                     'version' => (int) PaygPricingSetting::query()->max('version') + 1,
-                    'commission_basis_points' => $bp, 'max_fee_minor' => $cap, 'minimum_topup_minor' => $min,
+                    'commission_basis_points' => $bp, 'max_fee_minor' => $cap, 'eligible_value_components' => $components, 'minimum_topup_minor' => $min,
                     'effective_from' => $from, 'reason' => $reason, 'created_by_id' => $actorId, 'created_at' => $now,
                 ]);
-                $this->audit->record('payg_pricing_changed', $reason, $actorId, $before->toArray(), PaygPricingTerms::fromRow($row)->toArray());
+                $this->audit->record('payg_pricing_changed', $reason, $actorId, $before->toArray(), PaygPricingTerms::fromRow($row)->toArray() + ['impact' => $impact]);
 
                 return $row;
             });
@@ -167,6 +206,51 @@ final class PaygPricingSettingsService
 
             throw $exception;
         }
+    }
+
+    /**
+     * What saving terms with this cap and basis would do to restaurants that follow the global terms: those with a global
+     * price in force at, or starting after, $from. Overrides, trials and legacy prices never follow the global terms and are
+     * never counted. Built-in terms never move a restaurant (they have no saved id), so only a saved change can.
+     *
+     * @param  list<string>  $components
+     * @return array{restaurants_on_global_terms: int, basis_change: int, cap_removed: int, affected_restaurants: int, requires_confirmation: bool, new_max_fee_minor: ?int, new_eligible_value_components: list<string>}
+     */
+    public function impactOf(?int $cap, array $components, CarbonInterface $from): array
+    {
+        $sorted = fn (?array $c): array => collect($c ?? self::LAUNCH_ELIGIBLE_COMPONENTS)->map(fn ($v) => (string) $v)->sort()->values()->all();
+        $target = $sorted($components);
+        $versions = BusinessBillingPricingVersion::withoutGlobalScopes()
+            ->where('pricing_source', PaygPricingResolver::SOURCE_GLOBAL)
+            ->where(fn ($q) => $q->whereNull('effective_until')->orWhere('effective_until', '>', $from))
+            ->get(['business_id', 'maximum_fee_minor', 'eligible_value_components']);
+
+        $basis = $versions->filter(fn ($v) => $sorted($v->eligible_value_components) !== $target)->pluck('business_id')->unique();
+        $capRemoved = $cap === null ? $versions->filter(fn ($v) => $v->maximum_fee_minor !== null)->pluck('business_id')->unique() : collect();
+        $affected = $basis->merge($capRemoved)->unique()->count();
+
+        return [
+            'restaurants_on_global_terms' => $versions->pluck('business_id')->unique()->count(),
+            'basis_change' => $basis->count(),
+            'cap_removed' => $capRemoved->count(),
+            'affected_restaurants' => $affected,
+            'requires_confirmation' => $affected > 0,
+            'new_max_fee_minor' => $cap,
+            'new_eligible_value_components' => $components,
+        ];
+    }
+
+    /**
+     * The impact of a proposed change, without saving anything (SuperAdmin preview before confirming).
+     *
+     * @param  array{max_fee_minor: mixed}  $values
+     * @return array<string, mixed>
+     */
+    public function previewImpact(array $values, ?CarbonInterface $effectiveFrom = null): array
+    {
+        $cap = ($values['max_fee_minor'] ?? null) === null ? null : $this->wholeNumber($values['max_fee_minor'], 'max_fee_minor', 1, self::MAX_FEE_MINOR_LIMIT);
+
+        return $this->impactOf($cap, $this->componentsForNewTerms(), $effectiveFrom ?? now());
     }
 
     /** @param Collection<int, PaygPricingSetting> $rows */

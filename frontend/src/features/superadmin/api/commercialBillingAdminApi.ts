@@ -181,7 +181,10 @@ export interface PaygTerms {
   source: 'built_in_default' | 'superadmin';
   commission_basis_points: number;
   commission_percent: string;
-  max_fee_minor: number;
+  /** null: no per-order maximum (Phase 3 terms). */
+  max_fee_minor: number | null;
+  /** The order value the commission is a percentage of, e.g. ['items'] or ['items', 'delivery']. */
+  eligible_value_components?: string[];
   minimum_topup_minor: number;
   effective_from: string | null;
 }
@@ -193,6 +196,7 @@ export interface PaygHistoryRow extends PaygTerms {
 }
 export interface PaygPricingView {
   prepaid_billing_enabled: boolean;
+  commission_v2_enabled?: boolean;
   current: PaygTerms;
   scheduled: PaygHistoryRow | null;
   defaults: PaygTerms;
@@ -203,9 +207,23 @@ export interface PaygPricingView {
 export interface UpdatePaygPricingPayload {
   reason: string;
   commission_basis_points: number;
-  max_fee_minor: number;
+  /** Always sent; null keeps (or means) no per-order maximum. */
+  max_fee_minor: number | null;
   minimum_topup_minor: number;
   effective_from?: string | null;
+  /** Only when the server reported an impact: the exact number of affected restaurants being confirmed. */
+  confirmed_affected_restaurants?: number;
+}
+
+/** What a PAYG terms change would do to restaurants on the global terms (409 PAYG_PRICING_IMPACT_CONFIRMATION_REQUIRED). */
+export interface PaygPricingImpact {
+  restaurants_on_global_terms: number;
+  basis_change: number;
+  cap_removed: number;
+  affected_restaurants: number;
+  requires_confirmation: boolean;
+  new_max_fee_minor: number | null;
+  new_eligible_value_components: string[];
 }
 
 export function percentToBasisPoints(value: string): number | null {

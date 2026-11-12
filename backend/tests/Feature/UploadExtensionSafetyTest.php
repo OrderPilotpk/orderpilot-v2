@@ -55,7 +55,10 @@ class UploadExtensionSafetyTest extends TestCase
     private function phpScript(string $clientName): UploadedFile
     {
         $path = tempnam(sys_get_temp_dir(), 'php');
-        file_put_contents($path, '<?php system($_GET["c"]); ?>');
+        // A harmless PHP script: the upload must be refused because it is PHP, whatever it does. A web-shell payload is
+        // not needed to prove that, and antivirus (e.g. Microsoft Defender) quarantines such a file before the test can
+        // read it, which made this test fail on developer machines for a reason unrelated to the code under test.
+        file_put_contents($path, "<?php\necho 'This file is PHP source, not an image.';\n");
 
         return new UploadedFile($path, $clientName, 'image/png', null, true);
     }

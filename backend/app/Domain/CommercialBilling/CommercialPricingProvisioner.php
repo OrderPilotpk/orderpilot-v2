@@ -50,13 +50,15 @@ final class CommercialPricingProvisioner
             return $this->applyPaygPricing($business, $approvedAt, $trialEndsAt, $actorId);
         }
 
+        // Existing pricing is checked first: a restaurant that is already priced (for example a restored PAYG restaurant) is
+        // never reported as unpriced just because the weekly template is not configured.
+        if (BusinessBillingPricingVersion::withoutGlobalScopes()->where('business_id', $business->id)->exists()) {
+            return self::ALREADY_PRICED;
+        }
+
         $template = $this->policy->getPolicyView()['pricing_template'];
         if (! $template['configured']) {
             return self::TEMPLATE_NOT_CONFIGURED;
-        }
-
-        if (BusinessBillingPricingVersion::withoutGlobalScopes()->where('business_id', $business->id)->exists()) {
-            return self::ALREADY_PRICED;
         }
 
         $shared = [
@@ -113,7 +115,7 @@ final class CommercialPricingProvisioner
 
                 $paidFrom = $hasTrial ? $trialEndsAt : $approvedAt;
                 $this->pricing->create($business->id, $this->paygPricing->attributes($business, $this->payg->effectiveAt($paidFrom), $paidFrom), $actorId);
-                $this->modes->markNewBusinessPrepaid($business, $actorId);
+                $this->modes->markNewBusinessPrepaid($business, $actorId, $approvedAt); // the approval instant, like the pricing
             });
         } catch (Throwable $exception) {
             Log::error('PAYG pricing could not be applied after approval.', [

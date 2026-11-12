@@ -14,10 +14,12 @@ use App\Models\WhatsAppConnection;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use Tests\Support\ConfiguresCommercialPricingTemplate;
 use Tests\TestCase;
 
 class SuperAdminTest extends TestCase
 {
+    use ConfiguresCommercialPricingTemplate;
     use RefreshDatabase;
 
     public function test_non_superadmin_user_cannot_access_superadmin_endpoints(): void
@@ -534,6 +536,7 @@ class SuperAdminTest extends TestCase
 
         $admin = User::factory()->create(['is_superadmin' => true]);
 
+        $this->configureWeeklyPricingTemplate(); // an active weekly business must be priced (Phase 2, T03)
         $response = $this->actingAs($admin)
             ->postJson('/api/v1/superadmin/businesses', [
                 'name' => 'John Owner',

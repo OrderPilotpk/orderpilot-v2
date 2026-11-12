@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Calendar, Info, Percent, Save, Wallet } from 'lucide-react';
 import { toast } from 'sonner';
+import { ApiError } from '../../../api/http';
 import { Badge } from '../../../components/ui/badge';
 import { Button } from '../../../components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '../../../components/ui/card';
@@ -15,6 +16,7 @@ import {
   parseDecimalToMinor,
   percentToBasisPoints,
   type PaygHistoryRow,
+  type PaygPricingImpact,
   type PaygTerms,
 } from '../api/commercialBillingAdminApi';
 
@@ -27,6 +29,17 @@ const STATUS_LABEL: Record<PaygHistoryRow['status'], string> = {
 
 function pkr(minor: number): string {
   return formatAccountLimitMoney(minor, 'PKR');
+}
+
+/** A per-order maximum, or the plain words for "none" (Phase 3 terms have no maximum). */
+function capLabel(minor: number | null): string {
+  return minor === null ? 'No maximum' : pkr(minor);
+}
+
+/** What the commission is a percentage of, in plain words. */
+function basisLabel(components: string[] | undefined): string {
+  const parts = components && components.length > 0 ? components : ['items', 'delivery'];
+  return parts.includes('delivery') ? 'Charged on items and delivery, after discount' : 'Charged on items after discount (delivery is not charged)';
 }
 
 function formatWhen(iso: string | null): string {
@@ -75,29 +88,43 @@ export function PaygPricingSection() {
   }
   if (effective && localToIso(effective) === null) errors.push('The effective time is not a valid date.');
 
+  // A blank cap keeps the current one, which may be "no maximum" (null); a typed cap must be a valid amount (checked above).
+  const capReady = cap.trim() === '' || proposed.capMinor !== null;
   const changed =
     !!current &&
-    proposed.bp !== null && proposed.capMinor !== null && proposed.minMinor !== null &&
+    proposed.bp !== null && capReady && proposed.minMinor !== null &&
     (proposed.bp !== current.commission_basis_points || proposed.capMinor !== current.max_fee_minor || proposed.minMinor !== current.minimum_topup_minor);
   const reasonOk = reason.trim().length >= 3 && reason.trim().length <= 500;
   const canSave = changed && reasonOk && errors.length === 0;
 
+  // Set when the server refused the save because it would move existing restaurants (see PaygPricingImpact).
+  const [impact, setImpact] = useState<PaygPricingImpact | null>(null);
+
   const save = useMutation({
-    mutationFn: () =>
+    mutationFn: (confirmed?: number) =>
       commercialBillingAdminApi.updatePaygPricing({
         reason: reason.trim(),
         commission_basis_points: proposed.bp as number,
-        max_fee_minor: proposed.capMinor as number,
+        max_fee_minor: proposed.capMinor,
         minimum_topup_minor: proposed.minMinor as number,
         effective_from: localToIso(effective),
+        ...(confirmed === undefined ? {} : { confirmed_affected_restaurants: confirmed }),
       }),
     onSuccess: () => {
+      setImpact(null);
       toast.success('PAYG pricing saved as a new version.');
       setCommission(''); setCap(''); setMinimum(''); setEffective(''); setReason('');
       void queryClient.invalidateQueries({ queryKey: ['commercial-setup-payg-pricing'] });
       void queryClient.invalidateQueries({ queryKey: ['commercial-setup-audit'] });
     },
-    onError: (error: unknown) => toast.error(error instanceof Error ? error.message : 'Could not save the PAYG pricing.'),
+    onError: (error: unknown) => {
+      const details = error instanceof ApiError ? (error.details as { impact?: PaygPricingImpact } | undefined) : undefined;
+      if (error instanceof ApiError && error.code === 'PAYG_PRICING_IMPACT_CONFIRMATION_REQUIRED' && details?.impact) {
+        setImpact(details.impact);
+        return;
+      }
+      toast.error(error instanceof Error ? error.message : 'Could not save the PAYG pricing.');
+    },
   });
 
   if (query.isLoading) {
@@ -114,7 +141,7 @@ export function PaygPricingSection() {
 
   const rows: { label: string; now: string; next: string }[] = [
     { label: 'Commission per completed WhatsApp AI order', now: `${current.commission_percent}%`, next: proposed.bp === null ? '—' : `${basisPointsToPercentString(proposed.bp)}%` },
-    { label: 'Most one order can cost', now: pkr(current.max_fee_minor), next: proposed.capMinor === null ? '—' : pkr(proposed.capMinor) },
+    { label: 'Most one order can cost', now: capLabel(current.max_fee_minor), next: cap.trim() === '' ? capLabel(current.max_fee_minor) : proposed.capMinor === null ? '—' : pkr(proposed.capMinor) },
     { label: 'Smallest wallet top-up', now: pkr(current.minimum_topup_minor), next: proposed.minMinor === null ? '—' : pkr(proposed.minMinor) },
   ];
 
@@ -143,7 +170,7 @@ export function PaygPricingSection() {
           </div>
           <div className="rounded-lg border border-slate-200 p-3">
             <div className="text-xs text-slate-500">Most one order can cost</div>
-            <div className="mt-1 text-lg font-semibold" data-testid="payg-current-cap">{pkr(current.max_fee_minor)}</div>
+            <div className="mt-1 text-lg font-semibold" data-testid="payg-current-cap">{capLabel(current.max_fee_minor)}</div>
           </div>
           <div className="rounded-lg border border-slate-200 p-3">
             <div className="text-xs text-slate-500">Smallest wallet top-up</div>
@@ -151,14 +178,15 @@ export function PaygPricingSection() {
           </div>
         </div>
         <p className="text-xs text-slate-500">
-          In force since {formatWhen(current.effective_from)} (version {current.version === 0 ? 'launch default' : current.version}).
+          In force since {formatWhen(current.effective_from)} (version {current.version === 0 ? 'launch default' : current.version}).{' '}
+          <span data-testid="payg-current-basis">{basisLabel(current.eligible_value_components)}.</span>
         </p>
 
         {view.scheduled && (
           <div className="flex items-start gap-2 rounded-lg border border-blue-200 bg-blue-50 p-3 text-sm text-blue-900" data-testid="payg-scheduled">
             <Calendar className="mt-0.5 h-4 w-4" />
             <span>
-              Scheduled for {formatWhen(view.scheduled.effective_from)}: {view.scheduled.commission_percent}%, up to {pkr(view.scheduled.max_fee_minor)} per order, minimum top-up {pkr(view.scheduled.minimum_topup_minor)}.
+              Scheduled for {formatWhen(view.scheduled.effective_from)}: {view.scheduled.commission_percent}%, {view.scheduled.max_fee_minor === null ? 'no per-order maximum' : `up to ${pkr(view.scheduled.max_fee_minor)} per order`}, minimum top-up {pkr(view.scheduled.minimum_topup_minor)}.
             </span>
           </div>
         )}
@@ -170,7 +198,7 @@ export function PaygPricingSection() {
           </label>
           <label className="space-y-1 text-xs font-medium text-slate-700">
             New maximum per order (PKR)
-            <Input aria-label="New maximum per order" inputMode="decimal" placeholder={`${current.max_fee_minor / 100}`} value={cap} onChange={(e) => setCap(e.target.value)} />
+            <Input aria-label="New maximum per order" inputMode="decimal" placeholder={current.max_fee_minor === null ? 'No maximum' : `${current.max_fee_minor / 100}`} value={cap} onChange={(e) => setCap(e.target.value)} />
           </label>
           <label className="space-y-1 text-xs font-medium text-slate-700">
             New minimum top-up (PKR)
@@ -217,10 +245,29 @@ export function PaygPricingSection() {
 
         <div className="space-y-2">
           <Input aria-label="Reason for this change" placeholder="Reason for change (required, 3-500 characters)" value={reason} onChange={(e) => setReason(e.target.value)} maxLength={500} />
-          <Button type="button" disabled={!canSave || save.isPending} onClick={() => save.mutate()}>
+          <Button type="button" disabled={!canSave || save.isPending} onClick={() => { setImpact(null); save.mutate(undefined); }}>
             <Save className="mr-1.5 h-4 w-4" /> {save.isPending ? 'Saving…' : 'Save as a new version'}
           </Button>
         </div>
+
+        {impact && (
+          <div role="alert" className="space-y-2 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900" data-testid="payg-impact">
+            <p className="font-semibold">This change affects restaurants that already have a price.</p>
+            <p>
+              At their next order, {impact.affected_restaurants} restaurant(s) would move:
+              {impact.basis_change > 0 && ` ${impact.basis_change} to a different commission basis (${impact.new_eligible_value_components.includes('delivery') ? 'items and delivery' : 'items only, delivery not charged'})`}
+              {impact.basis_change > 0 && impact.cap_removed > 0 && ' and'}
+              {impact.cap_removed > 0 && ` ${impact.cap_removed} to no per-order maximum`}.
+              Orders already placed keep their price.
+            </p>
+            <div className="flex gap-2">
+              <Button type="button" variant="destructive" disabled={save.isPending} data-testid="payg-impact-confirm" onClick={() => save.mutate(impact.affected_restaurants)}>
+                Confirm and save for {impact.affected_restaurants} restaurant(s)
+              </Button>
+              <Button type="button" variant="outline" onClick={() => setImpact(null)}>Cancel</Button>
+            </div>
+          </div>
+        )}
 
         <div>
           <h4 className="mb-2 text-sm font-semibold text-slate-800">Version history</h4>
@@ -241,7 +288,7 @@ export function PaygPricingSection() {
                 <TableRow key={`${row.version}-${row.id ?? 'default'}`} data-testid="payg-history-row">
                   <TableCell className="text-xs">{row.version === 0 ? 'Launch default' : `v${row.version}`}</TableCell>
                   <TableCell className="text-xs">{row.commission_percent}%</TableCell>
-                  <TableCell className="text-xs">{pkr(row.max_fee_minor)}</TableCell>
+                  <TableCell className="text-xs">{capLabel(row.max_fee_minor)}</TableCell>
                   <TableCell className="text-xs">{pkr(row.minimum_topup_minor)}</TableCell>
                   <TableCell className="text-xs">{formatWhen(row.effective_from)}</TableCell>
                   <TableCell className="text-xs">{STATUS_LABEL[row.status]}</TableCell>
