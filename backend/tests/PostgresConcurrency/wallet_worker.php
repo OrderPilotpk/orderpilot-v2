@@ -1,6 +1,8 @@
 <?php
 
 use App\Domain\Business\Services\BusinessApprovalService;
+use App\Domain\CommercialBilling\Access\CommercialAccessLifecycle;
+use App\Domain\CommercialBilling\Access\CommercialFinanceIncidentService;
 use App\Domain\CommercialBilling\BillingModeService;
 use App\Domain\CommercialBilling\CommercialPaymentService;
 use App\Domain\CommercialBilling\Contribution\AiProviderInvoiceService;
@@ -203,6 +205,23 @@ try {
             $out = app(AddonPurchaseService::class)->purchase($payload['business_id'], $payload['sku'], $payload['key'], null);
 
             return ['id' => (string) $out['purchase']->id, 'replayed' => $out['replayed'], 'starts' => $out['purchase']->period_starts_at->toIso8601String()];
+        })(),
+        // Phase 7: a scheduled commercial access reconciliation (switch the lifecycle on with config commercial_billing.access_lifecycle.*).
+        'reconcile_access' => (function () use ($payload) {
+            $transition = app(CommercialAccessLifecycle::class)->reconcile($payload['business_id'], CommercialAccessLifecycle::TRIGGER_SCHEDULE);
+
+            return ['transition_id' => $transition?->id, 'to_state' => $transition?->to_state];
+        })(),
+        // Phase 7 review: SuperAdmin acknowledgement / resolution of a finance incident.
+        'acknowledge_incident' => (function () use ($payload) {
+            $out = app(CommercialFinanceIncidentService::class)->acknowledge($payload['incident_id'], $payload['note'], $payload['admin_id']);
+
+            return ['status' => $out['incident']->status(), 'replayed' => $out['replayed']];
+        })(),
+        'resolve_incident' => (function () use ($payload) {
+            $out = app(CommercialFinanceIncidentService::class)->resolve($payload['incident_id'], $payload['reason'], $payload['admin_id']);
+
+            return ['status' => $out['incident']->status(), 'replayed' => $out['replayed']];
         })(),
         default => throw new InvalidArgumentException('Unknown wallet worker action.'),
     };

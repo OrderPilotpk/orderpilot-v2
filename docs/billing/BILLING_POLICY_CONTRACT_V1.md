@@ -30,7 +30,7 @@ State is **multidimensional**; one display label is derived from it and is never
 | operational | active · manually_suspended | `businesses.is_active` (+ suspension metadata) |
 | trial | not_started · active · ended | `trial_ends_at` today → `trial_started_at` + `trial_ends_at`, both written once at approval (Phase 2) |
 | funding | funded · insufficient · negative | wallet summary vs. the **exact fee of the next order** (Phase 3); never "cap" based |
-| commercial_access | healthy · grace · paused | none today → durable transitions (Phase 7) |
+| commercial_access | healthy · grace · paused | **`CommercialAccessLifecycle` (Phase 7, §11a)**: durable state + immutable transitions; default **off** |
 | entitlement (per feature) | core · trial · paid_addon · not_purchased · administratively_denied · unavailable | **`EntitlementResolver` (Phase 6, §5a)**; `Business::hasFeature()` delegates to it |
 | whatsapp_budget | within_allowance · billable · near_cap · blocked_by_limit · direct_billed · unknown | none today → Phase 5 |
 
@@ -94,7 +94,7 @@ State machine: `pending → approved` (once) · `pending → rejected` · `appro
   - a. A **zero-amount** hold (a 0% trial order) is allowed on a negative wallet. Today `WalletService::reserve` refuses it (`0 > available`) — must change.
   - b. Any **positive** hold, add-on purchase or renewal is refused while available funds are below its exact amount.
   - c. Already-created orders, admin corrections, refunds, billing access and audit stay possible.
-  - d. A negative wallet raises a SuperAdmin finance incident (Phase 7). Manual anti-fraud suspension is independent and higher precedence.
+  - d. A negative wallet raises a SuperAdmin finance incident (Phase 7). Manual anti-fraud suspension is independent and higher precedence. **Implemented (Phase 7, §11a L-9)** while the lifecycle is observe/enforce: one uncleared incident per restaurant (partial unique index), its cause traced from the ledger (or `unresolved`), cleared when the balance is back ≥ 0, acknowledgeable while outstanding, resolvable by a SuperAdmin with a reason only after clearance; nothing is charged to recover the debt.
 - W-6 The `COMMERCIAL_PREPAID_BILLING_ENABLED` flag only controls whether *new* businesses become PAYG. It never moves an existing PAYG business back to weekly billing (today: holds — `BillingModeService::isPrepaid` ignores the flag).
 
 ## 7. Commission contract (D1, D2)
@@ -188,7 +188,23 @@ State machine: `pending → approved` (once) · `pending → rejected` · `appro
 | After trial, funds < next fee (incl. negative) | **Yes, never a login trap** | Yes | **No**, immediately | Grace (PROPOSED 72 h), then paused with a friendly message |
 | Suspended | Recovery/support path only | SuperAdmin-defined | No | No |
 
-Enforcement is in Laravel on every entry point (API, public storefront, bots/agent tools, queues, KDS sessions), never only in React. Today: expired weekly owners are locked out (`TrialExpiredException`); expired PAYG owners can log in (keep); the expired-PAYG storefront is open regardless of funds (to change, Phase 7).
+Enforcement is in Laravel on every entry point (API, public storefront, bots/agent tools, queues, KDS sessions), never only in React. Today: expired weekly owners are locked out (`TrialExpiredException`); expired PAYG owners can log in (keep); the expired-PAYG storefront is open regardless of funds **while the Phase 7 lifecycle is off (the default)**; with it enforced, grace and pause follow §11a.
+
+## 11a. Commercial access lifecycle contract (Phase 7)
+
+Applies to approved **PAYG** restaurants after their trial (`isTrialExpired()`). Weekly restaurants, pending/rejected restaurants and running trials are `not_applicable` / `healthy (TRIAL_ACTIVE)` and are never restricted by it.
+
+- **L-1 Activation (default off).** `COMMERCIAL_ACCESS_LIFECYCLE_MODE` = `off` (default: nothing recorded, behaviour identical to Phase 6) · `observe` (state, transitions and finance incidents recorded; no channel restricted) · `enforce` (as observe, plus the storefront policy L-6). `enforce` applies **only** while `COMMERCIAL_ACCESS_GRACE_HOURS` is explicitly set (whole hours 1..720); there is **no default length**. Unknown or malformed values never restrict (unknown mode = off; invalid hours = not configured; a channel value other than `closed` = open). **72 hours is the plan's proposal, not an approved value (§15.3).**
+- **L-2 States.** `healthy` (funded: available funds ≥ the admission floor, C-6; or pricing unreadable — `PRICING_UNAVAILABLE` is an OrderPilot problem, never a shortfall) → `grace` (available funds below the floor) → `paused` (grace length elapsed while still short). Any state → `healthy` when available funds reach the floor again. Pending top-ups are never funds (W-2).
+- **L-3 One dimension, lower precedence.** Approval, manual suspension (`is_active`), security and tenant authorization are checked first everywhere and always win (§2). The lifecycle never writes `is_active`; a funded wallet never lifts a suspension (T16).
+- **L-4 Never an input to a WhatsApp AI order.** Every paid AI order needs its exact commission held at creation (C-6, `WalletOrderLifecycle::reserveForOrder`); an expired trial with insufficient funds refuses new paid AI orders **immediately** (and `isAiEnabled()` stays off), in grace as in any state. A stale state row can neither admit nor refuse an AI order.
+- **L-5 Determinism.** The state is derived at read time from the durable row, the live wallet and the clock (`decide()`): a pause takes effect at the exact grace-end second even if no job ran. `reconcile()` records each change once as an immutable, per-restaurant numbered transition (unique business + sequence) under a row lock on the restaurant's state row, taken **after** any business/wallet lock (no lock inversion). Triggers: every committed wallet change (after commit; never for a replay or rollback; failures are logged, never surfaced as a failed payment), and `commercial:reconcile-access-lifecycle` every five minutes (trial end, grace end, repair). Grace starts when first recorded; scheduler latency can only lengthen it.
+- **L-6 Storefront policy.** Per state (`grace`, `paused`) and public channel (`table_qr`, `web`): `open` | `closed`; **PROPOSED** defaults open in grace, closed when paused. Applied only to **new** public orders, inside the order transaction under the business lock, after the idempotency check (a retried order that exists is returned). Refusal: 403 `ONLINE_ORDERING_PAUSED`, customer-safe message with no billing detail. The public menu stays readable and carries `restaurant.onlineOrdering` (`tableQr`, `web`, `pausedMessage`). Unaffected: existing orders and their fulfilment, order tracking, table visits and service requests, dashboard (manual) orders, the KDS, the inbox.
+- **L-7 Grace is not reset by money that comes and goes.** A new episode continues the previous episode's clock unless the total of verified, non-reversed top-up money has grown since that episode started (`grace_funding_minor`). Released holds, commission refunds and recalled money never reset it; past the previous end, a new shortfall is `paused` at once (`GRACE_ALREADY_USED`). An episode recorded while only observing gets a full grace when enforcement starts.
+- **L-8 Recovery.** Verified funding that brings available funds to the floor restores `healthy` and the policy's channels at once, unless suspended (L-3). It never restarts or moves the trial (T-3) and never changes a past charge, hold or wallet row.
+- **L-9 Finance incidents (W-5d; review round 1).** `commercial_finance_incidents`, kind `wallet_negative_balance`: **open** when the balance goes below zero (at most one uncleared per restaurant and kind, partial unique index) → optional **acknowledged** (a SuperAdmin note while the debt remains; it stays *outstanding*) → **cleared** (a recorded fact: the balance is back ≥ 0) → **resolved** (a SuperAdmin, with a reason, **only after clearance**: before it, 409 `FINANCE_INCIDENT_NOT_CLEARED`; also enforced by the model). An outstanding (uncleared) incident therefore always stays in the default queue, and a later negative episode always opens a new incident. **Attribution comes from the ledger:** the opening transaction is the row that took the balance from ≥ 0 to < 0 (its previous balance = `balance_after − balance_delta`), the clearing transaction the row that brought it back; a transaction id reported by a callback is only recorded in the audit, with whether it matched. When the ledger cannot single the row out (several crossings within one second — timestamps have second precision), the cause is `unresolved` and no transaction is named. `opening_balance_minor` is the balance right after the causing row; `detected_balance_minor` the balance when recorded. Acknowledgement and resolution: SuperAdmin, 3..500 chars, audited, same request replays, a different one is 409. Opening facts immutable. No charge, hold or debit is ever made to recover a debt. Opened during the trial too (the trial itself is unaffected).
+- **L-10 Visibility.** Owner/manager: `GET /billing/access` and `/workspace` `commercial_access` (state, grace times, channels; no amounts). SuperAdmin: `GET …/businesses/{business}/access-lifecycle` (policy, decision with wallet facts, transitions, incidents), `GET …/finance-incidents`, `POST …/finance-incidents/{incident}/acknowledge`, `POST …/finance-incidents/{incident}/resolve` (queue filters `unresolved` (default) · `outstanding` · `open` · `acknowledged` · `cleared` · `resolved`; each row carries the current balance; `outstanding_total`). No customer notification is sent by this phase.
+- **L-11 Legacy weekly** billing, its trial-expired lockout and the weekly `CommercialBillingAccountControl` restriction are unchanged.
 
 ## 12. API error mapping
 
@@ -207,6 +223,8 @@ Enforcement is in Laravel on every entry point (API, public storefront, bots/age
 | `COMMERCIAL_PRICING_NOT_PROVISIONED` | 409 | approval could not provision pricing (business stays pending) | **implemented (Phase 2)** |
 | `COMMISSION_REFUND_NOT_ELIGIBLE` (422), `COMMISSION_ALREADY_REFUNDED` (409, another key), `COMMISSION_REFUND_KEY_REUSED` (409), `COMMISSION_REFUND_ORDER_NOT_FOUND` (404, also for another tenant's order), `COMMISSION_REFUND_FORBIDDEN` (403); same key → 200 with `replayed: true` | | refund rules R-1..R-6 | **implemented (Phase 3)** |
 | `PRICING_UNAVAILABLE` | (status reason) | PAYG after trial but the restaurant's pricing cannot be read; not "top up" | **implemented (Phase 3)** |
+| `ONLINE_ORDERING_PAUSED` | 403 | new QR/web order while the access policy closes that channel (§11a L-6); customer-safe, no billing detail | **implemented (Phase 7)** |
+| `FINANCE_INCIDENT_FORBIDDEN` (403), `FINANCE_INCIDENT_NOT_FOUND` (404), `FINANCE_INCIDENT_NOT_CLEARED` / `FINANCE_INCIDENT_ALREADY_RESOLVED` / `FINANCE_INCIDENT_ALREADY_ACKNOWLEDGED` / `FINANCE_INCIDENT_ALREADY_CLEARED` (409), `VALIDATION_ERROR` (422, reason/note); same request → 200 `replayed: true` | | finance incident acknowledgement and resolution (L-9) | **implemented (Phase 7)** |
 | `ADDON_PURCHASES_DISABLED` / `ADDON_NOT_ELIGIBLE` (403), `ADDON_NOT_PURCHASABLE` (404), `ADDON_IDEMPOTENCY_KEY_REUSED` / `ADDON_PURCHASE_CONFLICT` / `ADDON_TRIAL_ACTIVE` (409), `ADDON_INSUFFICIENT_FUNDS` (402); same key → 200 with `replayed: true` | | add-on purchase E-7 | **implemented (Phase 6)** |
 
 ## 13. Financial invariants (must hold after every phase)
@@ -221,6 +239,7 @@ Enforcement is in Laravel on every entry point (API, public storefront, bots/age
 8. Every money/entitlement-changing admin action records actor, reason, old/new values, effective time.
 9. No wallet debit, hold or charge for Meta/WhatsApp usage, for any billing owner, without a separately approved pass-through policy. (M-3)
 10. No wallet debit for trial entitlements, core features or a non-sellable add-on; an add-on debit is exactly the pinned catalog price, once per idempotency key. (E-7, E-8)
+11. The commercial access lifecycle moves no money, never writes a suspension and never decides a WhatsApp AI order; a negative balance is never recovered by an automatic charge. (§11a)
 
 ## 14. Migration and cutover invariants
 
@@ -233,7 +252,7 @@ Enforcement is in Laravel on every entry point (API, public storefront, bots/age
 
 1. Final default commission (5% suggested) and whether any existing tenant is moved.
 2. Maximum single-order value (abuse guard) and its value.
-3. Grace length (72 h suggested) and exactly which capabilities it covers.
+3. Grace length (72 h suggested) and exactly which capabilities it covers. **Phase 7** built it behind `COMMERCIAL_ACCESS_LIFECYCLE_MODE=off` with no default length; still open: the length, the per-channel policy for grace and paused, whether supplemental orders at an already-open table visit count as new intake (today: yes), whether a paused restaurant's own dashboard orders stay open (today: yes), customer/owner notifications, and the rollout order (observe → enforce).
 4. Add-on SKUs and prices (PKR 2,000 / 500 / 999 are hypotheses). Phase 6 built the foundation only: which features each SKU covers, prices, renewal periods, cancellation/refund terms, auto-renewal and the go-live of `COMMERCIAL_ADDON_PURCHASES_ENABLED` are open.
 5. Meta pass-through enablement and disclosure text; billing-owner data source (Phase 5 records it manually per number, SuperAdmin, forward only; default `unknown`).
 6. Retention period for captured Meta billing facts (400 days implemented as the default in Phase 5, minimum 30; still needs privacy sign-off).
@@ -258,7 +277,7 @@ Enforcement is in Laravel on every entry point (API, public storefront, bots/age
 | R-* (D6) | (legacy test retired in Phase 3) | `test_target_d6_…`, `Phase3\…` refund tests (once, access, eligibility, immutability, reporting); Postgres parallel refunds — **executable** | 3 ✔ |
 | A-1 | `test_invariant_the_wallet_ledger_has_no_ai_source_type` | — (invariant, all phases) | all |
 | A-4 | `test_legacy_managed_ai_runtime_is_always_authorized` | — (design pending) | 4/7 |
-| §11 grace | `test_legacy_expired_unfunded_prepaid_storefront_stays_open` | `test_target_t15_storefront_pauses_after_grace` | 7 |
+| §11 grace, §11a | `test_while_the_access_lifecycle_is_off_an_expired_unfunded_prepaid_storefront_stays_open` (default-off invariant) | `test_target_t15_storefront_pauses_after_grace`; `Phase7\CommercialAccessLifecycleTest` (activation, AI admission independent of grace, worker, exact-second pause, channel policy, recovery, no grace reset, observe→enforce, suspension precedence, paused keeps login/billing/orders, incidents, idempotency, legacy, tenant scope); Postgres `PostgresCommercialAccessLifecycleConcurrencyTest` — **executable** | 7 ✔ |
 | M-1 (D7) | Track B branch tests (`MetaBillingStatusCaptureTest`) | — | Track B |
 | M-2 | — | `Phase5\WhatsAppUsageMeteringTest` (evidence not attempts, duplicates/out-of-order, allowance per number and month, mismatches, month end-exclusive); Postgres `PostgresWhatsAppMeteringTest` (parallel retries, 1,000/1,001 and month boundary) — **executable** | 5 ✔ |
 | M-3, M-7 | — | `Phase5\…::test_only_orderpilot_billed_numbers_are_an_orderpilot_cost_and_unknown_fails_closed`, `…_ownership_is_forward_only_tenant_checked_and_superadmin_only`; Postgres parallel owner changes — **executable** | 5 ✔ |

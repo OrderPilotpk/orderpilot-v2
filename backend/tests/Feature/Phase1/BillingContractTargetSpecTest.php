@@ -13,6 +13,8 @@ use App\Models\Business;
 use App\Models\BusinessBillingPricingVersion;
 use App\Models\BusinessMember;
 use App\Models\Customer;
+use App\Models\MenuCategory;
+use App\Models\MenuItem;
 use App\Models\RestaurantOrder;
 use App\Models\RestaurantOrderItem;
 use App\Models\Subscription;
@@ -389,9 +391,37 @@ class BillingContractTargetSpecTest extends TestCase
 
     // ---- §4 / Phase 7: grace -------------------------------------------------------------------------------------------
 
-    /** T15: after 72h unfunded grace, new QR/web order intake is paused with a friendly message, not a 500. */
+    /**
+     * T15 (executable since Phase 7): once an unfunded grace elapses, new web order intake is paused with a friendly message,
+     * not a 500, and an accepted order is safe. The lifecycle is default-off; the test switches enforcement on and uses the
+     * PROPOSED 72 hours (contract §15.3) as a test value only. Full coverage: Phase7\CommercialAccessLifecycleTest.
+     */
     public function test_target_t15_storefront_pauses_after_grace(): void
     {
-        $this->markTestSkipped('PENDING Phase 7: no grace lifecycle; see legacy_expired_unfunded_prepaid_storefront test.');
+        config(['commercial_billing.access_lifecycle.mode' => 'enforce', 'commercial_billing.access_lifecycle.grace_hours' => 72]);
+        // The real path: signup, SuperAdmin approval (14-day trial), and the trial ending with an empty wallet.
+        $business = $this->pendingBusiness();
+        Carbon::setTestNow('2026-11-01 09:00:00');
+        $this->approve($business)->assertOk();
+        Carbon::setTestNow('2026-11-15 09:00:00');
+        $business = $business->fresh();
+        $this->assertTrue($business->isTrialExpired());
+        $business->forceFill(['metadata' => array_merge($business->metadata ?? [], [
+            'opening_time' => '00:00', 'closing_time' => '00:00', 'payment_settings' => ['cod_enabled' => true, 'default_payment_method' => 'cod'],
+        ])])->save();
+        $category = MenuCategory::create(['business_id' => $business->id, 'name' => 'Mains', 'sort_order' => 1]);
+        $item = MenuItem::create(['business_id' => $business->id, 'category_id' => $category->id, 'name' => 'Karahi', 'price' => 1500, 'is_available' => true]);
+        $order = fn (string $key) => $this->postJson("/api/v1/storefront/{$business->slug}/web-orders", [
+            'fulfillment_type' => 'pickup', 'customer_name' => 'Guest', 'customer_phone' => '+923001234567', 'payment_method' => 'cod',
+            'idempotency_key' => $key, 'items' => [['menu_item_id' => $item->id, 'quantity' => 1]],
+        ]);
+        $this->artisan('commercial:reconcile-access-lifecycle')->assertSuccessful(); // grace starts now
+
+        $accepted = $order('during-grace')->assertCreated();
+        Carbon::setTestNow(now()->addHours(72));
+        $order('after-grace')->assertStatus(403)->assertJsonPath('error.code', 'ONLINE_ORDERING_PAUSED')
+            ->assertJsonPath('error.message', 'This restaurant is not taking online orders right now. Please contact the restaurant directly.');
+        $order('during-grace')->assertOk()->assertJsonPath('data.id', $accepted->json('data.id')); // the accepted order is safe
+        $this->getJson("/api/v1/storefront/{$business->slug}/menu")->assertOk()->assertJsonPath('data.restaurant.onlineOrdering.web', false);
     }
 }

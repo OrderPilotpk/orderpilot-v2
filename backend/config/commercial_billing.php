@@ -41,6 +41,40 @@ return [
     'addon_purchases_enabled' => (bool) env('COMMERCIAL_ADDON_PURCHASES_ENABLED', false),
 
     /*
+    | Commercial access lifecycle (Phase 7, contract §11 and §11a): healthy / grace / paused for a PAYG restaurant after its
+    | free trial, plus SuperAdmin finance incidents for a negative wallet.
+    |
+    |  mode  off      (default) nothing is recorded and nothing changes: behaviour is exactly that of Phase 6.
+    |        observe  durable state, transitions and finance incidents are recorded; no channel is restricted (shadow mode).
+    |        enforce  as observe, and the storefront channel policy below applies. Only while grace_hours is configured;
+    |                 without it, enforce behaves as observe (policy_configured = false).
+    |
+    | grace_hours has NO default. 72 hours is the plan's PROPOSAL only (contract §15.3), not an approved policy: it must be
+    | set explicitly when product signs it off. Whole hours, 1..720.
+    |
+    | New paid WhatsApp AI orders never depend on this lifecycle: each one needs its exact commission held in the wallet at
+    | creation (WalletOrderLifecycle::reserveForOrder), so grace can never admit an order the wallet cannot cover.
+    |
+    | Storefront policy per state and public channel: 'open' or 'closed'. PROPOSED defaults (plan §4.2): open during grace,
+    | closed once paused. The menu stays readable either way; existing orders, tracking, the dashboard and the KDS are never
+    | affected. Only applied in enforce mode.
+    */
+    'access_lifecycle' => [
+        'mode' => env('COMMERCIAL_ACCESS_LIFECYCLE_MODE', 'off'),
+        'grace_hours' => env('COMMERCIAL_ACCESS_GRACE_HOURS'),
+        'storefront' => [
+            'grace' => [
+                'table_qr' => env('COMMERCIAL_ACCESS_GRACE_TABLE_QR', 'open'),
+                'web' => env('COMMERCIAL_ACCESS_GRACE_WEB', 'open'),
+            ],
+            'paused' => [
+                'table_qr' => env('COMMERCIAL_ACCESS_PAUSED_TABLE_QR', 'closed'),
+                'web' => env('COMMERCIAL_ACCESS_PAUSED_WEB', 'closed'),
+            ],
+        ],
+    ],
+
+    /*
     | The built-in prepaid pay-as-you-go terms. They apply only until a SuperAdmin saves a version of the terms
     | (SuperAdmin > Finance > Setup); after that the saved versions rule. All amounts in paisa.
     |
