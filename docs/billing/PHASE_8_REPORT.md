@@ -6,7 +6,8 @@
 ```text
 BRANCH:       feat/phase-8-restaurant-billing-ui (new, isolated)
 BASE HEAD:    f58f923 (feat/phase-7-commercial-access-lifecycle, Draft PR #108 — passed review, unchanged, unmerged)
-PR:           Draft, base feat/phase-7-commercial-access-lifecycle
+PR:           Draft #109 https://github.com/OrderPilotpk/orderpilot-v2/pull/109 (base feat/phase-7-commercial-access-lifecycle)
+COMMIT:       c0c9cfe (+ this docs commit)
 STAGING/PROD: NONE. No deployment, no shared database, no env change.
 FLAGS:        untouched — COMMERCIAL_ACCESS_LIFECYCLE_MODE=off, no grace length, COMMERCIAL_ADDON_PURCHASES_ENABLED=false,
               COMMERCIAL_PAYG_COMMISSION_V2=false, META_BILLING_CAPTURE_ENABLED=false
