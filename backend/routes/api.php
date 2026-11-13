@@ -22,6 +22,7 @@ use App\Http\Controllers\Api\V1\MenuFlyerController;
 use App\Http\Controllers\Api\V1\MenuItemImageController;
 use App\Http\Controllers\Api\V1\MetaConnectController;
 use App\Http\Controllers\Api\V1\MetaWebhookController;
+use App\Http\Controllers\Api\V1\PrepaidAdminController;
 use App\Http\Controllers\Api\V1\RestaurantDealController;
 use App\Http\Controllers\Api\V1\SuperAdminNotificationController;
 use App\Http\Controllers\Api\V1\RestaurantKitchenController;
@@ -179,6 +180,11 @@ Route::prefix('v1')->group(function () {
                 // Phase 6: read-only entitlements and add-on catalog (no catalog writes or sales are exposed).
                 Route::get('businesses/{business}/entitlements', [EntitlementAdminController::class, 'show'])->whereUuid('business');
                 Route::get('addon-catalog', [EntitlementAdminController::class, 'catalog']);
+                // Phase 9: read-only PAYG cohort views for SuperAdmin (mutations stay in their existing, audited endpoints).
+                Route::get('prepaid/overview', [PrepaidAdminController::class, 'overview']);
+                Route::get('prepaid/restaurants', [PrepaidAdminController::class, 'restaurants']);
+                Route::get('prepaid/config', [PrepaidAdminController::class, 'config']);
+                Route::get('businesses/{business}/prepaid-detail', [PrepaidAdminController::class, 'detail'])->whereUuid('business');
                 // Phase 7: commercial access lifecycle and finance incidents (SuperAdmin; resolving an incident moves no money).
                 Route::get('businesses/{business}/access-lifecycle', [CommercialAccessAdminController::class, 'show'])->whereUuid('business');
                 Route::get('finance-incidents', [CommercialAccessAdminController::class, 'incidents']);

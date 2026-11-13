@@ -53,6 +53,13 @@ class EntitlementAdminController extends Controller
                 'effective_from' => $v->effective_from?->toIso8601String(), 'approval_reference' => $v->approval_reference,
                 'sellable' => $this->catalog->sellable($v->sku) !== null,
             ])->all(),
+            // Phase 9: every recorded version (append-only history), newest first, for read-only inspection.
+            'versions' => AddonCatalogVersion::query()->orderBy('sku')->orderByDesc('version')->get()->map(fn (AddonCatalogVersion $v) => [
+                'sku' => $v->sku, 'version' => (int) $v->version, 'name' => $v->name, 'features' => $v->features, 'status' => $v->status,
+                'price_minor' => $v->price_minor, 'currency' => $v->currency, 'period_days' => $v->period_days,
+                'effective_from' => $v->effective_from?->toIso8601String(), 'approval_reference' => $v->approval_reference,
+                'recorded_by_id' => (string) $v->recorded_by_id, 'created_at' => $v->created_at?->toIso8601String(),
+            ])->all(),
         ]);
     }
 }

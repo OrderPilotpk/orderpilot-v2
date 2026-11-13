@@ -64,6 +64,7 @@ import {
 } from './AccountProtectionSection';
 import { WeeklyBillDetailDialog } from './WeeklyBillDetailDialog';
 import { getFinancePeriodRange } from './financePeriod';
+import { PrepaidRestaurantPanel } from './payg/PrepaidRestaurantPanel';
 import { BillingModeBadge, RestaurantWalletTab, WalletPositionCards } from './RestaurantWalletTab';
 
 interface RestaurantBillingDetailSheetProps {
@@ -174,6 +175,7 @@ export function RestaurantBillingDetailSheet({ businessId, onClose }: Restaurant
               <TabsTrigger value="bills" className="text-xs font-medium">Weekly Bills</TabsTrigger>
               <TabsTrigger value="payments" className="text-xs font-medium">Payments</TabsTrigger>
               <TabsTrigger value="wallet" className="text-xs font-medium">Wallet</TabsTrigger>
+              {walletData?.is_prepaid && <TabsTrigger value="payg" className="text-xs font-medium">PAYG</TabsTrigger>}
               <TabsTrigger value="settings" className="text-xs font-medium">Settings</TabsTrigger>
             </TabsList>
           </Tabs>
@@ -239,6 +241,7 @@ export function RestaurantBillingDetailSheet({ businessId, onClose }: Restaurant
                   }}
                 />
               )}
+              {activeTab === 'payg' && walletData?.is_prepaid && <PrepaidRestaurantPanel businessId={businessId} />}
               {activeTab === 'wallet' && <RestaurantWalletTab businessId={businessId} period={activityPeriod} />}
               {activeTab === 'settings' && businessData && (
                 <DetailSettingsTab

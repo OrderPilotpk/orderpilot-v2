@@ -231,7 +231,7 @@ export function ledgerView(row: WalletLedgerRow): LedgerView {
       return row.amount_minor === 0
         ? { ...base, label: 'Free-trial order — no commission', detail: order, tone: 'neutral' }
         : { ...base, label: 'Held for an open order', detail: order, tone: 'neutral' };
-    case 'adjustment':
+    case 'reservation_adjustment':
       return { ...base, label: 'Held amount changed', detail: order, tone: 'neutral' };
     case 'release':
       return { ...base, label: 'Hold released', detail: order, tone: 'neutral' };

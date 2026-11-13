@@ -3,6 +3,7 @@
 use App\Domain\Business\Services\BusinessApprovalService;
 use App\Domain\CommercialBilling\Access\CommercialAccessLifecycle;
 use App\Domain\CommercialBilling\Access\CommercialFinanceIncidentService;
+use App\Domain\CommercialBilling\Admin\PrepaidAdminReadService;
 use App\Domain\CommercialBilling\BillingModeService;
 use App\Domain\CommercialBilling\CommercialPaymentService;
 use App\Domain\CommercialBilling\Contribution\AiProviderInvoiceService;
@@ -222,6 +223,40 @@ try {
             $out = app(CommercialFinanceIncidentService::class)->resolve($payload['incident_id'], $payload['reason'], $payload['admin_id']);
 
             return ['status' => $out['incident']->status(), 'replayed' => $out['replayed']];
+        })(),
+        // Phase 9: money moving (a hold, then a settlement or a release, each its own transaction) while reports are read.
+        'ledger_churn' => (function () use ($wallet, $payload) {
+            $rounds = 0;
+            for ($i = 0; $i < (int) $payload['rounds']; $i++) {
+                $source = (string) Str::uuid();
+                $wallet->reserve($payload['business_id'], 100, 'restaurant_order', $source, 'churn-h-'.$source);
+                if ($i % 2 === 0) {
+                    $wallet->settle($payload['business_id'], 'restaurant_order', $source, 100, 'churn-s-'.$source);
+                } else {
+                    $wallet->release($payload['business_id'], 'restaurant_order', $source, 'churn-r-'.$source);
+                }
+                $rounds++;
+            }
+
+            return ['rounds' => $rounds];
+        })(),
+        // Phase 9: the SuperAdmin PAYG reports, read repeatedly. A read that shows the wallet and its ledger disagreeing is counted.
+        'read_prepaid' => (function () use ($payload) {
+            $read = app(PrepaidAdminReadService::class);
+            $business = Business::withoutGlobalScopes()->findOrFail($payload['business_id']);
+            $inconsistent = 0;
+            $reads = 0;
+            for ($i = 0; $i < (int) $payload['reads']; $i++) {
+                $detail = $read->detail($business);
+                $row = collect($read->restaurants(['search' => $business->name, 'per_page' => 50])->items())->firstWhere('id', (string) $business->id);
+                $read->overview();
+                $bad = ! $detail['ledger']['matches_wallet'] || ! $detail['ledger']['integrity']['ok']
+                    || in_array('ledger_mismatch', $row['anomalies'] ?? ['row_missing'], true) || in_array((string) $business->id, $read->mismatchedBusinessIds([(string) $business->id]), true);
+                $inconsistent += $bad ? 1 : 0;
+                $reads++;
+            }
+
+            return ['reads' => $reads, 'inconsistent' => $inconsistent];
         })(),
         default => throw new InvalidArgumentException('Unknown wallet worker action.'),
     };

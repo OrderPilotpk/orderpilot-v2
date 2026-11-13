@@ -9,18 +9,16 @@ use App\Domain\CommercialBilling\Entitlements\AddonCatalogService;
 use App\Domain\CommercialBilling\Entitlements\Entitlement;
 use App\Domain\CommercialBilling\Entitlements\EntitlementResolver;
 use App\Domain\CommercialBilling\Entitlements\FeatureCatalog;
-use App\Domain\CommercialBilling\Payg\PaygPricingResolver;
+use App\Domain\CommercialBilling\Payg\CommissionTermsPresenter;
 use App\Domain\CommercialBilling\Wallet\WalletService;
 use App\Domain\MultiTenancy\CurrentBusinessResolver;
 use App\Http\Controllers\Controller;
 use App\Models\Business;
 use App\Models\BusinessAddonPurchase;
-use App\Models\BusinessBillingPricingVersion;
 use App\Models\WalletTopUp;
 use App\Models\WalletTransaction;
 use App\Support\ApiResponse;
 use Carbon\CarbonImmutable;
-use Carbon\CarbonInterface;
 use Illuminate\Http\JsonResponse;
 use Throwable;
 
@@ -41,7 +39,7 @@ class BillingSummaryController extends Controller
         private readonly EntitlementResolver $entitlements,
         private readonly AddonCatalogService $catalog,
         private readonly WalletService $wallet,
-        private readonly PaygPricingResolver $pricing,
+        private readonly CommissionTermsPresenter $terms,
     ) {}
 
     public function show(): JsonResponse
@@ -112,37 +110,13 @@ class BillingSummaryController extends Controller
         $refunds = (int) $refunded->total;
 
         return [
-            'current' => $this->terms($business, $now),
-            'after_trial' => $trialActive && $business->trial_ends_at ? $this->terms($business, CarbonImmutable::instance($business->trial_ends_at)) : null,
+            'current' => $this->terms->terms($business, $now),
+            'after_trial' => $trialActive && $business->trial_ends_at ? $this->terms->terms($business, CarbonImmutable::instance($business->trial_ends_at)) : null,
             'this_month' => [
                 'period_start' => $startUtc->toIso8601String(), 'period_end' => $endUtc->toIso8601String(), 'timezone' => $timezone,
                 'gross_minor' => $gross, 'refunded_minor' => $refunds, 'net_minor' => $gross - $refunds,
                 'charged_orders' => (int) $charged->n, 'refunds' => (int) $refunded->n,
             ],
-        ];
-    }
-
-    /** @return array<string, mixed>|null the terms in force at an instant, or null when they cannot be read (never guessed) */
-    private function terms(Business $business, CarbonInterface $at): ?array
-    {
-        try {
-            $version = $this->pricing->previewFor($business, $at);
-        } catch (Throwable) {
-            return null;
-        }
-        if (! $version instanceof BusinessBillingPricingVersion) {
-            return null;
-        }
-
-        return [
-            'rate_basis_points' => (int) $version->rate_basis_points,
-            'minimum_fee_minor' => $version->minimum_fee_minor === null ? null : (int) $version->minimum_fee_minor,
-            'maximum_fee_minor' => $version->maximum_fee_minor === null ? null : (int) $version->maximum_fee_minor,
-            'eligible_value_components' => array_values((array) ($version->eligible_value_components ?? [])),
-            'billable_sources' => array_values((array) ($version->billable_sources ?? [])),
-            'source' => (string) $version->pricing_source,
-            'effective_from' => $version->effective_from?->toIso8601String(),
-            'effective_until' => $version->effective_until?->toIso8601String(),
         ];
     }
 
