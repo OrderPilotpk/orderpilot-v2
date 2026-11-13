@@ -391,6 +391,12 @@ class Business extends Model
             return false;
         }
 
+        return $this->aiRequestedActive();
+    }
+
+    /** The owner's own AI switch (the last step of isAiEnabled(); Phase 8 reads it to explain why AI is off). */
+    public function aiRequestedActive(): bool
+    {
         if (isset($this->metadata['ai_active'])) {
             return (bool) $this->metadata['ai_active'];
         }

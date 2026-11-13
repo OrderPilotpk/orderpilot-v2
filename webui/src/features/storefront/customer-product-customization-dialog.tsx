@@ -68,6 +68,8 @@ type CustomerProductCustomizationDialogProps = {
   isAdding?: boolean
   /** True when the restaurant is closed for online orders: browsing stays, adding is disabled. */
   orderingClosed?: boolean
+  /** Why ordering is blocked (closed hours by default, or the server's pause message). */
+  closedTitle?: string
   onOpenChange?: (open: boolean) => void
   onAddToCart?: (payload: AddConfiguredProductPayload) => void
   className?: string
@@ -112,6 +114,7 @@ export function CustomerProductCustomizationDialog({
   initialQuantity = 1,
   isAdding = false,
   orderingClosed = false,
+  closedTitle = "We are closed right now. Online orders are paused until we open.",
   onOpenChange,
   onAddToCart,
   className,
@@ -520,7 +523,7 @@ export function CustomerProductCustomizationDialog({
               aria-disabled={orderingClosed || undefined}
               className="h-12 flex-1 rounded-full text-sm font-semibold sm:max-w-[220px]"
               disabled={(sizeOptions.length > 0 && !selectedSize) || isAdding || orderingClosed}
-              title={orderingClosed ? "We are closed right now. Online orders are paused until we open." : undefined}
+              title={orderingClosed ? closedTitle : undefined}
               onClick={handleAddToCart}
               type="button"
             >

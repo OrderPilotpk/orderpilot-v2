@@ -272,6 +272,8 @@ Route::prefix('v1')->group(function () {
                 // Phase 6: canonical feature entitlements and add-ons (purchases refused while COMMERCIAL_ADDON_PURCHASES_ENABLED is off).
                 // Phase 7: the restaurant's commercial access (healthy / grace / paused); readable in every state.
                 Route::get('access', [CommercialAccessController::class, 'show']);
+                // Phase 8: one read-only snapshot for the PAYG billing screen (trial, wallet, AI orders, access, entitlements, add-ons).
+                Route::get('summary', [\App\Http\Controllers\Api\V1\BillingSummaryController::class, 'show']);
                 Route::get('entitlements', [EntitlementController::class, 'index']);
                 Route::get('addons', [EntitlementController::class, 'addons']);
                 Route::post('addons/{sku}/purchase', [EntitlementController::class, 'purchase'])->middleware(['business.role:owner', 'throttle:10,1']);

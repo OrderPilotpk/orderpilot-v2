@@ -72,6 +72,7 @@ import { StorefrontCustomDomainSection } from './StorefrontCustomDomainSection';
  */
 export function aiStatusLabel(reason: string | null, hasPlan: boolean, entitled: boolean, requestedOn: boolean): string {
   if (reason === 'PREPAID_TOP_UP_REQUIRED') return 'Paused — Top up your wallet to resume new AI orders';
+  if (reason === 'PRICING_UNAVAILABLE') return 'Paused — Commission terms unavailable, contact OrderPilot support';
   if (reason === 'ADMIN_OVERRIDE_DISABLED') return 'Disabled by Admin Override';
   if (reason === 'ACCOUNT_NOT_OPERATIONAL') return 'Unavailable — Account not active';
   if (reason === 'PLAN_NOT_CONFIGURED' || (!reason && !hasPlan && !entitled)) return 'Unavailable — Plan not configured';

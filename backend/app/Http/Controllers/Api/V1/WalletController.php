@@ -33,7 +33,8 @@ class WalletController extends Controller
 
     public function transactions(Request $request): JsonResponse
     {
-        $page = $this->read->tenantTransactions($this->business(), $this->perPage($request));
+        $data = $request->validate(['kind' => ['nullable', 'in:'.implode(',', WalletTopUpReadService::TENANT_KINDS)]]);
+        $page = $this->read->tenantTransactions($this->business(), $this->perPage($request), (string) ($data['kind'] ?? 'all'));
 
         return ApiResponse::success($page->items(), $this->meta($page));
     }
