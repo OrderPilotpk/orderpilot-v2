@@ -5,6 +5,7 @@ namespace Tests\Feature\Phase1;
 use App\Domain\AI\Accounting\AiSpendAuthorizationService;
 use App\Domain\AI\Metering\AiProviderCallContext;
 use App\Domain\CommercialBilling\Access\BusinessAccessPolicy;
+use App\Domain\CommercialBilling\Access\CommercialAccessLifecycle;
 use App\Domain\CommercialBilling\BillingModeService;
 use App\Domain\CommercialBilling\CommercialPricingVersionService;
 use App\Domain\CommercialBilling\EligibleOrderValueCalculator;
@@ -228,13 +229,20 @@ class BillingBaselineCharacterizationTest extends TestCase
         $this->assertSame('PREPAID_FUNDED', $this->policy()->status($business)['reason_code']);
     }
 
-    /** LEGACY (fixed by Phase 7): an expired, unfunded prepaid restaurant keeps the public storefront (no grace lifecycle). */
-    public function test_legacy_expired_unfunded_prepaid_storefront_stays_open(): void
+    /**
+     * INVARIANT (Phase 7, default-off activation): while COMMERCIAL_ACCESS_LIFECYCLE_MODE is off — the default — an expired,
+     * unfunded prepaid restaurant keeps the public storefront exactly as before Phase 7. The grace / pause behaviour is the
+     * T15 target (BillingContractTargetSpecTest), which runs with enforcement switched on explicitly.
+     */
+    public function test_while_the_access_lifecycle_is_off_an_expired_unfunded_prepaid_storefront_stays_open(): void
     {
+        $this->assertSame('off', config('commercial_billing.access_lifecycle.mode'));
         $business = $this->directPrepaidBusiness(-30);
         $this->assertSame(0, app(WalletService::class)->summary((string) $business->id)['available_minor']);
 
         $this->assertTrue($this->policy()->canUseStorefront($business));
+        $this->assertTrue(app(CommercialAccessLifecycle::class)->decide($business)->channelOpen('web'));
+        $this->assertTrue(app(CommercialAccessLifecycle::class)->decide($business)->channelOpen('table_qr'));
     }
 
     // ---- commission (contract §5, D2) --------------------------------------------------------------------------------
