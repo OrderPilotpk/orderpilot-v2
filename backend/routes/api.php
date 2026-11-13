@@ -182,6 +182,7 @@ Route::prefix('v1')->group(function () {
                 // Phase 7: commercial access lifecycle and finance incidents (SuperAdmin; resolving an incident moves no money).
                 Route::get('businesses/{business}/access-lifecycle', [CommercialAccessAdminController::class, 'show'])->whereUuid('business');
                 Route::get('finance-incidents', [CommercialAccessAdminController::class, 'incidents']);
+                Route::post('finance-incidents/{incident}/acknowledge', [CommercialAccessAdminController::class, 'acknowledge'])->whereUuid('incident')->middleware('throttle:30,1');
                 Route::post('finance-incidents/{incident}/resolve', [CommercialAccessAdminController::class, 'resolve'])->whereUuid('incident')->middleware('throttle:30,1');
                 Route::get('businesses', [CommercialBillingAdminController::class, 'businesses']);
                 Route::get('statements', [CommercialBillingAdminController::class, 'allStatements']);

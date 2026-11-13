@@ -8,6 +8,7 @@ use App\Domain\CommercialBilling\CommercialAccountingException;
 use App\Http\Controllers\Controller;
 use App\Models\Business;
 use App\Models\BusinessCommercialAccessTransition;
+use App\Models\BusinessWallet;
 use App\Models\CommercialFinanceIncident;
 use App\Support\ApiResponse;
 use Illuminate\Http\JsonResponse;
@@ -48,33 +49,55 @@ class CommercialAccessAdminController extends Controller
 
     public function incidents(Request $request): JsonResponse
     {
-        $data = $request->validate(['status' => ['nullable', 'in:open,cleared,resolved,unresolved'], 'per_page' => ['nullable', 'integer', 'min:1', 'max:100']]);
+        $data = $request->validate(['status' => ['nullable', 'in:open,acknowledged,outstanding,cleared,resolved,unresolved'], 'per_page' => ['nullable', 'integer', 'min:1', 'max:100']]);
         $query = CommercialFinanceIncident::query()->with('business:id,name')->orderByDesc('opened_at');
+        // Default: everything not resolved. Resolution needs clearance, so every outstanding (still negative) incident is in it.
         match ($data['status'] ?? 'unresolved') {
-            'open' => $query->whereNull('cleared_at')->whereNull('resolved_at'),
+            'open' => $query->whereNull('cleared_at')->whereNull('acknowledged_at'),
+            'acknowledged' => $query->whereNull('cleared_at')->whereNotNull('acknowledged_at'),
+            'outstanding' => $query->whereNull('cleared_at'),
             'cleared' => $query->whereNotNull('cleared_at')->whereNull('resolved_at'),
             'resolved' => $query->whereNotNull('resolved_at'),
             default => $query->whereNull('resolved_at'),
         };
         $page = $query->paginate((int) ($data['per_page'] ?? 25));
+        $balances = BusinessWallet::withoutGlobalScopes()->whereIn('business_id', collect($page->items())->pluck('business_id')->unique()->all())
+            ->pluck('balance_minor', 'business_id');
 
         return ApiResponse::success([
-            'incidents' => collect($page->items())->map(fn (CommercialFinanceIncident $i) => $i->toAdminArray() + ['business_name' => $i->business?->name])->all(),
+            'incidents' => collect($page->items())->map(fn (CommercialFinanceIncident $i) => $i->toAdminArray() + [
+                'business_name' => $i->business?->name, 'current_balance_minor' => isset($balances[$i->business_id]) ? (int) $balances[$i->business_id] : null,
+            ])->all(),
             'pagination' => ['page' => $page->currentPage(), 'per_page' => $page->perPage(), 'total' => $page->total()],
+            'outstanding_total' => CommercialFinanceIncident::query()->whereNull('cleared_at')->count(),
         ]);
+    }
+
+    public function acknowledge(Request $request, string $incident): JsonResponse
+    {
+        $data = $request->validate(['note' => ['required', 'string', 'min:3', 'max:500']]);
+
+        return $this->act(fn () => $this->incidents->acknowledge($incident, $data['note'], (string) $request->user()->id));
     }
 
     public function resolve(Request $request, string $incident): JsonResponse
     {
         $data = $request->validate(['reason' => ['required', 'string', 'min:3', 'max:500']]);
+
+        return $this->act(fn () => $this->incidents->resolve($incident, $data['reason'], (string) $request->user()->id));
+    }
+
+    /** @param  callable(): array{incident: CommercialFinanceIncident, replayed: bool}  $action */
+    private function act(callable $action): JsonResponse
+    {
         try {
-            $result = $this->incidents->resolve($incident, $data['reason'], (string) $request->user()->id);
+            $result = $action();
         } catch (CommercialAccountingException $exception) {
             $code = strtok($exception->getMessage(), ':');
             $status = match ($code) {
                 'FINANCE_INCIDENT_NOT_FOUND' => 404,
                 'FINANCE_INCIDENT_FORBIDDEN' => 403,
-                'FINANCE_INCIDENT_ALREADY_RESOLVED' => 409,
+                'FINANCE_INCIDENT_ALREADY_RESOLVED', 'FINANCE_INCIDENT_NOT_CLEARED', 'FINANCE_INCIDENT_ALREADY_ACKNOWLEDGED', 'FINANCE_INCIDENT_ALREADY_CLEARED' => 409,
                 default => 422,
             };
 

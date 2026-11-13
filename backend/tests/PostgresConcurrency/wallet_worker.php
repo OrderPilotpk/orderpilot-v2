@@ -2,6 +2,7 @@
 
 use App\Domain\Business\Services\BusinessApprovalService;
 use App\Domain\CommercialBilling\Access\CommercialAccessLifecycle;
+use App\Domain\CommercialBilling\Access\CommercialFinanceIncidentService;
 use App\Domain\CommercialBilling\BillingModeService;
 use App\Domain\CommercialBilling\CommercialPaymentService;
 use App\Domain\CommercialBilling\Contribution\AiProviderInvoiceService;
@@ -210,6 +211,17 @@ try {
             $transition = app(CommercialAccessLifecycle::class)->reconcile($payload['business_id'], CommercialAccessLifecycle::TRIGGER_SCHEDULE);
 
             return ['transition_id' => $transition?->id, 'to_state' => $transition?->to_state];
+        })(),
+        // Phase 7 review: SuperAdmin acknowledgement / resolution of a finance incident.
+        'acknowledge_incident' => (function () use ($payload) {
+            $out = app(CommercialFinanceIncidentService::class)->acknowledge($payload['incident_id'], $payload['note'], $payload['admin_id']);
+
+            return ['status' => $out['incident']->status(), 'replayed' => $out['replayed']];
+        })(),
+        'resolve_incident' => (function () use ($payload) {
+            $out = app(CommercialFinanceIncidentService::class)->resolve($payload['incident_id'], $payload['reason'], $payload['admin_id']);
+
+            return ['status' => $out['incident']->status(), 'replayed' => $out['replayed']];
         })(),
         default => throw new InvalidArgumentException('Unknown wallet worker action.'),
     };

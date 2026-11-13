@@ -16,7 +16,9 @@ use Illuminate\Support\Facades\Schema;
  *                                           in force when it happened.
  * - commercial_finance_incidents            SuperAdmin finance incidents (first kind: a negative wallet balance). At most one
  *                                           uncleared incident per restaurant and kind (partial unique index). Clearing is a
- *                                           recorded fact; a SuperAdmin resolution needs a reason. No money moves.
+ *                                           recorded fact. A SuperAdmin may acknowledge it while the debt remains (it stays
+ *                                           outstanding) and can resolve it only after clearance, with a reason. The causing and
+ *                                           clearing transactions are traced from the ledger, or marked unresolved. No money moves.
  *
  * Rows are written only while COMMERCIAL_ACCESS_LIFECYCLE_MODE is observe or enforce (default off). Rollback drops the three
  * tables; no other table references them and no existing row is touched. Their history is lost on rollback, so export it first.
@@ -66,13 +68,19 @@ return new class extends Migration
             $table->uuid('id')->primary();
             $table->foreignUuid('business_id')->constrained('businesses')->cascadeOnDelete();
             $table->string('kind', 40);                                // wallet_negative_balance
-            $table->bigInteger('opening_balance_minor');
-            $table->uuid('opening_wallet_transaction_id')->nullable();
+            $table->bigInteger('opening_balance_minor');              // the balance right after the transaction that caused it
+            $table->uuid('opening_wallet_transaction_id')->nullable(); // that transaction, traced from the ledger (null when unresolved)
+            $table->string('opening_cause', 16);                       // identified | unresolved
+            $table->bigInteger('detected_balance_minor');              // the balance when the incident was recorded
             $table->timestamp('opened_at');
+            $table->timestamp('acknowledged_at')->nullable();          // a SuperAdmin noted it while the debt remains (still outstanding)
+            $table->uuid('acknowledged_by_id')->nullable();
+            $table->string('acknowledgement_note', 500)->nullable();
             $table->timestamp('cleared_at')->nullable();               // the condition is gone (balance back to zero or above)
             $table->bigInteger('clearing_balance_minor')->nullable();
             $table->uuid('clearing_wallet_transaction_id')->nullable();
-            $table->timestamp('resolved_at')->nullable();              // a SuperAdmin closed it, with a reason
+            $table->string('clearing_cause', 16)->nullable();          // identified | unresolved
+            $table->timestamp('resolved_at')->nullable();              // a SuperAdmin closed it AFTER clearance, with a reason
             $table->uuid('resolved_by_id')->nullable();
             $table->string('resolution_reason', 500)->nullable();
             $table->timestamps();

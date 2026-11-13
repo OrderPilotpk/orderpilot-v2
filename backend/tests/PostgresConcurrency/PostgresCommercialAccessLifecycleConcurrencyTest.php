@@ -3,7 +3,9 @@
 namespace Tests\PostgresConcurrency;
 
 use App\Domain\CommercialBilling\Access\CommercialAccessLifecycle;
+use App\Domain\CommercialBilling\Access\CommercialFinanceIncidentService;
 use App\Domain\CommercialBilling\BillingModeService;
+use App\Domain\CommercialBilling\CommercialAccountingException;
 use App\Domain\CommercialBilling\CommercialPricingVersionService;
 use App\Domain\CommercialBilling\Payg\PaygPricingResolver;
 use App\Domain\CommercialBilling\Wallet\WalletService;
@@ -161,7 +163,123 @@ class PostgresCommercialAccessLifecycleConcurrencyTest extends TestCase
         $this->assertSame([$business->trial_started_at->toIso8601String(), $business->trial_ends_at->toIso8601String()], [$fresh->trial_started_at->toIso8601String(), $fresh->trial_ends_at->toIso8601String()], 'the trial is never restarted');
     }
 
+    /** Review P1-a: while the wallet is negative, parallel resolutions are all refused; parallel acknowledgements record one. */
+    public function test_parallel_resolutions_while_negative_are_refused_and_the_incident_stays_outstanding(): void
+    {
+        $business = $this->restaurant();
+        [$incident] = $this->negativeIncident($business);
+        $admin = (string) $this->admin->id;
+        $jobs = array_merge(
+            array_fill(0, 4, ['action' => 'resolve_incident', 'incident_id' => $incident->id, 'reason' => 'Close it now', 'admin_id' => $admin, 'config' => self::LIFECYCLE]),
+            array_fill(0, 3, ['action' => 'acknowledge_incident', 'incident_id' => $incident->id, 'note' => 'Owner contacted', 'admin_id' => $admin, 'config' => self::LIFECYCLE]),
+            array_fill(0, 2, ['action' => 'reconcile_access', 'business_id' => (string) $business->id, 'config' => self::LIFECYCLE]),
+        );
+        $results = collect($this->workers($jobs));
+
+        $resolves = $results->slice(0, 4);
+        $this->assertTrue($resolves->every(fn (array $r) => $r['ok'] === false && str_contains((string) $r['error'], 'FINANCE_INCIDENT_NOT_CLEARED')), json_encode($results->all()));
+        $acks = $results->slice(4, 3);
+        $this->assertTrue($acks->every(fn (array $r) => $r['ok'] === true), json_encode($results->all()));
+        $this->assertSame([1, 2], [$acks->where('result.replayed', false)->count(), $acks->where('result.replayed', true)->count()]);
+        $fresh = $incident->fresh();
+        $this->assertSame(['acknowledged', true, null], [$fresh->status(), $fresh->outstanding(), $fresh->resolved_at]);
+        $this->assertSame(1, CommercialFinanceIncident::query()->where('business_id', $business->id)->count());
+        $this->assertSame(1, CommercialFinanceIncident::query()->where('business_id', $business->id)->whereNull('cleared_at')->whereNull('resolved_at')->count(), 'still outstanding and unresolved');
+    }
+
+    /** Review P1-a: partial top-ups racing resolutions — a resolution can only ever land after the clearing. */
+    public function test_partial_top_ups_racing_resolutions_resolve_only_after_clearance(): void
+    {
+        $business = $this->restaurant();
+        [$incident] = $this->negativeIncident($business); // -30,000
+        $a = $this->pendingTopUp($business, 20_000);
+        $b = $this->pendingTopUp($business, 20_000);
+        $admin = (string) $this->admin->id;
+        $jobs = [
+            ['action' => 'verify_topup', 'topup_id' => $a, 'admin_id' => $admin, 'config' => self::LIFECYCLE],
+            ['action' => 'verify_topup', 'topup_id' => $b, 'admin_id' => $admin, 'config' => self::LIFECYCLE],
+        ];
+        foreach (range(1, 4) as $i) {
+            $jobs[] = ['action' => 'resolve_incident', 'incident_id' => $incident->id, 'reason' => 'Covered by top-ups', 'admin_id' => $admin, 'config' => self::LIFECYCLE];
+        }
+        $jobs[] = ['action' => 'reconcile_access', 'business_id' => (string) $business->id, 'config' => self::LIFECYCLE];
+        $jobs[] = ['action' => 'reconcile_access', 'business_id' => (string) $business->id, 'config' => self::LIFECYCLE];
+        $results = collect($this->workers($jobs));
+
+        $this->assertTrue($results->slice(0, 2)->every(fn (array $r) => $r['ok'] === true), json_encode($results->all()));
+        $resolves = $results->slice(2, 4);
+        $this->assertTrue($resolves->every(fn (array $r) => $r['ok'] === true || str_contains((string) $r['error'], 'FINANCE_INCIDENT_NOT_CLEARED')), json_encode($results->all()));
+        $this->assertLessThanOrEqual(1, $resolves->where('ok', true)->where('result.replayed', false)->count(), 'at most one real resolution');
+        $this->assertSame(10_000, app(WalletService::class)->summary((string) $business->id)['balance_minor']);
+
+        $fresh = $incident->fresh();
+        $this->assertNotNull($fresh->cleared_at);
+        $crossing = WalletTransaction::withoutGlobalScopes()->where('business_id', $business->id)->where('type', 'credit')->where('balance_after_minor', '>=', 0)
+            ->whereRaw('(balance_after_minor - balance_delta_minor) < 0')->sole();
+        $this->assertSame([(string) $crossing->id, CommercialFinanceIncident::CAUSE_IDENTIFIED, 10_000], [(string) $fresh->clearing_wallet_transaction_id, $fresh->clearing_cause, $fresh->clearing_balance_minor], 'the credit that crossed zero, not the other one');
+        if ($fresh->resolved_at !== null) {
+            $this->assertTrue($fresh->resolved_at->greaterThanOrEqualTo($fresh->cleared_at), 'never resolved before clearance');
+        }
+
+        // Eventually resolvable; the same resolution replays and a different one conflicts.
+        $final = app(CommercialFinanceIncidentService::class)->resolve($incident->id, 'Covered by top-ups', $admin);
+        $this->assertSame('resolved', $final['incident']->status());
+        try {
+            app(CommercialFinanceIncidentService::class)->resolve($incident->id, 'A different reason', $admin);
+            $this->fail('a second, different resolution must conflict');
+        } catch (CommercialAccountingException $exception) {
+            $this->assertStringStartsWith('FINANCE_INCIDENT_ALREADY_RESOLVED', $exception->getMessage());
+        }
+        $this->assertTrue(app(WalletService::class)->verifyIntegrity((string) $business->id)['ok']);
+    }
+
+    /** Review P1-b: a missed reversal callback, then zero-amount activity racing schedulers, still names the real reversal. */
+    public function test_a_missed_reversal_callback_is_recovered_by_parallel_schedulers_with_the_true_cause(): void
+    {
+        $business = $this->restaurant();
+        config(['commercial_billing.access_lifecycle.mode' => 'off']); // the reversal's after-commit evaluation is missed
+        [, $reversal] = $this->negativeIncident($business, expectIncident: false);
+        config(self::LIFECYCLE);
+        $this->assertSame(0, CommercialFinanceIncident::query()->where('business_id', $business->id)->count());
+        sleep(1); // later activity in a later second
+
+        // Three parallel zero-amount holds: every after-commit evaluation reports ITS OWN (wrong) transaction, and one of them
+        // opens the incident. Nothing else races them, so the reported-id path is always the one taken.
+        $zeros = collect($this->workers(array_map(fn (int $n) => ['action' => 'reserve', 'business_id' => (string) $business->id, 'amount_minor' => 0,
+            'source_id' => (string) Str::uuid(), 'key' => "pg-zero-{$n}-".Str::random(8), 'config' => self::LIFECYCLE], range(1, 3))));
+        $this->assertTrue($zeros->every(fn (array $r) => $r['ok'] === true), json_encode($zeros->all()));
+        // Then a burst of schedulers changes nothing.
+        $schedulers = collect($this->workers(array_fill(0, 4, ['action' => 'reconcile_access', 'business_id' => (string) $business->id, 'config' => self::LIFECYCLE])));
+        $this->assertTrue($schedulers->every(fn (array $r) => $r['ok'] === true), json_encode($schedulers->all()));
+
+        $incident = CommercialFinanceIncident::query()->where('business_id', $business->id)->sole();
+        $this->assertSame([(string) $reversal->id, CommercialFinanceIncident::CAUSE_IDENTIFIED, -30_000],
+            [(string) $incident->opening_wallet_transaction_id, $incident->opening_cause, $incident->opening_balance_minor]);
+        $this->assertNotContains((string) $incident->opening_wallet_transaction_id, $zeros->pluck('result.transaction_id')->map(fn ($id) => (string) $id)->all());
+    }
+
     // --------------------------------------------------------------------------------------------------------------
+
+    /**
+     * Funds 50,000, spends 30,000 (ledger hold + settle) and reverses the top-up: the balance is -30,000.
+     *
+     * @return array{0: ?CommercialFinanceIncident, 1: WalletTransaction}
+     */
+    private function negativeIncident(Business $business, bool $expectIncident = true): array
+    {
+        $topUp = $this->pendingTopUp($business, 50_000);
+        app(WalletTopUpService::class)->verify($topUp, (string) $this->admin->id);
+        $source = (string) Str::uuid();
+        app(WalletService::class)->reserve((string) $business->id, 30_000, WalletService::SOURCE_ORDER, $source, 'pg-hold-'.$source);
+        app(WalletService::class)->settle((string) $business->id, WalletService::SOURCE_ORDER, $source, 30_000, 'pg-settle-'.$source);
+        app(WalletTopUpService::class)->reverse($topUp, 'Bank recall', (string) $this->admin->id);
+        $reversal = WalletTransaction::withoutGlobalScopes()->where('business_id', $business->id)->where('type', 'reversal')->sole();
+        $this->assertSame(-30_000, app(WalletService::class)->summary((string) $business->id)['balance_minor']);
+        $incident = CommercialFinanceIncident::query()->where('business_id', $business->id)->first();
+        $this->assertSame($expectIncident, $incident !== null);
+
+        return [$incident, $reversal];
+    }
 
     private function restaurant(): Business
     {

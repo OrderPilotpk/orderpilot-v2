@@ -1,13 +1,13 @@
 # PHASE 7 — Commercial access lifecycle, grace, pausing and recovery (report)
 
 **Plan:** Master Plan V1.1, Phase 7 (§4.2, §8 "Zero / insufficient balance", §11 `business_service_access_transitions`, T13–T16) · **Contract:** `docs/billing/BILLING_POLICY_CONTRACT_V1.md` §2, W-5d, §11, **new §11a (L-1 … L-11)**, §12, §13.11, §15.3, §16
-**Date:** 2026-11-13 · **Status:** STOPPED — AWAITING REVIEW. Phase 8 not started. Draft PR #108.
+**Date:** 2026-11-13 · **Status:** STOPPED — AWAITING RE-REVIEW (review round 1 applied, §10). Phase 8 not started. Draft PR #108.
 
 ```text
 PHASE:        7 — Commercial access lifecycle, grace period, pausing and recovery
 BRANCH:       feat/phase-7-commercial-access-lifecycle (new, isolated)
 BASE HEAD:    92cbc4f (feat/phase-6-entitlements, Draft PR #107 — unchanged, unmerged)
-NEW COMMIT:   e9b888f (implementation) + this docs commit
+NEW COMMITS:  e9b888f (implementation), b3ecc3a (docs), review round 1 (§10)
 PR:           Draft #108 https://github.com/OrderPilotpk/orderpilot-v2/pull/108 (base feat/phase-6-entitlements)
 STAGING/PROD: NONE. No deployment, no shared database, no production access, no env change.
 FLAGS:        COMMERCIAL_ACCESS_LIFECYCLE_MODE=off (new, default), COMMERCIAL_ACCESS_GRACE_HOURS unset (new, no default);
@@ -64,7 +64,7 @@ No change to the admission path. Grace is not an input anywhere in it. Proven: a
 - Recovery: verified funds reaching the floor → `healthy`; trial dates and every historical wallet row unchanged (asserted row by row).
 
 ### 2.7 Negative wallet → finance incident (requirement 8; L-9)
-`commercial_finance_incidents` (`wallet_negative_balance`): opened with the reversal that caused it; at most one uncleared per restaurant/kind (partial unique index, PostgreSQL + SQLite); `cleared` when the balance is ≥ 0 again (fact); `resolved` only by a SuperAdmin with a 3–500 character reason (audited; replay-safe; conflicting second resolution 409). Opening facts immutable. **No automatic charge, hold or debit** to recover the debt; the negative balance simply keeps positive holds refused (W-5b) and the restaurant in grace/paused.
+`commercial_finance_incidents` (`wallet_negative_balance`): open → acknowledged (optional, while the debt remains; still outstanding) → cleared (balance ≥ 0 again; a fact) → resolved (SuperAdmin, 3–500 character reason, **only after clearance**). The opening and clearing transactions are traced from the ledger, or recorded as `unresolved`. At most one uncleared per restaurant/kind (partial unique index, PostgreSQL + SQLite). Opening facts immutable. **No automatic charge, hold or debit** to recover the debt; the negative balance simply keeps positive holds refused (W-5b) and the restaurant in grace/paused. Corrected in review round 1 (§10).
 
 ### 2.8 Endpoints (L-10)
 Tenant (owner/manager): `GET /api/v1/billing/access`; `/workspace` + `commercial_access`. SuperAdmin: `GET …/commercial-billing/businesses/{business}/access-lifecycle`, `GET …/finance-incidents?status=`, `POST …/finance-incidents/{incident}/resolve` (30/min).
@@ -186,3 +186,64 @@ Two notes on how the evidence was obtained:
 
 ## 9. Next phase (recommendation only — not started)
 Phase 8 (restaurant UI): display `commercial_access` (grace countdown, paused banner, "top up to resume"), storefront pause message from `onlineOrdering`, paid-but-paused add-on wording. Before that: product decisions §3, then a staging `observe` run.
+
+## 10. Review round 1 (PR #108 at `b3ecc3a`) — corrections
+
+### 10.1 Findings → outcome
+
+| # | Finding | Fix |
+|---|---|---|
+| 1 (P1) | `resolve()` accepted an incident whose wallet was still negative. The default (unresolved) queue then hid it, while `syncNegativeBalance()` still treated it as uncleared and refused a replacement: an outstanding debt could vanish from SuperAdmin monitoring. | **Resolution now requires actual clearance.** While `cleared_at` is null, `resolve()` returns 409 `FINANCE_INCIDENT_NOT_CLEARED`; the model also refuses saving `resolved_at` without `cleared_at` (backstop). **Acknowledgement is a separate action** (`POST …/finance-incidents/{incident}/acknowledge`, note 3–500 chars, SuperAdmin, audited, replay-safe; 409 `FINANCE_INCIDENT_ALREADY_ACKNOWLEDGED` / `…_ALREADY_CLEARED`). It records that staff know, and the incident **stays outstanding**. States: open → acknowledged → cleared → resolved. Because resolved ⇒ cleared, an uncleared incident is always in the default queue, and a later negative episode always gets a new incident. The queue adds the filters `outstanding` and `acknowledged`, each row's `current_balance_minor`, and `outstanding_total`. Writers are ordered by a row lock on the incident: the sync locks the uncleared incident under the restaurant's state-row lock, and acknowledge/resolve lock it too. |
+| 2 (P1) | `syncNegativeBalance()` used the transaction id of whichever callback ran. If the reversal's own after-commit evaluation was missed, a later transaction (for example a zero-amount hold) was recorded as the cause. | **The cause is traced from the ledger.** A row crossed below zero iff `balance_after_minor < 0` and its own previous balance (`balance_after_minor − balance_delta_minor`) was ≥ 0. That is a fact of the row, so no ordering is needed. The opening transaction is the latest such row; the clearing transaction is the latest row that crossed back. Rows have UUID ids and second-precision timestamps. If several crossings share the latest second, or an opposite crossing is later (contradicting the current balance), the cause is recorded as **`unresolved`** and no transaction is named. The callback's id is only recorded in the audit (`reported_wallet_transaction_id`, `reported_matches`). `opening_balance_minor` is the balance right after the causing row; the new `detected_balance_minor` is the balance when it was recorded. Zero-amount activity can never be a crossing (its previous balance equals its after-balance). |
+
+### 10.2 Files changed in this round
+
+| File | Change |
+|---|---|
+| `app/Domain/CommercialBilling/Access/CommercialFinanceIncidentService.php` | ledger-traced attribution (`crossing()`), `acknowledge()`, clearance-gated `resolve()`, incident row locks |
+| `app/Models/CommercialFinanceIncident.php` | acknowledged status, `outstanding()`, cause constants, write-once acknowledgement, resolve-needs-clearance backstop |
+| `database/migrations/2026_11_18_000001_create_commercial_access_lifecycle_tables.php` | + `opening_cause`, `detected_balance_minor`, `acknowledged_at/_by_id`, `acknowledgement_note`, `clearing_cause`. **Amended in place:** this unmerged migration has only ever run on throw-away databases. Still additive; rollback unchanged. |
+| `app/Http/Controllers/Api/V1/CommercialAccessAdminController.php`, `routes/api.php` | acknowledge route; 409 mapping; queue filters, current balance, `outstanding_total` |
+| `tests/Feature/Phase7/FinanceIncidentLifecycleTest.php` | new, 7 tests |
+| `tests/PostgresConcurrency/PostgresCommercialAccessLifecycleConcurrencyTest.php`, `wallet_worker.php` | + 3 races; `acknowledge_incident` / `resolve_incident` worker actions |
+| `docs/billing/BILLING_POLICY_CONTRACT_V1.md` | W-5d, L-9, L-10, §12 codes |
+
+`COMMERCIAL_ACCESS_LIFECYCLE_MODE` stays `off`; no grace length is configured. 72 h appears only as a labelled test value.
+
+### 10.3 Results (final code of this round)
+
+| Suite | Result |
+|---|---|
+| `tests/Feature/Phase7` (SQLite) | **26 passed** (342 assertions) = 19 + 7 new |
+| `tests/Feature/Phase1` (SQLite) | **28 passed, 0 skipped** |
+| Full backend suite (SQLite) | **2,685 passed, 0 skipped, 0 failed** (17,106 assertions) = 2,678 + 7 |
+| `PostgresConcurrency` on two **new** disposable containers (`migrate:fresh` each) | **95 / 95 passed** both runs (88 baseline + 7 Phase 7) |
+| `PostgresCommercialAccessLifecycleConcurrencyTest` rerun on the same non-fresh DB | 7 passed |
+| `PostgresFinancialCycle` | 2 errors, 4 failures, 1 skipped: unchanged pre-existing baseline |
+| Phase 7 / Phase 1 feature tests on PostgreSQL (APP_ENV=testing, temporary uncommitted config; engine confirmed by PG insert counters) | 26 / 28 passed |
+| Pint on the changed files | passed |
+
+New tests prove:
+- **Resolving while negative** is refused three times in a row (same and different reasons), and nothing changes. The incident stays in the default, `outstanding` and `open` queues with its current balance.
+- **Acknowledgement** works: the same note replays, a different note is 409, and the incident is still listed as outstanding (`acknowledged`). Resolving remains refused.
+- **A partial top-up** (−30,000 → −20,000) leaves the same incident outstanding, and no second incident opens.
+- **The covering top-up** clears it, traced to that credit (`identified`). A late acknowledgement is then 409 `ALREADY_CLEARED`; resolve, replay and a conflicting resolution behave as specified. A later negative episode opens a new outstanding incident. The model backstop refuses a direct resolution without clearance.
+- **A missed reversal callback** followed by a zero-amount hold and its release: the incident names the reversal, with balance −30,000. The audit shows the callback reported the zero hold (`reported_matches: false`).
+- **The scheduler** recovers a missed opening and a missed clearing with the true transactions. Three crossings within one second give `unresolved` with no transaction; a clearing in its own second is `identified`. On the normal path the reported id matches.
+- **PostgreSQL races:**
+  - 4 parallel resolutions + 3 parallel acknowledgements + 2 reconciliations while negative: every resolution gets `NOT_CLEARED`; one acknowledgement is recorded and two replay; still outstanding.
+  - Two partial top-ups (20,000 each on −30,000) in parallel with 4 resolutions and 2 reconciliations: at most one real resolution, never before clearance. The clearing names the one credit that crossed zero; the balance is exactly 10,000; it is eventually resolvable, with replay and conflict as specified; ledger integrity ok.
+  - A missed reversal callback, then three parallel zero-amount holds (each callback reporting its own id), then parallel schedulers: one incident naming the reversal.
+
+### 10.4 Negative controls (each reintroduced, then restored; file hashes verified)
+
+| Defect reintroduced | Result |
+|---|---|
+| Resolution allowed while negative (service rule and model backstop removed) | 2 SQLite tests fail; the PostgreSQL resolution race fails |
+| Opening/clearing taken from the reported callback transaction | 2 SQLite tests fail; the PostgreSQL missed-callback race fails **3 of 3 runs**. A first version of that race also ran reconcilers in parallel, and they could win and mask the defect, so it was restructured to be deterministic. |
+
+### 10.5 Remaining risks (updated)
+
+1. **Unresolved causes.** With second-precision timestamps and no ledger sequence, several zero-crossings of one wallet within one second leave the cause `unresolved` (shown as such, never guessed). A strict per-wallet ledger sequence would remove this; that is a change to the wallet table, so it was not done here.
+2. **Acknowledged debts can stay open indefinitely** by design. There is no automatic write-off or collection; product must define how a debt that is never covered is closed (§3 P10). Today it can only be cleared by verified funds.
+3. Unchanged from §8: sign-off needed before `enforce`; grace starts when first recorded; supplemental table orders while paused; menu read cost while tracking; no notifications; incidents are API-only until the SuperAdmin UI (Phase 9).
