@@ -81,7 +81,7 @@ class WorkspaceService
             ];
         }
 
-        $aiRequestedActive = (bool) ($metadata['ai_active'] ?? $business->ai_enabled ?? false);
+        $aiRequestedActive = $business->aiRequestedActive(); // the bot's own switch rule (Business::isAiEnabled())
         $aiEntitled = $business->hasFeature('ai_bot');
         $aiEffectiveEnabled = $business->isAiEnabled();
 
@@ -90,16 +90,9 @@ class WorkspaceService
         $resolver = app(EntitlementResolver::class);
         $payg = $resolver->isPaygCohort($business);
         $entitlements = $resolver->forBusiness($business);
-        $aiDisabledReason = null;
-        if (! $aiEntitled) {
-            $aiDisabledReason = $payg
-                ? ($entitlements['ai_bot']->reasonCode ?? 'FEATURE_NOT_ENTITLED')
-                : (empty($business->plan) ? 'PLAN_NOT_CONFIGURED' : 'FEATURE_NOT_ENTITLED');
-        } elseif (! $aiRequestedActive) {
-            $aiDisabledReason = 'AI_REQUESTED_DISABLED';
-        } elseif (! $aiEffectiveEnabled) {
-            $aiDisabledReason = $payg && $business->isTrialExpired() ? BusinessAccessPolicy::REASON_PREPAID_NEEDS_TOPUP : 'ADMIN_OVERRIDE_DISABLED';
-        }
+        // Phase 8: the one explanation of the effective AI state (shared with /billing/summary). Same codes as before, except that
+        // a PAYG restaurant whose pricing cannot be read now says PRICING_UNAVAILABLE instead of asking for a top-up.
+        $aiDisabledReason = app(\App\Domain\CommercialBilling\Access\AiOrderStatusResolver::class)->resolve($business)['reason_code'];
 
         return [
             'id' => $business->id,

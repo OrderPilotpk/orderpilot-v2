@@ -38,12 +38,36 @@ export interface AddonPeriod {
   active: boolean;
 }
 
+export interface CommissionTerms {
+  rate_basis_points: number;
+  minimum_fee_minor: number | null;
+  maximum_fee_minor: number | null;
+  eligible_value_components: string[];
+  billable_sources: string[];
+  source: string;
+  effective_from: string | null;
+  effective_until: string | null;
+}
+
+export interface CommissionSnapshot {
+  /** Null when the terms cannot be read (never guessed). */
+  current: CommissionTerms | null;
+  after_trial: CommissionTerms | null;
+  this_month: {
+    period_start: string; period_end: string; timezone: string;
+    gross_minor: number; refunded_minor: number; net_minor: number; charged_orders: number; refunds: number;
+  };
+}
+
 export interface BillingSummary {
   server_time: string;
   billing_model: 'payg' | 'legacy_weekly';
   timezone: string;
   trial: { state: 'active' | 'ended' | 'none'; started_at: string | null; ends_at: string | null };
-  ai_orders: { new_orders_permitted: boolean; reason_code: string };
+  /** The EFFECTIVE AI state. `top_up_resolves` is true only when insufficient verified funds are the sole blocker. */
+  ai_orders: { new_orders_permitted: boolean; reason_code: string; top_up_resolves?: boolean };
+  /** PAYG only: the terms a new order would pin, and this calendar month's settled commissions (restaurant time zone). */
+  commission?: CommissionSnapshot | null;
   commercial_access?: CommercialAccessSnapshot | null;
   entitlements: BillingSummaryEntitlement[];
   addon_purchases_enabled: boolean;

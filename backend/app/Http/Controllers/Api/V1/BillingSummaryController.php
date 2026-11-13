@@ -2,56 +2,70 @@
 
 namespace App\Http\Controllers\Api\V1;
 
+use App\Domain\CommercialBilling\Access\AiOrderStatusResolver;
 use App\Domain\CommercialBilling\Access\BusinessAccessPolicy;
 use App\Domain\CommercialBilling\Access\CommercialAccessLifecycle;
 use App\Domain\CommercialBilling\Entitlements\AddonCatalogService;
 use App\Domain\CommercialBilling\Entitlements\Entitlement;
 use App\Domain\CommercialBilling\Entitlements\EntitlementResolver;
 use App\Domain\CommercialBilling\Entitlements\FeatureCatalog;
+use App\Domain\CommercialBilling\Payg\PaygPricingResolver;
 use App\Domain\CommercialBilling\Wallet\WalletService;
 use App\Domain\MultiTenancy\CurrentBusinessResolver;
 use App\Http\Controllers\Controller;
+use App\Models\Business;
 use App\Models\BusinessAddonPurchase;
+use App\Models\BusinessBillingPricingVersion;
 use App\Models\WalletTopUp;
+use App\Models\WalletTransaction;
 use App\Support\ApiResponse;
+use Carbon\CarbonImmutable;
+use Carbon\CarbonInterface;
 use Illuminate\Http\JsonResponse;
+use Throwable;
 
 /**
- * Phase 8: ONE read-only snapshot of the restaurant's PAYG billing for the owner's billing screen (owner and manager; tenant
+ * Phase 8: ONE read-only snapshot of the restaurant's PAYG billing for the owner's billing hub (owner and manager; tenant
  * scoped by the workspace middleware). It only reports decisions made elsewhere — trial dates (written once at approval), the
- * wallet ledger, the access policy, the commercial access lifecycle (Phase 7), the canonical entitlements and the paid add-on
- * periods (Phase 6) — so the screen never has to combine answers fetched at different moments. `server_time` lets the screen
- * count down to server deadlines without trusting the device clock. Writes nothing; invents no price, fee or grace length.
+ * wallet ledger, the effective AI state (AiOrderStatusResolver), the commission terms a new order would pin (PaygPricingResolver),
+ * the commercial access lifecycle (Phase 7), the canonical entitlements and paid add-on periods (Phase 6) — so the screen never
+ * combines answers fetched at different moments. `server_time` lets it count down to server deadlines without trusting the
+ * device clock. Writes nothing; invents no price, rate, fee or grace length.
  */
 class BillingSummaryController extends Controller
 {
     public function __construct(
         private readonly BusinessAccessPolicy $access,
+        private readonly AiOrderStatusResolver $ai,
         private readonly CommercialAccessLifecycle $lifecycle,
         private readonly EntitlementResolver $entitlements,
         private readonly AddonCatalogService $catalog,
         private readonly WalletService $wallet,
+        private readonly PaygPricingResolver $pricing,
     ) {}
 
     public function show(): JsonResponse
     {
         $business = CurrentBusinessResolver::get();
-        $now = now();
+        $now = CarbonImmutable::now();
         $prepaid = $this->access->isPrepaid($business);
-        $status = $this->access->status($business);
         $endsAt = $business->trial_ends_at;
-        $trialState = $endsAt === null ? 'none' : ($now->lessThan($endsAt) ? 'active' : 'ended');
+        $trialActive = $endsAt !== null && $now->lessThan($endsAt);
+        $timezone = $this->timezone($business);
+        $ai = $this->ai->resolve($business);
 
         $summary = [
             'server_time' => $now->toIso8601String(),
             'billing_model' => $prepaid ? 'payg' : 'legacy_weekly',
-            'timezone' => (string) ($business->timezone ?: 'Asia/Karachi'),
+            'timezone' => $timezone,
             'trial' => [
-                'state' => $trialState,
+                'state' => $endsAt === null ? 'none' : ($trialActive ? 'active' : 'ended'),
                 'started_at' => $business->trial_started_at?->toIso8601String(),
                 'ends_at' => $endsAt?->toIso8601String(),
             ],
-            'ai_orders' => ['new_orders_permitted' => (bool) $status['new_ai_orders_permitted'], 'reason_code' => $status['reason_code']],
+            // The effective state the bot obeys. `top_up_resolves` is true ONLY when insufficient verified funds are the sole blocker.
+            'ai_orders' => ['new_orders_permitted' => $ai['enabled'], 'reason_code' => $ai['reason_code'] ?? 'AI_ON', 'top_up_resolves' => $ai['top_up_resolves']],
+            'commission' => $prepaid ? $this->commission($business, $now, $trialActive, $timezone) : null,
             'commercial_access' => $this->lifecycle->decide($business)->toOwnerArray(),
             'entitlements' => array_values(array_map(
                 fn (Entitlement $e) => $e->toArray() + ['name' => FeatureCatalog::FEATURES[$e->feature]['name'] ?? $e->feature],
@@ -74,5 +88,73 @@ class BillingSummaryController extends Controller
         }
 
         return ApiResponse::success($summary);
+    }
+
+    /**
+     * The commission terms a NEW order would pin now (the trial's own 0% version during the trial) and, during the trial, the
+     * terms from its end; plus this calendar month's settled commissions, in the restaurant's time zone. Each order was charged
+     * with its own pinned version, so the month's figures are the ledger's actual debits (historical rates included). A refund
+     * is a reversal of a debit and counts in the month it is posted (contract R-4).
+     *
+     * @return array<string, mixed>
+     */
+    private function commission(Business $business, CarbonImmutable $now, bool $trialActive, string $timezone): array
+    {
+        $start = $now->setTimezone($timezone)->startOfMonth();
+        $end = $start->addMonth();
+        [$startUtc, $endUtc] = [$start->utc(), $end->utc()];
+        $ledger = fn () => WalletTransaction::withoutGlobalScopes()->where('business_id', $business->id)
+            ->where('source_type', WalletService::SOURCE_ORDER)->where('created_at', '>=', $startUtc)->where('created_at', '<', $endUtc);
+        $charged = $ledger()->where('type', WalletTransaction::TYPE_DEBIT)->selectRaw('COALESCE(SUM(amount_minor), 0) as total, COUNT(*) as n')->first();
+        $refunded = $ledger()->where('type', WalletTransaction::TYPE_REVERSAL)->whereNotNull('reverses_transaction_id')
+            ->selectRaw('COALESCE(SUM(amount_minor), 0) as total, COUNT(*) as n')->first();
+        $gross = (int) $charged->total;
+        $refunds = (int) $refunded->total;
+
+        return [
+            'current' => $this->terms($business, $now),
+            'after_trial' => $trialActive && $business->trial_ends_at ? $this->terms($business, CarbonImmutable::instance($business->trial_ends_at)) : null,
+            'this_month' => [
+                'period_start' => $startUtc->toIso8601String(), 'period_end' => $endUtc->toIso8601String(), 'timezone' => $timezone,
+                'gross_minor' => $gross, 'refunded_minor' => $refunds, 'net_minor' => $gross - $refunds,
+                'charged_orders' => (int) $charged->n, 'refunds' => (int) $refunded->n,
+            ],
+        ];
+    }
+
+    /** @return array<string, mixed>|null the terms in force at an instant, or null when they cannot be read (never guessed) */
+    private function terms(Business $business, CarbonInterface $at): ?array
+    {
+        try {
+            $version = $this->pricing->previewFor($business, $at);
+        } catch (Throwable) {
+            return null;
+        }
+        if (! $version instanceof BusinessBillingPricingVersion) {
+            return null;
+        }
+
+        return [
+            'rate_basis_points' => (int) $version->rate_basis_points,
+            'minimum_fee_minor' => $version->minimum_fee_minor === null ? null : (int) $version->minimum_fee_minor,
+            'maximum_fee_minor' => $version->maximum_fee_minor === null ? null : (int) $version->maximum_fee_minor,
+            'eligible_value_components' => array_values((array) ($version->eligible_value_components ?? [])),
+            'billable_sources' => array_values((array) ($version->billable_sources ?? [])),
+            'source' => (string) $version->pricing_source,
+            'effective_from' => $version->effective_from?->toIso8601String(),
+            'effective_until' => $version->effective_until?->toIso8601String(),
+        ];
+    }
+
+    private function timezone(Business $business): string
+    {
+        $timezone = (string) ($business->timezone ?: 'Asia/Karachi');
+        try {
+            new \DateTimeZone($timezone);
+        } catch (Throwable) {
+            return 'Asia/Karachi';
+        }
+
+        return $timezone;
     }
 }

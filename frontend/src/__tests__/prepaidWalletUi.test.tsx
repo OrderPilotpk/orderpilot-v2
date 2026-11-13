@@ -282,6 +282,8 @@ describe('the wallet screen', () => {
       meta: { current_page: 1, last_page: 1, per_page: 10, total: 3 },
     });
     wrap(<WalletBillingSettings />);
+    // Phase 8: the top-up history lives in the Transactions section of the billing hub.
+    fireEvent.click(await screen.findByRole('tab', { name: 'Transactions' }));
     const rows = await screen.findAllByTestId('topup-row');
     expect(rows).toHaveLength(3);
     expect(rows[0].textContent).toContain('Awaiting verification');
@@ -289,6 +291,7 @@ describe('the wallet screen', () => {
     expect(rows[1].textContent).toContain('Rejected');
     expect(rows[1].textContent).toContain('Reference not found');
     expect(rows[2].textContent).toContain('Added to wallet');
+    fireEvent.click(screen.getByRole('tab', { name: 'Overview' })); // the balance figures are in Overview
     expect(screen.getByTestId('wallet-balance').textContent).toBe('Rs. 0.00');
   });
 
@@ -321,7 +324,8 @@ describe('the wallet screen', () => {
     expect(api.submitTopUp).not.toHaveBeenCalled();
     // The wallet and its history stay visible.
     expect(screen.getByTestId('wallet-balance')).toBeTruthy();
-    expect(screen.getByText('Top-up history')).toBeTruthy();
+    fireEvent.click(screen.getByRole('tab', { name: 'Transactions' })); // Phase 8: history is in Transactions
+    expect(await screen.findByText('Top-up history')).toBeTruthy();
   });
 
   it('a method the server offers but with no receiving account to show is not offered or submittable', async () => {

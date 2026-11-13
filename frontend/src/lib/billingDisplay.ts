@@ -1,4 +1,5 @@
-import type { BillingSummary, BillingSummaryEntitlement, CommercialAccessSnapshot } from '../features/settings/api/billingSummaryApi';
+import type { BillingSummary, BillingSummaryEntitlement, CommercialAccessSnapshot, CommissionTerms } from '../features/settings/api/billingSummaryApi';
+import type { WalletLedgerRow } from '../features/settings/api/walletBillingApi';
 
 /**
  * Phase 8: presentation of the PAYG billing snapshot Laravel reports (/billing/summary). Pure functions, no access decisions:
@@ -115,34 +116,148 @@ export interface AiOrdersView {
 }
 
 export function aiOrdersView(summary: BillingSummary): AiOrdersView {
-  const { new_orders_permitted: permitted, reason_code: reason } = summary.ai_orders;
-  if (reason === 'PREPAID_TOP_UP_REQUIRED') {
-    return {
-      tone: 'warn',
-      title: 'New WhatsApp AI orders are paused',
-      detail: 'Your available wallet funds do not cover the commission of a new order. Add funds: once a top-up is verified and covers an order, new AI orders resume automatically. Your dashboard, existing orders, inbox and billing stay available.',
-      topUp: true,
-    };
-  }
-  if (reason === 'PRICING_UNAVAILABLE') {
-    return {
-      tone: 'warn',
-      title: 'New WhatsApp AI orders are paused',
-      detail: 'Your commission terms could not be read. Please contact OrderPilot support — adding funds will not fix this.',
-      topUp: false,
-    };
-  }
+  const { new_orders_permitted: permitted, reason_code: reason, top_up_resolves: topUpResolves } = summary.ai_orders;
   if (permitted) {
     return summary.trial.state === 'active'
       ? { tone: 'ok', title: 'New WhatsApp AI orders are on', detail: 'Orders placed during your free trial carry no commission.', topUp: false }
       : { tone: 'ok', title: 'New WhatsApp AI orders are on', detail: 'Each new order needs its commission available in your wallet when it is placed.', topUp: false };
   }
+  // The top-up action is offered ONLY when the server says insufficient verified funds are the sole blocker.
+  if (topUpResolves === true) {
+    return {
+      tone: 'warn',
+      title: 'New WhatsApp AI orders are paused',
+      detail: 'Your wallet cannot cover a new order commission. Add money to resume new AI orders: once a top-up is verified and covers an order, new AI orders resume automatically. Your dashboard, existing orders, inbox and billing stay available.',
+      topUp: true,
+    };
+  }
+  const why: Record<string, string> = {
+    PRICING_UNAVAILABLE: 'Your commission terms could not be read. Please contact OrderPilot support — adding money will not fix this.',
+    AI_REQUESTED_DISABLED: 'WhatsApp AI is switched off in your AI settings. Turn it on there to take new AI orders.',
+    ADMIN_OVERRIDE_DISABLED: 'OrderPilot has turned WhatsApp AI off for your restaurant. Please contact OrderPilot support — adding money will not change this.',
+    ACCOUNT_NOT_OPERATIONAL: 'Your account is not active. Please contact OrderPilot support — adding money will not change this.',
+  };
   return {
-    tone: 'neutral',
-    title: 'New WhatsApp AI orders are off',
-    detail: 'WhatsApp AI is not taking orders for a reason other than your wallet (for example it is switched off in AI settings).',
+    tone: reason === 'PRICING_UNAVAILABLE' ? 'warn' : 'neutral',
+    title: reason === 'PRICING_UNAVAILABLE' ? 'New WhatsApp AI orders are paused' : 'New WhatsApp AI orders are off',
+    detail: why[reason] ?? 'WhatsApp AI is not taking new orders for a reason other than your wallet. Please contact OrderPilot support if this is unexpected.',
     topUp: false,
   };
+}
+
+// ---- commission ---------------------------------------------------------------------------------------------------
+
+/** Basis points as a percentage, exactly (integer arithmetic): 500 -> "5%", 250 -> "2.5%", 333 -> "3.33%". */
+export function formatRate(basisPoints: number): string {
+  const bps = Math.max(0, Math.trunc(basisPoints));
+  const whole = Math.floor(bps / 100);
+  const fraction = String(bps % 100).padStart(2, '0').replace(/0+$/, '');
+  return fraction ? `${whole}.${fraction}%` : `${whole}%`;
+}
+
+/** What the rate is charged on, from the terms' own components (never assumed). */
+export function commissionBasis(terms: CommissionTerms): string {
+  const parts = [...terms.eligible_value_components].sort().join('+');
+  if (parts === 'items') return 'on the value of the menu items after any discount (delivery is not charged)';
+  if (parts === 'delivery+items') return 'on the value of the items and delivery after any discount';
+  return 'on the order value set in your terms';
+}
+
+/** One sentence per plan §9.1: "You pay 5% on completed orders taken by your WhatsApp AI assistant. AI costs are included." */
+export function commissionSentence(terms: CommissionTerms, formatMinor: (minor: number) => string): string {
+  const limits: string[] = [];
+  if (terms.minimum_fee_minor !== null && terms.minimum_fee_minor > 0) limits.push(`at least ${formatMinor(terms.minimum_fee_minor)}`);
+  if (terms.maximum_fee_minor !== null) limits.push(`at most ${formatMinor(terms.maximum_fee_minor)}`);
+  const perOrder = limits.length ? ` (${limits.join(' and ')} per order)` : '';
+  return `You pay ${formatRate(terms.rate_basis_points)} ${commissionBasis(terms)}${perOrder}, on completed orders taken by your WhatsApp AI assistant. AI costs are included.`;
+}
+
+/** "December 2026" for the month the server reported, in the restaurant's own time zone. */
+export function monthLabel(periodStartIso: string, timeZone: string | null | undefined): string {
+  const date = new Date(periodStartIso);
+  if (Number.isNaN(date.getTime())) return 'This month';
+  try {
+    return new Intl.DateTimeFormat('en-PK', { month: 'long', year: 'numeric', timeZone: timeZone || 'Asia/Karachi' }).format(date);
+  } catch {
+    return new Intl.DateTimeFormat('en-PK', { month: 'long', year: 'numeric', timeZone: 'UTC' }).format(date);
+  }
+}
+
+// ---- headline -----------------------------------------------------------------------------------------------------
+
+/** The one-line status at the top of the hub (plan §9.1): trial countdown, active, top up to resume, or paused. */
+export function headlineStatus(summary: BillingSummary, offsetMs: number, nowMs: number): { label: string; tone: Tone } {
+  const access = accessView(summary.commercial_access, summary.timezone);
+  if (access?.state === 'paused') return { label: 'Paused — top up to resume online orders', tone: 'danger' };
+  const trial = trialView(summary, offsetMs, nowMs);
+  if (trial.kind === 'active') {
+    const left = remainingMs(summary.trial.ends_at, offsetMs, nowMs) ?? 0;
+    return { label: `14-day free trial: ${formatRemaining(left)} left`, tone: 'info' };
+  }
+  if (summary.ai_orders.top_up_resolves === true || access?.state === 'grace') return { label: 'Top up to resume orders', tone: 'warn' };
+  if (!summary.ai_orders.new_orders_permitted) return { label: 'Active — WhatsApp AI orders are off', tone: 'neutral' };
+  return { label: 'Active', tone: 'ok' };
+}
+
+// ---- ledger rows ----------------------------------------------------------------------------------------------------
+
+export interface LedgerView {
+  label: string;
+  detail: string | null;
+  /** Signed change of the wallet balance (paisa); holds change what is available, not the balance. */
+  balanceDelta: number;
+  heldDelta: number;
+  tone: Tone;
+}
+
+/** Plain-language label of one ledger row (never "reservation", "basis points" or "idempotency"). */
+export function ledgerView(row: WalletLedgerRow): LedgerView {
+  const order = row.order_number ? `Order ${row.order_number}` : null;
+  const base = { balanceDelta: row.balance_delta_minor, heldDelta: row.reserved_delta_minor };
+  const topUp = row.source_type === 'wallet_topup';
+  const addon = row.source_type === 'addon_purchase';
+  switch (row.type) {
+    case 'credit':
+      return { ...base, label: 'Top-up added', detail: row.reference ? `Reference ${row.reference}` : null, tone: 'ok' };
+    case 'debit':
+      return addon
+        ? { ...base, label: 'Add-on purchased', detail: null, tone: 'neutral' }
+        : { ...base, label: 'Commission charged', detail: order, tone: 'neutral' };
+    case 'reversal':
+      if (topUp) return { ...base, label: 'Top-up reversed', detail: row.reason ?? (row.reference ? `Reference ${row.reference}` : null), tone: 'danger' };
+      if (addon) return { ...base, label: 'Add-on refunded', detail: row.reason, tone: 'ok' };
+      return { ...base, label: 'Commission refunded', detail: [order, row.reason].filter(Boolean).join(' — ') || null, tone: 'ok' };
+    case 'reservation':
+      return row.amount_minor === 0
+        ? { ...base, label: 'Free-trial order — no commission', detail: order, tone: 'neutral' }
+        : { ...base, label: 'Held for an open order', detail: order, tone: 'neutral' };
+    case 'adjustment':
+      return { ...base, label: 'Held amount changed', detail: order, tone: 'neutral' };
+    case 'release':
+      return { ...base, label: 'Hold released', detail: order, tone: 'neutral' };
+    default:
+      return { ...base, label: 'Wallet entry', detail: null, tone: 'neutral' };
+  }
+}
+
+// ---- WhatsApp usage ---------------------------------------------------------------------------------------------------
+
+/** The server's billing-owner code in plain words. */
+export function metaBillsLabel(value: string): string {
+  if (value === 'you_directly') return 'Meta bills you directly';
+  if (value === 'orderpilot') return 'Billed to OrderPilot';
+  return 'Not confirmed yet';
+}
+
+/** A decimal-string estimate per currency, e.g. {"USD": "0.010000"} -> "USD 0.01". Never rounded down to zero. */
+export function formatEstimate(byCurrency: Record<string, string>): string | null {
+  const parts = Object.entries(byCurrency).map(([currency, amount]) => {
+    const [whole, fraction = ''] = String(amount).split('.');
+    const trimmed = fraction.replace(/0+$/, '');
+    const shown = trimmed.length <= 2 ? trimmed.padEnd(2, '0') : trimmed.slice(0, 6);
+    return `${currency} ${whole}.${shown}`;
+  });
+  return parts.length ? parts.join(' + ') : null;
 }
 
 export interface AccessView {

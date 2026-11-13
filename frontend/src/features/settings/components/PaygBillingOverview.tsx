@@ -1,13 +1,16 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { AlertTriangle, CalendarClock, CheckCircle2, Info, Loader2, PauseCircle, RefreshCw, ShieldCheck, Sparkles } from 'lucide-react';
+import { AlertTriangle, CalendarClock, CheckCircle2, Info, Loader2, PauseCircle, Percent, RefreshCw } from 'lucide-react';
 import { Button } from '../../../components/ui/button';
 import { Card } from '../../../components/ui/card';
 import { useWorkspaceStore } from '../../../store/workspace.store';
-import { billingSummaryApi } from '../api/billingSummaryApi';
+import { billingSummaryApi, type BillingSummary } from '../api/billingSummaryApi';
 import { formatPkrMinor } from '../api/walletBillingApi';
+import { utcMonth, whatsappUsageApi } from '../api/whatsappUsageApi';
+import { whatsappUsageKey } from './BillingWhatsAppUsage';
 import {
-  accessView, aiOrdersView, clockOffsetMs, entitlementRow, formatInZone, formatRemaining, remainingMs, trialView, type Tone,
+  accessView, aiOrdersView, clockOffsetMs, commissionSentence, formatInZone, formatRate, formatRemaining, headlineStatus,
+  monthLabel, remainingMs, trialView, type Tone,
 } from '../../../lib/billingDisplay';
 
 const TONE: Record<Tone, string> = {
@@ -26,6 +29,8 @@ const PILL: Record<Tone, string> = {
   neutral: 'bg-slate-100 text-slate-700',
 };
 
+export type BillingSection = 'overview' | 'transactions' | 'whatsapp' | 'features';
+
 /** Re-renders every `intervalMs` so countdowns move; never used to decide anything. */
 function useNow(intervalMs: number): number {
   const [now, setNow] = useState(() => Date.now());
@@ -36,23 +41,44 @@ function useNow(intervalMs: number): number {
   return now;
 }
 
-/** `queryKey` of the snapshot, shared with the wallet screen so a top-up or a return to the tab re-reads it. */
+/** `queryKey` of the snapshot, shared by every part of the hub so a top-up or a return to the tab re-reads it once. */
 export const billingSummaryKey = (workspaceId: string | undefined) => ['billing-summary', workspaceId];
 
-/** Short on purpose: both observers of the screen share one fetch, and explicit triggers (refresh, return to the tab, a top-up, a
- * passed deadline) always re-read it. */
+/** Short on purpose: the hub's observers share one fetch, and explicit triggers (refresh, return to the tab, a top-up, a passed
+ * deadline) always re-read it. */
 export const BILLING_SUMMARY_STALE_MS = 15_000;
 
+function Figure({ label, value, testId, action }: { label: string; value: string; testId: string; action?: React.ReactNode }) {
+  return (
+    <div className="rounded-xl border border-slate-200 bg-white p-3 space-y-1 min-w-0">
+      <p className="text-[11px] uppercase tracking-wide text-slate-500">{label}</p>
+      <p className="text-base font-bold text-slate-900 truncate" data-testid={testId}>{value}</p>
+      {action}
+    </div>
+  );
+}
+
 /**
- * Phase 8: the PAYG billing hub above the wallet — trial, new WhatsApp AI orders, online ordering (grace / paused) and features.
- * It only DISPLAYS /billing/summary: Laravel enforces every one of these decisions, and an unreadable snapshot hides this panel
- * without touching the wallet below or granting anything.
+ * Phase 8 — Overview (plan §9.1 top summary and section 1): status, available balance, commission rate, this month's settled
+ * commissions, WhatsApp free allowance, premium features; then trial, new WhatsApp AI orders, online ordering (grace / paused)
+ * and the commission terms. It only DISPLAYS /billing/summary (and the WhatsApp usage report): Laravel enforces every decision,
+ * and an unreadable snapshot hides this panel without touching the wallet below or granting anything.
  */
-export function PaygBillingOverview({ onAddFunds, canAddFunds, isOwner }: { onAddFunds: () => void; canAddFunds: boolean; isOwner: boolean }) {
+export function PaygBillingOverview({ onAddFunds, canAddFunds, isOwner, onSection }: {
+  onAddFunds: () => void; canAddFunds: boolean; isOwner: boolean; onSection: (section: BillingSection) => void;
+}) {
   const workspaceId = useWorkspaceStore((s) => s.currentWorkspace.id);
   const summary = useQuery({ queryKey: billingSummaryKey(workspaceId), queryFn: billingSummaryApi.get, enabled: Boolean(workspaceId), staleTime: BILLING_SUMMARY_STALE_MS });
+  const month = useMemo(() => utcMonth(new Date()), []);
+  const usage = useQuery({
+    queryKey: whatsappUsageKey(workspaceId, month.key),
+    queryFn: () => whatsappUsageApi.get(month.start, month.end),
+    enabled: Boolean(workspaceId),
+    staleTime: 60_000,
+  });
   const now = useNow(30_000);
   const refetchedFor = useRef<string | null>(null);
+  const commissionRef = useRef<HTMLDivElement | null>(null);
 
   const data = summary.data;
 
@@ -98,19 +124,48 @@ export function PaygBillingOverview({ onAddFunds, canAddFunds, isOwner }: { onAd
   if (data.billing_model !== 'payg' || !trial) return null;
 
   const ai = aiOrdersView(data);
-  const paused = access?.state === 'paused';
-  const rows = data.entitlements.map((e) => entitlementRow(e, data.addon_purchases_enabled, data.timezone, paused));
-  const activePeriods = data.addon_periods.filter((p) => p.active);
+  const headline = headlineStatus(data, offset, now);
+  const showTopUp = ai.topUp || Boolean(access);
+  const commission = data.commission ?? null;
+  // The rate the owner will pay on paid orders: during the trial, the terms that start at its end.
+  const paidTerms = commission?.after_trial ?? commission?.current ?? null;
+  const activeAddons = data.addon_periods.filter((p) => p.active).length;
+  const numbers = usage.data?.numbers ?? [];
+  const allowance = numbers.length === 1 ? numbers[0].free_service_allowance[month.key] : undefined;
+  const whatsappValue = usage.isError ? 'Not available' : !usage.data ? '…'
+    : numbers.length === 0 ? 'No Meta usage' : allowance ? `${allowance.allowance_used.toLocaleString('en-PK')} / ${allowance.allowance_limit.toLocaleString('en-PK')} free`
+      : `${numbers.length} numbers`;
 
   return (
-    <section className="space-y-3" aria-label="Billing status" data-testid="billing-overview">
+    <section className="space-y-3" aria-label="Billing overview" data-testid="billing-overview">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <p className="text-xs text-slate-500" data-testid="billing-overview-as-of">
-          Status as of {formatInZone(data.server_time, data.timezone)}
-        </p>
-        <Button variant="outline" size="sm" onClick={() => summary.refetch()} disabled={summary.isFetching} aria-label="Refresh billing status">
-          <RefreshCw className={`w-3.5 h-3.5 mr-1.5 ${summary.isFetching ? 'animate-spin' : ''}`} aria-hidden="true" /> Refresh status
-        </Button>
+        <span className={`text-xs font-semibold px-2.5 py-1 rounded-full ${PILL[headline.tone]}`} data-testid="billing-headline">{headline.label}</span>
+        <div className="flex items-center gap-2">
+          <p className="text-xs text-slate-500" data-testid="billing-overview-as-of">As of {formatInZone(data.server_time, data.timezone)}</p>
+          <Button variant="outline" size="sm" onClick={() => summary.refetch()} disabled={summary.isFetching} aria-label="Refresh billing status">
+            <RefreshCw className={`w-3.5 h-3.5 mr-1.5 ${summary.isFetching ? 'animate-spin' : ''}`} aria-hidden="true" /> Refresh status
+          </Button>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-2 lg:grid-cols-5 gap-2" data-testid="billing-summary-strip">
+        <Figure
+          label="Available balance" testId="strip-available" value={data.wallet ? formatPkrMinor(data.wallet.available_minor) : '—'}
+          action={isOwner ? <Button size="sm" variant="outline" onClick={onAddFunds} disabled={!canAddFunds}>Add money</Button> : undefined}
+        />
+        <Figure
+          label="Commission on AI orders" testId="strip-rate" value={paidTerms ? formatRate(paidTerms.rate_basis_points) : 'Not available'}
+          action={<button type="button" className="text-xs font-medium text-[#16A34A] hover:underline" onClick={() => commissionRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'start' })}>How it works</button>}
+        />
+        <Figure label={commission ? `Commissions — ${monthLabel(commission.this_month.period_start, commission.this_month.timezone)}` : 'Commissions this month'} testId="strip-month" value={commission ? formatPkrMinor(commission.this_month.net_minor) : '—'} />
+        <Figure
+          label="WhatsApp service messages" testId="strip-whatsapp" value={whatsappValue}
+          action={<button type="button" className="text-xs font-medium text-[#16A34A] hover:underline" onClick={() => onSection('whatsapp')}>See usage</button>}
+        />
+        <Figure
+          label="Premium features" testId="strip-features" value={activeAddons > 0 ? `${activeAddons} active` : 'None bought'}
+          action={<button type="button" className="text-xs font-medium text-[#16A34A] hover:underline" onClick={() => onSection('features')}>Explore features</button>}
+        />
       </div>
 
       {access && (
@@ -148,10 +203,10 @@ export function PaygBillingOverview({ onAddFunds, canAddFunds, isOwner }: { onAd
             {ai.title}
           </p>
           <p className="text-xs leading-5">{ai.detail}</p>
-          {(ai.topUp || access) && data.wallet && (
+          {showTopUp && data.wallet && (
             <p className="text-xs">Available now: <strong data-testid="overview-available">{formatPkrMinor(data.wallet.available_minor)}</strong></p>
           )}
-          {(ai.topUp || access) && (
+          {showTopUp && (
             isOwner ? (
               <Button size="sm" onClick={onAddFunds} disabled={!canAddFunds} data-testid="overview-add-funds">Add funds</Button>
             ) : (
@@ -161,31 +216,44 @@ export function PaygBillingOverview({ onAddFunds, canAddFunds, isOwner }: { onAd
         </Card>
       </div>
 
-      <Card className="p-4 rounded-2xl border border-slate-200 bg-white space-y-3" data-testid="entitlements">
-        <p className="text-sm font-semibold text-slate-900 flex items-center gap-2"><ShieldCheck className="w-4 h-4 text-[#16A34A]" aria-hidden="true" /> Your features</p>
-        <ul className="divide-y divide-slate-100">
-          {rows.map((r) => (
-            <li key={r.feature} className="py-2 flex flex-wrap items-center justify-between gap-2 text-sm" data-testid="entitlement-row" data-feature={r.feature}>
-              <span className="text-slate-800">{r.name}</span>
-              <span className={`text-[11px] font-medium px-2 py-0.5 rounded-full ${PILL[r.tone]}`}>{r.label}</span>
-            </li>
-          ))}
-        </ul>
-        <div className="rounded-xl border border-slate-100 bg-slate-50 p-3 text-xs text-slate-600 space-y-1" data-testid="addons">
-          <p className="font-semibold text-slate-800 flex items-center gap-1.5"><Sparkles className="w-3.5 h-3.5" aria-hidden="true" /> Add-ons</p>
-          {activePeriods.length > 0 ? (
-            <ul className="space-y-0.5">
-              {activePeriods.map((p) => (
-                <li key={`${p.sku}-${p.period_starts_at}`} data-testid="addon-period">
-                  {p.sku}: paid {formatPkrMinor(p.amount_minor)}, {formatInZone(p.period_starts_at, data.timezone)} – {formatInZone(p.period_ends_at, data.timezone)}
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <p>{data.addon_purchases_enabled ? 'You have no active add-ons.' : 'You have no add-ons. Add-on purchases are not open yet, so nothing is charged.'}</p>
-          )}
-        </div>
-      </Card>
+      <div ref={commissionRef}>
+        <CommissionCard data={data} />
+      </div>
     </section>
+  );
+}
+
+/** The commission terms in force (from the version a new order would pin) and this month's settled commissions. */
+function CommissionCard({ data }: { data: BillingSummary }) {
+  const commission = data.commission ?? null;
+  if (!commission) return null;
+  const month = commission.this_month;
+  const trialEnd = formatInZone(data.trial.ends_at, data.timezone);
+
+  return (
+    <Card className="p-4 sm:p-5 rounded-2xl border border-slate-200 bg-white space-y-3" data-testid="commission-card">
+      <p className="text-sm font-semibold text-slate-900 flex items-center gap-2"><Percent className="w-4 h-4 text-[#16A34A]" aria-hidden="true" /> How your commission works</p>
+      {commission.after_trial ? (
+        <div className="text-xs leading-5 text-slate-700 space-y-1" data-testid="commission-terms">
+          <p>During your free trial no commission is charged on orders placed before {trialEnd}.</p>
+          <p>From then: {commissionSentence(commission.after_trial, formatPkrMinor)}</p>
+        </div>
+      ) : commission.current ? (
+        <p className="text-xs leading-5 text-slate-700" data-testid="commission-terms">{commissionSentence(commission.current, formatPkrMinor)}</p>
+      ) : (
+        <p className="text-xs leading-5 text-amber-900" role="status" data-testid="commission-terms-unavailable">Your commission terms could not be read right now. Please contact OrderPilot support. No rate is shown rather than a guessed one.</p>
+      )}
+      <p className="text-[11px] text-slate-500">Only completed WhatsApp AI orders are charged; table QR and web orders are not. Each order keeps the rate in force when it was placed. Commission is paid from your wallet when the order is completed.</p>
+
+      <div className="rounded-xl border border-slate-100 bg-slate-50 p-3 space-y-1.5" data-testid="commission-month">
+        <p className="text-xs font-semibold text-slate-800">{monthLabel(month.period_start, month.timezone)}</p>
+        <dl className="grid grid-cols-3 gap-2 text-xs">
+          <div><dt className="text-slate-500">Charged</dt><dd className="font-semibold text-slate-900" data-testid="month-gross">{formatPkrMinor(month.gross_minor)}</dd><dd className="text-slate-500">{month.charged_orders} order{month.charged_orders === 1 ? '' : 's'}</dd></div>
+          <div><dt className="text-slate-500">Refunded</dt><dd className="font-semibold text-slate-900" data-testid="month-refunded">{formatPkrMinor(month.refunded_minor)}</dd><dd className="text-slate-500">{month.refunds} refund{month.refunds === 1 ? '' : 's'}</dd></div>
+          <div><dt className="text-slate-500">Net</dt><dd className="font-semibold text-slate-900" data-testid="month-net">{formatPkrMinor(month.net_minor)}</dd></div>
+        </dl>
+        <p className="text-[11px] text-slate-500">Calendar month in your restaurant&apos;s time zone. A refund counts in the month it was given.</p>
+      </div>
+    </Card>
   );
 }

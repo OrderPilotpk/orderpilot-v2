@@ -44,8 +44,10 @@ export function AppShell() {
   const isPrepaid = access?.billing_mode === 'prepaid';
   // A prepaid restaurant whose trial ended and whose wallet cannot cover an order: the bot is paused until funds are added.
   // Not shown when the owner switched AI off, or the plan has no AI, because a top-up alone would not turn it on.
-  const aiOffForOtherReason = currentWorkspace.features?.ai_bot === false
-    || ['PLAN_NOT_CONFIGURED', 'FEATURE_NOT_ENTITLED', 'AI_REQUESTED_DISABLED'].includes(String(currentWorkspace.aiDisabledReason || ''));
+  // Phase 8: ANY reported reason other than the wallet (owner switch, OrderPilot switch-off, unreadable pricing, plan) means a
+  // top-up alone would not turn AI back on, so the banner never claims it would.
+  const aiReason = String(currentWorkspace.aiDisabledReason || '');
+  const aiOffForOtherReason = currentWorkspace.features?.ai_bot === false || (aiReason !== '' && aiReason !== 'PREPAID_TOP_UP_REQUIRED');
   // Phase 8: when Laravel really applies the commercial access policy (grace or paused, enforced), the banner says what is
   // restricted and when, from the server's own deadline. Otherwise QR/web ordering is open and the wallet banner is unchanged.
   const commercial = isPrepaid ? accessView(currentWorkspace.commercialAccess, currentWorkspace.timezone) : null;

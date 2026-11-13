@@ -1,9 +1,9 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { AlertCircle, CheckCircle2, Loader2, RefreshCw, Upload, Wallet } from 'lucide-react';
 import { useWorkspaceStore } from '../../../store/workspace.store';
 import { useAccessStatus } from '../../../hooks/useAccessStatus';
-import { Badge } from '../../../components/ui/badge';
 import { Button } from '../../../components/ui/button';
 import { Card } from '../../../components/ui/card';
 import { Input } from '../../../components/ui/input';
@@ -13,20 +13,24 @@ import {
   formatPkrMinor,
   validateTopUpProof,
   walletBillingApi,
-  type WalletTopUp,
 } from '../api/walletBillingApi';
 import { billingSummaryApi } from '../api/billingSummaryApi';
-import { BILLING_SUMMARY_STALE_MS, PaygBillingOverview, billingSummaryKey } from './PaygBillingOverview';
+import { BILLING_SUMMARY_STALE_MS, PaygBillingOverview, billingSummaryKey, type BillingSection } from './PaygBillingOverview';
+import { BillingTransactions } from './BillingTransactions';
+import { BillingWhatsAppUsage } from './BillingWhatsAppUsage';
+import { BillingPremiumFeatures } from './BillingPremiumFeatures';
 import { walletNote } from '../../../lib/billingDisplay';
 
 const METHOD_LABELS: Record<string, string> = { bank_transfer: 'Bank Transfer', easypaisa: 'EasyPaisa', jazzcash: 'JazzCash', raast: 'Raast' };
 
-const STATUS: Record<string, { label: string; variant: 'warning' | 'success' | 'danger' | 'secondary' }> = {
-  pending_verification: { label: 'Awaiting verification', variant: 'warning' },
-  verified: { label: 'Added to wallet', variant: 'success' },
-  rejected: { label: 'Rejected', variant: 'danger' },
-  reversed: { label: 'Reversed', variant: 'secondary' },
-};
+/** The four sections of the billing hub (plan §9.1). One level only: no deeper nesting. */
+const SECTIONS: Array<{ key: BillingSection; label: string }> = [
+  { key: 'overview', label: 'Overview' },
+  { key: 'transactions', label: 'Transactions' },
+  { key: 'whatsapp', label: 'WhatsApp usage' },
+  { key: 'features', label: 'Premium features' },
+];
+const isSection = (value: string | null): value is BillingSection => SECTIONS.some((s) => s.key === value);
 
 function newKey(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') return crypto.randomUUID();
@@ -38,13 +42,33 @@ function describe(error: unknown): string {
   return message && message.length < 300 ? message : 'The top-up could not be submitted. Please check the details and try again.';
 }
 
-/** The prepaid wallet: balance, held funds, top-up history and a top-up claim form. Funds are added only after verification. */
+/**
+ * The PAYG billing hub (plan §9.1, Phase 8): Overview (status, wallet, commission, top-up), Transactions (ledger and top-up claims),
+ * WhatsApp usage and Premium features. The section is kept in the URL (?section=) so a link or a refresh keeps it. Everything is
+ * read from Laravel, which enforces every decision; funds are added only after a SuperAdmin verifies a top-up.
+ */
 export function WalletBillingSettings() {
   const queryClient = useQueryClient();
   const workspaceId = useWorkspaceStore((s) => s.currentWorkspace.id);
   const role = String(useWorkspaceStore((s) => s.currentUser.role) || '').toLowerCase();
   const canSubmit = role === 'owner';
   const { refresh: refreshAccess } = useAccessStatus();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const requestedSection = searchParams.get('section');
+  const section: BillingSection = isSection(requestedSection) ? requestedSection : 'overview';
+  const goTo = (next: BillingSection) => {
+    const params = new URLSearchParams(searchParams);
+    if (next === 'overview') params.delete('section');
+    else params.set('section', next);
+    setSearchParams(params, { replace: true });
+  };
+  const onTabKey = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft') return;
+    const index = SECTIONS.findIndex((s) => s.key === section);
+    const next = SECTIONS[(index + (event.key === 'ArrowRight' ? 1 : SECTIONS.length - 1)) % SECTIONS.length];
+    goTo(next.key);
+    window.setTimeout(() => document.getElementById(`billing-tab-${next.key}`)?.focus(), 0);
+  };
 
   const overviewKey = ['wallet-overview', workspaceId];
   const topUpsKey = ['wallet-topups', workspaceId];
@@ -133,7 +157,11 @@ export function WalletBillingSettings() {
   const handleRefresh = async () => {
     setRefreshing(true);
     try {
-      await Promise.all([overview.refetch(), topUps.refetch(), summary.refetch(), refreshAccess().catch(() => undefined)]);
+      await Promise.all([
+        overview.refetch(), topUps.refetch(), summary.refetch(), refreshAccess().catch(() => undefined),
+        queryClient.invalidateQueries({ queryKey: ['wallet-ledger', workspaceId] }),
+        queryClient.invalidateQueries({ queryKey: ['whatsapp-usage', workspaceId] }),
+      ]);
     } finally {
       setRefreshing(false);
     }
@@ -156,6 +184,7 @@ export function WalletBillingSettings() {
         queryClient.invalidateQueries({ queryKey: ['wallet-overview', workspaceId] }),
         queryClient.invalidateQueries({ queryKey: ['wallet-topups', workspaceId] }),
         queryClient.invalidateQueries({ queryKey: billingSummaryKey(workspaceId) }),
+        queryClient.invalidateQueries({ queryKey: ['wallet-ledger', workspaceId] }),
         refreshAccess().catch(() => undefined),
       ]);
     };
@@ -175,18 +204,39 @@ export function WalletBillingSettings() {
     );
   }
 
-  const history: WalletTopUp[] = topUps.data?.data ?? [];
   const note = walletNote(summary.data, { balance_minor: data.wallet.balance_minor, reserved_minor: data.wallet.reserved_minor, pending_topups: data.pending_topups });
   const trialActive = summary.data?.trial.state === 'active';
   const openTopUp = () => {
     setSubmitted(false);
     setOpen(true);
+    if (section !== 'overview') goTo('overview');
     window.setTimeout(() => formRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'start' }), 0);
   };
 
   return (
     <div className="space-y-5" data-testid="wallet-billing">
-      <PaygBillingOverview onAddFunds={openTopUp} canAddFunds={canSubmit && canTopUp} isOwner={canSubmit} />
+      <div
+        role="tablist" aria-label="Billing sections" onKeyDown={onTabKey}
+        className="grid grid-cols-2 gap-1 sm:flex rounded-xl bg-slate-100/80 p-1 border border-slate-200"
+      >
+        {SECTIONS.map((s) => (
+          <button
+            key={s.key} id={`billing-tab-${s.key}`} type="button" role="tab" aria-selected={section === s.key} aria-controls={`billing-panel-${s.key}`}
+            tabIndex={section === s.key ? 0 : -1} onClick={() => goTo(s.key)}
+            className={`rounded-lg px-3.5 py-2 sm:py-1.5 text-xs sm:text-sm font-medium transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/30 ${section === s.key ? 'bg-white text-slate-900 shadow-sm font-semibold' : 'text-slate-600 hover:text-slate-900'}`}
+          >
+            {s.label}
+          </button>
+        ))}
+      </div>
+
+      {section === 'transactions' && <div role="tabpanel" id="billing-panel-transactions" aria-labelledby="billing-tab-transactions"><BillingTransactions /></div>}
+      {section === 'whatsapp' && <div role="tabpanel" id="billing-panel-whatsapp" aria-labelledby="billing-tab-whatsapp"><BillingWhatsAppUsage /></div>}
+      {section === 'features' && <div role="tabpanel" id="billing-panel-features" aria-labelledby="billing-tab-features"><BillingPremiumFeatures /></div>}
+
+      {section === 'overview' && (
+      <div role="tabpanel" id="billing-panel-overview" aria-labelledby="billing-tab-overview" className="space-y-5">
+      <PaygBillingOverview onAddFunds={openTopUp} canAddFunds={canSubmit && canTopUp} isOwner={canSubmit} onSection={goTo} />
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
         <Card className="p-4 rounded-2xl border border-slate-200 bg-white">
           <p className="text-[11px] uppercase tracking-wide text-slate-500">Wallet balance</p>
@@ -305,26 +355,13 @@ export function WalletBillingSettings() {
         </Card>
       )}
 
-      <Card className="p-4 sm:p-5 rounded-2xl border border-slate-200 bg-white space-y-3">
-        <p className="text-sm font-semibold text-slate-900">Top-up history</p>
-        {topUps.isError && <p className="text-xs text-red-700" role="alert">The history could not be loaded. Use Refresh to try again.</p>}
-        {!topUps.isError && history.length === 0 && <p className="text-xs text-slate-500">No top-ups yet.</p>}
-        <ul className="divide-y divide-slate-100">
-          {history.map((t) => {
-            const status = STATUS[t.status] ?? { label: t.status, variant: 'secondary' as const };
-            return (
-              <li key={t.id} className="py-2.5 flex flex-wrap items-center justify-between gap-2 text-sm" data-testid="topup-row">
-                <div>
-                  <p className="font-medium text-slate-900">{formatPkrMinor(t.amount_minor)} <span className="text-xs text-slate-500">via {METHOD_LABELS[t.payment_method] ?? t.payment_method} · {t.reference}</span></p>
-                  {t.status === 'rejected' && t.rejection_reason && <p className="text-xs text-red-700">{t.rejection_reason}</p>}
-                  {t.status === 'pending_verification' && <p className="text-xs text-slate-500">Not yet added to your wallet.</p>}
-                </div>
-                <Badge variant={status.variant}>{status.label}</Badge>
-              </li>
-            );
-          })}
-        </ul>
-      </Card>
+      {data.pending_topups > 0 && (
+        <p className="text-xs text-slate-600" data-testid="pending-claims-link">
+          <button type="button" className="font-medium text-[#16A34A] hover:underline" onClick={() => goTo('transactions')}>See top-up history</button>
+        </p>
+      )}
+      </div>
+      )}
     </div>
   );
 }
