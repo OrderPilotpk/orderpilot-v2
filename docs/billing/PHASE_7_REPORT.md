@@ -1,14 +1,14 @@
 # PHASE 7 — Commercial access lifecycle, grace, pausing and recovery (report)
 
 **Plan:** Master Plan V1.1, Phase 7 (§4.2, §8 "Zero / insufficient balance", §11 `business_service_access_transitions`, T13–T16) · **Contract:** `docs/billing/BILLING_POLICY_CONTRACT_V1.md` §2, W-5d, §11, **new §11a (L-1 … L-11)**, §12, §13.11, §15.3, §16
-**Date:** 2026-11-13 · **Status:** STOPPED — AWAITING REVIEW. Phase 8 not started.
+**Date:** 2026-11-13 · **Status:** STOPPED — AWAITING REVIEW. Phase 8 not started. Draft PR #108.
 
 ```text
 PHASE:        7 — Commercial access lifecycle, grace period, pausing and recovery
 BRANCH:       feat/phase-7-commercial-access-lifecycle (new, isolated)
 BASE HEAD:    92cbc4f (feat/phase-6-entitlements, Draft PR #107 — unchanged, unmerged)
-NEW COMMIT:   see PR
-PR:           Draft, base feat/phase-6-entitlements
+NEW COMMIT:   e9b888f (implementation) + this docs commit
+PR:           Draft #108 https://github.com/OrderPilotpk/orderpilot-v2/pull/108 (base feat/phase-6-entitlements)
 STAGING/PROD: NONE. No deployment, no shared database, no production access, no env change.
 FLAGS:        COMMERCIAL_ACCESS_LIFECYCLE_MODE=off (new, default), COMMERCIAL_ACCESS_GRACE_HOURS unset (new, no default);
               COMMERCIAL_ADDON_PURCHASES_ENABLED=false, COMMERCIAL_PAYG_COMMISSION_V2=false, META_BILLING_CAPTURE_ENABLED=false (untouched)
