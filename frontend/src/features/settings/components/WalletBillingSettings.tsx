@@ -15,6 +15,9 @@ import {
   walletBillingApi,
   type WalletTopUp,
 } from '../api/walletBillingApi';
+import { billingSummaryApi } from '../api/billingSummaryApi';
+import { BILLING_SUMMARY_STALE_MS, PaygBillingOverview, billingSummaryKey } from './PaygBillingOverview';
+import { walletNote } from '../../../lib/billingDisplay';
 
 const METHOD_LABELS: Record<string, string> = { bank_transfer: 'Bank Transfer', easypaisa: 'EasyPaisa', jazzcash: 'JazzCash', raast: 'Raast' };
 
@@ -48,6 +51,9 @@ export function WalletBillingSettings() {
   const overview = useQuery({ queryKey: overviewKey, queryFn: walletBillingApi.getOverview, enabled: Boolean(workspaceId) });
   const topUps = useQuery({ queryKey: topUpsKey, queryFn: () => walletBillingApi.getTopUps(1), enabled: Boolean(workspaceId) });
   const accounts = useQuery({ queryKey: ['wallet-receiving-accounts', workspaceId], queryFn: walletBillingApi.getReceivingAccounts, enabled: Boolean(workspaceId), staleTime: 60_000 });
+  // Phase 8: the same snapshot the overview reads (shared cache): it says what the wallet money means right now.
+  const summary = useQuery({ queryKey: billingSummaryKey(workspaceId), queryFn: billingSummaryApi.get, enabled: Boolean(workspaceId), staleTime: BILLING_SUMMARY_STALE_MS });
+  const formRef = useRef<HTMLDivElement | null>(null);
 
   const [open, setOpen] = useState(false);
   const [amount, setAmount] = useState('');
@@ -108,7 +114,10 @@ export function WalletBillingSettings() {
       setOpen(false);
       setAmount(''); setReference(''); setNotes(''); setFile(null); setFormError(null);
       // Re-read the wallet and the history. The balance does not move until a SuperAdmin verifies the claim.
-      await Promise.all([queryClient.invalidateQueries({ queryKey: overviewKey }), queryClient.invalidateQueries({ queryKey: topUpsKey })]);
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: overviewKey }), queryClient.invalidateQueries({ queryKey: topUpsKey }),
+        queryClient.invalidateQueries({ queryKey: billingSummaryKey(workspaceId) }),
+      ]);
     },
     onError: (error) => setFormError(describe(error)),
   });
@@ -124,7 +133,7 @@ export function WalletBillingSettings() {
   const handleRefresh = async () => {
     setRefreshing(true);
     try {
-      await Promise.all([overview.refetch(), topUps.refetch(), refreshAccess().catch(() => undefined)]);
+      await Promise.all([overview.refetch(), topUps.refetch(), summary.refetch(), refreshAccess().catch(() => undefined)]);
     } finally {
       setRefreshing(false);
     }
@@ -146,6 +155,7 @@ export function WalletBillingSettings() {
       void Promise.all([
         queryClient.invalidateQueries({ queryKey: ['wallet-overview', workspaceId] }),
         queryClient.invalidateQueries({ queryKey: ['wallet-topups', workspaceId] }),
+        queryClient.invalidateQueries({ queryKey: billingSummaryKey(workspaceId) }),
         refreshAccess().catch(() => undefined),
       ]);
     };
@@ -166,9 +176,17 @@ export function WalletBillingSettings() {
   }
 
   const history: WalletTopUp[] = topUps.data?.data ?? [];
+  const note = walletNote(summary.data, { balance_minor: data.wallet.balance_minor, reserved_minor: data.wallet.reserved_minor, pending_topups: data.pending_topups });
+  const trialActive = summary.data?.trial.state === 'active';
+  const openTopUp = () => {
+    setSubmitted(false);
+    setOpen(true);
+    window.setTimeout(() => formRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'start' }), 0);
+  };
 
   return (
     <div className="space-y-5" data-testid="wallet-billing">
+      <PaygBillingOverview onAddFunds={openTopUp} canAddFunds={canSubmit && canTopUp} isOwner={canSubmit} />
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
         <Card className="p-4 rounded-2xl border border-slate-200 bg-white">
           <p className="text-[11px] uppercase tracking-wide text-slate-500">Wallet balance</p>
@@ -178,11 +196,14 @@ export function WalletBillingSettings() {
           <p className="text-[11px] uppercase tracking-wide text-slate-500">Held for open orders</p>
           <p className="text-xl font-bold text-slate-900" data-testid="wallet-reserved">{formatPkrMinor(data.wallet.reserved_minor)}</p>
         </Card>
-        <Card className="p-4 rounded-2xl border border-emerald-200 bg-emerald-50/40">
-          <p className="text-[11px] uppercase tracking-wide text-emerald-700">Available</p>
-          <p className="text-xl font-bold text-emerald-800" data-testid="wallet-available">{formatPkrMinor(data.wallet.available_minor)}</p>
+        <Card className={`p-4 rounded-2xl border ${data.wallet.available_minor > 0 ? 'border-emerald-200 bg-emerald-50/40' : 'border-slate-200 bg-white'}`} data-testid="wallet-available-card">
+          <p className={`text-[11px] uppercase tracking-wide ${data.wallet.available_minor > 0 ? 'text-emerald-700' : 'text-slate-500'}`}>{trialActive ? 'Available after your trial' : 'Available'}</p>
+          <p className={`text-xl font-bold ${data.wallet.available_minor > 0 ? 'text-emerald-800' : data.wallet.available_minor < 0 ? 'text-rose-700' : 'text-slate-900'}`} data-testid="wallet-available">{formatPkrMinor(data.wallet.available_minor)}</p>
         </Card>
       </div>
+      {note && (
+        <p className="text-xs leading-5 rounded-xl border border-sky-200 bg-sky-50/60 text-sky-900 p-3" data-testid="wallet-note">{note}</p>
+      )}
 
       <Card className="p-4 sm:p-5 rounded-2xl border border-slate-200 bg-white space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -221,6 +242,7 @@ export function WalletBillingSettings() {
         )}
       </Card>
 
+      <div ref={formRef} />
       {canSubmit && open && canTopUp && (
         <Card className="p-4 sm:p-5 rounded-2xl border border-slate-200 bg-white">
           <form onSubmit={handleSubmit} className="space-y-4" aria-label="Add wallet funds">

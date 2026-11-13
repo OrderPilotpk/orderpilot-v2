@@ -9,6 +9,7 @@ import { WhatsAppReconnectBanner } from './WhatsAppReconnectBanner';
 import { useWorkspaceStore } from '../../store/workspace.store';
 import { useSubscription } from '../../hooks/useSubscription';
 import { useAccessStatus } from '../../hooks/useAccessStatus';
+import { accessView, formatInZone } from '../../lib/billingDisplay';
 
 // Lazy-loaded global operational drawers
 const OrderDetailDrawer = lazy(() =>
@@ -45,7 +46,10 @@ export function AppShell() {
   // Not shown when the owner switched AI off, or the plan has no AI, because a top-up alone would not turn it on.
   const aiOffForOtherReason = currentWorkspace.features?.ai_bot === false
     || ['PLAN_NOT_CONFIGURED', 'FEATURE_NOT_ENTITLED', 'AI_REQUESTED_DISABLED'].includes(String(currentWorkspace.aiDisabledReason || ''));
-  const showWalletBanner = isPrepaid && access?.trial_state === 'expired' && access?.reason_code === 'PREPAID_TOP_UP_REQUIRED' && !aiOffForOtherReason;
+  // Phase 8: when Laravel really applies the commercial access policy (grace or paused, enforced), the banner says what is
+  // restricted and when, from the server's own deadline. Otherwise QR/web ordering is open and the wallet banner is unchanged.
+  const commercial = isPrepaid ? accessView(currentWorkspace.commercialAccess, currentWorkspace.timezone) : null;
+  const showWalletBanner = !commercial && isPrepaid && access?.trial_state === 'expired' && access?.reason_code === 'PREPAID_TOP_UP_REQUIRED' && !aiOffForOtherReason;
   const canOpenBilling = ['owner', 'manager'].includes(String(currentUser?.role || '').toLowerCase());
   const isImpersonating = Boolean(
     currentUser?.is_superadmin && localStorage.getItem('orderpilot_impersonating_from_admin') === 'true'
@@ -72,6 +76,35 @@ export function AppShell() {
                 href="/settings?tab=billing_usage"
                 className="px-3 py-1 bg-amber-600 text-white rounded-lg text-xs font-bold hover:bg-amber-700 transition-colors shrink-0"
               >
+                Add Wallet Funds
+              </a>
+            )}
+          </div>
+        )}
+        {commercial && !isImpersonating && (
+          <div
+            role="status"
+            data-testid="commercial-access-banner"
+            data-state={commercial.state}
+            className={`px-4 py-2 text-xs flex flex-wrap items-center justify-between gap-2 z-40 sticky top-0 border-b font-medium ${
+              commercial.state === 'paused' ? 'bg-rose-50 text-rose-900 border-rose-200' : 'bg-amber-50 text-amber-900 border-amber-200'
+            }`}
+          >
+            <div className="flex items-start gap-2">
+              <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+              <span>
+                <strong>
+                  {commercial.state === 'paused'
+                    ? (commercial.closedPhrase ? `New ${commercial.closedPhrase} orders are paused — wallet top-up required.` : 'Wallet top-up required.')
+                    : commercial.deadlineIso
+                      ? `Add wallet funds by ${formatInZone(commercial.deadlineIso, currentWorkspace.timezone)} to keep online ordering open.`
+                      : 'Add wallet funds to keep online ordering open.'}
+                </strong>{' '}
+                <span className="font-normal">New WhatsApp AI orders need verified funds. Your dashboard, existing orders and billing stay available.</span>
+              </span>
+            </div>
+            {canOpenBilling && (
+              <a href="/settings?tab=billing_usage" className="px-3 py-1 bg-amber-600 text-white rounded-lg text-xs font-bold hover:bg-amber-700 transition-colors shrink-0">
                 Add Wallet Funds
               </a>
             )}

@@ -21,6 +21,7 @@ import { Card, CardContent } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
 import { DishImage, RestaurantLogo } from "@/components/dish-image"
 import { cn } from "@/lib/utils"
+import { onlineOrderingPausedMessage, type OnlineOrdering } from "@/lib/onlineOrdering"
 
 type FulfillmentMode = "delivery" | "pickup" | "dine_in"
 type MobileMenuTab = "menu" | "deals" | "cart"
@@ -34,6 +35,7 @@ type RestaurantSummary = {
   isOpen?: boolean | null
   deliveryEnabled?: boolean
   takeawayEnabled?: boolean
+  onlineOrdering?: OnlineOrdering | null
 }
 
 type MenuCategory = {
@@ -131,8 +133,10 @@ function ProductCard({
   onSelect,
   onAdd,
   orderingClosed = false,
+  closedTitle = CLOSED_TITLE,
 }: {
   orderingClosed?: boolean
+  closedTitle?: string
   product: MenuProduct
   currencyLabel: string
   onSelect?: (product: MenuProduct) => void
@@ -185,7 +189,7 @@ function ProductCard({
             aria-label={`Add ${product.name} to cart`}
             className="size-9 rounded-lg shadow-sm transition-transform hover:scale-105"
             disabled={orderingClosed}
-            title={orderingClosed ? CLOSED_TITLE : undefined}
+            title={orderingClosed ? closedTitle : undefined}
             onClick={(event) => {
               event.stopPropagation()
               onAdd?.(product)
@@ -214,8 +218,10 @@ function CartSummary({
   isDineIn,
   tableNumber,
   orderingClosed = false,
+  closedTitle = CLOSED_TITLE,
 }: {
   orderingClosed?: boolean
+  closedTitle?: string
 } & Pick<
   CustomerMenuPageProps,
   | "restaurant"
@@ -397,7 +403,7 @@ function CartSummary({
           className="h-12 w-full rounded-lg text-base font-semibold"
           aria-disabled={orderingClosed || undefined}
           disabled={!items.length || isBothChannelsDisabled || orderingClosed}
-          title={orderingClosed ? CLOSED_TITLE : undefined}
+          title={orderingClosed ? closedTitle : undefined}
           onClick={onCheckout}
           type="button"
         >
@@ -434,8 +440,12 @@ export function CustomerMenuPage({
 }: CustomerMenuPageProps) {
   // Only delivery/pickup web ordering is paused by opening hours; table guests
   // are never blocked and a missing schedule (isOpen null) is not "closed".
-  const orderingClosed =
+  const closedByHours =
     restaurant.isOpen === false && !isDineIn && fulfillmentMode !== "dine_in"
+  // Phase 8: a channel the server paused (commercial access policy) blocks ordering too, with the server's own message.
+  const pausedMessage = onlineOrderingPausedMessage(restaurant.onlineOrdering, Boolean(isDineIn) || fulfillmentMode === "dine_in")
+  const orderingClosed = closedByHours || pausedMessage !== null
+  const closedTitle = pausedMessage ?? CLOSED_TITLE
   const [searchQuery, setSearchQuery] = useState("")
   // Categories with no dishes are not shown (no empty chips, no empty sections).
   const menuCategories = useMemo(
@@ -584,9 +594,10 @@ export function CustomerMenuPage({
         {orderingClosed ? (
           <div
             className="mb-6 rounded-xl border border-amber-300 bg-amber-50 px-5 py-4 text-sm font-medium text-amber-900"
+            data-testid={pausedMessage ? "online-ordering-paused" : undefined}
             role="status"
           >
-            {CLOSED_BANNER}
+            {pausedMessage ?? CLOSED_BANNER}
           </div>
         ) : null}
         {onTrackLastOrder ? (
@@ -820,6 +831,7 @@ export function CustomerMenuPage({
                         <ProductCard
                           currencyLabel={currencyLabel}
                           key={product.id}
+                          closedTitle={closedTitle}
                           orderingClosed={orderingClosed}
                           onAdd={onAddProduct}
                           onSelect={onProductSelect}
@@ -855,6 +867,7 @@ export function CustomerMenuPage({
                 onCartItemRemove={onCartItemRemove}
                 onCheckout={onCheckout}
                 onFulfillmentModeChange={onFulfillmentModeChange}
+                closedTitle={closedTitle}
                 orderingClosed={orderingClosed}
                 tableNumber={tableNumber}
                 tax={tax}

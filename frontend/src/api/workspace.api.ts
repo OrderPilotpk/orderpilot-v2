@@ -26,7 +26,8 @@ export function normalizeDeliveryZones(zones: any[]): any[] {
   });
 }
 
-function mapWorkspace(d: any): Workspace {
+/** Exported for tests: the /workspace payload as the dashboard stores it. */
+export function mapWorkspace(d: any): Workspace {
   return {
     id: d.id,
     name: d.name,
@@ -86,6 +87,7 @@ function mapWorkspace(d: any): Workspace {
     features: d.features || { broadcast: false },
     entitlements: d.entitlements && typeof d.entitlements === 'object' ? d.entitlements : undefined,
     billingModel: d.billing_model ?? null,
+    commercialAccess: d.commercial_access && typeof d.commercial_access === 'object' && typeof d.commercial_access.enforced === 'boolean' ? d.commercial_access : null,
   };
 }
 

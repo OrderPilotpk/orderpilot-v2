@@ -115,6 +115,18 @@ export interface Workspace {
   entitlements?: Record<string, FeatureEntitlement>;
   /** Phase 6: 'payg' (prepaid) or 'legacy_weekly'. */
   billingModel?: 'payg' | 'legacy_weekly' | null;
+  /** Phase 7/8: the commercial access dimension (healthy / grace / paused) as Laravel enforces it; display only. Null when not reported. */
+  commercialAccess?: WorkspaceCommercialAccess | null;
+}
+
+/** Phase 7 `commercial_access` of /workspace (owner view: no amounts). `enforced` false = nothing is restricted. */
+export interface WorkspaceCommercialAccess {
+  state: string;
+  reason_code: string;
+  enforced: boolean;
+  grace_started_at: string | null;
+  grace_ends_at: string | null;
+  public_ordering: { table_qr?: boolean; web?: boolean };
 }
 
 /** contract §2: one feature's entitlement state for the open restaurant. */

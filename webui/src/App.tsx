@@ -47,6 +47,7 @@ import { clearCart, loadCart, reconcileCartWithCatalog, saveCart } from "@/lib/c
 import { getLastTrackedOrderId, readOrderTrackingToken, saveOrderTracking } from "@/lib/trackingStorage"
 import { CustomerOrderTrackingPage } from "@/features/storefront/customer-order-tracking-page"
 import { normalizeTrackingStatus } from "@/lib/orderTracking"
+import { ONLINE_ORDERING_PAUSED_FALLBACK, onlineOrderingPausedMessage } from "@/lib/onlineOrdering"
 import {
   CustomerProductCustomizationDialog,
   type CustomizableProduct,
@@ -1015,6 +1016,17 @@ function StoreApp() {
         setTrialExpired(expiredWhileOrdering)
         return
       }
+      if (err instanceof StorefrontApiError && err.code === "ONLINE_ORDERING_PAUSED") {
+        // The menu was older than the pause: re-read it so the page shows the pause, and keep the cart for later.
+        try {
+          setStoreCatalog(await fetchStorefrontMenu(currentSlug))
+          setTenantState("active")
+        } catch {
+          // the refusal below still explains it
+        }
+        alert(err.message || ONLINE_ORDERING_PAUSED_FALLBACK)
+        return
+      }
       if (err instanceof StorefrontApiError && err.code === "RESTAURANT_CLOSED") {
         alert("The restaurant is closed right now, so your order was not placed.")
         return
@@ -1056,6 +1068,9 @@ function StoreApp() {
   // Only delivery/pickup web ordering is paused by opening hours. Table (dine-in)
   // guests are never blocked, and isOpen === null (hours not set) is not "closed".
   const isOrderingClosed = !isDineInMode && storeCatalog?.restaurant.isOpen === false
+  // Phase 8: the server may pause new orders of this channel (commercial access policy). Display only: the server decides.
+  const orderingPausedMessage = onlineOrderingPausedMessage(storeCatalog?.restaurant.onlineOrdering, isDineInMode)
+  const isOrderingBlocked = isOrderingClosed || orderingPausedMessage !== null
   if (tenantState === "unavailable") return <StoreUnavailable />
   if (tenantState === "not_found") return <StoreNotFound />
   if (tenantState === "error") return <StoreLoadError onRetry={() => {
@@ -1147,7 +1162,8 @@ function StoreApp() {
                 tax={0}
               />
               <CustomerDealDialog
-                orderingClosed={isOrderingClosed}
+                closedTitle={orderingPausedMessage ?? undefined}
+                orderingClosed={isOrderingBlocked}
                 currencyLabel={storeCatalog?.restaurant.currencyLabel || "Rs."}
                 deal={selectedDeal as DealDetails | null}
                 key={selectedDeal?.id ?? "deal-dialog-closed"}
@@ -1185,7 +1201,8 @@ function StoreApp() {
                 open={Boolean(selectedDeal)}
               />
               <CustomerProductCustomizationDialog
-                orderingClosed={isOrderingClosed}
+                closedTitle={orderingPausedMessage ?? undefined}
+                orderingClosed={isOrderingBlocked}
                 basePrice={selectedProduct?.price ?? 0}
                 currencyLabel={storeCatalog?.restaurant.currencyLabel || "Rs."}
                 extras={selectedProduct?.addOns ?? []}
@@ -1268,6 +1285,7 @@ function StoreApp() {
               isSupplementalOrder={isSessionOrdering}
               isSubmitting={isSubmittingOrder}
               isRestaurantClosed={isOrderingClosed}
+              orderingPausedMessage={orderingPausedMessage}
               isWebOrderingDisabled={!isDineInMode && (
                 (storeCatalog?.restaurant.deliveryEnabled === false && storeCatalog?.restaurant.takeawayEnabled === false) ||
                 (effectiveFulfillmentMode === "delivery" && storeCatalog?.restaurant.deliveryEnabled === false) ||
