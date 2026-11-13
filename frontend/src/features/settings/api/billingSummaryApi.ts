@@ -78,3 +78,10 @@ export interface BillingSummary {
 export const billingSummaryApi = {
   get: async (): Promise<BillingSummary> => (await apiClient<{ data: BillingSummary }>('/billing/summary')).data,
 };
+
+/** `queryKey` of the snapshot, shared by every part of the billing hub so a top-up or a return to the tab re-reads it once. */
+export const billingSummaryKey = (workspaceId: string | undefined) => ['billing-summary', workspaceId];
+
+/** Short on purpose: the hub's observers share one fetch, and explicit triggers (refresh, return to the tab, a top-up, a passed
+ * deadline) always re-read it. */
+export const BILLING_SUMMARY_STALE_MS = 15_000;

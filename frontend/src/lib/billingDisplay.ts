@@ -249,13 +249,33 @@ export function metaBillsLabel(value: string): string {
   return 'Not confirmed yet';
 }
 
-/** A decimal-string estimate per currency, e.g. {"USD": "0.010000"} -> "USD 0.01". Never rounded down to zero. */
+/** Fraction digits shown for an estimate; anything smaller is written as "< 0.000001", never as zero. */
+export const ESTIMATE_MAX_FRACTION_DIGITS = 6;
+
+/**
+ * One decimal-string estimate, e.g. "0.160000" -> "0.16", "0.004500" -> "0.0045", "0.0000004" -> "< 0.000001". String math only
+ * (no floating point). Digits beyond 6 decimals are cut, which can only make the shown figure slightly LOWER than the estimate,
+ * so a nonzero estimate whose first 6 decimals are all zero is shown as "< 0.000001" — a nonzero estimate is never shown as 0.
+ * A value that is exactly zero is "0.00". Returns null for a string that is not a plain non-negative decimal.
+ */
+export function formatEstimateAmount(amount: string): string | null {
+  const text = String(amount).trim();
+  const match = /^(\d+)(?:\.(\d*))?$/.exec(text);
+  if (!match) return null;
+  const whole = match[1].replace(/^0+(?=\d)/, '');
+  const fraction = (match[2] ?? '').replace(/0+$/, '');
+  if (fraction.length <= 2) return `${whole}.${fraction.padEnd(2, '0')}`;
+  const kept = fraction.slice(0, ESTIMATE_MAX_FRACTION_DIGITS).replace(/0+$/, '');
+  if (whole === '0' && kept === '') return `< 0.${'0'.repeat(ESTIMATE_MAX_FRACTION_DIGITS - 1)}1`;
+  return `${whole}.${kept.length < 2 ? kept.padEnd(2, '0') : kept}`;
+}
+
+/** Estimates per currency, e.g. {"USD": "0.010000"} -> "USD 0.01"; a tiny one -> "< USD 0.000001". Never a nonzero shown as 0. */
 export function formatEstimate(byCurrency: Record<string, string>): string | null {
-  const parts = Object.entries(byCurrency).map(([currency, amount]) => {
-    const [whole, fraction = ''] = String(amount).split('.');
-    const trimmed = fraction.replace(/0+$/, '');
-    const shown = trimmed.length <= 2 ? trimmed.padEnd(2, '0') : trimmed.slice(0, 6);
-    return `${currency} ${whole}.${shown}`;
+  const parts = Object.entries(byCurrency).flatMap(([currency, amount]) => {
+    const shown = formatEstimateAmount(amount);
+    if (shown === null) return [];
+    return [shown.startsWith('<') ? `< ${currency} ${shown.slice(2)}` : `${currency} ${shown}`];
   });
   return parts.length ? parts.join(' + ') : null;
 }

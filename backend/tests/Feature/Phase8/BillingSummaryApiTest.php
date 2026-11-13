@@ -243,6 +243,19 @@ class BillingSummaryApiTest extends TestCase
         $this->assertSame([false, ['table_qr' => true, 'web' => true]], [$unset['enforced'], $unset['public_ordering']]);
     }
 
+    /** The dashboard asks for WhatsApp usage WITHOUT a period: the server's own clock picks the UTC month, at the exact boundary. */
+    public function test_whatsapp_usage_without_a_period_is_the_servers_current_utc_month_at_the_boundary(): void
+    {
+        [$owner, $business] = $this->restaurant(now()->subDays(2));
+        Carbon::setTestNow('2026-12-31 23:59:59');
+        $this->assertSame(['2026-12-01T00:00:00+00:00', '2027-01-01T00:00:00+00:00'], array_values(array_intersect_key(
+            $this->as($owner, $business)->getJson('/api/v1/billing/whatsapp-usage')->assertOk()->json('data.period'), array_flip(['start', 'end']))));
+        Carbon::setTestNow('2027-01-01 00:00:00');
+        $period = $this->as($owner, $business)->getJson('/api/v1/billing/whatsapp-usage')->assertOk()->json('data.period');
+        $this->assertSame(['2027-01-01T00:00:00+00:00', '2027-02-01T00:00:00+00:00'], [$period['start'], $period['end']]);
+        $this->assertFalse($this->as($owner, $business)->getJson('/api/v1/billing/whatsapp-usage')->json('data.charged_to_wallet'));
+    }
+
     public function test_a_weekly_restaurant_gets_no_wallet_and_no_commission_block(): void
     {
         $business = Business::create(['name' => 'Weekly '.uniqid(), 'slug' => 'weekly-'.uniqid(), 'type' => 'restaurant', 'is_active' => true, 'approval_status' => 'approved', 'plan' => 'Business']);

@@ -39,15 +39,33 @@ export interface WhatsAppUsage {
   note: string;
 }
 
+export interface UtcMonth { start: string; end: string; key: string }
+
 export const whatsappUsageApi = {
-  get: async (periodStart: string, periodEnd: string): Promise<WhatsAppUsage> =>
-    (await apiClient<{ data: WhatsAppUsage }>(`/billing/whatsapp-usage?period_start=${encodeURIComponent(periodStart)}&period_end=${encodeURIComponent(periodEnd)}`)).data,
+  /**
+   * Without a period the SERVER picks its own current UTC calendar month (WhatsAppUsageController), so "this month" never
+   * depends on the device clock. With a period, exactly that [start, end).
+   */
+  get: async (period?: { start: string; end: string }): Promise<WhatsAppUsage> => {
+    const query = period ? `?period_start=${encodeURIComponent(period.start)}&period_end=${encodeURIComponent(period.end)}` : '';
+    return (await apiClient<{ data: WhatsAppUsage }>(`/billing/whatsapp-usage${query}`)).data;
+  },
 };
 
-/** The UTC calendar month containing `now` (offset 0) or `offset` months before it, as [start, end) ISO strings and its key. */
-export function utcMonth(now: Date, offset = 0): { start: string; end: string; key: string } {
-  const start = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - offset, 1));
-  const end = new Date(Date.UTC(start.getUTCFullYear(), start.getUTCMonth() + 1, 1));
-  const key = `${start.getUTCFullYear()}-${String(start.getUTCMonth() + 1).padStart(2, '0')}`;
-  return { start: start.toISOString(), end: end.toISOString(), key };
+/** "YYYY-MM" of a UTC instant (the key of `free_service_allowance`). */
+export function utcMonthKey(iso: string): string {
+  const d = new Date(iso);
+  return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`;
 }
+
+/** The UTC calendar month `offset` months before the month that starts at `periodStartIso` (a server-reported period start). */
+export function utcMonthBefore(periodStartIso: string, offset = 1): UtcMonth {
+  const ref = new Date(periodStartIso);
+  const start = new Date(Date.UTC(ref.getUTCFullYear(), ref.getUTCMonth() - offset, 1));
+  const end = new Date(Date.UTC(start.getUTCFullYear(), start.getUTCMonth() + 1, 1));
+  return { start: start.toISOString(), end: end.toISOString(), key: utcMonthKey(start.toISOString()) };
+}
+
+/** Query keys: the server's current month, and one pinned month. */
+export const whatsappUsageCurrentKey = (workspaceId: string | undefined) => ['whatsapp-usage', workspaceId, 'current'];
+export const whatsappUsageMonthKey = (workspaceId: string | undefined, monthKey: string) => ['whatsapp-usage', workspaceId, monthKey];

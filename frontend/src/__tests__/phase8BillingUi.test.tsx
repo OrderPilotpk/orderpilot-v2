@@ -6,13 +6,13 @@ import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { useWorkspaceStore } from '../store/workspace.store';
 import { walletBillingApi, type WalletLedgerRow } from '../features/settings/api/walletBillingApi';
 import { billingSummaryApi, type BillingSummary, type BillingSummaryEntitlement, type CommissionTerms } from '../features/settings/api/billingSummaryApi';
-import { whatsappUsageApi, utcMonth, type WhatsAppUsage } from '../features/settings/api/whatsappUsageApi';
+import { whatsappUsageApi, utcMonthBefore, utcMonthKey, type WhatsAppUsage } from '../features/settings/api/whatsappUsageApi';
 import { WalletBillingSettings } from '../features/settings/components/WalletBillingSettings';
 import { AppShell } from '../components/layout/AppShell';
 import { mapWorkspace } from '../api/workspace.api';
 import { aiStatusLabel } from '../features/settings/SettingsPage';
 import {
-  accessView, aiOrdersView, clockOffsetMs, commissionSentence, entitlementRow, formatEstimate, formatInZone, formatRate,
+  accessView, aiOrdersView, clockOffsetMs, commissionSentence, entitlementRow, formatEstimate, formatEstimateAmount, formatInZone, formatRate,
   formatRemaining, headlineStatus, ledgerView, metaBillsLabel, monthLabel, remainingMs, trialView, walletNote,
 } from '../lib/billingDisplay';
 import type { AccessStatus } from '../types';
@@ -104,7 +104,7 @@ const usage = (over: Partial<WhatsAppUsage> = {}): WhatsAppUsage => ({
   numbers: [{
     phone_number_id: 'pn-1', delivered: 860, delivered_by_category: { service: 840, utility: 20 }, free: 840, free_by_reason: {}, billable: 20, billable_by_category: { utility: 20 },
     unknown_pricing: 0, conflicting_pricing: 0, failed_not_delivered: 1,
-    free_service_allowance: { [utcMonth(new Date()).key]: { allowance_limit: 1000, service_delivered: 840, allowance_used: 840, allowance_remaining: 160, evidence_complete: true } },
+    free_service_allowance: { '2026-12': { allowance_limit: 1000, service_delivered: 840, allowance_used: 840, allowance_remaining: 160, evidence_complete: true } },
     estimated_meta_charges: { USD: '0.160000000000' }, estimated_complete: true, meta_bills: 'you_directly',
   }],
   evidence_coverage: { status: 'complete', complete: true, note: null }, charged_to_wallet: false,
@@ -229,6 +229,23 @@ describe('commission, ledger and usage wording', () => {
     expect(formatEstimate({ USD: '0.160000000000' })).toBe('USD 0.16');
     expect(formatEstimate({ USD: '0.004500' })).toBe('USD 0.0045');
     expect(formatEstimate({})).toBeNull();
+  });
+
+  it('never shows a nonzero Meta estimate as zero (precision boundaries)', () => {
+    expect(formatEstimateAmount('0')).toBe('0.00');
+    expect(formatEstimateAmount('0.000000000000')).toBe('0.00'); // exactly zero
+    expect(formatEstimateAmount('0.000001')).toBe('0.000001'); // smallest shown digit
+    expect(formatEstimateAmount('0.000001999999')).toBe('0.000001'); // cut, never rounded up
+    expect(formatEstimateAmount('0.000000999999')).toBe('< 0.000001'); // nonzero below 6 decimals
+    expect(formatEstimateAmount('0.0000000000001')).toBe('< 0.000001');
+    expect(formatEstimateAmount('0.10')).toBe('0.10');
+    expect(formatEstimateAmount('0.1000004')).toBe('0.10');
+    expect(formatEstimateAmount('12.5')).toBe('12.50');
+    expect(formatEstimateAmount('007.123456789')).toBe('7.123456');
+    expect(formatEstimateAmount('-1')).toBeNull();
+    expect(formatEstimateAmount('1e-9')).toBeNull();
+    expect(formatEstimate({ USD: '0.0000004' })).toBe('< USD 0.000001');
+    expect(formatEstimate({ USD: '0.0000004', PKR: '1.5' })).toBe('< USD 0.000001 + PKR 1.50');
     expect([metaBillsLabel('you_directly'), metaBillsLabel('orderpilot'), metaBillsLabel('x')]).toEqual(['Meta bills you directly', 'Billed to OrderPilot', 'Not confirmed yet']);
   });
 });
@@ -314,6 +331,43 @@ describe('the billing hub', () => {
     expect(screen.getByText('Available after your trial')).toBeTruthy();
     expect(screen.getByTestId('wallet-note').textContent).toContain('used only for commissions on orders placed after your trial ends');
     expect(screen.queryByTestId('overview-add-funds')).toBeNull();
+  });
+
+  it('P1: during the trial the strip shows the PAID rate from after the trial, never the trial 0%', async () => {
+    openRestaurant('a', 'owner', access({ trial_state: 'active', reason_code: 'TRIAL_ACTIVE', new_ai_orders_permitted: true }));
+    summaryApi.get.mockResolvedValue(summary({
+      trial: { state: 'active', started_at: '2026-11-20T14:00:00+00:00', ends_at: '2026-12-04T14:00:00+00:00' }, ai_orders: ai(true, 'AI_ON'),
+      commission: { ...summary().commission!, current: terms({ rate_basis_points: 0, source: 'payg_trial' }), after_trial: terms({ rate_basis_points: 300 }) },
+    }));
+    wrap(<WalletBillingSettings />);
+    expect((await screen.findByTestId('strip-rate')).textContent).toBe('3%');
+    expect(screen.getByText('Commission after your trial')).toBeTruthy();
+    expect(screen.getByTestId('commission-terms').textContent).toContain('From then: You pay 3%');
+  });
+
+  it('P1: a valid 0% trial with UNREADABLE paid terms says "Paid rate unavailable", never 0%', async () => {
+    openRestaurant('a', 'owner', access({ trial_state: 'active', reason_code: 'TRIAL_ACTIVE', new_ai_orders_permitted: true }));
+    summaryApi.get.mockResolvedValue(summary({
+      trial: { state: 'active', started_at: '2026-11-20T14:00:00+00:00', ends_at: '2026-12-04T14:00:00+00:00' }, ai_orders: ai(true, 'AI_ON'),
+      commission: { ...summary().commission!, current: terms({ rate_basis_points: 0, source: 'payg_trial' }), after_trial: null },
+    }));
+    wrap(<WalletBillingSettings />);
+    expect((await screen.findByTestId('strip-rate')).textContent).toBe('Paid rate unavailable');
+    expect(screen.getByTestId('commission-trial').textContent).toMatch(/Free trial: no commission is charged on orders placed before 4 Dec 2026/);
+    expect(screen.getByTestId('commission-paid-unavailable').textContent).toContain('Please contact OrderPilot support');
+    expect(screen.getByTestId('commission-terms').textContent).not.toMatch(/You pay 0%|\b0%/);
+    expect(screen.getByTestId('billing-summary-strip').textContent).not.toContain('0%');
+  });
+
+  it('P1: an active trial whose current terms are also unreadable still never shows a rate', async () => {
+    openRestaurant('a', 'owner', access({ trial_state: 'active', reason_code: 'TRIAL_ACTIVE', new_ai_orders_permitted: true }));
+    summaryApi.get.mockResolvedValue(summary({
+      trial: { state: 'active', started_at: '2026-11-20T14:00:00+00:00', ends_at: '2026-12-04T14:00:00+00:00' }, ai_orders: ai(true, 'AI_ON'),
+      commission: { ...summary().commission!, current: null, after_trial: null },
+    }));
+    wrap(<WalletBillingSettings />);
+    expect((await screen.findByTestId('strip-rate')).textContent).toBe('Paid rate unavailable');
+    expect(screen.getByTestId('commission-paid-unavailable')).toBeTruthy();
   });
 
   it('unreadable commission terms show no rate at all', async () => {
@@ -514,14 +568,53 @@ describe('WhatsApp usage', () => {
     expect(screen.getByTestId('usage-disclaimer').textContent).toContain("Meta's own invoice is the final amount. Nothing here is charged to your OrderPilot wallet.");
   });
 
-  it('asks for the UTC calendar month and switches to last month', async () => {
+  it('asks the SERVER for its current month (no device-clock period), and pins last month from the server period', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2027-01-04T09:00:00Z')); // device clock 4 days into January; the server is still in December
     await open();
     await screen.findByTestId('usage-number');
-    const thisMonth = utcMonth(new Date());
-    expect(usageApi.get).toHaveBeenCalledWith(thisMonth.start, thisMonth.end);
+    expect(usageApi.get).toHaveBeenCalledWith(); // no period: the server picks its own UTC month
+    expect(usageApi.get.mock.calls.every((c) => c.length === 0)).toBe(true);
+    expect(screen.getByText(/WhatsApp usage — December 2026/)).toBeTruthy(); // from the server period, not the device
+    expect(within(screen.getByTestId('usage-number')).getByTestId('allowance').textContent).toBe('840 / 1,000');
     fireEvent.click(screen.getByRole('button', { name: 'Last month' }));
-    const last = utcMonth(new Date(), 1);
-    await waitFor(() => expect(usageApi.get).toHaveBeenCalledWith(last.start, last.end));
+    await waitFor(() => expect(usageApi.get).toHaveBeenCalledWith({ start: '2026-11-01T00:00:00.000Z', end: '2026-12-01T00:00:00.000Z', key: '2026-11' }));
+  });
+
+  it('follows the server across a UTC month change while open, but a chosen earlier month stays put', async () => {
+    // Server: 23:59:30 UTC on 31 Dec. The device clock is 3 days wrong (behind); only elapsed time is taken from it.
+    vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
+    vi.setSystemTime(new Date('2026-12-28T23:59:30Z'));
+    summaryApi.get.mockResolvedValue(summary({ server_time: '2026-12-31T23:59:30+00:00' }));
+    usageApi.get.mockImplementation(async (period?: { start: string; end: string }) => (period
+      ? usage({ period: { start: period.start, end: period.end, semantics: '[start,end)' } })
+      : usage()));
+    openRestaurant('a', 'owner', access());
+    wrap(<WalletBillingSettings />, '/settings?tab=billing_usage&section=whatsapp');
+    await vi.waitFor(() => expect(screen.getByTestId('usage-number')).toBeTruthy());
+    const currentCalls = () => usageApi.get.mock.calls.filter((c) => c.length === 0).length;
+    expect(currentCalls()).toBe(1);
+
+    // 30 s later the server clock passes 1 Jan 00:00 UTC (the device still says 28 Dec): the current month is re-read once.
+    vi.advanceTimersByTime(30_000);
+    await vi.waitFor(() => expect(currentCalls()).toBe(2));
+    vi.advanceTimersByTime(30_000);
+    await Promise.resolve();
+    expect(currentCalls()).toBe(2);
+
+    // A month the owner chose stays that month: November remains November.
+    fireEvent.click(screen.getByRole('button', { name: 'Last month' }));
+    await vi.waitFor(() => expect(screen.getByText(/WhatsApp usage — November 2026/)).toBeTruthy());
+    const pinnedCalls = usageApi.get.mock.calls.filter((c) => c.length === 1);
+    expect(pinnedCalls.every(([period]) => (period as unknown as { key: string }).key === '2026-11')).toBe(true);
+  });
+
+  it('month helpers are exact at UTC boundaries', () => {
+    expect(utcMonthKey('2026-12-31T23:59:59Z')).toBe('2026-12');
+    expect(utcMonthKey('2027-01-01T00:00:00Z')).toBe('2027-01');
+    expect(utcMonthKey('2026-12-31T23:30:00-05:00')).toBe('2027-01'); // 04:30 UTC on 1 Jan
+    expect(utcMonthBefore('2027-01-01T00:00:00Z')).toEqual({ start: '2026-12-01T00:00:00.000Z', end: '2027-01-01T00:00:00.000Z', key: '2026-12' });
+    expect(utcMonthBefore('2026-03-01T00:00:00Z')).toEqual({ start: '2026-02-01T00:00:00.000Z', end: '2026-03-01T00:00:00.000Z', key: '2026-02' });
   });
 
   it('says when figures are incomplete or unpriced, never as zero, and handles empty and error states', async () => {

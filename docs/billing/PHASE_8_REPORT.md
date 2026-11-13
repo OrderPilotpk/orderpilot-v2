@@ -1,13 +1,13 @@
 # PHASE 8 — Restaurant billing hub and customer-facing recovery experience (report)
 
 **Plan:** Master Plan V1.1 — Phase 8 section and §9 (§9.1 billing hub, copy guidance, modal spec, accessibility; §9.2 route/access rules), read in full for this round; §3, §4.2, §6.4 · **Contract:** `BILLING_POLICY_CONTRACT_V1.md` §2, T-2/T-4, §5a, W-1/W-5, §7 (C-2, C-10), R-4, §10 (M-2…M-10), §11, §11a
-**Date:** 2026-11-13 · **Status:** STOPPED — AWAITING RE-REVIEW (review round 1 applied, §2). Phase 9 not started.
+**Date:** 2026-11-13 · **Status:** STOPPED — AWAITING FINAL RE-REVIEW (review rounds 1 and 2 applied, §2 and §8). Phase 9 not started.
 
 ```text
 BRANCH:       feat/phase-8-restaurant-billing-ui (same branch)
 BASE HEAD:    f58f923 (feat/phase-7-commercial-access-lifecycle, Draft PR #108 — passed review, unchanged, unmerged)
 PR:           Draft #109 https://github.com/OrderPilotpk/orderpilot-v2/pull/109 (base feat/phase-7-commercial-access-lifecycle)
-COMMITS:      c0c9cfe, d31d909 (round 0) + review round 1 (this report)
+COMMITS:      c0c9cfe, d31d909 (round 0), 6826fd0 (review round 1), review round 2 (§8)
 STAGING/PROD: NONE. No deployment, no shared database, no env change.
 FLAGS:        all OFF and untouched — COMMERCIAL_ACCESS_LIFECYCLE_MODE=off (no grace length), COMMERCIAL_ADDON_PURCHASES_ENABLED=false,
               COMMERCIAL_PAYG_COMMISSION_V2=false, META_BILLING_CAPTURE_ENABLED=false
@@ -161,3 +161,62 @@ Visual review found and fixed: section tabs clipped on mobile ("Pre…") → 2×
 5. Commission receipts as downloadable documents (not in the backend).
 
 The master plan file was added untracked at `docs/ORDERPILOT_COMMISSION_PAYG_MASTER_IMPLEMENTATION_PLAN_V1_1.md` by the reviewer and was **not committed** by this round.
+
+## 8. Review round 2 (PR #109 at `6826fd0`) — corrections
+
+### 8.1 Findings → outcome
+
+| # | Finding | Fix |
+|---|---|---|
+| P1 | `PaygBillingOverview` used `after_trial ?? current`: during an active trial with unreadable post-trial terms, the **trial's 0%** was shown as the paid rate (strip and explanation). | During an active trial **only `commission.after_trial`** can establish the paid rate. Without it the strip says **"Paid rate unavailable"** (label "Commission after your trial"). The explanation keeps the trial fact ("Free trial: no commission is charged on orders placed before …") separate from **"Paid rate unavailable: … could not be read right now. Please contact OrderPilot support."** No rate is shown. Outside the trial, `current` is the rate (unchanged). |
+| P2 | The Overview and WhatsApp Usage sections chose the billing month from the **device clock**. | "This month" now calls `/billing/whatsapp-usage` **without a period**, so the server picks its own current UTC month (the endpoint's existing default; pinned by a new API test at 23:59:59 → 00:00:00 UTC). The month label, allowance key and "Last month" range are all derived from the **server-returned** `period`. While the page stays open, the current month is re-read **once** when the server clock (`server_time` plus the elapsed time since it arrived) passes `period.end`. A user-chosen "Last month" is **pinned at selection** (a fixed `{start, end, key}`) and never shifts at a month change. Shared hook `useCurrentWhatsAppUsage`; the summary query key moved to the API module (no circular import). |
+| P2 | `formatEstimate()` cut decimals to six places and could show a tiny positive estimate as zero. | `formatEstimateAmount()` uses string math only: trailing zeros trimmed, every digit kept up to 6 decimals (cut, never rounded up). A nonzero value whose first 6 decimals are zero is shown as **`< 0.000001`** (UI: `< USD 0.000001`, without "≈"). Exact zero is `0.00`. Malformed or negative strings show nothing rather than a wrong number. |
+
+### 8.2 Files changed in this round
+
+| File | Change |
+|---|---|
+| `frontend/src/features/settings/components/PaygBillingOverview.tsx` | P1 paid-rate rule; server-month usage hook |
+| `frontend/src/features/settings/components/BillingWhatsAppUsage.tsx` | `useCurrentWhatsAppUsage` (server month, rollover re-read once), pinned historical month, `<` estimates |
+| `frontend/src/features/settings/api/whatsappUsageApi.ts` | optional period; `utcMonthKey`, `utcMonthBefore`; query keys (removed device-clock `utcMonth`) |
+| `frontend/src/features/settings/api/billingSummaryApi.ts` | `billingSummaryKey` / `BILLING_SUMMARY_STALE_MS` moved here (re-exported from the overview) |
+| `frontend/src/lib/billingDisplay.ts` | `formatEstimateAmount`, `formatEstimate` |
+| `frontend/src/__tests__/phase8BillingUi.test.tsx` | 49 tests (+6) |
+| `backend/tests/Feature/Phase8/BillingSummaryApiTest.php` | +1: usage without a period = server's UTC month at the boundary |
+
+No backend runtime change in this round; flags unchanged (all off).
+
+### 8.3 Results
+
+| Suite | Result |
+|---|---|
+| `phase8BillingUi.test.tsx` | **49 passed** |
+| Backend `tests/Feature/Phase8` + `Phase5` | **38 passed** |
+| Full Laravel suite (SQLite) | **2,699 passed, 0 failed** (17,208 assertions) |
+| `PostgresConcurrency` on a new container | **95 / 95** |
+| Phase 8 / Phase 5 feature tests on PostgreSQL (temporary uncommitted config; engine confirmed by PG counters) | **14 / 24 passed** |
+| Dashboard full Vitest | **120 files, 1,111 passed** on a clean run. A first run *while the full Laravel suite was loading the machine* had 1 failure in the unrelated `FinanceSetup.test.tsx` (SuperAdmin, untouched since `d26517f`). It passes 3/3 alone and in the full rerun, so it is timing-sensitive under load: a pre-existing flake, recorded. |
+| Dashboard `tsc` / build | clean / built |
+| Storefront full Vitest / `tsc -b` / build | **119 passed** / clean / built |
+| Pint | passed |
+
+New tests:
+- **Paid rate:** active trial with paid terms (strip "3%", never 0%); a valid 0% trial with unreadable paid terms ("Paid rate unavailable", trial fact separate, no "0%" anywhere in the strip or explanation); active trial with no readable terms at all.
+- **Device clock wrong:** with the device clock 4 days into January while the server is in December, only period-less requests are sent; the label reads "December 2026" from the server period; the allowance key is the server's month; "Last month" asks exactly 1 Nov–1 Dec.
+- **Rollover:** server at 23:59:30 UTC on 31 Dec with the device 3 days behind. 30 s later the current month is re-read exactly once, and no more on later ticks. A pinned November stays November.
+- **UTC boundary helpers:** 23:59:59 / 00:00:00, an offset timestamp, a January → December step back.
+- **Estimate boundaries:** `0`, all-zero, `0.000001`, `0.000001999999` (cut, not rounded up), `0.000000999999` and `1e-13` (→ `< 0.000001`), `0.1000004`, leading zeros, negative, exponent, multi-currency.
+
+### 8.4 Negative controls (reintroduced, then restored; file hashes verified)
+
+| Defect reintroduced | Result |
+|---|---|
+| `after_trial ?? current` (trial 0% as the paid rate) | the "Paid rate unavailable" regression test fails |
+| A tiny estimate shown as `0.00` | the precision-boundary test fails |
+| The device clock chooses the month | both server-month tests fail |
+
+### 8.5 Remaining risks (unchanged from §6, plus)
+
+1. If the billing snapshot cannot be loaded, the open page cannot notice a UTC month change by itself. It still never uses the device clock: the next read of "This month" is the server's month again.
+2. Estimates are shown to at most 6 decimals (cut); below that, `< 0.000001`. They are still estimates; Meta's invoice is final.
+3. `FinanceSetup.test.tsx` is timing-sensitive under heavy machine load (unrelated to Phase 8).

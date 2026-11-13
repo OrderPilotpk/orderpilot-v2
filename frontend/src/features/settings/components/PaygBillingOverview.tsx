@@ -1,13 +1,13 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { AlertTriangle, CalendarClock, CheckCircle2, Info, Loader2, PauseCircle, Percent, RefreshCw } from 'lucide-react';
 import { Button } from '../../../components/ui/button';
 import { Card } from '../../../components/ui/card';
 import { useWorkspaceStore } from '../../../store/workspace.store';
-import { billingSummaryApi, type BillingSummary } from '../api/billingSummaryApi';
+import { BILLING_SUMMARY_STALE_MS, billingSummaryApi, billingSummaryKey, type BillingSummary } from '../api/billingSummaryApi';
 import { formatPkrMinor } from '../api/walletBillingApi';
-import { utcMonth, whatsappUsageApi } from '../api/whatsappUsageApi';
-import { whatsappUsageKey } from './BillingWhatsAppUsage';
+import { utcMonthKey } from '../api/whatsappUsageApi';
+import { useCurrentWhatsAppUsage } from './BillingWhatsAppUsage';
 import {
   accessView, aiOrdersView, clockOffsetMs, commissionSentence, formatInZone, formatRate, formatRemaining, headlineStatus,
   monthLabel, remainingMs, trialView, type Tone,
@@ -41,12 +41,8 @@ function useNow(intervalMs: number): number {
   return now;
 }
 
-/** `queryKey` of the snapshot, shared by every part of the hub so a top-up or a return to the tab re-reads it once. */
-export const billingSummaryKey = (workspaceId: string | undefined) => ['billing-summary', workspaceId];
-
-/** Short on purpose: the hub's observers share one fetch, and explicit triggers (refresh, return to the tab, a top-up, a passed
- * deadline) always re-read it. */
-export const BILLING_SUMMARY_STALE_MS = 15_000;
+// Kept here too for existing imports; the definitions live with the API client.
+export { BILLING_SUMMARY_STALE_MS, billingSummaryKey };
 
 function Figure({ label, value, testId, action }: { label: string; value: string; testId: string; action?: React.ReactNode }) {
   return (
@@ -69,13 +65,8 @@ export function PaygBillingOverview({ onAddFunds, canAddFunds, isOwner, onSectio
 }) {
   const workspaceId = useWorkspaceStore((s) => s.currentWorkspace.id);
   const summary = useQuery({ queryKey: billingSummaryKey(workspaceId), queryFn: billingSummaryApi.get, enabled: Boolean(workspaceId), staleTime: BILLING_SUMMARY_STALE_MS });
-  const month = useMemo(() => utcMonth(new Date()), []);
-  const usage = useQuery({
-    queryKey: whatsappUsageKey(workspaceId, month.key),
-    queryFn: () => whatsappUsageApi.get(month.start, month.end),
-    enabled: Boolean(workspaceId),
-    staleTime: 60_000,
-  });
+  // The SERVER's current UTC billing month (never the device clock), re-read when the server clock passes its end.
+  const usage = useCurrentWhatsAppUsage(workspaceId);
   const now = useNow(30_000);
   const refetchedFor = useRef<string | null>(null);
   const commissionRef = useRef<HTMLDivElement | null>(null);
@@ -127,11 +118,14 @@ export function PaygBillingOverview({ onAddFunds, canAddFunds, isOwner, onSectio
   const headline = headlineStatus(data, offset, now);
   const showTopUp = ai.topUp || Boolean(access);
   const commission = data.commission ?? null;
-  // The rate the owner will pay on paid orders: during the trial, the terms that start at its end.
-  const paidTerms = commission?.after_trial ?? commission?.current ?? null;
+  // The rate the owner will pay on PAID orders. During the trial ONLY the terms from its end can say that: the trial's own
+  // version is 0% and must never be shown as the paid rate.
+  const trialActive = data.trial.state === 'active';
+  const paidTerms = trialActive ? (commission?.after_trial ?? null) : (commission?.current ?? null);
   const activeAddons = data.addon_periods.filter((p) => p.active).length;
   const numbers = usage.data?.numbers ?? [];
-  const allowance = numbers.length === 1 ? numbers[0].free_service_allowance[month.key] : undefined;
+  const usageMonthKey = usage.data ? utcMonthKey(usage.data.period.start) : null;
+  const allowance = numbers.length === 1 && usageMonthKey ? numbers[0].free_service_allowance[usageMonthKey] : undefined;
   const whatsappValue = usage.isError ? 'Not available' : !usage.data ? '…'
     : numbers.length === 0 ? 'No Meta usage' : allowance ? `${allowance.allowance_used.toLocaleString('en-PK')} / ${allowance.allowance_limit.toLocaleString('en-PK')} free`
       : `${numbers.length} numbers`;
@@ -154,7 +148,8 @@ export function PaygBillingOverview({ onAddFunds, canAddFunds, isOwner, onSectio
           action={isOwner ? <Button size="sm" variant="outline" onClick={onAddFunds} disabled={!canAddFunds}>Add money</Button> : undefined}
         />
         <Figure
-          label="Commission on AI orders" testId="strip-rate" value={paidTerms ? formatRate(paidTerms.rate_basis_points) : 'Not available'}
+          label={trialActive ? 'Commission after your trial' : 'Commission on AI orders'} testId="strip-rate"
+          value={paidTerms ? formatRate(paidTerms.rate_basis_points) : trialActive ? 'Paid rate unavailable' : 'Not available'}
           action={<button type="button" className="text-xs font-medium text-[#16A34A] hover:underline" onClick={() => commissionRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'start' })}>How it works</button>}
         />
         <Figure label={commission ? `Commissions — ${monthLabel(commission.this_month.period_start, commission.this_month.timezone)}` : 'Commissions this month'} testId="strip-month" value={commission ? formatPkrMinor(commission.this_month.net_minor) : '—'} />
@@ -229,14 +224,21 @@ function CommissionCard({ data }: { data: BillingSummary }) {
   if (!commission) return null;
   const month = commission.this_month;
   const trialEnd = formatInZone(data.trial.ends_at, data.timezone);
+  const trialActive = data.trial.state === 'active';
 
   return (
     <Card className="p-4 sm:p-5 rounded-2xl border border-slate-200 bg-white space-y-3" data-testid="commission-card">
       <p className="text-sm font-semibold text-slate-900 flex items-center gap-2"><Percent className="w-4 h-4 text-[#16A34A]" aria-hidden="true" /> How your commission works</p>
-      {commission.after_trial ? (
+      {trialActive ? (
         <div className="text-xs leading-5 text-slate-700 space-y-1" data-testid="commission-terms">
-          <p>During your free trial no commission is charged on orders placed before {trialEnd}.</p>
-          <p>From then: {commissionSentence(commission.after_trial, formatPkrMinor)}</p>
+          <p data-testid="commission-trial">Free trial: no commission is charged on orders placed before {trialEnd}.</p>
+          {commission.after_trial ? (
+            <p>From then: {commissionSentence(commission.after_trial, formatPkrMinor)}</p>
+          ) : (
+            <p className="text-amber-900" role="status" data-testid="commission-paid-unavailable">
+              Paid rate unavailable: your commission terms for orders placed from {trialEnd} could not be read right now. Please contact OrderPilot support. No rate is shown rather than a guessed one.
+            </p>
+          )}
         </div>
       ) : commission.current ? (
         <p className="text-xs leading-5 text-slate-700" data-testid="commission-terms">{commissionSentence(commission.current, formatPkrMinor)}</p>

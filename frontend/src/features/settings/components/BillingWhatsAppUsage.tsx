@@ -1,37 +1,86 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Info, Loader2, MessageSquare } from 'lucide-react';
 import { Button } from '../../../components/ui/button';
 import { Card } from '../../../components/ui/card';
 import { useWorkspaceStore } from '../../../store/workspace.store';
-import { utcMonth, whatsappUsageApi } from '../api/whatsappUsageApi';
-import { formatEstimate, metaBillsLabel } from '../../../lib/billingDisplay';
+import { BILLING_SUMMARY_STALE_MS, billingSummaryApi, billingSummaryKey } from '../api/billingSummaryApi';
+import {
+  utcMonthBefore, utcMonthKey, whatsappUsageApi, whatsappUsageCurrentKey, whatsappUsageMonthKey, type UtcMonth,
+} from '../api/whatsappUsageApi';
+import { clockOffsetMs, formatEstimate, metaBillsLabel } from '../../../lib/billingDisplay';
 
 const CATEGORY: Record<string, string> = {
   service: 'Service (customer replies)', utility: 'Utility templates', marketing: 'Marketing templates',
   authentication: 'Authentication templates', authentication_international: 'Authentication (international)', unknown: 'Not reported by Meta',
 };
 
-export const whatsappUsageKey = (workspaceId: string | undefined, monthKey: string) => ['whatsapp-usage', workspaceId, monthKey];
+/** Re-renders every `intervalMs`; only used to notice that the SERVER clock passed a month end. */
+function useTick(intervalMs: number): number {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const id = window.setInterval(() => setNow(Date.now()), intervalMs);
+    return () => window.clearInterval(id);
+  }, [intervalMs]);
+  return now;
+}
+
+/**
+ * The SERVER's current UTC billing month and its usage. The request carries no period, so the server chooses the month by its own
+ * clock; the device clock is never used to pick a month. While the page stays open, the month is re-read once when the server
+ * clock (server_time of the billing snapshot plus the time elapsed since it arrived) passes the month's end.
+ */
+export function useCurrentWhatsAppUsage(workspaceId: string | undefined) {
+  const summary = useQuery({ queryKey: billingSummaryKey(workspaceId), queryFn: billingSummaryApi.get, enabled: Boolean(workspaceId), staleTime: BILLING_SUMMARY_STALE_MS });
+  const usage = useQuery({
+    queryKey: whatsappUsageCurrentKey(workspaceId),
+    queryFn: () => whatsappUsageApi.get(),
+    enabled: Boolean(workspaceId),
+    staleTime: 60_000,
+  });
+  const now = useTick(30_000);
+  const reread = useRef<string | null>(null);
+  const offset = summary.data ? clockOffsetMs(summary.data.server_time, summary.dataUpdatedAt) : null;
+  const periodEnd = usage.data?.period.end ?? null;
+  const rolledOver = offset !== null && periodEnd !== null && now + offset >= Date.parse(periodEnd);
+  useEffect(() => {
+    if (rolledOver && periodEnd && reread.current !== periodEnd) {
+      reread.current = periodEnd;
+      void usage.refetch();
+    }
+  }, [rolledOver, periodEnd, usage]);
+
+  return usage;
+}
 
 /**
  * Phase 8 — WhatsApp usage (plan §9.1 section 3, §6.4; contract M-2…M-10): per business number, the free service-message
  * allowance of the calendar month (UTC, as Meta counts it), delivered and billable messages, ESTIMATED Meta charges and who Meta
  * bills. Estimates come from Meta's published rates and delivery reports; Meta's invoice is final; nothing is charged to the
- * OrderPilot wallet. Incomplete data is said so, never shown as zero.
+ * OrderPilot wallet. Incomplete data is said so, never shown as zero. "This month" is the server's month (and follows it across
+ * a month change); a chosen earlier month stays exactly the month that was chosen.
  */
 export function BillingWhatsAppUsage() {
   const workspaceId = useWorkspaceStore((s) => s.currentWorkspace.id);
-  const [offset, setOffset] = useState(0);
-  const month = useMemo(() => utcMonth(new Date(), offset), [offset]);
-  const usage = useQuery({
-    queryKey: whatsappUsageKey(workspaceId, month.key),
-    queryFn: () => whatsappUsageApi.get(month.start, month.end),
-    enabled: Boolean(workspaceId),
+  const current = useCurrentWhatsAppUsage(workspaceId);
+  const [pinned, setPinned] = useState<UtcMonth | null>(null);
+  const pinnedUsage = useQuery({
+    queryKey: whatsappUsageMonthKey(workspaceId, pinned?.key ?? 'none'),
+    queryFn: () => whatsappUsageApi.get(pinned!),
+    enabled: Boolean(workspaceId) && pinned !== null,
     staleTime: 60_000,
   });
-  const label = new Intl.DateTimeFormat('en-PK', { month: 'long', year: 'numeric', timeZone: 'UTC' }).format(new Date(month.start));
+  const usage = pinned ? pinnedUsage : current;
   const data = usage.data;
+  const periodStart = data?.period.start ?? pinned?.start ?? null;
+  const monthKey = periodStart ? utcMonthKey(periodStart) : null;
+  const label = periodStart
+    ? new Intl.DateTimeFormat('en-PK', { month: 'long', year: 'numeric', timeZone: 'UTC' }).format(new Date(periodStart))
+    : 'this month';
+  // "Last month" is fixed when chosen, from the server's current month: it never shifts if the month changes meanwhile.
+  const chooseLastMonth = () => {
+    if (current.data) setPinned(utcMonthBefore(current.data.period.start, 1));
+  };
 
   return (
     <div className="space-y-4" data-testid="billing-whatsapp-usage">
@@ -42,8 +91,8 @@ export function BillingWhatsAppUsage() {
             <p className="text-xs text-slate-500">Calendar month in UTC, as Meta counts it. Only Meta (WhatsApp Cloud) numbers are metered.</p>
           </div>
           <div className="flex gap-2" role="group" aria-label="Choose month">
-            <Button variant={offset === 0 ? 'default' : 'outline'} size="sm" aria-pressed={offset === 0} onClick={() => setOffset(0)}>This month</Button>
-            <Button variant={offset === 1 ? 'default' : 'outline'} size="sm" aria-pressed={offset === 1} onClick={() => setOffset(1)}>Last month</Button>
+            <Button variant={pinned === null ? 'default' : 'outline'} size="sm" aria-pressed={pinned === null} onClick={() => setPinned(null)}>This month</Button>
+            <Button variant={pinned !== null ? 'default' : 'outline'} size="sm" aria-pressed={pinned !== null} onClick={chooseLastMonth} disabled={!current.data}>Last month</Button>
           </div>
         </div>
         <p className="text-xs rounded-xl border border-sky-200 bg-sky-50/60 text-sky-900 p-3 flex gap-2" data-testid="usage-disclaimer">
@@ -68,7 +117,7 @@ export function BillingWhatsAppUsage() {
       </Card>
 
       {data?.numbers.map((n) => {
-        const allowance = n.free_service_allowance[month.key];
+        const allowance = monthKey ? n.free_service_allowance[monthKey] : undefined;
         const estimate = formatEstimate(n.estimated_meta_charges);
         const undetermined = n.unknown_pricing + n.conflicting_pricing;
         return (
@@ -93,7 +142,7 @@ export function BillingWhatsAppUsage() {
               </div>
               <div className="rounded-xl bg-slate-50 p-3">
                 <p className="text-slate-500">Estimated Meta charge</p>
-                <p className="text-base font-bold text-slate-900" data-testid="estimate">{estimate ? `≈ ${estimate}` : n.billable > 0 ? 'Not priced yet' : 'None'}</p>
+                <p className="text-base font-bold text-slate-900" data-testid="estimate">{estimate ? (estimate.startsWith('<') ? estimate : `≈ ${estimate}`) : n.billable > 0 ? 'Not priced yet' : 'None'}</p>
                 <p className="text-slate-500">{n.estimated_complete ? 'Estimate' : 'Estimate — incomplete'}</p>
               </div>
             </div>
