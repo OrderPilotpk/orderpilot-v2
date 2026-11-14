@@ -22,7 +22,7 @@ FLAGS:        all OFF in the repository. The E2E script switches prepaid billing
 | 4 | Reproduce and resolve the six `PostgresFinancialCycle` failures | **Done** | §4 |
 | 5 | Migrations and rollback on disposable PostgreSQL | **Done** | `PostgresBillingMigrationRollbackTest`, §5 |
 | 6 | Backend, PostgreSQL concurrency, financial-cycle, dashboard, storefront suites | **Done** | §6 |
-| 7 | Seeded browser E2E, Restaurant and SuperAdmin | **Done (10/10)** | `frontend/e2e/phase10-billing-release.spec.ts`, §7 |
+| 7 | Seeded browser E2E, Restaurant and SuperAdmin | **Done (10/10; 6 UI-led, 2 mixed, 2 API-only) — key production paths NOT covered (§7)** | `frontend/e2e/phase10-billing-release.spec.ts`, §7 |
 | 8 | Authorization, accessibility, audit logs, flag behaviour, safe rollback review | **Done** | §8 |
 | 9 | Migration dependency matrix, release checklist, rollback procedure | **Done** | §5, §10, §11 |
 | 10 | Dry-run per-business legacy cutover report; backfill | **NOT built — by design** | Plan marks Phase 10 *approval required*; contract §14 needs counts-only production inventory first (plan §21.4 Track C, "not yet authorized") and a per-business conversion policy that is a product decision. No write, backfill or conversion exists in this PR. |
@@ -98,13 +98,53 @@ Fix (tests/config only, no production code): the tests now pin the **current** c
 | Dashboard Vitest / `tsc` / build | **1136 passed** (121 files) / clean / OK |
 | Storefront Vitest / `tsc` | **119 passed** / clean |
 | Seeded browser E2E | **10 passed** (§7) |
+| E2E harness safety controls (`e2e-harness-safety-test.sh --signal`) | **all passed** (§7.1) |
+| Phase 10 + Unit regression after the harness change | **240 passed** |
 | Pint on changed PHP | passes |
 
 One flake found and fixed: `PostgresPrepaidAdminReadCostTest` hit a unique-slug collision once in a full run (`uniqid()` can repeat within a microsecond); it now uses random tags and passed repeatedly afterwards.
 
-## 7. Seeded browser E2E
+## 7. Seeded browser E2E — what it really covers
 
-`bash scripts/disposable-pg-test.sh --exec bash scripts/e2e-run.sh` starts a throw-away PostgreSQL, seeds synthetic data (`tests/E2E/seed.php`: SuperAdmin; a funded post-trial restaurant with owner + manager and a pending claim; a restaurant left negative by a recalled top-up with an open incident; a legacy weekly restaurant), serves the API (`php -S`) and the dashboard (Vite), runs Playwright in Chromium, then stops everything. Ten flows pass: funded owner sees the exact wallet (a pending claim is not money); manager sees it with add-funds disabled; negative wallet shown plainly; weekly restaurant gets no wallet; **real signup → pending → SuperAdmin approval = exactly 14 days → repeat approval 409 → new owner signs in and sees the trial**; SuperAdmin PAYG health, list and drill-down agree with the seeded ledger (no mismatch); incident acknowledged through the confirmation dialog with a **double click producing exactly one audited acknowledgement**; a pending claim verified (balance 1,000 → 1,600, ledger matches, replay does not credit twice); weekly restaurant outside the cohort; an owner gets **403** on the SuperAdmin API. Screenshots: `docs/billing/phase10/`. Two real findings while building it: self-registered owners must verify their email before signing in (the E2E replaces the mail click with a fixture script for `@e2e.test` addresses in the disposable DB only), and approval requires the legacy `plans` catalogue (decision D4) — a database without it returns 500 instead of a clean error; every real database has it, so this is noted, not changed.
+`bash scripts/disposable-pg-test.sh --exec bash scripts/e2e-run.sh` starts a throw-away PostgreSQL, seeds synthetic data (`tests/E2E/seed.php`: SuperAdmin; a funded post-trial restaurant with owner + manager and a pending claim; a restaurant left negative by a recalled top-up with an open incident; a legacy weekly restaurant), serves the API (`php -S`) and the dashboard (Vite), runs Playwright in Chromium, then stops **only the processes it started**. 10 of 10 pass (screenshots in `docs/billing/phase10/`).
+
+**Classification of the ten tests** (the test titles carry the same tags):
+
+| # | Test | Kind | What is really driven |
+|---|---|---|---|
+| 1 | funded owner sees the exact wallet | **UI** | login form, billing page rendering: balance Rs 1,000.00, reserved, available (the pending Rs 600 claim is not money) |
+| 2 | manager sees the wallet, add-funds disabled | **UI** | login, rendering, every "Add funds" control is `disabled` |
+| 3 | recalled top-up shows a negative wallet | **UI** | login, rendering of -Rs 300.00 |
+| 4 | weekly restaurant has no wallet | **UI** | login, absence of the wallet panel |
+| 5 | signup → approval → 14-day trial → trial visible | **API + UI** | signup, approval (and the 409 repeat) and the pending check are **fetch calls**; the new owner's sign-in and the trial text are real UI. The email-verification link click is replaced by a fixture script (array mailer) |
+| 6 | PAYG health / list / drill-down agree with the ledger | **UI** | SuperAdmin navigation, KPI cards, filtered list, opening the restaurant sheet, ledger breakdown |
+| 7 | incident acknowledge dialog | **UI + API** | dialog, reason field and the **double click** are real UI; the "exactly one audited acknowledgement" assertion reads the audit through the API |
+| 8 | top-up claim verified | **API only** | `POST …/wallet-topups/{id}/verify` and read-model reads by `fetch`. **The Wallet Top-ups verification screen is not driven** (the earlier wording "verified in the Wallet Top-ups queue" overstated this; the test is renamed) |
+| 9 | weekly restaurant outside the PAYG cohort | **UI + API** | the list page is real UI; the `is_prepaid=false` check is an API read |
+| 10 | owner cannot reach SuperAdmin finance | **API only** | a `fetch` returning 403; no UI |
+
+So **6 tests are UI-led (1-4, 6, 7), 2 mix API and UI (5, 9), 2 are API-only (8, 10)**.
+
+**Production paths NOT covered by any test in this PR** (backend feature and PostgreSQL tests cover the *services* behind several of them, but the browser/HTTP path below is not exercised end to end):
+1. **Real checkout**: placing an order through the storefront or dashboard (cart → order creation → price pinning at creation). Order creation, hold, settlement and release are proven by backend tests (`PaygLifecycleIntegrationTest` uses a raw order row plus the real order-action service), not by a browser or an HTTP order request.
+2. **WhatsApp provider processing**: inbound message → AI order → commission; Meta status webhooks. Covered only by Phase 5 backend tests, none here.
+3. **Owner top-up submission**: the form, proof upload, the minimum, the receiving accounts.
+4. **SuperAdmin Wallet Top-ups verification UI** (verify/reject/reverse buttons, confirmation modal) — only the API is exercised (test 8).
+5. **Restaurant order completion in the UI** (kitchen/orders screen) triggering the commission settlement.
+6. **Commission refund and incident resolve/clear** through the UI (the lifecycle test calls the endpoints; the browser only acknowledges).
+7. Add-on purchase UI (purchases are OFF), real email delivery, and any provider billing or invoice reconciliation.
+
+Two real findings while building it: self-registered owners must verify their email before signing in, and approval requires the legacy `plans` catalogue (decision D4) — a database without it returns 500 instead of a clean error. Every real database has it, so this is noted, not changed.
+
+### 7.1 Harness process safety (review remediation)
+
+The first version force-killed whatever listened on ports 8000/5173. It was replaced:
+
+- **Fails closed.** `scripts/lib/e2e-process.sh` reads the operating system's socket table (`netstat`) — it never connects — and `e2e-run.sh` exits **3** before starting anything if either port is occupied. `--preflight-only` runs just this check. The ports are fixed because the Vite proxy targets 8000 and Playwright's base URL is 5173; changing those files is outside this phase, so the safe behaviour is to refuse.
+- **Starts and owns its services.** Each service is `exec`'d so the tracked Windows PID *is* the service; the harness then waits until the port is listening **and owned by that exact PID** (otherwise exit 4, no takeover), and aborts with exit 1 if a service dies while starting. The browser test runner is tracked too.
+- **Cleanup terminates only tracked PIDs** (each with its own child tree) — never by port. It runs on success, test failure, partial startup failure, and `INT`/`TERM`/`HUP` (the test runner is waited on in the background so a signal is acted on immediately). The disposable runner now forwards a signal to its `--exec` child, waits for it to finish its own cleanup, and only then removes the container.
+- **Negative controls** (`scripts/e2e-harness-safety-test.sh`, 20 checks): with an **unrelated sentinel listener** on the API port, then on the web port, the harness refuses with exit 3, the sentinel is still alive and **received zero connections**; free ports are accepted; cleanup stops a tracked service and leaves a sentinel untouched; a port owned by someone else is refused (exit 4) and its owner is not killed; a service that dies during startup is reported (exit 1) and cleanup is safe afterwards. The slow control (`--signal`) runs the real stack through the disposable runner, sends `TERM` mid-run, and verifies both ports are released, the container is removed and an unrelated sentinel is untouched. All pass.
+- After a successful full run, and after the signal control, no container and no listener on 8000/5173 remain.
 
 ## 8. Review notes
 

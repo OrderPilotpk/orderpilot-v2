@@ -31,8 +31,16 @@ for _ in $(seq 1 50); do
 done
 [ -n "$PORT" ] || { echo "No free port in 55000-55999" >&2; exit 2; }
 
-cleanup() { docker rm -f "$NAME" >/dev/null 2>&1 || true; }
+CHILD=""
+cleanup() {
+  trap - EXIT INT TERM HUP
+  # A --exec child gets the signal first and is waited for, so it can stop what IT started before the container goes away.
+  if [ -n "$CHILD" ]; then kill "$CHILD" 2>/dev/null || true; wait "$CHILD" 2>/dev/null || true; fi
+  docker rm -f "$NAME" >/dev/null 2>&1 || true
+}
 trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM HUP
 
 docker run -d --name "$NAME" -p "127.0.0.1:${PORT}:5432" \
   -e POSTGRES_DB="$DB" -e POSTGRES_USER="$USER_NAME" -e POSTGRES_PASSWORD="$PASSWORD" "$IMAGE" >/dev/null
@@ -66,7 +74,12 @@ echo "Disposable PostgreSQL on 127.0.0.1:${PORT} (container ${NAME})"
 php artisan migrate:fresh --force --no-ansi >/dev/null
 if [ "$CONFIG" = "--exec" ]; then
   # Run an arbitrary command (e.g. the seeded browser E2E) against the SAME verified container and environment.
-  "$@"
+  "$@" &
+  CHILD=$!
+  status=0
+  wait "$CHILD" || status=$?
+  CHILD=""
+  exit "$status"
 else
   php artisan test -c "$CONFIG" "$@"
 fi

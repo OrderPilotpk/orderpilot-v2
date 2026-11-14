@@ -3,6 +3,13 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 
 /**
+ * COVERAGE HONESTY — what each test really drives (see docs/billing/PHASE_10_REPORT.md §7):
+ *   [UI]       a real browser interaction (login form, navigation, rendering, dialog, clicks) asserted on what the user sees
+ *   [API]      a call made with the signed-in browser session's cookies through fetch(); no UI is driven
+ * NOT covered by any test here: placing an order through the real storefront/checkout, WhatsApp provider/webhook processing and
+ * AI order creation, the owner's top-up submission form with proof upload, order completion in the restaurant UI (commission
+ * settlement is proven by backend tests, not by the browser), and the SuperAdmin Wallet Top-ups verification screen.
+ *
  * Phase 10 seeded browser E2E for the PAYG billing release. NOT part of the normal test run: it needs the disposable stack that
  * `backend/scripts/e2e-run.sh` builds (verified throw-away PostgreSQL, synthetic fixtures, API on :8000, dashboard on :5173).
  * Every figure below is synthetic; no real money, person or provider is involved.
@@ -34,7 +41,7 @@ test.beforeEach(({ page }) => { page.on('pageerror', (error) => pageErrors.push(
 test.afterEach(() => { expect(pageErrors, 'no uncaught page errors').toEqual([]); });
 
 test.describe('Restaurant owner', () => {
-  test('a funded owner sees the exact wallet, the pending claim and the commission rate', async ({ page }) => {
+  test('[UI] a funded owner sees the exact wallet (a pending claim is not money)', async ({ page }) => {
     await login(page, 'owner.paid@e2e.test');
     await page.goto('/settings?tab=billing_usage');
     await expect(page.getByTestId('wallet-billing')).toBeVisible();
@@ -44,7 +51,7 @@ test.describe('Restaurant owner', () => {
     await page.screenshot({ path: 'test-results/phase10-owner-billing.png', fullPage: true });
   });
 
-  test('a manager sees the wallet but can neither add funds nor buy', async ({ page }) => {
+  test('[UI] a manager sees the wallet but the add-funds control is disabled', async ({ page }) => {
     await login(page, 'manager.paid@e2e.test');
     await page.goto('/settings?tab=billing_usage');
     await expect(page.getByTestId('wallet-balance')).toHaveText('Rs. 1,000.00');
@@ -54,14 +61,14 @@ test.describe('Restaurant owner', () => {
     await expect(page.getByText(/only the restaurant owner/i).first()).toBeVisible();
   });
 
-  test('an owner whose top-up was recalled sees the negative wallet plainly', async ({ page }) => {
+  test('[UI] an owner whose top-up was recalled sees the negative wallet plainly', async ({ page }) => {
     await login(page, 'owner.negative@e2e.test');
     await page.goto('/settings?tab=billing_usage');
     await expect(page.getByTestId('wallet-balance')).toHaveText('-Rs. 300.00');
     await expect(page.getByTestId('wallet-available')).toHaveText('-Rs. 300.00');
   });
 
-  test('a legacy weekly restaurant is not shown a wallet', async ({ page }) => {
+  test('[UI] a legacy weekly restaurant is not shown a wallet', async ({ page }) => {
     await login(page, 'owner.weekly@e2e.test');
     await page.goto('/settings?tab=billing_usage');
     await expect(page.getByTestId('wallet-billing')).toHaveCount(0);
@@ -69,7 +76,7 @@ test.describe('Restaurant owner', () => {
 });
 
 test.describe('Signup, approval and the exact 14-day trial', () => {
-  test('a new restaurant is pending, then approved with a 14-day trial; a repeat approval is refused', async ({ browser }) => {
+  test('[API+UI] signup and approval by API; exact 14-day trial; repeat approval 409; the new owner signs in through the UI and sees the trial', async ({ browser }) => {
     const admin = await (await browser.newContext()).newPage();
     pageErrors.length = 0;
     await login(admin, 'admin@e2e.test');
@@ -84,6 +91,8 @@ test.describe('Signup, approval and the exact 14-day trial', () => {
     const list = await api(admin, 'GET', '/superadmin/businesses?search=E2E%20New%20Kitchen');
     const id = (list.json?.data?.data ?? list.json?.data ?? []).find((b: { name: string }) => b.name === 'E2E New Kitchen')?.id;
     expect(id, 'the pending registration is listed').toBeTruthy();
+    const listed = (list.json?.data?.data ?? list.json?.data ?? []).find((b: { id: string }) => b.id === id);
+    expect(listed?.approval_status ?? listed?.status, 'it is pending before the approval').toBe('pending');
 
     const approved = await api(admin, 'POST', `/superadmin/businesses/${id}/approve`);
     expect(approved.status).toBe(200);
@@ -105,7 +114,7 @@ test.describe('Signup, approval and the exact 14-day trial', () => {
 });
 
 test.describe('SuperAdmin', () => {
-  test('the PAYG health, restaurant list and drill-down agree with the seeded ledger', async ({ page }) => {
+  test('[UI] the PAYG health, restaurant list and drill-down agree with the seeded ledger', async ({ page }) => {
     pageErrors.length = 0;
     await login(page, 'admin@e2e.test');
     await page.goto('/admin/finance?section=payg');
@@ -127,7 +136,7 @@ test.describe('SuperAdmin', () => {
     await expect(page.getByTestId('mismatch-alert')).toHaveCount(0);
   });
 
-  test('the incident is acknowledged through the confirmation dialog, once, and the audit shows it', async ({ page }) => {
+  test('[UI+API] the incident is acknowledged through the confirmation dialog (double click = one audited action)', async ({ page }) => {
     pageErrors.length = 0;
     await login(page, 'admin@e2e.test');
     await page.goto('/admin/finance?section=payg&payg=incidents');
@@ -147,7 +156,7 @@ test.describe('SuperAdmin', () => {
     expect(acknowledgements, 'exactly one audited acknowledgement despite the double click').toHaveLength(1);
   });
 
-  test('a pending claim is verified in the Wallet Top-ups queue and the wallet and read model move together', async ({ page }) => {
+  test('[API only] a pending claim is verified through the SuperAdmin API; wallet and read model move together (the verification UI is NOT driven)', async ({ page }) => {
     pageErrors.length = 0;
     await login(page, 'admin@e2e.test');
     const before = await api(page, 'GET', `/superadmin/commercial-billing/businesses/${fixtures.paid.id}/prepaid-detail`);
@@ -165,7 +174,7 @@ test.describe('SuperAdmin', () => {
     expect(after.json.data.topups.pending.count).toBe(0);
   });
 
-  test('the legacy weekly restaurant is outside the PAYG cohort', async ({ page }) => {
+  test('[UI+API] the legacy weekly restaurant is outside the PAYG cohort', async ({ page }) => {
     pageErrors.length = 0;
     await login(page, 'admin@e2e.test');
     await page.goto('/admin/finance?section=payg&payg=restaurants');
@@ -174,7 +183,7 @@ test.describe('SuperAdmin', () => {
     expect(detail.json.data.is_prepaid).toBe(false);
   });
 
-  test('a restaurant owner cannot reach SuperAdmin finance', async ({ page }) => {
+  test('[API only] a restaurant owner gets 403 from the SuperAdmin finance API', async ({ page }) => {
     pageErrors.length = 0;
     await login(page, 'owner.paid@e2e.test');
     const response = await api(page, 'GET', '/superadmin/commercial-billing/prepaid/overview');
