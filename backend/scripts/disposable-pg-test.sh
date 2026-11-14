@@ -2,6 +2,7 @@
 # Disposable PostgreSQL test runner (fail-closed).
 #
 #   scripts/disposable-pg-test.sh [phpunit.pgsql.xml [php artisan test args...]]
+#   scripts/disposable-pg-test.sh --exec <command...>     (same container and environment, any command)
 #
 # Starts a throw-away pgvector container bound to 127.0.0.1 on a random port in 55000-55999, marks its database with a
 # per-run token, verifies the target through the same guard the tests use, migrates it, runs the tests, and removes the
@@ -63,4 +64,9 @@ export APP_ENV="pgsql.testing" DB_CONNECTION="pgsql" DB_HOST="127.0.0.1" DB_PORT
 echo "Disposable PostgreSQL on 127.0.0.1:${PORT} (container ${NAME})"
 # The guard is also installed as a command listener, so this migrate:fresh is refused unless the target verifies.
 php artisan migrate:fresh --force --no-ansi >/dev/null
-php artisan test -c "$CONFIG" "$@"
+if [ "$CONFIG" = "--exec" ]; then
+  # Run an arbitrary command (e.g. the seeded browser E2E) against the SAME verified container and environment.
+  "$@"
+else
+  php artisan test -c "$CONFIG" "$@"
+fi

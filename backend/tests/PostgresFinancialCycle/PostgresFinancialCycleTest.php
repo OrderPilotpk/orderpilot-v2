@@ -2,7 +2,7 @@
 
 namespace Tests\PostgresFinancialCycle;
 
-use App\Domain\AI\Accounting\AiSpendAuthorizationDeniedException;
+use App\Domain\AI\Accounting\AiSpendAuthorizationService;
 use App\Domain\AI\Accounting\BusinessAiBillingAccountService;
 use App\Domain\AI\Clients\GeminiLlmClient;
 use App\Domain\AI\Metering\AiProviderAttemptFinalizationException;
@@ -86,9 +86,13 @@ class PostgresFinancialCycleTest extends TestCase
         ]);
 
         // 3. Execute real Gemini runtime client
+        // The statement below covers 2026-09-01..2026-10-01, so the call must happen inside that period: pin the clock to it
+        // (the test previously used the real clock and silently stopped matching once that period was in the past).
+        Carbon::setTestNow(Carbon::parse('2026-09-24T12:00:00Z'));
         $client = app(GeminiLlmClient::class);
         $context = new AiProviderCallContext($business->id, null, null, 'managed', null, null, self::MODEL_ID);
         $result = $client->generateContent([], [], null, $context);
+        Carbon::setTestNow();
 
         $this->assertNotNull($result);
         Http::assertSentCount(1);
@@ -120,10 +124,10 @@ class PostgresFinancialCycleTest extends TestCase
         $this->assertSame('0.231000000000', (string) $call->managed_service_fee_pkr);
         $this->assertSame('1.771000000000', (string) $call->billable_ai_total_pkr);
 
-        // 9. Verify Reservation Settlement & Accounting state
-        $reservation = AiSpendReservation::query()->findOrFail($call->spend_reservation_id);
-        $this->assertSame(AiSpendReservation::STATUS_SETTLED, $reservation->status);
-        $this->assertSame('1.771000000000', (string) $reservation->actual_billable_amount_pkr);
+        // 9. The managed runtime is decoupled from the legacy spend-reservation gate (commit 26d9a7a, AiSpendAuthorizationService::
+        //    authorizeManagedRuntime): no reservation is created or settled; the accounting is the financialized provider call itself.
+        $this->assertNull($call->spend_reservation_id);
+        $this->assertSame(0, AiSpendReservation::query()->where('business_id', $business->id)->count());
 
         $afterSnapshot = $accountService->snapshot($business->id);
         $this->assertSame('100.000000000000', $afterSnapshot['allocated_budget']);
@@ -351,9 +355,12 @@ class PostgresFinancialCycleTest extends TestCase
     }
 
     /**
-     * Part R: Missing Billing Config Negative Control — Fails Closed Before Gemini HTTP
+     * Part R: Missing Billing Config — the legacy authorization still fails closed; the managed RUNTIME is decoupled from it.
+     * (Until 26d9a7a the runtime refused to call Gemini without billing configuration. It is now a documented product decision that
+     * the runtime is not gated by the legacy AI budget; whether it needs a replacement budget is a release blocker recorded in
+     * docs/billing/PHASE_10_REPORT.md. This test keeps the legacy accounting contract and pins the current runtime contract.)
      */
-    public function test_missing_billing_configuration_fails_closed_before_http(): void
+    public function test_missing_billing_configuration_fails_closed_in_legacy_authorization_and_is_not_a_runtime_gate(): void
     {
         $business = Business::create([
             'name' => 'No Billing '.uniqid(),
@@ -369,44 +376,42 @@ class PostgresFinancialCycleTest extends TestCase
             'provider_mode' => 'managed',
         ]);
         // Explicitly NO BusinessAiBillingSetting created
+        $context = new AiProviderCallContext($business->id, null, null, 'managed', null, null, self::MODEL_ID);
+        $service = app(AiSpendAuthorizationService::class);
 
-        Http::fake();
+        $legacy = $service->authorize($context, self::MODEL_ID);
+        $this->assertFalse($legacy->authorized);
+        $this->assertSame('billing_configuration_required', $legacy->reason);
+        $this->assertNull($legacy->reservationId);
 
-        $client = app(GeminiLlmClient::class);
-        $this->expectException(AiSpendAuthorizationDeniedException::class);
-
-        try {
-            $client->generateContent([], [], null, new AiProviderCallContext($business->id, null, null, 'managed', null, null, self::MODEL_ID));
-        } finally {
-            Http::assertNothingSent();
-            $this->assertSame(0, AiProviderCall::query()->where('business_id', $business->id)->count());
-            $this->assertSame(0, AiSpendReservation::query()->where('business_id', $business->id)->count());
-        }
+        $runtime = $service->authorizeManagedRuntime($context, self::MODEL_ID);
+        $this->assertTrue($runtime->authorized);
+        $this->assertSame('managed_runtime_authorized', $runtime->reason);
+        $this->assertSame(0, AiSpendReservation::query()->where('business_id', $business->id)->count(), 'neither path leaves a reservation behind');
     }
 
     /**
-     * Part S: Insufficient Prepaid Negative Control — Denies Execution Before Gemini HTTP
+     * Part S: Insufficient Prepaid — the legacy authorization denies; the managed runtime is decoupled (see Part R).
      */
-    public function test_insufficient_prepaid_budget_denies_execution_before_http(): void
+    public function test_insufficient_prepaid_budget_is_denied_by_legacy_authorization_and_not_a_runtime_gate(): void
     {
         $business = $this->createManagedBusiness('prepaid', null, 0); // 0 budget allocated
-        Http::fake();
+        $context = new AiProviderCallContext($business->id, null, null, 'managed', null, null, self::MODEL_ID);
+        $service = app(AiSpendAuthorizationService::class);
 
-        $client = app(GeminiLlmClient::class);
-        $this->expectException(AiSpendAuthorizationDeniedException::class);
+        $legacy = $service->authorize($context, self::MODEL_ID);
+        $this->assertFalse($legacy->authorized);
+        $this->assertNull($legacy->reservationId);
+        $this->assertSame(0, AiSpendReservation::query()->where('business_id', $business->id)->count());
+        $this->assertSame(0, AiProviderCall::query()->where('business_id', $business->id)->count(), 'a denial records no provider call');
 
-        try {
-            $client->generateContent([], [], null, new AiProviderCallContext($business->id, null, null, 'managed', null, null, self::MODEL_ID));
-        } finally {
-            Http::assertNothingSent();
-            $this->assertSame(0, AiProviderCall::query()->where('business_id', $business->id)->count());
-        }
+        $this->assertTrue($service->authorizeManagedRuntime($context, self::MODEL_ID)->authorized);
     }
 
     /**
      * Part T: Incomplete Metering Negative Control — Finalization Failure Retains Incomplete Attempt
      */
-    public function test_incomplete_metering_lifecycle_protects_reservations_and_prevents_billing(): void
+    public function test_incomplete_metering_lifecycle_retains_the_attempt_and_prevents_billing(): void
     {
         $business = $this->createManagedBusiness('prepaid', null, 10000);
         $mockPayload = $this->makeGeminiSuccessPayload(10000, 2000, 'resp-fail-'.uniqid());
@@ -440,13 +445,11 @@ class PostgresFinancialCycleTest extends TestCase
             $this->assertSame('finalize_failed', $call->failure_stage);
             $this->assertSame('pending', $call->financial_status);
 
-            // Reservation must be preserved in active state, NOT released
-            $reservation = AiSpendReservation::query()->findOrFail($call->spend_reservation_id);
-            $this->assertSame(AiSpendReservation::STATUS_ACTIVE, $reservation->status);
-
-            // Stale cleanup must NOT expire this reservation
+            // There is no reservation (runtime decoupled); the incomplete attempt itself must survive stale cleanup and bill nothing.
+            $this->assertNull($call->spend_reservation_id);
             app(BusinessAiBillingAccountService::class)->releaseExpired($business->id, now()->addHour());
-            $this->assertSame(AiSpendReservation::STATUS_ACTIVE, $reservation->fresh()->status);
+            $this->assertSame(AiProviderCall::METERING_STATE_INCOMPLETE, $call->fresh()->metering_state);
+            $this->assertNull($call->fresh()->billable_ai_total_pkr);
         }
     }
 
@@ -472,11 +475,12 @@ class PostgresFinancialCycleTest extends TestCase
         $this->assertSame(0, $exitCode);
         $this->assertSame('1.771000000000', (string) $call->fresh()->billable_ai_total_pkr);
 
-        // Run stale reservation release command — should not touch settled reservation
+        // Run stale reservation release command — nothing to release, and it must not touch the financialized call
         $releaseCode = Artisan::call('ai:release-stale-reservations');
         $this->assertSame(0, $releaseCode);
-        $reservation = AiSpendReservation::query()->findOrFail($call->spend_reservation_id);
-        $this->assertSame(AiSpendReservation::STATUS_SETTLED, $reservation->status);
+        $this->assertNull($call->spend_reservation_id);
+        $this->assertSame('1.771000000000', (string) $call->fresh()->billable_ai_total_pkr);
+        $this->assertSame(1, AiProviderCall::query()->where('business_id', $business->id)->count(), 'the commands created no duplicate call');
     }
 
     /**
@@ -524,13 +528,20 @@ class PostgresFinancialCycleTest extends TestCase
             ->getJson('/api/v1/ai/provider-calls');
         $ownerCalls->assertOk();
         $this->assertNotEmpty($ownerCalls->json('data'));
-        $this->assertSame('1.771000000000', $ownerCalls->json('data.0.billable_ai_total_pkr.amount'));
+        // The restaurant sees the call and its provider cost, but never the managed service fee or the billable total.
+        $this->assertSame('calculated', $ownerCalls->json('data.0.financial_status'));
+        $this->assertArrayNotHasKey('billable_ai_total_pkr', $ownerCalls->json('data.0'));
+        $this->assertArrayNotHasKey('managed_service_fee_pkr', $ownerCalls->json('data.0'));
 
         // 3. Super Admin API: /api/v1/superadmin/ai/overview
         $admin = User::factory()->create(['is_superadmin' => true]);
         $adminOverview = $this->actingAs($admin)->getJson('/api/v1/superadmin/ai/overview');
         $adminOverview->assertOk();
-        $this->assertNotNull($adminOverview->json('data.financial.billable_ai_total_pkr'));
+        // The SuperAdmin overview reports the INTERNAL provider cost (the managed fee/billable total is no longer a customer charge).
+        // (The suite's tests share one database without refresh, so totals include the other tests' calls: assert presence, not equality.)
+        $this->assertGreaterThanOrEqual(1, $adminOverview->json('data.calls.total'));
+        $this->assertNotNull($adminOverview->json('data.provider_costs.managed.pkr'));
+        $this->assertGreaterThanOrEqual(1, $adminOverview->json('data.provider_costs.calculated_call_count'));
     }
 
     private function createManagedBusiness(string $billingType, ?int $limit = null, ?int $budget = null): Business
