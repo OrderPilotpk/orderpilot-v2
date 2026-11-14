@@ -16,6 +16,7 @@ use App\Models\BusinessMember;
 use App\Models\User;
 use App\Models\WalletTopUp;
 use Carbon\Carbon;
+use Database\Seeders\PlanSeeder;
 use Illuminate\Contracts\Console\Kernel;
 use Illuminate\Support\Str;
 
@@ -31,7 +32,7 @@ if (app()->environment() !== 'pgsql.testing' || config('database.connections.pgs
 config(['commercial_billing.prepaid_enabled' => true, 'commercial_billing.payg_commission_v2' => true, 'commercial_billing.access_lifecycle.mode' => 'observe']);
 
 // The legacy plans catalogue exists in every real database (decision D4 keeps a compatibility subscription row at approval).
-(new Database\Seeders\PlanSeeder)->run();
+(new PlanSeeder)->run();
 
 const PASSWORD = 'E2e-Pass-123!';
 $wallet = app(WalletService::class);
