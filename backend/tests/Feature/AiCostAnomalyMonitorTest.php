@@ -220,15 +220,120 @@ class AiCostAnomalyMonitorTest extends TestCase
                 $expectedResolved = DecimalMath::add($expectedResolved, (string) $call->provider_cost_pkr);
             }
         }
-        $hourOfCalls = $at->subSeconds(0);
-        $method = new \ReflectionMethod(AiCostAnomalyMonitor::class, 'baseline');
+        $method = new \ReflectionMethod(AiCostAnomalyMonitor::class, 'baselines');
         $method->setAccessible(true);
-        $cfg = ['baseline_days' => 7, 'min_baseline_hours' => 1];
-        $baseline = $method->invoke($this->monitor(), (string) $business->id, $this->now->subMinutes(60), $this->now, $cfg);
-        $this->assertNotNull($baseline);
-        // All of these calls started within one clock hour (about 1,000 s), or two when they straddle an hour boundary.
-        $this->assertTrue(bccomp($baseline['peak_hour_pkr'], $expectedResolved, 12) <= 0 && bccomp($baseline['peak_hour_pkr'], '0', 12) > 0);
-        unset($hourOfCalls);
+        $baselines = $method->invoke($this->monitor(), [(string) $business->id], $this->now->subMinutes(60), $this->now, ['baseline_days' => 7, 'min_baseline_hours' => 1]);
+        $this->assertArrayHasKey((string) $business->id, $baselines);
+        // All of these calls started within about 1,000 s, i.e. one or two clock hours: the busiest hour is at most the ledger's total.
+        $peak = $baselines[(string) $business->id]['peak_hour_pkr'];
+        $this->assertTrue(bccomp($peak, $expectedResolved, 12) <= 0 && bccomp($peak, '0', 12) > 0);
+    }
+
+    // ---- review fix 1: canonical ledger attribution (started_at, else created_at) and legacy metering ------------------------
+
+    public function test_calls_without_started_at_are_attributed_by_created_at_exactly_as_the_ledger_does(): void
+    {
+        $business = $this->business('Legacy Clock');
+        $this->history($business);
+        // 30 historical calls with NO started_at (metering state is the column default 'finalized'), created inside the window: PKR 120 resolved.
+        $this->calls($business, 30, '4.00', $this->now->subMinutes(20), withoutStartedAt: true);
+
+        $this->assertArrayHasKey('ai_cost_spike:'.$business->id, $this->monitor()->problems($this->now), 'a legacy call is attributed to its created_at, as the contribution ledger does');
+
+        // The same instant, compared with the ledger's own period attribution.
+        $ledger = app(AiProviderCostLedger::class);
+        $summary = $ledger->summarize($this->now->subMinutes(60), $this->now, (string) $business->id);
+        $this->assertSame(30, $summary[(string) $business->id]['resolved']['calls'], 'the ledger puts the same 30 legacy calls in this period');
+    }
+
+    public function test_started_at_wins_over_created_at_and_calls_outside_the_period_are_not_counted(): void
+    {
+        $business = $this->business('Attribution');
+        $this->history($business);
+        // started_at inside the window, created_at long before (the ledger attributes by started_at): counted.
+        $this->calls($business, 30, '4.00', $this->now->subDays(1), startedAt: $this->now->subMinutes(20));
+        $this->assertArrayHasKey('ai_cost_spike:'.$business->id, $this->monitor()->problems($this->now));
+
+        $other = $this->business('Outside');
+        $this->history($other);
+        // created_at inside the window but started_at long before: NOT in the window (started_at wins) — and no started_at null fallback applies.
+        $this->calls($other, 30, '4.00', $this->now->subMinutes(20), startedAt: $this->now->subDays(1));
+        $this->assertArrayNotHasKey('ai_cost_spike:'.$other->id, $this->monitor()->problems($this->now));
+    }
+
+    public function test_legacy_finalized_rows_without_started_at_keep_ledger_semantics_for_zero_usage_and_unpriced_calls(): void
+    {
+        // The column is NOT NULL with default 'finalized' (migration 2026_09_25_000009 backfilled every historical row); the model's accessor
+        // additionally reads a missing value as finalized. The monitor must agree with both.
+        $this->assertSame(AiProviderCall::METERING_STATE_FINALIZED, (new AiProviderCall)->metering_state);
+
+        $business = $this->business('Legacy Metering');
+        $at = $this->now->subHours(5);
+        $this->calls($business, 10, '1.00', $at, withoutStartedAt: true);                                   // resolved
+        $this->calls($business, 30, '0.00', $at->subMinutes(30), costStatus: 'no_usage', withoutStartedAt: true);   // genuine zero: not counted
+        $this->calls($business, 12, null, $at->subHour(), costStatus: 'unpriced', withoutStartedAt: true);  // unpriced: a gap
+
+        $message = $this->monitor()->problems($this->now)['ai_cost_unresolved'];
+
+        $this->assertStringContainsString('12 of 22 managed AI calls', $message, '30 legacy zero-usage calls neither count nor hide the 12 unpriced ones');
+    }
+
+    // ---- review fix 2: the cap applies to anomalies, not to the biggest spenders ------------------------------------------------
+
+    public function test_a_small_restaurant_with_a_genuine_spike_is_found_behind_five_larger_stable_ones(): void
+    {
+        foreach (range(1, 5) as $i) {
+            $big = $this->business("Big Stable {$i}");
+            $this->history($big, hours: 30, now: $this->now, pkrPerHour: '500.00');
+            $this->calls($big, 300, '2.00', $this->now->subMinutes(20));                // PKR 600 in the window vs a PKR 500 peak: normal
+        }
+        $small = $this->business('Small Spiker');
+        $this->history($small);                                                           // PKR 10 peak
+        $this->calls($small, 25, '8.00', $this->now->subMinutes(20));                    // PKR 200 = 20x
+
+        $problems = $this->monitor()->problems($this->now);
+
+        $this->assertSame(['ai_cost_spike:'.$small->id], array_keys($problems), 'the five larger restaurants spend normally; only the real spike is reported');
+        $this->assertStringContainsString('Small Spiker', $problems['ai_cost_spike:'.$small->id]);
+    }
+
+    public function test_the_display_cap_applies_after_the_anomalies_are_found_worst_first_with_an_overflow_notice(): void
+    {
+        $ids = [];
+        foreach (range(1, 8) as $i) {
+            $business = $this->business("Spiking {$i}");
+            $this->history($business);                                                    // PKR 10 peak
+            $this->calls($business, 25, (string) (2 + $i).'.00', $this->now->subMinutes(20));   // 6x ... 20x (higher i = worse)
+            $ids[$i] = $business->id;
+        }
+
+        $problems = $this->monitor()->problems($this->now);
+
+        $spikes = array_values(array_filter(array_keys($problems), fn ($k) => str_starts_with($k, 'ai_cost_spike:')));
+        $this->assertCount(5, $spikes, 'at most five are listed');
+        $this->assertSame(array_map(fn ($i) => 'ai_cost_spike:'.$ids[$i], [8, 7, 6, 5, 4]), $spikes, 'the five worst multiples of their own history are the ones listed');
+        $this->assertArrayHasKey('ai_cost_spike_more', $problems);
+        $this->assertStringContainsString('3 more restaurant(s)', $problems['ai_cost_spike_more']);
+    }
+
+    public function test_baselines_are_read_in_one_grouped_statement_not_one_per_restaurant(): void
+    {
+        foreach (range(1, 30) as $i) {
+            $business = $this->business("Normal {$i}");
+            $this->history($business);
+            $this->calls($business, 25, '0.40', $this->now->subMinutes(20));            // PKR 10: at the peak, not a spike
+        }
+        $statements = [];
+        DB::listen(function ($query) use (&$statements) {
+            $statements[] = $query->sql;
+        });
+
+        $problems = $this->monitor()->problems($this->now);
+
+        $this->assertSame([], $problems);
+        $baselineReads = array_filter($statements, fn ($sql) => str_contains($sql, 'as "hourly"') || str_contains($sql, 'hourly'));
+        $this->assertCount(1, $baselineReads, '30 candidates, one grouped baseline statement');
+        $this->assertLessThanOrEqual(10, count($statements), 'bounded however many restaurants are candidates');
     }
 
     // ---- it only reads, and only from the alert path ----------------------------------------------------------------------
@@ -315,15 +420,15 @@ class AiCostAnomalyMonitorTest extends TestCase
     }
 
     /** A normal past: 30 distinct hours (days 2-3 back), one call per hour costing PKR 10.00. */
-    private function history(Business $business, int $hours = 30, ?CarbonImmutable $now = null): void
+    private function history(Business $business, int $hours = 30, ?CarbonImmutable $now = null, string $pkrPerHour = '10.00'): void
     {
         $now ??= $this->now;
         for ($i = 0; $i < $hours; $i++) {
-            $this->calls($business, 1, '10.00', $now->subDays(2)->subHours($i), run: null);
+            $this->calls($business, 1, $pkrPerHour, $now->subDays(2)->subHours($i), run: null);
         }
     }
 
-    private function calls(Business $business, int $n, ?string $pkrEach, CarbonImmutable $at, ?string $run = null, string $mode = 'managed', string $costStatus = 'calculated', string $metering = AiProviderCall::METERING_STATE_FINALIZED): void
+    private function calls(Business $business, int $n, ?string $pkrEach, CarbonImmutable $at, ?string $run = null, string $mode = 'managed', string $costStatus = 'calculated', ?string $metering = AiProviderCall::METERING_STATE_FINALIZED, bool $withoutStartedAt = false, ?CarbonImmutable $startedAt = null): void
     {
         $rows = [];
         for ($i = 0; $i < $n; $i++) {
@@ -333,7 +438,7 @@ class AiCostAnomalyMonitorTest extends TestCase
                 'provider_mode' => $mode, 'requested_model' => 'test-model', 'status' => 'success', 'metering_state' => $metering, 'cost_status' => $costStatus,
                 'financial_status' => $resolved ? 'calculated' : 'pending',
                 'provider_cost_usd' => $resolved ? bcdiv($pkrEach, '280', 12) : null, 'provider_cost_pkr' => $resolved ? $pkrEach : null,
-                'started_at' => $at->subSeconds($i)->toDateTimeString(), 'created_at' => $at->subSeconds($i)->toDateTimeString(), 'updated_at' => $at->toDateTimeString(),
+                'started_at' => $withoutStartedAt ? null : ($startedAt ?? $at)->subSeconds($i)->toDateTimeString(), 'created_at' => $at->subSeconds($i)->toDateTimeString(), 'updated_at' => $at->toDateTimeString(),
             ];
         }
         foreach (array_chunk($rows, 100) as $chunk) {
