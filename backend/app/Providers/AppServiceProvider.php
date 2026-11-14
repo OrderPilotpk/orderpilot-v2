@@ -33,6 +33,10 @@ class AppServiceProvider extends ServiceProvider
     {
         // Every PostgreSQL connection is opened through the guarded connector (a pass-through outside test contexts).
         $this->app->bind('db.connector.pgsql', fn () => new \App\Support\Testing\GuardedPostgresConnector);
+        // Every other driver: in a test environment only in-memory SQLite may be used. Enforced when the connection object is created
+        // (before any command can use it), because Laravel dispatches no CommandStarting under APP_ENV=testing and db:wipe on a SQLite
+        // file never opens a connection. Transparent outside test environments.
+        \App\Support\Testing\TestEnvironmentConnectionGuard::register();
 
         $this->app->bind(
             WhatsAppGateway::class,

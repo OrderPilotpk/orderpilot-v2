@@ -1,7 +1,7 @@
 # PHASE 9 — SuperAdmin billing controls (report)
 
 **Plan:** Master Plan V1.1 — Phase 9 section and §10 (SuperAdmin requirements), read in full before coding; §3, §6.4, §9 for shared wording · **Contract:** `BILLING_POLICY_CONTRACT_V1.md` (read in full; §2, T-2/T-4, W-1/W-5, §7, R-4, §10 M-2…M-10, §11, §15.4)
-**Date:** 2026-11-14 · **Status:** STOPPED — AWAITING FINAL RE-REVIEW (guard remediation in section 9). Phase 10 not started.
+**Date:** 2026-11-14 · **Status:** STOPPED — AWAITING FINAL RE-REVIEW (guard remediation in sections 9 and 10). Phase 10 not started.
 
 ```text
 BRANCH:       feat/phase-9-superadmin-billing-controls (created from feat/phase-8-restaurant-billing-ui at exactly ffba501)
@@ -206,3 +206,33 @@ Containers started by the runner were removed. One test change: `PostgresPrepaid
 - A test-context connection to a PostgreSQL that is not the dedicated database/user pair is refused by design, so any future second disposable database needs its own explicit entry.
 - The guard keys on `APP_ENV` (`testing`, `pgsql.testing`) or the dedicated database name; a developer running destructive commands in another environment against a differently named development database is not covered (intended).
 - `.env.pgsql.testing` (git-ignored, unchanged) still names port 5432; it is now refused rather than harmful.
+
+## 10. Final test-safety correction (review of `2ccf485`)
+
+### 10.1 The gap, and a finding that went further than the review
+Under `APP_ENV=testing` Laravel dispatches no `CommandStarting`, and the PostgreSQL connector only sees PostgreSQL. A destructive command could therefore still select a SQLite file, MySQL, MariaDB or SQL Server connection with `--database`.
+
+While building the negative controls I found that **a connector-level fix would not have been enough**: `db:wipe` on a SQLite *file* connection never opens a connection — `SQLiteBuilder::dropAllTables()` truncates the file directly with `file_put_contents`. I reproduced it on a disposable temporary file: with `APP_ENV=testing`, a file connection without a `foreign_key_constraints` key was truncated from 8192 to 0 bytes by `db:wipe` (the review's `sqlite_file` example). So the enforcement point had to be earlier than any connection.
+
+### 10.2 Fix — the earliest reliable point: creating the connection object
+`App\Support\Testing\TestEnvironmentConnectionGuard` registers `Connection::resolverFor()` for `sqlite`, `mysql`, `mariadb` and `sqlsrv` (PostgreSQL keeps its stricter connector from §9). Laravel builds a connection object — from the **effective** configuration, a URL already merged — before any command can use it (`DB::connection($name)`), however it was selected (`--database`, default, URL, code). In `testing` / `pgsql.testing` it refuses unless the database is **in-memory SQLite** (`:memory:` or a `file:…mode=memory` URI): a SQLite file, MySQL, MariaDB or SQL Server is never constructed, so nothing is opened, looked up or truncated. In every other environment (development, staging, production) it only builds the stock Laravel class: behaviour is unchanged. It does not depend on `CommandStarting`. The pure rule is `DisposableDatabaseGuard::nonPostgresViolations()`.
+
+### 10.3 Negative controls through actual command invocation
+Feature test `TestEnvironmentDatabaseGuardTest` (`APP_ENV=testing`, default SQLite `:memory:`, **real kernel** `Artisan::call`): `migrate:fresh`, `db:wipe`, `migrate:refresh`, `migrate:reset`, `migrate:rollback`, `migrate` and `db:seed`, each with `--database=` set to a SQLite file (with a sentinel table and row; with and without the `foreign_key_constraints` key), a missing SQLite file, MySQL, MariaDB and SQL Server (unreachable ports, so any connection attempt would raise a different error) — every one is refused with our message; afterwards the sentinel file is **not truncated, keeps its row and gained no table**, and the missing file was **not created**. A URL-merged effective config pointing at a file is refused; safe operations (`migrate:fresh` on the default memory database, with an explicit `--database=sqlite`, `migrate:status`, `db:wipe`) still return 0; development/production environments are unaffected. **Control check:** with the guard registration disabled the two refusal tests fail (the file is truncated); it was then restored.
+
+Real CLI, outside PHPUnit (`APP_ENV=testing`): `db:wipe`, `migrate:fresh` and `migrate:refresh` with the default connection a SQLite file → refused, file 8192 bytes before and after with its row; default memory + `db:wipe --database=mysql`, `migrate:fresh --database=mariadb`, `--database=sqlsrv` → refused without connecting; `migrate:fresh` on memory works; default memory + `--database=pgsql` (port 5999) and safe `DB_*` + unsafe `DB_URL` → still refused by the PostgreSQL guard; through the runner the verified container still migrates and passes its suites, and `PostgresDisposableGuardLiveTest` still refuses `--database=other|mysql|sqlite` on real PostgreSQL. Nothing was run against a rejected database other than disposable temporary files created for the control; port 5432 was not contacted.
+
+### 10.4 Verification (exact)
+| Suite | Result |
+|---|---|
+| New feature test (4) + guard unit tests (42) | pass |
+| Laravel full suite (SQLite) | **2762 passed** (17 742 assertions) |
+| PostgreSQL `PostgresConcurrency` (safe runner, includes live guard test) | **101 passed** (1408 assertions) |
+| PostgreSQL `PostgresFinancialReads` (safe runner) | **31 passed** (361 assertions) |
+| Pint | passes |
+Containers removed. Dashboard and storefront untouched this round (results in §8.6).
+
+### 10.5 Remaining risks
+- The rule is environment-keyed (`testing`, `pgsql.testing`); a destructive command run in another environment against a development database is intentionally outside it.
+- A test that legitimately needs a SQLite file or another driver would now be refused; none exists in the current suite (2762 pass), and it would need an explicit, reviewed exception.
+- Code that bypasses Laravel's database manager (raw PDO, `psql`, `sqlite3`) is outside every layer.

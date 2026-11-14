@@ -204,6 +204,34 @@ final class DisposableDatabaseGuard
         return in_array($environment, ['testing', 'pgsql.testing'], true) || ($effectiveConfig['database'] ?? null) === self::DATABASE;
     }
 
+    /** The environments in which only disposable databases may be opened. */
+    public const TEST_ENVIRONMENTS = ['testing', 'pgsql.testing'];
+
+    /**
+     * Refusal reasons for a NON-PostgreSQL connection about to be opened (the effective configuration). In a test environment
+     * the only acceptable non-PostgreSQL database is an in-memory SQLite database: a SQLite file, MySQL/MariaDB or SQL Server
+     * connection — however it was selected, e.g. by `--database` on a destructive Artisan command — is never opened.
+     * Outside test environments this returns nothing (development and production behave exactly as before).
+     *
+     * @param  array<string, mixed>  $effectiveConfig
+     * @return list<string>
+     */
+    public static function nonPostgresViolations(string $environment, array $effectiveConfig): array
+    {
+        if (! in_array($environment, self::TEST_ENVIRONMENTS, true)) {
+            return [];
+        }
+        $driver = (string) ($effectiveConfig['driver'] ?? '');
+        if ($driver === 'sqlite') {
+            $database = (string) ($effectiveConfig['database'] ?? '');
+            $memory = $database === ':memory:' || (str_starts_with($database, 'file:') && str_contains($database, 'mode=memory'));
+
+            return $memory ? [] : ["SQLite database '{$database}' is not an in-memory database"];
+        }
+
+        return ["a '{$driver}' connection is not a disposable test database"];
+    }
+
     /**
      * The connection name an Artisan command will actually use: its --database option, else the default connection.
      */
