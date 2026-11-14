@@ -47,7 +47,15 @@ docker exec "$NAME" psql -v ON_ERROR_STOP=1 -q -U "$USER_NAME" -d "$DB" \
   -c "CREATE EXTENSION IF NOT EXISTS vector" \
   -c "COMMENT ON DATABASE ${DB} IS 'orderpilot-disposable-test-db:${TOKEN}'"
 
-# These real environment variables take precedence over every .env file.
+# A cached configuration would ignore the variables below and could point anywhere: refuse it.
+if [ -f bootstrap/cache/config.php ]; then
+  echo "bootstrap/cache/config.php exists (cached configuration). Run 'php artisan config:clear' first." >&2
+  exit 4
+fi
+
+# These real environment variables take precedence over every .env file. DB_URL / DATABASE_URL are set to EMPTY (not merely
+# unset) so that neither the caller's shell nor a .env file can supply a URL that overrides host, port, database or user.
+export DB_URL="" DATABASE_URL=""
 export APP_ENV="pgsql.testing" DB_CONNECTION="pgsql" DB_HOST="127.0.0.1" DB_PORT="$PORT" DB_DATABASE="$DB" \
   DB_USERNAME="$USER_NAME" DB_PASSWORD="$PASSWORD" DISPOSABLE_PG_TOKEN="$TOKEN" \
   BAILEYS_GATEWAY_URL="${BAILEYS_GATEWAY_URL:-http://localhost:3001}" APP_URL="${APP_URL:-http://localhost}"

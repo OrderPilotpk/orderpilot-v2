@@ -2,6 +2,7 @@
 
 namespace Tests;
 
+use App\Support\Testing\DisposableDatabaseGuard;
 use Illuminate\Foundation\Testing\TestCase as BaseTestCase;
 
 abstract class TestCase extends BaseTestCase
@@ -16,13 +17,15 @@ abstract class TestCase extends BaseTestCase
         $isolated = ($driver === 'sqlite' && $database === ':memory:')
             || ($driver === 'pgsql' && is_string($database) && preg_match('/^orderpilot_[a-z0-9_]+_test$/i', $database) === 1);
 
-        if ($driver === 'pgsql' && $isolated) {
-            // Fail closed: a PostgreSQL test run needs the verified throw-away container, not just a plausible database name.
+        if ($driver === 'pgsql') {
+            // Fail closed: a PostgreSQL test run needs the verified throw-away container, not just a plausible database name,
+            // and no URL, cached config or read/write hosts may redirect it.
             static $verified = null;
             $connection = (array) $app['config']->get('database.connections.pgsql');
-            $key = serialize([$connection['host'] ?? null, $connection['port'] ?? null, $connection['database'] ?? null]);
+            $context = DisposableDatabaseGuard::context($app->configurationIsCached());
+            $key = serialize([$connection, $context]);
             if ($verified !== $key) {
-                \App\Support\Testing\DisposableDatabaseGuard::assertDisposable($connection, env('DISPOSABLE_PG_TOKEN'), \App\Support\Testing\DisposableDatabaseGuard::liveProbe($connection));
+                DisposableDatabaseGuard::assertDisposable($connection, DisposableDatabaseGuard::token(), DisposableDatabaseGuard::liveProbe($connection, 'pgsql'), $context);
                 $verified = $key;
             }
         }

@@ -31,6 +31,9 @@ class AppServiceProvider extends ServiceProvider
      */
     public function register(): void
     {
+        // Every PostgreSQL connection is opened through the guarded connector (a pass-through outside test contexts).
+        $this->app->bind('db.connector.pgsql', fn () => new \App\Support\Testing\GuardedPostgresConnector);
+
         $this->app->bind(
             WhatsAppGateway::class,
             DualWhatsAppGateway::class
@@ -86,12 +89,18 @@ class AppServiceProvider extends ServiceProvider
      */
     public function boot(): void
     {
-        // Destructive commands (migrate:fresh, db:wipe, ...) against PostgreSQL in a test context, or against the dedicated
-        // test database name anywhere, run only against a verified throw-away container (see DisposableDatabaseGuard).
+        // Schema/destructive commands (migrate*, db:wipe, db:seed) run, in a test context or against the dedicated test database,
+        // only against the connection they will REALLY use (--database or the default), and only if that is a verified
+        // throw-away container or SQLite :memory: (see DisposableDatabaseGuard).
         \Illuminate\Support\Facades\Event::listen(\Illuminate\Console\Events\CommandStarting::class, function (\Illuminate\Console\Events\CommandStarting $event): void {
-            $driver = (string) config('database.default');
-            $connection = (array) config("database.connections.{$driver}", []);
-            \App\Support\Testing\DisposableDatabaseGuard::guardCommand($event, (string) app()->environment(), $driver, $connection, env('DISPOSABLE_PG_TOKEN'));
+            \App\Support\Testing\DisposableDatabaseGuard::guardCommand(
+                $event,
+                (string) app()->environment(),
+                (string) config('database.default'),
+                static fn (string $name): ?array => is_array(config("database.connections.{$name}")) ? config("database.connections.{$name}") : null,
+                \App\Support\Testing\DisposableDatabaseGuard::token(),
+                \App\Support\Testing\DisposableDatabaseGuard::context(),
+            );
         });
 
         // Default ceiling for the whole API: a logged-in client (by its token) gets 600 requests a minute, which

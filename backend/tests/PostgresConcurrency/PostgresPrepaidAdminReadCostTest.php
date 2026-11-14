@@ -54,7 +54,8 @@ class PostgresPrepaidAdminReadCostTest extends TestCase
     /** @return array<string, array{queries: int, ms: float}> */
     private function measure(PrepaidAdminReadService $service): array
     {
-        $one = (string) Business::query()->latest('created_at')->value('id');
+        // This test's own restaurants only: the suites share one database, so other restaurants must not change what is measured.
+        $one = (string) Business::query()->where('name', 'like', 'CostBench %')->latest('created_at')->value('id');
         $run = function (\Closure $report): array {
             $queries = 0;
             DB::listen(function () use (&$queries) {
@@ -71,9 +72,9 @@ class PostgresPrepaidAdminReadCostTest extends TestCase
 
         return [
             'overview' => $run(fn () => $service->overview()),
-            'list_page' => $run(fn () => $service->restaurants(['per_page' => 25, 'sort' => 'available', 'direction' => 'desc'])),
+            'list_page' => $run(fn () => $service->restaurants(['search' => 'CostBench', 'per_page' => 25, 'sort' => 'available', 'direction' => 'desc'])),
             // A full page: its cost is per ROW of the page (each row asks the canonical pricing resolver for its terms), not per restaurant in the cohort.
-            'list_page_50' => $run(fn () => $service->restaurants(['per_page' => 50, 'sort' => 'available', 'direction' => 'desc'])),
+            'list_page_50' => $run(fn () => $service->restaurants(['search' => 'CostBench', 'per_page' => 50, 'sort' => 'available', 'direction' => 'desc'])),
             'detail' => $run(fn () => $service->detail(Business::withTrashed()->findOrFail($one))),
         ];
     }
@@ -82,7 +83,7 @@ class PostgresPrepaidAdminReadCostTest extends TestCase
     {
         for ($i = 0; $i < $count; $i++) {
             $business = Business::create([
-                'name' => 'Cost '.uniqid(), 'slug' => 'cost-'.uniqid(), 'type' => 'restaurant', 'phone' => '+923001234567',
+                'name' => 'CostBench '.uniqid(), 'slug' => 'costbench-'.uniqid(), 'type' => 'restaurant', 'phone' => '+923001234567',
                 'currency' => 'PKR', 'timezone' => 'UTC', 'is_active' => true, 'approval_status' => 'approved',
             ]);
             $start = now()->subDays(40)->startOfSecond();

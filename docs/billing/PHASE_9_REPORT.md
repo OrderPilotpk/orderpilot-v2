@@ -1,7 +1,7 @@
 # PHASE 9 — SuperAdmin billing controls (report)
 
 **Plan:** Master Plan V1.1 — Phase 9 section and §10 (SuperAdmin requirements), read in full before coding; §3, §6.4, §9 for shared wording · **Contract:** `BILLING_POLICY_CONTRACT_V1.md` (read in full; §2, T-2/T-4, W-1/W-5, §7, R-4, §10 M-2…M-10, §11, §15.4)
-**Date:** 2026-11-14 · **Status:** STOPPED — AWAITING FINAL RE-REVIEW (review remediation in section 8). Phase 10 not started.
+**Date:** 2026-11-14 · **Status:** STOPPED — AWAITING FINAL RE-REVIEW (guard remediation in section 9). Phase 10 not started.
 
 ```text
 BRANCH:       feat/phase-9-superadmin-billing-controls (created from feat/phase-8-restaurant-billing-ui at exactly ffba501)
@@ -93,6 +93,8 @@ Mutations: **only** the two existing, audited, idempotent finance-incident endpo
 ## 8. Review remediation (review of `1c36418`)
 
 ### 8.1 P1 — fail-closed disposable PostgreSQL
+> **Superseded in part by §9:** the command listener described below was bypassable (`DB_URL`, `--database`) and does not run at all under `APP_ENV=testing`; the connector in §9.2 is the real enforcement.
+
 Cause: `.env.pgsql.testing` (git-ignored) pointed at port 5432, and the only guard was a database-name pattern, so two `migrate:fresh` runs reached `orderpilot_concurrency_test` on the local service (disclosed in §5).
 
 | Layer | Behaviour |
@@ -157,3 +159,50 @@ Every container started by the runner was removed. Flags remain OFF; no migratio
 - `.env.pgsql.testing` (git-ignored, not changed) still contains port 5432. It is now harmless because the guard refuses it, but should be corrected locally.
 - Ledger-scan cost at scale and per-row pricing statements (§8.5).
 - The visual review used mocked data; repeat once against a seeded staging backend in Phase 11.
+
+## 9. Final PostgreSQL guard remediation (review of `5b48500`)
+
+Two P1 bypasses were confirmed and closed, and the work found a **third, larger gap in my own §8.1** which is also closed and disclosed here.
+
+### 9.1 What was wrong
+1. **`DB_URL`.** Laravel lets a connection URL override host, port, database and user. The guard verified the separate `DB_*` fields while Laravel could connect somewhere else.
+2. **`--database`.** The command listener only looked at the *default* connection, so `migrate:fresh --database=pgsql` (default SQLite) or `--database=other` escaped it.
+3. **(Found while building the negative controls.)** Laravel **does not dispatch `CommandStarting` at all when `APP_ENV=testing`** (`Kernel` skips `rerouteSymfonyCommandEvents()` under `runningUnitTests()`). In that environment — the one `phpunit.xml` uses — my §8.1 command listener never ran, so `migrate:fresh --database=pgsql` under `APP_ENV=testing` reached the connection attempt (against an unreachable port in my reproduction; nothing was contacted that mattered). The `TestCase` guard covered test runs, but not a command run by hand in that environment.
+
+### 9.2 Fix — one choke point plus two supporting layers
+| Layer | Behaviour |
+|---|---|
+| **`GuardedPostgresConnector`** (bound as `db.connector.pgsql`) — **the universal enforcement** | Every PostgreSQL connection the application opens goes through it, in every environment and whichever way the connection was selected (default, `--database`, `DB::connection()`, workers, tinker). It receives the **effective** configuration (a URL has already been merged into host/port/database/user). In a test environment, or whenever the effective database is the dedicated test database, it (1) runs the static checks and throws **before opening anything**, (2) opens the connection, (3) reads the marker **through that very connection** and drops it unless it equals the runner's token. Production/development connections pass through untouched. |
+| Static checks (extended) | In addition to loopback / port 55000-55999 / database / user / token: the connection `url` must be empty; **`DB_URL` and `DATABASE_URL` must not be set in the real environment** (so a URL cannot hide behind safe-looking fields); the configuration must **not be cached** (`config:cache` would ignore the runner's variables); `read`/`write` host lists and non-string hosts are refused. |
+| Command listener (still useful where Laravel dispatches the event) | Now validates the connection the command **will really use** (`--database` option, else default; both `--database=x` and `--database x`): SQLite `:memory:` allowed; PostgreSQL must pass the full guard; any other or undefined connection is refused. Guarded commands widened to `migrate`, `migrate:install`, `migrate:fresh/refresh/reset/rollback`, `db:wipe`, `db:seed` (all take `--database`). |
+| `TestCase` | Every PostgreSQL test now runs the full guard on the effective config and context (not only when the database name matched a pattern). |
+| Runner | Exports `DB_URL=""` and `DATABASE_URL=""` (empty, so neither the shell nor a `.env` file can supply one), refuses to run if `bootstrap/cache/config.php` exists, and runs everything through the guarded connector and listener. |
+
+### 9.3 Negative controls (nothing destructive ran against any rejected target)
+Unit tests (`DisposableDatabaseGuardTest` 36, `GuardedPostgresConnectorTest` 6; no database contacted — a spy replaces the only code that opens a connection, so each refusal also proves "never contacted"):
+- safe `DB_*` + unsafe connection URL, in config **and** in the environment (`DB_URL`, `DATABASE_URL`) → refused, not contacted;
+- effective config produced by an unsafe URL (prod host, 5432, other database) → refused in `testing` and `pgsql.testing`;
+- default SQLite + `migrate:fresh --database=pgsql` (`=`, space and `ArrayInput` forms, with other options) → refused; `db:wipe` likewise; default `:memory:` without the option still allowed;
+- verified disposable default + `--database=other` / a MySQL / a SQLite file connection → refused, and the verified marker does not authorise a different connection;
+- missing/short token, wrong/missing/mismatching marker, effective-connection mismatch, cached configuration, read/write hosts → refused;
+- the correct container works for every guarded command and for an explicit `--database` naming the same verified connection; production/staging/local pass through, except the dedicated test database name.
+
+Real CLI controls (each against an unreachable or unsafe target; all refused before connecting): `APP_ENV=testing` and `pgsql.testing` with safe `DB_*` + `DB_URL=…:5999`; `APP_ENV=testing`, default SQLite, `migrate:fresh --database=pgsql` and `db:wipe --database=pgsql`; `--database=other`; no token. On real PostgreSQL (`PostgresDisposableGuardLiveTest`, through the runner): the effective connection has no URL, its marker equals the token and its database is the dedicated one; `migrate:fresh/db:wipe/migrate:refresh/migrate:reset --database=other|mysql|sqlite` are refused by the real kernel and the schema is intact afterwards.
+The local PostgreSQL service on port 5432 was not contacted.
+
+### 9.4 Verification (exact)
+| Suite | Result |
+|---|---|
+| Guard unit tests (guard + connector) | 42 passed (202 assertions) |
+| Laravel full suite (SQLite) | **2758 passed** (17 669 assertions) |
+| PostgreSQL `PostgresConcurrency` (safe runner, fresh container; includes the live guard test) | **101 passed** (1404 assertions) |
+| PostgreSQL `PostgresFinancialReads` (Phase 8 + 9 feature tests, safe runner) | **31 passed** (361 assertions) |
+| Pint on new/changed PHP | passes |
+| Dashboard / storefront | unchanged this round (last results in §8.6) |
+Containers started by the runner were removed. One test change: `PostgresPrepaidAdminReadCostTest` failed once in the shared full-suite run because other suites' restaurants changed what it measured; it now measures only its own `CostBench` restaurants (it passed alone and passes in the full run).
+
+### 9.5 Remaining risks
+- Anything that bypasses Laravel's database manager (a raw `psql`, a script using PDO directly, another tool) is outside the guard.
+- A test-context connection to a PostgreSQL that is not the dedicated database/user pair is refused by design, so any future second disposable database needs its own explicit entry.
+- The guard keys on `APP_ENV` (`testing`, `pgsql.testing`) or the dedicated database name; a developer running destructive commands in another environment against a differently named development database is not covered (intended).
+- `.env.pgsql.testing` (git-ignored, unchanged) still names port 5432; it is now refused rather than harmful.
