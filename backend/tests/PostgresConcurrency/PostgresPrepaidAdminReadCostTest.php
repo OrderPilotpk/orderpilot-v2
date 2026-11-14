@@ -83,7 +83,7 @@ class PostgresPrepaidAdminReadCostTest extends TestCase
     {
         for ($i = 0; $i < $count; $i++) {
             $business = Business::create([
-                'name' => 'CostBench '.uniqid(), 'slug' => 'costbench-'.uniqid(), 'type' => 'restaurant', 'phone' => '+923001234567',
+                'name' => 'CostBench '.($tag = Str::lower(Str::random(12))), 'slug' => 'costbench-'.$tag, 'type' => 'restaurant', 'phone' => '+923001234567',
                 'currency' => 'PKR', 'timezone' => 'UTC', 'is_active' => true, 'approval_status' => 'approved',
             ]);
             $start = now()->subDays(40)->startOfSecond();

@@ -8,6 +8,7 @@
         <testsuite name="PostgresFinancialReads">
             <directory>tests/Feature/Phase8</directory>
             <directory>tests/Feature/Phase9</directory>
+            <directory>tests/Feature/Phase10</directory>
         </testsuite>
     </testsuites>
     <php>

@@ -2,6 +2,7 @@
 # Disposable PostgreSQL test runner (fail-closed).
 #
 #   scripts/disposable-pg-test.sh [phpunit.pgsql.xml [php artisan test args...]]
+#   scripts/disposable-pg-test.sh --exec <command...>     (same container and environment, any command)
 #
 # Starts a throw-away pgvector container bound to 127.0.0.1 on a random port in 55000-55999, marks its database with a
 # per-run token, verifies the target through the same guard the tests use, migrates it, runs the tests, and removes the
@@ -30,8 +31,16 @@ for _ in $(seq 1 50); do
 done
 [ -n "$PORT" ] || { echo "No free port in 55000-55999" >&2; exit 2; }
 
-cleanup() { docker rm -f "$NAME" >/dev/null 2>&1 || true; }
+CHILD=""
+cleanup() {
+  trap - EXIT INT TERM HUP
+  # A --exec child gets the signal first and is waited for, so it can stop what IT started before the container goes away.
+  if [ -n "$CHILD" ]; then kill "$CHILD" 2>/dev/null || true; wait "$CHILD" 2>/dev/null || true; fi
+  docker rm -f "$NAME" >/dev/null 2>&1 || true
+}
 trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM HUP
 
 docker run -d --name "$NAME" -p "127.0.0.1:${PORT}:5432" \
   -e POSTGRES_DB="$DB" -e POSTGRES_USER="$USER_NAME" -e POSTGRES_PASSWORD="$PASSWORD" "$IMAGE" >/dev/null
@@ -63,4 +72,14 @@ export APP_ENV="pgsql.testing" DB_CONNECTION="pgsql" DB_HOST="127.0.0.1" DB_PORT
 echo "Disposable PostgreSQL on 127.0.0.1:${PORT} (container ${NAME})"
 # The guard is also installed as a command listener, so this migrate:fresh is refused unless the target verifies.
 php artisan migrate:fresh --force --no-ansi >/dev/null
-php artisan test -c "$CONFIG" "$@"
+if [ "$CONFIG" = "--exec" ]; then
+  # Run an arbitrary command (e.g. the seeded browser E2E) against the SAME verified container and environment.
+  "$@" &
+  CHILD=$!
+  status=0
+  wait "$CHILD" || status=$?
+  CHILD=""
+  exit "$status"
+else
+  php artisan test -c "$CONFIG" "$@"
+fi
