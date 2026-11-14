@@ -34,7 +34,7 @@ export interface WalletTopUp {
 /** One ledger row of the restaurant's own wallet (Phase 8 adds the restaurant's own references). Amounts in paisa. */
 export interface WalletLedgerRow {
   id: string;
-  type: 'credit' | 'reservation' | 'adjustment' | 'debit' | 'release' | 'reversal' | string;
+  type: 'credit' | 'reservation' | 'reservation_adjustment' | 'debit' | 'release' | 'reversal' | string;
   amount_minor: number;
   balance_delta_minor: number;
   reserved_delta_minor: number;

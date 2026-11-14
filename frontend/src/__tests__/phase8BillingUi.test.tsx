@@ -219,6 +219,8 @@ describe('commission, ledger and usage wording', () => {
     expect(ledgerView(ledgerRow({ type: 'reversal', source_type: 'wallet_topup', reason: 'Bank recall' })).label).toBe('Top-up reversed');
     expect(ledgerView(ledgerRow({})).label).toBe('Commission charged');
     expect(ledgerView(ledgerRow({ type: 'reversal', reason: 'incorrect charge' }))).toMatchObject({ label: 'Commission refunded', detail: 'Order OP-1001 — incorrect charge' });
+    // Regression (found in Phase 9): the ledger's real type is reservation_adjustment, not adjustment.
+    expect(ledgerView(ledgerRow({ type: 'reservation_adjustment' })).label).toBe('Held amount changed');
     expect(ledgerView(ledgerRow({ type: 'reservation', amount_minor: 0 })).label).toBe('Free-trial order — no commission');
     expect(ledgerView(ledgerRow({ type: 'reservation', amount_minor: 2_500 })).label).toBe('Held for an open order');
     expect(ledgerView(ledgerRow({ type: 'release' })).label).toBe('Hold released');
