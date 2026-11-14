@@ -2,6 +2,7 @@
 
 namespace App\Domain\Agent;
 
+use App\Domain\AI\Monitoring\AiCostAnomalyMonitor;
 use App\Domain\WhatsApp\Services\MetaCloudGateway;
 use App\Mail\BotAlertMail;
 use App\Models\AiRun;
@@ -73,6 +74,14 @@ class BotAlertService
             }
         } catch (\Throwable $e) {
             $problems['queue_unreachable'] = 'The job queue could not be read: '.mb_substr($e->getMessage(), 0, 160);
+        }
+
+        // Internal AI cost notices (read-only, see AiCostAnomalyMonitor), resolved lazily so constructing this service stays exactly as it
+        // was for every other caller (e.g. BusinessIncidentService reads only recipients()). A failure here must never hide other alerts.
+        try {
+            $problems += app(AiCostAnomalyMonitor::class)->problems();
+        } catch (\Throwable $e) {
+            Log::warning('AI cost anomaly monitoring failed; the other alerts are unaffected.', ['error' => mb_substr($e->getMessage(), 0, 200)]);
         }
 
         return $problems;
