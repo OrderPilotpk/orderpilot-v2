@@ -1,0 +1,138 @@
+// Temporary Phase 9 visual harness (NOT part of the repository). Mocks every /api/v1 call; no backend, no real data.
+import { pathToFileURL } from 'node:url';
+import fs from 'node:fs';
+const { chromium } = await import(pathToFileURL('D:/Orderpilot-dashboard/orderpilot-new/frontend/node_modules/@playwright/test/index.mjs').href);
+
+const OUT = process.argv[2];
+const MODE = process.argv[3] ?? 'normal'; // normal | errors | empty
+fs.mkdirSync(OUT, { recursive: true });
+
+const iso = (d) => new Date(d).toISOString();
+const rowFor = (i, o = {}) => ({
+  id: `00000000-0000-4000-8000-00000000000${i}`, name: o.name ?? `Restaurant ${i}`, slug: o.slug ?? `restaurant-${i}`, timezone: 'Asia/Karachi', approval_status: 'approved', is_active: o.is_active ?? true,
+  trial: o.trial ?? { state: 'ended', ends_at: '2026-10-01T00:00:00Z' }, wallet: o.wallet ?? { balance_minor: 1250000, reserved_minor: 45000, available_minor: 1205000 },
+  pending_topups: o.pending ?? { count: 0, total_minor: 0 }, commission: o.commission ?? { current_basis_points: 250, after_trial_basis_points: 250 },
+  access: o.access ?? { state: 'healthy', reason_code: 'OK', enforced: false, grace_started_at: null, grace_ends_at: null, public_ordering: {} },
+  incident: o.incident ?? null, anomalies: o.anomalies ?? [],
+});
+const rows = [
+  rowFor(1, { name: 'Karachi Kitchen & Grill House of Clifton Beach Road Branch Number Two', slug: 'karachi-kitchen-and-grill-house-of-clifton-beach-road-branch-two' }),
+  rowFor(2, { name: 'Lahore Tikka', trial: { state: 'active', ends_at: '2026-11-25T00:00:00Z' }, commission: { current_basis_points: 0, after_trial_basis_points: 250 }, pending: { count: 2, total_minor: 800000 } }),
+  rowFor(3, { name: 'Negative Cafe', wallet: { balance_minor: -250000, reserved_minor: 0, available_minor: -250000 }, anomalies: ['negative_balance', 'outstanding_incident'], incident: { id: 'i1', status: 'open', opened_at: '2026-11-12T00:00:00Z' }, access: { state: 'grace', reason_code: 'NEGATIVE', enforced: false, grace_started_at: null, grace_ends_at: null, public_ordering: {} } }),
+  rowFor(4, { name: 'Tampered Wallet', anomalies: ['ledger_mismatch'] }),
+  rowFor(5, { name: 'Suspended Funded', is_active: false, anomalies: ['suspended_but_funded'] }),
+  rowFor(6, { name: 'No Stored Price', anomalies: ['no_stored_pricing'] }),
+];
+const overview = {
+  generated_at: iso('2026-11-14T10:00:00Z'), lifecycle: { mode: 'observe', tracking: true, enforcing: false, grace_configured: false },
+  cohorts: { payg_total: 6, legacy_weekly: 3, trial_active: 1, trial_ended: 5, no_trial_dates: 0, no_available_after_trial: 1, suspended: 1 },
+  wallet_health: { negative_count: 1, negative_total_minor: 250000 }, access_states_recorded: { healthy: 4, grace: 1, paused: 0, not_tracked: 1 },
+  incidents: { open: 1, acknowledged: 1, cleared_unresolved: 1, resolved: 4, outstanding: 2 }, topups_pending: { count: 2, total_minor: 800000, oldest_submitted_at: '2026-11-10T08:00:00Z' },
+  platform_pricing: { available: true, version: 2, commission_basis_points: 250, source: 'superadmin' },
+  anomalies: { no_stored_pricing: 1, pricing_unavailable: 0, ledger_mismatch: 1, ledger_mismatch_deleted: 1, negative_balance: 1, suspended_but_funded: 1, expired_addons: 2 },
+};
+const inc = (id, status, over = {}) => ({ id, business_id: rows[2].id, kind: 'negative_wallet', status, outstanding: status === 'open' || status === 'acknowledged', opening_balance_minor: -250000, opening_wallet_transaction_id: null, opening_cause: 'unresolved', detected_balance_minor: -250000, opened_at: '2026-11-12T08:00:00Z', acknowledged_at: status === 'open' ? null : '2026-11-12T09:00:00Z', acknowledged_by_id: null, acknowledgement_note: status === 'open' ? null : 'Owner called, top-up promised', cleared_at: status === 'cleared' ? '2026-11-13T09:00:00Z' : null, clearing_balance_minor: null, clearing_wallet_transaction_id: null, clearing_cause: status === 'cleared' ? 'unresolved' : null, resolved_at: null, resolved_by_id: null, resolution_reason: null, business_name: 'Negative Cafe With A Rather Long Restaurant Name For Wrapping', current_balance_minor: status === 'cleared' ? 10000 : -250000, ...over });
+const incidents = [inc('11111111-1111-4111-8111-111111111111', 'open'), inc('22222222-2222-4222-8222-222222222222', 'acknowledged'), inc('33333333-3333-4333-8333-333333333333', 'cleared')];
+const detail = {
+  generated_at: iso('2026-11-14T10:00:00Z'), business: { id: rows[2].id, name: 'Negative Cafe', slug: 'negative-cafe', timezone: 'Asia/Karachi', approval_status: 'approved', is_active: true, suspension: null },
+  billing_mode: 'prepaid_payg', is_prepaid: true, pricing: { stored_version_in_force: false, effective: { source: 'payg_global', stored: false, rate_basis_points: 250 } }, trial: { state: 'ended', started_at: null, ends_at: '2026-10-01T00:00:00Z' },
+  wallet: { currency: 'PKR', balance_minor: -250000, reserved_minor: 0, available_minor: -250000 },
+  ledger: { entries: 9, derived_balance_minor: -249000, derived_reserved_minor: 0, breakdown: { topup_credits_minor: 1000000, topup_reversals_minor: 1000000, commission_debits_minor: 249000, commission_refunds_minor: 0, addon_debits_minor: 0, addon_refunds_minor: 0 }, active_holds: { count: 0, total_minor: 0 }, integrity: { ok: false, issues: ['Wallet balance does not equal the sum of its ledger entries.'] }, matches_wallet: false },
+  topups: { pending: { count: 1, total_minor: 500000, oldest_submitted_at: '2026-11-10T08:00:00Z' }, verified: { count: 1, total_minor: 1000000 }, rejected: { count: 0, total_minor: 0 }, reversed: { count: 1, total_minor: 1000000 } },
+  commission: { current: { rate_basis_points: 250, minimum_fee_minor: null, maximum_fee_minor: null, eligible_value_components: ['items'], billable_sources: ['whatsapp_ai'], source: 'superadmin', effective_from: null, effective_until: null }, after_trial: null },
+  access: { state: 'grace', reason_code: 'NEGATIVE', enforced: false, grace_started_at: '2026-11-12T08:00:00Z', grace_ends_at: null, public_ordering: {} }, incidents: { total: 1, outstanding: 1, latest: incidents[0] },
+};
+const R = (data, meta) => ({ status: 200, contentType: 'application/json', body: JSON.stringify(meta ? { data, meta } : { data }) });
+const page1 = { current_page: 1, last_page: 3, per_page: 25, total: 61 };
+
+const handlers = [
+  [/\/superadmin\/notifications$/, () => R({ pending_payments: { count: 0, items: [] }, pending_wallet_topups: { count: 0, items: [] } })],
+  [/\/auth\/me$/, () => R({ user: { id: 'u1', name: 'Root Admin', email: 'root@example.com', is_superadmin: true, two_factor_setup_required: false, role: 'owner' }, businesses: [] })],
+  [/\/prepaid\/overview$/, () => (MODE === 'errors' ? { status: 500, contentType: 'application/json', body: '{"message":"boom"}' } : R(overview))],
+  [/\/prepaid\/restaurants/, (u) => (MODE === 'errors' ? { status: 500, contentType: 'application/json', body: '{}' } : MODE === 'empty' ? R([], { ...page1, last_page: 1, total: 0 }) : R(rows, page1))],
+  [/\/prepaid\/config$/, () => R({ items: [
+    { key: 'COMMERCIAL_PREPAID_BILLING_ENABLED', label: 'Prepaid billing', kind: 'switch', value: false, state: 'off', note: 'Off: no restaurant is switched to PAYG by this flag.' },
+    { key: 'COMMERCIAL_ACCESS_LIFECYCLE_MODE', label: 'Access lifecycle mode', kind: 'setting', value: 'observe', state: 'value', note: 'Records only; nothing is restricted.' },
+    { key: 'COMMERCIAL_ACCESS_GRACE_HOURS', label: 'Grace length (hours)', kind: 'setting', value: null, state: 'not_configured', note: 'No default; 72 hours is only a proposal.' }],
+    facts: { addon_catalog_versions: 0, addon_catalog_versions_approved: 0, addon_skus_sellable_now: 0, meta_pass_through: 'not_implemented', automatic_addon_renewal: 'not_implemented' }, notes: ['Flags are deployment settings and are not editable here.'] })],
+  [/\/businesses\/[^/]+\/prepaid-detail$/, () => R(detail)],
+  [/\/finance-incidents\/[^/]+\/(acknowledge|resolve)$/, () => ({ status: 409, contentType: 'application/json', body: JSON.stringify({ error: { code: 'FINANCE_INCIDENT_ALREADY_ACKNOWLEDGED', message: 'x' }, code: 'FINANCE_INCIDENT_ALREADY_ACKNOWLEDGED', message: 'x' }) })],
+  [/\/finance-incidents/, () => (MODE === 'errors' ? { status: 500, contentType: 'application/json', body: '{}' } : R({ incidents, pagination: { page: 1, per_page: 25, total: 3 }, outstanding_total: 2 }))],
+  [/\/setup\/payg-pricing$/, () => R({ prepaid_billing_enabled: false, current: {}, scheduled: null, defaults: {}, history: [
+    { version: 2, source: 'superadmin', commission_basis_points: 250, commission_percent: '2.50', max_fee_minor: null, minimum_topup_minor: 500000, effective_from: '2026-10-01T00:00:00Z', status: 'current', reason: 'x', created_by_id: null, created_at: null },
+    { version: 1, source: 'built_in_default', commission_basis_points: 300, commission_percent: '3.00', max_fee_minor: 50000, minimum_topup_minor: 500000, effective_from: '2026-01-01T00:00:00Z', status: 'superseded', reason: 'x', created_by_id: null, created_at: null }],
+    fixed_rules: { billable_sources: ['whatsapp_ai'], trial_commission_basis_points: 0, qr_web_commission_basis_points: 0, charge_trigger: 'completed' }, limits: {} })],
+  [/\/addon-catalog$/, () => R({ addon_purchases_enabled: false, features: [{ feature: 'ai_orders', name: 'AI ordering assistant', tier: 'addon' }], skus: [], versions: [] })],
+  [/\/whatsapp-rates$/, () => R([{ id: 'r1', market: 'PK', category: 'utility', currency: 'USD', rate: '0.0046', effective_from: '2026-07-01T00:00:00Z', source_reference: 'Meta rate card 2026-07', notes: null }])],
+  [/\/businesses\/[^/]+\/wallet\/transactions/, () => R([], { current_page: 1, last_page: 1, per_page: 20, total: 0 })],
+  [/\/businesses\/[^/]+\/wallet$/, () => R({ billing_mode: 'prepaid_payg', is_prepaid: true, wallet: detail.wallet })],
+  [/\/businesses\/[^/]+\/account-limit$/, () => R({})],
+  [/\/businesses\/[^/]+\/access-lifecycle$/, () => R({ business: { id: rows[2].id, name: 'Negative Cafe', is_active: true }, policy: { mode: 'observe', grace_hours: null, policy_configured: false, enforcing: false, storefront: {} }, commercial_access: detail.access, transitions: [{ sequence: 1, from_state: 'healthy', to_state: 'grace', reason_code: 'NEGATIVE', trigger: 'wallet', grace_started_at: null, grace_ends_at: null, grace_hours: null, policy_mode: 'observe', available_minor: -250000, admission_floor_minor: null, wallet_transaction_id: null, occurred_at: '2026-11-12T08:00:00Z' }], finance_incidents: [incidents[0]] })],
+  [/\/businesses\/[^/]+\/entitlements$/, () => R({ business: { id: rows[2].id, name: 'Negative Cafe' }, billing_model: 'prepaid_payg', features: [{ feature: 'ai_orders', name: 'AI ordering assistant', state: 'trial', allowed: true, source: 'trial', reason_code: null, addon_sku: null, ends_at: '2026-11-25T00:00:00Z' }, { feature: 'analytics', name: 'Advanced analytics', state: 'not_purchased', allowed: false, source: 'none', reason_code: null, addon_sku: null, ends_at: null }], addon_periods: [] })],
+  [/\/whatsapp-usage\/businesses\//, () => R({ period: { start: '2026-11-01T00:00:00Z', end: '2026-12-01T00:00:00Z', semantics: 'x' }, business: { id: rows[2].id, name: 'Negative Cafe' }, basis: 'estimated', invoice_verified: false, usage: { numbers: [{ phone_number_id: '1234567890123456', delivered: 120, free: 80, billable: 40, unknown_pricing: 3, conflicting_pricing: 0, failed_not_delivered: 1, owners_seen: ['unknown', 'orderpilot'], months: {}, cost: { by_currency: {}, estimated_complete: false, unresolved_market: 0, unresolved_category: 0, unresolved_rate: 3 } }], evidence_coverage: { status: 'partial', complete: false }, orderpilot_borne: { estimated_pkr: '123.456789', billable_messages: 40, priced_messages: 37, unpriced_messages: 3, unconverted_messages: 0, undetermined_messages: 0, complete: false }, unknown_owner_billable_messages: 5, unknown_owner_undetermined_messages: 1, unresolved_messages: 3 } })],
+  [/\/contribution\/businesses\//, () => R({ period: { start: 'a', end: 'b' }, notes: {}, restaurant: { billing_model: 'prepaid_payg', commission: { payg: { gross: m(1000), refunded: m(0), net: m(1000) } }, ai_cost: { basis: 'estimated', invoice_verified: false, all_captured_managed_costs_resolved: true, estimated: m(200) }, contribution: { ...m(800), excluded: false, exclusion_reason: null, ai_costs_resolved: true }, meta_cost: { basis: 'estimated', invoice_verified: false, orderpilot_borne_estimated: m(100), all_evidence_resolved: false, evidence_coverage: 'partial' }, contribution_after_ai_and_meta: { ...m(0), minor: null, formatted: null, excluded: true, exclusion_reason: 'Meta evidence incomplete', costs_resolved: false }, wallet_topups_received: m(10000) } })],
+  [/\/businesses\/[^/]+\/audit/, () => R([{ id: 'a1', action: 'finance_incident.acknowledged', actor: { name: 'Root Admin' }, reason: 'Owner called, top-up promised', created_at: '2026-11-12T09:00:00Z' }], { current_page: 1, last_page: 1, per_page: 30, total: 1 })],
+  [/\/businesses\/[^/]+$/, () => R({ business: { id: rows[2].id, name: 'Negative Cafe', slug: 'negative-cafe', currency: 'PKR' }, billing_status: 'active', overview: { free_trial: { active: false }, current_week: null, receivables: null, current_fee_rate: { configured: true, percent: '2.50%' } }, current_pricing_version: null, pricing_versions: [] })],
+];
+function m(v) { return { minor: v * 100, formatted: `Rs. ${v}.00`, currency: 'PKR' }; }
+
+const browser = await chromium.launch({ executablePath: 'C:/Users/ebadk/AppData/Local/ms-playwright/chromium-1248/chrome-win64/chrome.exe' });
+const report = [];
+for (const [label, viewport] of [['desktop', { width: 1280, height: 900 }], ['mobile', { width: 390, height: 844 }]]) {
+  const ctx = await browser.newContext({ viewport });
+  await ctx.addInitScript(() => { localStorage.setItem('orderpilot_session_active', 'true'); localStorage.setItem('orderpilot_token', 'mock'); });
+  const page = await ctx.newPage();
+  const consoleErrors = [];
+  page.on('pageerror', (e) => consoleErrors.push(String(e))); page.on('console', (m) => { if (m.type() === 'error') consoleErrors.push('console: ' + m.text().slice(0, 300)); });
+  await page.route('**/api/v1/**', (route) => {
+    const url = route.request().url();
+    const path = url.split('/api/v1')[1];
+    for (const [re, fn] of handlers) if (re.test(path.split('?')[0]) || re.test(path)) return route.fulfill(fn(path));
+    return route.fulfill(R([]));
+  });
+  const shot = async (name) => { await page.waitForTimeout(450); await page.screenshot({ path: `${OUT}/${MODE}-${label}-${name}.png`, fullPage: true }); };
+  const overflow = async (name) => {
+    const o = await page.evaluate(() => ({ doc: document.documentElement.scrollWidth - document.documentElement.clientWidth, body: document.body.scrollWidth - window.innerWidth }));
+    report.push({ viewport: label, screen: name, pageOverflowPx: Math.max(o.doc, o.body, 0) });
+  };
+  const go = async (qs, name, wait) => { page.__qs = qs; await page.goto(`http://localhost:5173/admin/finance?${qs}`); await page.waitForSelector(wait, { timeout: 15000 }).catch(() => report.push({ viewport: label, screen: name, warning: `selector ${wait} not found` })); report.push({ viewport: label, screen: name, finalUrl: page.url().split('/admin/finance')[1] }); await shot(name); await overflow(name); };
+
+  await go('section=payg', '1-health', '[data-testid="payg-health"], [data-testid="error-box"]');
+  await go('section=payg&payg=restaurants', '2-restaurants', '[data-testid="payg-table"], [data-testid="payg-empty"], [data-testid="error-box"]');
+  await go('section=payg&payg=incidents', '3-incidents', '[data-testid="incident-row"], [data-testid="incidents-empty"], [data-testid="error-box"]');
+  await go('section=payg&payg=pricing', '4-pricing', '[data-testid="catalog-section"]');
+  if (MODE === 'normal') {
+    for (const sec of ['ledger', 'access', 'features', 'whatsapp', 'contribution', 'history']) {
+      await go(`section=payg&payg=restaurants&business_id=${rows[2].id}&detail_tab=payg&pa=${sec}`, `5-sheet-${sec}`, `[data-testid="prepaid-panel"]`);
+    }
+    // Incident dialog + keyboard
+    await go('section=payg&payg=incidents', '6-incidents-again', '[data-testid="incident-row"]');
+    const trigger = page.getByRole('button', { name: 'Acknowledge', exact: true }).first();
+    await trigger.focus();
+    await page.keyboard.press('Enter');
+    await page.waitForSelector('[data-testid="incident-reason"]');
+    await shot('7-dialog-open');
+    await overflow('dialog');
+    const focusInside = await page.evaluate(() => !!document.activeElement && !!document.activeElement.closest('[role="dialog"]'));
+    const confirmDisabled = await page.getByTestId('incident-confirm').isDisabled();
+    // Tab cycle stays inside the dialog
+    const stays = [];
+    for (let i = 0; i < 6; i++) { await page.keyboard.press('Tab'); stays.push(await page.evaluate(() => !!document.activeElement?.closest('[role="dialog"]'))); }
+    await page.getByTestId('incident-reason').fill('Owner called, top-up promised');
+    const confirmEnabled = await page.getByTestId('incident-confirm').isEnabled();
+    await page.getByTestId('incident-confirm').click();
+    await page.waitForSelector('[data-testid="incident-error"]');
+    await shot('8-dialog-conflict');
+    const errorText = await page.getByTestId('incident-error').innerText();
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(300);
+    const dialogGone = (await page.locator('[role="dialog"]').count()) === 0;
+    const focusReturned = await page.evaluate(() => document.activeElement?.textContent?.trim());
+    report.push({ viewport: label, dialog: { focusMovedInside: focusInside, confirmDisabledWhenEmpty: confirmDisabled, tabStaysInside: stays.every(Boolean), confirmEnabledWithReason: confirmEnabled, errorText, escapeClosed: dialogGone, focusAfterClose: focusReturned } });
+  }
+  report.push({ viewport: label, pageErrors: consoleErrors });
+  await ctx.close();
+}
+await browser.close();
+fs.writeFileSync(`${OUT}/${MODE}-report.json`, JSON.stringify(report, null, 2));
+console.log(JSON.stringify(report, null, 2));

@@ -4,6 +4,8 @@ namespace App\Domain\CommercialBilling\Admin;
 
 use App\Domain\CommercialBilling\Access\CommercialAccessLifecycle;
 use App\Domain\CommercialBilling\Payg\CommissionTermsPresenter;
+use App\Domain\CommercialBilling\Payg\PaygPricingResolver;
+use App\Domain\CommercialBilling\Payg\PaygPricingSettingsService;
 use App\Domain\CommercialBilling\Wallet\WalletService;
 use App\Models\Business;
 use App\Models\BusinessBillingMode;
@@ -32,7 +34,7 @@ use Illuminate\Support\Facades\DB;
  */
 final class PrepaidAdminReadService
 {
-    public const COHORTS = ['all', 'trial', 'post_trial', 'no_available', 'negative', 'grace', 'paused', 'suspended', 'incident', 'mismatch', 'missing_pricing'];
+    public const COHORTS = ['all', 'trial', 'post_trial', 'no_available', 'negative', 'grace', 'paused', 'suspended', 'incident', 'mismatch', 'no_stored_pricing', 'pricing_unavailable'];
 
     public const SORTS = ['name', 'balance', 'available', 'trial_ends_at'];
 
@@ -46,6 +48,8 @@ final class PrepaidAdminReadService
         private readonly CommercialAccessLifecycle $lifecycle,
         private readonly CommissionTermsPresenter $terms,
         private readonly WalletService $wallet,
+        private readonly PaygPricingSettingsService $paygSettings,
+        private readonly PaygPricingResolver $pricingResolver,
     ) {}
 
     /** @return array<string, mixed> */
@@ -75,7 +79,10 @@ final class PrepaidAdminReadService
             [$stamp, $stamp, $stamp, false, false],
         )->first();
 
-        $missingPricing = (clone $this->cohort())->whereRaw($approved)->whereNotExists($this->pricingInForce('b.id', $stamp))->count();
+        // Restaurants with no STORED pricing version are not unpriced: the order path stores the platform terms for them at their
+        // first order. Only when those platform terms themselves cannot be resolved is the price genuinely unavailable.
+        $noStored = (clone $this->cohort())->whereRaw($approved)->whereNotExists($this->pricingInForce('b.id', $stamp))->count();
+        $platform = $this->platformTerms($now);
         $recorded = $this->cohort()->join('business_commercial_access_states as s', 's.business_id', '=', 'b.id')
             ->selectRaw('s.state as state, COUNT(*) as n')->groupBy('s.state')->pluck('n', 'state')->all();
         $incidents = DB::table('commercial_finance_incidents')->selectRaw(
@@ -116,9 +123,12 @@ final class PrepaidAdminReadService
                 'outstanding' => (int) $incidents->open_count + (int) $incidents->acknowledged_count,
             ],
             'topups_pending' => ['count' => (int) $topUps->n, 'total_minor' => (int) $topUps->total, 'oldest_submitted_at' => $topUps->oldest ? CarbonImmutable::parse($topUps->oldest)->toIso8601String() : null],
+            'platform_pricing' => $platform,
             'anomalies' => [
-                'missing_pricing' => $missingPricing,
+                'no_stored_pricing' => $noStored,
+                'pricing_unavailable' => $platform['available'] ? 0 : $noStored,
                 'ledger_mismatch' => count($this->mismatchedBusinessIds()),
+                'ledger_mismatch_deleted' => count($this->mismatchedBusinessIds(null, true)),
                 'negative_balance' => (int) $row->negative_count,
                 'suspended_but_funded' => (int) $row->suspended_but_funded,
                 'expired_addons' => $expiredAddons,
@@ -172,10 +182,11 @@ final class PrepaidAdminReadService
         $incidents = CommercialFinanceIncident::query()->whereIn('business_id', $ids)->whereNull('resolved_at')->orderBy('opened_at')->get()
             ->groupBy(fn (CommercialFinanceIncident $i) => (string) $i->business_id)->map->last();
         $mismatched = array_flip($this->mismatchedBusinessIds($ids));
+        $platform = $this->platformTerms($now);
         $priced = array_flip(DB::table('business_billing_pricing_versions as v')->whereIn('v.business_id', $ids)->where('v.effective_from', '<=', $stamp)
             ->where(fn ($q) => $q->whereNull('v.effective_until')->orWhere('v.effective_until', '>', $stamp))->distinct()->pluck('v.business_id')->map(fn ($id) => (string) $id)->all());
 
-        $page->setCollection($page->getCollection()->map(function ($row) use ($models, $pending, $incidents, $mismatched, $priced, $now): array {
+        $page->setCollection($page->getCollection()->map(function ($row) use ($models, $pending, $incidents, $mismatched, $priced, $platform, $now): array {
             $id = (string) $row->id;
             $model = $models[$id] ?? null;
             $balance = (int) $row->balance_minor;
@@ -186,7 +197,7 @@ final class PrepaidAdminReadService
             $incident = $incidents[$id] ?? null;
             $approved = $row->approval_status === null || $row->approval_status === 'approved';
             $anomalies = $this->anomalies(
-                negative: $balance < 0, mismatch: isset($mismatched[$id]), missingPricing: $approved && ! isset($priced[$id]),
+                negative: $balance < 0, mismatch: isset($mismatched[$id]), noStoredPricing: $approved && ! isset($priced[$id]), pricingUnavailable: $approved && ! isset($priced[$id]) && ! $platform['available'],
                 suspendedButFunded: ! (bool) $row->is_active && $available > 0, outstandingIncident: $incident !== null && $incident->outstanding(),
             );
             $current = $model ? $this->terms->terms($model, $now) : null;
@@ -241,6 +252,12 @@ final class PrepaidAdminReadService
         $matchesWallet = $derivedBalance === $summary['balance_minor'] && $derivedReserved === $summary['reserved_minor'];
         $approvedBusiness = $business->approval_status === null || $business->approval_status === 'approved';
         $stamp = $now->toDateTimeString();
+        // The canonical resolver decides what would price the restaurant's next order (a stored version, or the platform terms).
+        try {
+            $effective = $isPrepaid ? $this->pricingResolver->previewFor($business, $now) : null;
+        } catch (\Throwable) {
+            $effective = null;
+        }
         $priced = DB::table('business_billing_pricing_versions as v')->where('v.business_id', $id)->where('v.effective_from', '<=', $stamp)
             ->where(fn ($q) => $q->whereNull('v.effective_until')->orWhere('v.effective_until', '>', $stamp))->exists();
 
@@ -257,6 +274,7 @@ final class PrepaidAdminReadService
             'is_prepaid' => $isPrepaid,
             'trial' => ['state' => $endsAt === null ? 'none' : ($trialActive ? 'active' : 'ended'), 'started_at' => $business->trial_started_at?->toIso8601String(), 'ends_at' => $endsAt?->toIso8601String()],
             'wallet' => $summary,
+            'pricing' => ['stored_version_in_force' => $priced, 'effective' => $effective === null ? null : ['source' => $effective->pricing_source, 'stored' => $effective->exists, 'rate_basis_points' => (int) $effective->rate_basis_points]],
             'ledger' => [
                 'entries' => (int) $groups->sum('n'),
                 'derived_balance_minor' => $derivedBalance, 'derived_reserved_minor' => $derivedReserved,
@@ -273,7 +291,8 @@ final class PrepaidAdminReadService
                 'matches_wallet' => $matchesWallet,
             ],
             'anomalies' => $this->anomalies(
-                negative: $summary['balance_minor'] < 0, mismatch: ! $integrity['ok'] || ! $matchesWallet, missingPricing: $isPrepaid && $approvedBusiness && ! $priced,
+                negative: $summary['balance_minor'] < 0, mismatch: ! $integrity['ok'] || ! $matchesWallet, noStoredPricing: $isPrepaid && $approvedBusiness && ! $priced,
+                pricingUnavailable: $isPrepaid && $approvedBusiness && ! $priced && (! $this->platformTerms($now)['available'] || $effective === null),
                 suspendedButFunded: ! $business->is_active && $summary['available_minor'] > 0, outstandingIncident: $incidents->contains(fn (CommercialFinanceIncident $i) => $i->outstanding()),
             ),
             'topups' => [
@@ -291,9 +310,10 @@ final class PrepaidAdminReadService
 
     /**
      * Wallets whose columns disagree with their immutable ledger: the same three invariants as WalletService::verifyIntegrity(),
-     * as one aggregate. @param  list<string>|null  $onlyBusinessIds  @return list<string> business ids
+     * as one aggregate. Only restaurants of the PAYG cohort (not deleted) unless $deleted asks for the soft-deleted ones, which are
+     * reported separately. @param  list<string>|null  $onlyBusinessIds  @return list<string> business ids
      */
-    public function mismatchedBusinessIds(?array $onlyBusinessIds = null): array
+    public function mismatchedBusinessIds(?array $onlyBusinessIds = null, bool $deleted = false): array
     {
         $ledger = DB::table('wallet_transactions')->selectRaw('wallet_id, SUM(balance_delta_minor) as b, SUM(reserved_delta_minor) as r')->groupBy('wallet_id');
         $holds = DB::table('wallet_reservations')->where('status', WalletReservation::STATUS_ACTIVE)->selectRaw('wallet_id, SUM(amount_minor) as a')->groupBy('wallet_id');
@@ -301,6 +321,7 @@ final class PrepaidAdminReadService
             ->leftJoinSub($ledger, 't', 't.wallet_id', '=', 'w.id')
             ->leftJoinSub($holds, 'h', 'h.wallet_id', '=', 'w.id')
             ->whereExists(fn ($q) => $q->select(DB::raw(1))->from('business_billing_modes as m')->whereColumn('m.business_id', 'w.business_id')->where('m.mode', BusinessBillingMode::MODE_PREPAID))
+            ->whereExists(fn ($q) => $q->select(DB::raw(1))->from('businesses as bb')->whereColumn('bb.id', 'w.business_id')->when($deleted, fn ($d) => $d->whereNotNull('bb.deleted_at'), fn ($d) => $d->whereNull('bb.deleted_at')))
             ->where(fn ($q) => $q->whereRaw('w.balance_minor <> COALESCE(t.b, 0)')->orWhereRaw('w.reserved_minor <> COALESCE(t.r, 0)')->orWhereRaw('w.reserved_minor <> COALESCE(h.a, 0)'));
         if ($onlyBusinessIds !== null) {
             if ($onlyBusinessIds === []) {
@@ -361,7 +382,11 @@ final class PrepaidAdminReadService
             'suspended' => $query->where('b.is_active', false),
             'incident' => $query->whereExists(fn ($q) => $q->select(DB::raw(1))->from('commercial_finance_incidents as i')->whereColumn('i.business_id', 'b.id')->whereNull('i.resolved_at')),
             'mismatch' => $query->whereIn('b.id', $this->mismatchedBusinessIds() ?: ['00000000-0000-0000-0000-000000000000']),
-            'missing_pricing' => $query->whereRaw("(b.approval_status IS NULL OR b.approval_status = 'approved')")->whereNotExists($this->pricingInForce('b.id', $stamp)),
+            'no_stored_pricing' => $query->whereRaw("(b.approval_status IS NULL OR b.approval_status = 'approved')")->whereNotExists($this->pricingInForce('b.id', $stamp)),
+            // Only genuinely unavailable when the platform terms cannot be resolved; otherwise no restaurant is in this group.
+            'pricing_unavailable' => $this->platformTerms(CarbonImmutable::now())['available']
+                ? $query->whereRaw('1 = 0')
+                : $query->whereRaw("(b.approval_status IS NULL OR b.approval_status = 'approved')")->whereNotExists($this->pricingInForce('b.id', $stamp)),
             default => null,
         };
     }
@@ -371,12 +396,32 @@ final class PrepaidAdminReadService
      *
      * @return list<string>
      */
-    private function anomalies(bool $negative, bool $mismatch, bool $missingPricing, bool $suspendedButFunded, bool $outstandingIncident): array
+    private function anomalies(bool $negative, bool $mismatch, bool $noStoredPricing, bool $pricingUnavailable, bool $suspendedButFunded, bool $outstandingIncident): array
     {
         return array_keys(array_filter([
-            'negative_balance' => $negative, 'ledger_mismatch' => $mismatch, 'missing_pricing' => $missingPricing,
+            'negative_balance' => $negative, 'ledger_mismatch' => $mismatch, 'no_stored_pricing' => $noStoredPricing, 'pricing_unavailable' => $pricingUnavailable,
             'suspended_but_funded' => $suspendedButFunded, 'outstanding_incident' => $outstandingIncident,
         ]));
+    }
+
+    /**
+     * The platform PAYG terms that price a restaurant with no stored version, read through the canonical settings service. Not
+     * available means they cannot be resolved, which is the only case where such a restaurant cannot be priced.
+     *
+     * @return array{available: bool, version: ?int, commission_basis_points: ?int, source: ?string}
+     */
+    private function platformTerms(CarbonImmutable $at): array
+    {
+        try {
+            $terms = $this->paygSettings->effectiveAt($at);
+            if ($terms->commissionBasisPoints < 0 || $terms->commissionBasisPoints > 10000) {
+                throw new \UnexpectedValueException('commission out of range');
+            }
+
+            return ['available' => true, 'version' => $terms->version, 'commission_basis_points' => $terms->commissionBasisPoints, 'source' => $terms->id === null ? 'built_in_default' : 'superadmin'];
+        } catch (\Throwable) {
+            return ['available' => false, 'version' => null, 'commission_basis_points' => null, 'source' => null];
+        }
     }
 
     /** A sub-select: the restaurant has a stored pricing version in force at the instant. */

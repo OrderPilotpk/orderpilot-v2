@@ -51,6 +51,9 @@ export function PaygIncidents() {
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const lock = useRef(false);
+  // A dialog opened from state (not a Trigger) does not get its focus back from Radix: return it to the opener ourselves.
+  const opener = useRef<HTMLElement | null>(null);
+  const noticeRef = useRef<HTMLParagraphElement | null>(null);
 
   const set = (changes: Record<string, string | null>) => {
     const next = new URLSearchParams(params);
@@ -87,7 +90,7 @@ export function PaygIncidents() {
     lock.current = true;
     mutation.mutate({ incident: pending.incident, mode: pending.mode, reason: trimmed });
   };
-  const start = (incident: FinanceIncident, mode: 'acknowledge' | 'resolve') => { setPending({ incident, mode }); setText(''); setError(null); setNotice(null); };
+  const start = (incident: FinanceIncident, mode: 'acknowledge' | 'resolve') => { opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null; setPending({ incident, mode }); setText(''); setError(null); setNotice(null); };
 
   const rows = queue.data?.incidents ?? [];
   const pageMeta = queue.data ? { current_page: queue.data.pagination.page, last_page: Math.max(1, Math.ceil(queue.data.pagination.total / queue.data.pagination.per_page)), total: queue.data.pagination.total } : null;
@@ -105,7 +108,7 @@ export function PaygIncidents() {
         </div>
         {queue.data && <p className="text-xs text-slate-600" data-testid="outstanding-total">{queue.data.outstanding_total} outstanding (wallet still negative)</p>}
       </div>
-      {notice && <p role="status" className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-800" data-testid="incident-notice">{notice}</p>}
+      {notice && <p ref={noticeRef} tabIndex={-1} role="status" className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-800" data-testid="incident-notice">{notice}</p>}
 
       {queue.isLoading ? <LoadingBlock label="Loading incidents…" />
         : queue.isError ? <ErrorBox message="The incident queue could not be loaded." onRetry={() => queue.refetch()} />
@@ -145,7 +148,13 @@ export function PaygIncidents() {
       {pageMeta && <Pager meta={pageMeta} onPage={(p) => set({ ipage: p === 1 ? null : String(p) })} label="Incident pages" />}
 
       <Dialog open={pending !== null} onOpenChange={(o) => { if (!o && !mutation.isPending) { setPending(null); setError(null); } }}>
-        <DialogContent>
+        <DialogContent onCloseAutoFocus={(event) => {
+          event.preventDefault();
+          const target = opener.current;
+          // The opener may be gone or disabled now (e.g. the incident was acknowledged): fall back to the result message.
+          if (target && target.isConnected && !(target as HTMLButtonElement).disabled) target.focus();
+          else noticeRef.current?.focus();
+        }}>
           <DialogHeader>
             <DialogTitle>{pending?.mode === 'resolve' ? 'Resolve finance incident' : 'Acknowledge finance incident'}</DialogTitle>
             <DialogDescription>

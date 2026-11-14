@@ -27,13 +27,15 @@ export const COHORT_OPTIONS: Array<{ value: PaygCohort; label: string; hint: str
   { value: 'suspended', label: 'Suspended by an administrator', hint: 'Manual suspension.' },
   { value: 'incident', label: 'Unresolved finance incident', hint: 'Open, acknowledged or cleared but not yet resolved.' },
   { value: 'mismatch', label: 'Wallet disagrees with ledger', hint: 'The wallet row differs from its immutable ledger.' },
-  { value: 'missing_pricing', label: 'No pricing version in force', hint: 'An approved restaurant with no stored pricing.' },
+  { value: 'no_stored_pricing', label: 'No stored pricing version yet', hint: 'Not an error: the platform terms are stored automatically at the first order.' },
+  { value: 'pricing_unavailable', label: 'Price cannot be determined', hint: 'Only when the platform terms themselves cannot be resolved.' },
 ];
 
 export const ANOMALIES: Record<Anomaly, { label: string; tone: Tone; explain: string }> = {
   negative_balance: { label: 'Negative balance', tone: 'danger', explain: 'The wallet is below zero after a reversal. Nothing is charged automatically to recover it; verified top-ups cover it first.' },
   ledger_mismatch: { label: 'Ledger mismatch', tone: 'danger', explain: 'The wallet balance, held funds or active holds differ from the immutable ledger. Investigate before any correction; the ledger is the record.' },
-  missing_pricing: { label: 'No pricing', tone: 'danger', explain: 'An approved restaurant has no pricing version in force. New orders cannot be priced correctly.' },
+  no_stored_pricing: { label: 'No stored price yet', tone: 'neutral', explain: 'No pricing version is stored for this restaurant yet. It can still be priced: the platform terms are stored automatically at its first order.' },
+  pricing_unavailable: { label: 'Price unavailable', tone: 'danger', explain: 'The platform pricing terms cannot be resolved, so this restaurant has no price for new orders. Fix the platform terms in Finance → Setup.' },
   suspended_but_funded: { label: 'Suspended but funded', tone: 'warn', explain: 'The restaurant is suspended while its wallet has available funds. A top-up never lifts a suspension.' },
   outstanding_incident: { label: 'Open incident', tone: 'warn', explain: 'A finance incident has not been cleared or resolved yet.' },
 };

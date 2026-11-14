@@ -16,6 +16,17 @@ abstract class TestCase extends BaseTestCase
         $isolated = ($driver === 'sqlite' && $database === ':memory:')
             || ($driver === 'pgsql' && is_string($database) && preg_match('/^orderpilot_[a-z0-9_]+_test$/i', $database) === 1);
 
+        if ($driver === 'pgsql' && $isolated) {
+            // Fail closed: a PostgreSQL test run needs the verified throw-away container, not just a plausible database name.
+            static $verified = null;
+            $connection = (array) $app['config']->get('database.connections.pgsql');
+            $key = serialize([$connection['host'] ?? null, $connection['port'] ?? null, $connection['database'] ?? null]);
+            if ($verified !== $key) {
+                \App\Support\Testing\DisposableDatabaseGuard::assertDisposable($connection, env('DISPOSABLE_PG_TOKEN'), \App\Support\Testing\DisposableDatabaseGuard::liveProbe($connection));
+                $verified = $key;
+            }
+        }
+
         if (! $isolated) {
             throw new \RuntimeException(sprintf(
                 'Tests refused unsafe database configuration: driver=%s database=%s',

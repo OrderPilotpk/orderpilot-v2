@@ -169,13 +169,15 @@ export function RestaurantBillingDetailSheet({ businessId, onClose }: Restaurant
           </div>
 
           <Tabs value={activeTab} onValueChange={handleTabChange} className="mt-4">
-            <TabsList className="bg-slate-100/90 w-full justify-start overflow-x-auto">
+            <TabsList className="h-auto w-full flex-wrap justify-start bg-slate-100/90">
               <TabsTrigger value="overview" className="text-xs font-medium">Overview</TabsTrigger>
               <TabsTrigger value="orders" className="text-xs font-medium">Orders</TabsTrigger>
               <TabsTrigger value="bills" className="text-xs font-medium">Weekly Bills</TabsTrigger>
               <TabsTrigger value="payments" className="text-xs font-medium">Payments</TabsTrigger>
               <TabsTrigger value="wallet" className="text-xs font-medium">Wallet</TabsTrigger>
-              {walletData?.is_prepaid && <TabsTrigger value="payg" className="text-xs font-medium">PAYG</TabsTrigger>}
+              {/* Kept mounted while the wallet loads (and when it is the open tab): a Radix tab list focuses its first trigger when the sheet
+                  opens and would otherwise switch a deep link to the PAYG tab back to Overview before the wallet answers. */}
+              {(walletData?.is_prepaid || activeTab === 'payg') && <TabsTrigger value="payg" className="text-xs font-medium">PAYG</TabsTrigger>}
               <TabsTrigger value="settings" className="text-xs font-medium">Settings</TabsTrigger>
             </TabsList>
           </Tabs>
@@ -241,7 +243,10 @@ export function RestaurantBillingDetailSheet({ businessId, onClose }: Restaurant
                   }}
                 />
               )}
-              {activeTab === 'payg' && walletData?.is_prepaid && <PrepaidRestaurantPanel businessId={businessId} />}
+              {activeTab === 'payg' && walletData?.is_prepaid !== false && <PrepaidRestaurantPanel businessId={businessId} />}
+              {activeTab === 'payg' && walletData?.is_prepaid === false && (
+                <p className="rounded-xl border border-dashed border-slate-200 p-6 text-center text-sm text-slate-500" data-testid="payg-tab-legacy">This restaurant is on legacy weekly billing and has no pay-as-you-go wallet.</p>
+              )}
               {activeTab === 'wallet' && <RestaurantWalletTab businessId={businessId} period={activityPeriod} />}
               {activeTab === 'settings' && businessData && (
                 <DetailSettingsTab

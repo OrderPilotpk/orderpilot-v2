@@ -6,19 +6,20 @@ import { TONE_CLASS, type Tone } from './paygDisplay';
 /** Small shared pieces of the Phase 9 SuperAdmin PAYG screens (accessible by default: roles, names, no colour-only meaning). */
 export function Pill({ tone, children, title, testId }: { tone: Tone; children: ReactNode; title?: string; testId?: string }) {
   return (
-    <span title={title} data-testid={testId} className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-medium ${TONE_CLASS[tone]}`}>
+    <span title={title} data-testid={testId} className={`inline-flex items-center whitespace-nowrap rounded-full border px-2 py-0.5 text-[11px] font-medium ${TONE_CLASS[tone]}`}>
       {children}
     </span>
   );
 }
 
-export function Stat({ label, value, hint, tone = 'neutral', testId }: { label: string; value: ReactNode; hint?: string; tone?: Tone; testId?: string }) {
+export function Stat({ label, value, hint, tone = 'neutral', testId, action }: { label: string; value: ReactNode; hint?: string; tone?: Tone; testId?: string; action?: ReactNode }) {
   const accent = tone === 'danger' ? 'border-rose-200 bg-rose-50/50' : tone === 'warn' ? 'border-amber-200 bg-amber-50/50' : 'border-slate-200 bg-white';
   return (
-    <div className={`rounded-xl border p-4 ${accent}`}>
+    <div className={`flex h-full flex-col rounded-xl border p-4 ${accent}`}>
       <div className="text-xs font-semibold uppercase tracking-wider text-slate-500">{label}</div>
       <div className="mt-2 text-2xl font-bold text-slate-900" data-testid={testId}>{value}</div>
       {hint && <p className="mt-1 text-xs text-slate-500">{hint}</p>}
+      {action && <div className="mt-auto pt-2">{action}</div>}
     </div>
   );
 }

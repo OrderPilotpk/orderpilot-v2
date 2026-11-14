@@ -15,9 +15,9 @@ const BASE = '/superadmin/commercial-billing';
 
 export type PageMeta = { current_page: number; last_page: number; per_page: number; total: number };
 
-export type PaygCohort = 'all' | 'trial' | 'post_trial' | 'no_available' | 'negative' | 'grace' | 'paused' | 'suspended' | 'incident' | 'mismatch' | 'missing_pricing';
+export type PaygCohort = 'all' | 'trial' | 'post_trial' | 'no_available' | 'negative' | 'grace' | 'paused' | 'suspended' | 'incident' | 'mismatch' | 'no_stored_pricing' | 'pricing_unavailable';
 export type PaygSort = 'name' | 'balance' | 'available' | 'trial_ends_at';
-export type Anomaly = 'negative_balance' | 'ledger_mismatch' | 'missing_pricing' | 'suspended_but_funded' | 'outstanding_incident';
+export type Anomaly = 'negative_balance' | 'ledger_mismatch' | 'no_stored_pricing' | 'pricing_unavailable' | 'suspended_but_funded' | 'outstanding_incident';
 
 export interface PaygOverview {
   generated_at: string;
@@ -27,7 +27,8 @@ export interface PaygOverview {
   access_states_recorded: { healthy: number; grace: number; paused: number; not_tracked: number };
   incidents: { open: number; acknowledged: number; cleared_unresolved: number; resolved: number; outstanding: number };
   topups_pending: { count: number; total_minor: number; oldest_submitted_at: string | null };
-  anomalies: { missing_pricing: number; ledger_mismatch: number; negative_balance: number; suspended_but_funded: number; expired_addons: number };
+  platform_pricing: { available: boolean; version: number | null; commission_basis_points: number | null; source: string | null };
+  anomalies: { no_stored_pricing: number; pricing_unavailable: number; ledger_mismatch: number; ledger_mismatch_deleted: number; negative_balance: number; suspended_but_funded: number; expired_addons: number };
 }
 
 export interface AccessDecision {
@@ -71,6 +72,7 @@ export interface PaygDetail {
   business: { id: string; name: string; slug: string; timezone: string; approval_status: string; is_active: boolean; suspension: { reason: string | null; notes: string | null; suspended_at: string | null } | null };
   billing_mode: 'prepaid_payg' | 'legacy_weekly';
   is_prepaid: boolean;
+  pricing: { stored_version_in_force: boolean; effective: null | { source: string | null; stored: boolean; rate_basis_points: number } };
   trial: { state: 'active' | 'ended' | 'none'; started_at: string | null; ends_at: string | null };
   wallet: { currency: string; balance_minor: number; reserved_minor: number; available_minor: number };
   ledger: {

@@ -98,6 +98,11 @@ function LedgerSection({ businessId }: { businessId: string }) {
           <Row label="Now" value={termsText(d.commission.current)} testId="terms-current" />
           {d.trial.state === 'active' && <Row label="After the trial" value={termsText(d.commission.after_trial)} testId="terms-after" />}
         </dl>
+        <p className="mt-2 text-xs text-slate-600" data-testid="pricing-state">
+          {!d.pricing.effective ? 'The price for new orders cannot be determined: the platform terms cannot be resolved.'
+            : d.pricing.stored_version_in_force ? 'A pricing version is stored and in force.'
+              : `No pricing version is stored yet. The platform terms (${(d.pricing.effective.rate_basis_points / 100).toFixed(2)}%) will be stored at the first order; nothing is missing.`}
+        </p>
       </SectionCard>
     </div>
   );

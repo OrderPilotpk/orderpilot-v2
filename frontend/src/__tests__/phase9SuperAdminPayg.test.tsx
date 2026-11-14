@@ -54,7 +54,8 @@ const overview = {
   access_states_recorded: { healthy: 9, grace: 1, paused: 0, not_tracked: 2 },
   incidents: { open: 1, acknowledged: 1, cleared_unresolved: 0, resolved: 4, outstanding: 2 },
   topups_pending: { count: 3, total_minor: 300_000, oldest_submitted_at: '2026-11-10T08:00:00Z' },
-  anomalies: { missing_pricing: 0, ledger_mismatch: 1, negative_balance: 1, suspended_but_funded: 0, expired_addons: 2 },
+  platform_pricing: { available: true, version: 2, commission_basis_points: 250, source: 'superadmin' },
+  anomalies: { no_stored_pricing: 0, pricing_unavailable: 0, ledger_mismatch_deleted: 1, ledger_mismatch: 1, negative_balance: 1, suspended_but_funded: 0, expired_addons: 2 },
 };
 const row = (over: Record<string, unknown> = {}) => ({
   id: 'b1', name: 'Karachi Kitchen', slug: 'karachi-kitchen', timezone: 'Asia/Karachi', approval_status: 'approved', is_active: true,
@@ -257,7 +258,7 @@ describe('PaygPricingFeatures (read-only)', () => {
 describe('PrepaidRestaurantPanel', () => {
   const detail = (over: Record<string, unknown> = {}) => ({
     generated_at: '2026-11-14T10:00:00Z', business: { id: 'b1', name: 'K', slug: 'k', timezone: 'Asia/Karachi', approval_status: 'approved', is_active: true, suspension: null },
-    billing_mode: 'prepaid_payg', is_prepaid: true, trial: { state: 'ended', started_at: null, ends_at: null },
+    billing_mode: 'prepaid_payg', is_prepaid: true, pricing: { stored_version_in_force: true, effective: { source: 'payg_global', stored: true, rate_basis_points: 250 } }, trial: { state: 'ended', started_at: null, ends_at: null },
     wallet: { currency: 'PKR', balance_minor: 10_000, reserved_minor: 2_000, available_minor: 8_000 },
     ledger: { entries: 5, derived_balance_minor: 10_000, derived_reserved_minor: 2_000, breakdown: { topup_credits_minor: 20_000, topup_reversals_minor: 0, commission_debits_minor: 9_000, commission_refunds_minor: 0, addon_debits_minor: 1_000, addon_refunds_minor: 0 }, active_holds: { count: 1, total_minor: 2_000 }, integrity: { ok: true, issues: [] }, matches_wallet: true },
     topups: { pending: { count: 1, total_minor: 5_000, oldest_submitted_at: null }, verified: { count: 1, total_minor: 20_000 }, rejected: { count: 0, total_minor: 0 }, reversed: { count: 0, total_minor: 0 } },
@@ -309,5 +310,54 @@ describe('PrepaidRestaurantPanel', () => {
     expect(await screen.findByTestId('audit-row')).toHaveTextContent('Root');
     expect(api.audit).toHaveBeenCalledWith('b1', 1);
     expect(screen.getByTestId('loc')).toHaveTextContent('pa=history');
+  });
+});
+
+describe('pricing classification (review round 1)', () => {
+  it('the restaurant panel says nothing is missing when only the stored version is absent, and says so when unresolvable', async () => {
+    const base = { generated_at: '2026-11-14T10:00:00Z', business: { id: 'b1', name: 'K', slug: 'k', timezone: 'Asia/Karachi', approval_status: 'approved', is_active: true, suspension: null }, billing_mode: 'prepaid_payg', is_prepaid: true, trial: { state: 'ended', started_at: null, ends_at: null }, wallet: { currency: 'PKR', balance_minor: 0, reserved_minor: 0, available_minor: 0 }, ledger: { entries: 0, derived_balance_minor: 0, derived_reserved_minor: 0, breakdown: { topup_credits_minor: 0, topup_reversals_minor: 0, commission_debits_minor: 0, commission_refunds_minor: 0, addon_debits_minor: 0, addon_refunds_minor: 0 }, active_holds: { count: 0, total_minor: 0 }, integrity: { ok: true, issues: [] }, matches_wallet: true }, topups: { pending: { count: 0, total_minor: 0, oldest_submitted_at: null }, verified: { count: 0, total_minor: 0 }, rejected: { count: 0, total_minor: 0 }, reversed: { count: 0, total_minor: 0 } }, commission: { current: null, after_trial: null }, access: { state: 'healthy', reason_code: 'OK', enforced: false, grace_started_at: null, grace_ends_at: null, public_ordering: {} }, incidents: { total: 0, outstanding: 0, latest: null } };
+    api.detail.mockResolvedValueOnce({ ...base, pricing: { stored_version_in_force: false, effective: { source: 'payg_global', stored: false, rate_basis_points: 250 } } });
+    mount(<PrepaidRestaurantPanel businessId="b1" />);
+    expect((await screen.findByTestId('pricing-state')).textContent).toMatch(/nothing is missing/i);
+    cleanup();
+    api.detail.mockResolvedValueOnce({ ...base, pricing: { stored_version_in_force: false, effective: null } });
+    mount(<PrepaidRestaurantPanel businessId="b1" />);
+    expect((await screen.findByTestId('pricing-state')).textContent).toMatch(/cannot be determined/i);
+  });
+  it('never calls a restaurant without a stored version unpriced, and reserves the alarm for unresolvable platform terms', () => {
+    expect(anomalyInfo('no_stored_pricing').tone).toBe('neutral');
+    expect(anomalyInfo('no_stored_pricing').explain).toMatch(/can still be priced/i);
+    expect(anomalyInfo('no_stored_pricing').explain).not.toMatch(/cannot be priced/i);
+    expect(anomalyInfo('pricing_unavailable').tone).toBe('danger');
+    expect(anomalyInfo('missing_pricing').label).toBe('missing pricing');
+  });
+  it('the health screen separates the two and reports deleted-restaurant mismatches apart', async () => {
+    api.overview.mockResolvedValue({ ...overview, anomalies: { ...overview.anomalies, no_stored_pricing: 2, pricing_unavailable: 0, ledger_mismatch_deleted: 3 } });
+    mount(<PaygHealth onOpen={vi.fn()} />);
+    expect(await screen.findByTestId('anomaly-no_stored_pricing')).toHaveAttribute('data-count', '2');
+    expect(screen.getByTestId('anomaly-pricing_unavailable')).toHaveAttribute('data-count', '0');
+    expect(screen.getByTestId('anomaly-ledger_mismatch_deleted')).toHaveTextContent(/not in the list above/i);
+    expect(screen.getByTestId('anomaly-ledger_mismatch_deleted')).toHaveAttribute('data-count', '3');
+  });
+});
+
+describe('visual-review fixes', () => {
+  it('returns focus to the button that opened the incident dialog', async () => {
+    api.incidents.mockResolvedValue(queue([incident()]));
+    mount(<PaygIncidents />);
+    const opener = await screen.findByRole('button', { name: 'Acknowledge' });
+    opener.focus();
+    fireEvent.click(opener);
+    await screen.findByTestId('incident-reason');
+    fireEvent.keyDown(screen.getByTestId('incident-reason'), { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByTestId('incident-reason')).toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(opener));
+  });
+  it('labels every restaurant cell for the stacked mobile layout', async () => {
+    api.restaurants.mockResolvedValue(page([row()]));
+    mount(<PaygRestaurants />);
+    const rowEl = await screen.findByTestId('payg-row');
+    const labels = Array.from(rowEl.querySelectorAll('td')).map((td) => td.getAttribute('data-label'));
+    expect(labels).toEqual(['Restaurant', 'Trial', 'Wallet', 'Commission', 'Commercial access', 'Incident', 'Needs attention']);
   });
 });

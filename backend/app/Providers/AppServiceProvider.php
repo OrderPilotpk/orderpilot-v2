@@ -86,6 +86,14 @@ class AppServiceProvider extends ServiceProvider
      */
     public function boot(): void
     {
+        // Destructive commands (migrate:fresh, db:wipe, ...) against PostgreSQL in a test context, or against the dedicated
+        // test database name anywhere, run only against a verified throw-away container (see DisposableDatabaseGuard).
+        \Illuminate\Support\Facades\Event::listen(\Illuminate\Console\Events\CommandStarting::class, function (\Illuminate\Console\Events\CommandStarting $event): void {
+            $driver = (string) config('database.default');
+            $connection = (array) config("database.connections.{$driver}", []);
+            \App\Support\Testing\DisposableDatabaseGuard::guardCommand($event, (string) app()->environment(), $driver, $connection, env('DISPOSABLE_PG_TOKEN'));
+        });
+
         // Default ceiling for the whole API: a logged-in client (by its token) gets 600 requests a minute, which
         // is far above what a dashboard or kitchen screen polls; anything without a token is counted by address.
         \Illuminate\Support\Facades\RateLimiter::for('api', function (\Illuminate\Http\Request $request) {

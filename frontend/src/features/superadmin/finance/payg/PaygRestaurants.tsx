@@ -93,38 +93,38 @@ export function PaygRestaurants() {
           : rows.length === 0 ? <Empty testId="payg-empty">{urlSearch || cohort !== 'all' ? 'No PAYG restaurant matches these filters.' : 'No restaurant is on pay-as-you-go yet.'}</Empty>
             : (
               <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
-                <table className="w-full min-w-[60rem] text-left text-xs" data-testid="payg-table">
+                <table className="w-full text-left text-xs max-md:block md:min-w-[60rem]" data-testid="payg-table">
                   <caption className="sr-only">PAYG restaurants</caption>
-                  <thead className="bg-slate-50 text-slate-500">
+                  <thead className="bg-slate-50 text-slate-500 max-md:sr-only">
                     <tr>
                       {['Restaurant', 'Trial', 'Wallet', 'Commission', 'Commercial access', 'Incident', 'Needs attention'].map((h) => <th key={h} scope="col" className="px-3 py-2 font-semibold">{h}</th>)}
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-100">
+                  <tbody className="divide-y divide-slate-100 max-md:block">
                     {rows.map((row) => {
                       const access = accessText(row.access);
                       return (
-                        <tr key={row.id} className="hover:bg-slate-50" data-testid="payg-row" data-id={row.id}>
-                          <td className="px-3 py-2">
+                        <tr key={row.id} className="hover:bg-slate-50 max-md:block max-md:space-y-2 max-md:p-3" data-testid="payg-row" data-id={row.id}>
+                          <td data-label="Restaurant" className="px-3 py-2 max-md:block max-md:px-0 max-md:py-1 before:mb-0.5 before:block before:text-[11px] before:font-medium before:uppercase before:tracking-wide before:text-slate-500 before:content-[attr(data-label)] md:before:hidden">
                             <button type="button" className="text-left font-semibold text-emerald-700 hover:underline" onClick={() => open(row.id)} aria-label={`Open ${row.name}`}>{row.name}</button>
                             <div className="font-mono text-[11px] text-slate-500">{row.slug}</div>
                             {!row.is_active && <Pill tone="danger">Suspended</Pill>}
                             {row.approval_status !== 'approved' && <Pill tone="warn">{row.approval_status}</Pill>}
                           </td>
-                          <td className="px-3 py-2 text-slate-700">{trialText(row.trial, row.timezone)}</td>
-                          <td className="px-3 py-2 tabular-nums">
-                            <div data-testid="row-balance"><span className="text-slate-500">Balance </span>{formatPkrMinor(row.wallet.balance_minor)}</div>
-                            <div><span className="text-slate-500">Held </span>{formatPkrMinor(row.wallet.reserved_minor)}</div>
-                            <div className={row.wallet.available_minor < 0 ? 'font-semibold text-rose-700' : ''} data-testid="row-available"><span className="text-slate-500">Available </span>{formatPkrMinor(row.wallet.available_minor)}</div>
+                          <td data-label="Trial" className="px-3 py-2 text-slate-700 max-md:block max-md:px-0 max-md:py-1 before:mb-0.5 before:block before:text-[11px] before:font-medium before:uppercase before:tracking-wide before:text-slate-500 before:content-[attr(data-label)] md:before:hidden">{trialText(row.trial, row.timezone)}</td>
+                          <td data-label="Wallet" className="px-3 py-2 tabular-nums max-md:block max-md:px-0 max-md:py-1 before:mb-0.5 before:block before:text-[11px] before:font-medium before:uppercase before:tracking-wide before:text-slate-500 before:content-[attr(data-label)] md:before:hidden">
+                            <div data-testid="row-balance"><span className="text-slate-500">Balance </span><span className="whitespace-nowrap">{formatPkrMinor(row.wallet.balance_minor)}</span></div>
+                            <div><span className="text-slate-500">Held </span><span className="whitespace-nowrap">{formatPkrMinor(row.wallet.reserved_minor)}</span></div>
+                            <div className={row.wallet.available_minor < 0 ? 'font-semibold text-rose-700' : ''} data-testid="row-available"><span className="text-slate-500">Available </span><span className="whitespace-nowrap">{formatPkrMinor(row.wallet.available_minor)}</span></div>
                             {row.pending_topups.count > 0 && <div className="text-amber-700">{row.pending_topups.count} claim{row.pending_topups.count === 1 ? '' : 's'} pending ({formatPkrMinor(row.pending_topups.total_minor)})</div>}
                           </td>
-                          <td className="px-3 py-2 text-slate-700" data-testid="row-rate">{rateText(row)}</td>
-                          <td className="px-3 py-2">
+                          <td data-label="Commission" className="px-3 py-2 text-slate-700 max-md:block max-md:px-0 max-md:py-1 before:mb-0.5 before:block before:text-[11px] before:font-medium before:uppercase before:tracking-wide before:text-slate-500 before:content-[attr(data-label)] md:before:hidden" data-testid="row-rate">{rateText(row)}</td>
+                          <td data-label="Commercial access" className="px-3 py-2 max-md:block max-md:px-0 max-md:py-1 before:mb-0.5 before:block before:text-[11px] before:font-medium before:uppercase before:tracking-wide before:text-slate-500 before:content-[attr(data-label)] md:before:hidden">
                             <Pill tone={access.tone}>{access.label}</Pill>
                             {access.note && <div className="mt-1 text-[11px] text-slate-500">{access.note}</div>}
                           </td>
-                          <td className="px-3 py-2">{row.incident ? <Pill tone={incidentStatusInfo(row.incident.status).tone}>{incidentStatusInfo(row.incident.status).label}</Pill> : <span className="text-slate-400">—</span>}</td>
-                          <td className="px-3 py-2">
+                          <td data-label="Incident" className="px-3 py-2 max-md:block max-md:px-0 max-md:py-1 before:mb-0.5 before:block before:text-[11px] before:font-medium before:uppercase before:tracking-wide before:text-slate-500 before:content-[attr(data-label)] md:before:hidden">{row.incident ? <Pill tone={incidentStatusInfo(row.incident.status).tone}>{incidentStatusInfo(row.incident.status).label}</Pill> : <span className="text-slate-400">—</span>}</td>
+                          <td data-label="Needs attention" className="px-3 py-2 max-md:block max-md:px-0 max-md:py-1 before:mb-0.5 before:block before:text-[11px] before:font-medium before:uppercase before:tracking-wide before:text-slate-500 before:content-[attr(data-label)] md:before:hidden">
                             <div className="flex flex-wrap gap-1">
                               {row.anomalies.length === 0 ? <span className="text-slate-400">—</span> : row.anomalies.map((a) => <Pill key={a} tone={anomalyInfo(a).tone} title={anomalyInfo(a).explain}>{anomalyInfo(a).label}</Pill>)}
                             </div>

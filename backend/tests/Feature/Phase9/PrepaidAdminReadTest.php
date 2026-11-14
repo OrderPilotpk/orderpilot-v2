@@ -5,6 +5,8 @@ namespace Tests\Feature\Phase9;
 use App\Domain\CommercialBilling\Admin\PrepaidAdminReadService;
 use App\Domain\CommercialBilling\CommercialPricingProvisioner;
 use App\Domain\CommercialBilling\Entitlements\AddonCatalogService;
+use App\Domain\CommercialBilling\Payg\PaygPricingResolver;
+use App\Domain\CommercialBilling\Payg\PaygPricingSettingsService;
 use App\Domain\CommercialBilling\Wallet\WalletService;
 use App\Models\Business;
 use App\Models\BusinessMember;
@@ -47,6 +49,83 @@ class PrepaidAdminReadTest extends TestCase
     {
         Carbon::setTestNow();
         parent::tearDown();
+    }
+
+    // ---- pricing classification (review round 1) ------------------------------------------------------------------------
+
+    public function test_no_stored_pricing_version_is_not_reported_as_unpriceable_and_matches_the_resolver(): void
+    {
+        $business = $this->restaurant(now()->subDays(2), name: 'No Stored');
+        DB::table('business_billing_pricing_versions')->where('business_id', $business->id)->delete();
+        $this->restaurant(now()->subDays(2), name: 'Stored');
+
+        $overview = $this->read('/prepaid/overview');
+        $this->assertSame(1, $overview['anomalies']['no_stored_pricing']);
+        $this->assertSame(0, $overview['anomalies']['pricing_unavailable'], 'the platform terms exist, so the restaurant can be priced');
+        $this->assertTrue($overview['platform_pricing']['available']);
+        $platform = app(PaygPricingSettingsService::class)->effectiveAt(now());
+        $this->assertSame($platform->commissionBasisPoints, $overview['platform_pricing']['commission_basis_points']);
+
+        $detail = $this->read("/businesses/{$business->id}/prepaid-detail");
+        $this->assertSame(['no_stored_pricing'], $detail['anomalies']);
+        $this->assertFalse($detail['pricing']['stored_version_in_force']);
+        $this->assertSame(PaygPricingResolver::SOURCE_GLOBAL, $detail['pricing']['effective']['source']);
+        $this->assertFalse($detail['pricing']['effective']['stored']);
+        $this->assertSame($platform->commissionBasisPoints, $detail['pricing']['effective']['rate_basis_points'], 'what the canonical resolver would charge');
+        $this->assertSame([], $this->names('pricing_unavailable'));
+
+        // The order path stores the platform terms for it, after which nothing is flagged.
+        app(PaygPricingResolver::class)->versionForNewOrder($business, now());
+        $this->assertSame([], $this->read("/businesses/{$business->id}/prepaid-detail")['anomalies']);
+        $this->assertSame(0, $this->read('/prepaid/overview')['anomalies']['no_stored_pricing']);
+    }
+
+    public function test_pricing_is_unavailable_only_when_the_platform_terms_cannot_be_resolved(): void
+    {
+        $business = $this->restaurant(now()->subDays(2), name: 'Unpriceable');
+        DB::table('business_billing_pricing_versions')->where('business_id', $business->id)->delete();
+        $stored = $this->restaurant(now()->subDays(2), name: 'Has Stored');
+        // A global version with an impossible rate (above 100%) in force: the platform terms are not usable.
+        DB::table('payg_pricing_settings')->insert(['id' => (string) Str::uuid(), 'version' => 99, 'commission_basis_points' => 20_000, 'max_fee_minor' => 0, 'minimum_topup_minor' => 0, 'effective_from' => now()->subHour(), 'reason' => 'corrupt fixture', 'created_at' => now()]);
+
+        $overview = $this->read('/prepaid/overview');
+        $this->assertFalse($overview['platform_pricing']['available']);
+        $this->assertSame([1, 1], [$overview['anomalies']['no_stored_pricing'], $overview['anomalies']['pricing_unavailable']]);
+        $this->assertSame(['Unpriceable'], $this->names('pricing_unavailable'));
+        $rows = collect($this->actingAs($this->admin)->getJson(self::BASE.'/prepaid/restaurants')->json('data'))->keyBy('name');
+        $this->assertSame(['no_stored_pricing', 'pricing_unavailable'], $rows['Unpriceable']['anomalies']);
+        $this->assertSame([], $rows['Has Stored']['anomalies'], 'a stored version in force still prices the restaurant');
+        $this->assertSame($rows['Unpriceable']['anomalies'], $this->read("/businesses/{$business->id}/prepaid-detail")['anomalies'], 'list and detail agree');
+        $this->assertSame([], $this->read("/businesses/{$stored->id}/prepaid-detail")['anomalies']);
+    }
+
+    // ---- soft-deleted restaurants (review round 1) ------------------------------------------------------------------------
+
+    public function test_a_soft_deleted_restaurants_mismatch_is_reported_separately_and_the_cohort_counts_agree(): void
+    {
+        $live = $this->restaurant(now()->subDays(2), name: 'Live Tampered');
+        $this->fund($live, 50_000);
+        DB::table('business_wallets')->where('business_id', $live->id)->update(['balance_minor' => 49_000]);
+        $gone = $this->restaurant(now()->subDays(2), name: 'Deleted Tampered');
+        $this->fund($gone, 50_000);
+        DB::table('business_wallets')->where('business_id', $gone->id)->update(['balance_minor' => 1]);
+        $gone->delete();
+
+        $overview = $this->read('/prepaid/overview');
+        $this->assertSame(1, $overview['anomalies']['ledger_mismatch'], 'only the live PAYG cohort');
+        $this->assertSame(1, $overview['anomalies']['ledger_mismatch_deleted'], 'the deleted restaurant is not hidden, just reported apart');
+        $this->assertSame(['Live Tampered'], $this->names('mismatch'), 'the drill-down equals the overview count');
+        $this->assertCount($overview['anomalies']['ledger_mismatch'], $this->names('mismatch'));
+        $this->assertSame([(string) $gone->id], app(PrepaidAdminReadService::class)->mismatchedBusinessIds(null, true));
+        $this->assertSame([(string) $live->id], app(PrepaidAdminReadService::class)->mismatchedBusinessIds());
+        // The detail still explains the deleted restaurant on direct drill-down.
+        $this->assertFalse($this->read("/businesses/{$gone->id}/prepaid-detail")['ledger']['matches_wallet']);
+    }
+
+    /** @return list<string> */
+    private function names(string $cohort): array
+    {
+        return collect($this->actingAs($this->admin)->getJson(self::BASE."/prepaid/restaurants?cohort={$cohort}")->json('data'))->pluck('name')->all();
     }
 
     // ---- authorization ------------------------------------------------------------------------------------------------
@@ -115,7 +194,7 @@ class PrepaidAdminReadTest extends TestCase
         $this->assertSame(3, $data['cohorts']['no_available_after_trial'], 'unfunded, negative and unpriced (a pending claim is not funds)');
         $this->assertSame([1, -30_000], [$data['wallet_health']['negative_count'], $data['wallet_health']['negative_total_minor']]);
         $this->assertSame(1, $data['cohorts']['suspended']);
-        $this->assertSame(['missing_pricing' => 1, 'ledger_mismatch' => 1, 'negative_balance' => 1, 'suspended_but_funded' => 1, 'expired_addons' => 0], $data['anomalies']);
+        $this->assertSame(['no_stored_pricing' => 1, 'pricing_unavailable' => 0, 'ledger_mismatch' => 1, 'ledger_mismatch_deleted' => 0, 'negative_balance' => 1, 'suspended_but_funded' => 1, 'expired_addons' => 0], $data['anomalies']);
         $this->assertSame(['open' => 1, 'acknowledged' => 0, 'cleared_unresolved' => 0, 'resolved' => 0, 'outstanding' => 1], $data['incidents']);
         $this->assertSame([1, 100_000], [$data['topups_pending']['count'], $data['topups_pending']['total_minor']]);
         $this->assertSame(['mode' => 'observe', 'tracking' => true, 'enforcing' => false, 'grace_configured' => false], $data['lifecycle']);
@@ -210,12 +289,12 @@ class PrepaidAdminReadTest extends TestCase
 
         $this->assertSame(['With Incident'], $names('incident'));
         $this->assertSame(['Tampered'], $names('mismatch'));
-        $this->assertSame(['No Pricing'], $names('missing_pricing'));
+        $this->assertSame(['No Pricing'], $names('no_stored_pricing'));
         $this->assertSame(['With Incident'], $names('grace'), 'the recorded commercial access state');
         $rows = collect($this->actingAs($this->admin)->getJson(self::BASE.'/prepaid/restaurants')->json('data'))->keyBy('name');
         $this->assertSame(['negative_balance', 'outstanding_incident'], $rows['With Incident']['anomalies']);
         $this->assertSame(['ledger_mismatch'], $rows['Tampered']['anomalies']);
-        $this->assertSame(['missing_pricing'], $rows['No Pricing']['anomalies']);
+        $this->assertSame(['no_stored_pricing'], $rows['No Pricing']['anomalies']);
         $this->assertSame([], $rows['Clean']['anomalies']);
         $this->assertSame(['open', 'grace'], [$rows['With Incident']['incident']['status'], $rows['With Incident']['access']['state']]);
         foreach (['With Incident' => $negative, 'Tampered' => $tampered, 'No Pricing' => $unpriced] as $name => $business) {

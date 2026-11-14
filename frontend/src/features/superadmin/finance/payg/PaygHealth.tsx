@@ -22,7 +22,7 @@ export function PaygHealth({ onOpen }: { onOpen: (target: PaygTarget) => void })
   if (overview.isError || !overview.data) return <ErrorBox message="The PAYG overview could not be loaded." onRetry={() => overview.refetch()} />;
   const o = overview.data;
   const link = (label: string, cohort: PaygCohort) => (
-    <button type="button" className="text-xs font-medium text-emerald-700 hover:underline" onClick={() => onOpen({ tab: 'restaurants', cohort })} aria-label={`Show restaurants: ${label}`}>
+    <button type="button" className="whitespace-nowrap text-xs font-medium text-emerald-700 hover:underline" onClick={() => onOpen({ tab: 'restaurants', cohort })} aria-label={`Show restaurants: ${label}`}>
       Show restaurants
     </button>
   );
@@ -33,7 +33,7 @@ export function PaygHealth({ onOpen }: { onOpen: (target: PaygTarget) => void })
       : `The commercial access lifecycle is in "${o.lifecycle.mode}" mode: states and incidents are recorded, nothing is restricted${o.lifecycle.grace_configured ? '' : ' (no grace length is configured)'}.`;
   const anomalyRows = ([
     ['ledger_mismatch', o.anomalies.ledger_mismatch, 'mismatch'], ['negative_balance', o.anomalies.negative_balance, 'negative'],
-    ['missing_pricing', o.anomalies.missing_pricing, 'missing_pricing'], ['suspended_but_funded', o.anomalies.suspended_but_funded, null],
+    ['pricing_unavailable', o.anomalies.pricing_unavailable, 'pricing_unavailable'], ['no_stored_pricing', o.anomalies.no_stored_pricing, 'no_stored_pricing'], ['suspended_but_funded', o.anomalies.suspended_but_funded, null],
   ] as const);
 
   return (
@@ -49,10 +49,10 @@ export function PaygHealth({ onOpen }: { onOpen: (target: PaygTarget) => void })
       </div>
 
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <div><Stat label="PAYG restaurants" value={o.cohorts.payg_total} testId="kpi-payg-total" hint={`${o.cohorts.legacy_weekly} on legacy weekly billing (not counted here)`} />{link('all', 'all')}</div>
-        <div><Stat label="In free trial" value={o.cohorts.trial_active} testId="kpi-trial" tone="neutral" />{link('in free trial', 'trial')}</div>
-        <div><Stat label="Trial ended" value={o.cohorts.trial_ended} testId="kpi-post-trial" hint={o.cohorts.no_trial_dates > 0 ? `${o.cohorts.no_trial_dates} without trial dates` : undefined} />{link('trial ended', 'post_trial')}</div>
-        <div><Stat label="No funds after trial" value={o.cohorts.no_available_after_trial} testId="kpi-no-available" tone={o.cohorts.no_available_after_trial > 0 ? 'warn' : 'neutral'} hint="Available funds at or below zero" />{link('no funds after trial', 'no_available')}</div>
+        <Stat label="PAYG restaurants" value={o.cohorts.payg_total} testId="kpi-payg-total" hint={`${o.cohorts.legacy_weekly} on legacy weekly billing (not counted here)`} action={link('all', 'all')} />
+        <Stat label="In free trial" value={o.cohorts.trial_active} testId="kpi-trial" tone="neutral" action={link('in free trial', 'trial')} />
+        <Stat label="Trial ended" value={o.cohorts.trial_ended} testId="kpi-post-trial" hint={o.cohorts.no_trial_dates > 0 ? `${o.cohorts.no_trial_dates} without trial dates` : undefined} action={link('trial ended', 'post_trial')} />
+        <Stat label="No funds after trial" value={o.cohorts.no_available_after_trial} testId="kpi-no-available" tone={o.cohorts.no_available_after_trial > 0 ? 'warn' : 'neutral'} hint="Available funds at or below zero" action={link('no funds after trial', 'no_available')} />
       </div>
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
@@ -73,7 +73,7 @@ export function PaygHealth({ onOpen }: { onOpen: (target: PaygTarget) => void })
         <SectionCard title="Commercial access" description="As last recorded by the lifecycle; the live decision can be newer." testId="access-states">
           <ul className="grid grid-cols-2 gap-3 text-sm">
             {([['Healthy', o.access_states_recorded.healthy, 'ok', null], ['Grace', o.access_states_recorded.grace, 'warn', 'grace'], ['Paused', o.access_states_recorded.paused, 'danger', 'paused'], ['Not tracked', o.access_states_recorded.not_tracked, 'neutral', null]] as const).map(([label, count, tone, cohort]) => (
-              <li key={label} className="flex items-center justify-between rounded-lg border border-slate-100 px-3 py-2">
+              <li key={label} className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 rounded-lg border border-slate-100 px-3 py-2">
                 <span className="flex items-center gap-2"><Pill tone={tone as Tone}>{label}</Pill></span>
                 <span className="flex items-center gap-2"><strong data-testid={`access-${label.toLowerCase().replace(' ', '-')}`}>{count}</strong>{cohort && count > 0 ? link(label, cohort as PaygCohort) : null}</span>
               </li>
@@ -85,7 +85,7 @@ export function PaygHealth({ onOpen }: { onOpen: (target: PaygTarget) => void })
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         <SectionCard title="Finance incidents" description="Negative-wallet incidents. Only a cleared incident can be resolved." testId="incident-summary"
           action={<Button variant="outline" size="sm" onClick={() => onOpen({ tab: 'incidents' })}>Open incident queue</Button>}>
-          <dl className="grid grid-cols-4 gap-2 text-center text-sm">
+          <dl className="grid grid-cols-2 gap-2 text-center text-sm sm:grid-cols-4">
             {([['Open', o.incidents.open, 'danger'], ['Acknowledged', o.incidents.acknowledged, 'warn'], ['Cleared', o.incidents.cleared_unresolved, 'info'], ['Resolved', o.incidents.resolved, 'ok']] as const).map(([label, count, tone]) => (
               <div key={label} className="rounded-lg border border-slate-100 p-2"><dt><Pill tone={tone as Tone}>{label}</Pill></dt><dd className="mt-1 text-xl font-bold text-slate-900" data-testid={`incidents-${label.toLowerCase()}`}>{count}</dd></div>
             ))}
@@ -96,14 +96,18 @@ export function PaygHealth({ onOpen }: { onOpen: (target: PaygTarget) => void })
         <SectionCard title="Anomalies" description="Differences are shown here, never hidden. Each links to the restaurants affected." testId="anomalies">
           <ul className="space-y-2">
             {anomalyRows.map(([key, count, cohort]) => (
-              <li key={key} className="flex flex-wrap items-center justify-between gap-2 text-sm" data-testid={`anomaly-${key}`} data-count={count}>
-                <span className="flex min-w-0 items-center gap-2"><Pill tone={count > 0 ? ANOMALIES[key].tone : 'neutral'}>{ANOMALIES[key].label}</Pill><span className="text-xs text-slate-500">{ANOMALIES[key].explain}</span></span>
-                <span className="flex items-center gap-2"><strong>{count}</strong>{count > 0 && cohort ? link(ANOMALIES[key].label, cohort as PaygCohort) : null}</span>
+              <li key={key} className="border-b border-slate-100 pb-2 text-sm last:border-0" data-testid={`anomaly-${key}`} data-count={count}>
+                <div className="flex items-center justify-between gap-2"><Pill tone={count > 0 ? ANOMALIES[key].tone : 'neutral'}>{ANOMALIES[key].label}</Pill><span className="flex items-center gap-3"><strong>{count}</strong>{count > 0 && cohort ? link(ANOMALIES[key].label, cohort as PaygCohort) : null}</span></div>
+                <p className="mt-1 text-xs text-slate-500">{ANOMALIES[key].explain}</p>
               </li>
             ))}
-            <li className="flex items-center justify-between text-sm" data-testid="anomaly-expired_addons" data-count={o.anomalies.expired_addons}>
-              <span className="flex items-center gap-2"><Pill tone="neutral">Expired add-ons</Pill><span className="text-xs text-slate-500">Bought an add-on, none active now.</span></span>
-              <strong>{o.anomalies.expired_addons}</strong>
+            <li className="border-b border-slate-100 pb-2 text-sm" data-testid="anomaly-ledger_mismatch_deleted" data-count={o.anomalies.ledger_mismatch_deleted}>
+              <div className="flex items-center justify-between gap-2"><Pill tone={o.anomalies.ledger_mismatch_deleted > 0 ? 'warn' : 'neutral'}>Deleted restaurants</Pill><strong>{o.anomalies.ledger_mismatch_deleted}</strong></div>
+              <p className="mt-1 text-xs text-slate-500">Ledger mismatch on deleted restaurants; not in the list above.</p>
+            </li>
+            <li className="text-sm" data-testid="anomaly-expired_addons" data-count={o.anomalies.expired_addons}>
+              <div className="flex items-center justify-between gap-2"><Pill tone="neutral">Expired add-ons</Pill><strong>{o.anomalies.expired_addons}</strong></div>
+              <p className="mt-1 text-xs text-slate-500">Bought an add-on, none active now.</p>
             </li>
           </ul>
         </SectionCard>

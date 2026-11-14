@@ -1,7 +1,7 @@
 # PHASE 9 — SuperAdmin billing controls (report)
 
 **Plan:** Master Plan V1.1 — Phase 9 section and §10 (SuperAdmin requirements), read in full before coding; §3, §6.4, §9 for shared wording · **Contract:** `BILLING_POLICY_CONTRACT_V1.md` (read in full; §2, T-2/T-4, W-1/W-5, §7, R-4, §10 M-2…M-10, §11, §15.4)
-**Date:** 2026-11-14 · **Status:** STOPPED — AWAITING REVIEW. Phase 10 not started.
+**Date:** 2026-11-14 · **Status:** STOPPED — AWAITING FINAL RE-REVIEW (review remediation in section 8). Phase 10 not started.
 
 ```text
 BRANCH:       feat/phase-9-superadmin-billing-controls (created from feat/phase-8-restaurant-billing-ui at exactly ffba501)
@@ -62,7 +62,7 @@ Mutations: **only** the two existing, audited, idempotent finance-incident endpo
 | Storefront (`webui`) Vitest / tsc | 119 passed / clean |
 | Pint | passes on new files |
 
-Accessibility is asserted in component tests (named controls, labelled tables with `caption`/`scope`, `aria-pressed` filters, `role=alert` on the mismatch and unknown-owner warnings, dialog with labelled textarea). **Visual screenshots (desktop / 390 px) were NOT produced this round** — a browser harness needs authenticated SuperAdmin fixtures that I did not build; this is a gap for the reviewer or Phase 11.
+(Round-0 figures; the re-run figures are in section 8.6.) Accessibility is asserted in component tests (named controls, labelled tables with `caption`/`scope`, `aria-pressed` filters, `role=alert` on the mismatch and unknown-owner warnings, dialog with labelled textarea). **Visual screenshots (desktop / 390 px) were NOT produced this round** — a browser harness needs authenticated SuperAdmin fixtures that I did not build; this is a gap for the reviewer or Phase 11.
 
 ## 5. Findings during the work (disclosed)
 
@@ -89,3 +89,71 @@ Accessibility is asserted in component tests (named controls, labelled tables wi
 2. Grace length (72 h remains a proposal only; unset shows "Not configured").
 3. Whether unresolved-FX / missing-Meta-owner should become list-level filters.
 4. Whether SuperAdmin should be able to edit commission from the PAYG tab or keep it only in Setup (current: Setup only).
+
+## 8. Review remediation (review of `1c36418`)
+
+### 8.1 P1 — fail-closed disposable PostgreSQL
+Cause: `.env.pgsql.testing` (git-ignored) pointed at port 5432, and the only guard was a database-name pattern, so two `migrate:fresh` runs reached `orderpilot_concurrency_test` on the local service (disclosed in §5).
+
+| Layer | Behaviour |
+|---|---|
+| `App\Support\Testing\DisposableDatabaseGuard` | A PostgreSQL target is accepted only if: loopback host; port inside **55000–55999** (5432 and every well-known port are outside it); database `orderpilot_concurrency_test`; user `orderpilot_test`; a per-run `DISPOSABLE_PG_TOKEN`; **and** the database carries the marker comment `orderpilot-disposable-test-db:<token>`. Static checks run first and a target that fails them is **never connected to**; only a target that passes is asked for its marker (one read-only SELECT). |
+| Migrations | A `CommandStarting` listener (AppServiceProvider) runs the guard before `migrate:fresh/refresh/reset/rollback` and `db:wipe` whenever the default connection is PostgreSQL in a test environment (`testing`, `pgsql.testing`) or the database is the dedicated test name. SQLite `:memory:` runs are unaffected. |
+| Test execution | `tests/TestCase::createApplication()` runs the same guard for every PostgreSQL test; a plain `php artisan test -c phpunit.pgsql.xml` (no token, port 5432 from the .env file) now fails closed. |
+| Runner | `backend/scripts/disposable-pg-test.sh [config [artisan test args]]` starts a throw-away `pgvector/pgvector:pg16` bound to `127.0.0.1:<random 55000-55999>`, random password and token, sets the marker, exports the real `DB_*` variables (which override every .env file), migrates through the guarded command, runs the tests and always removes the container. |
+| Ordinary feature tests on PostgreSQL | `phpunit.pgsql.feature.xml` (suite `PostgresFinancialReads` = Phase 8 + Phase 9 feature tests) replaces the earlier hand-edited temporary `phpunit.xml` copy. |
+
+Tests (`tests/Unit/DisposableDatabaseGuardTest.php`, 20 tests, no database contacted): 15 rejected configurations (5432 as int and string, 5433, 54999, 56000, missing port, remote and private hosts, empty host, production-like and other test database names, wrong user, wrong driver, no token, short token) each assert a refusal **and that the marker probe was never called**; the marker is accepted only when equal to the token (null, empty, another token, an unrelated comment are all refused); an unreachable target is refused; range boundaries are inclusive; destructive-command scoping; and the command listener refuses `migrate:fresh` on port 5432 without calling the probe. Nothing destructive was run against any rejected target. Manual check: `migrate:fresh` with `DB_PORT=5999` and no token is refused before any connection. The local service on 5432 was not touched in this round.
+
+### 8.2 P2 — missing-pricing classification
+`pricingInForce()` only proves a **stored** version; `PaygPricingResolver::versionForNewOrder/previewFor` prices a restaurant with no stored version from the platform terms, which are stored automatically at its first order. "No stored version" is therefore not "cannot be priced". Now:
+- `missing_pricing` is replaced by **`no_stored_pricing`** (neutral, "not an error": the platform terms will be stored at the first order) and a separate **`pricing_unavailable`** (alarm) that applies only when the platform terms themselves cannot be resolved or are out of range. The list, overview, cohort filter and detail use one definition. The overview carries `platform_pricing` (available, version, rate, source); the restaurant detail carries `pricing.effective` read through the canonical resolver (`previewFor`: source, stored or not, rate).
+- Tests: no stored version → not unavailable, equals the resolver's effective rate, cleared after `versionForNewOrder` stores it; a corrupt platform row (200%) → only restaurants without a stored version are `pricing_unavailable`, while a stored version still prices; list and detail agree.
+
+### 8.3 P2 — mismatch counts consistent with the cohort
+`mismatchedBusinessIds()` included soft-deleted restaurants while the cohort excludes them. It now counts only the live PAYG cohort; mismatches of soft-deleted restaurants are reported **separately** (`anomalies.ledger_mismatch_deleted`, shown on Health as "Deleted restaurants", not hidden). Test: a live and a soft-deleted restaurant with tampered wallets → overview 1 + 1 deleted, the drill-down returns exactly the live one, and the deleted one's direct detail still explains its ledger.
+
+### 8.4 Mandatory visual verification
+Method: a temporary Playwright harness (not product code; kept as `phase9/visual-harness.mjs.txt`) against the Vite dev server with **every `/api/v1` call mocked** (SuperAdmin session through `/auth/me`; no backend, no real data), Chromium, desktop 1280×900 and mobile 390×844, in three modes: normal, API error, empty. 45 screenshots and JSON reports are in `docs/billing/phase9/`. Screens: Health, Restaurants, Incidents, Pricing & Features, the restaurant sheet with all six PAYG sections, the incident dialog (open, conflict), error and empty states.
+
+Actual defects found and fixed:
+1. **A deep link to the PAYG tab was rewritten to Overview** (Radix focuses the first tab trigger when the sheet opens, and the PAYG trigger did not exist until the wallet loaded). The trigger now stays mounted when it is the open tab; a legacy restaurant sees an explicit message. A functional bug the unit tests could not see.
+2. **Focus was lost after closing the incident dialog** (a state-opened Radix dialog has no trigger to return to). Focus now returns to the opener, or to the result message when the opener was disabled by the action.
+3. Health: the "Show restaurants" links floated outside their cards at uneven heights; incident-status tiles overlapped on mobile; anomaly rows wrapped into three-line pills with detached counts. Rebuilt (links inside cards, 2×2 tiles on mobile, pill / count / explanation rows, non-wrapping pills).
+4. Restaurants: at 390 px only two columns of a wide table were visible. Below `md` it is now a stacked, labelled card list (single markup, same test ids); wallet amounts no longer break mid-figure.
+5. Restaurant sheet: the seventh tab ("PAYG") was clipped on desktop; the tab list now wraps.
+
+Results after the fixes: **0 px page-level horizontal overflow** on every screen at both widths in all three modes (wide tables scroll inside their own container on desktop). No page errors apart from the intentional 409. Keyboard, at both widths: Enter on "Acknowledge" opens the dialog with focus inside it; the confirm button stays disabled until a 3–500-character reason is entered; Tab cycles only inside the dialog; a stale-state 409 shows the friendly message and keeps the dialog open; Escape closes it and focus returns to the opener.
+Not covered: Firefox/WebKit, real screen-reader output (only role/name assertions in Vitest) and real backend data.
+
+### 8.5 Query cost and snapshot performance
+`PostgresPrepaidAdminReadCostTest` (real PostgreSQL; 40 then 200 PAYG restaurants, each with a verified top-up):
+
+| Report | SQL statements | Time (200 restaurants, warm) |
+|---|---|---|
+| Overview | 11 (same at 40 and 200) | ≈ 27 ms |
+| List, 25-row page | 34 (same at 40 and 200) | ≈ 66 ms |
+| List, 50-row page | 59 | ≈ 114 ms |
+| One restaurant's detail | 14 (same at 40 and 200) | ≈ 23 ms |
+
+Finding: the list issues **about one statement per row of the page** (each row asks the canonical `PaygPricingResolver::previewFor` for its terms), so its cost is bounded by the page size (≤ 50) and does **not** grow with the cohort; this is asserted (≤ 3 × rows + 15). I did not batch it, because that would duplicate the pricing decision logic outside the canonical resolver. Remaining risks: the mismatch aggregate and the ledger breakdown scan `wallet_transactions` grouped by wallet, i.e. **O(total ledger rows) per overview**; this was measured only at small volume and at millions of rows should become an incrementally maintained check or a scheduled job (later phase). The REPEATABLE READ snapshot lasts only as long as the read-only report (tens of milliseconds) and showed no blocking in the race tests.
+
+### 8.6 Verification (exact)
+| Suite | Result |
+|---|---|
+| Laravel full suite (SQLite) | **2736 passed** (17 540 assertions) |
+| Guard unit tests | 20 passed |
+| PostgreSQL `PostgresConcurrency` (safe runner, fresh container) | **98 passed** (1374 assertions; includes the 2 read-vs-write races and the cost test) |
+| PostgreSQL `PostgresFinancialReads` (Phase 8 + 9 feature tests, safe runner) | **31 passed** (361 assertions) |
+| PostgreSQL `PostgresFinancialCycle` | 6 failed / 5 passed — unchanged from `ffba501` (pre-existing AI spend-reservation failures, out of scope) |
+| Dashboard Vitest / `tsc` / build | **1136 passed** (121 files) / clean / OK |
+| Storefront Vitest / `tsc` | 119 passed / clean |
+| Pint (new and changed PHP) | passes |
+
+Every container started by the runner was removed. Flags remain OFF; no migration was added; earlier PRs are untouched.
+
+### 8.7 Remaining risks
+- The guard protects commands and tests run through Laravel; someone running `psql`/`dropdb` by hand is outside it.
+- `.env.pgsql.testing` (git-ignored, not changed) still contains port 5432. It is now harmless because the guard refuses it, but should be corrected locally.
+- Ledger-scan cost at scale and per-row pricing statements (§8.5).
+- The visual review used mocked data; repeat once against a seeded staging backend in Phase 11.
