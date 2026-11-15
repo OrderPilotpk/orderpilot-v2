@@ -28,7 +28,7 @@ final class PaygNotificationProcessor
     {
         $now ??= CarbonImmutable::now();
         $mode = NotificationMode::current();
-        $stats = ['mode' => $mode, 'businesses' => 0, 'events' => 0, 'failed_businesses' => 0, 'repaired_deliveries' => 0, 'corrupt_events' => 0, 'leases_recovered' => 0, 'delivered' => []];
+        $stats = ['mode' => $mode, 'businesses' => 0, 'events' => 0, 'failed_businesses' => 0, 'repaired_deliveries' => 0, 'corrupt_events' => 0, 'leases_recovered' => 0, 'dispatched' => 0];
         if ($mode === 'off') {
             return $stats;
         }
@@ -53,17 +53,21 @@ final class PaygNotificationProcessor
 
         if ($mode === 'on') {
             // Completeness check (defensive): re-create a missing delivery from the event's SAVED snapshot, never from today's members.
-            CommercialNotificationEvent::query()->where('generation_mode', CommercialNotificationEvent::MODE_ON)->where('created_at', '>=', $now->subDays(7))
-                ->orderBy('created_at')->limit(500)->get()->each(function (CommercialNotificationEvent $event) use (&$stats): void {
-                    try {
-                        $stats['repaired_deliveries'] += $this->recorder->createDeliveries($event);
-                    } catch (\UnexpectedValueException) {
-                        $stats['corrupt_events']++;   // a corrupt snapshot is never repaired and never replaced by current members
-                        Log::error('PAYG notification event has a corrupt recipient snapshot.', ['event_id' => $event->id]);
+            // EVERY event in the window is visited (keyset-chunked by id): a newer event can never starve behind older ones.
+            CommercialNotificationEvent::query()->where('generation_mode', CommercialNotificationEvent::MODE_ON)
+                ->where('created_at', '>=', $now->subDays((int) config('commercial_notifications.completeness_days')))
+                ->chunkById(max(1, (int) config('commercial_notifications.completeness_chunk')), function ($events) use (&$stats): void {
+                    foreach ($events as $event) {
+                        try {
+                            $stats['repaired_deliveries'] += $this->recorder->createDeliveries($event);
+                        } catch (\UnexpectedValueException) {
+                            $stats['corrupt_events']++;   // a corrupt snapshot is never repaired and never replaced by current members
+                            Log::error('PAYG notification event has a corrupt recipient snapshot.', ['event_id' => $event->id]);
+                        }
                     }
                 });
             $stats['leases_recovered'] = $this->delivery->recoverExpiredLeases($now);
-            $stats['delivered'] = $this->delivery->deliverDue($now);
+            $stats['dispatched'] = $this->delivery->dispatchDue($now);
         }
 
         return $stats;

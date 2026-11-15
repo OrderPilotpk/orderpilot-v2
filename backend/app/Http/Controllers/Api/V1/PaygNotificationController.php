@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api\V1;
 
+use App\Domain\CommercialBilling\Notifications\NotificationMode;
 use App\Domain\CommercialBilling\Notifications\PaygNotificationDeliveryService;
 use App\Http\Controllers\Controller;
 use App\Models\CommercialNotificationEvent;
@@ -22,6 +23,11 @@ class PaygNotificationController extends Controller
     public function index(Request $request): JsonResponse
     {
         $business = $request->attributes->get('business');
+        // The API follows the CURRENT mode: while notifications are off or only observed, owners see nothing at all (an event
+        // recorded earlier in `on` reappears only when the mode is `on` again). Observe-generated events are never shown.
+        if (! NotificationMode::isOn()) {
+            return ApiResponse::success([]);
+        }
         $now = CarbonImmutable::now();
         $events = CommercialNotificationEvent::query()->where('business_id', $business->id)
             ->where('generation_mode', CommercialNotificationEvent::MODE_ON)->orderByDesc('occurred_at')->limit(50)->get();

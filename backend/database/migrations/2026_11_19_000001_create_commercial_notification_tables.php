@@ -42,6 +42,7 @@ return new class extends Migration
             $table->string('status', 16);
             $table->unsignedSmallInteger('attempts')->default(0);
             $table->timestamp('next_attempt_at')->nullable();
+            $table->timestamp('dispatched_at')->nullable();   // when a queued job was last dispatched (sweeper throttle; not a state)
             $table->uuid('claim_token')->nullable();
             $table->timestamp('lease_expires_at')->nullable();
             $table->timestamp('sent_at')->nullable();

@@ -19,7 +19,11 @@ return [
     'max_attempts' => (int) env('COMMERCIAL_PAYG_NOTIFICATIONS_MAX_ATTEMPTS', 6),
     'backoff_seconds' => [60, 300, 1800, 7200, 21600],
     'mode_recheck_seconds' => 300,
-    'batch' => 50,
+    'batch' => 50,                  // at most this many delivery jobs are dispatched per sweep
+    'dispatch_hold_seconds' => 300, // a dispatched delivery is not re-dispatched for this long (a lost job is re-dispatched after it)
+    'queue' => env('COMMERCIAL_PAYG_NOTIFICATIONS_QUEUE', 'default'),
+    'completeness_days' => 7,
+    'completeness_chunk' => 200,
 
     // Trial notices (plan §3.4 A, instant-based; RECOMMENDED values awaiting D5): D-4 then D-2 before trial_ends_at; the
     // "ended" notice stays relevant for this many hours after the end and is never sent later.

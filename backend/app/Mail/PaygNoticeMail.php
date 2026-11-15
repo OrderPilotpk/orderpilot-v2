@@ -16,7 +16,7 @@ class PaygNoticeMail extends Mailable
 
     public function envelope(): Envelope
     {
-        return new Envelope(subject: NoticeCopy::subject($this->kind));
+        return new Envelope(subject: NoticeCopy::subject($this->kind, $this->facts));
     }
 
     public function content(): Content

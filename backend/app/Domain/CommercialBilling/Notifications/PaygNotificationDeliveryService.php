@@ -4,6 +4,7 @@ namespace App\Domain\CommercialBilling\Notifications;
 
 use App\Domain\CommercialBilling\Access\BusinessAccessPolicy;
 use App\Enums\BusinessMemberRole;
+use App\Jobs\SendPaygNotification;
 use App\Models\Business;
 use App\Models\BusinessMember;
 use App\Models\CommercialNotificationDelivery as Delivery;
@@ -26,23 +27,33 @@ final class PaygNotificationDeliveryService
 {
     public function __construct(private readonly PaygNoticeTransport $transport, private readonly BusinessAccessPolicy $access) {}
 
-    /** @return array<string, int> outcome => count */
-    public function deliverDue(?CarbonImmutable $now = null): array
+    /**
+     * The sweeper's dispatch step: queues at most `batch` jobs for due pending email deliveries of `on` events. Each dispatch is
+     * recorded with a guarded UPDATE (`dispatched_at`) so two sweepers never queue the same delivery and a still-queued job is
+     * not re-queued every sweep; a job lost from the queue is re-dispatched once the hold passes. The job decides everything
+     * (claim, relevance, mode), so a duplicate or late job is harmless. Nothing is sent here. Returns the jobs dispatched.
+     */
+    public function dispatchDue(?CarbonImmutable $now = null): int
     {
         $now ??= CarbonImmutable::now();
-        $stats = [];
         if (! NotificationMode::isOn()) {
-            return $stats;
+            return 0;
         }
-        $ids = Delivery::query()->where('channel', 'email')->where('status', Delivery::PENDING)->where('next_attempt_at', '<=', $now)
+        $hold = $now->subSeconds((int) config('commercial_notifications.dispatch_hold_seconds'));
+        $notHeld = fn ($q) => $q->whereNull('dispatched_at')->orWhere('dispatched_at', '<', $hold);
+        $ids = Delivery::query()->where('channel', 'email')->where('status', Delivery::PENDING)->where('next_attempt_at', '<=', $now)->where($notHeld)
             ->whereIn('event_id', fn ($q) => $q->select('id')->from('commercial_notification_events')->where('generation_mode', CommercialNotificationEvent::MODE_ON))
             ->orderBy('next_attempt_at')->limit(max(1, (int) config('commercial_notifications.batch')))->pluck('id');
+        $dispatched = 0;
         foreach ($ids as $id) {
-            $outcome = $this->process((string) $id, $now);
-            $stats[$outcome] = ($stats[$outcome] ?? 0) + 1;
+            $marked = DB::table('commercial_notification_deliveries')->where('id', $id)->where('status', Delivery::PENDING)->where($notHeld)->update(['dispatched_at' => $now]);
+            if ($marked === 1) {
+                SendPaygNotification::dispatch((string) $id)->onQueue((string) config('commercial_notifications.queue'));
+                $dispatched++;
+            }
         }
 
-        return $stats;
+        return $dispatched;
     }
 
     /** One delivery: claim, pre-send checks (abort without any external call), the transport, then a token-protected outcome. */

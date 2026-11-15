@@ -13,6 +13,7 @@ use App\Domain\CommercialBilling\Notifications\PaygNotificationProcessor;
 use App\Domain\CommercialBilling\Notifications\PaygNotificationRecorder;
 use App\Domain\CommercialBilling\Notifications\RecipientSnapshotBuilder;
 use App\Domain\CommercialBilling\Notifications\TrialNoticeDetector;
+use App\Jobs\SendPaygNotification;
 use App\Models\Business;
 use App\Models\BusinessMember;
 use App\Models\CommercialNotificationDelivery as Delivery;
@@ -21,7 +22,9 @@ use App\Models\User;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Str;
 use Tests\TestCase;
 
@@ -177,7 +180,7 @@ class PaygTrialNotificationsTest extends TestCase
         $this->assertSame(0, Delivery::query()->count());
         $this->assertSame(0, $spy->calls);
         $this->assertSame(0, app(PaygNotificationRecorder::class)->createDeliveries($observed), 'even the repair path refuses an observe event');
-        $this->assertSame([], app(PaygNotificationDeliveryService::class)->deliverDue($now));
+        $this->assertSame(0, app(PaygNotificationDeliveryService::class)->dispatchDue($now));
     }
 
     // ---- recipient snapshot, uniqueness, atomicity (plan 3.2.1-3.2.3) ------------------------------------------------------------------
@@ -210,7 +213,7 @@ class PaygTrialNotificationsTest extends TestCase
         $email = Delivery::query()->where('channel', 'email')->sole();
 
         $this->assertSame([Delivery::SUPPRESSED, 'email_channel_not_enabled'], [$email->status, $email->suppression_reason]);
-        $this->assertSame([], app(PaygNotificationDeliveryService::class)->deliverDue(CarbonImmutable::now()->addDay()));
+        $this->assertSame(0, app(PaygNotificationDeliveryService::class)->dispatchDue(CarbonImmutable::now()->addDay()));
     }
 
     public function test_no_owner_gives_one_suppressed_row_and_replay_adds_nothing(): void
@@ -267,8 +270,9 @@ class PaygTrialNotificationsTest extends TestCase
 
         // The recorded owner is now inactive: suppressed at send time, with zero sends, and nobody replaces them.
         $spy = $this->transportSpy();
-        $stats = app(PaygNotificationDeliveryService::class)->deliverDue($this->ends->subHours(60));
-        $this->assertSame(['aborted_suppressed' => 1], $stats);
+        CarbonImmutable::setTestNow($this->ends->subHours(60));
+        $this->assertSame(1, app(PaygNotificationDeliveryService::class)->dispatchDue(), 'one queued job (sync queue in tests)');
+        CarbonImmutable::setTestNow();
         $this->assertSame('recipient_inactive', Delivery::query()->where('recipient_key', 'user:'.$original->id)->value('suppression_reason'));
         $this->assertSame(0, $spy->calls);
     }
@@ -515,6 +519,144 @@ class PaygTrialNotificationsTest extends TestCase
         $this->actingAs($operatorA)->withHeader('X-Business-Id', $a->id)->getJson('/api/v1/billing/notifications')->assertForbidden();
         $this->actingAs($ownerB)->withHeader('X-Business-Id', $a->id)->getJson('/api/v1/billing/notifications')->assertForbidden();
         CarbonImmutable::setTestNow();
+    }
+
+    // ---- queued delivery + sweeper (review finding 1) -----------------------------------------------------------------------------------
+
+    public function test_the_scheduled_pass_only_dispatches_bounded_jobs_and_never_sends_synchronously(): void
+    {
+        config(['commercial_notifications.mode' => 'on', 'commercial_notifications.email_enabled' => true, 'commercial_notifications.batch' => 2]);
+        Carbon::setTestNow($this->ends->subHours(60));
+        $spy = $this->transportSpy();
+        Queue::fake();
+        foreach (range(1, 3) as $i) {
+            $business = $this->restaurant();
+            $this->member($business, 'owner');
+        }
+
+        $first = app(PaygNotificationProcessor::class)->run();
+        $this->assertSame([3, 2, 0], [Event::query()->count(), $first['dispatched'], $spy->calls], 'bounded to the batch; the scheduler itself never calls the transport');
+        Queue::assertPushed(SendPaygNotification::class, 2);
+
+        $second = app(PaygNotificationProcessor::class)->run();
+        $this->assertSame(1, $second['dispatched'], 'the two already-dispatched deliveries are held; only the remaining one is queued');
+        $this->assertSame(0, app(PaygNotificationProcessor::class)->run()['dispatched'], 'nothing is queued twice while the jobs are in flight');
+
+        Carbon::setTestNow($this->ends->subHours(60)->addSeconds(301));     // the jobs were lost from the queue: the sweeper re-dispatches (bounded)
+        $this->assertSame(2, app(PaygNotificationProcessor::class)->run()['dispatched']);
+        $this->assertSame(0, $spy->calls);
+        Carbon::setTestNow();
+    }
+
+    public function test_the_job_sends_once_even_if_it_runs_twice_and_its_retries_belong_to_the_state_machine(): void
+    {
+        [$delivery] = $this->pendingEmail();
+        $spy = $this->transportSpy();
+        Carbon::setTestNow($this->ends->subHours(60));
+        $job = new SendPaygNotification((string) $delivery->id);
+
+        $job->handle(app(PaygNotificationDeliveryService::class));
+        $job->handle(app(PaygNotificationDeliveryService::class));     // a duplicate / late job
+
+        $this->assertSame([1, Delivery::SENT], [$spy->calls, $delivery->fresh()->status]);
+        $this->assertSame(1, $job->tries, 'the framework never retries: backoff lives in next_attempt_at');
+        $this->assertSame('default', config('commercial_notifications.queue'));
+        Carbon::setTestNow();
+    }
+
+    public function test_a_failed_job_attempt_is_re_dispatched_by_the_sweeper_after_its_backoff(): void
+    {
+        [$delivery] = $this->pendingEmail();
+        $this->transportSpy(fail: true);
+        Carbon::setTestNow($this->ends->subHours(90));
+        Queue::fake();
+        $service = app(PaygNotificationDeliveryService::class);
+        $this->assertSame(1, $service->dispatchDue());
+        (new SendPaygNotification((string) $delivery->id))->handle($service);
+        $this->assertSame([Delivery::PENDING, 1], [$delivery->fresh()->status, $delivery->fresh()->attempts]);
+
+        $this->assertSame(0, $service->dispatchDue(), 'still held and not yet due');
+        Carbon::setTestNow($this->ends->subHours(90)->addSeconds(400));
+        $this->assertSame(1, $service->dispatchDue(), 'due after the backoff and the hold: dispatched again');
+        Carbon::setTestNow();
+    }
+
+    // ---- completeness scan cannot starve (review finding 2) ---------------------------------------------------------------------------------
+
+    public function test_the_completeness_repair_reaches_every_event_even_with_more_than_500(): void
+    {
+        config(['commercial_notifications.mode' => 'on']);
+        $business = $this->restaurant();
+        $seed = $this->recordDraft($business, TrialNoticeDetector::D4);
+        $rows = [];
+        foreach (range(1, 600) as $i) {
+            $rows[] = ['id' => (string) Str::uuid(), 'business_id' => $business->id, 'kind' => TrialNoticeDetector::D4, 'dedupe_key' => 'bulk-'.$i,
+                'facts' => json_encode($seed->facts), 'generation_mode' => 'on', 'occurred_at' => now()->toDateTimeString(), 'created_at' => now()->addSeconds($i)->toDateTimeString()];
+        }
+        foreach (array_chunk($rows, 100) as $chunk) {
+            DB::table('commercial_notification_events')->insert($chunk);
+        }
+        Delivery::query()->delete();
+        $this->assertSame(601, Event::query()->count());
+
+        $stats = app(PaygNotificationProcessor::class)->run(CarbonImmutable::now()->addDay());
+
+        $this->assertSame(1202, $stats['repaired_deliveries'], 'two rows (no_recipient + in-app) for each of the 601 events: none starved behind the first 500');
+        $newest = Event::query()->orderByDesc('created_at')->first();
+        $this->assertSame(2, Delivery::query()->where('event_id', $newest->id)->count(), 'the NEWEST event is repaired too');
+        $this->assertSame(0, app(PaygNotificationProcessor::class)->run(CarbonImmutable::now()->addDay())['repaired_deliveries'], 'idempotent');
+    }
+
+    // ---- the API follows the current mode (review finding 3) ----------------------------------------------------------------------------------
+
+    public function test_the_api_follows_the_current_mode_through_every_transition_and_never_shows_observe_events(): void
+    {
+        $business = $this->restaurant();
+        $owner = $this->member($business, 'owner');
+        $api = fn () => collect($this->actingAs($owner)->withHeader('X-Business-Id', $business->id)->getJson('/api/v1/billing/notifications')->assertOk()->json('data'))->pluck('kind')->all();
+
+        config(['commercial_notifications.mode' => 'observe']);
+        $this->recordDraft($business, TrialNoticeDetector::D4);                      // generated while only observing
+        $this->assertSame([], $api(), 'observe: nothing is shown');
+
+        config(['commercial_notifications.mode' => 'on']);
+        $this->assertSame([], $api(), 'observe -> on: the observed event is NOT exposed');
+        $this->recordDraft($business, TrialNoticeDetector::D2);                      // generated while on
+        $this->assertSame([TrialNoticeDetector::D2], $api(), 'on: only the on-generated event');
+
+        config(['commercial_notifications.mode' => 'observe']);
+        $this->assertSame([], $api(), 'on -> observe: hidden at once');
+        config(['commercial_notifications.mode' => 'off']);
+        $this->assertSame([], $api(), 'off: hidden');
+        config(['commercial_notifications.mode' => 'on']);
+        $this->assertSame([TrialNoticeDetector::D2], $api(), 'off -> on: the on event is back, the observed one still is not');
+        $this->assertSame(2, Event::query()->count(), 'nothing was deleted or re-labelled by the mode changes');
+    }
+
+    // ---- provisional wording is accurate (review finding 4) -------------------------------------------------------------------------------------
+
+    public function test_the_provisional_copy_is_date_based_and_does_not_overstate_what_the_wallet_blocks(): void
+    {
+        $facts = ['trial_ends_at' => $this->ends->toIso8601String(), 'timezone' => 'Asia/Karachi', 'needs_top_up' => true];
+
+        foreach ([TrialNoticeDetector::D4, TrialNoticeDetector::D2] as $kind) {
+            $subject = NoticeCopy::subject($kind, $facts);
+            $this->assertStringContainsString('15 Dec 2026', $subject);
+            $this->assertDoesNotMatchRegularExpression('/\bin \d+ days?\b/i', $subject, 'no relative time: the notice may be delivered later');
+            $this->assertSame($subject, NoticeCopy::subject($kind, $facts), 'the subject does not depend on when it is sent');
+        }
+        $this->assertSame('Your OrderPilot free trial has ended', NoticeCopy::subject(TrialNoticeDetector::ENDED, $facts));
+        $this->assertStringNotContainsString('in 4 days', NoticeCopy::subject(TrialNoticeDetector::D4));
+
+        $body = NoticeCopy::body(TrialNoticeDetector::D2, $facts, 'Test Kitchen');
+        $this->assertStringContainsString('paid WhatsApp AI orders', $body);
+        $this->assertStringContainsString('QR or web ordering', $body, 'QR/web ordering is distinguished, not claimed blocked');
+        $this->assertDoesNotMatchRegularExpression('/keep taking orders|stop taking orders|cannot take orders|orders will stop/i', $body);
+        $this->assertStringContainsString('when this notice was prepared', $body, 'the wallet statement is dated, not asserted as current');
+
+        $funded = NoticeCopy::body(TrialNoticeDetector::D2, ['needs_top_up' => false] + $facts, 'Test Kitchen');
+        $this->assertStringNotContainsString('wallet did not yet have enough', $funded);
+        $this->assertStringContainsString('QR or web ordering', $funded);
     }
 
     // ---- helpers ---------------------------------------------------------------------------------------------------------------------------

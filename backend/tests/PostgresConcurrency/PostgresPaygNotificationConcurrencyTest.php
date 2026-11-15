@@ -69,6 +69,9 @@ class PostgresPaygNotificationConcurrencyTest extends TestCase
         $job = ['action' => 'notify_run', 'config' => self::ON];
 
         $results = collect($this->workers(array_fill(0, 6, $job)));
+        // A pass that recorded the event a second after it started finds the delivery not yet due (its due time is the recording
+        // second): the NEXT sweep sends it. Run a second round of simultaneous sweeps, as the scheduler would.
+        $results = $results->merge($this->workers(array_fill(0, 6, $job)));
 
         $this->assertTrue($results->every(fn (array $r) => $r['ok'] === true), json_encode($results->all()));
         $event = CommercialNotificationEvent::query()->where('business_id', $business->id)->sole();
