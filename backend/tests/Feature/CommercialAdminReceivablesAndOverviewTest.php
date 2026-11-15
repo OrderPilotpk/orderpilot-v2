@@ -269,7 +269,7 @@ class CommercialAdminReceivablesAndOverviewTest extends TestCase
             'outstanding_minor' => 2000,
             'currency' => 'PKR',
             'finalized_at' => Carbon::parse('2026-10-08 00:00:00', 'UTC'),
-            'due_at' => Carbon::parse('2026-11-15 00:00:00', 'UTC'), // NOT overdue
+            'due_at' => Carbon::parse('2030-01-01 00:00:00', 'UTC'), // NOT overdue
         ]);
 
         // Test overdue_only filter: should only return BizA

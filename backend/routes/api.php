@@ -272,6 +272,8 @@ Route::prefix('v1')->group(function () {
                 Route::get('receiving-accounts', [CommercialBillingController::class, 'receivingAccounts']);
                 Route::get('overview', [CommercialBillingController::class, 'overview']);
                 Route::get('reminders', [CommercialBillingController::class, 'reminders']);
+                // B2: the restaurant's in-app PAYG billing notices (read-only; empty while COMMERCIAL_PAYG_NOTIFICATIONS_MODE is not on).
+                Route::get('notifications', [\App\Http\Controllers\Api\V1\PaygNotificationController::class, 'index']);
                 Route::get('orders', [CommercialBillingController::class, 'orders']);
                 // Phase 5: the restaurant's own WhatsApp usage and estimated Meta charges (never charged to the wallet).
                 Route::get('whatsapp-usage', [WhatsAppUsageController::class, 'show']);

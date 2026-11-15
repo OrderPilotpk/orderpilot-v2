@@ -1,0 +1,75 @@
+<?php
+
+namespace App\Domain\CommercialBilling\Notifications;
+
+use App\Models\Business;
+use App\Models\BusinessBillingMode;
+use App\Models\CommercialNotificationEvent;
+use Carbon\CarbonImmutable;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
+use Throwable;
+
+/**
+ * One scheduled pass: detect (trial notices), record (atomic event + deliveries), repair incomplete deliveries from saved
+ * snapshots, recover expired leases and deliver due emails. A no-op in mode `off`. Detectors only read; a failure for one
+ * restaurant is logged and never stops the others or touches money, orders or the AI.
+ */
+final class PaygNotificationProcessor
+{
+    public function __construct(
+        private readonly TrialNoticeDetector $trial,
+        private readonly PaygNotificationRecorder $recorder,
+        private readonly PaygNotificationDeliveryService $delivery,
+    ) {}
+
+    /** @return array<string, mixed> */
+    public function run(?CarbonImmutable $now = null): array
+    {
+        $now ??= CarbonImmutable::now();
+        $mode = NotificationMode::current();
+        $stats = ['mode' => $mode, 'businesses' => 0, 'events' => 0, 'failed_businesses' => 0, 'repaired_deliveries' => 0, 'corrupt_events' => 0, 'leases_recovered' => 0, 'dispatched' => 0];
+        if ($mode === 'off') {
+            return $stats;
+        }
+
+        $cfg = (array) config('commercial_notifications.trial');
+        Business::withoutGlobalScopes()->whereNotNull('trial_ends_at')
+            ->whereBetween('trial_ends_at', [$now->subHours((int) $cfg['ended_relevant_hours']), $now->addHours((int) $cfg['d4_hours'])])
+            ->whereExists(fn ($q) => $q->select(DB::raw(1))->from('business_billing_modes as m')->whereColumn('m.business_id', 'businesses.id')->where('m.mode', BusinessBillingMode::MODE_PREPAID))
+            ->chunkById(100, function ($businesses) use (&$stats, $now): void {
+                foreach ($businesses as $business) {
+                    $stats['businesses']++;
+                    try {
+                        if (($draft = $this->trial->detect($business, $now)) !== null && $this->recorder->record($draft) !== null) {
+                            $stats['events']++;
+                        }
+                    } catch (Throwable $e) {
+                        $stats['failed_businesses']++;
+                        Log::error('PAYG notification detection failed for a restaurant.', ['business_id' => $business->id, 'error' => mb_substr($e->getMessage(), 0, 200)]);
+                    }
+                }
+            });
+
+        if ($mode === 'on') {
+            // Completeness check (defensive): re-create a missing delivery from the event's SAVED snapshot, never from today's members.
+            // EVERY event in the window is visited (keyset-chunked by id): a newer event can never starve behind older ones.
+            CommercialNotificationEvent::query()->where('generation_mode', CommercialNotificationEvent::MODE_ON)
+                ->where('created_at', '>=', $now->subDays((int) config('commercial_notifications.completeness_days')))
+                ->chunkById(max(1, (int) config('commercial_notifications.completeness_chunk')), function ($events) use (&$stats): void {
+                    foreach ($events as $event) {
+                        try {
+                            $stats['repaired_deliveries'] += $this->recorder->createDeliveries($event);
+                        } catch (\UnexpectedValueException) {
+                            $stats['corrupt_events']++;   // a corrupt snapshot is never repaired and never replaced by current members
+                            Log::error('PAYG notification event has a corrupt recipient snapshot.', ['event_id' => $event->id]);
+                        }
+                    }
+                });
+            $stats['leases_recovered'] = $this->delivery->recoverExpiredLeases($now);
+            $stats['dispatched'] = $this->delivery->dispatchDue($now);
+        }
+
+        return $stats;
+    }
+}

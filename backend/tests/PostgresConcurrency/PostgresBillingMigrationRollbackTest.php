@@ -23,6 +23,7 @@ class PostgresBillingMigrationRollbackTest extends TestCase
         'payg_pricing_settings', 'whatsapp_message_billing_events', 'ai_provider_invoice_records', 'whatsapp_number_billing_owners',
         'whatsapp_rate_versions', 'addon_catalog_versions', 'business_addon_purchases',
         'business_commercial_access_states', 'business_commercial_access_transitions', 'commercial_finance_incidents',
+        'commercial_notification_events', 'commercial_notification_deliveries',
     ];
 
     /** @return list<string> */
