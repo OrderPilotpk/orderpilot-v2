@@ -1,6 +1,6 @@
 # B2 — Billing notifications & alerts: implementation plan (read-only review, NOT implemented)
 
-**Branch:** `docs/b2-billing-notifications-plan` (from PR #112 head `a1646ea`) · **Status:** PLAN FOR APPROVAL — no code, no migration, no flag, no notification sent.
+**Branch:** `docs/b2-billing-notifications-plan` (from PR #112 head `a1646ea`) · **Status:** PLAN FOR APPROVAL — no code, no migration, no flag, no notification sent. **Revision 2** corrects three design issues found in review: recipient uniqueness (§3.2.1), observe→on safety (§3.7) and the delivery state machine (§3.8). **Decisions D1–D14 remain UNAPPROVED** (§4).
 **Sources read:** Master Plan V1.1 (§6, §8, Phase 7, §13 T34–T36, §21), `BILLING_POLICY_CONTRACT_V1.md` (§11a L-1…L-11, §15), `PHASE_10_REPORT.md` (blocker B2, §3), `PHASE_9_REPORT.md`, `AI_COST_MONITORING.md`, and the code listed in §1.
 **Reading convention:** anything labelled **RECOMMENDATION** is a suggestion for you to approve or change — it is **not** an approved value. The meanings of the wallet 50 % / 90 % thresholds, any grace duration, any Meta charge, and all customer-facing wording are **product decisions** (§4); this document proposes, it does not decide.
 
@@ -114,11 +114,30 @@ Must be new: a PAYG event table (not the statement-bound legacy table), delivery
 6. **Estimates stay estimates.** Meta notices say "counted so far from captured delivery statuses"; none says "invoice", "confirmed" or "free guaranteed" (§3.5).
 
 ### 3.2 New persistence (two additive tables; no change to any existing table)
-**`commercial_notification_events`** — immutable (model pattern of `CommercialBillingReminderEvent`)
-`id uuid` · `business_id` FK (cascade) · `kind` string · `dedupe_key` string · `facts` json · `occurred_at` · `created_at` · **unique(`business_id`, `kind`, `dedupe_key`)** · index(`business_id`, `created_at`).
-**`commercial_notification_deliveries`**
-`id` · `event_id` FK · `channel` (`email` | `in_app`) · `recipient_user_id` nullable · `status` (`pending` | `sent` | `failed` | `suppressed` | `cancelled`) · `attempts` · `next_attempt_at` · `sent_at` · `last_error` (truncated) · `created_at` · **unique(`event_id`, `channel`, `recipient_user_id`)** · index(`status`, `next_attempt_at`).
+**`commercial_notification_events`** — immutable facts (model pattern of `CommercialBillingReminderEvent`); only the columns below, none ever updated
+`id uuid` · `business_id` FK (cascade) · `kind` string · `dedupe_key` string · `facts` json · `occurred_at` · **`generation_mode`** (`observe` | `on`, NOT NULL, fixed at creation — §3.7) · `created_at` · **unique(`business_id`, `kind`, `dedupe_key`)** · index(`business_id`, `created_at`).
+
+**`commercial_notification_deliveries`** — the only mutable table (delivery progress)
+`id uuid` · `event_id` FK (cascade) · `channel` (`email` | `in_app`) · **`recipient_key` string NOT NULL** (§3.2.1) · `recipient_user_id` nullable FK (informational only, **not** part of any unique index) · `status` (§3.8) · `attempts` int · `next_attempt_at` · `claim_token` nullable · `lease_expires_at` nullable · `sent_at` · `last_error` (truncated, no PII) · `suppression_reason` nullable · `created_at`/`updated_at` · **unique(`event_id`, `channel`, `recipient_key`)** · index(`status`, `next_attempt_at`) · index(`status`, `lease_expires_at`).
+
 *Alternative (fewer tables, weaker):* one table with delivery columns — rejected because it makes the event mutable and cannot track several recipients/channels. Rollback = drop both tables (nothing references them).
+
+#### 3.2.1 Recipient uniqueness (corrected)
+**Problem in revision 1:** `unique(event_id, channel, recipient_user_id)` with a nullable `recipient_user_id` does **not** prevent duplicates: in PostgreSQL (default) and SQLite, `NULL`s are distinct in a unique index, so any number of rows with a `NULL` recipient are accepted — exactly the internal-only and no-recipient cases.
+
+**Design:** every delivery row carries a **non-null, deterministic `recipient_key`**, and uniqueness is on `(event_id, channel, recipient_key)` — all three columns `NOT NULL`, so the constraint behaves identically on PostgreSQL and SQLite and needs no partial/expression index, no `NULLS NOT DISTINCT` (PostgreSQL 15+ only) and no engine-specific syntax.
+
+| Delivery case | `channel` | `recipient_key` | `recipient_user_id` | Initial `status` |
+|---|---|---|---|---|
+| An owner with a verified email | `email` | `user:<user uuid>` | the user | `pending` |
+| An owner **without** a verified email | `email` | `user:<user uuid>` | the user | `suppressed` (`suppression_reason = no_verified_email`) |
+| The business has **no** active owner at all | `email` | `no_recipient` | `NULL` | `suppressed` (`no_owner`) — one row, never repeated |
+| In-app notice for the restaurant (owners + managers read the same item) | `in_app` | `business` | `NULL` | `pending` → `sent` immediately (it is the stored event; no external call) |
+| Internal / SuperAdmin-only notice | `email` (internal) or `in_app` | `internal` | `NULL` | `pending` |
+
+Rules: the key is **derived, never random**; recipients are resolved **once, when the event is recorded** and rows are created with `insertOrIgnore` (a replay inserts nothing new). A user who becomes an owner **after** the event is **not** back-filled (no historical sends — §3.7). If an owner's email later changes, the existing row keeps its key; the send step re-reads the *current verified address* and suppresses if it no longer exists. `recipient_user_id` is a convenience join, never a uniqueness input.
+
+**Required tests for this design (SQLite and PostgreSQL):** (a) N parallel workers recording the same event deliveries → exactly one row per `(event, channel, recipient_key)`; (b) the same for the `no_recipient`, `business` and `internal` keys (the cases a nullable column would let through); (c) replaying the whole recorder over history creates zero rows; (d) a business with two owners, one unverified → two rows (`pending`, `suppressed`), no more on replay; (e) an owner added after the event gets no row; (f) the unique index rejects a manual duplicate insert on both engines (proving the constraint, not just the application check); (g) no column of the unique index is nullable (schema assertion).
 
 ### 3.3 Components (smallest set)
 | Component | Role | Reuses |
@@ -212,14 +231,70 @@ No notice contains: an invoice claim for any Meta/AI figure; an estimate present
 | Case | Behaviour |
 |---|---|
 | Event creation fails | logged; the scheduled sweep re-derives and creates it (idempotent) |
-| Mail transport failure | job retries with backoff (**RECOMMENDATION** 1 m, 5 m, 30 m, 2 h, 6 h; `tries` 6) → delivery `failed`, visible to SuperAdmin; the **in-app** notice is unaffected |
-| Worker down / delayed | the sweeper (`commercial:recover-payg-notifications`) picks up `pending`/due deliveries; a notice older than its relevance window (e.g. a D-4 after D-2 passed) is `cancelled`, not sent late |
+| Mail transport failure | transient failure → back to `pending` with the next backoff; at the attempt limit → `failed` (permanent), visible to SuperAdmin; the **in-app** notice is unaffected. Exact transitions: §3.8 |
+| Worker down / delayed | the sweeper (`commercial:recover-payg-notifications`) re-releases expired leases and picks up due `pending` deliveries; a notice older than its relevance window (e.g. a D-4 after D-2 passed) is `cancelled`, not sent late (§3.8) |
 | Recipient has no verified email | `suppressed` (reason recorded); in-app only; SuperAdmin sees the count |
-| Crash after SMTP accepts, before `sent` is stored | one duplicate email is possible (documented, accepted) |
+| Crash after SMTP accepts, before `sent` is stored | **at-least-once** delivery: the lease expires, the delivery is retried and **one duplicate email is possible**. Documented and accepted; mitigated, not eliminated (§3.8.4) |
 | Mail transport misconfigured (`log` mailer in production) | a **startup/readiness check** and a SuperAdmin alert; emails are never marked `sent` for the `log`/`array` mailer in a non-test environment |
 
-### 3.7 Activation and rollout (flags stay OFF)
-`COMMERCIAL_PAYG_NOTIFICATIONS_MODE` = `off` (default, nothing runs) · `observe` (detectors run, events recorded and visible to SuperAdmin; **no email, no owner in-app**) · `on` (deliver). Per-kind kill switches are a RECOMMENDATION. Rollout follows the plan: observe → shadow review of the events against staging data → enable per cohort. This task adds none of it.
+### 3.7 Activation and rollout (flags stay OFF) — observe → on safety (corrected)
+`COMMERCIAL_PAYG_NOTIFICATIONS_MODE` = `off` (default, nothing runs) · `observe` (detectors run, events recorded and visible to SuperAdmin; **no delivery rows for owners, no email, no owner in-app**) · `on` (record and deliver). Per-kind kill switches are a RECOMMENDATION. Rollout follows the plan: observe → shadow review against staging data → enable per cohort. This task adds none of it.
+
+**Prohibition (binding):** events created while the mode was `observe` (or `off`) must **never** be delivered after the mode becomes `on`. Switching the flag must not release a backlog of historical notices ("your trial ends in 2 days" about a trial that ended last week; a "paused" notice for a restaurant that recovered).
+
+**Durable eligibility marker — `generation_mode` on every event (§3.2):**
+1. The detector stamps each event with the mode **in force at the instant it is recorded** (`observe` or `on`); it is part of the immutable event and is **never updated**. There is **no code path that promotes** an `observe` event to `on` (no "release", no backfill command, no flag-driven re-evaluation).
+2. **Only events with `generation_mode = 'on'` ever get delivery rows or in-app visibility to owners.** Observe events appear only in the SuperAdmin shadow view. The delivery creator, the sender job, the sweeper and the in-app API each filter on it independently (defence in depth: a bug in one cannot leak an observe event).
+3. Because the dedupe key is unique per `(business, kind, key)`, a condition already recorded in `observe` is **not re-recorded** as `on` later: after activation, **a notice whose moment passed during observe is simply not sent** (the first owner-visible notice of each kind comes from an occurrence that happens while `on`). This is deliberate and is the price of the prohibition; D-4/D-2 for a restaurant already inside the window at activation is therefore **not** sent late unless the product owner explicitly approves a separate, bounded "activation catch-up" rule (not proposed; not built).
+4. **Flag transitions:** `off → observe` records observe events only; `observe → on` leaves every existing event as `observe` and starts recording `on` events; `on → observe` or `on → off` makes the sender **stop** — pending `on` deliveries are **not** cancelled but are not sent while the mode is not `on`; when the mode returns to `on` each is re-checked for relevance and expires/cancels if stale (§3.8). `on → off → on` therefore cannot create a burst of stale notices.
+5. The sender re-reads the **current** mode before every claim and again before the SMTP call; a mode change mid-run stops further sends within one claim.
+
+---
+
+### 3.8 Delivery state machine (corrected)
+
+#### 3.8.1 States
+| State | Meaning | Terminal? |
+|---|---|---|
+| `pending` | Waiting to be sent: either never attempted, or between retries (`next_attempt_at` says when) | no |
+| `sending` | **Leased** by exactly one worker (`claim_token`, `lease_expires_at`); an external send may be in flight | no |
+| `sent` | The mail transport accepted it (email), or the stored event is visible (in-app) | **yes** |
+| `failed` | Permanent: attempts exhausted or a permanent transport error; kept for SuperAdmin follow-up | **yes** |
+| `cancelled` | No longer relevant before it was sent (condition cleared, relevance window passed, superseded, restaurant suspended/left PAYG) | **yes** |
+| `suppressed` | Deliberately not sent: no verified email, no owner, internal-only, mailer not a real transport in a non-test environment, recipient lost the address | **yes** |
+
+#### 3.8.2 Transitions (every change is a single compare-and-set `UPDATE`; no row is ever "read then written" without the guard)
+| From → To | Trigger | Guard / effect |
+|---|---|---|
+| (new) → `pending` / `suppressed` | recorder (§3.2.1) | `suppressed` rows are created already terminal |
+| `pending` → `sending` | **atomic claim** | see 3.8.3 |
+| `sending` → `sent` | transport accepted | `… SET status='sent', sent_at=now() WHERE id=? AND status='sending' AND claim_token=?` (0 rows = lease was lost: do nothing) |
+| `sending` → `pending` | transient failure (timeout, 4xx/5xx temporary) | `WHERE id=? AND claim_token=?`; set `next_attempt_at = now + backoff(attempts)`, `last_error`, clear the lease |
+| `sending` → `failed` | permanent failure, or `attempts ≥ max` (**RECOMMENDATION** 6, backoff 1 m, 5 m, 30 m, 2 h, 6 h) | `WHERE … claim_token=?`; SuperAdmin-visible |
+| `sending` → `pending` | **lease expired** (worker crashed/hung) | sweeper only, §3.8.5 |
+| `pending` → `cancelled` | relevance check fails | `WHERE id=? AND status='pending'` — **a `sending` delivery is not cancelled** (see 3.8.6) |
+| `pending` → `suppressed` | recipient no longer eligible at send time | `WHERE id=? AND status='pending'` |
+| any terminal → anything | — | **forbidden** (a terminal row never changes) |
+
+#### 3.8.3 Atomic claim, and no transaction held open during the external call
+1. The claim is **one short statement** (or one short transaction that is committed before anything external happens): `UPDATE commercial_notification_deliveries SET status='sending', claim_token=:new_uuid, lease_expires_at=now()+:lease, attempts=attempts+1 WHERE id=:id AND status='pending' AND next_attempt_at <= now() AND (<mode is on>)`. The worker proceeds only if it updated **exactly one row**. To fetch candidates without contention, a worker may first `SELECT … FOR UPDATE SKIP LOCKED` **inside that same short transaction**, claim, and **commit**. PostgreSQL uses `SKIP LOCKED`; SQLite (tests, single-writer) relies on the guarded `UPDATE` alone — the guard, not the lock, is what makes the claim atomic on both engines.
+2. **No database transaction and no row lock is held while talking to SMTP/the mail API.** The sequence is: claim (commit) → re-check relevance and mode (read) → build and **send** (no transaction open) → record the outcome with a new short compare-and-set `UPDATE`. A test asserts `DB::transactionLevel() === 0` at the moment the mail transport is called.
+3. `attempts` is incremented **at claim**, so a crash during the call still counts toward the limit (no infinite crash loop).
+4. The **lease** (`lease_expires_at`) must exceed the transport timeout with margin (**RECOMMENDATION:** SMTP/API timeout ≤ 30 s, lease 5 min) so a slow but healthy send is not reclaimed.
+
+#### 3.8.4 At-least-once delivery and the duplicate-email crash window (documented, accepted)
+Delivery is **at-least-once**, creation is exactly-once. If a worker crashes — or its lease expires while the send is still in flight — **after** the transport accepted the mail but **before** `sent` is stored, the lease expires, the delivery returns to `pending`, and the next worker **sends the same notice again**. The recipient may receive **one duplicate email**. This cannot be removed without transport-level idempotency; the plan accepts it because the alternative (marking `sent` *before* sending) can silently lose a notice, which is worse for billing warnings. Mitigations (not guarantees): a **stable `Message-ID` derived from the delivery id** (clients and many providers collapse identical IDs), the provider idempotency key where the chosen transport offers one (decision D13), a short window by keeping the lease just above the timeout, and compare-and-set on the outcome so a **late finisher cannot overwrite** a newer state. In-app delivery has no such window (it is the stored event).
+
+#### 3.8.5 Lease expiry and worker-crash recovery (the sweeper)
+`commercial:recover-payg-notifications` runs every few minutes and does two idempotent things: (1) `UPDATE … SET status='pending', claim_token=NULL, lease_expires_at=NULL, next_attempt_at=now() WHERE status='sending' AND lease_expires_at < now()` — if `attempts ≥ max` the same statement targets `failed` instead; (2) dispatches due `pending` deliveries whose job was lost. A worker that wakes up after its lease was reclaimed fails its compare-and-set (`claim_token` no longer matches) and **writes nothing**; its email may already have gone out (the duplicate window above).
+
+#### 3.8.6 Cancellation and suppression rules
+- **Relevance is checked twice**: when claiming and immediately before the transport call. If the condition cleared (funds restored, transition superseded, restaurant suspended/left PAYG) or the relevance window passed (e.g. D-4 after D-2 became due), the delivery goes `pending → cancelled` (or `suppressed` when the recipient became ineligible). The event itself is never changed.
+- Once a delivery is `sending`, the send is **not recalled**: cancellation applies to `pending` only. A cancellation decided while a send is in flight takes effect for retries (a failed attempt then goes to `cancelled` instead of back to `pending`).
+- Suppression is a deliberate, recorded outcome, never silent: it carries `suppression_reason` and appears in the SuperAdmin delivery monitor.
+- In non-test environments a delivery is **never marked `sent` through the `log` or `array` mailer**; it becomes `suppressed (mailer_not_configured)` and raises the SuperAdmin alert (§3.6).
+
+**Required tests:** claim concurrency (N workers, one winner) on PostgreSQL and SQLite; claim only when `next_attempt_at ≤ now` and the mode is `on`; `attempts` increments at claim; **no open transaction during the transport call**; success CAS; transient failure → backoff schedule; attempt limit → `failed`; permanent error → `failed` immediately; lease expiry → sweeper re-release; **simulated crash between transport accept and `sent`** → exactly one duplicate on the retry, and the late finisher's CAS writes nothing; cancellation of `pending` (and not of `sending`); relevance re-check before the call; suppression reasons; terminal states immutable; replay of the sweeper changes nothing; a stale `on` delivery is cancelled, not sent, after a flag round-trip.
 
 ---
 
@@ -244,6 +319,28 @@ Suggested values are **RECOMMENDATIONS**, not approvals. "Blocks" = must be deci
 | D13 | Production mail transport, sender identity, rate limits | Ops decision; blocks any email | all email |
 | D14 | Retention of notification events/deliveries | Match Meta capture retention class or 400 days; no PII beyond ids | all |
 
+### 4.1 Decision checklist for the first slice (foundation + trial D-4/D-2/ended)
+
+**Nothing below is approved by this document.** D1–D14 stay **UNAPPROVED**; the checklist only shows which of them would need your sign-off before the first slice can start, and which keep everything else blocked.
+
+| Decision | Needed for the **first trial slice**? | Status |
+|---|---|---|
+| D2 Wording — **trial notices only** (D-4, D-2, ended; funded and unfunded variants; EN + Urdu-ready) | **Yes** | ☐ awaiting approval |
+| D3 Recipients — owners (verified email) for email; owner + manager read-only for in-app | **Yes** | ☐ awaiting approval |
+| D4 Preferences — none in v1 (mandatory billing notices) | **Yes** | ☐ awaiting approval |
+| D5 Trial timing — instant-based; quiet hours; shorter variant when funded | **Yes** | ☐ awaiting approval |
+| D13 Production mail transport, sender identity, idempotency/`Message-ID` support | **Yes** (any email) — can be approved for *observe* without it | ☐ awaiting approval / ops |
+| D14 Retention of events and deliveries | **Yes** | ☐ awaiting approval |
+| Technical approvals: the two tables and `recipient_key` uniqueness (§3.2.1), `generation_mode` observe→on prohibition (§3.7), delivery state machine and at-least-once duplicate window (§3.8), mode flag default `off` | **Yes** | ☐ awaiting approval |
+| D1 Wallet cycle meaning (50/90 %), D12 digest | No — **blocked** | ☒ blocked until decided |
+| D6 Grace length / per-channel policy, D7 "grace ends soon" | No — **blocked** | ☒ blocked |
+| D8 Owner notice of a negative balance | No — **blocked** | ☒ blocked |
+| D9 Meta allowance value, month boundary, owner wording | No — **blocked** | ☒ blocked |
+| D10 Wallet "empty" owner wording | No — **blocked** | ☒ blocked |
+| D11 Top-up outcome notices, claim-age threshold | No — **blocked** | ☒ blocked |
+
+The first slice touches **no money, no lifecycle and no Meta data**: it reads only `trial_ends_at` (and the wallet summary for the funded/unfunded variant of the "ended" notice), so the blocked decisions do not hold it up. Recommended order after approval: observe-mode run first (events only), review, then enable owner delivery — never the reverse.
+
 ---
 
 ## 5. Idempotency and concurrency
@@ -251,8 +348,10 @@ Suggested values are **RECOMMENDATIONS**, not approvals. "Blocks" = must be deci
 | Concern | Design |
 |---|---|
 | Exactly-once events | `insertOrIgnore` on `unique(business_id, kind, dedupe_key)`; detectors are pure functions of authoritative data, so running them twice, in parallel, or after a crash yields the same keys |
-| Parallel schedulers / workers | `withoutOverlapping` + `onOneServer` reduce it; correctness never depends on them (the unique key is the guard). Delivery claim: `UPDATE … SET status='sending' WHERE id = ? AND status='pending'` or `SELECT … FOR UPDATE SKIP LOCKED`, so two workers never send one delivery |
-| Delayed queue | a delivery re-checks its event's **relevance** at send time (still applicable? cancelled?) — a late "grace started" after recovery is `cancelled` |
+| Parallel schedulers / workers | `withoutOverlapping` + `onOneServer` reduce it; correctness never depends on them (the unique key is the guard). Delivery claim: one guarded `UPDATE … SET status='sending', claim_token, lease_expires_at WHERE id=? AND status='pending' AND next_attempt_at<=now()` (optionally with `FOR UPDATE SKIP LOCKED` on PostgreSQL), committed **before** any external call — §3.8.3 |
+| Delayed queue | a delivery re-checks its event's **relevance** and the **current mode** at claim and again before the send — a late "grace started" after recovery is `cancelled`; after a flag round-trip a stale `on` delivery is cancelled, an `observe` event is never delivered (§3.7) |
+| Duplicate deliveries | non-null `recipient_key` + `unique(event_id, channel, recipient_key)` (§3.2.1): replays and parallel recorders insert nothing twice, including the internal / no-recipient / unverified-email rows |
+| Worker crash | lease expiry + sweeper + compare-and-set outcome writes; at-least-once with the documented single-duplicate window (§3.8.4–5) |
 | Race with money | hooks run after commit; detectors only read; **no lock is taken on wallet or lifecycle rows** beyond what `reconcile()` already takes (no new lock order → no deadlock risk; verified by the existing lifecycle concurrency tests staying green) |
 | Wallet oscillation | cycle and episode keys, not timestamps; no re-fire when balance crosses back and forth (T34) |
 | Replay | re-running the whole history creates **zero** new events; a replay tool re-derives and reports differences without sending |
@@ -270,6 +369,7 @@ trial D-4/D-2/ended boundaries (exact second, stale D-4 skipped, funded vs unfun
 **Delivery tests (Mail::fake / Queue::fake):** success, transport failure → backoff → `failed`, crash-window duplicate documented, suppression without verified email, relevance check at send time, `log` mailer in production refused, sweeper recovery of stuck `sending`.
 **PostgreSQL (through the disposable runner):** parallel detector runs → one event per key; parallel workers → one delivery send per row (`SKIP LOCKED`); a wallet change racing a detector run (no deadlock, no false notice); transition hook racing the 5-minute reconcile; migration rollback/re-apply of the two tables (extend `PostgresBillingMigrationRollbackTest`); query-count/index checks at volume (like the PR #112 overhead test: ≤ N statements for 10,000 restaurants, existing indexes).
 **Integration / E2E:** seeded flow trial → D-4 → D-2 → ended → top-up → cycle 50/90 → empty → grace → paused → recovery, asserting exactly the expected events and zero for weekly restaurants; one browser pass of the in-app list (UI-led, honestly classified) and the SuperAdmin delivery monitor.
+**Uniqueness, mode-transition and state-machine tests (added in revision 2):** the seven uniqueness tests of §3.2.1; the **flag-transition matrix** — `off→observe`, `observe→on`, `on→observe`, `on→off→on` each asserting (i) existing `observe` events never get delivery rows or owner visibility, (ii) the sweeper and the sender ignore `observe` events even when forced, (iii) pending `on` deliveries pause while the mode is not `on` and expire/cancel (not burst-send) when it returns, (iv) a condition recorded in `observe` is not re-recorded as `on`; retry and sweeper tests (backoff schedule, attempt limit, lease expiry, repeated sweeper runs are no-ops); and the state-machine list at the end of §3.8.
 **Regression guards:** AI/bot/ordering/wallet/commission suites unchanged (baseline-vs-after JUnit comparison as in PR #112); a test that fails if notification code references a wallet-mutating service.
 
 ---
@@ -280,7 +380,7 @@ Each step is its own small PR, flag off, with its tests; none starts before §4 
 
 | Step | Content | Needs decisions | New/changed files (approx.) | Effort |
 |---|---|---|---|---|
-| 1 | Foundation: 2 migrations, models, recorder, mode flag, relevance/cancel model, delivery job + sweeper, `PaygNoticeMail` shell, read API, SuperAdmin delivery monitor + `BotAlertService` problem | D3, D4, D13, D14 | ~14 files, ~30 tests | 3–4 days |
+| 1 | Foundation: 2 migrations (`recipient_key`, `generation_mode`, lease columns), models, recorder, mode flag, relevance/cancel model, delivery state machine (claim/lease/CAS) + job + sweeper, `PaygNoticeMail` shell, read API, SuperAdmin delivery monitor + `BotAlertService` problem | D3, D4, D13, D14 + the technical approvals of §4.1 | ~16 files, ~45 tests (uniqueness, mode matrix and state machine added) | 4–5 days |
 | 2 | **Trial** D-4/D-2/ended (no financial calculation — lowest risk first) | D2, D5 | ~4 files, ~14 tests | 1–1.5 days |
 | 3 | **Access** grace/pause/recovery from transitions + hooks | D2, D6, D7 | ~4 files, ~16 tests | 1.5–2 days |
 | 4 | **Wallet** cycle reader + 50/90, empty, internal negative | D1, D2, D8, D10, D12 | ~5 files, ~22 tests (+PG parity/race) | 3–4 days |
@@ -289,7 +389,7 @@ Each step is its own small PR, flag off, with its tests; none starts before §4 
 | 7 (optional) | Top-up outcome notices + claim-age internal alert | D11 | ~3 files, ~10 tests | 1 day |
 | — | Staging evidence: real mail transport, observe-mode shadow review, E2E | D13 | — | Phase 11 |
 
-**Total ≈ 14–19 engineering days** across 6–7 PRs. The fastest useful slice is **1 + 2** (≈ 4–5 days): it closes T35 without touching money or the lifecycle.
+**Total ≈ 15–20 engineering days** across 6–7 PRs. The fastest useful slice is **1 + 2** (≈ 5–6 days): it closes T35 without touching money or the lifecycle.
 
 **Explicitly out of scope of this plan:** changing any wallet/commission/lifecycle mutation, the AI/bot stack, customer-facing storefront messages, legacy weekly reminders, activating any billing flag, legacy cohort migration.
 
