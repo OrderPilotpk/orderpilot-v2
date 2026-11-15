@@ -31,6 +31,8 @@ class AppServiceProvider extends ServiceProvider
      */
     public function register(): void
     {
+        $this->app->bind(\App\Domain\CommercialBilling\Notifications\PaygNoticeTransport::class, \App\Domain\CommercialBilling\Notifications\MailPaygNoticeTransport::class);
+
         // Every PostgreSQL connection is opened through the guarded connector (a pass-through outside test contexts).
         $this->app->bind('db.connector.pgsql', fn () => new \App\Support\Testing\GuardedPostgresConnector);
         // Every other driver: in a test environment only in-memory SQLite may be used. Enforced when the connection object is created

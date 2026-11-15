@@ -1,0 +1,31 @@
+<?php
+
+/*
+| B2 PAYG billing notifications (trial notices first). OFF by default: with mode `off` nothing is detected, recorded or sent.
+| `observe` records events (and a recipient snapshot) for SuperAdmin shadow review but creates no delivery and shows nothing to
+| owners; `on` records and delivers. An event recorded in `observe` is NEVER delivered after the mode becomes `on`.
+|
+| Every wording, recipient, timing and transport choice below is a PLACEHOLDER awaiting product approval (plan D2-D5, D13, D14);
+| this configuration does not approve any of them. Real email additionally needs `email_enabled` AND a real mail transport.
+*/
+return [
+    'mode' => env('COMMERCIAL_PAYG_NOTIFICATIONS_MODE', 'off'),
+
+    // No real email until the sender/transport is approved (D13). Off: email deliveries are recorded as suppressed.
+    'email_enabled' => filter_var(env('COMMERCIAL_PAYG_NOTIFICATIONS_EMAIL_ENABLED', false), FILTER_VALIDATE_BOOLEAN),
+
+    // Delivery state machine (plan §3.8). Lease must exceed the transport timeout.
+    'lease_seconds' => (int) env('COMMERCIAL_PAYG_NOTIFICATIONS_LEASE_SECONDS', 300),
+    'max_attempts' => (int) env('COMMERCIAL_PAYG_NOTIFICATIONS_MAX_ATTEMPTS', 6),
+    'backoff_seconds' => [60, 300, 1800, 7200, 21600],
+    'mode_recheck_seconds' => 300,
+    'batch' => 50,
+
+    // Trial notices (plan §3.4 A, instant-based; RECOMMENDED values awaiting D5): D-4 then D-2 before trial_ends_at; the
+    // "ended" notice stays relevant for this many hours after the end and is never sent later.
+    'trial' => [
+        'd4_hours' => 96,
+        'd2_hours' => 48,
+        'ended_relevant_hours' => 72,
+    ],
+];

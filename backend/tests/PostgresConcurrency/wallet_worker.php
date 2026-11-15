@@ -46,8 +46,8 @@ $expected = (int) $expected;
 
 // A job may switch commercial billing settings for its own process (e.g. the Phase 3 commission terms). Only that namespace.
 foreach ((array) ($payload['config'] ?? []) as $key => $value) {
-    if (! str_starts_with((string) $key, 'commercial_billing.')) {
-        fwrite(STDERR, 'Refusing a non-commercial-billing config key.
+    if (! str_starts_with((string) $key, 'commercial_billing.') && ! str_starts_with((string) $key, 'commercial_notifications.')) {
+        fwrite(STDERR, 'Refusing a config key outside the billing / notification namespaces.
 ');
         exit(2);
     }
@@ -257,6 +257,27 @@ try {
             }
 
             return ['reads' => $reads, 'inconsistent' => $inconsistent];
+        })(),
+        // B2: a notification event recorded by many processes at once (config commercial_notifications.mode).
+        'notify_record' => (function () use ($payload) {
+            $event = app(\App\Domain\CommercialBilling\Notifications\PaygNotificationRecorder::class)->record([
+                'business_id' => $payload['business_id'], 'kind' => $payload['kind'], 'dedupe_key' => $payload['dedupe_key'],
+                'occurred_at' => \Carbon\CarbonImmutable::now(), 'facts' => ['trial_ends_at' => $payload['trial_ends_at']],
+            ]);
+
+            return ['event_id' => $event?->id, 'snapshot_hash' => $event ? md5(json_encode($event->facts['recipient_snapshot'] ?? null)) : null];
+        })(),
+        // B2: the whole scheduled pass in many processes; the transport only records a row (nothing is ever sent).
+        'notify_run' => (function () {
+            app()->bind(\App\Domain\CommercialBilling\Notifications\PaygNoticeTransport::class, fn () => new class implements \App\Domain\CommercialBilling\Notifications\PaygNoticeTransport
+            {
+                public function send(\App\Models\CommercialNotificationDelivery $delivery, \App\Models\CommercialNotificationEvent $event, \App\Models\User $recipient, string $businessName): void
+                {
+                    DB::table('notify_worker_sends')->insert(['delivery_id' => $delivery->id, 'at' => now()]);
+                }
+            });
+
+            return app(\App\Domain\CommercialBilling\Notifications\PaygNotificationProcessor::class)->run();
         })(),
         default => throw new InvalidArgumentException('Unknown wallet worker action.'),
     };
