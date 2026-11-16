@@ -107,9 +107,12 @@ class BotAlertService
         // Meta allowance: SuperAdmin-INTERNAL only for OrderPilot-billed numbers, and evidence-gap problems (unknown billing owner,
         // unresolved WABA timezone, owner change, unreliable classification...). Read-only; never reaches a restaurant.
         try {
-            if (\App\Domain\CommercialBilling\Notifications\NotificationMode::isOn() && \App\Domain\CommercialBilling\Notifications\MetaAllowanceNoticeDetector::enabled()) {
-                $meta = app(\App\Domain\CommercialBilling\Notifications\MetaAllowanceNoticeDetector::class)->detect(\Carbon\CarbonImmutable::now());
-                $problems += $meta['internal'] + $meta['gaps'];
+            // OBSERVE is enough for these INTERNAL diagnostics (supervised review before any owner communication); OFF reports nothing.
+            if (\App\Domain\CommercialBilling\Notifications\NotificationMode::current() !== 'off' && \App\Domain\CommercialBilling\Notifications\MetaAllowanceNoticeDetector::enabled()) {
+                // Reuse the scheduled pass's result when it is fresh; otherwise compute it once here.
+                $meta = \Illuminate\Support\Facades\Cache::get(\App\Domain\CommercialBilling\Notifications\MetaAllowanceNoticeDetector::DIAGNOSTICS_CACHE_KEY)
+                    ?? app(\App\Domain\CommercialBilling\Notifications\MetaAllowanceNoticeDetector::class)->detect(\Carbon\CarbonImmutable::now());
+                $problems += ($meta['internal'] ?? []) + ($meta['gaps'] ?? []);
             }
         } catch (\Throwable $e) {
             Log::warning('Meta allowance monitoring failed; the other alerts are unaffected.', ['error' => mb_substr($e->getMessage(), 0, 200)]);

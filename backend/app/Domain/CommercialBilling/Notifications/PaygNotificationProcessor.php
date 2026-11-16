@@ -6,6 +6,7 @@ use App\Models\Business;
 use App\Models\BusinessBillingMode;
 use App\Models\CommercialNotificationEvent;
 use Carbon\CarbonImmutable;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Throwable;
@@ -95,7 +96,10 @@ final class PaygNotificationProcessor
         // Meta allowance notices: customer events only for a fully proven restaurant_direct period; everything else is internal or a gap.
         if (MetaAllowanceNoticeDetector::enabled()) {
             try {
-                foreach ($this->meta->detect($now)['drafts'] as $draft) {
+                $meta = $this->meta->detect($now);
+                // Share the SuperAdmin diagnostics with the alert service for a few minutes so it does not repeat this scan.
+                Cache::put(MetaAllowanceNoticeDetector::DIAGNOSTICS_CACHE_KEY, ['internal' => $meta['internal'], 'gaps' => $meta['gaps']], now()->addMinutes(15));
+                foreach ($meta['drafts'] as $draft) {
                     if ($this->recorder->record($draft) !== null) {
                         $stats['meta_events']++;
                     }

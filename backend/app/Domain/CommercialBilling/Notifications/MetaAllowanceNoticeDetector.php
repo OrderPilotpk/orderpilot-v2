@@ -2,6 +2,7 @@
 
 namespace App\Domain\CommercialBilling\Notifications;
 
+use App\Domain\CommercialBilling\Access\BusinessAccessPolicy;
 use App\Domain\WhatsApp\Billing\WhatsAppBillingOwnershipService;
 use App\Domain\WhatsApp\Billing\WhatsAppUsageLedger;
 use App\Models\Business;
@@ -11,6 +12,9 @@ use App\Models\WhatsAppMessageBillingEvent;
 use App\Models\WhatsAppNumberBillingOwner;
 use Carbon\CarbonImmutable;
 use DateTimeZone;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
+use Throwable;
 
 /**
  * Meta service-message allowance notices at 80 % and 100 % (decision D9). READ ONLY: it reads the signed Meta status evidence
@@ -21,16 +25,20 @@ use DateTimeZone;
  * tier of 1,000 delivered service messages per month, and it resets at 12am in the MESSAGING ACCOUNT TIMEZONE. The configured
  * allowance (services.meta.free_service_messages_per_number_month) is a reference, not Meta's invoice.
  *
- * FAIL CLOSED (no customer notice and no invented period) unless ALL of these are proven:
+ * FAIL CLOSED (no customer notice and no invented period) unless ALL of these are proven, both when the notice is recorded and again
+ * when it is delivered or listed:
  *  - Meta billing capture is on and the period is covered by retained evidence;
  *  - the number maps to exactly one WABA, and that WABA has an operator-attested IANA timezone
- *    (commercial_notifications.meta.waba_timezones). The repository stores NO WABA timezone, and Meta documents `timezone_id` as an
- *    opaque id (not an IANA name), so no timezone is ever derived from UTC, the restaurant or the server;
- *  - the effective-dated billing owner is `restaurant_direct` for the WHOLE billing period (no change inside it, no other
- *    restaurant ever recorded for the number);
- *  - the service-message classification is reliable (no conflicting/unknown category could change a threshold).
- * `orderpilot`-billed numbers produce SuperAdmin-internal problems only; `unknown` owners and any unresolved evidence produce a
- * SuperAdmin evidence-gap problem only. Current-period usage is always described as incomplete. Wording is PROVISIONAL.
+ *    (commercial_notifications.meta.waba_timezones, empty by default). The repository stores NO WABA timezone and Meta documents
+ *    `timezone_id` as an opaque id, so no timezone is ever derived from UTC, the restaurant or the server;
+ *  - the effective-dated billing owner is `restaurant_direct` for the WHOLE billing period;
+ *  - the service-message classification is reliable (nothing conflicting/unknown could change a threshold);
+ *  - the restaurant is an approved, active PAYG restaurant (checked BEFORE any event is recorded).
+ * `orderpilot`-billed numbers produce SuperAdmin-internal problems only; every evidence gap is a bounded, aggregated SuperAdmin
+ * DIAGNOSTIC (never a Meta charge). Current-period usage is always incomplete. Wording is PROVISIONAL.
+ *
+ * Cost: the evidence is read once per restaurant and billing period (not once per number); connections, ownership and businesses are
+ * loaded in one query each. A failure for one number is isolated and reported as a gap.
  */
 final class MetaAllowanceNoticeDetector
 {
@@ -40,9 +48,19 @@ final class MetaAllowanceNoticeDetector
 
     public const KINDS = [self::A80, self::A100];
 
+    public const DIAGNOSTICS_CACHE_KEY = 'payg_meta_diagnostics_v1';
+
     private const WINDOW_DAYS = 35;
 
-    public function __construct(private readonly WhatsAppUsageLedger $ledger, private readonly WhatsAppBillingOwnershipService $owners) {}
+    private const SAMPLE = 5;
+
+    private const MAX_INTERNAL = 50;
+
+    public function __construct(
+        private readonly WhatsAppUsageLedger $ledger,
+        private readonly WhatsAppBillingOwnershipService $owners,
+        private readonly BusinessAccessPolicy $access,
+    ) {}
 
     public static function enabled(): bool
     {
@@ -65,153 +83,278 @@ final class MetaAllowanceNoticeDetector
         return ['start' => $localStart->utc(), 'end' => $localStart->addMonth()->startOfMonth()->utc(), 'timezone' => $zone];
     }
 
+    /** At or above the percent threshold of the allowance, by integer comparison only. */
+    private static function met(int $count, int $allowance, int $percent): bool
+    {
+        return $count * 100 >= $allowance * $percent;
+    }
+
     /**
+     * One full evaluation: customer drafts, SuperAdmin-internal problems and bounded diagnostics (gaps, aggregated by reason).
+     *
      * @return array{drafts: list<array<string, mixed>>, gaps: array<string, string>, internal: array<string, string>}
      */
     public function detect(CarbonImmutable $now): array
     {
         $out = ['drafts' => [], 'gaps' => [], 'internal' => []];
+        $byReason = [];
+        $note = function (string $reason, string $subject) use (&$byReason): void {
+            $byReason[$reason][] = $subject;
+        };
+
         if (! (bool) config('services.meta.billing_capture_enabled', false)) {
-            return $out;   // capture off: nothing is eligible
+            $connected = $this->connectedNumbers();
+            if ($connected > 0) {
+                $note('capture_disabled', "{$connected} connected number(s)");
+            }
+            $this->aggregate($byReason, $out);
+
+            return $out;
         }
         $allowance = $this->ledger->allowancePerNumberMonth();
         if ($allowance < 1) {
             return $out;
         }
-        $candidates = WhatsAppMessageBillingEvent::withoutGlobalScopes()->whereIn('status', ['delivered', 'read'])
-            ->where(fn ($q) => $q->where('provider_status_at', '>=', $now->subDays(self::WINDOW_DAYS))->orWhere(fn ($r) => $r->whereNull('provider_status_at')->where('received_at', '>=', $now->subDays(self::WINDOW_DAYS))))
-            ->distinct()->orderBy('business_id')->orderBy('phone_number_id')->get(['business_id', 'phone_number_id']);
 
-        foreach ($candidates as $c) {
-            $this->evaluate((string) $c->business_id, (string) $c->phone_number_id, $now, $allowance, $out);
+        $since = $now->subDays(self::WINDOW_DAYS);
+        $candidates = WhatsAppMessageBillingEvent::withoutGlobalScopes()->whereIn('status', ['delivered', 'read'])
+            ->where(fn ($q) => $q->where('provider_status_at', '>=', $since)->orWhere(fn ($r) => $r->whereNull('provider_status_at')->where('received_at', '>=', $since)))
+            ->distinct()->orderBy('business_id')->orderBy('phone_number_id')->get(['business_id', 'phone_number_id'])
+            ->map(fn ($c) => [(string) $c->business_id, (string) $c->phone_number_id])->all();
+
+        $assessments = $this->analyse($candidates, $now, $allowance);
+        $businesses = Business::withoutGlobalScopes()->whereIn('id', array_unique(array_column($candidates, 0)) ?: ['-'])->get()->keyBy(fn ($b) => (string) $b->id);
+        $internal = 0;
+        foreach ($candidates as [$businessId, $phone]) {
+            $a = $assessments[$businessId.'|'.$phone];
+            if ($a['status'] === 'gap') {
+                $note($a['reason'], $phone);
+
+                continue;
+            }
+            $service = $a['service'];
+            $crossed = array_filter([80 => self::met($service, $allowance, 80), 100 => self::met($service, $allowance, 100)]);
+            if ($crossed === []) {
+                continue;
+            }
+            $start = $a['period']['start'];
+            if ($a['owner'] !== WhatsAppNumberBillingOwner::OWNER_RESTAURANT_DIRECT) {
+                foreach (array_keys($crossed) as $percent) {
+                    if (++$internal <= self::MAX_INTERNAL) {
+                        $out['internal']["payg_meta_internal:{$phone}:{$start->getTimestamp()}:{$percent}"] = "OrderPilot-billed WhatsApp number {$phone} (restaurant {$businessId}) has {$service} delivered service messages in the current Meta billing month (reference {$percent}% of {$allowance}). Diagnostic only: evidence is incomplete until the month ends and Meta's own billing is authoritative.";
+                    }
+                }
+
+                continue;
+            }
+            $business = $businesses[$businessId] ?? null;
+            if ($business === null || ! $this->eligible($business)) {
+                continue;   // ineligible restaurants never get a customer event (checked before the recorder is ever reached)
+            }
+            $label = "{$phone}|".$start->getTimestamp();
+            $facts = [
+                'phone_number_id' => $phone, 'billing_owner' => $a['owner'], 'period_start' => $start->toIso8601String(), 'period_end' => $a['period']['end']->toIso8601String(),
+                'waba_timezone' => $a['period']['timezone'], 'timezone' => $a['period']['timezone'], 'allowance' => $allowance, 'observed_service_messages' => $service,
+                'incomplete' => $a['coverage'] !== WhatsAppUsageLedger::COVERAGE_COMPLETE,
+            ];
+            foreach (array_keys($crossed) as $percent) {
+                $draftFacts = $facts + ['threshold_percent' => $percent];
+                // Both thresholds first seen together: one combined notification, as for the wallet thresholds.
+                if ($percent === 80 && isset($crossed[100]) && ! CommercialNotificationEvent::query()->where(['business_id' => $businessId, 'kind' => self::A80, 'dedupe_key' => $label])->exists()) {
+                    $draftFacts['combined_into'] = self::A100;
+                }
+                $out['drafts'][] = ['business_id' => $businessId, 'kind' => $percent === 100 ? self::A100 : self::A80, 'dedupe_key' => $label, 'facts' => $draftFacts, 'occurred_at' => $now];
+            }
         }
+
+        // Connected numbers that have no delivered evidence at all in the window (bounded: a count and a short sample).
+        [$silent, $sample] = $this->silentNumbers($since);
+        if ($silent > 0) {
+            $note('no_delivered_evidence', implode(', ', $sample).($silent > count($sample) ? ' (+'.($silent - count($sample)).' more)' : ''));
+        }
+        $this->aggregate($byReason, $out);
 
         return $out;
     }
 
-    /** @param  array{drafts: list<array<string, mixed>>, gaps: array<string, string>, internal: array<string, string>}  $out */
-    private function evaluate(string $businessId, string $phone, CarbonImmutable $now, int $allowance, array &$out): void
+    /**
+     * Evaluates many (business, phone) pairs with a bounded number of queries: businesses, connections and ownership history in one
+     * query each, coverage once per period, and the evidence once per (restaurant, period). A failing number or period is isolated.
+     *
+     * @param  list<array{0: string, 1: string}>  $pairs
+     * @return array<string, array<string, mixed>> keyed "business|phone": ['status' => 'gap', 'reason' => ...] or ['status' => 'ok', owner, period, coverage, service]
+     */
+    private function analyse(array $pairs, CarbonImmutable $now, int $allowance): array
     {
-        $gap = function (string $reason) use (&$out, $businessId, $phone): void {
-            $out['gaps']["payg_meta_gap:{$phone}:{$reason}"] = "Meta allowance notice suppressed for WhatsApp number {$phone} of restaurant {$businessId}: {$reason}.";
-        };
-
-        $wabas = WhatsAppConnection::withoutGlobalScopes()->where('business_id', $businessId)
-            ->where(fn ($q) => $q->where('meta_phone_number_id', $phone)->orWhere('phone_number_id', $phone))->pluck('meta_waba_id')->filter()->unique()->values();
-        if ($wabas->count() !== 1) {
-            $gap($wabas->isEmpty() ? 'waba_unresolved' : 'waba_ambiguous');
-
-            return;
+        $results = [];
+        if ($pairs === []) {
+            return $results;
         }
-        $period = $this->period((string) $wabas[0], $now);
-        if ($period === null) {
-            $gap('waba_timezone_unresolved');
+        $businessIds = array_values(array_unique(array_column($pairs, 0)));
+        $phones = array_values(array_unique(array_column($pairs, 1)));
+        $connections = WhatsAppConnection::withoutGlobalScopes()->whereIn('business_id', $businessIds)->get(['business_id', 'meta_phone_number_id', 'phone_number_id', 'meta_waba_id'])->groupBy('business_id');
+        $history = WhatsAppNumberBillingOwner::query()->whereIn('phone_number_id', $phones)->orderBy('effective_from')->get()->groupBy('phone_number_id');
+        $coverage = [];
+        $groups = [];
 
-            return;
+        foreach ($pairs as [$businessId, $phone]) {
+            $key = $businessId.'|'.$phone;
+            try {
+                if ($phone === '' || mb_strlen($phone) > 64) {
+                    $results[$key] = ['status' => 'gap', 'reason' => 'malformed_phone_number_id'];
+
+                    continue;
+                }
+                $wabas = ($connections[$businessId] ?? collect())->filter(fn ($c) => (string) $c->meta_phone_number_id === $phone || (string) $c->phone_number_id === $phone)
+                    ->pluck('meta_waba_id')->filter()->unique()->values();
+                if ($wabas->count() !== 1) {
+                    $results[$key] = ['status' => 'gap', 'reason' => $wabas->isEmpty() ? 'waba_unresolved' : 'waba_ambiguous'];
+
+                    continue;
+                }
+                $period = $this->period((string) $wabas[0], $now);
+                if ($period === null) {
+                    $results[$key] = ['status' => 'gap', 'reason' => 'waba_timezone_unresolved'];
+
+                    continue;
+                }
+                $records = $history[$phone] ?? collect();
+                if ($records->contains(fn (WhatsAppNumberBillingOwner $r) => (string) $r->business_id !== $businessId)) {
+                    $results[$key] = ['status' => 'gap', 'reason' => 'owner_attribution_ambiguous'];
+
+                    continue;
+                }
+                if ($records->contains(fn (WhatsAppNumberBillingOwner $r) => $r->effective_from->greaterThan($period['start']) && $r->effective_from->lessThanOrEqualTo($now))) {
+                    $results[$key] = ['status' => 'gap', 'reason' => 'owner_changed_in_period'];
+
+                    continue;
+                }
+                $owner = WhatsAppNumberBillingOwner::OWNER_UNKNOWN;
+                foreach ($records as $r) {
+                    if ($r->effective_from->lessThanOrEqualTo($period['start'])) {
+                        $owner = $r->owner;
+                    }
+                }
+                if ($owner === WhatsAppNumberBillingOwner::OWNER_UNKNOWN) {
+                    $results[$key] = ['status' => 'gap', 'reason' => 'billing_owner_unknown'];
+
+                    continue;
+                }
+                $span = $period['start']->getTimestamp().'-'.$period['end']->getTimestamp();
+                $coverage[$span] ??= $this->ledger->coverage($period['start'], $period['end'])['status'];
+                if (! in_array($coverage[$span], [WhatsAppUsageLedger::COVERAGE_PERIOD_IN_PROGRESS, WhatsAppUsageLedger::COVERAGE_COMPLETE], true)) {
+                    $results[$key] = ['status' => 'gap', 'reason' => 'evidence_'.$coverage[$span]];
+
+                    continue;
+                }
+                $groups[$businessId.'|'.$span]['period'] = $period;
+                $groups[$businessId.'|'.$span]['business'] = $businessId;
+                $groups[$businessId.'|'.$span]['pairs'][] = [$key, $phone, $owner, $coverage[$span]];
+            } catch (Throwable $e) {
+                $results[$key] = ['status' => 'gap', 'reason' => 'evaluation_failed'];
+                Log::warning('Meta allowance evaluation failed for one number; the others are unaffected.', ['phone_number_id' => mb_substr($phone, 0, 64), 'error' => mb_substr($e->getMessage(), 0, 160)]);
+            }
         }
-        [$start, $end] = [$period['start'], $period['end']];
 
-        $history = $this->owners->history($phone);
-        if ($history->contains(fn (WhatsAppNumberBillingOwner $r) => (string) $r->business_id !== $businessId)) {
-            $gap('owner_attribution_ambiguous');
+        foreach ($groups as $g) {
+            try {
+                $tally = [];
+                foreach ($this->ledger->deliveredMessages($g['period']['start'], $g['period']['end'], $g['business']) as $m) {
+                    $slot = &$tally[$m['phone_number_id']];
+                    $slot ??= ['service' => 0, 'unreliable' => 0];
+                    if ($m['category'] === 'service') {
+                        $slot['service']++;
+                    } elseif (in_array($m['category'], ['conflicting', 'unknown'], true) || $m['conflicts'] !== []) {
+                        $slot['unreliable']++;
+                    }
+                    unset($slot);
+                }
+            } catch (Throwable $e) {
+                foreach ($g['pairs'] as [$key]) {
+                    $results[$key] = ['status' => 'gap', 'reason' => 'evaluation_failed'];
+                }
+                Log::warning('Meta allowance evidence read failed for one restaurant period; the others are unaffected.', ['business_id' => $g['business'], 'error' => mb_substr($e->getMessage(), 0, 160)]);
 
-            return;
-        }
-        if ($history->contains(fn (WhatsAppNumberBillingOwner $r) => $r->effective_from->greaterThan($start) && $r->effective_from->lessThanOrEqualTo($now))) {
-            $gap('owner_changed_in_period');
-
-            return;
-        }
-        $owner = $this->owners->resolver([$phone])($phone, $start);
-        if ($owner === WhatsAppNumberBillingOwner::OWNER_UNKNOWN) {
-            $gap('billing_owner_unknown');
-
-            return;
-        }
-        $coverage = $this->ledger->coverage($start, $end);
-        if (! in_array($coverage['status'], [WhatsAppUsageLedger::COVERAGE_PERIOD_IN_PROGRESS, WhatsAppUsageLedger::COVERAGE_COMPLETE], true)) {
-            $gap('evidence_'.$coverage['status']);
-
-            return;
-        }
-
-        $service = 0;
-        $unreliable = 0;
-        foreach ($this->ledger->deliveredMessages($start, $end, $businessId) as $m) {
-            if ($m['phone_number_id'] !== $phone) {
                 continue;
             }
-            if ($m['category'] === 'service') {
-                $service++;
-            } elseif (in_array($m['category'], ['conflicting', 'unknown'], true) || $m['conflicts'] !== []) {
-                $unreliable++;
+            foreach ($g['pairs'] as [$key, $phone, $owner, $coverageStatus]) {
+                $service = $tally[$phone]['service'] ?? 0;
+                $unreliable = $tally[$phone]['unreliable'] ?? 0;
+                // Messages whose category is conflicting/unknown could be service messages: if they could change which threshold is
+                // crossed, the classification is not reliable enough.
+                $maybe80 = self::met($service + $unreliable, $allowance, 80) && ! self::met($service, $allowance, 80);
+                $maybe100 = $service + $unreliable >= $allowance && $service < $allowance;
+                $results[$key] = $unreliable > 0 && ($maybe80 || $maybe100)
+                    ? ['status' => 'gap', 'reason' => 'service_classification_unreliable']
+                    : ['status' => 'ok', 'owner' => $owner, 'period' => $g['period'], 'coverage' => $coverageStatus, 'service' => $service];
             }
         }
-        $at80 = fn (int $n) => $n * 100 >= $allowance * 80;
-        // Messages whose category is conflicting/unknown could be service messages: if they could change which threshold is crossed,
-        // the classification is not reliable enough for a customer notice.
-        $maybe80 = $at80($service + $unreliable) && ! $at80($service);
-        $maybe100 = $service + $unreliable >= $allowance && $service < $allowance;
-        if ($unreliable > 0 && ($maybe80 || $maybe100)) {
-            $gap('service_classification_unreliable');
 
-            return;
-        }
+        return $results;
+    }
 
-        $crossed = array_filter([80 => $at80($service), 100 => $service >= $allowance]);
-        if ($crossed === []) {
-            return;
-        }
-        $label = "{$phone}|".$start->getTimestamp();
-        if ($owner !== WhatsAppNumberBillingOwner::OWNER_RESTAURANT_DIRECT) {
-            // orderpilot-billed: SuperAdmin-internal only, one problem per number, period and threshold.
-            foreach (array_keys($crossed) as $percent) {
-                $out['internal']["payg_meta_internal:{$phone}:{$start->getTimestamp()}:{$percent}"] = "OrderPilot-billed WhatsApp number {$phone} (restaurant {$businessId}) has {$service} delivered service messages in the current Meta billing month (reference {$percent}% of {$allowance}). Evidence is incomplete until the month ends; Meta's own billing is authoritative.";
-            }
+    private function eligible(Business $business): bool
+    {
+        return $this->access->isPrepaid($business) && ($business->approval_status ?? 'approved') === 'approved' && (bool) $business->is_active;
+    }
 
-            return;
-        }
+    private function connectedNumbers(): int
+    {
+        return WhatsAppConnection::withoutGlobalScopes()->where('transport', 'meta_cloud')->whereNotNull('meta_phone_number_id')->count();
+    }
 
-        $facts = [
-            'phone_number_id' => $phone, 'billing_owner' => $owner, 'period_start' => $start->toIso8601String(), 'period_end' => $end->toIso8601String(),
-            'waba_timezone' => $period['timezone'], 'timezone' => $period['timezone'], 'allowance' => $allowance, 'observed_service_messages' => $service,
-            'incomplete' => $coverage['status'] !== WhatsAppUsageLedger::COVERAGE_COMPLETE,
-        ];
-        $existing100 = isset($crossed[100]);
-        foreach (array_keys($crossed) as $percent) {
-            $kind = $percent === 100 ? self::A100 : self::A80;
-            $draftFacts = $facts + ['threshold_percent' => $percent];
-            // Both thresholds first seen together: one combined notification, as for the wallet thresholds.
-            if ($percent === 80 && $existing100 && ! CommercialNotificationEvent::query()->where(['business_id' => $businessId, 'kind' => self::A80, 'dedupe_key' => $label])->exists()) {
-                $draftFacts['combined_into'] = self::A100;
-            }
-            $out['drafts'][] = ['business_id' => $businessId, 'kind' => $kind, 'dedupe_key' => $label, 'facts' => $draftFacts, 'occurred_at' => $now];
+    /** @return array{0: int, 1: list<string>} the count of connected numbers with no delivered evidence since $since, and a short sample */
+    private function silentNumbers(CarbonImmutable $since): array
+    {
+        $q = WhatsAppConnection::withoutGlobalScopes()->where('transport', 'meta_cloud')->whereNotNull('meta_phone_number_id')
+            ->whereNotExists(fn ($e) => $e->select(DB::raw(1))->from('whatsapp_message_billing_events as w')->whereColumn('w.phone_number_id', 'whatsapp_connections.meta_phone_number_id')
+                ->whereIn('w.status', ['delivered', 'read'])->where(fn ($t) => $t->where('w.provider_status_at', '>=', $since)->orWhere(fn ($r) => $r->whereNull('w.provider_status_at')->where('w.received_at', '>=', $since))));
+
+        return [(clone $q)->count(), (clone $q)->orderBy('meta_phone_number_id')->limit(self::SAMPLE)->pluck('meta_phone_number_id')->map(fn ($p) => (string) $p)->all()];
+    }
+
+    /**
+     * One bounded SuperAdmin problem per reason (not per number), clearly marked as a diagnostic and not a Meta charge.
+     *
+     * @param  array<string, list<string>>  $byReason
+     * @param  array{drafts: list<array<string, mixed>>, gaps: array<string, string>, internal: array<string, string>}  $out
+     */
+    private function aggregate(array $byReason, array &$out): void
+    {
+        foreach ($byReason as $reason => $subjects) {
+            $sample = array_slice($subjects, 0, self::SAMPLE);
+            $more = count($subjects) - count($sample);
+            $out['gaps']["payg_meta_gap:{$reason}"] = "Meta allowance diagnostics ({$reason}): ".implode(', ', $sample).($more > 0 ? " (+{$more} more)" : '').'. No customer notice is sent for these numbers; this is a billing-evidence gap, not a Meta charge.';
         }
     }
 
     /** Whether a recorded notice still describes the present (a stale notice is cancelled, never sent late). */
     public function stillRelevant(CommercialNotificationEvent $event, Business $business, CarbonImmutable $now): bool
     {
-        if (! (bool) config('services.meta.billing_capture_enabled', false)) {
+        if (! (bool) config('services.meta.billing_capture_enabled', false) || ! $this->eligible($business)) {
             return false;
         }
         $facts = $event->facts;
         $phone = (string) ($facts['phone_number_id'] ?? '');
+        $percent = (int) ($facts['threshold_percent'] ?? 0);
         $start = isset($facts['period_start']) ? CarbonImmutable::parse($facts['period_start']) : null;
         $end = isset($facts['period_end']) ? CarbonImmutable::parse($facts['period_end']) : null;
-        if ($phone === '' || $start === null || $end === null || $now->greaterThanOrEqualTo($end) || $now->lessThan($start)) {
+        if ($phone === '' || ! in_array($percent, [80, 100], true) || $start === null || $end === null || $now->greaterThanOrEqualTo($end) || $now->lessThan($start)) {
             return false;
         }
-        $wabas = WhatsAppConnection::withoutGlobalScopes()->where('business_id', $business->id)
-            ->where(fn ($q) => $q->where('meta_phone_number_id', $phone)->orWhere('phone_number_id', $phone))->pluck('meta_waba_id')->filter()->unique()->values();
-        $period = $wabas->count() === 1 ? $this->period((string) $wabas[0], $now) : null;
-        if ($period === null || ! $period['start']->equalTo($start) || ! $period['end']->equalTo($end)) {
-            return false;   // the timezone proof or the billing month changed
+        // The allowance the notice quotes must still be the configured one.
+        $allowance = $this->ledger->allowancePerNumberMonth();
+        if ($allowance < 1 || $allowance !== (int) ($facts['allowance'] ?? 0)) {
+            return false;
         }
-        $history = $this->owners->history($phone);
+        // Recompute EVERYTHING from the current evidence: WABA-local period, stable direct ownership, coverage, classification reliability
+        // and the delivered SERVICE count. New legitimate usage only raises the count (the notice stays valid); contradictory evidence
+        // that lowers it, or makes it unreliable, cancels the notice. Nothing historical is modified.
+        $a = $this->analyse([[(string) $business->id, $phone]], $now, $allowance)[(string) $business->id.'|'.$phone] ?? ['status' => 'gap'];
 
-        return ! $history->contains(fn (WhatsAppNumberBillingOwner $r) => (string) $r->business_id !== (string) $business->id)
-            && ! $history->contains(fn (WhatsAppNumberBillingOwner $r) => $r->effective_from->greaterThan($start) && $r->effective_from->lessThanOrEqualTo($now))
-            && $this->owners->resolver([$phone])($phone, $now) === WhatsAppNumberBillingOwner::OWNER_RESTAURANT_DIRECT;
+        return $a['status'] === 'ok'
+            && $a['owner'] === WhatsAppNumberBillingOwner::OWNER_RESTAURANT_DIRECT
+            && $a['period']['start']->equalTo($start) && $a['period']['end']->equalTo($end)
+            && self::met($a['service'], $allowance, $percent);
     }
 }
