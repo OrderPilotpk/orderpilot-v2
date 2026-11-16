@@ -6,7 +6,6 @@ use App\Domain\CommercialBilling\Access\BusinessAccessPolicy;
 use App\Domain\CommercialBilling\Wallet\WalletService;
 use App\Models\Business;
 use App\Models\CommercialNotificationEvent;
-use App\Models\WalletTransaction;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
 
@@ -15,13 +14,16 @@ use Illuminate\Support\Facades\DB;
  * it only SELECTs from the ledger and the wallet and never writes a financial row; the recorder writes the notification event.
  * A negative wallet balance (D8) is SuperAdmin-internal only and is NOT detected here (see BotAlertService).
  *
- * Funding cycle (D1): every verified top-up credit starts a cycle; the denominator is the spendable balance right after that
- * credit (balance minus holds). Spending = settled debits (commission and add-ons) minus reversals of debits since that credit;
- * OPEN HOLDS ARE NOT SPENDING. Thresholds use integer arithmetic (spent * 100 >= denominator * percent). Each threshold fires once
- * per cycle (dedupe key = the credit transaction id), a refund never re-arms it, and a newer top-up closes the cycle: only the
- * latest cycle is evaluated and a closed cycle's notice is stale. A zero or negative denominator, or a reversed credit, gives no
- * notice. One ledger row that crosses both thresholds is recorded as two logical events, the 50 % one marked `combined_into` the
- * 90 % one, which is the only one delivered (D12).
+ * Funding cycle (D1): every verified top-up credit starts a cycle; the denominator is the TOTAL spendable balance (balance minus
+ * holds) right after that credit, including any funds the restaurant already had, not the top-up amount alone. Spending = settled
+ * debits (commission and add-ons) minus reversals of debits since that credit; OPEN HOLDS ARE NOT SPENDING. Thresholds use integer
+ * arithmetic (spent * 100 >= denominator * percent). Each threshold fires once per cycle (dedupe key = the credit transaction id),
+ * a refund never re-arms it, and a newer top-up closes the cycle: only the latest cycle is evaluated and a closed cycle's notice
+ * is stale. A zero or negative denominator, or a reversed credit, gives no notice. One ledger row that crosses both thresholds is
+ * recorded as two logical events, the 50 % one marked `combined_into` the 90 % one, which is the only one delivered (D12).
+ *
+ * Chronology: rows are ordered by LedgerChronology (second + the ledger's own balance chain), never by id. If the order of
+ * same-second rows is not identified, or does not change the outcome, the restaurant fails closed (LedgerOrderUnresolved).
  *
  * The wording is PROVISIONAL (T34 copy is not approved) and the whole wallet-notice feature is behind its own switch.
  */
@@ -37,6 +39,8 @@ final class WalletNoticeDetector
 
     private const THRESHOLD_KIND = [50 => self::SPEND_50, 90 => self::SPEND_90];
 
+    private const MAX_COMBINATIONS = 64;
+
     public function __construct(private readonly BusinessAccessPolicy $access, private readonly WalletService $wallet) {}
 
     public static function enabled(): bool
@@ -46,6 +50,8 @@ final class WalletNoticeDetector
 
     /**
      * @return list<array{business_id: string, kind: string, dedupe_key: string, facts: array<string, mixed>, occurred_at: CarbonImmutable}>
+     *
+     * @throws LedgerOrderUnresolved
      */
     public function detect(Business $business, CarbonImmutable $now): array
     {
@@ -65,75 +71,124 @@ final class WalletNoticeDetector
         return $this->access->isPrepaid($business) && ($business->approval_status ?? 'approved') === 'approved' && (bool) $business->is_active;
     }
 
-    /** The latest verified top-up credit, or null (also null when that credit was itself reversed: no valid cycle). */
-    private function currentCredit(string $businessId): ?WalletTransaction
+    /**
+     * The current funding cycle, or null (no valid cycle: no credit, credit reversed, denominator not positive).
+     *
+     * @return array{credit_id: string, credit_at: string, denominator: int, crossings: array<int, string>, combined: bool}|null
+     *
+     * @throws LedgerOrderUnresolved
+     */
+    private function cycle(string $businessId): ?array
     {
-        $credit = WalletTransaction::withoutGlobalScopes()->where('business_id', $businessId)->where('type', WalletTransaction::TYPE_CREDIT)
-            ->where('source_type', WalletService::SOURCE_TOPUP)->orderByDesc('created_at')->orderByDesc('id')->first();
+        $latest = DB::table('wallet_transactions')->where('business_id', $businessId)->where('type', 'credit')->where('source_type', WalletService::SOURCE_TOPUP)->max('created_at');
+        if ($latest === null) {
+            return null;
+        }
+        // Newest group first; every row from the latest top-up's second onward, each second with all its valid orders.
+        $groups = array_reverse(LedgerChronology::groupsDescending($businessId, (string) $latest));
+        $combinations = array_reduce($groups, fn (int $n, array $g) => $n * count($g['orderings']), 1);
+        if ($combinations > self::MAX_COMBINATIONS) {
+            throw new LedgerOrderUnresolved("The wallet ledger of restaurant {$businessId} has too many possible orders.");
+        }
 
-        return $credit !== null && ! WalletTransaction::withoutGlobalScopes()->where('reverses_transaction_id', $credit->id)->exists() ? $credit : null;
+        $outcomes = [];
+        foreach ($this->combinations($groups) as $rows) {
+            $outcomes[] = $this->evaluate($rows);
+        }
+        $signatures = array_unique(array_map(fn ($o) => json_encode($o), $outcomes));
+        if (count($signatures) > 1) {
+            throw new LedgerOrderUnresolved("The order of same-second wallet rows of restaurant {$businessId} changes the notification outcome.");
+        }
+        $outcome = $outcomes[0] ?? null;
+        if ($outcome === null || DB::table('wallet_transactions')->where('reverses_transaction_id', $outcome['credit_id'])->exists()) {
+            return null;
+        }
+
+        return $outcome['denominator'] > 0 ? $outcome : null;
+    }
+
+    /**
+     * Every ascending flattening of the groups (the product of their valid orders).
+     *
+     * @param  list<array{at: string, orderings: list<list<object>>, end: array{0: int, 1: int}}>  $groups
+     * @return \Generator<list<object>>
+     */
+    private function combinations(array $groups, int $i = 0, array $prefix = []): \Generator
+    {
+        if ($i === count($groups)) {
+            yield $prefix;
+
+            return;
+        }
+        foreach ($groups[$i]['orderings'] as $ordering) {
+            yield from $this->combinations($groups, $i + 1, [...$prefix, ...$ordering]);
+        }
+    }
+
+    /**
+     * @param  list<object>  $rows  ascending
+     * @return array{credit_id: string, credit_at: string, denominator: int, crossings: array<int, string>, combined: bool}|null
+     */
+    private function evaluate(array $rows): ?array
+    {
+        $creditIndex = null;
+        foreach ($rows as $i => $row) {
+            if ($row->type === 'credit' && $row->source_type === WalletService::SOURCE_TOPUP) {
+                $creditIndex = $i;
+            }
+        }
+        if ($creditIndex === null) {
+            return null;
+        }
+        $credit = $rows[$creditIndex];
+        $denominator = (int) $credit->balance_after_minor - (int) $credit->reserved_after_minor;   // total spendable right after the credit
+        $crossings = [];
+        $positions = [];
+        $net = 0;
+        foreach (array_slice($rows, $creditIndex + 1, null, true) as $i => $row) {
+            if ($row->type === 'debit' || ($row->type === 'reversal' && $row->orig_type === 'debit')) {
+                $net += -(int) $row->balance_delta_minor;
+                foreach (array_keys(self::THRESHOLD_KIND) as $percent) {
+                    if ($denominator > 0 && ! isset($crossings[$percent]) && $net * 100 >= $denominator * $percent) {
+                        $crossings[$percent] = (string) $row->created_at;
+                        $positions[$percent] = $i;
+                    }
+                }
+            }
+        }
+
+        return [
+            'credit_id' => (string) $credit->id, 'credit_at' => (string) $credit->created_at, 'denominator' => $denominator, 'crossings' => $crossings,
+            'combined' => isset($positions[50], $positions[90]) && $positions[50] === $positions[90],
+        ];
     }
 
     /** @return list<array<string, mixed>> */
     private function spendDrafts(Business $business): array
     {
-        $credit = $this->currentCredit((string) $business->id);
-        if ($credit === null) {
+        $cycle = $this->cycle((string) $business->id);
+        if ($cycle === null) {
             return [];
         }
-        $denominator = (int) $credit->balance_after_minor - (int) $credit->reserved_after_minor;   // spendable right after the credit
-        if ($denominator <= 0) {
-            return [];
-        }
-
-        // The first ledger row at which the running net spend reaches each threshold. A refund can lower the running total, but a
-        // threshold that was reached stays reached: the event is keyed to the cycle and never re-armed.
-        $crossedAt = [];
-        $net = 0;
-        foreach ($this->spendRows((string) $business->id, $credit) as $row) {
-            $net += $row['spend_delta'];
-            foreach (array_keys(self::THRESHOLD_KIND) as $percent) {
-                if (! isset($crossedAt[$percent]) && $net * 100 >= $denominator * $percent) {
-                    $crossedAt[$percent] = ['id' => $row['id'], 'at' => CarbonImmutable::parse($row['created_at'], 'UTC'), 'net' => $net];
-                }
-            }
-        }
-
-        $combined = isset($crossedAt[50], $crossedAt[90]) && $crossedAt[50]['id'] === $crossedAt[90]['id'];
         $drafts = [];
-        foreach ($crossedAt as $percent => $crossing) {
+        foreach ($cycle['crossings'] as $percent => $at) {
             $facts = [
-                'cycle_credit_id' => (string) $credit->id, 'cycle_credit_at' => CarbonImmutable::parse($credit->created_at)->utc()->toIso8601String(),
-                'timezone' => $business->timezone ?: 'Asia/Karachi', 'threshold_percent' => $percent, 'denominator_minor' => $denominator,
-                'spent_minor_at_crossing' => $crossing['net'], 'crossing_transaction_id' => $crossing['id'],
+                'cycle_credit_id' => $cycle['credit_id'], 'cycle_credit_at' => CarbonImmutable::parse($cycle['credit_at'], 'UTC')->toIso8601String(),
+                'timezone' => $business->timezone ?: 'Asia/Karachi', 'threshold_percent' => $percent, 'denominator_minor' => $cycle['denominator'],
             ];
-            if ($combined && $percent === 50) {
+            if ($cycle['combined'] && $percent === 50) {
                 $facts['combined_into'] = self::SPEND_90;      // recorded, never delivered on its own (D12)
             }
-            if ($combined && $percent === 90) {
+            if ($cycle['combined'] && $percent === 90) {
                 $facts['includes_thresholds'] = [50, 90];
             }
             $drafts[] = [
-                'business_id' => (string) $business->id, 'kind' => self::THRESHOLD_KIND[$percent], 'dedupe_key' => (string) $credit->id,
-                'facts' => $facts, 'occurred_at' => $crossing['at'],
+                'business_id' => (string) $business->id, 'kind' => self::THRESHOLD_KIND[$percent], 'dedupe_key' => $cycle['credit_id'],
+                'facts' => $facts, 'occurred_at' => CarbonImmutable::parse($at, 'UTC'),
             ];
         }
 
         return $drafts;
-    }
-
-    /** @return list<array{id: string, created_at: string, spend_delta: int}> ledger rows after the credit that change spending, in order */
-    private function spendRows(string $businessId, WalletTransaction $credit): array
-    {
-        return DB::table('wallet_transactions as t')
-            ->leftJoin('wallet_transactions as o', 'o.id', '=', 't.reverses_transaction_id')
-            ->where('t.business_id', $businessId)->where('t.id', '!=', $credit->id)->where('t.created_at', '>=', $credit->created_at)
-            ->where(fn ($q) => $q->where('t.type', WalletTransaction::TYPE_DEBIT)->orWhere(fn ($q) => $q->where('t.type', WalletTransaction::TYPE_REVERSAL)->where('o.type', WalletTransaction::TYPE_DEBIT)))
-            // Same-second rows: debits before reversals, then id, so the order (and therefore every crossing) is deterministic.
-            ->orderBy('t.created_at')->orderByRaw("case when t.type = 'debit' then 0 else 1 end")->orderBy('t.id')
-            ->get(['t.id', 't.created_at', 't.balance_delta_minor'])
-            ->map(fn ($r) => ['id' => (string) $r->id, 'created_at' => (string) $r->created_at, 'spend_delta' => -(int) $r->balance_delta_minor])
-            ->all();
     }
 
     /** D10: after the trial, available funds below the admission requirement (new paid WhatsApp AI orders only). */
@@ -153,7 +208,8 @@ final class WalletNoticeDetector
         $episode = $this->episodeKey($business, $floor);
         $exists = CommercialNotificationEvent::query()->where(['business_id' => $business->id, 'kind' => self::INSUFFICIENT, 'dedupe_key' => $episode])->exists();
         if (! $exists) {
-            // Provisional anti-flapping guard: a hold that dips the available funds again and again must not notify on every order.
+            // PROVISIONAL, NOT APPROVED anti-flapping guard (see the PR description): a hold that dips the available funds again
+            // and again must not notify on every order.
             $cooldown = (int) config('commercial_notifications.wallet.insufficient_cooldown_hours');
             if (CommercialNotificationEvent::query()->where(['business_id' => $business->id, 'kind' => self::INSUFFICIENT])->where('occurred_at', '>', $now->subHours($cooldown))->exists()) {
                 return null;
@@ -167,26 +223,22 @@ final class WalletNoticeDetector
     }
 
     /**
-     * A stable id of the CURRENT insufficient episode: the ledger row that first took the available funds under the requirement in
-     * the current unbroken run (so repeated scheduler runs, and a top-up followed by a later dip, are told apart); or the trial end
-     * when the wallet was already insufficient at that moment.
+     * A stable id of the CURRENT insufficient episode: the SECOND at which the available funds (judged by the state at the end of
+     * each second, which is order-independent) first fell under the requirement in the current unbroken run; or the trial end when
+     * the wallet was already insufficient at that moment.
+     *
+     * @throws LedgerOrderUnresolved
      */
     private function episodeKey(Business $business, int $floor): string
     {
         $trialEnd = CarbonImmutable::instance($business->trial_ends_at);
-        $start = null;
-        $rows = DB::table('wallet_transactions')->where('business_id', $business->id)->orderByDesc('created_at')->orderByDesc('id')
-            ->get(['id', 'created_at', 'balance_after_minor', 'reserved_after_minor']);
-        foreach ($rows as $row) {
-            if ((int) $row->balance_after_minor - (int) $row->reserved_after_minor >= $floor) {
-                break;
-            }
-            $start = $row;
-        }
+        $groups = LedgerChronology::groupsDescending((string) $business->id, null, fn (array $g) => $g['end'][0] - $g['end'][1] >= $floor);
+        $run = array_values(array_filter($groups, fn (array $g) => $g['end'][0] - $g['end'][1] < $floor));
+        $start = $run === [] ? null : end($run)['at'];
 
-        return $start === null || CarbonImmutable::parse($start->created_at, 'UTC')->lessThanOrEqualTo($trialEnd)
+        return $start === null || CarbonImmutable::parse($start, 'UTC')->lessThanOrEqualTo($trialEnd)
             ? 'trial_end:'.$trialEnd->getTimestamp()
-            : 'tx:'.$start->id;
+            : 'at:'.CarbonImmutable::parse($start, 'UTC')->getTimestamp();
     }
 
     /** Whether a recorded wallet event still describes the present (a stale notice is cancelled, never sent late). */
@@ -195,16 +247,20 @@ final class WalletNoticeDetector
         if (! $this->eligible($business)) {
             return false;
         }
-        if ($event->kind === self::INSUFFICIENT) {
-            $floor = $this->access->admissionFloorMinor($business);
+        try {
+            if ($event->kind === self::INSUFFICIENT) {
+                $floor = $this->access->admissionFloorMinor($business);
 
-            return $floor !== null && $business->trial_ends_at !== null && $now->greaterThanOrEqualTo(CarbonImmutable::instance($business->trial_ends_at))
-                && (int) $this->wallet->summary((string) $business->id)['available_minor'] < $floor
-                && $this->episodeKey($business, $floor) === $event->dedupe_key;
+                return $floor !== null && $business->trial_ends_at !== null && $now->greaterThanOrEqualTo(CarbonImmutable::instance($business->trial_ends_at))
+                    && (int) $this->wallet->summary((string) $business->id)['available_minor'] < $floor
+                    && $this->episodeKey($business, $floor) === $event->dedupe_key;
+            }
+            $cycle = $this->cycle((string) $business->id);
+        } catch (LedgerOrderUnresolved) {
+            return false;   // fail closed: an unresolved ledger never sends
         }
-        $credit = $this->currentCredit((string) $business->id);
         $hours = (int) config('commercial_notifications.wallet.spend_relevant_hours');
 
-        return $credit !== null && (string) $credit->id === $event->dedupe_key && $event->occurred_at->greaterThan($now->subHours($hours));
+        return $cycle !== null && $cycle['credit_id'] === $event->dedupe_key && $event->occurred_at->greaterThan($now->subHours($hours));
     }
 }

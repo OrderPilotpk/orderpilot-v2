@@ -29,7 +29,7 @@ final class PaygNotificationProcessor
     {
         $now ??= CarbonImmutable::now();
         $mode = NotificationMode::current();
-        $stats = ['mode' => $mode, 'businesses' => 0, 'events' => 0, 'failed_businesses' => 0, 'repaired_deliveries' => 0, 'corrupt_events' => 0, 'leases_recovered' => 0, 'dispatched' => 0, 'wallet_events' => 0];
+        $stats = ['mode' => $mode, 'businesses' => 0, 'events' => 0, 'failed_businesses' => 0, 'repaired_deliveries' => 0, 'corrupt_events' => 0, 'leases_recovered' => 0, 'dispatched' => 0, 'wallet_events' => 0, 'ledger_order_unresolved' => 0];
         if ($mode === 'off') {
             return $stats;
         }
@@ -64,6 +64,10 @@ final class PaygNotificationProcessor
                                     $stats['wallet_events']++;
                                 }
                             }
+                        } catch (LedgerOrderUnresolved $e) {
+                            // Fail closed and report: the ledger order is not provable, so nothing is recorded for this restaurant.
+                            $stats['ledger_order_unresolved']++;
+                            Log::error('PAYG wallet notification skipped: the wallet ledger order is unresolved.', ['business_id' => $business->id, 'reason' => mb_substr($e->getMessage(), 0, 200)]);
                         } catch (Throwable $e) {
                             $stats['failed_businesses']++;
                             Log::error('PAYG wallet notification detection failed for a restaurant.', ['business_id' => $business->id, 'error' => mb_substr($e->getMessage(), 0, 200)]);

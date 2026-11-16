@@ -32,10 +32,13 @@ class PaygNotificationController extends Controller
         }
         $now = CarbonImmutable::now();
         $events = CommercialNotificationEvent::query()->where('business_id', $business->id)
-            ->where('generation_mode', CommercialNotificationEvent::MODE_ON)->orderByDesc('occurred_at')->limit(50)->get()
-            // A wallet notice is shown only while its own switch is on (provisional T34 wording); a 50 % event folded into a combined
-            // 90 % notice (D12) is never listed on its own.
-            ->reject(fn (CommercialNotificationEvent $e) => in_array($e->kind, WalletNoticeDetector::KINDS, true) && (! WalletNoticeDetector::enabled() || isset($e->facts['combined_into'])));
+            ->where('generation_mode', CommercialNotificationEvent::MODE_ON)
+            // Hidden notices are filtered IN THE QUERY, before the 50-item limit, so they can never crowd out an eligible one: a wallet
+            // notice is listed only while its own switch is on (provisional T34 wording), and a 50 % event folded into a combined 90 %
+            // notice (D12) is never listed on its own.
+            ->when(! WalletNoticeDetector::enabled(), fn ($q) => $q->whereNotIn('kind', WalletNoticeDetector::KINDS))
+            ->whereNull('facts->combined_into')
+            ->orderByDesc('occurred_at')->limit(50)->get();
 
         return ApiResponse::success($events->map(fn (CommercialNotificationEvent $e) => [
             'id' => $e->id, 'kind' => $e->kind, 'occurred_at' => $e->occurred_at?->toIso8601String(), 'facts' => $e->publicFacts(),

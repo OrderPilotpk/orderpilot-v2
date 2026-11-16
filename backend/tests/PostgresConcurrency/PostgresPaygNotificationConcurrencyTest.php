@@ -4,6 +4,7 @@ namespace Tests\PostgresConcurrency;
 
 use App\Domain\CommercialBilling\BillingModeService;
 use App\Domain\CommercialBilling\Notifications\TrialNoticeDetector;
+use App\Domain\CommercialBilling\Notifications\WalletNoticeDetector;
 use App\Domain\CommercialBilling\Wallet\WalletService;
 use App\Models\Business;
 use App\Models\BusinessMember;
@@ -123,6 +124,26 @@ class PostgresPaygNotificationConcurrencyTest extends TestCase
         $this->assertSame('combined_notification', $emails->firstWhere('event_id', $events['payg_wallet_spent_50']->id)->suppression_reason);
         $this->assertSame($before, $ledger(), 'the wallet and its ledger are byte-identical after parallel detection');
         $this->assertTrue($wallet->verifyIntegrity((string) $business->id)['ok']);
+    }
+
+    public function test_the_json_filter_that_hides_combined_events_works_on_postgresql_before_the_limit(): void
+    {
+        [$business] = $this->restaurant();
+        $rows = [];
+        foreach (range(1, 60) as $i) {
+            $rows[] = ['id' => (string) Str::uuid(), 'business_id' => $business->id, 'kind' => 'payg_wallet_spent_50', 'dedupe_key' => 'h-'.$business->id.'-'.$i, 'generation_mode' => 'on',
+                'facts' => json_encode(['combined_into' => 'payg_wallet_spent_90']), 'occurred_at' => now()->subMinutes($i), 'created_at' => now()];
+        }
+        $rows[] = ['id' => (string) Str::uuid(), 'business_id' => $business->id, 'kind' => 'payg_trial_d2', 'dedupe_key' => 'v-'.$business->id, 'generation_mode' => 'on',
+            'facts' => json_encode(['trial_ends_at' => now()->toIso8601String()]), 'occurred_at' => now()->subDays(30), 'created_at' => now()];
+        DB::table('commercial_notification_events')->insert($rows);
+
+        $listed = CommercialNotificationEvent::query()->where('business_id', $business->id)->where('generation_mode', 'on')
+            ->whereNotIn('kind', WalletNoticeDetector::KINDS)->whereNull('facts->combined_into')->orderByDesc('occurred_at')->limit(50)->pluck('kind')->all();
+        $combinedHidden = CommercialNotificationEvent::query()->where('business_id', $business->id)->whereNull('facts->combined_into')->pluck('kind')->all();
+
+        $this->assertSame(['payg_trial_d2'], $listed);
+        $this->assertSame(['payg_trial_d2'], $combinedHidden, 'the 60 combined events are excluded by the query itself');
     }
 
     private function fund(Business $business, int $amountMinor): void

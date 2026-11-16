@@ -7,12 +7,16 @@ use App\Domain\CommercialBilling\Access\BusinessAccessPolicy;
 use App\Domain\CommercialBilling\BillingModeService;
 use App\Domain\CommercialBilling\CommercialPricingProvisioner;
 use App\Domain\CommercialBilling\Entitlements\EntitlementResolver;
+use App\Domain\CommercialBilling\Notifications\LedgerChronology;
 use App\Domain\CommercialBilling\Notifications\NoticeCopy;
+use App\Domain\CommercialBilling\Notifications\PaygNoticeTransport;
 use App\Domain\CommercialBilling\Notifications\PaygNotificationDeliveryService;
 use App\Domain\CommercialBilling\Notifications\PaygNotificationProcessor;
+use App\Domain\CommercialBilling\Notifications\TrialNoticeDetector;
 use App\Domain\CommercialBilling\Notifications\WalletNoticeDetector;
 use App\Domain\CommercialBilling\Payg\PaygPricingResolver;
 use App\Domain\CommercialBilling\Wallet\WalletService;
+use App\Jobs\SendPaygNotification;
 use App\Mail\PaygNoticeMail;
 use App\Models\Business;
 use App\Models\BusinessMember;
@@ -27,6 +31,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Str;
 use Tests\TestCase;
 
@@ -246,26 +251,29 @@ class PaygWalletNoticesTest extends TestCase
     public function test_a_zero_negative_or_reversed_cycle_produces_no_percentage_notice(): void
     {
         $this->on();
-        // zero denominator: spendable after the credit is 0
+        // Zero denominator: a verified credit that only brings the spendable balance back to 0 (a bank recall of an earlier credit
+        // had pushed the wallet negative). Built with real ledger rows through the existing service, not by editing the ledger.
         $zero = $this->restaurant();
-        $credit = $this->fund($zero, 10_000);
-        DB::table('wallet_transactions')->where('id', $credit->id)->update(['reserved_after_minor' => 10_000]);
-        $this->spend($zero, 9_000, 1);
-        // negative denominator
+        $first = $this->fund($zero, 10_000, 0);
+        $this->spend($zero, 10_000, 1);
+        $this->wallet->reverse((string) $zero->id, (string) $first->id, 'bank recall', 'recall-zero', 'user', null);   // balance -10,000
+        $zeroCredit = $this->fund($zero, 10_000, 3);                                                                    // balance 0
+        // Negative denominator.
         $negative = $this->restaurant();
-        $credit = $this->fund($negative, 10_000);
-        DB::table('wallet_transactions')->where('id', $credit->id)->update(['reserved_after_minor' => 12_000]);
-        $this->spend($negative, 9_000, 1);
-        // reversed credit
+        $first = $this->fund($negative, 10_000, 0);
+        $this->spend($negative, 10_000, 1);
+        $this->wallet->reverse((string) $negative->id, (string) $first->id, 'bank recall', 'recall-neg', 'user', null);
+        $negativeCredit = $this->fund($negative, 3_000, 3);                                                             // balance -7,000
+        // A credit that was itself reversed has no cycle.
         $reversed = $this->restaurant();
-        $this->fund($reversed, 10_000);
-        $this->spend($reversed, 9_000, 1);
-        $topUpCredit = WalletTransaction::withoutGlobalScopes()->where('business_id', $reversed->id)->where('type', 'credit')->first();
-        $this->wallet->reverse((string) $reversed->id, (string) $topUpCredit->id, 'bank recall', 'recall-1');
+        $credit = $this->fund($reversed, 10_000, 0);
+        $this->wallet->reverse((string) $reversed->id, (string) $credit->id, 'bank recall', 'recall-rev', 'user', null);
+        $this->assertSame([0, -7_000], [$zeroCredit->balance_after_minor - $zeroCredit->reserved_after_minor, $negativeCredit->balance_after_minor - $negativeCredit->reserved_after_minor]);
 
-        app(PaygNotificationProcessor::class)->run();
+        $stats = app(PaygNotificationProcessor::class)->run();
 
         $this->assertSame([], $this->spendKinds());
+        $this->assertSame(0, $stats['ledger_order_unresolved'], 'these ledgers are fully resolvable: the silence is the policy, not a failure');
     }
 
     public function test_a_top_up_during_the_trial_is_a_cycle_but_nothing_is_consumed_until_paid_orders_exist(): void
@@ -319,7 +327,7 @@ class PaygWalletNoticesTest extends TestCase
         $run();
         $events = Event::query()->where('kind', WalletNoticeDetector::INSUFFICIENT)->orderBy('occurred_at')->get();
         $this->assertCount(2, $events);
-        $this->assertStringStartsWith('tx:', $events[1]->dedupe_key, 'a later episode is keyed by the ledger row that started it');
+        $this->assertStringStartsWith('at:', $events[1]->dedupe_key, 'a later episode is keyed by the second at which it started');
         $this->assertNotNull($owner);
     }
 
@@ -480,6 +488,214 @@ class PaygWalletNoticesTest extends TestCase
         $this->assertSame([], $writes, 'no financial write statement was issued');
         $this->assertSame($before, $snapshot(), 'every financial table is byte-identical after the pass');
         $this->assertSame(['ok' => true], ['ok' => $this->wallet->verifyIntegrity((string) $b->id)['ok'] ?? false], 'the ledger still reconciles');
+    }
+
+    // ---- review fixes (PR #116) ---------------------------------------------------------------------------------------------------------------------------
+
+    public function test_disabling_the_wallet_switch_after_an_email_was_queued_makes_zero_transport_calls(): void
+    {
+        $this->on(['commercial_notifications.email_enabled' => true]);
+        $b = $this->restaurant();
+        $this->member($b, 'owner');
+        $this->fund($b, 10_000);
+        $this->spend($b, 5_000, 1);
+        $spy = $this->transportSpy();
+        Queue::fake();
+        app(PaygNotificationProcessor::class)->run();                    // records the notice and QUEUES the delivery job
+        Queue::assertPushed(SendPaygNotification::class, 1);
+        $delivery = Delivery::query()->where('channel', 'email')->sole();
+
+        config(['commercial_notifications.wallet.enabled' => false]);    // switched off while the job is already queued
+        (new SendPaygNotification((string) $delivery->id))->handle(app(PaygNotificationDeliveryService::class));
+
+        $this->assertSame(0, $spy->calls, 'a queued wallet job must not reach the transport');
+        $fresh = $delivery->fresh();
+        $this->assertSame([Delivery::PENDING, 0], [$fresh->status, $fresh->attempts], 'released with the attempt refunded');
+        $this->assertSame(0, app(PaygNotificationDeliveryService::class)->dispatchDue(CarbonImmutable::now()->addDay()), 'and not even queued again while disabled');
+
+        config(['commercial_notifications.wallet.enabled' => true]);      // re-enabled: the still-relevant notice goes out once
+        Carbon::setTestNow($this->base->addSeconds(1000));
+        (new SendPaygNotification((string) $delivery->id))->handle(app(PaygNotificationDeliveryService::class));
+        $this->assertSame([1, Delivery::SENT], [$spy->calls, $delivery->fresh()->status]);
+    }
+
+    public function test_more_than_twenty_negative_balance_incidents_are_all_reported_and_only_with_the_wallet_switch(): void
+    {
+        $this->on();
+        $ids = [];
+        foreach (range(1, 25) as $i) {
+            $b = $this->restaurant();
+            $ids[] = (string) CommercialFinanceIncident::query()->create([
+                'business_id' => $b->id, 'kind' => CommercialFinanceIncident::KIND_NEGATIVE_BALANCE, 'opening_balance_minor' => -$i, 'opening_cause' => CommercialFinanceIncident::CAUSE_UNRESOLVED,
+                'detected_balance_minor' => -$i, 'opened_at' => $this->base->subMinutes(100 - $i),
+            ])->id;
+        }
+
+        $keys = array_keys(array_filter(app(BotAlertService::class)->problems(), fn ($m, $k) => str_starts_with($k, 'payg_wallet_negative:'), ARRAY_FILTER_USE_BOTH));
+        $this->assertEqualsCanonicalizing(array_map(fn ($id) => 'payg_wallet_negative:'.$id, $ids), $keys, 'no incident is starved behind the oldest twenty');
+
+        config(['commercial_notifications.wallet.enabled' => false]);
+        $this->assertSame([], array_filter(array_keys(app(BotAlertService::class)->problems()), fn ($k) => str_starts_with($k, 'payg_wallet_negative:')), 'wallet switch off: no negative-wallet alert');
+    }
+
+    public function test_same_second_ledger_rows_are_ordered_by_the_balance_chain_never_by_id(): void
+    {
+        $this->on();
+        foreach (range(1, 6) as $attempt) {                                  // random UUIDs: ordering by id would fail some of these
+            $b = $this->restaurant();
+            $first = $this->fund($b, 10_000, 0);
+            $second = $this->fund($b, 5_000, 0);                              // two top-ups in the SAME second (balance 15,000)
+            $this->spend($b, 7_500, 0);                                       // and a debit in that second: exactly 50 % of 15,000
+            $stats = app(PaygNotificationProcessor::class)->run();
+
+            $this->assertSame(0, $stats['ledger_order_unresolved'], 'the chain identifies the order');
+            $event = Event::query()->where('business_id', $b->id)->where('kind', WalletNoticeDetector::SPEND_50)->sole();
+            $this->assertSame([(string) $second->id, 15_000], [$event->dedupe_key, $event->publicFacts()['denominator_minor']], 'the SECOND credit is the cycle, whatever the ids');
+            $this->assertNotSame((string) $first->id, $event->dedupe_key);
+        }
+    }
+
+    public function test_a_debit_and_its_reversal_in_the_same_second_are_ordered_by_the_chain(): void
+    {
+        $this->on();
+        $b = $this->restaurant();
+        $this->fund($b, 10_000, 0);
+        $debit = $this->spend($b, 6_000, 1);
+        $this->wallet->reverse((string) $b->id, (string) $debit->id, 'refund', 'same-second-refund');   // same second as the debit
+
+        $stats = app(PaygNotificationProcessor::class)->run();
+
+        $this->assertSame(0, $stats['ledger_order_unresolved']);
+        $this->assertSame([WalletNoticeDetector::SPEND_50], $this->spendKinds(), 'the 50 % crossing happened (debit before its reversal) and is never re-armed');
+    }
+
+    public function test_identical_same_second_debits_do_not_change_the_outcome_so_they_are_accepted(): void
+    {
+        $this->on();
+        $b = $this->restaurant();
+        $this->fund($b, 10_000, 0);
+        $this->spend($b, 3_000, 1);
+        $this->spend($b, 3_000, 1);                                           // identical rows in one second: either order gives the same outcome
+
+        $stats = app(PaygNotificationProcessor::class)->run();
+
+        $this->assertSame(0, $stats['ledger_order_unresolved']);
+        $this->assertSame([WalletNoticeDetector::SPEND_50], $this->spendKinds());
+    }
+
+    public function test_two_identical_same_second_top_ups_are_still_ordered_by_their_recorded_balances(): void
+    {
+        $this->on();
+        $b = $this->restaurant();
+        $a = $this->fund($b, 10_000, 0);
+        $c = $this->fund($b, 10_000, 0);                                      // identical amounts, one second: the recorded balances (10,000 then 20,000) say which is later
+        $this->assertNotSame($a->id, $c->id);
+        $this->spend($b, 10_000, 1);
+
+        $stats = app(PaygNotificationProcessor::class)->run();
+
+        $this->assertSame(0, $stats['ledger_order_unresolved']);
+        $event = Event::query()->where('kind', WalletNoticeDetector::SPEND_50)->sole();
+        $this->assertSame([(string) $c->id, 20_000], [$event->dedupe_key, $event->publicFacts()['denominator_minor']]);
+    }
+
+    public function test_the_chain_resolver_reports_unique_ambiguous_overflowing_and_inconsistent_orders(): void
+    {
+        $row = fn (string $id, int $delta, int $after, int $rDelta = 0, int $rAfter = 0) => (object) ['id' => $id, 'balance_delta_minor' => $delta, 'balance_after_minor' => $after, 'reserved_delta_minor' => $rDelta, 'reserved_after_minor' => $rAfter];
+        $chain = LedgerChronology::orderingsEndingAt([$row('b', -50, 50), $row('a', 100, 100)], [50, 0]);
+        $this->assertSame(['a', 'b'], array_map(fn ($r) => $r->id, $chain[0]));
+        $this->assertCount(1, $chain, 'ids never decide: the balances do');
+
+        $ambiguous = LedgerChronology::orderingsEndingAt([$row('x', 0, 100), $row('y', 0, 100)], [100, 0]);
+        $this->assertCount(2, $ambiguous, 'two interchangeable rows have two valid orders');
+
+        $many = array_map(fn ($i) => $row('r'.$i, 0, 100), range(1, 5));            // 120 orders
+        $this->assertNull(LedgerChronology::orderingsEndingAt($many, [100, 0]), 'too many orders to enumerate = unresolved');
+
+        $this->assertSame([], LedgerChronology::orderingsEndingAt([$row('a', 100, 100)], [999, 0]), 'rows that do not reach the wallet state have no order');
+    }
+
+    public function test_a_ledger_that_does_not_reconcile_with_the_wallet_fails_closed(): void
+    {
+        $this->on();
+        $b = $this->restaurant();
+        $this->fund($b, 10_000, 0);
+        $this->spend($b, 5_000, 1);
+        DB::table('business_wallets')->where('business_id', $b->id)->update(['balance_minor' => 123]);   // corrupt wallet vs ledger (test-only)
+
+        $stats = app(PaygNotificationProcessor::class)->run();
+
+        $this->assertSame(1, $stats['ledger_order_unresolved']);
+        $this->assertSame([], $this->spendKinds());
+    }
+
+    public function test_the_denominator_is_the_total_spendable_balance_after_the_top_up_not_the_top_up_amount(): void
+    {
+        $this->on();
+        $b = $this->restaurant();
+        $this->fund($b, 10_000, 0);                                           // funds the restaurant already had
+        $credit = $this->fund($b, 5_000, 1);                                  // the latest top-up is only 5,000, the balance after it is 15,000
+        $this->assertSame(15_000, $credit->balance_after_minor);
+
+        $this->spend($b, 7_499, 2);                                           // 49.99 % of 15,000 (but 150 % of the top-up amount)
+        app(PaygNotificationProcessor::class)->run();
+        $this->assertSame([], $this->spendKinds(), 'not 50 % of the spendable balance');
+
+        $this->spend($b, 1, 3);                                               // exactly 7,500 = 50 % of 15,000
+        app(PaygNotificationProcessor::class)->run();
+
+        $event = Event::query()->where('kind', WalletNoticeDetector::SPEND_50)->sole();
+        $this->assertSame(15_000, $event->publicFacts()['denominator_minor']);
+        $text = NoticeCopy::subject($event->kind, $event->publicFacts()).' '.NoticeCopy::body($event->kind, $event->publicFacts(), 'K');
+        $this->assertStringContainsString('wallet balance after your latest top-up', $text);
+        $this->assertStringContainsString('including any funds you already had', $text);
+        $this->assertDoesNotMatchRegularExpression('/of (those|your latest top-up) funds|of your latest wallet top-up/i', $text, 'the top-up amount is not the denominator');
+    }
+
+    public function test_more_than_fifty_hidden_notices_never_crowd_out_an_eligible_notice_and_tenants_stay_isolated(): void
+    {
+        $this->on();
+        $a = $this->restaurant();
+        $other = $this->restaurant();
+        $owner = $this->member($a, 'owner');
+        $trial = Event::query()->create([
+            'business_id' => $a->id, 'kind' => TrialNoticeDetector::D2, 'dedupe_key' => 'trial-1', 'generation_mode' => 'on',
+            'occurred_at' => $this->base->subDays(20), 'facts' => ['trial_ends_at' => $this->base->subDays(18)->toIso8601String(), 'timezone' => 'Asia/Karachi', 'needs_top_up' => true],
+        ]);
+        $rows = [];
+        foreach (range(1, 60) as $i) {                                         // 60 NEWER combined 50 % events (hidden by D12)
+            $rows[] = ['id' => (string) Str::uuid(), 'business_id' => $a->id, 'kind' => WalletNoticeDetector::SPEND_50, 'dedupe_key' => 'hidden-'.$i, 'generation_mode' => 'on',
+                'facts' => json_encode(['combined_into' => WalletNoticeDetector::SPEND_90, 'timezone' => 'UTC']), 'occurred_at' => $this->base->subMinutes($i), 'created_at' => $this->base];
+        }
+        $rows[] = ['id' => (string) Str::uuid(), 'business_id' => $other->id, 'kind' => WalletNoticeDetector::SPEND_90, 'dedupe_key' => 'other', 'generation_mode' => 'on',
+            'facts' => json_encode(['timezone' => 'UTC']), 'occurred_at' => $this->base, 'created_at' => $this->base];
+        DB::table('commercial_notification_events')->insert($rows);
+        $api = fn () => array_column($this->actingAs($owner)->withHeader('X-Business-Id', $a->id)->getJson('/api/v1/billing/notifications')->assertOk()->json('data'), 'id');
+
+        $this->assertSame([(string) $trial->id], $api(), 'combined events hidden in the query; the older trial notice is still listed');
+
+        config(['commercial_notifications.wallet.enabled' => false]);          // and with the wallet switch off every wallet event is hidden
+        DB::table('commercial_notification_events')->where('business_id', $a->id)->where('kind', WalletNoticeDetector::SPEND_50)->update(['facts' => json_encode(['timezone' => 'UTC'])]);
+        $this->assertSame([(string) $trial->id], $api(), '60 visible-looking wallet events are hidden while disabled, before the limit');
+    }
+
+    /** Replaces the transport with a spy (never sends anything). */
+    private function transportSpy(): object
+    {
+        $spy = new class implements PaygNoticeTransport
+        {
+            public int $calls = 0;
+
+            public function send(Delivery $delivery, Event $event, User $recipient, string $businessName): void
+            {
+                $this->calls++;
+            }
+        };
+        $this->app->instance(PaygNoticeTransport::class, $spy);
+        $this->app->forgetInstance(PaygNotificationDeliveryService::class);
+        $this->app->forgetInstance(PaygNotificationProcessor::class);
+
+        return $spy;
     }
 
     // ---- helpers -----------------------------------------------------------------------------------------------------------------------------------------

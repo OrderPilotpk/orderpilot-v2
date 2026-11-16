@@ -63,6 +63,8 @@ describe('Billing Hub trial notices (T35)', () => {
 
       const items = await screen.findAllByTestId('billing-notice');
       expect(items).toHaveLength(2);
+      expect(screen.getByRole('heading', { name: 'Billing notices' })).toBeTruthy();
+      expect(screen.queryByText('Trial notices')).toBeNull();
       expect(within(items[0]).getByText(/ends on 15 Dec 2026, 2:00 pm PKT/, { selector: 'p.font-medium' })).toBeTruthy();
       expect(within(items[0]).getByText('Minimum funds check not met')).toBeTruthy();
       expect(within(items[0]).getByText(/Notice date: 13 Dec 2026, 2:00 pm/)).toBeTruthy();   // 09:00 UTC shown in Asia/Karachi
@@ -89,6 +91,7 @@ describe('Billing Hub trial notices (T35)', () => {
     wrap(<BillingNotices />);
 
     expect(await screen.findByTestId('billing-notices-empty')).toBeTruthy();
+    expect(screen.getByTestId('billing-notices-empty').textContent).toBe('No billing notices right now.');
     expect(screen.queryByTestId('billing-notice')).toBeNull();
   });
 

@@ -23,11 +23,11 @@ return [
     | (off by default) and the notification mode is on. Funds affect new paid WhatsApp AI orders only; QR/web ordering is never
     | described; no rates or grace periods.
     */
-    'subject_wallet_spent' => 'About :percent% of your latest wallet top-up has been used',
-    'subject_wallet_spent_combined' => 'At least :percent% of your latest wallet top-up has been used',
+    'subject_wallet_spent' => 'About :percent% of your wallet balance after your latest top-up has been used',
+    'subject_wallet_spent_combined' => 'At least :percent% of your wallet balance after your latest top-up has been used',
     'subject_wallet_insufficient' => 'Your wallet is below the minimum funds check for new paid WhatsApp AI orders',
-    'wallet_spent' => 'Since your latest verified top-up on :date, about :percent% of those funds have been used for commissions and add-ons. Funds affect new paid WhatsApp AI orders only. You can add funds from Billing.',
-    'wallet_spent_combined' => 'Since your latest verified top-up on :date, at least :percent% of those funds have been used for commissions and add-ons (the 50% mark was passed at the same time). Funds affect new paid WhatsApp AI orders only. You can add funds from Billing.',
+    'wallet_spent' => 'Since your latest verified top-up on :date, about :percent% of the spendable wallet balance you had right after that top-up (including any funds you already had) has been used for commissions and add-ons. Funds affect new paid WhatsApp AI orders only. You can add funds from Billing.',
+    'wallet_spent_combined' => 'Since your latest verified top-up on :date, at least :percent% of the spendable wallet balance you had right after that top-up (including any funds you already had) has been used for commissions and add-ons (the 50% mark was passed at the same time). Funds affect new paid WhatsApp AI orders only. You can add funds from Billing.',
     'wallet_insufficient' => 'When this notice was prepared, your available wallet funds were below the minimum funds check for new paid WhatsApp AI orders. This affects new paid WhatsApp AI orders only. Add funds from Billing to allow them.',
 
     'scope' => 'This notice is about paid WhatsApp AI orders only. It does not describe QR or web ordering.',
