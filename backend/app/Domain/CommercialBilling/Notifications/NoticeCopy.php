@@ -29,6 +29,14 @@ final class NoticeCopy
     /** @param  array<string, mixed>  $facts */
     public static function subject(string $kind, array $facts = []): string
     {
+        if (in_array($kind, WalletNoticeDetector::KINDS, true)) {
+            return match (true) {
+                $kind === WalletNoticeDetector::INSUFFICIENT => self::t('subject_wallet_insufficient'),
+                isset($facts['includes_thresholds']) => self::t('subject_wallet_spent_combined', ['percent' => (string) max($facts['includes_thresholds'])]),
+                default => self::t('subject_wallet_spent', ['percent' => (string) ($facts['threshold_percent'] ?? '')]),
+            };
+        }
+
         $ends = self::ends($facts);
         if ($ends === '' || ! in_array($kind, TrialNoticeDetector::KINDS, true)) {
             return self::t('subject_fallback');
@@ -40,6 +48,16 @@ final class NoticeCopy
     /** @param  array<string, mixed>  $facts */
     public static function body(string $kind, array $facts, string $businessName): string
     {
+        if (in_array($kind, WalletNoticeDetector::KINDS, true)) {
+            $text = match (true) {
+                $kind === WalletNoticeDetector::INSUFFICIENT => self::t('wallet_insufficient'),
+                isset($facts['includes_thresholds']) => self::t('wallet_spent_combined', ['percent' => (string) max($facts['includes_thresholds']), 'date' => self::creditDate($facts)]),
+                default => self::t('wallet_spent', ['percent' => (string) ($facts['threshold_percent'] ?? ''), 'date' => self::creditDate($facts)]),
+            };
+
+            return $text."\n\n".self::t('scope');
+        }
+
         $parts = [self::t($kind === TrialNoticeDetector::ENDED ? 'intro_ended' : 'intro_ending', ['business' => $businessName, 'ends' => self::ends($facts)])];
         $state = self::walletState($facts);
         if ($state !== 'unknown') {
@@ -48,6 +66,14 @@ final class NoticeCopy
         $parts[] = self::t('scope');
 
         return implode("\n\n", $parts);
+    }
+
+    /** @param  array<string, mixed>  $facts */
+    private static function creditDate(array $facts): string
+    {
+        return isset($facts['cycle_credit_at'])
+            ? CarbonImmutable::parse($facts['cycle_credit_at'])->setTimezone((string) ($facts['timezone'] ?? 'UTC'))->format('j M Y')
+            : '';
     }
 
     /** The exact expiry instant in the restaurant's time zone, e.g. "15 Dec 2026, 2:00 pm PKT". */

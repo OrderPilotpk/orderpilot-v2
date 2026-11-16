@@ -63,6 +63,8 @@ describe('Billing Hub trial notices (T35)', () => {
 
       const items = await screen.findAllByTestId('billing-notice');
       expect(items).toHaveLength(2);
+      expect(screen.getByRole('heading', { name: 'Billing notices' })).toBeTruthy();
+      expect(screen.queryByText('Trial notices')).toBeNull();
       expect(within(items[0]).getByText(/ends on 15 Dec 2026, 2:00 pm PKT/, { selector: 'p.font-medium' })).toBeTruthy();
       expect(within(items[0]).getByText('Minimum funds check not met')).toBeTruthy();
       expect(within(items[0]).getByText(/Notice date: 13 Dec 2026, 2:00 pm/)).toBeTruthy();   // 09:00 UTC shown in Asia/Karachi
@@ -89,6 +91,7 @@ describe('Billing Hub trial notices (T35)', () => {
     wrap(<BillingNotices />);
 
     expect(await screen.findByTestId('billing-notices-empty')).toBeTruthy();
+    expect(screen.getByTestId('billing-notices-empty').textContent).toBe('No billing notices right now.');
     expect(screen.queryByTestId('billing-notice')).toBeNull();
   });
 
@@ -104,6 +107,22 @@ describe('Billing Hub trial notices (T35)', () => {
     api.list.mockResolvedValue([notice()]);
     screen.getByRole('button', { name: 'Try again' }).click();
     expect(await screen.findByTestId('billing-notice')).toBeTruthy();
+  });
+
+  it('lists wallet notices (provisional T34 wording) with their own labels and no wallet badge', async () => {
+    open('manager');
+    api.list.mockResolvedValue([
+      notice({ id: 'w1', kind: 'payg_wallet_spent_90', wallet_state: 'unknown', title: 'At least 90% of your latest wallet top-up has been used', message: 'Funds affect new paid WhatsApp AI orders only.', trial_ends_at: null }),
+      notice({ id: 'w2', kind: 'payg_wallet_insufficient', wallet_state: 'unknown', title: 'Your wallet is below the minimum funds check for new paid WhatsApp AI orders', message: 'Add funds from Billing.', trial_ends_at: null }),
+    ]);
+    wrap(<BillingNotices />);
+
+    const items = await screen.findAllByTestId('billing-notice');
+    expect(items.map((i) => i.getAttribute('data-kind'))).toEqual(['payg_wallet_spent_90', 'payg_wallet_insufficient']);
+    expect(within(items[0]).getByText('Wallet funds used')).toBeTruthy();
+    expect(within(items[1]).getByText('Wallet below minimum')).toBeTruthy();
+    expect(screen.queryByText('Minimum funds check passed')).toBeNull();
+    expect(screen.queryByText('Minimum funds check not met')).toBeNull();
   });
 
   it('is part of the Billing Hub overview', async () => {

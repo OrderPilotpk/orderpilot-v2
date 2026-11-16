@@ -56,13 +56,19 @@ class PaygNotificationRecorder
         }
         $now = now()->utc()->toDateTimeString();
         $created = 0;
+        // A logical event folded into a combined notification (D12) is recorded but delivers nothing on its own.
+        $combined = ($event->facts['combined_into'] ?? null) !== null;
         foreach (RecipientSnapshotBuilder::validated($event->facts['recipient_snapshot'] ?? null) as $r) {
             $initial = $r['initial_status'];
+            $reason = $r['reason'] ?? null;
+            if ($combined && $initial === 'pending') {
+                [$initial, $reason] = ['suppressed', 'combined_notification'];
+            }
             $created += DB::table('commercial_notification_deliveries')->insertOrIgnore([
                 'id' => (string) Str::uuid(), 'event_id' => $event->id, 'channel' => $r['channel'], 'recipient_key' => $r['recipient_key'],
                 'recipient_user_id' => $r['user_id'] ?? null, 'status' => $initial, 'attempts' => 0,
                 'next_attempt_at' => $initial === 'pending' ? $now : null, 'sent_at' => $initial === 'sent' ? $now : null,
-                'suppression_reason' => $r['reason'] ?? null, 'created_at' => $now, 'updated_at' => $now,
+                'suppression_reason' => $reason, 'created_at' => $now, 'updated_at' => $now,
             ]);
         }
 

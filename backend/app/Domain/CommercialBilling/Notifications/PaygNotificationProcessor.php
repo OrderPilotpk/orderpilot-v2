@@ -21,6 +21,7 @@ final class PaygNotificationProcessor
         private readonly TrialNoticeDetector $trial,
         private readonly PaygNotificationRecorder $recorder,
         private readonly PaygNotificationDeliveryService $delivery,
+        private readonly WalletNoticeDetector $wallet,
     ) {}
 
     /** @return array<string, mixed> */
@@ -28,7 +29,7 @@ final class PaygNotificationProcessor
     {
         $now ??= CarbonImmutable::now();
         $mode = NotificationMode::current();
-        $stats = ['mode' => $mode, 'businesses' => 0, 'events' => 0, 'failed_businesses' => 0, 'repaired_deliveries' => 0, 'corrupt_events' => 0, 'leases_recovered' => 0, 'dispatched' => 0];
+        $stats = ['mode' => $mode, 'businesses' => 0, 'events' => 0, 'failed_businesses' => 0, 'repaired_deliveries' => 0, 'corrupt_events' => 0, 'leases_recovered' => 0, 'dispatched' => 0, 'wallet_events' => 0, 'ledger_order_unresolved' => 0];
         if ($mode === 'off') {
             return $stats;
         }
@@ -50,6 +51,30 @@ final class PaygNotificationProcessor
                     }
                 }
             });
+
+        // T34 wallet notices (read-only detection of the ledger; a failure for one restaurant never reaches money, orders or the AI).
+        if (WalletNoticeDetector::enabled()) {
+            Business::withoutGlobalScopes()->where('approval_status', 'approved')->where('is_active', true)
+                ->whereExists(fn ($q) => $q->select(DB::raw(1))->from('business_billing_modes as m')->whereColumn('m.business_id', 'businesses.id')->where('m.mode', BusinessBillingMode::MODE_PREPAID))
+                ->chunkById(100, function ($businesses) use (&$stats, $now): void {
+                    foreach ($businesses as $business) {
+                        try {
+                            foreach ($this->wallet->detect($business, $now) as $draft) {
+                                if ($this->recorder->record($draft) !== null) {
+                                    $stats['wallet_events']++;
+                                }
+                            }
+                        } catch (LedgerOrderUnresolved $e) {
+                            // Fail closed and report: the ledger order is not provable, so nothing is recorded for this restaurant.
+                            $stats['ledger_order_unresolved']++;
+                            Log::error('PAYG wallet notification skipped: the wallet ledger order is unresolved.', ['business_id' => $business->id, 'reason' => mb_substr($e->getMessage(), 0, 200)]);
+                        } catch (Throwable $e) {
+                            $stats['failed_businesses']++;
+                            Log::error('PAYG wallet notification detection failed for a restaurant.', ['business_id' => $business->id, 'error' => mb_substr($e->getMessage(), 0, 200)]);
+                        }
+                    }
+                });
+        }
 
         if ($mode === 'on') {
             // Completeness check (defensive): re-create a missing delivery from the event's SAVED snapshot, never from today's members.

@@ -10,6 +10,9 @@ const KIND_LABEL: Record<string, string> = {
   payg_trial_d4: 'Trial ending reminder',
   payg_trial_d2: 'Trial ending reminder',
   payg_trial_ended: 'Trial ended',
+  payg_wallet_spent_50: 'Wallet funds used',
+  payg_wallet_spent_90: 'Wallet funds used',
+  payg_wallet_insufficient: 'Wallet below minimum',
 };
 
 const WALLET_BADGE: Record<string, { text: string; tone: string } | undefined> = {
@@ -34,7 +37,7 @@ export function BillingNotices() {
     <Card className="p-4 sm:p-5 rounded-2xl border border-slate-200 bg-white space-y-3" data-testid="billing-notices">
       <div className="flex items-center gap-2">
         <Bell className="w-4 h-4 text-slate-500" aria-hidden />
-        <h3 className="text-sm font-semibold text-slate-900">Trial notices</h3>
+        <h3 className="text-sm font-semibold text-slate-900">Billing notices</h3>
       </div>
       {notices.isLoading && (
         <div className="flex items-center gap-2 text-xs text-slate-500" role="status"><Loader2 className="w-4 h-4 animate-spin" aria-hidden /> Loading notices…</div>
@@ -46,7 +49,7 @@ export function BillingNotices() {
         </div>
       )}
       {notices.isSuccess && notices.data.length === 0 && (
-        <p className="text-xs text-slate-500" data-testid="billing-notices-empty">No trial notices right now.</p>
+        <p className="text-xs text-slate-500" data-testid="billing-notices-empty">No billing notices right now.</p>
       )}
       {notices.isSuccess && notices.data.length > 0 && (
         <ul className="space-y-3">
