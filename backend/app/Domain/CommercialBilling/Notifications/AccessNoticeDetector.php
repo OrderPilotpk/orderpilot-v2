@@ -12,13 +12,13 @@ use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
 
 /**
- * Access lifecycle notices (QA T36): healthy -> grace, grace -> paused, grace/paused -> healthy. READ ONLY: the immutable
+ * Access lifecycle notices: healthy -> grace, grace -> paused, grace/paused -> healthy. READ ONLY: the immutable
  * `business_commercial_access_transitions` rows are the only source, one event per transition (dedupe key = transition id); it
  * never writes a transition or an access state and never changes who may order.
  *
  * The facts are copied from the transition as recorded: the ACTUAL configured grace end and length (never invented), the policy mode
  * it was recorded under and, for ENFORCE only, which public channels the configured policy closes in that state. A transition
- * recorded while only OBSERVING never claims a restriction. Lifecycle OFF: nothing is detected and every pending notice is stale.
+ * recorded while only OBSERVING is INTERNAL and never noticed (lifecycle OBSERVE, or enforce without a configured grace length). Lifecycle OFF: nothing is detected and every pending notice is stale.
  *
  * Relevance is judged at send time against the live derived state (stale = cancelled, never sent late): a grace notice after the
  * pause or a recovery, a paused notice after a recovery, a recovery notice when the restaurant was suspended, a notice whose policy
@@ -61,6 +61,9 @@ final class AccessNoticeDetector
         $since = $now->subHours((int) config('commercial_notifications.access.lookback_hours'));
         $rows = DB::table('business_commercial_access_transitions as t')->join('businesses as b', 'b.id', '=', 't.business_id')
             ->where('t.occurred_at', '>=', $since)->whereIn('t.to_state', array_keys(self::KIND_BY_STATE))
+            // Lifecycle OBSERVE (and enforce without a configured grace length, which is recorded as observe) is internal: it never
+            // produces a customer-deliverable notice. Only transitions recorded under an ENFORCED policy are noticed.
+            ->where('t.policy_mode', CommercialAccessPolicySettings::MODE_ENFORCE)
             ->whereNotExists(fn ($q) => $q->select(DB::raw(1))->from('commercial_notification_events as e')->whereColumn('e.business_id', 't.business_id')
                 ->whereIn('e.kind', self::KINDS)->whereRaw('e.dedupe_key = cast(t.id as varchar(64))'))
             ->orderBy('t.occurred_at')->orderBy('t.sequence')->limit($limit)
@@ -68,8 +71,11 @@ final class AccessNoticeDetector
 
         $drafts = [];
         foreach ($rows as $t) {
-            // A recovery is only a recovery from grace/paused; any other healthy row is not noticed.
-            if ($t->to_state === CommercialAccessDecision::STATE_HEALTHY && ! in_array($t->from_state, [CommercialAccessDecision::STATE_GRACE, CommercialAccessDecision::STATE_PAUSED], true)) {
+            // A recovery is only a recovery from grace/paused AND only when the transition itself proves funding: reason FUNDED with
+            // available funds at or above a known admission floor. Any other healthy row (for example PRICING_UNAVAILABLE) claims
+            // nothing and is not noticed.
+            if ($t->to_state === CommercialAccessDecision::STATE_HEALTHY && (! in_array($t->from_state, [CommercialAccessDecision::STATE_GRACE, CommercialAccessDecision::STATE_PAUSED], true)
+                || $t->reason_code !== CommercialAccessDecision::REASON_FUNDED || $t->admission_floor_minor === null || $t->available_minor === null || (int) $t->available_minor < (int) $t->admission_floor_minor)) {
                 continue;
             }
             $drafts[] = [
@@ -116,7 +122,17 @@ final class AccessNoticeDetector
             return false;
         }
         $decision = $this->lifecycle->decide($business);
+        if ($decision->state !== ($event->facts['to_state'] ?? null) || $decision->mode !== CommercialAccessPolicySettings::MODE_ENFORCE || ($event->facts['policy_mode'] ?? null) !== CommercialAccessPolicySettings::MODE_ENFORCE) {
+            return false;
+        }
 
-        return $decision->state === ($event->facts['to_state'] ?? null) && $decision->mode === ($event->facts['policy_mode'] ?? null);
+        // The transition row does not store the channel policy: the saved notice carries the policy that was derived when it was
+        // recorded, so a notice whose closed channels differ from the CURRENT configured policy is stale (its message would be wrong).
+        $saved = array_values((array) ($event->facts['closed_channels'] ?? []));
+        $current = $this->closedChannels((string) $decision->state);
+        sort($saved);
+        sort($current);
+
+        return $saved === $current;
     }
 }

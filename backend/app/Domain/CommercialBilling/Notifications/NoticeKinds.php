@@ -4,7 +4,7 @@ namespace App\Domain\CommercialBilling\Notifications;
 
 /**
  * Which notice kinds belong to which independent feature switch. Trial notices (T35) are governed by the notification mode only;
- * wallet notices (T34) additionally need COMMERCIAL_PAYG_WALLET_NOTICES_ENABLED and access notices (T36)
+ * wallet notices (T34) additionally need COMMERCIAL_PAYG_WALLET_NOTICES_ENABLED and access lifecycle notices
  * COMMERCIAL_PAYG_ACCESS_NOTICES_ENABLED (both off by default, wording provisional). One place so the send-time check, the
  * dispatcher and the API can never disagree.
  */

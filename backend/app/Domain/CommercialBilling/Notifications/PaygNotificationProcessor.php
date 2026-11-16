@@ -77,7 +77,7 @@ final class PaygNotificationProcessor
                 });
         }
 
-        // T36 access notices: one event per immutable lifecycle transition (read-only; a failure never reaches money, orders or the AI).
+        // Access lifecycle notices: one event per immutable lifecycle transition (read-only; a failure never reaches money, orders or the AI).
         if (AccessNoticeDetector::enabled()) {
             try {
                 foreach ($this->access->detect($now) as $draft) {

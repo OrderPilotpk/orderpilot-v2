@@ -31,7 +31,7 @@ return [
     'wallet_insufficient' => 'When this notice was prepared, your available wallet funds were below the minimum funds check for new paid WhatsApp AI orders. This affects new paid WhatsApp AI orders only. Add funds from Billing to allow them.',
 
     /*
-    | ACCESS lifecycle notices (QA T36). PROVISIONAL, NOT APPROVED wording (decision D6 pending; the D7 grace-ending-soon reminder is
+    | ACCESS lifecycle notices. PROVISIONAL, NOT APPROVED wording (decision D6 pending; the D7 grace-ending-soon reminder is
     | not implemented): reachable only while COMMERCIAL_PAYG_ACCESS_NOTICES_ENABLED is on (off by default) and the notification mode
     | is on. The grace end shown is the one recorded with the transition (never invented). An OBSERVE-mode transition never claims a
     | restriction; closed channels are named only for an ENFORCED policy.

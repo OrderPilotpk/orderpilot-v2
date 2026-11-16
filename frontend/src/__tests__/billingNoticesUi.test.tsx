@@ -125,7 +125,7 @@ describe('Billing Hub trial notices (T35)', () => {
     expect(screen.queryByText('Minimum funds check not met')).toBeNull();
   });
 
-  it('lists access notices (provisional T36 wording) with their own labels and no wallet badge', async () => {
+  it('lists access notices (provisional wording) with their own labels and no wallet badge', async () => {
     open('owner');
     api.list.mockResolvedValue([
       notice({ id: 'a1', kind: 'payg_access_paused', wallet_state: 'unknown', title: 'Your wallet is still below the minimum funds check', message: 'OrderPilot is only monitoring this at the moment; no ordering restriction is applied.', trial_ends_at: null }),

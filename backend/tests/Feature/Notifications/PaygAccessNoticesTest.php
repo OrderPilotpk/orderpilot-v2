@@ -2,6 +2,7 @@
 
 namespace Tests\Feature\Notifications;
 
+use App\Domain\CommercialBilling\Access\BusinessAccessPolicy;
 use App\Domain\CommercialBilling\Access\CommercialAccessLifecycle;
 use App\Domain\CommercialBilling\BillingModeService;
 use App\Domain\CommercialBilling\CommercialPricingProvisioner;
@@ -23,11 +24,12 @@ use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Queue;
 use Tests\TestCase;
 
 /**
- * T36 access lifecycle notices: one event per immutable transition (healthy -> grace -> paused -> healthy), the actual recorded
+ * Access lifecycle notices: one event per immutable transition (healthy -> grace -> paused -> healthy), the actual recorded
  * grace end, lifecycle OFF/OBSERVE/ENFORCE differences, send-time staleness, and no writes to access, wallet or commission tables.
  * The transitions are produced by the real CommercialAccessLifecycle (fixtures only). The grace length used (72 h) is a TEST VALUE;
  * wording is provisional (D6) and the D7 reminder does not exist. Every switch is off by default.
@@ -173,41 +175,131 @@ class PaygAccessNoticesTest extends TestCase
         $this->assertNotNull($b2);
     }
 
-    public function test_observe_never_claims_a_restriction_and_names_no_closed_channel(): void
+    public function test_lifecycle_observe_stays_internal_no_owner_email_no_in_app_notice_no_false_restriction_claim(): void
     {
         $this->lifecycle('observe', 72);
         $this->on();
+        config(['commercial_notifications.email_enabled' => true]);
         $b = $this->restaurant();
+        $owner = $this->member($b, 'owner');
+        $manager = $this->member($b, 'manager');
         $this->reconcile($b);
         $this->pass();
         Carbon::setTestNow($this->base->addHours(73));
         $this->reconcile($b);
-        $this->pass();
+        $this->fund($b, 10_000_000);
+        $this->reconcile($b);
+        Mail::fake();
 
-        foreach ([AccessNoticeDetector::GRACE, AccessNoticeDetector::PAUSED] as $kind) {
-            $event = Event::query()->where('kind', $kind)->sole();
-            $facts = $event->publicFacts();
-            $this->assertSame(['observe', null], [$facts['policy_mode'], $facts['closed_channels']]);
-            $text = NoticeCopy::subject($kind, $facts).' '.NoticeCopy::body($kind, $facts, 'K');
-            $this->assertStringContainsString('only monitoring', $text);
-            $this->assertStringContainsString('no ordering restriction is applied', $text);
-            $this->assertDoesNotMatchRegularExpression('/closed by|is closed|are closed|restricted by your wallet|paused/i', $text);
+        $stats = $this->pass();
+
+        $this->assertGreaterThanOrEqual(2, Transition::query()->where('business_id', $b->id)->where('policy_mode', 'observe')->count(), 'the transitions exist for SuperAdmin');
+        $this->assertSame(0, $stats['access_events']);
+        $this->assertSame([0, 0], [Event::query()->whereIn('kind', AccessNoticeDetector::KINDS)->count(), Delivery::query()->count()]);
+        Mail::assertNothingSent();
+        foreach ([$owner, $manager] as $user) {
+            $this->assertSame([], $this->actingAs($user)->withHeader('X-Business-Id', $b->id)->getJson('/api/v1/billing/notifications')->assertOk()->json('data'));
         }
+        // The separate GLOBAL notification observe mode is unaffected: it still records its own (non-delivered) events.
+        config(['commercial_notifications.mode' => 'observe']);
+        $this->assertSame(0, $this->pass()['access_events'], 'lifecycle observe is internal in every notification mode');
     }
 
-    public function test_enforce_without_a_configured_grace_length_behaves_as_observe_and_invents_no_duration(): void
+    public function test_enforce_without_a_configured_grace_length_is_effective_observe_and_stays_internal(): void
     {
         $this->lifecycle('enforce', null);                                    // enforce needs an explicit grace length: none configured
         $this->on();
         $b = $this->restaurant();
+        $owner = $this->member($b, 'owner');
         $transition = $this->reconcile($b);
-        $this->assertSame(['observe', null, null], [$transition->policy_mode, $transition->grace_hours, $transition->grace_ends_at]);
+        $this->assertSame(['observe', null, null], [$transition->policy_mode, $transition->grace_hours, $transition->grace_ends_at], 'recorded as observe, no invented duration');
+
+        $stats = $this->pass();
+
+        $this->assertSame(0, $stats['access_events']);
+        $this->assertSame(0, Event::query()->count());
+        $this->assertSame([], $this->actingAs($owner)->withHeader('X-Business-Id', $b->id)->getJson('/api/v1/billing/notifications')->json('data'));
+    }
+
+    public function test_enforce_transitions_keep_working_in_every_listed_state(): void
+    {
+        $this->lifecycle('enforce', 72);
+        $this->on();
+        $b = $this->restaurant();
+        $owner = $this->member($b, 'owner');
+        $this->reconcile($b);
+        $this->pass();
+
+        $row = $this->actingAs($owner)->withHeader('X-Business-Id', $b->id)->getJson('/api/v1/billing/notifications')->assertOk()->json('data.0');
+
+        $this->assertSame([AccessNoticeDetector::GRACE, true], [$row['kind'], $row['applies']]);
+        $this->assertStringContainsString('A grace period is active until', $row['message']);
+    }
+
+    public function test_a_healthy_transition_without_funding_evidence_is_not_a_recovery_notice(): void
+    {
+        $this->lifecycle('enforce', 72);
+        $this->on();
+        $b = $this->restaurant();
+        $this->member($b, 'owner');
+        $this->reconcile($b);                                                  // grace
+        $this->pass();
+        // The pricing becomes unreadable: the real lifecycle derives HEALTHY with PRICING_UNAVAILABLE (no floor, so nothing proves funds).
+        $policy = \Mockery::mock(app(BusinessAccessPolicy::class))->makePartial();
+        $policy->shouldReceive('admissionFloorMinor')->andReturn(null);
+        $this->app->instance(BusinessAccessPolicy::class, $policy);
+        $this->lifecycle('enforce', 72);                                       // rebuilds the lifecycle and the detectors on the mocked policy
+        Carbon::setTestNow($this->base->addHours(1));
+        $healthy = $this->reconcile($b);
+        $this->assertSame(['healthy', 'PRICING_UNAVAILABLE', null], [$healthy->to_state, $healthy->reason_code, $healthy->admission_floor_minor]);
+
+        $this->pass();
+        $this->pass();
+
+        $this->assertSame([AccessNoticeDetector::GRACE], Event::query()->whereIn('kind', AccessNoticeDetector::KINDS)->pluck('kind')->all(), 'no recovery claim without evidence');
+        $this->assertSame('stale', app(PaygNotificationDeliveryService::class)->staleReason(Event::query()->where('kind', AccessNoticeDetector::GRACE)->sole(), CarbonImmutable::now()), 'and the grace notice is stale');
+    }
+
+    public function test_a_funded_recovery_is_noticed_only_with_reason_funded_and_floor_evidence(): void
+    {
+        $this->lifecycle('enforce', 72);
+        $this->on();
+        $b = $this->restaurant();
+        $this->reconcile($b);
+        $this->pass();
+        $this->fund($b, 10_000_000);
+        $recovered = Transition::query()->where('business_id', $b->id)->where('to_state', 'healthy')->sole();
+        $this->assertSame('FUNDED', $recovered->reason_code);
 
         $this->pass();
 
-        $facts = Event::query()->where('kind', AccessNoticeDetector::GRACE)->sole()->publicFacts();
-        $this->assertSame([null, null, null], [$facts['grace_ends_at'], $facts['grace_hours'], $facts['closed_channels']]);
-        $this->assertDoesNotMatchRegularExpression('/\d+ (hours?|days?)|until/i', NoticeCopy::body(AccessNoticeDetector::GRACE, $facts, 'K'));
+        $facts = Event::query()->where('kind', AccessNoticeDetector::RECOVERED)->sole()->publicFacts();
+        $this->assertGreaterThanOrEqual($facts['admission_floor_minor'], $facts['available_minor']);
+    }
+
+    public function test_a_changed_channel_policy_makes_a_saved_notice_stale_even_when_state_and_mode_are_unchanged(): void
+    {
+        $this->lifecycle('enforce', 72);
+        $this->on();
+        config(['commercial_notifications.email_enabled' => true]);
+        $b = $this->restaurant();
+        $owner = $this->member($b, 'owner');
+        $this->reconcile($b);
+        $spy = $this->transportSpy();
+        Queue::fake();
+        $this->pass();
+        $event = Event::query()->where('kind', AccessNoticeDetector::GRACE)->sole();
+        $delivery = Delivery::query()->where('event_id', $event->id)->where('channel', 'email')->sole();
+        $api = fn () => $this->actingAs($owner)->withHeader('X-Business-Id', $b->id)->getJson('/api/v1/billing/notifications')->json('data.0.applies');
+        $this->assertTrue($api());
+
+        config(['commercial_billing.access_lifecycle.storefront.grace.web' => 'closed']);      // policy edit only: same state, same mode
+
+        $this->assertSame('enforce', app(CommercialAccessLifecycle::class)->decide($b->fresh())->mode);
+        $this->assertSame('stale', app(PaygNotificationDeliveryService::class)->staleReason($event, CarbonImmutable::now()));
+        $this->assertFalse($api(), 'the API reflects the current validity');
+        $this->assertSame('aborted_cancelled', app(PaygNotificationDeliveryService::class)->process((string) $delivery->id));
+        $this->assertSame([Delivery::CANCELLED, 'stale', 0], [$delivery->fresh()->status, $delivery->fresh()->suppression_reason, $spy->calls]);
     }
 
     public function test_enforce_copy_uses_the_recorded_grace_end_and_the_configured_channel_policy(): void
