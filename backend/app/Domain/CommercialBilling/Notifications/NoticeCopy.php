@@ -29,6 +29,13 @@ final class NoticeCopy
     /** @param  array<string, mixed>  $facts */
     public static function subject(string $kind, array $facts = []): string
     {
+        if (in_array($kind, AccessNoticeDetector::KINDS, true)) {
+            return self::t(match ($kind) {
+                AccessNoticeDetector::GRACE => 'subject_access_grace',
+                AccessNoticeDetector::PAUSED => 'subject_access_paused',
+                default => 'subject_access_recovered',
+            });
+        }
         if (in_array($kind, WalletNoticeDetector::KINDS, true)) {
             return match (true) {
                 $kind === WalletNoticeDetector::INSUFFICIENT => self::t('subject_wallet_insufficient'),
@@ -48,6 +55,9 @@ final class NoticeCopy
     /** @param  array<string, mixed>  $facts */
     public static function body(string $kind, array $facts, string $businessName): string
     {
+        if (in_array($kind, AccessNoticeDetector::KINDS, true)) {
+            return self::accessBody($kind, $facts);
+        }
         if (in_array($kind, WalletNoticeDetector::KINDS, true)) {
             $text = match (true) {
                 $kind === WalletNoticeDetector::INSUFFICIENT => self::t('wallet_insufficient'),
@@ -64,6 +74,34 @@ final class NoticeCopy
             $parts[] = self::t($state === 'unfunded' ? 'wallet_unfunded' : 'wallet_funded');
         }
         $parts[] = self::t('scope');
+
+        return implode("\n\n", $parts);
+    }
+
+    /** @param  array<string, mixed>  $facts */
+    private static function accessBody(string $kind, array $facts): string
+    {
+        $enforce = ($facts['policy_mode'] ?? null) === 'enforce';
+        $ends = isset($facts['grace_ends_at'])
+            ? CarbonImmutable::parse($facts['grace_ends_at'])->setTimezone((string) ($facts['timezone'] ?? 'UTC'))->format('j M Y, g:i a T')
+            : '';
+        $parts = [match (true) {
+            $kind === AccessNoticeDetector::RECOVERED => self::t('access_recovered'),
+            $kind === AccessNoticeDetector::GRACE && ! $enforce => self::t('access_grace_observe'),
+            $kind === AccessNoticeDetector::GRACE && $ends === '' => self::t('access_grace_enforce_no_end'),
+            $kind === AccessNoticeDetector::GRACE => self::t('access_grace_enforce', ['ends' => $ends]),
+            $enforce => self::t('access_paused_enforce'),
+            default => self::t('access_paused_observe'),
+        }];
+        if ($enforce) {
+            if ($kind === AccessNoticeDetector::RECOVERED) {
+                $parts[] = self::t('access_recovered_enforce');
+            } else {
+                $closed = array_map(fn (string $c) => self::t('access_channel_'.$c), (array) ($facts['closed_channels'] ?? []));
+                $parts[] = $closed === [] ? self::t('access_channels_none') : self::t('access_channels_closed', ['channels' => implode(', ', $closed)]);
+            }
+        }
+        $parts[] = self::t('access_scope');
 
         return implode("\n\n", $parts);
     }

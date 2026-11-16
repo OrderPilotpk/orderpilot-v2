@@ -31,6 +31,12 @@ return [
         'spend_relevant_hours' => 24,          // a spend-threshold notice is cancelled, not sent, after this long (provisional)
         'insufficient_cooldown_hours' => 24,   // no second insufficient-wallet notice within this long (provisional, anti-flapping)
     ],
+    // Access lifecycle notices (QA T36: healthy -> grace -> paused -> healthy). OFF by default, independent of the mode and of the wallet
+    // switch. Wording is PROVISIONAL (D6 unapproved); the grace-ending-soon reminder (D7) is NOT implemented.
+    'access' => [
+        'enabled' => filter_var(env('COMMERCIAL_PAYG_ACCESS_NOTICES_ENABLED', false), FILTER_VALIDATE_BOOLEAN),
+        'lookback_hours' => 48,   // only transitions this recent are noticed (provisional, unapproved): enabling never replays history
+    ],
     'completeness_days' => 7,
     'completeness_chunk' => 200,
 

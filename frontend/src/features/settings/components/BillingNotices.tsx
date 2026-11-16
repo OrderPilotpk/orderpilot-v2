@@ -13,6 +13,9 @@ const KIND_LABEL: Record<string, string> = {
   payg_wallet_spent_50: 'Wallet funds used',
   payg_wallet_spent_90: 'Wallet funds used',
   payg_wallet_insufficient: 'Wallet below minimum',
+  payg_access_grace: 'Access: grace period',
+  payg_access_paused: 'Access: paused',
+  payg_access_recovered: 'Access: restored',
 };
 
 const WALLET_BADGE: Record<string, { text: string; tone: string } | undefined> = {
