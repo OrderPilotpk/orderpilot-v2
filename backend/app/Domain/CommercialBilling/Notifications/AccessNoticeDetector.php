@@ -60,7 +60,15 @@ final class AccessNoticeDetector
         }
         $since = $now->subHours((int) config('commercial_notifications.access.lookback_hours'));
         $rows = DB::table('business_commercial_access_transitions as t')->join('businesses as b', 'b.id', '=', 't.business_id')
-            ->where('t.occurred_at', '>=', $since)->whereIn('t.to_state', array_keys(self::KIND_BY_STATE))
+            ->where('t.occurred_at', '>=', $since)
+            // Eligibility is decided IN SQL, before the LIMIT, so ineligible rows can never crowd out an eligible one: grace and paused
+            // transitions, and a recovery only from grace/paused with reason FUNDED and funds at or above a known admission floor.
+            ->where(fn ($q) => $q->whereIn('t.to_state', [CommercialAccessDecision::STATE_GRACE, CommercialAccessDecision::STATE_PAUSED])
+                ->orWhere(fn ($r) => $r->where('t.to_state', CommercialAccessDecision::STATE_HEALTHY)
+                    ->whereIn('t.from_state', [CommercialAccessDecision::STATE_GRACE, CommercialAccessDecision::STATE_PAUSED])
+                    ->where('t.reason_code', CommercialAccessDecision::REASON_FUNDED)
+                    ->whereNotNull('t.admission_floor_minor')->whereNotNull('t.available_minor')
+                    ->whereColumn('t.available_minor', '>=', 't.admission_floor_minor')))
             // Lifecycle OBSERVE (and enforce without a configured grace length, which is recorded as observe) is internal: it never
             // produces a customer-deliverable notice. Only transitions recorded under an ENFORCED policy are noticed.
             ->where('t.policy_mode', CommercialAccessPolicySettings::MODE_ENFORCE)
@@ -71,13 +79,6 @@ final class AccessNoticeDetector
 
         $drafts = [];
         foreach ($rows as $t) {
-            // A recovery is only a recovery from grace/paused AND only when the transition itself proves funding: reason FUNDED with
-            // available funds at or above a known admission floor. Any other healthy row (for example PRICING_UNAVAILABLE) claims
-            // nothing and is not noticed.
-            if ($t->to_state === CommercialAccessDecision::STATE_HEALTHY && (! in_array($t->from_state, [CommercialAccessDecision::STATE_GRACE, CommercialAccessDecision::STATE_PAUSED], true)
-                || $t->reason_code !== CommercialAccessDecision::REASON_FUNDED || $t->admission_floor_minor === null || $t->available_minor === null || (int) $t->available_minor < (int) $t->admission_floor_minor)) {
-                continue;
-            }
             $drafts[] = [
                 'business_id' => (string) $t->business_id, 'kind' => self::KIND_BY_STATE[$t->to_state], 'dedupe_key' => (string) $t->id,
                 'occurred_at' => CarbonImmutable::parse($t->occurred_at, 'UTC'),
@@ -108,6 +109,13 @@ final class AccessNoticeDetector
         return array_values(array_filter(CommercialAccessPolicySettings::CHANNELS, fn (string $c) => ! $this->settings->channelOpen($state, $c)));
     }
 
+    /** A funded recovery needs the CURRENT derived decision to prove funding: reason FUNDED with funds at or above a known floor. */
+    private function stillFunded(CommercialAccessDecision $decision): bool
+    {
+        return $decision->reasonCode === CommercialAccessDecision::REASON_FUNDED
+            && $decision->admissionFloorMinor !== null && $decision->availableMinor !== null && $decision->availableMinor >= $decision->admissionFloorMinor;
+    }
+
     /** Whether a recorded access notice still describes the present (a stale notice is cancelled, never sent late). */
     public function stillRelevant(CommercialNotificationEvent $event, Business $business): bool
     {
@@ -132,6 +140,10 @@ final class AccessNoticeDetector
         $current = $this->closedChannels((string) $decision->state);
         sort($saved);
         sort($current);
+
+        if ($event->kind === self::RECOVERED && ! $this->stillFunded($decision)) {
+            return false;   // the funding evidence disappeared (for example the pricing became unreadable) with no new transition
+        }
 
         return $saved === $current;
     }

@@ -14,6 +14,7 @@ use App\Domain\CommercialBilling\Notifications\PaygNotificationProcessor;
 use App\Domain\CommercialBilling\Wallet\WalletService;
 use App\Jobs\SendPaygNotification;
 use App\Models\Business;
+use App\Models\BusinessCommercialAccessState;
 use App\Models\BusinessCommercialAccessTransition as Transition;
 use App\Models\BusinessMember;
 use App\Models\CommercialNotificationDelivery as Delivery;
@@ -26,6 +27,7 @@ use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Queue;
+use Illuminate\Support\Str;
 use Tests\TestCase;
 
 /**
@@ -275,6 +277,81 @@ class PaygAccessNoticesTest extends TestCase
 
         $facts = Event::query()->where('kind', AccessNoticeDetector::RECOVERED)->sole()->publicFacts();
         $this->assertGreaterThanOrEqual($facts['admission_floor_minor'], $facts['available_minor']);
+    }
+
+    public function test_ineligible_transitions_never_crowd_out_an_eligible_one_before_the_limit(): void
+    {
+        $this->lifecycle('enforce', 72);
+        $this->on();
+        $b = $this->restaurant();
+        $this->member($b, 'owner');
+        $row = fn (int $seq, string $from, string $to, string $reason, ?int $floor, int $available, string $mode, CarbonImmutable $at) => [
+            'id' => (string) Str::uuid(), 'business_id' => $b->id, 'sequence' => $seq, 'from_state' => $from, 'to_state' => $to, 'reason_code' => $reason,
+            'trigger' => 'manual', 'policy_mode' => $mode, 'available_minor' => $available, 'admission_floor_minor' => $floor, 'occurred_at' => $at, 'created_at' => $at,
+        ];
+        $rows = [];
+        foreach (range(1, 210) as $i) {                                        // 210 OLDER ineligible rows, in every ineligible shape
+            $at = $this->base->subHours(2)->addSeconds($i);
+            $rows[] = match ($i % 6) {
+                0 => $row($i, 'grace', 'healthy', 'PRICING_UNAVAILABLE', null, 0, 'enforce', $at),
+                1 => $row($i, 'healthy', 'healthy', 'FUNDED', 100, 500, 'enforce', $at),         // not from grace/paused
+                2 => $row($i, 'grace', 'healthy', 'FUNDED', null, 500, 'enforce', $at),          // floor unknown
+                3 => $row($i, 'paused', 'healthy', 'FUNDED', 100, 50, 'enforce', $at),           // funds below the floor
+                4 => $row($i, 'grace', 'healthy', 'FUNDED', 100, 500, 'observe', $at),           // observe stays internal
+                default => $row($i, 'grace', 'healthy', 'TRIAL_ACTIVE', 100, 500, 'enforce', $at),
+            };
+        }
+        $eligible = $row(211, 'grace', 'healthy', 'FUNDED', 100, 500, 'enforce', $this->base->subMinutes(30));      // the newest row
+        $rows[] = $eligible;
+        foreach (array_chunk($rows, 100) as $chunk) {
+            DB::table('business_commercial_access_transitions')->insert($chunk);
+        }
+
+        $stats = $this->pass();
+
+        $this->assertSame(1, $stats['access_events'], 'the eligible recovery was selected although 210 ineligible rows are older');
+        $event = Event::query()->whereIn('kind', AccessNoticeDetector::KINDS)->sole();
+        $this->assertSame([AccessNoticeDetector::RECOVERED, $eligible['id']], [$event->kind, $event->dedupe_key]);
+        $this->assertSame(0, $this->pass()['access_events'], 'and nothing else, however often it runs');
+    }
+
+    public function test_a_funded_recovery_is_cancelled_when_the_funding_evidence_disappears_without_a_new_transition(): void
+    {
+        $this->lifecycle('enforce', 72);
+        $this->on();
+        config(['commercial_notifications.email_enabled' => true]);
+        $b = $this->restaurant();
+        $owner = $this->member($b, 'owner');
+        $this->reconcile($b);
+        $this->pass();
+        $this->fund($b, 10_000_000);
+        $recovery = Transition::query()->where('business_id', $b->id)->where('to_state', 'healthy')->sole();
+        $spy = $this->transportSpy();
+        Queue::fake();
+        $this->pass();
+        $event = Event::query()->where('kind', AccessNoticeDetector::RECOVERED)->sole();
+        $delivery = Delivery::query()->where('event_id', $event->id)->where('channel', 'email')->sole();
+        $rows = fn () => $this->actingAs($owner)->withHeader('X-Business-Id', $b->id)->getJson('/api/v1/billing/notifications')->json('data');
+        $api = fn () => collect($rows())->firstWhere('kind', AccessNoticeDetector::RECOVERED);
+        $service = fn () => app(PaygNotificationDeliveryService::class);
+        $this->assertNull($service()->staleReason($event, CarbonImmutable::now()), 'fresh and funded: relevant');
+        // (the API is first called after the change below: the router keeps one controller instance per route for the whole test)
+
+        // The pricing becomes unreadable: the live decision is still HEALTHY (same stored sequence, same state, same mode), but with
+        // PRICING_UNAVAILABLE it no longer proves funds. No new transition has been recorded.
+        $policy = \Mockery::mock(app(BusinessAccessPolicy::class))->makePartial();
+        $policy->shouldReceive('admissionFloorMinor')->andReturn(null);
+        $this->app->instance(BusinessAccessPolicy::class, $policy);
+        $this->lifecycle('enforce', 72);
+        $decision = app(CommercialAccessLifecycle::class)->decide($b->fresh());
+        $this->assertSame(['healthy', 'PRICING_UNAVAILABLE'], [$decision->state, $decision->reasonCode]);
+        $this->assertSame($recovery->sequence, (int) BusinessCommercialAccessState::query()->find($b->id)->sequence, 'the stored sequence is unchanged');
+
+        $this->assertSame('stale', $service()->staleReason($event, CarbonImmutable::now()));
+        $this->assertSame(AccessNoticeDetector::RECOVERED, $api()['kind']);
+        $this->assertFalse($api()['applies'], 'the API reflects the lost evidence');
+        $this->assertSame('aborted_cancelled', $service()->process((string) $delivery->id));
+        $this->assertSame([Delivery::CANCELLED, 'stale', 0], [$delivery->fresh()->status, $delivery->fresh()->suppression_reason, $spy->calls], 'cancelled before the transport');
     }
 
     public function test_a_changed_channel_policy_makes_a_saved_notice_stale_even_when_state_and_mode_are_unchanged(): void
