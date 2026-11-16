@@ -19,6 +19,7 @@ import { BILLING_SUMMARY_STALE_MS, PaygBillingOverview, billingSummaryKey, type 
 import { BillingTransactions } from './BillingTransactions';
 import { BillingWhatsAppUsage } from './BillingWhatsAppUsage';
 import { BillingPremiumFeatures } from './BillingPremiumFeatures';
+import { BillingNotices } from './BillingNotices';
 import { walletNote } from '../../../lib/billingDisplay';
 
 const METHOD_LABELS: Record<string, string> = { bank_transfer: 'Bank Transfer', easypaisa: 'EasyPaisa', jazzcash: 'JazzCash', raast: 'Raast' };
@@ -237,6 +238,7 @@ export function WalletBillingSettings() {
       {section === 'overview' && (
       <div role="tabpanel" id="billing-panel-overview" aria-labelledby="billing-tab-overview" className="space-y-5">
       <PaygBillingOverview onAddFunds={openTopUp} canAddFunds={canSubmit && canTopUp} isOwner={canSubmit} onSection={goTo} />
+      <BillingNotices />
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
         <Card className="p-4 rounded-2xl border border-slate-200 bg-white">
           <p className="text-[11px] uppercase tracking-wide text-slate-500">Wallet balance</p>

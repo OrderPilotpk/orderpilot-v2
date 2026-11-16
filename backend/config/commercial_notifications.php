@@ -22,10 +22,12 @@ return [
     'batch' => 50,                  // at most this many delivery jobs are dispatched per sweep
     'dispatch_hold_seconds' => 300, // a dispatched delivery is not re-dispatched for this long (a lost job is re-dispatched after it)
     'queue' => env('COMMERCIAL_PAYG_NOTIFICATIONS_QUEUE', 'default'),
+    // Retention policy (decision D14, approved 400 days). REPORTING ONLY: no purge exists; see docs/billing/B2_NOTIFICATION_RETENTION.md.
+    'retention_days' => (int) env('COMMERCIAL_PAYG_NOTIFICATIONS_RETENTION_DAYS', 400),
     'completeness_days' => 7,
     'completeness_chunk' => 200,
 
-    // Trial notices (plan §3.4 A, instant-based; RECOMMENDED values awaiting D5): D-4 then D-2 before trial_ends_at; the
+    // Trial notices (plan §3.4 A, instant-based; approved, decision D5): D-4 then D-2 before trial_ends_at; the
     // "ended" notice stays relevant for this many hours after the end and is never sent later.
     'trial' => [
         'd4_hours' => 96,

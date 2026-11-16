@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api\V1;
 
+use App\Domain\CommercialBilling\Notifications\NoticeCopy;
 use App\Domain\CommercialBilling\Notifications\NotificationMode;
 use App\Domain\CommercialBilling\Notifications\PaygNotificationDeliveryService;
 use App\Http\Controllers\Controller;
@@ -34,6 +35,9 @@ class PaygNotificationController extends Controller
 
         return ApiResponse::success($events->map(fn (CommercialNotificationEvent $e) => [
             'id' => $e->id, 'kind' => $e->kind, 'occurred_at' => $e->occurred_at?->toIso8601String(), 'facts' => $e->publicFacts(),
+            // The approved wording (D2), rendered server-side from the language file: the UI only displays it.
+            'title' => NoticeCopy::subject($e->kind, $e->publicFacts()), 'message' => NoticeCopy::body($e->kind, $e->publicFacts(), (string) $business->name),
+            'timezone' => $e->publicFacts()['timezone'] ?? null, 'trial_ends_at' => $e->publicFacts()['trial_ends_at'] ?? null, 'wallet_state' => NoticeCopy::walletState($e->publicFacts()),
             // Whether the notice still describes the present (a trial notice stops applying once its window has passed).
             'applies' => $this->delivery->staleReason($e, $now) === null,
         ])->values());
