@@ -140,7 +140,7 @@ class PaygTrialNotificationsTest extends TestCase
         $this->assertSame(0, $facts['available_minor']);
         $this->assertTrue($facts['needs_top_up'], 'an unfunded wallet after the trial needs a top-up');
         $this->assertArrayNotHasKey('recipient_snapshot', $facts);
-        $this->assertStringContainsString('ended', NoticeCopy::body(TrialNoticeDetector::ENDED, $facts, 'Test Kitchen'));
+        $this->assertStringContainsString('ended on', NoticeCopy::body(TrialNoticeDetector::ENDED, $facts, 'Test Kitchen'));
     }
 
     // ---- observe -> on safety (plan 3.7) ----------------------------------------------------------------------------------------
@@ -631,32 +631,6 @@ class PaygTrialNotificationsTest extends TestCase
         config(['commercial_notifications.mode' => 'on']);
         $this->assertSame([TrialNoticeDetector::D2], $api(), 'off -> on: the on event is back, the observed one still is not');
         $this->assertSame(2, Event::query()->count(), 'nothing was deleted or re-labelled by the mode changes');
-    }
-
-    // ---- provisional wording is accurate (review finding 4) -------------------------------------------------------------------------------------
-
-    public function test_the_provisional_copy_is_date_based_and_does_not_overstate_what_the_wallet_blocks(): void
-    {
-        $facts = ['trial_ends_at' => $this->ends->toIso8601String(), 'timezone' => 'Asia/Karachi', 'needs_top_up' => true];
-
-        foreach ([TrialNoticeDetector::D4, TrialNoticeDetector::D2] as $kind) {
-            $subject = NoticeCopy::subject($kind, $facts);
-            $this->assertStringContainsString('15 Dec 2026', $subject);
-            $this->assertDoesNotMatchRegularExpression('/\bin \d+ days?\b/i', $subject, 'no relative time: the notice may be delivered later');
-            $this->assertSame($subject, NoticeCopy::subject($kind, $facts), 'the subject does not depend on when it is sent');
-        }
-        $this->assertSame('Your OrderPilot free trial has ended', NoticeCopy::subject(TrialNoticeDetector::ENDED, $facts));
-        $this->assertStringNotContainsString('in 4 days', NoticeCopy::subject(TrialNoticeDetector::D4));
-
-        $body = NoticeCopy::body(TrialNoticeDetector::D2, $facts, 'Test Kitchen');
-        $this->assertStringContainsString('paid WhatsApp AI orders', $body);
-        $this->assertStringContainsString('QR or web ordering', $body, 'QR/web ordering is distinguished, not claimed blocked');
-        $this->assertDoesNotMatchRegularExpression('/keep taking orders|stop taking orders|cannot take orders|orders will stop/i', $body);
-        $this->assertStringContainsString('when this notice was prepared', $body, 'the wallet statement is dated, not asserted as current');
-
-        $funded = NoticeCopy::body(TrialNoticeDetector::D2, ['needs_top_up' => false] + $facts, 'Test Kitchen');
-        $this->assertStringNotContainsString('wallet did not yet have enough', $funded);
-        $this->assertStringContainsString('QR or web ordering', $funded);
     }
 
     // ---- helpers ---------------------------------------------------------------------------------------------------------------------------

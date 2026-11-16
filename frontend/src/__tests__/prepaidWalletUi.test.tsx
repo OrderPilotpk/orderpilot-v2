@@ -19,6 +19,11 @@ vi.mock('../features/settings/api/walletBillingApi', async (importOriginal) => {
     walletBillingApi: { getOverview: vi.fn(), getTopUps: vi.fn(), getReceivingAccounts: vi.fn(), submitTopUp: vi.fn() },
   };
 });
+// T35: the hub also lists trial notices (their own tests live in billingNoticesUi.test.tsx); here the server returns none.
+vi.mock('../features/settings/api/paygNotificationsApi', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../features/settings/api/paygNotificationsApi')>();
+  return { ...actual, paygNotificationsApi: { list: vi.fn().mockResolvedValue([]) } };
+});
 vi.mock('../features/settings/components/BillingUsageSettings', () => ({ BillingUsageSettings: () => <div>weekly billing screen</div> }));
 vi.mock('../components/layout/Sidebar', () => ({ Sidebar: () => null }));
 vi.mock('../components/layout/Topbar', () => ({ Topbar: () => null }));

@@ -11,7 +11,7 @@ use Carbon\CarbonImmutable;
  * Trial D-4 / D-2 / ended notices (QA T35) for PAYG restaurants. READ ONLY: it reads `trial_ends_at` (an exact instant fixed at
  * approval + 14 days) and, for the funded / needs-top-up facts, the wallet summary and the admission floor. It never writes.
  *
- * Instant-based (not local-calendar-day) per the plan's recommendation, which is still awaiting approval (D5): D-4 fires from
+ * Instant-based (not local-calendar-day), approved as decision D5: D-4 fires from
  * ends-96h until ends-48h, D-2 from ends-48h until the end, "ended" from the end for a bounded relevance window. A notice whose
  * window has passed is NEVER produced late (a D-4 after D-2 became due is skipped). One event per (restaurant, kind, trial end):
  * the dedupe key is the trial end, so any number of scheduler runs yield exactly one logical notice of each kind.
