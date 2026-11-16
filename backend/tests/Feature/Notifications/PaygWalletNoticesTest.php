@@ -615,6 +615,36 @@ class PaygWalletNoticesTest extends TestCase
         $this->assertSame([], LedgerChronology::orderingsEndingAt([$row('a', 100, 100)], [999, 0]), 'rows that do not reach the wallet state have no order');
     }
 
+    public function test_more_than_the_combination_limit_across_several_seconds_fails_closed_and_never_overflows(): void
+    {
+        $this->on();
+        $unresolved = 0;                                                      // the earlier restaurant stays unresolved in the next pass
+        foreach ([3 => 216, 70 => 'beyond PHP_INT_MAX'] as $seconds => $combinations) {
+            $b = $this->restaurant();
+            $this->fund($b, 10_000, 0);
+            foreach (range(1, $seconds) as $s) {
+                $count = $seconds === 3 ? 3 : 2;                                  // 3! = 6 orders per second (6^3 = 216) / 2 orders per second (2^70)
+                foreach (range(1, $count) as $k) {
+                    Carbon::setTestNow($this->base->addSeconds($s));
+                    $source = (string) Str::uuid();
+                    $this->wallet->reserve((string) $b->id, 0, 'restaurant_order', $source, 'zero-'.$source);   // identical zero holds: interchangeable rows
+                }
+            }
+            $this->spend($b, 9_000, $seconds + 1);                                // would be a 90 % crossing if the ledger were readable
+            $financial = ['wallet_transactions', 'business_wallets', 'wallet_reservations', 'wallet_topups', 'commercial_finance_incidents'];
+            $snapshot = fn () => collect($financial)->mapWithKeys(fn ($t) => [$t => md5(json_encode(DB::table($t)->orderBy('id')->get()))])->all();
+            $before = $snapshot();
+
+            $stats = app(PaygNotificationProcessor::class)->run();
+
+            $unresolved++;
+            $this->assertSame($unresolved, $stats['ledger_order_unresolved'], "{$seconds} ambiguous seconds ({$combinations} combinations)");
+            $this->assertSame(0, $stats['failed_businesses'], 'a LedgerOrderUnresolved, never a TypeError');
+            $this->assertSame(0, Event::query()->where('business_id', $b->id)->whereIn('kind', WalletNoticeDetector::KINDS)->count(), 'no wallet notice is recorded');
+            $this->assertSame($before, $snapshot(), 'financial tables unchanged');
+        }
+    }
+
     public function test_a_ledger_that_does_not_reconcile_with_the_wallet_fails_closed(): void
     {
         $this->on();

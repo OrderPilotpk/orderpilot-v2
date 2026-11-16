@@ -86,9 +86,13 @@ final class WalletNoticeDetector
         }
         // Newest group first; every row from the latest top-up's second onward, each second with all its valid orders.
         $groups = array_reverse(LedgerChronology::groupsDescending($businessId, (string) $latest));
-        $combinations = array_reduce($groups, fn (int $n, array $g) => $n * count($g['orderings']), 1);
-        if ($combinations > self::MAX_COMBINATIONS) {
-            throw new LedgerOrderUnresolved("The wallet ledger of restaurant {$businessId} has too many possible orders.");
+        // Bounded count: the running product never exceeds MAX_COMBINATIONS (so it can never overflow); it is checked after every group.
+        $combinations = 1;
+        foreach ($groups as $group) {
+            $combinations *= count($group['orderings']);
+            if ($combinations > self::MAX_COMBINATIONS) {
+                throw new LedgerOrderUnresolved("The wallet ledger of restaurant {$businessId} has too many possible orders.");
+            }
         }
 
         $outcomes = [];
