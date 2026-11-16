@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api\V1;
 use App\Domain\CommercialBilling\Notifications\NoticeCopy;
 use App\Domain\CommercialBilling\Notifications\NotificationMode;
 use App\Domain\CommercialBilling\Notifications\PaygNotificationDeliveryService;
+use App\Domain\CommercialBilling\Notifications\WalletNoticeDetector;
 use App\Http\Controllers\Controller;
 use App\Models\CommercialNotificationEvent;
 use App\Support\ApiResponse;
@@ -31,7 +32,10 @@ class PaygNotificationController extends Controller
         }
         $now = CarbonImmutable::now();
         $events = CommercialNotificationEvent::query()->where('business_id', $business->id)
-            ->where('generation_mode', CommercialNotificationEvent::MODE_ON)->orderByDesc('occurred_at')->limit(50)->get();
+            ->where('generation_mode', CommercialNotificationEvent::MODE_ON)->orderByDesc('occurred_at')->limit(50)->get()
+            // A wallet notice is shown only while its own switch is on (provisional T34 wording); a 50 % event folded into a combined
+            // 90 % notice (D12) is never listed on its own.
+            ->reject(fn (CommercialNotificationEvent $e) => in_array($e->kind, WalletNoticeDetector::KINDS, true) && (! WalletNoticeDetector::enabled() || isset($e->facts['combined_into'])));
 
         return ApiResponse::success($events->map(fn (CommercialNotificationEvent $e) => [
             'id' => $e->id, 'kind' => $e->kind, 'occurred_at' => $e->occurred_at?->toIso8601String(), 'facts' => $e->publicFacts(),

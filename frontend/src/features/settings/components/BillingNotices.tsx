@@ -10,6 +10,9 @@ const KIND_LABEL: Record<string, string> = {
   payg_trial_d4: 'Trial ending reminder',
   payg_trial_d2: 'Trial ending reminder',
   payg_trial_ended: 'Trial ended',
+  payg_wallet_spent_50: 'Wallet funds used',
+  payg_wallet_spent_90: 'Wallet funds used',
+  payg_wallet_insufficient: 'Wallet below minimum',
 };
 
 const WALLET_BADGE: Record<string, { text: string; tone: string } | undefined> = {

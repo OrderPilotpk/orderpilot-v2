@@ -24,6 +24,13 @@ return [
     'queue' => env('COMMERCIAL_PAYG_NOTIFICATIONS_QUEUE', 'default'),
     // Retention policy (decision D14, approved 400 days). REPORTING ONLY: no purge exists; see docs/billing/B2_NOTIFICATION_RETENTION.md.
     'retention_days' => (int) env('COMMERCIAL_PAYG_NOTIFICATIONS_RETENTION_DAYS', 400),
+    // Wallet notices (QA T34: D1 spend thresholds, D10 insufficient wallet). OFF by default and separate from the mode: the T34
+    // customer wording is PROVISIONAL (not approved), so nothing wallet-related is recorded or shown until this is switched on.
+    'wallet' => [
+        'enabled' => filter_var(env('COMMERCIAL_PAYG_WALLET_NOTICES_ENABLED', false), FILTER_VALIDATE_BOOLEAN),
+        'spend_relevant_hours' => 24,          // a spend-threshold notice is cancelled, not sent, after this long (provisional)
+        'insufficient_cooldown_hours' => 24,   // no second insufficient-wallet notice within this long (provisional, anti-flapping)
+    ],
     'completeness_days' => 7,
     'completeness_chunk' => 200,
 

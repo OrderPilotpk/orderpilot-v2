@@ -4,11 +4,13 @@ namespace Tests\PostgresConcurrency;
 
 use App\Domain\CommercialBilling\BillingModeService;
 use App\Domain\CommercialBilling\Notifications\TrialNoticeDetector;
+use App\Domain\CommercialBilling\Wallet\WalletService;
 use App\Models\Business;
 use App\Models\BusinessMember;
 use App\Models\CommercialNotificationDelivery;
 use App\Models\CommercialNotificationEvent;
 use App\Models\User;
+use App\Models\WalletTopUp;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
@@ -94,6 +96,47 @@ class PostgresPaygNotificationConcurrencyTest extends TestCase
         $event = CommercialNotificationEvent::query()->where('business_id', $business->id)->sole();
         $this->assertSame('observe', $event->generation_mode);
         $this->assertSame(0, CommercialNotificationDelivery::query()->where('event_id', $event->id)->count());
+    }
+
+    public function test_parallel_wallet_detection_records_each_threshold_once_delivers_one_combined_notice_and_never_touches_the_ledger(): void
+    {
+        [$business, $owner] = $this->restaurant();
+        $wallet = app(WalletService::class);
+        $this->fund($business, 10_000);
+        $source = (string) Str::uuid();
+        $wallet->reserve((string) $business->id, 9_500, 'restaurant_order', $source, 'h-'.$source);
+        $wallet->settle((string) $business->id, 'restaurant_order', $source, 9_500, 's-'.$source);   // one debit crossing 50 % AND 90 %
+        $ledger = fn () => md5(json_encode([DB::table('wallet_transactions')->where('business_id', $business->id)->orderBy('id')->get(), DB::table('business_wallets')->where('business_id', $business->id)->first()]));
+        $before = $ledger();
+        $config = self::ON + ['commercial_notifications.wallet.enabled' => true];
+        $job = ['action' => 'notify_run', 'config' => $config];
+
+        $results = collect($this->workers(array_fill(0, 6, $job)))->merge($this->workers(array_fill(0, 6, $job)));
+
+        $this->assertTrue($results->every(fn (array $r) => $r['ok'] === true), json_encode($results->all()));
+        $events = CommercialNotificationEvent::query()->where('business_id', $business->id)->whereIn('kind', ['payg_wallet_spent_50', 'payg_wallet_spent_90'])->get()->keyBy('kind');
+        $this->assertEqualsCanonicalizing(['payg_wallet_spent_50', 'payg_wallet_spent_90'], $events->keys()->all(), 'two logical events, each exactly once');
+        $emails = CommercialNotificationDelivery::query()->whereIn('event_id', $events->pluck('id'))->where('channel', 'email')->where('recipient_user_id', $owner->id)->get();
+        $this->assertCount(2, $emails, 'no duplicate delivery rows');
+        $this->assertSame(1, DB::table('notify_worker_sends')->whereIn('delivery_id', $emails->pluck('id'))->count(), 'ONE combined email was sent');
+        $this->assertSame(CommercialNotificationDelivery::SENT, $emails->firstWhere('event_id', $events['payg_wallet_spent_90']->id)->status);
+        $this->assertSame('combined_notification', $emails->firstWhere('event_id', $events['payg_wallet_spent_50']->id)->suppression_reason);
+        $this->assertSame($before, $ledger(), 'the wallet and its ledger are byte-identical after parallel detection');
+        $this->assertTrue($wallet->verifyIntegrity((string) $business->id)['ok']);
+    }
+
+    private function fund(Business $business, int $amountMinor): void
+    {
+        $admin = User::factory()->create(['is_superadmin' => true]);
+        $unique = uniqid();
+        $topUp = WalletTopUp::withoutGlobalScopes()->create([
+            'business_id' => $business->id, 'amount_minor' => $amountMinor, 'currency' => 'PKR', 'payment_method' => 'bank_transfer', 'reference' => 'fund-'.$unique,
+            'reference_key' => 'bank_transfer:FUND'.strtoupper($unique), 'status' => WalletTopUp::STATUS_VERIFIED, 'idempotency_key' => 'fund-'.$unique,
+            'minimum_applied_minor' => 50_000, 'proof_disk' => 'local', 'proof_path' => 'p/'.$unique.'.png', 'proof_mime_type' => 'image/png', 'proof_size_bytes' => 1,
+            'proof_sha256' => hash('sha256', $unique), 'proof_key' => hash('sha256', $unique), 'submitted_at' => now()->subHour(), 'submitted_by_type' => 'user',
+            'submitted_by_id' => (string) User::factory()->create()->id, 'verified_at' => now(), 'verified_by_type' => 'user', 'verified_by_id' => (string) $admin->id,
+        ]);
+        app(WalletService::class)->creditVerifiedTopUp($business->id, $topUp);
     }
 
     /** @return array{0: Business, 1: User} an approved PAYG restaurant 60 h before its trial ends (a D-4 notice is due now) with one verified owner. */

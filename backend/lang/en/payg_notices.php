@@ -18,5 +18,17 @@ return [
     'wallet_funded' => 'When this notice was prepared, your wallet passed the minimum funds check for new paid WhatsApp AI orders after the trial. Each new paid WhatsApp AI order is checked separately for sufficient funds, so passing this check does not guarantee that every order can be afforded.',
     'wallet_unfunded' => 'When this notice was prepared, your wallet did not pass the minimum funds check for new paid WhatsApp AI orders after the trial. Add funds from Billing to allow them. Funds affect new paid WhatsApp AI orders only.',
 
+    /*
+    | WALLET notices (QA T34). PROVISIONAL, NOT APPROVED wording: reachable only while COMMERCIAL_PAYG_WALLET_NOTICES_ENABLED is on
+    | (off by default) and the notification mode is on. Funds affect new paid WhatsApp AI orders only; QR/web ordering is never
+    | described; no rates or grace periods.
+    */
+    'subject_wallet_spent' => 'About :percent% of your latest wallet top-up has been used',
+    'subject_wallet_spent_combined' => 'At least :percent% of your latest wallet top-up has been used',
+    'subject_wallet_insufficient' => 'Your wallet is below the minimum funds check for new paid WhatsApp AI orders',
+    'wallet_spent' => 'Since your latest verified top-up on :date, about :percent% of those funds have been used for commissions and add-ons. Funds affect new paid WhatsApp AI orders only. You can add funds from Billing.',
+    'wallet_spent_combined' => 'Since your latest verified top-up on :date, at least :percent% of those funds have been used for commissions and add-ons (the 50% mark was passed at the same time). Funds affect new paid WhatsApp AI orders only. You can add funds from Billing.',
+    'wallet_insufficient' => 'When this notice was prepared, your available wallet funds were below the minimum funds check for new paid WhatsApp AI orders. This affects new paid WhatsApp AI orders only. Add funds from Billing to allow them.',
+
     'scope' => 'This notice is about paid WhatsApp AI orders only. It does not describe QR or web ordering.',
 ];

@@ -106,6 +106,22 @@ describe('Billing Hub trial notices (T35)', () => {
     expect(await screen.findByTestId('billing-notice')).toBeTruthy();
   });
 
+  it('lists wallet notices (provisional T34 wording) with their own labels and no wallet badge', async () => {
+    open('manager');
+    api.list.mockResolvedValue([
+      notice({ id: 'w1', kind: 'payg_wallet_spent_90', wallet_state: 'unknown', title: 'At least 90% of your latest wallet top-up has been used', message: 'Funds affect new paid WhatsApp AI orders only.', trial_ends_at: null }),
+      notice({ id: 'w2', kind: 'payg_wallet_insufficient', wallet_state: 'unknown', title: 'Your wallet is below the minimum funds check for new paid WhatsApp AI orders', message: 'Add funds from Billing.', trial_ends_at: null }),
+    ]);
+    wrap(<BillingNotices />);
+
+    const items = await screen.findAllByTestId('billing-notice');
+    expect(items.map((i) => i.getAttribute('data-kind'))).toEqual(['payg_wallet_spent_90', 'payg_wallet_insufficient']);
+    expect(within(items[0]).getByText('Wallet funds used')).toBeTruthy();
+    expect(within(items[1]).getByText('Wallet below minimum')).toBeTruthy();
+    expect(screen.queryByText('Minimum funds check passed')).toBeNull();
+    expect(screen.queryByText('Minimum funds check not met')).toBeNull();
+  });
+
   it('is part of the Billing Hub overview', async () => {
     open('owner');
     wallet.getOverview.mockResolvedValue({ wallet: { currency: 'PKR', balance_minor: 0, reserved_minor: 0, available_minor: 0 }, minimum_topup_minor: 50_000, payment_methods: ['jazzcash'], pending_topups: 0 } as any);
