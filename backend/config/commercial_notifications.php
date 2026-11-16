@@ -37,6 +37,15 @@ return [
         'enabled' => filter_var(env('COMMERCIAL_PAYG_ACCESS_NOTICES_ENABLED', false), FILTER_VALIDATE_BOOLEAN),
         'lookback_hours' => 48,   // only transitions this recent are noticed (provisional, unapproved): enabling never replays history
     ],
+    // Meta service-message allowance notices (decision D9: 80 % / 100 % of the per-number monthly reference allowance). OFF by default,
+    // independent of the mode and of the other switches. Wording is PROVISIONAL. The allowance itself is services.meta.free_service_messages_per_number_month
+    // and must be reconfirmed against Meta before activation. The billing month is the WABA's MESSAGING ACCOUNT TIMEZONE month; the
+    // repository stores no WABA timezone, so `waba_timezones` is an OPERATOR-ATTESTED map { "<meta_waba_id>": "<IANA zone>" } (JSON in the
+    // env var) that is EMPTY by default: with no entry for a WABA every customer notice for its numbers fails closed.
+    'meta' => [
+        'enabled' => filter_var(env('COMMERCIAL_PAYG_META_NOTICES_ENABLED', false), FILTER_VALIDATE_BOOLEAN),
+        'waba_timezones' => (array) (json_decode((string) env('COMMERCIAL_PAYG_META_WABA_TIMEZONES', '{}'), true) ?: []),
+    ],
     'completeness_days' => 7,
     'completeness_chunk' => 200,
 

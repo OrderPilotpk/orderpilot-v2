@@ -104,6 +104,17 @@ class BotAlertService
             Log::warning('Negative wallet monitoring failed; the other alerts are unaffected.', ['error' => mb_substr($e->getMessage(), 0, 200)]);
         }
 
+        // Meta allowance: SuperAdmin-INTERNAL only for OrderPilot-billed numbers, and evidence-gap problems (unknown billing owner,
+        // unresolved WABA timezone, owner change, unreliable classification...). Read-only; never reaches a restaurant.
+        try {
+            if (\App\Domain\CommercialBilling\Notifications\NotificationMode::isOn() && \App\Domain\CommercialBilling\Notifications\MetaAllowanceNoticeDetector::enabled()) {
+                $meta = app(\App\Domain\CommercialBilling\Notifications\MetaAllowanceNoticeDetector::class)->detect(\Carbon\CarbonImmutable::now());
+                $problems += $meta['internal'] + $meta['gaps'];
+            }
+        } catch (\Throwable $e) {
+            Log::warning('Meta allowance monitoring failed; the other alerts are unaffected.', ['error' => mb_substr($e->getMessage(), 0, 200)]);
+        }
+
         // Internal AI cost notices (read-only, see AiCostAnomalyMonitor), resolved lazily so constructing this service stays exactly as it
         // was for every other caller (e.g. BusinessIncidentService reads only recipients()). A failure here must never hide other alerts.
         try {

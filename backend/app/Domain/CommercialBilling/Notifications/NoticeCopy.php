@@ -29,6 +29,9 @@ final class NoticeCopy
     /** @param  array<string, mixed>  $facts */
     public static function subject(string $kind, array $facts = []): string
     {
+        if (in_array($kind, MetaAllowanceNoticeDetector::KINDS, true)) {
+            return self::t($kind === MetaAllowanceNoticeDetector::A100 ? 'subject_meta_100' : 'subject_meta_80');
+        }
         if (in_array($kind, AccessNoticeDetector::KINDS, true)) {
             return self::t(match ($kind) {
                 AccessNoticeDetector::GRACE => 'subject_access_grace',
@@ -55,6 +58,11 @@ final class NoticeCopy
     /** @param  array<string, mixed>  $facts */
     public static function body(string $kind, array $facts, string $businessName): string
     {
+        if (in_array($kind, MetaAllowanceNoticeDetector::KINDS, true)) {
+            $params = ['count' => (string) ($facts['observed_service_messages'] ?? ''), 'allowance' => (string) ($facts['allowance'] ?? '')];
+
+            return self::t($kind === MetaAllowanceNoticeDetector::A100 ? 'meta_100' : 'meta_80', $params)."\n\n".self::t('meta_scope');
+        }
         if (in_array($kind, AccessNoticeDetector::KINDS, true)) {
             return self::accessBody($kind, $facts);
         }

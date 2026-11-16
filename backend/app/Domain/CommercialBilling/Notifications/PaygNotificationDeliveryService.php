@@ -25,7 +25,7 @@ use Throwable;
  */
 final class PaygNotificationDeliveryService
 {
-    public function __construct(private readonly PaygNoticeTransport $transport, private readonly BusinessAccessPolicy $access, private readonly WalletNoticeDetector $wallet, private readonly AccessNoticeDetector $accessNotices) {}
+    public function __construct(private readonly PaygNoticeTransport $transport, private readonly BusinessAccessPolicy $access, private readonly WalletNoticeDetector $wallet, private readonly AccessNoticeDetector $accessNotices, private readonly MetaAllowanceNoticeDetector $metaNotices) {}
 
     /**
      * The sweeper's dispatch step: queues at most `batch` jobs for due pending email deliveries of `on` events. Each dispatch is
@@ -170,6 +170,9 @@ final class PaygNotificationDeliveryService
         }
         if (in_array($event->kind, WalletNoticeDetector::KINDS, true)) {
             return $this->wallet->stillRelevant($event, $business, $now) ? null : 'stale';
+        }
+        if (in_array($event->kind, MetaAllowanceNoticeDetector::KINDS, true)) {
+            return $this->metaNotices->stillRelevant($event, $business, $now) ? null : 'stale';
         }
         if (in_array($event->kind, AccessNoticeDetector::KINDS, true)) {
             return $this->accessNotices->stillRelevant($event, $business) ? null : 'stale';

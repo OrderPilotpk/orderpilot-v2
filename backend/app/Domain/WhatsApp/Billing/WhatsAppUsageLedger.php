@@ -360,6 +360,19 @@ final class WhatsAppUsageLedger
         ];
     }
 
+    /**
+     * READ-ONLY additive accessor: every DELIVERED message (consolidated exactly as summarize() does) whose first delivered/read time
+     * lies in [start, end), with its resolved category and any evidence conflicts. It applies no calendar-month or allowance
+     * logic, so a caller can count in ANY exact UTC window (for example a WABA-local month). summarize() is unchanged.
+     *
+     * @return list<array{business_id: string, phone_number_id: string, provider_message_id: string, delivered_at: CarbonImmutable, category: string, conflicts: list<string>}>
+     */
+    public function deliveredMessages(CarbonInterface $start, CarbonInterface $end, ?string $businessId = null): array
+    {
+        return array_map(fn (array $m) => array_intersect_key($m, array_flip(['business_id', 'phone_number_id', 'provider_message_id', 'delivered_at', 'category', 'conflicts'])),
+            $this->messages(CarbonImmutable::instance($start)->utc(), CarbonImmutable::instance($end)->utc(), $businessId));
+    }
+
     /** Failed statuses in the period of messages that were never delivered. @return list<array{business_id: string, phone_number_id: string}> */
     private function failed(CarbonImmutable $start, CarbonImmutable $end, ?string $businessId): array
     {

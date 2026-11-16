@@ -16,6 +16,7 @@ final class NoticeKinds
         return match (true) {
             in_array($kind, WalletNoticeDetector::KINDS, true) => WalletNoticeDetector::enabled(),
             in_array($kind, AccessNoticeDetector::KINDS, true) => AccessNoticeDetector::enabled(),
+            in_array($kind, MetaAllowanceNoticeDetector::KINDS, true) => MetaAllowanceNoticeDetector::enabled(),
             default => true,
         };
     }
@@ -26,6 +27,7 @@ final class NoticeKinds
         return array_values(array_merge(
             WalletNoticeDetector::enabled() ? [] : WalletNoticeDetector::KINDS,
             AccessNoticeDetector::enabled() ? [] : AccessNoticeDetector::KINDS,
+            MetaAllowanceNoticeDetector::enabled() ? [] : MetaAllowanceNoticeDetector::KINDS,
         ));
     }
 }

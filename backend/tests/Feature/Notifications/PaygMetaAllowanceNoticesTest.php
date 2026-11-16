@@ -1,0 +1,615 @@
+<?php
+
+namespace Tests\Feature\Notifications;
+
+use App\Domain\Agent\BotAlertService;
+use App\Domain\CommercialBilling\BillingModeService;
+use App\Domain\CommercialBilling\Notifications\MetaAllowanceNoticeDetector;
+use App\Domain\CommercialBilling\Notifications\NoticeCopy;
+use App\Domain\CommercialBilling\Notifications\PaygNoticeTransport;
+use App\Domain\CommercialBilling\Notifications\PaygNotificationDeliveryService;
+use App\Domain\CommercialBilling\Notifications\PaygNotificationProcessor;
+use App\Jobs\SendPaygNotification;
+use App\Models\Business;
+use App\Models\BusinessMember;
+use App\Models\CommercialNotificationDelivery as Delivery;
+use App\Models\CommercialNotificationEvent as Event;
+use App\Models\User;
+use App\Models\WhatsAppConnection;
+use App\Models\WhatsAppMessageBillingEvent;
+use App\Models\WhatsAppNumberBillingOwner;
+use Carbon\CarbonImmutable;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Queue;
+use Illuminate\Support\Str;
+use Tests\TestCase;
+
+/**
+ * Meta service-message allowance notices (decision D9). Customer notices need a PROVEN WABA-local billing month, a stable
+ * restaurant_direct owner and reliable evidence; otherwise they fail closed. OrderPilot-billed numbers and every evidence gap are
+ * SuperAdmin-internal only. The WABA timezone map is operator-attested test data here; the Meta pricing/timezone facts are in the
+ * detector docblock and the PR. Wording is provisional and every switch is off by default.
+ */
+class PaygMetaAllowanceNoticesTest extends TestCase
+{
+    use RefreshDatabase;
+
+    private CarbonImmutable $now;
+
+    private User $admin;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        config([
+            'commercial_billing.prepaid_enabled' => true, 'services.meta.billing_capture_enabled' => true, 'services.meta.free_service_messages_per_number_month' => 1000,
+        ]);
+        $this->now = CarbonImmutable::parse('2026-12-20 10:00:00', 'UTC');
+        Carbon::setTestNow($this->now);
+        $this->admin = User::factory()->create(['is_superadmin' => true]);
+    }
+
+    protected function tearDown(): void
+    {
+        Carbon::setTestNow();
+        parent::tearDown();
+    }
+
+    private function on(array $zones = ['waba-1' => 'Asia/Karachi']): void
+    {
+        config(['commercial_notifications.mode' => 'on', 'commercial_notifications.meta.enabled' => true, 'commercial_notifications.meta.waba_timezones' => $zones]);
+    }
+
+    private function pass(): array
+    {
+        return app(PaygNotificationProcessor::class)->run();
+    }
+
+    private function kinds(): array
+    {
+        return Event::query()->whereIn('kind', MetaAllowanceNoticeDetector::KINDS)->pluck('kind')->all();
+    }
+
+    // ---- defaults, evidence gates ------------------------------------------------------------------------------------------------------------
+
+    public function test_meta_notices_are_off_by_default_and_need_their_own_switch(): void
+    {
+        $this->assertFalse(config('commercial_notifications.meta.enabled'));
+        $this->assertSame([], config('commercial_notifications.meta.waba_timezones'), 'no timezone is attested by default');
+        [$b] = $this->restaurant('pn-1', 'waba-1');
+        $this->direct($b, 'pn-1');
+        $this->evidenceSince('2026-11-01 00:00:00', $b);
+        $this->deliver($b, 'pn-1', 1000, '2026-12-05 09:00:00');
+
+        config(['commercial_notifications.mode' => 'on']);                       // mode on, meta switch off
+        $this->pass();
+
+        $this->assertSame([], $this->kinds());
+        $this->assertSame([], array_filter(array_keys(app(BotAlertService::class)->problems()), fn ($k) => str_starts_with($k, 'payg_meta')), 'no internal problem either while the switch is off');
+    }
+
+    public function test_capture_off_or_no_evidence_is_not_eligible(): void
+    {
+        $this->on();
+        [$b] = $this->restaurant('pn-1', 'waba-1');
+        $this->direct($b, 'pn-1');
+        $this->pass();
+        $this->assertSame([], $this->kinds(), 'no evidence at all');
+
+        $this->evidenceSince('2026-11-01 00:00:00', $b);
+        $this->deliver($b, 'pn-1', 1000, '2026-12-05 09:00:00');
+        config(['services.meta.billing_capture_enabled' => false]);
+        $this->pass();
+        $this->assertSame([], $this->kinds(), 'capture disabled');
+
+        config(['services.meta.billing_capture_enabled' => true]);
+        $this->pass();
+        $this->assertCount(2, $this->kinds(), 'with capture on the same evidence is eligible');
+    }
+
+    // ---- exact thresholds ----------------------------------------------------------------------------------------------------------------------
+
+    public function test_the_799_800_999_1000_boundaries_are_exact(): void
+    {
+        $this->on();
+        [$b] = $this->restaurant('pn-1', 'waba-1');
+        $this->direct($b, 'pn-1');
+        $this->evidenceSince('2026-11-01 00:00:00', $b);
+        $this->deliver($b, 'pn-1', 799, '2026-12-05 09:00:00');
+        $this->pass();
+        $this->assertSame([], $this->kinds(), '799');
+
+        $this->deliver($b, 'pn-1', 1, '2026-12-06 09:00:00', 'm800-');
+        $this->pass();
+        $this->pass();
+        $this->assertSame([MetaAllowanceNoticeDetector::A80], $this->kinds(), '800 = exactly 80 %');
+
+        $this->deliver($b, 'pn-1', 199, '2026-12-07 09:00:00', 'm999-');
+        $this->pass();
+        $this->assertSame([MetaAllowanceNoticeDetector::A80], $this->kinds(), '999');
+
+        $this->deliver($b, 'pn-1', 1, '2026-12-08 09:00:00', 'm1000-');
+        $this->pass();
+        $this->pass();
+        $this->assertEqualsCanonicalizing([MetaAllowanceNoticeDetector::A80, MetaAllowanceNoticeDetector::A100], $this->kinds(), '1000 = the reference limit, once');
+        $this->assertSame(2, Event::query()->whereIn('kind', MetaAllowanceNoticeDetector::KINDS)->count());
+    }
+
+    public function test_integer_arithmetic_for_a_configured_allowance_that_does_not_divide_evenly(): void
+    {
+        config(['services.meta.free_service_messages_per_number_month' => 7]);        // 80 % of 7 = 5.6 -> the 6th message
+        $this->on();
+        [$b] = $this->restaurant('pn-1', 'waba-1');
+        $this->direct($b, 'pn-1');
+        $this->evidenceSince('2026-11-01 00:00:00', $b);
+        $this->deliver($b, 'pn-1', 5, '2026-12-05 09:00:00');
+        $this->pass();
+        $this->assertSame([], $this->kinds());
+
+        $this->deliver($b, 'pn-1', 1, '2026-12-06 09:00:00', 'six-');
+        $this->pass();
+        $this->assertSame([MetaAllowanceNoticeDetector::A80], $this->kinds());
+    }
+
+    public function test_both_thresholds_first_seen_together_are_one_combined_notification(): void
+    {
+        $this->on();
+        config(['commercial_notifications.email_enabled' => true]);
+        [$b] = $this->restaurant('pn-1', 'waba-1');
+        $owner = $this->member($b, 'owner');
+        $manager = $this->member($b, 'manager');
+        $this->direct($b, 'pn-1');
+        $this->evidenceSince('2026-11-01 00:00:00', $b);
+        $this->deliver($b, 'pn-1', 1000, '2026-12-05 09:00:00');
+
+        $this->pass();
+
+        $e80 = Event::query()->where('kind', MetaAllowanceNoticeDetector::A80)->sole();
+        $this->assertSame(MetaAllowanceNoticeDetector::A100, $e80->facts['combined_into']);
+        $this->assertSame([MetaAllowanceNoticeDetector::A100], array_column($this->api($manager, $b), 'kind'), 'one combined notice in-app');
+        $this->assertNotNull($owner);
+    }
+
+    // ---- counting rules ----------------------------------------------------------------------------------------------------------------------------
+
+    public function test_only_delivered_service_messages_count_never_attempts_failed_sent_only_duplicates_or_other_categories(): void
+    {
+        $this->on();
+        [$b] = $this->restaurant('pn-1', 'waba-1');
+        $this->direct($b, 'pn-1');
+        $this->evidenceSince('2026-11-01 00:00:00', $b);
+        $this->deliver($b, 'pn-1', 799, '2026-12-05 09:00:00');
+        $this->deliver($b, 'pn-1', 300, '2026-12-05 10:00:00', 'util-', 'utility');                  // other category
+        $this->deliver($b, 'pn-1', 100, '2026-12-05 11:00:00', 'sent-', 'service', 'sent');          // send attempts only
+        $this->deliver($b, 'pn-1', 100, '2026-12-05 12:00:00', 'fail-', 'service', 'failed');        // failed only
+        foreach (range(1, 50) as $i) {                                                                // the SAME message delivered AND read (duplicate statuses)
+            $this->deliver($b, 'pn-1', 1, '2026-12-05 13:00:00', "dup-{$i}-", 'service', 'delivered');
+            $this->deliver($b, 'pn-1', 1, '2026-12-05 13:05:00', "dup-{$i}-", 'service', 'read');
+        }
+        $this->pass();
+
+        // 799 + 50 distinct duplicated messages = 849 >= 800 -> the 80 % notice, with the exact distinct count.
+        $facts = Event::query()->where('kind', MetaAllowanceNoticeDetector::A80)->sole()->publicFacts();
+        $this->assertSame(849, $facts['observed_service_messages']);
+        $this->assertSame([MetaAllowanceNoticeDetector::A80], $this->kinds());
+    }
+
+    public function test_numbers_have_independent_counters(): void
+    {
+        $this->on(['waba-1' => 'Asia/Karachi', 'waba-2' => 'Asia/Karachi']);
+        [$b] = $this->restaurant('pn-1', 'waba-1');
+        $this->second($b, 'pn-2', 'waba-2');
+        $this->direct($b, 'pn-1');
+        $this->direct($b, 'pn-2');
+        $this->evidenceSince('2026-11-01 00:00:00', $b);
+        $this->deliver($b, 'pn-1', 800, '2026-12-05 09:00:00');
+        $this->deliver($b, 'pn-2', 799, '2026-12-05 09:00:00');                                       // the restaurant total (1,599) is irrelevant
+
+        $this->pass();
+
+        $events = Event::query()->whereIn('kind', MetaAllowanceNoticeDetector::KINDS)->get();
+        $this->assertCount(1, $events);
+        $this->assertSame('pn-1', $events[0]->facts['phone_number_id']);
+    }
+
+    // ---- WABA-local month (mandatory correctness gate) ---------------------------------------------------------------------------------------
+
+    public function test_the_billing_month_is_the_waba_local_month_converted_to_exact_utc_instants(): void
+    {
+        $detector = app(MetaAllowanceNoticeDetector::class);
+        config(['commercial_notifications.meta.waba_timezones' => ['w-pk' => 'Asia/Karachi', 'w-ny' => 'America/New_York', 'w-hi' => 'Pacific/Honolulu']]);
+
+        $pk = $detector->period('w-pk', CarbonImmutable::parse('2027-01-02 00:00:00', 'UTC'));
+        $this->assertSame(['2026-12-31T19:00:00+00:00', '2027-01-31T19:00:00+00:00'], [$pk['start']->toIso8601String(), $pk['end']->toIso8601String()], 'UTC+5: local January starts 19:00 UTC the day before');
+        $ny = $detector->period('w-ny', CarbonImmutable::parse('2027-03-15 12:00:00', 'UTC'));
+        $this->assertSame(['2027-03-01T05:00:00+00:00', '2027-04-01T04:00:00+00:00'], [$ny['start']->toIso8601String(), $ny['end']->toIso8601String()], 'DST: EST at the start, EDT at the end of March');
+        $hi = $detector->period('w-hi', CarbonImmutable::parse('2027-01-01 02:00:00', 'UTC'));
+        $this->assertSame('2026-12-01T10:00:00+00:00', $hi['start']->toIso8601String(), 'UTC-10: it is still December locally');
+        $this->assertNull($detector->period('w-unknown', $this->now), 'no attested timezone: no period, never UTC');
+        config(['commercial_notifications.meta.waba_timezones' => ['w-bad' => 'Mars/Phobos', 'w-empty' => '']]);
+        $this->assertNull($detector->period('w-bad', $this->now));
+        $this->assertNull($detector->period('w-empty', $this->now));
+    }
+
+    public function test_utc_boundary_mismatch_messages_belong_to_the_local_month_not_the_utc_month(): void
+    {
+        $this->on(['waba-1' => 'Asia/Karachi']);
+        Carbon::setTestNow($this->now = CarbonImmutable::parse('2027-01-02 10:00:00', 'UTC'));
+        [$b] = $this->restaurant('pn-1', 'waba-1');
+        $this->direct($b, 'pn-1');
+        $this->evidenceSince('2026-11-01 00:00:00', $b);
+        $this->deliver($b, 'pn-1', 800, '2026-12-31 20:00:00');            // December in UTC, but 01:00 on 1 January in Karachi
+
+        $this->pass();
+
+        $event = Event::query()->where('kind', MetaAllowanceNoticeDetector::A80)->sole();
+        $this->assertSame('2026-12-31T19:00:00+00:00', $event->facts['period_start']);
+        $this->assertSame(800, $event->facts['observed_service_messages'], 'counted in the local January, which a UTC month would have missed');
+
+        // The same evidence under a UTC-10 WABA is December locally: nothing in the current (January) period.
+        Event::query()->delete();
+        $this->on(['waba-1' => 'Pacific/Honolulu']);
+        Carbon::setTestNow($this->now = CarbonImmutable::parse('2027-01-02 10:00:00', 'UTC'));
+        $this->pass();
+        $this->assertSame([], $this->kinds());
+    }
+
+    public function test_rollover_to_a_new_local_month_restarts_the_counter_and_makes_the_old_notice_stale(): void
+    {
+        $this->on(['waba-1' => 'Asia/Karachi']);
+        [$b] = $this->restaurant('pn-1', 'waba-1');
+        $this->direct($b, 'pn-1');
+        $this->evidenceSince('2026-10-01 00:00:00', $b);
+        $this->deliver($b, 'pn-1', 800, '2026-12-05 09:00:00');
+        $this->pass();
+        $old = Event::query()->where('kind', MetaAllowanceNoticeDetector::A80)->sole();
+        $this->assertNull(app(PaygNotificationDeliveryService::class)->staleReason($old, CarbonImmutable::now()));
+
+        Carbon::setTestNow(CarbonImmutable::parse('2026-12-31 19:30:00', 'UTC'));        // 00:30 on 1 January in Karachi: a new period
+        $this->pass();
+
+        $this->assertSame('stale', app(PaygNotificationDeliveryService::class)->staleReason($old->fresh(), CarbonImmutable::now()));
+        $this->assertSame(1, Event::query()->whereIn('kind', MetaAllowanceNoticeDetector::KINDS)->count(), 'the new month starts from zero');
+        $this->deliver($b, 'pn-1', 800, '2027-01-05 09:00:00', 'jan-');
+        Carbon::setTestNow(CarbonImmutable::parse('2027-01-10 10:00:00', 'UTC'));
+        $this->pass();
+        $this->assertSame(2, Event::query()->where('kind', MetaAllowanceNoticeDetector::A80)->count(), 'a different period key: a new notice');
+    }
+
+    public function test_an_unresolved_or_invalid_waba_timezone_fails_closed_with_an_internal_gap(): void
+    {
+        [$b] = $this->restaurant('pn-z', 'waba-1');
+        $this->direct($b, 'pn-z');
+        $this->evidenceSince('2026-11-01 00:00:00', $b);
+        $this->deliver($b, 'pn-z', 1000, '2026-12-05 09:00:00');
+
+        // Empty (the repository stores no WABA timezone), an invalid IANA name, a non-IANA offset, and a map for a different WABA.
+        foreach ([[], ['waba-1' => 'Mars/Phobos'], ['waba-1' => 'UTC-5'], ['other-waba' => 'Asia/Karachi']] as $zones) {
+            $this->on($zones);
+            $this->pass();
+            $this->assertSame([], $this->kinds(), json_encode($zones));
+            $gaps = array_keys(array_filter(app(BotAlertService::class)->problems(), fn ($m, $k) => str_starts_with($k, 'payg_meta_gap:pn-z'), ARRAY_FILTER_USE_BOTH));
+            $this->assertSame(['payg_meta_gap:pn-z:waba_timezone_unresolved'], $gaps, json_encode($zones));
+        }
+    }
+
+    public function test_a_number_whose_connection_has_no_waba_id_fails_closed(): void
+    {
+        $this->on(['waba-1' => 'Asia/Karachi']);
+        [$b, $c] = $this->restaurant('pn-1', 'waba-1');
+        $c->forceFill(['meta_waba_id' => null])->save();                       // the schema allows one connection per number and per WABA; a missing WABA id is the unresolved case
+        $this->direct($b, 'pn-1');
+        $this->evidenceSince('2026-11-01 00:00:00', $b);
+        $this->deliver($b, 'pn-1', 1000, '2026-12-05 09:00:00');
+
+        $this->pass();
+
+        $this->assertSame([], $this->kinds());
+        $this->assertArrayHasKey('payg_meta_gap:pn-1:waba_unresolved', app(BotAlertService::class)->problems());
+    }
+
+    // ---- billing ownership ---------------------------------------------------------------------------------------------------------------------
+
+    public function test_an_unknown_billing_owner_is_an_internal_gap_only(): void
+    {
+        $this->on();
+        config(['commercial_notifications.email_enabled' => true]);
+        [$b] = $this->restaurant('pn-1', 'waba-1');
+        $owner = $this->member($b, 'owner');
+        $this->evidenceSince('2026-11-01 00:00:00', $b);
+        $this->deliver($b, 'pn-1', 1000, '2026-12-05 09:00:00');                  // no ownership record: unknown
+
+        $this->pass();
+
+        $this->assertSame([0, 0], [Event::query()->count(), Delivery::query()->count()]);
+        $this->assertArrayHasKey('payg_meta_gap:pn-1:billing_owner_unknown', app(BotAlertService::class)->problems());
+        $this->assertSame([], $this->api($owner, $b));
+    }
+
+    public function test_an_orderpilot_billed_number_is_internal_only_and_never_reaches_the_restaurant(): void
+    {
+        $this->on();
+        config(['commercial_notifications.email_enabled' => true]);
+        [$b] = $this->restaurant('pn-1', 'waba-1');
+        $owner = $this->member($b, 'owner');
+        $this->owner($b, 'pn-1', WhatsAppNumberBillingOwner::OWNER_ORDERPILOT, '2026-09-01 00:00:00');
+        $this->evidenceSince('2026-11-01 00:00:00', $b);
+        $this->deliver($b, 'pn-1', 1000, '2026-12-05 09:00:00');
+
+        $this->pass();
+        $problems = array_keys(app(BotAlertService::class)->problems());
+
+        $this->assertSame([0, 0], [Event::query()->count(), Delivery::query()->count()], 'no event, no delivery, no email');
+        $this->assertContains('payg_meta_internal:pn-1:'.CarbonImmutable::parse('2026-11-30 19:00:00', 'UTC')->getTimestamp().':80', $problems);
+        $this->assertContains('payg_meta_internal:pn-1:'.CarbonImmutable::parse('2026-11-30 19:00:00', 'UTC')->getTimestamp().':100', $problems);
+        $this->assertSame([], $this->api($owner, $b));
+        $this->assertSame(0, DB::table('wallet_transactions')->count(), 'nothing is charged to the restaurant');
+    }
+
+    public function test_a_direct_billed_number_is_eligible_and_visible_to_owners_and_managers_only(): void
+    {
+        $this->on();
+        [$b] = $this->restaurant('pn-1', 'waba-1');
+        $other = $this->restaurant('pn-9', 'waba-9', 'wa-9')[0];
+        $owner = $this->member($b, 'owner');
+        $manager = $this->member($b, 'manager');
+        $operator = $this->member($b, 'operator');
+        $otherOwner = $this->member($other, 'owner');
+        $this->direct($b, 'pn-1');
+        $this->evidenceSince('2026-11-01 00:00:00', $b);
+        $this->deliver($b, 'pn-1', 800, '2026-12-05 09:00:00');
+
+        $this->pass();
+
+        foreach ([$owner, $manager] as $user) {
+            $rows = $this->api($user, $b);
+            $this->assertSame([MetaAllowanceNoticeDetector::A80], array_column($rows, 'kind'));
+            $this->assertTrue($rows[0]['applies']);
+            $this->assertStringContainsString('Meta\'s own billing records are authoritative', $rows[0]['message']);
+        }
+        $this->actingAs($operator)->withHeader('X-Business-Id', $b->id)->getJson('/api/v1/billing/notifications')->assertForbidden();
+        $this->actingAs($otherOwner)->withHeader('X-Business-Id', $b->id)->getJson('/api/v1/billing/notifications')->assertForbidden();
+        $this->assertSame([], $this->api($otherOwner, $other), 'tenant isolation');
+    }
+
+    public function test_an_ownership_change_inside_the_period_or_a_second_restaurant_fails_closed_but_an_older_change_does_not(): void
+    {
+        $this->on();
+        [$b] = $this->restaurant('pn-1', 'waba-1');
+        $this->evidenceSince('2026-11-01 00:00:00', $b);
+        $this->deliver($b, 'pn-1', 800, '2026-12-05 09:00:00');
+        $this->owner($b, 'pn-1', WhatsAppNumberBillingOwner::OWNER_ORDERPILOT, '2026-01-01 00:00:00');
+        $this->owner($b, 'pn-1', WhatsAppNumberBillingOwner::OWNER_RESTAURANT_DIRECT, '2026-06-01 00:00:00');       // older change: fine
+        $this->pass();
+        $this->assertSame([MetaAllowanceNoticeDetector::A80], $this->kinds(), 'a change before the period does not matter');
+
+        Event::query()->delete();
+        $this->owner($b, 'pn-1', WhatsAppNumberBillingOwner::OWNER_ORDERPILOT, '2026-12-10 00:00:00');             // inside the Dec 1 .. Dec 31 local period
+        $this->pass();
+        $this->assertSame([], $this->kinds());
+        $this->assertArrayHasKey('payg_meta_gap:pn-1:owner_changed_in_period', app(BotAlertService::class)->problems());
+
+        $this->on(['waba-1' => 'Asia/Karachi', 'waba-2' => 'Asia/Karachi']);
+        [$c] = $this->restaurant('pn-2', 'waba-2');
+        $this->owner($b, 'pn-2', WhatsAppNumberBillingOwner::OWNER_RESTAURANT_DIRECT, '2026-06-01 00:00:00');      // an ownership record of ANOTHER restaurant for pn-2
+        WhatsAppNumberBillingOwner::query()->create(['phone_number_id' => 'pn-2', 'business_id' => $c->id, 'owner' => 'restaurant_direct', 'effective_from' => '2026-07-01 00:00:00', 'reason' => 'fixture', 'set_by_id' => (string) $this->admin->id, 'created_at' => '2026-07-01 00:00:00']);
+        $this->evidenceSince('2026-11-01 00:00:00', $c);
+        $this->deliver($c, 'pn-2', 1000, '2026-12-05 09:00:00');
+        $this->pass();
+        $this->assertArrayHasKey('payg_meta_gap:pn-2:owner_attribution_ambiguous', app(BotAlertService::class)->problems());
+    }
+
+    // ---- classification reliability, incompleteness, wording ----------------------------------------------------------------------------------------
+
+    public function test_unreliable_classification_that_could_change_a_threshold_fails_closed(): void
+    {
+        $this->on();
+        [$b] = $this->restaurant('pn-1', 'waba-1');
+        $this->direct($b, 'pn-1');
+        $this->evidenceSince('2026-11-01 00:00:00', $b);
+        $this->deliver($b, 'pn-1', 790, '2026-12-05 09:00:00');
+        $this->deliver($b, 'pn-1', 20, '2026-12-05 10:00:00', 'conf-', 'conflicting');
+
+        $this->pass();
+
+        $this->assertSame([], $this->kinds(), 'the conflicting messages could be service messages that cross 80 %');
+        $this->assertArrayHasKey('payg_meta_gap:pn-1:service_classification_unreliable', app(BotAlertService::class)->problems());
+    }
+
+    public function test_current_period_usage_is_described_as_incomplete_without_forbidden_claims_and_late_statuses_never_change_a_recorded_notice(): void
+    {
+        $this->on();
+        [$b] = $this->restaurant('pn-1', 'waba-1');
+        $this->direct($b, 'pn-1');
+        $this->evidenceSince('2026-11-01 00:00:00', $b);
+        $this->deliver($b, 'pn-1', 800, '2026-12-05 09:00:00');
+        $this->pass();
+        $event = Event::query()->where('kind', MetaAllowanceNoticeDetector::A80)->sole();
+        $this->assertTrue($event->facts['incomplete']);
+
+        $this->deliver($b, 'pn-1', 5, '2026-12-05 11:00:00', 'late-');                              // a late delivery status arrives
+        $this->pass();
+        $this->assertSame(800, $event->fresh()->facts['observed_service_messages'], 'the recorded notice is immutable');
+
+        foreach ([MetaAllowanceNoticeDetector::A80, MetaAllowanceNoticeDetector::A100] as $kind) {
+            $facts = ['observed_service_messages' => 800, 'allowance' => 1000, 'threshold_percent' => 80];
+            $text = NoticeCopy::subject($kind, $facts).' '.NoticeCopy::body($kind, $facts, 'K');
+            $this->assertStringContainsString('incomplete', $text);
+            $this->assertStringContainsString('authoritative', $text);
+            $this->assertStringContainsString('configured monthly reference', $text);
+            $this->assertDoesNotMatchRegularExpression('/\b(charged|invoice (is )?due|exempt|always free|first 1,000|per message|USD|PKR|rate)\b/i', $text);
+        }
+        $this->assertStringContainsString('approximately 80%', NoticeCopy::body(MetaAllowanceNoticeDetector::A80, ['observed_service_messages' => 800, 'allowance' => 1000], 'K'));
+        $this->assertStringContainsString('reached the configured monthly reference limit', NoticeCopy::body(MetaAllowanceNoticeDetector::A100, ['observed_service_messages' => 1000, 'allowance' => 1000], 'K'));
+    }
+
+    // ---- switch, queue, isolation, no writes --------------------------------------------------------------------------------------------------------
+
+    public function test_the_meta_switch_is_enforced_at_send_time_after_a_job_was_queued_and_a_duplicate_job_sends_once(): void
+    {
+        $this->on();
+        config(['commercial_notifications.email_enabled' => true]);
+        [$b] = $this->restaurant('pn-1', 'waba-1');
+        $this->member($b, 'owner');
+        $this->direct($b, 'pn-1');
+        $this->evidenceSince('2026-11-01 00:00:00', $b);
+        $this->deliver($b, 'pn-1', 800, '2026-12-05 09:00:00');
+        $spy = $this->transportSpy();
+        Queue::fake();
+        $this->pass();
+        $delivery = Delivery::query()->where('channel', 'email')->sole();
+        $service = app(PaygNotificationDeliveryService::class);
+
+        config(['commercial_notifications.meta.enabled' => false]);
+        $this->assertSame('aborted_pending', $service->process((string) $delivery->id));
+        $this->assertSame(0, $spy->calls);
+        $this->assertSame(0, $service->dispatchDue(CarbonImmutable::now()->addHour()), 'not even queued again while disabled');
+
+        config(['commercial_notifications.meta.enabled' => true]);
+        Carbon::setTestNow(CarbonImmutable::now()->addMinutes(10));
+        $job = new SendPaygNotification((string) $delivery->id);
+        $job->handle($service);
+        $job->handle($service);
+        $this->assertSame([1, Delivery::SENT], [$spy->calls, $delivery->fresh()->status]);
+    }
+
+    public function test_off_observe_on_and_observe_events_are_never_exposed(): void
+    {
+        [$b] = $this->restaurant('pn-1', 'waba-1');
+        $owner = $this->member($b, 'owner');
+        $this->direct($b, 'pn-1');
+        $this->evidenceSince('2026-11-01 00:00:00', $b);
+        $this->deliver($b, 'pn-1', 800, '2026-12-05 09:00:00');
+        config(['commercial_notifications.meta.enabled' => true, 'commercial_notifications.meta.waba_timezones' => ['waba-1' => 'Asia/Karachi']]);
+
+        config(['commercial_notifications.mode' => 'off']);
+        $this->pass();
+        $this->assertSame(0, Event::query()->count());
+        config(['commercial_notifications.mode' => 'observe']);
+        $this->pass();
+        $this->assertSame(['observe', 0, []], [Event::query()->sole()->generation_mode, Delivery::query()->count(), $this->api($owner, $b)]);
+        config(['commercial_notifications.mode' => 'on']);
+        $this->pass();
+        $this->assertSame(1, Event::query()->count(), 'not re-recorded as on');
+        $this->assertSame([], $this->api($owner, $b));
+    }
+
+    public function test_a_detector_pass_writes_nothing_to_billing_evidence_wallet_pricing_or_ownership(): void
+    {
+        $this->on();
+        [$b] = $this->restaurant('pn-1', 'waba-1');
+        $this->member($b, 'owner');
+        $this->direct($b, 'pn-1');
+        $this->evidenceSince('2026-11-01 00:00:00', $b);
+        $this->deliver($b, 'pn-1', 1000, '2026-12-05 09:00:00');
+        $tables = ['whatsapp_message_billing_events', 'whatsapp_number_billing_owners', 'whatsapp_connections', 'business_wallets', 'wallet_transactions', 'wallet_reservations',
+            'wallet_topups', 'business_billing_pricing_versions', 'business_commercial_access_states', 'business_commercial_access_transitions'];
+        $snapshot = fn () => collect($tables)->mapWithKeys(fn ($t) => [$t => md5(json_encode(DB::table($t)->get()))])->all();
+        $before = $snapshot();
+        $writes = [];
+        DB::listen(function ($q) use (&$writes, $tables) {
+            if (preg_match('/^\s*(insert|update|delete)\b/i', $q->sql) && preg_match('/"('.implode('|', $tables).')"/', $q->sql)) {
+                $writes[] = $q->sql;
+            }
+        });
+
+        foreach (range(1, 3) as $i) {
+            $this->pass();
+        }
+        app(BotAlertService::class)->problems();
+
+        $this->assertSame([], $writes);
+        $this->assertSame($before, $snapshot());
+        $this->assertSame(2, Event::query()->whereIn('kind', MetaAllowanceNoticeDetector::KINDS)->count());
+    }
+
+    // ---- helpers ---------------------------------------------------------------------------------------------------------------------------------------
+
+    /** @return array{0: Business, 1: WhatsAppConnection} */
+    private function restaurant(string $phone, string $waba, ?string $wabaOverride = null): array
+    {
+        $business = Business::create([
+            'name' => 'Meta '.uniqid(), 'slug' => 'meta-'.uniqid(), 'type' => 'restaurant', 'phone' => '+923001234567', 'currency' => 'PKR', 'timezone' => 'UTC',
+            'is_active' => true, 'approval_status' => 'approved',
+        ]);
+        app(BillingModeService::class)->assignToNewBusiness($business);
+        $this->assertTrue(app(BillingModeService::class)->isPrepaid($business->id));
+        $connection = WhatsAppConnection::create([
+            'business_id' => $business->id, 'session_id' => (string) $business->id, 'transport' => 'meta_cloud', 'meta_waba_id' => $wabaOverride ?? $waba,
+            'meta_phone_number_id' => $phone, 'phone_number_id' => $phone, 'meta_access_token' => 'token', 'display_phone_number' => '+920000'.random_int(1000, 9999), 'status' => 'connected',
+        ]);
+
+        return [$business->fresh(), $connection];
+    }
+
+    private function second(Business $b, string $phone, string $waba): void
+    {
+        WhatsAppConnection::create(['business_id' => $b->id, 'session_id' => 'second-'.$phone, 'transport' => 'meta_cloud', 'meta_phone_number_id' => $phone, 'phone_number_id' => $phone, 'meta_waba_id' => $waba, 'status' => 'connected']);
+    }
+
+    private function member(Business $business, string $role): User
+    {
+        $user = User::factory()->create(['email_verified_at' => now()]);
+        BusinessMember::create(['business_id' => $business->id, 'user_id' => $user->id, 'role' => $role, 'is_active' => true]);
+
+        return $user;
+    }
+
+    private function owner(Business $b, string $phone, string $owner, string $from): void
+    {
+        WhatsAppNumberBillingOwner::query()->create(['phone_number_id' => $phone, 'business_id' => $b->id, 'owner' => $owner, 'effective_from' => $from, 'reason' => 'fixture', 'set_by_id' => (string) $this->admin->id, 'created_at' => $from]);
+    }
+
+    private function direct(Business $b, string $phone): void
+    {
+        $this->owner($b, $phone, WhatsAppNumberBillingOwner::OWNER_RESTAURANT_DIRECT, '2026-06-01 00:00:00');
+    }
+
+    /** The oldest retained evidence (a `sent` status never counts as usage): capture has been running since $at. */
+    private function evidenceSince(string $at, Business $b): void
+    {
+        $this->deliver($b, 'pn-capture-start', 1, $at, 'capture-'.Str::random(5).'-', 'service', 'sent');
+    }
+
+    /** $count distinct messages with the given status (bulk insert, one row per message). */
+    private function deliver(Business $b, string $phone, int $count, string $at, string $prefix = 'm-', string $category = 'service', string $status = 'delivered'): void
+    {
+        $rows = [];
+        for ($i = 1; $i <= $count; $i++) {
+            $row = [
+                'business_id' => $b->id, 'phone_number_id' => $phone, 'provider_message_id' => $prefix.$i, 'status' => $status, 'provider_status_at' => $at, 'billable' => false,
+                'pricing_model' => 'PMP', 'pricing_category' => $category, 'pricing_type' => 'free_customer_service', 'recipient_country_code' => '92', 'capture_version' => 'v1', 'received_at' => $at,
+            ];
+            $rows[] = $row + ['id' => (string) Str::uuid(), 'evidence_hash' => WhatsAppMessageBillingEvent::evidenceHash($row)];
+        }
+        foreach (array_chunk($rows, 200) as $chunk) {
+            DB::table('whatsapp_message_billing_events')->insertOrIgnore($chunk);
+        }
+    }
+
+    /** @return list<array<string, mixed>> */
+    private function api(User $user, Business $b): array
+    {
+        return $this->actingAs($user)->withHeader('X-Business-Id', $b->id)->getJson('/api/v1/billing/notifications')->assertOk()->json('data');
+    }
+
+    private function transportSpy(): object
+    {
+        $spy = new class implements PaygNoticeTransport
+        {
+            public int $calls = 0;
+
+            public function send(Delivery $delivery, Event $event, User $recipient, string $businessName): void
+            {
+                $this->calls++;
+            }
+        };
+        $this->app->instance(PaygNoticeTransport::class, $spy);
+        $this->app->forgetInstance(PaygNotificationDeliveryService::class);
+        $this->app->forgetInstance(PaygNotificationProcessor::class);
+
+        return $spy;
+    }
+}

@@ -14,6 +14,9 @@ use App\Models\CommercialNotificationDelivery;
 use App\Models\CommercialNotificationEvent;
 use App\Models\User;
 use App\Models\WalletTopUp;
+use App\Models\WhatsAppConnection;
+use App\Models\WhatsAppMessageBillingEvent;
+use App\Models\WhatsAppNumberBillingOwner;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
@@ -192,6 +195,52 @@ class PostgresPaygNotificationConcurrencyTest extends TestCase
         $this->assertSame(CommercialNotificationDelivery::SENT, $email->status);
         $this->assertSame(1, DB::table('notify_worker_sends')->where('delivery_id', $email->id)->count(), 'claimed and sent exactly once across the queue race');
         $this->assertSame($before, $hash(), 'no access state, transition, wallet or incident row was written');
+    }
+
+    public function test_parallel_meta_detection_records_each_threshold_once_sends_one_email_and_writes_no_billing_evidence(): void
+    {
+        $business = Business::create([
+            'name' => 'PG Meta '.uniqid(), 'slug' => 'pg-meta-'.uniqid(), 'type' => 'restaurant', 'phone' => '+923001234567',
+            'currency' => 'PKR', 'timezone' => 'UTC', 'is_active' => true, 'approval_status' => 'approved',
+        ]);
+        app(BillingModeService::class)->assignToNewBusiness($business);
+        $waba = 'pgwaba-'.uniqid();
+        $phone = 'pgpn-'.uniqid();
+        WhatsAppConnection::create(['business_id' => $business->id, 'session_id' => (string) $business->id, 'transport' => 'meta_cloud', 'meta_waba_id' => $waba,
+            'meta_phone_number_id' => $phone, 'phone_number_id' => $phone, 'status' => 'connected']);
+        $owner = User::factory()->create(['email_verified_at' => now()]);
+        BusinessMember::create(['business_id' => $business->id, 'user_id' => $owner->id, 'role' => 'owner', 'is_active' => true]);
+        $admin = User::factory()->create(['is_superadmin' => true]);
+        WhatsAppNumberBillingOwner::query()->create(['phone_number_id' => $phone, 'business_id' => $business->id, 'owner' => 'restaurant_direct',
+            'effective_from' => now()->subDays(90), 'reason' => 'fixture', 'set_by_id' => (string) $admin->id, 'created_at' => now()->subDays(90)]);
+        $at = now()->subMinutes(5)->startOfSecond()->toDateTimeString();
+        $rows = [];
+        foreach (range(0, 800) as $i) {                                  // i = 0 is the oldest retained evidence (a `sent` status: never usage)
+            $row = ['business_id' => $business->id, 'phone_number_id' => $phone, 'provider_message_id' => 'pgm-'.$i, 'status' => $i === 0 ? 'sent' : 'delivered',
+                'provider_status_at' => $i === 0 ? now()->subDays(60)->toDateTimeString() : $at, 'billable' => false, 'pricing_model' => 'PMP', 'pricing_category' => 'service',
+                'pricing_type' => 'free_customer_service', 'recipient_country_code' => '92', 'capture_version' => 'v1', 'received_at' => $i === 0 ? now()->subDays(60)->toDateTimeString() : $at];
+            $rows[] = $row + ['id' => (string) Str::uuid(), 'evidence_hash' => WhatsAppMessageBillingEvent::evidenceHash($row)];
+        }
+        foreach (array_chunk($rows, 200) as $chunk) {
+            DB::table('whatsapp_message_billing_events')->insert($chunk);
+        }
+        $guarded = ['whatsapp_message_billing_events', 'whatsapp_number_billing_owners', 'whatsapp_connections', 'business_wallets', 'wallet_transactions'];
+        $hash = fn () => md5(json_encode(array_map(fn ($t) => DB::table($t)->where('business_id', $business->id)->get()->map(fn ($r) => json_encode($r))->sort()->values(), $guarded)));
+        $before = $hash();
+        $config = self::ON + ['commercial_notifications.meta.enabled' => true, 'commercial_notifications.meta.waba_timezones' => [$waba => 'Asia/Karachi'],
+            'services.meta.billing_capture_enabled' => true, 'services.meta.free_service_messages_per_number_month' => 1000];
+        $job = ['action' => 'notify_run', 'config' => $config];
+
+        $results = collect($this->workers(array_fill(0, 6, $job)))->merge($this->workers(array_fill(0, 6, $job)));
+
+        $this->assertTrue($results->every(fn (array $r) => $r['ok'] === true), json_encode($results->all()));
+        $event = CommercialNotificationEvent::query()->where('business_id', $business->id)->where('kind', 'payg_meta_allowance_80')->sole();
+        $this->assertSame([$phone, 800], [$event->facts['phone_number_id'], $event->facts['observed_service_messages']]);
+        $email = CommercialNotificationDelivery::query()->where('event_id', $event->id)->where('channel', 'email')->where('recipient_user_id', $owner->id)->sole();
+        $this->assertSame(CommercialNotificationDelivery::SENT, $email->status);
+        $this->assertSame(1, DB::table('notify_worker_sends')->where('delivery_id', $email->id)->count(), 'one email across the race');
+        $this->assertSame(0, CommercialNotificationEvent::query()->where('business_id', $business->id)->where('kind', 'payg_meta_allowance_100')->count());
+        $this->assertSame($before, $hash(), 'billing evidence, ownership, connection and wallet rows are byte-identical');
     }
 
     /** @return array{0: Business, 1: User} an approved PAYG restaurant 60 h before its trial ends (a D-4 notice is due now) with one verified owner. */

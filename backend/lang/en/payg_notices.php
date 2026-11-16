@@ -52,5 +52,16 @@ return [
     'access_channel_web' => 'web ordering',
     'access_scope' => 'This notice describes your public ordering access policy. New paid WhatsApp AI orders are checked separately against your wallet funds.',
 
+    /*
+    | META service-message allowance notices (decision D9). PROVISIONAL wording, reachable only while COMMERCIAL_PAYG_META_NOTICES_ENABLED is
+    | on (off by default) and the notification mode is on. It never states an exact Meta billing figure, a charge, an invoice, a service stop
+    | or a rate; current-period usage is always incomplete and Meta's own billing records are authoritative.
+    */
+    'subject_meta_80' => 'Your WhatsApp service messages are approaching the monthly reference allowance',
+    'subject_meta_100' => 'Your WhatsApp service messages reached the monthly reference allowance',
+    'meta_80' => 'OrderPilot has recorded :count delivered service messages for your WhatsApp business number during the current billing period. This is approximately 80% of the configured monthly reference allowance (:allowance). Figures for the current period are incomplete and can change as Meta sends later status updates. Meta\'s own billing records are authoritative.',
+    'meta_100' => 'OrderPilot has recorded :count delivered service messages for your WhatsApp business number during the current billing period. The observed count reached the configured monthly reference limit (:allowance). Figures for the current period are incomplete and can change as Meta sends later status updates. Meta\'s own billing records are authoritative.',
+    'meta_scope' => 'This notice is informational. It does not state a charge or an invoice, and it does not mean that WhatsApp service has stopped.',
+
     'scope' => 'This notice is about paid WhatsApp AI orders only. It does not describe QR or web ordering.',
 ];

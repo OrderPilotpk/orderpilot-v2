@@ -5,7 +5,7 @@ import { apiClient } from '../../../api/http';
  * the list is empty unless notifications are switched on, and the wording is rendered server-side from the approved copy. The
  * dashboard only displays it.
  */
-export type PaygNoticeKind = 'payg_trial_d4' | 'payg_trial_d2' | 'payg_trial_ended' | 'payg_wallet_spent_50' | 'payg_wallet_spent_90' | 'payg_wallet_insufficient' | 'payg_access_grace' | 'payg_access_paused' | 'payg_access_recovered';
+export type PaygNoticeKind = 'payg_trial_d4' | 'payg_trial_d2' | 'payg_trial_ended' | 'payg_wallet_spent_50' | 'payg_wallet_spent_90' | 'payg_wallet_insufficient' | 'payg_access_grace' | 'payg_access_paused' | 'payg_access_recovered' | 'payg_meta_allowance_80' | 'payg_meta_allowance_100';
 export type PaygNoticeWalletState = 'funded' | 'unfunded' | 'unknown';
 
 export interface PaygNotice {

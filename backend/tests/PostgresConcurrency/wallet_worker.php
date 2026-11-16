@@ -46,7 +46,7 @@ $expected = (int) $expected;
 
 // A job may switch commercial billing settings for its own process (e.g. the Phase 3 commission terms). Only that namespace.
 foreach ((array) ($payload['config'] ?? []) as $key => $value) {
-    if (! str_starts_with((string) $key, 'commercial_billing.') && ! str_starts_with((string) $key, 'commercial_notifications.')) {
+    if (! str_starts_with((string) $key, 'commercial_billing.') && ! str_starts_with((string) $key, 'commercial_notifications.') && ! in_array((string) $key, ['services.meta.billing_capture_enabled', 'services.meta.free_service_messages_per_number_month'], true)) {
         fwrite(STDERR, 'Refusing a config key outside the billing / notification namespaces.
 ');
         exit(2);
