@@ -25,7 +25,7 @@ use Throwable;
  */
 final class PaygNotificationDeliveryService
 {
-    public function __construct(private readonly PaygNoticeTransport $transport, private readonly BusinessAccessPolicy $access, private readonly WalletNoticeDetector $wallet) {}
+    public function __construct(private readonly PaygNoticeTransport $transport, private readonly BusinessAccessPolicy $access, private readonly WalletNoticeDetector $wallet, private readonly AccessNoticeDetector $accessNotices) {}
 
     /**
      * The sweeper's dispatch step: queues at most `batch` jobs for due pending email deliveries of `on` events. Each dispatch is
@@ -43,7 +43,7 @@ final class PaygNotificationDeliveryService
         $notHeld = fn ($q) => $q->whereNull('dispatched_at')->orWhere('dispatched_at', '<', $hold);
         $ids = Delivery::query()->where('channel', 'email')->where('status', Delivery::PENDING)->where('next_attempt_at', '<=', $now)->where($notHeld)
             ->whereIn('event_id', fn ($q) => $q->select('id')->from('commercial_notification_events')->where('generation_mode', CommercialNotificationEvent::MODE_ON))
-            ->when(! WalletNoticeDetector::enabled(), fn ($q) => $q->whereNotIn('event_id', fn ($e) => $e->select('id')->from('commercial_notification_events')->whereIn('kind', WalletNoticeDetector::KINDS)))
+            ->when(NoticeKinds::disabled() !== [], fn ($q) => $q->whereNotIn('event_id', fn ($e) => $e->select('id')->from('commercial_notification_events')->whereIn('kind', NoticeKinds::disabled())))
             ->orderBy('next_attempt_at')->limit(max(1, (int) config('commercial_notifications.batch')))->pluck('id');
         $dispatched = 0;
         foreach ($ids as $id) {
@@ -126,8 +126,8 @@ final class PaygNotificationDeliveryService
         }
         // A wallet notice is sent only while its own switch is on, checked HERE (after the claim, before the transport) so a job
         // queued earlier can never send it: released like the mode check, zero transport calls, attempt refunded.
-        if (in_array($delivery->event->kind, WalletNoticeDetector::KINDS, true) && ! WalletNoticeDetector::enabled()) {
-            return [Delivery::PENDING, 'wallet_notices_disabled'];
+        if (! NoticeKinds::enabled($delivery->event->kind)) {
+            return [Delivery::PENDING, 'notice_kind_disabled'];
         }
         if (($reason = $this->staleReason($delivery->event, $now)) !== null) {
             return [Delivery::CANCELLED, $reason];
@@ -170,6 +170,9 @@ final class PaygNotificationDeliveryService
         }
         if (in_array($event->kind, WalletNoticeDetector::KINDS, true)) {
             return $this->wallet->stillRelevant($event, $business, $now) ? null : 'stale';
+        }
+        if (in_array($event->kind, AccessNoticeDetector::KINDS, true)) {
+            return $this->accessNotices->stillRelevant($event, $business) ? null : 'stale';
         }
 
         return null;

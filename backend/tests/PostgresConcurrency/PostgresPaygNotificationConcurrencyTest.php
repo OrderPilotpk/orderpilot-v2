@@ -2,7 +2,9 @@
 
 namespace Tests\PostgresConcurrency;
 
+use App\Domain\CommercialBilling\Access\CommercialAccessLifecycle;
 use App\Domain\CommercialBilling\BillingModeService;
+use App\Domain\CommercialBilling\CommercialPricingProvisioner;
 use App\Domain\CommercialBilling\Notifications\TrialNoticeDetector;
 use App\Domain\CommercialBilling\Notifications\WalletNoticeDetector;
 use App\Domain\CommercialBilling\Wallet\WalletService;
@@ -158,6 +160,38 @@ class PostgresPaygNotificationConcurrencyTest extends TestCase
             'submitted_by_id' => (string) User::factory()->create()->id, 'verified_at' => now(), 'verified_by_type' => 'user', 'verified_by_id' => (string) $admin->id,
         ]);
         app(WalletService::class)->creditVerifiedTopUp($business->id, $topUp);
+    }
+
+    public function test_parallel_access_detection_records_each_transition_once_sends_one_email_and_writes_no_access_or_wallet_rows(): void
+    {
+        $lifecycle = ['commercial_billing.prepaid_enabled' => true, 'commercial_billing.access_lifecycle.mode' => 'enforce', 'commercial_billing.access_lifecycle.grace_hours' => 72];
+        config($lifecycle);
+        $ends = now()->subDays(10)->startOfSecond();
+        $business = Business::create([
+            'name' => 'PG Access '.uniqid(), 'slug' => 'pg-access-'.uniqid(), 'type' => 'restaurant', 'phone' => '+923001234567',
+            'currency' => 'PKR', 'timezone' => 'UTC', 'is_active' => true, 'approval_status' => 'approved',
+        ]);
+        $business->forceFill(['trial_started_at' => $ends->copy()->subDays(14), 'trial_ends_at' => $ends])->save();
+        app(CommercialPricingProvisioner::class)->applyPlatformTemplate($business, $ends->copy()->subDays(14), $ends);
+        $owner = User::factory()->create(['email_verified_at' => now()]);
+        BusinessMember::create(['business_id' => $business->id, 'user_id' => $owner->id, 'role' => 'owner', 'is_active' => true]);
+        $transition = app(CommercialAccessLifecycle::class)->reconcile((string) $business->id, 'manual');
+        $this->assertSame('grace', $transition?->to_state);
+        $guarded = ['business_commercial_access_states', 'business_commercial_access_transitions', 'business_wallets', 'wallet_transactions', 'commercial_finance_incidents'];
+        $hash = fn () => md5(json_encode(array_map(fn ($t) => DB::table($t)->where('business_id', $business->id)->get()->map(fn ($r) => json_encode($r))->sort()->values(), $guarded)));
+        $before = $hash();
+        $config = self::ON + $lifecycle + ['commercial_notifications.access.enabled' => true];
+        $job = ['action' => 'notify_run', 'config' => $config];
+
+        $results = collect($this->workers(array_fill(0, 6, $job)))->merge($this->workers(array_fill(0, 6, $job)));
+
+        $this->assertTrue($results->every(fn (array $r) => $r['ok'] === true), json_encode($results->all()));
+        $event = CommercialNotificationEvent::query()->where('business_id', $business->id)->where('kind', 'payg_access_grace')->sole();
+        $this->assertSame((string) $transition->id, $event->dedupe_key, 'one event per transition id');
+        $email = CommercialNotificationDelivery::query()->where('event_id', $event->id)->where('channel', 'email')->where('recipient_user_id', $owner->id)->sole();
+        $this->assertSame(CommercialNotificationDelivery::SENT, $email->status);
+        $this->assertSame(1, DB::table('notify_worker_sends')->where('delivery_id', $email->id)->count(), 'claimed and sent exactly once across the queue race');
+        $this->assertSame($before, $hash(), 'no access state, transition, wallet or incident row was written');
     }
 
     /** @return array{0: Business, 1: User} an approved PAYG restaurant 60 h before its trial ends (a D-4 notice is due now) with one verified owner. */

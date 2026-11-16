@@ -3,9 +3,9 @@
 namespace App\Http\Controllers\Api\V1;
 
 use App\Domain\CommercialBilling\Notifications\NoticeCopy;
+use App\Domain\CommercialBilling\Notifications\NoticeKinds;
 use App\Domain\CommercialBilling\Notifications\NotificationMode;
 use App\Domain\CommercialBilling\Notifications\PaygNotificationDeliveryService;
-use App\Domain\CommercialBilling\Notifications\WalletNoticeDetector;
 use App\Http\Controllers\Controller;
 use App\Models\CommercialNotificationEvent;
 use App\Support\ApiResponse;
@@ -36,7 +36,7 @@ class PaygNotificationController extends Controller
             // Hidden notices are filtered IN THE QUERY, before the 50-item limit, so they can never crowd out an eligible one: a wallet
             // notice is listed only while its own switch is on (provisional T34 wording), and a 50 % event folded into a combined 90 %
             // notice (D12) is never listed on its own.
-            ->when(! WalletNoticeDetector::enabled(), fn ($q) => $q->whereNotIn('kind', WalletNoticeDetector::KINDS))
+            ->when(NoticeKinds::disabled() !== [], fn ($q) => $q->whereNotIn('kind', NoticeKinds::disabled()))
             ->whereNull('facts->combined_into')
             ->orderByDesc('occurred_at')->limit(50)->get();
 

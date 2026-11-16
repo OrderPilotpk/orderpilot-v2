@@ -125,6 +125,22 @@ describe('Billing Hub trial notices (T35)', () => {
     expect(screen.queryByText('Minimum funds check not met')).toBeNull();
   });
 
+  it('lists access notices (provisional wording) with their own labels and no wallet badge', async () => {
+    open('owner');
+    api.list.mockResolvedValue([
+      notice({ id: 'a1', kind: 'payg_access_paused', wallet_state: 'unknown', title: 'Your wallet is still below the minimum funds check', message: 'OrderPilot is only monitoring this at the moment; no ordering restriction is applied.', trial_ends_at: null }),
+      notice({ id: 'a0', kind: 'payg_access_grace', wallet_state: 'unknown', applies: false, title: 'Your wallet is below the minimum funds check', message: 'A grace period is active.', trial_ends_at: null }),
+    ]);
+    wrap(<BillingNotices />);
+
+    const items = await screen.findAllByTestId('billing-notice');
+    expect(items.map((i) => i.getAttribute('data-kind'))).toEqual(['payg_access_paused', 'payg_access_grace']);
+    expect(within(items[0]).getByText('Access: paused')).toBeTruthy();
+    expect(within(items[1]).getByText('Access: grace period')).toBeTruthy();
+    expect(within(items[1]).getByText('Earlier notice')).toBeTruthy();
+    expect(screen.queryByText('Minimum funds check passed')).toBeNull();
+  });
+
   it('is part of the Billing Hub overview', async () => {
     open('owner');
     wallet.getOverview.mockResolvedValue({ wallet: { currency: 'PKR', balance_minor: 0, reserved_minor: 0, available_minor: 0 }, minimum_topup_minor: 50_000, payment_methods: ['jazzcash'], pending_topups: 0 } as any);

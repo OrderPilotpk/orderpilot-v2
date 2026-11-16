@@ -30,5 +30,27 @@ return [
     'wallet_spent_combined' => 'Since your latest verified top-up on :date, at least :percent% of the spendable wallet balance you had right after that top-up (including any funds you already had) has been used for commissions and add-ons (the 50% mark was passed at the same time). Funds affect new paid WhatsApp AI orders only. You can add funds from Billing.',
     'wallet_insufficient' => 'When this notice was prepared, your available wallet funds were below the minimum funds check for new paid WhatsApp AI orders. This affects new paid WhatsApp AI orders only. Add funds from Billing to allow them.',
 
+    /*
+    | ACCESS lifecycle notices. PROVISIONAL, NOT APPROVED wording (decision D6 pending; the D7 grace-ending-soon reminder is
+    | not implemented): reachable only while COMMERCIAL_PAYG_ACCESS_NOTICES_ENABLED is on (off by default) and the notification mode
+    | is on. The grace end shown is the one recorded with the transition (never invented). An OBSERVE-mode transition never claims a
+    | restriction; closed channels are named only for an ENFORCED policy.
+    */
+    'subject_access_grace' => 'Your wallet is below the minimum funds check',
+    'subject_access_paused' => 'Your wallet is still below the minimum funds check',
+    'subject_access_recovered' => 'Your wallet is back above the minimum funds check',
+    'access_grace_enforce' => 'Your available wallet funds are below the minimum funds check. A grace period is active until :ends.',
+    'access_grace_enforce_no_end' => 'Your available wallet funds are below the minimum funds check and a grace period is active.',
+    'access_grace_observe' => 'Your available wallet funds are below the minimum funds check. OrderPilot is only monitoring this at the moment; no ordering restriction is applied.',
+    'access_paused_enforce' => 'Your available wallet funds are still below the minimum funds check and the grace period has ended. Add funds from Billing to restore access.',
+    'access_paused_observe' => 'Your available wallet funds are still below the minimum funds check and the grace period has ended. OrderPilot is only monitoring this at the moment; no ordering restriction is applied.',
+    'access_recovered' => 'Your available wallet funds are back above the minimum funds check.',
+    'access_recovered_enforce' => 'Public ordering is no longer restricted by your wallet funds.',
+    'access_channels_closed' => 'Closed by the current policy: :channels.',
+    'access_channels_none' => 'The current policy closes no public ordering channel.',
+    'access_channel_table_qr' => 'QR table ordering',
+    'access_channel_web' => 'web ordering',
+    'access_scope' => 'This notice describes your public ordering access policy. New paid WhatsApp AI orders are checked separately against your wallet funds.',
+
     'scope' => 'This notice is about paid WhatsApp AI orders only. It does not describe QR or web ordering.',
 ];
