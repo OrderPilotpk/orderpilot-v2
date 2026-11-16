@@ -13,8 +13,8 @@ const KIND_LABEL: Record<string, string> = {
 };
 
 const WALLET_BADGE: Record<string, { text: string; tone: string } | undefined> = {
-  funded: { text: 'Wallet funded', tone: 'bg-emerald-50 text-emerald-800 border-emerald-200' },
-  unfunded: { text: 'Funds needed for paid WhatsApp AI orders', tone: 'bg-amber-50 text-amber-900 border-amber-200' },
+  funded: { text: 'Minimum funds check passed', tone: 'bg-emerald-50 text-emerald-800 border-emerald-200' },
+  unfunded: { text: 'Minimum funds check not met', tone: 'bg-amber-50 text-amber-900 border-amber-200' },
 };
 
 /**

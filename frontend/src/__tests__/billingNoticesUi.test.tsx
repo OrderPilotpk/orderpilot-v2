@@ -33,7 +33,7 @@ const summaryApi = vi.mocked(billingSummaryApi);
  */
 const notice = (over: Partial<PaygNotice> = {}): PaygNotice => ({
   id: 'n1', kind: 'payg_trial_d2', occurred_at: '2026-12-13T09:00:00+00:00', title: 'Your OrderPilot free trial ends on 15 Dec 2026, 2:00 pm PKT',
-  message: 'The free trial of Hub ends on 15 Dec 2026, 2:00 pm PKT.\n\nWhen this notice was prepared, your wallet did not have enough available funds for new paid WhatsApp AI orders after the trial.',
+  message: 'The free trial of Hub ends on 15 Dec 2026, 2:00 pm PKT.\n\nWhen this notice was prepared, your wallet did not pass the minimum funds check for new paid WhatsApp AI orders after the trial.',
   timezone: 'Asia/Karachi', trial_ends_at: '2026-12-15T09:00:00+00:00', wallet_state: 'unfunded', applies: true, ...over,
 });
 
@@ -64,10 +64,10 @@ describe('Billing Hub trial notices (T35)', () => {
       const items = await screen.findAllByTestId('billing-notice');
       expect(items).toHaveLength(2);
       expect(within(items[0]).getByText(/ends on 15 Dec 2026, 2:00 pm PKT/, { selector: 'p.font-medium' })).toBeTruthy();
-      expect(within(items[0]).getByText('Funds needed for paid WhatsApp AI orders')).toBeTruthy();
+      expect(within(items[0]).getByText('Minimum funds check not met')).toBeTruthy();
       expect(within(items[0]).getByText(/Notice date: 13 Dec 2026, 2:00 pm/)).toBeTruthy();   // 09:00 UTC shown in Asia/Karachi
       expect(within(items[1]).getByText('Earlier notice')).toBeTruthy();
-      expect(within(items[1]).getByText('Wallet funded')).toBeTruthy();
+      expect(within(items[1]).getByText('Minimum funds check passed')).toBeTruthy();
       expect(screen.queryByRole('button', { name: /dismiss|unsubscribe|opt out|settings/i })).toBeNull();   // read-only, no preferences
     }
   });

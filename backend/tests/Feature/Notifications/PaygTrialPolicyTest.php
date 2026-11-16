@@ -4,10 +4,12 @@ namespace Tests\Feature\Notifications;
 
 use App\Domain\CommercialBilling\BillingModeService;
 use App\Domain\CommercialBilling\CommercialPricingProvisioner;
+use App\Domain\CommercialBilling\CommercialPricingVersionService;
 use App\Domain\CommercialBilling\Notifications\NoticeCopy;
 use App\Domain\CommercialBilling\Notifications\PaygNotificationProcessor;
 use App\Domain\CommercialBilling\Notifications\PaygNotificationRetention;
 use App\Domain\CommercialBilling\Notifications\TrialNoticeDetector;
+use App\Domain\CommercialBilling\Payg\PaygPricingResolver;
 use App\Domain\CommercialBilling\Wallet\WalletService;
 use App\Mail\PaygNoticeMail;
 use App\Models\Business;
@@ -75,30 +77,100 @@ class PaygTrialPolicyTest extends TestCase
         $unknown = NoticeCopy::body(TrialNoticeDetector::D2, $base + ['needs_top_up' => null], 'K');
 
         $this->assertSame(['funded', 'unfunded', 'unknown'], [NoticeCopy::walletState(['needs_top_up' => false]), NoticeCopy::walletState(['needs_top_up' => true]), NoticeCopy::walletState([])]);
-        $this->assertStringContainsString('had enough available funds for new paid WhatsApp AI orders', $funded);
-        $this->assertStringContainsString('did not have enough available funds for new paid WhatsApp AI orders', $unfunded);
+        $this->assertStringContainsString('passed the minimum funds check for new paid WhatsApp AI orders', $funded);
+        $this->assertStringContainsString('checked separately for sufficient funds', $funded);
+        $this->assertStringContainsString('does not guarantee that every order can be afforded', $funded);
+        $this->assertDoesNotMatchRegularExpression('/had enough|has enough|sufficient funds for (all|every)/i', $funded, 'passing the minimum check is never worded as being able to afford orders');
+        $this->assertStringContainsString('did not pass the minimum funds check for new paid WhatsApp AI orders', $unfunded);
         $this->assertStringContainsString('Add funds from Billing', $unfunded);
         $this->assertStringNotContainsString('Add funds', $funded);
-        $this->assertStringNotContainsString('enough available funds', $unknown, 'an unknown wallet state is never guessed');
+        $this->assertStringNotContainsString('minimum funds check', $unknown, 'an unknown wallet state is never guessed');
         foreach ([$funded, $unfunded, $unknown] as $body) {
             $this->assertStringContainsString('paid WhatsApp AI orders only', $body);
             $this->assertStringContainsString('does not describe QR or web ordering', $body);
-            $this->assertDoesNotMatchRegularExpression('/all orders|every order|no orders|stop(s)? (all )?orders|QR (and|or) web ordering (will )?(stop|close|pause)/i', $body);
+            $this->assertDoesNotMatchRegularExpression('/all orders (stop|are|will)|no orders|stop(s)? (all )?orders|QR (and|or) web ordering (will )?(stop|close|pause)/i', $body);
         }
     }
 
-    public function test_the_wording_is_localization_ready_every_sentence_comes_from_the_language_file(): void
+    public function test_the_wording_is_translation_ready_but_translation_is_not_active_the_locale_is_fixed_to_english(): void
     {
         $facts = ['trial_ends_at' => $this->ends->toIso8601String(), 'timezone' => 'UTC', 'needs_top_up' => true];
         $lines = require base_path('lang/en/payg_notices.php');
         foreach (['subject_ending', 'subject_ended', 'subject_fallback', 'intro_ending', 'intro_ended', 'wallet_funded', 'wallet_unfunded', 'scope'] as $key) {
             $this->assertArrayHasKey($key, $lines);
         }
+        $this->assertFileDoesNotExist(base_path('lang/ur/payg_notices.php'), 'no Urdu text is invented');
 
-        app('translator')->addLines(['payg_notices.subject_ending' => 'URDU-SUBJECT :ends', 'payg_notices.wallet_unfunded' => 'URDU-UNFUNDED'], 'en');
+        $english = NoticeCopy::subject(TrialNoticeDetector::D4, $facts);
+        app()->setLocale('ur');   // the application locale does not change the notice: there is no locale selector yet
 
-        $this->assertSame('URDU-SUBJECT 15 Dec 2026, 9:00 am UTC', NoticeCopy::subject(TrialNoticeDetector::D4, $facts));
-        $this->assertStringContainsString('URDU-UNFUNDED', NoticeCopy::body(TrialNoticeDetector::D4, $facts, 'K'));
+        $this->assertSame($english, NoticeCopy::subject(TrialNoticeDetector::D4, $facts));
+        $this->assertSame('Your OrderPilot free trial ends on 15 Dec 2026, 9:00 am UTC', $english);
+    }
+
+    // ---- the funded statement is the minimum admission check only, as of preparation time -----------------------------------------------------------
+
+    public function test_passing_the_minimum_check_does_not_mean_a_higher_order_fee_can_be_covered(): void
+    {
+        config(['commercial_notifications.mode' => 'on']);
+        $business = $this->restaurant();
+        $this->member($business, 'owner');
+        $this->fund($business, 100);                     // PKR 1.00: above the smallest possible fee (the admission floor) ...
+        Carbon::setTestNow($this->ends->subHours(40));
+
+        app(PaygNotificationProcessor::class)->run();
+
+        $facts = Event::query()->sole()->publicFacts();
+        $this->assertSame([100, false], [$facts['available_minor'], $facts['needs_top_up']]);
+        $this->assertGreaterThanOrEqual($facts['admission_floor_minor'], $facts['available_minor']);
+        $highOrderFee = intdiv(100_000 * 500, 10_000);    // ... but a PKR 1,000 order at the 5% platform rate costs PKR 50
+        $this->assertGreaterThan($facts['available_minor'], $highOrderFee, 'the wallet cannot cover this order even though the notice says the check passed');
+        $message = NoticeCopy::body(TrialNoticeDetector::D2, $facts, 'K');
+        $this->assertStringContainsString('minimum funds check', $message);
+        $this->assertStringContainsString('checked separately for sufficient funds', $message);
+        $this->assertStringContainsString('does not guarantee that every order can be afforded', $message);
+    }
+
+    public function test_zero_fee_pricing_with_a_zero_balance_passes_the_minimum_check_with_the_same_careful_wording(): void
+    {
+        config(['commercial_notifications.mode' => 'on']);
+        $business = $this->restaurant(template: false);
+        $this->member($business, 'owner');
+        app(CommercialPricingVersionService::class)->create($business->id, [
+            'rate_basis_points' => 0, 'minimum_fee_minor' => null, 'maximum_fee_minor' => null, 'billable_sources' => ['whatsapp_ai'],
+            'eligible_value_components' => ['items'], 'discount_treatment' => 'after_discount', 'currency' => 'PKR',
+            'effective_from' => $this->ends->subDays(14), 'pricing_source' => PaygPricingResolver::SOURCE_OVERRIDE,
+        ]);
+        Carbon::setTestNow($this->ends->subHours(40));
+
+        app(PaygNotificationProcessor::class)->run();
+
+        $facts = Event::query()->sole()->publicFacts();
+        $this->assertSame([0, 0, false], [$facts['available_minor'], $facts['admission_floor_minor'], $facts['needs_top_up']]);
+        $message = NoticeCopy::body(TrialNoticeDetector::D2, $facts, 'K');
+        $this->assertStringContainsString('passed the minimum funds check', $message);
+        $this->assertStringContainsString('does not guarantee that every order can be afforded', $message);
+        $this->assertStringNotContainsString('Add funds', $message);
+    }
+
+    public function test_the_wallet_facts_are_a_historical_snapshot_that_later_funding_never_rewrites(): void
+    {
+        config(['commercial_notifications.mode' => 'on']);
+        $business = $this->restaurant();
+        $owner = $this->member($business, 'owner');
+        Carbon::setTestNow($this->ends->subHours(40));
+        app(PaygNotificationProcessor::class)->run();
+        $api = fn () => $this->actingAs($owner)->withHeader('X-Business-Id', $business->id)->getJson('/api/v1/billing/notifications')->assertOk()->json('data.0');
+        $before = $api();
+        $this->assertSame('unfunded', $before['wallet_state']);
+
+        $this->fund($business, 5_000_000);                  // the wallet is funded AFTER the notice was prepared
+        app(PaygNotificationProcessor::class)->run();
+
+        $after = $api();
+        $this->assertSame(1, Event::query()->count());
+        $this->assertSame([$before['wallet_state'], $before['message'], $before['facts']], [$after['wallet_state'], $after['message'], $after['facts']], 'the recorded snapshot is not recomputed');
+        $this->assertStringContainsString('When this notice was prepared', $after['message']);
     }
 
     // ---- D5: timing; funded owners are still reminded ---------------------------------------------------------------------------------------
@@ -256,14 +328,18 @@ class PaygTrialPolicyTest extends TestCase
         return $id;
     }
 
-    private function restaurant(): Business
+    private function restaurant(bool $template = true): Business
     {
         $business = Business::create([
             'name' => 'Policy '.uniqid(), 'slug' => 'policy-'.uniqid(), 'type' => 'restaurant', 'phone' => '+923001234567', 'currency' => 'PKR', 'timezone' => 'Asia/Karachi',
             'is_active' => true, 'approval_status' => 'approved',
         ]);
         $business->forceFill(['trial_started_at' => $this->ends->subDays(14), 'trial_ends_at' => $this->ends])->save();
-        app(CommercialPricingProvisioner::class)->applyPlatformTemplate($business, $this->ends->subDays(14), $this->ends);
+        if ($template) {
+            app(CommercialPricingProvisioner::class)->applyPlatformTemplate($business, $this->ends->subDays(14), $this->ends);
+        } else {
+            app(BillingModeService::class)->assignToNewBusiness($business);   // PAYG without a platform price: the test sets its own
+        }
         $this->assertTrue(app(BillingModeService::class)->isPrepaid($business->id));
 
         return $business->fresh();
