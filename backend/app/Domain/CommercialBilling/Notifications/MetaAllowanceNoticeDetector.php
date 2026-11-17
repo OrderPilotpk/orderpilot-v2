@@ -54,8 +54,6 @@ final class MetaAllowanceNoticeDetector
 
     private const SAMPLE = 5;
 
-    private const MAX_INTERNAL = 50;
-
     public function __construct(
         private readonly WhatsAppUsageLedger $ledger,
         private readonly WhatsAppBillingOwnershipService $owners,
@@ -124,7 +122,7 @@ final class MetaAllowanceNoticeDetector
 
         $assessments = $this->analyse($candidates, $now, $allowance);
         $businesses = Business::withoutGlobalScopes()->whereIn('id', array_unique(array_column($candidates, 0)) ?: ['-'])->get()->keyBy(fn ($b) => (string) $b->id);
-        $internal = 0;
+        $internalGroups = [];
         foreach ($candidates as [$businessId, $phone]) {
             $a = $assessments[$businessId.'|'.$phone];
             if ($a['status'] === 'gap') {
@@ -139,10 +137,9 @@ final class MetaAllowanceNoticeDetector
             }
             $start = $a['period']['start'];
             if ($a['owner'] !== WhatsAppNumberBillingOwner::OWNER_RESTAURANT_DIRECT) {
+                // OrderPilot-billed: SuperAdmin-internal only. Aggregated per billing period and threshold (never dropped, never one per number).
                 foreach (array_keys($crossed) as $percent) {
-                    if (++$internal <= self::MAX_INTERNAL) {
-                        $out['internal']["payg_meta_internal:{$phone}:{$start->getTimestamp()}:{$percent}"] = "OrderPilot-billed WhatsApp number {$phone} (restaurant {$businessId}) has {$service} delivered service messages in the current Meta billing month (reference {$percent}% of {$allowance}). Diagnostic only: evidence is incomplete until the month ends and Meta's own billing is authoritative.";
-                    }
+                    $internalGroups[$start->getTimestamp().'|'.$percent][] = $phone;
                 }
 
                 continue;
@@ -165,6 +162,13 @@ final class MetaAllowanceNoticeDetector
                 }
                 $out['drafts'][] = ['business_id' => $businessId, 'kind' => $percent === 100 ? self::A100 : self::A80, 'dedupe_key' => $label, 'facts' => $draftFacts, 'occurred_at' => $now];
             }
+        }
+
+        foreach ($internalGroups as $groupKey => $numbers) {
+            [$periodStart, $percent] = explode('|', $groupKey);
+            $sample = array_slice($numbers, 0, self::SAMPLE);
+            $more = count($numbers) - count($sample);
+            $out['internal']["payg_meta_internal:{$periodStart}:{$percent}"] = count($numbers)." OrderPilot-billed WhatsApp number(s) reached {$percent}% of the {$allowance}-message monthly reference in the Meta billing period starting ".CarbonImmutable::createFromTimestampUTC((int) $periodStart)->toIso8601String().': '.implode(', ', $sample).($more > 0 ? " (+{$more} more)" : '').'. Figures are observed delivered service messages, incomplete until the period ends, and are not confirmed Meta charges; the Meta billing records are authoritative.';
         }
 
         // Connected numbers that have no delivered evidence at all in the window (bounded: a count and a short sample).
@@ -257,27 +261,27 @@ final class MetaAllowanceNoticeDetector
         }
 
         foreach ($groups as $g) {
+            // Normal path: ONE evidence read per restaurant and period, split by number. If that grouped read fails, fall back to one
+            // read per number (same read-only accessor, narrowed to the number), so a failure confined to one number's evidence
+            // suppresses only that number (a diagnostic) and its siblings are still checked.
             try {
-                $tally = [];
-                foreach ($this->ledger->deliveredMessages($g['period']['start'], $g['period']['end'], $g['business']) as $m) {
-                    $slot = &$tally[$m['phone_number_id']];
-                    $slot ??= ['service' => 0, 'unreliable' => 0];
-                    if ($m['category'] === 'service') {
-                        $slot['service']++;
-                    } elseif (in_array($m['category'], ['conflicting', 'unknown'], true) || $m['conflicts'] !== []) {
-                        $slot['unreliable']++;
-                    }
-                    unset($slot);
-                }
+                $tally = $this->tally($this->ledger->deliveredMessages($g['period']['start'], $g['period']['end'], $g['business']));
             } catch (Throwable $e) {
-                foreach ($g['pairs'] as [$key]) {
-                    $results[$key] = ['status' => 'gap', 'reason' => 'evaluation_failed'];
+                Log::warning('Meta allowance grouped evidence read failed; retrying per number.', ['business_id' => $g['business'], 'error' => mb_substr($e->getMessage(), 0, 160)]);
+                $tally = [];
+                foreach ($g['pairs'] as [$key, $phone]) {
+                    try {
+                        $tally += $this->tally($this->ledger->deliveredMessages($g['period']['start'], $g['period']['end'], $g['business'], $phone));
+                    } catch (Throwable $inner) {
+                        $results[$key] = ['status' => 'gap', 'reason' => 'evaluation_failed'];
+                        Log::warning('Meta allowance evidence read failed for one number; its siblings are unaffected.', ['phone_number_id' => mb_substr($phone, 0, 64), 'error' => mb_substr($inner->getMessage(), 0, 160)]);
+                    }
                 }
-                Log::warning('Meta allowance evidence read failed for one restaurant period; the others are unaffected.', ['business_id' => $g['business'], 'error' => mb_substr($e->getMessage(), 0, 160)]);
-
-                continue;
             }
             foreach ($g['pairs'] as [$key, $phone, $owner, $coverageStatus]) {
+                if (isset($results[$key])) {
+                    continue;   // already a diagnostic (its own evidence read failed)
+                }
                 $service = $tally[$phone]['service'] ?? 0;
                 $unreliable = $tally[$phone]['unreliable'] ?? 0;
                 // Messages whose category is conflicting/unknown could be service messages: if they could change which threshold is
@@ -291,6 +295,27 @@ final class MetaAllowanceNoticeDetector
         }
 
         return $results;
+    }
+
+    /**
+     * @param  list<array<string, mixed>>  $messages
+     * @return array<string, array{service: int, unreliable: int}> per phone number
+     */
+    private function tally(array $messages): array
+    {
+        $tally = [];
+        foreach ($messages as $m) {
+            $slot = &$tally[$m['phone_number_id']];
+            $slot ??= ['service' => 0, 'unreliable' => 0];
+            if ($m['category'] === 'service') {
+                $slot['service']++;
+            } elseif (in_array($m['category'], ['conflicting', 'unknown'], true) || $m['conflicts'] !== []) {
+                $slot['unreliable']++;
+            }
+            unset($slot);
+        }
+
+        return $tally;
     }
 
     private function eligible(Business $business): bool

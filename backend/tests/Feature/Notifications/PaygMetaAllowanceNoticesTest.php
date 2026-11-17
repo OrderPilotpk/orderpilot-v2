@@ -343,8 +343,8 @@ class PaygMetaAllowanceNoticesTest extends TestCase
         $problems = array_keys(app(BotAlertService::class)->problems());
 
         $this->assertSame([0, 0], [Event::query()->count(), Delivery::query()->count()], 'no event, no delivery, no email');
-        $this->assertContains('payg_meta_internal:pn-1:'.CarbonImmutable::parse('2026-11-30 19:00:00', 'UTC')->getTimestamp().':80', $problems);
-        $this->assertContains('payg_meta_internal:pn-1:'.CarbonImmutable::parse('2026-11-30 19:00:00', 'UTC')->getTimestamp().':100', $problems);
+        $this->assertContains('payg_meta_internal:'.CarbonImmutable::parse('2026-11-30 19:00:00', 'UTC')->getTimestamp().':80', $problems);
+        $this->assertContains('payg_meta_internal:'.CarbonImmutable::parse('2026-11-30 19:00:00', 'UTC')->getTimestamp().':100', $problems);
         $this->assertSame([], $this->api($owner, $b));
         $this->assertSame(0, DB::table('wallet_transactions')->count(), 'nothing is charged to the restaurant');
     }
@@ -728,6 +728,73 @@ class PaygMetaAllowanceNoticesTest extends TestCase
         $this->assertSame($evidence1, $evidence8 - 0, "evidence queries per restaurant+period, not per number (1 number: {$evidence1}, 8 numbers: {$evidence8})");
         $this->assertLessThanOrEqual($q1 + 3, $q8, "total queries 1 number: {$q1}, 8 numbers: {$q8}");
         fwrite(STDERR, "\n[query-count evidence] 1 number: {$q1} queries ({$evidence1} on the evidence table); 8 numbers: {$q8} queries ({$evidence8})\n");
+    }
+
+    public function test_internal_orderpilot_billed_alerts_are_aggregated_per_period_and_threshold_and_account_for_every_number(): void
+    {
+        $zones = [];
+        foreach (range(1, 28) as $i) {
+            $zones["waba-o{$i}"] = 'Asia/Karachi';
+        }
+        $this->on($zones);
+        config(['commercial_notifications.email_enabled' => true]);
+        $phones = [];
+        foreach (range(1, 28) as $i) {                                           // 28 OrderPilot-billed numbers, each at 1,000 (both thresholds)
+            [$b] = $this->restaurant("pn-o{$i}", "waba-o{$i}");
+            $this->member($b, 'owner');
+            $this->owner($b, "pn-o{$i}", WhatsAppNumberBillingOwner::OWNER_ORDERPILOT, '2026-06-01 00:00:00');
+            $this->evidenceSince('2026-11-01 00:00:00', $b);
+            $this->deliver($b, "pn-o{$i}", 1000, '2026-12-05 09:00:00');
+            $phones[] = "pn-o{$i}";
+        }
+
+        $this->pass();
+        $problems = array_filter(app(BotAlertService::class)->problems(), fn ($m, $k) => str_starts_with($k, 'payg_meta_internal:'), ARRAY_FILTER_USE_BOTH);
+
+        $start = CarbonImmutable::parse('2026-11-30 19:00:00', 'UTC')->getTimestamp();
+        $this->assertEqualsCanonicalizing(["payg_meta_internal:{$start}:80", "payg_meta_internal:{$start}:100"], array_keys($problems), 'one problem per period and threshold');
+        foreach ([80, 100] as $percent) {
+            $message = $problems["payg_meta_internal:{$start}:{$percent}"];
+            $this->assertStringStartsWith('28 OrderPilot-billed WhatsApp number(s)', $message, 'the exact number of affected numbers: none dropped');
+            $this->assertStringContainsString('(+23 more)', $message, 'five representative ids, then the remainder');
+            $this->assertSame(5, preg_match_all('/pn-o\d+/', $message), 'at most five representative number ids');
+            $this->assertStringContainsString('observed delivered service messages', $message);
+            $this->assertStringContainsString('incomplete', $message);
+            $this->assertStringContainsString('not confirmed Meta charges', $message);
+        }
+        $this->assertSame([0, 0], [Event::query()->count(), Delivery::query()->count()], 'zero customer events, deliveries or emails');
+    }
+
+    public function test_a_failed_grouped_evidence_read_falls_back_per_number_so_a_sibling_of_the_same_restaurant_is_still_checked(): void
+    {
+        $this->on(['waba-1' => 'Asia/Karachi', 'waba-2' => 'Asia/Karachi']);
+        [$b] = $this->restaurant('pn-bad', 'waba-1');
+        $this->second($b, 'pn-good', 'waba-2');                                  // the SAME restaurant, the SAME billing period
+        $this->direct($b, 'pn-bad');
+        $this->direct($b, 'pn-good');
+        $this->evidenceSince('2026-11-01 00:00:00', $b);
+        $this->deliver($b, 'pn-bad', 800, '2026-12-05 09:00:00');
+        $this->deliver($b, 'pn-good', 800, '2026-12-05 09:00:00', 'good-');                        // distinct message ids: the table is unique per business+message+status
+        WhatsAppMessageBillingEvent::retrieved(function ($m) {
+            if (($m->getAttributes()['phone_number_id'] ?? null) === 'pn-bad' && array_key_exists('provider_message_id', $m->getAttributes())) {   // only the evidence read, not the candidate list
+                throw new \RuntimeException('simulated failure confined to one number\'s evidence');
+            }
+        });
+        DB::flushQueryLog();
+        DB::enableQueryLog();
+
+        $stats = $this->pass();
+        $queries = count(DB::getQueryLog());
+        DB::disableQueryLog();
+
+        $this->assertSame(0, $stats['failed_businesses']);
+        $events = Event::query()->whereIn('kind', MetaAllowanceNoticeDetector::KINDS)->get();
+        $this->assertSame(['pn-good'], $events->pluck('facts.phone_number_id')->unique()->values()->all(), 'the sibling was still checked; only the failing number is suppressed');
+        $this->assertSame(1, $events->count());
+        $this->assertArrayHasKey('payg_meta_gap:evaluation_failed', app(BotAlertService::class)->problems());
+        $this->assertStringContainsString('pn-bad', app(BotAlertService::class)->problems()['payg_meta_gap:evaluation_failed']);
+        $this->assertStringNotContainsString('pn-good', app(BotAlertService::class)->problems()['payg_meta_gap:evaluation_failed']);
+        fwrite(STDERR, "\n[fallback overhead] a failed grouped read adds per-number retries only on failure; whole pass with one failing number: {$queries} queries\n");
     }
 
     // ---- helpers ---------------------------------------------------------------------------------------------------------------------------------------

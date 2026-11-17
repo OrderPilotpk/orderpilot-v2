@@ -261,13 +261,14 @@ final class WhatsAppUsageLedger
      *
      * @return list<array<string, mixed>>
      */
-    private function messages(CarbonImmutable $from, CarbonImmutable $end, ?string $businessId): array
+    private function messages(CarbonImmutable $from, CarbonImmutable $end, ?string $businessId, ?string $phoneNumberId = null): array
     {
         $deliveredRows = WhatsAppMessageBillingEvent::withoutGlobalScopes()
             ->whereIn('status', ['delivered', 'read'])
             ->where(fn ($q) => $q->where(fn ($p) => $p->whereNotNull('provider_status_at')->where('provider_status_at', '>=', $from->subDays(31))->where('provider_status_at', '<', $end))
                 ->orWhere(fn ($r) => $r->whereNull('provider_status_at')->where('received_at', '>=', $from->subDays(31))->where('received_at', '<', $end)))
             ->when($businessId !== null, fn ($q) => $q->where('business_id', $businessId))
+            ->when($phoneNumberId !== null, fn ($q) => $q->where('phone_number_id', $phoneNumberId))   // read-only narrowing for per-number callers; null = unchanged
             ->get(['business_id', 'provider_message_id']);
         $keys = $deliveredRows->map(fn ($r) => $r->business_id.'|'.$r->provider_message_id)->unique()->values();
 
@@ -367,10 +368,10 @@ final class WhatsAppUsageLedger
      *
      * @return list<array{business_id: string, phone_number_id: string, provider_message_id: string, delivered_at: CarbonImmutable, category: string, conflicts: list<string>}>
      */
-    public function deliveredMessages(CarbonInterface $start, CarbonInterface $end, ?string $businessId = null): array
+    public function deliveredMessages(CarbonInterface $start, CarbonInterface $end, ?string $businessId = null, ?string $phoneNumberId = null): array
     {
         return array_map(fn (array $m) => array_intersect_key($m, array_flip(['business_id', 'phone_number_id', 'provider_message_id', 'delivered_at', 'category', 'conflicts'])),
-            $this->messages(CarbonImmutable::instance($start)->utc(), CarbonImmutable::instance($end)->utc(), $businessId));
+            $this->messages(CarbonImmutable::instance($start)->utc(), CarbonImmutable::instance($end)->utc(), $businessId, $phoneNumberId));
     }
 
     /** Failed statuses in the period of messages that were never delivered. @return list<array{business_id: string, phone_number_id: string}> */
