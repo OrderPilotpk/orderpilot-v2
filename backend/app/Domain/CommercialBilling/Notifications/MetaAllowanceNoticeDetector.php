@@ -139,7 +139,8 @@ final class MetaAllowanceNoticeDetector
             if ($a['owner'] !== WhatsAppNumberBillingOwner::OWNER_RESTAURANT_DIRECT) {
                 // OrderPilot-billed: SuperAdmin-internal only. Aggregated per billing period and threshold (never dropped, never one per number).
                 foreach (array_keys($crossed) as $percent) {
-                    $internalGroups[$start->getTimestamp().'|'.$percent][] = $phone;
+                    // The group key is the EXACT billing period (UTC start AND end, which differ across DST rules) plus the threshold.
+                    $internalGroups[$start->getTimestamp().'-'.$a['period']['end']->getTimestamp().'|'.$percent][] = $phone;
                 }
 
                 continue;
@@ -165,10 +166,11 @@ final class MetaAllowanceNoticeDetector
         }
 
         foreach ($internalGroups as $groupKey => $numbers) {
-            [$periodStart, $percent] = explode('|', $groupKey);
+            [$span, $percent] = explode('|', $groupKey);
+            [$periodStart, $periodEnd] = array_map('intval', explode('-', $span));
             $sample = array_slice($numbers, 0, self::SAMPLE);
             $more = count($numbers) - count($sample);
-            $out['internal']["payg_meta_internal:{$periodStart}:{$percent}"] = count($numbers)." OrderPilot-billed WhatsApp number(s) reached {$percent}% of the {$allowance}-message monthly reference in the Meta billing period starting ".CarbonImmutable::createFromTimestampUTC((int) $periodStart)->toIso8601String().': '.implode(', ', $sample).($more > 0 ? " (+{$more} more)" : '').'. Figures are observed delivered service messages, incomplete until the period ends, and are not confirmed Meta charges; the Meta billing records are authoritative.';
+            $out['internal']["payg_meta_internal:{$periodStart}-{$periodEnd}:{$percent}"] = count($numbers)." OrderPilot-billed WhatsApp number(s) reached {$percent}% of the {$allowance}-message monthly reference in the Meta billing period ".CarbonImmutable::createFromTimestampUTC($periodStart)->toIso8601String().' to '.CarbonImmutable::createFromTimestampUTC($periodEnd)->toIso8601String().': '.implode(', ', $sample).($more > 0 ? " (+{$more} more)" : '').'. Figures are observed delivered service messages, incomplete until the period ends, and are not confirmed Meta charges; the Meta billing records are authoritative.';
         }
 
         // Connected numbers that have no delivered evidence at all in the window (bounded: a count and a short sample).

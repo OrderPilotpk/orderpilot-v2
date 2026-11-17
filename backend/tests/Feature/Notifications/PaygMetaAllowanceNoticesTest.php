@@ -343,8 +343,8 @@ class PaygMetaAllowanceNoticesTest extends TestCase
         $problems = array_keys(app(BotAlertService::class)->problems());
 
         $this->assertSame([0, 0], [Event::query()->count(), Delivery::query()->count()], 'no event, no delivery, no email');
-        $this->assertContains('payg_meta_internal:'.CarbonImmutable::parse('2026-11-30 19:00:00', 'UTC')->getTimestamp().':80', $problems);
-        $this->assertContains('payg_meta_internal:'.CarbonImmutable::parse('2026-11-30 19:00:00', 'UTC')->getTimestamp().':100', $problems);
+        $this->assertContains('payg_meta_internal:'.CarbonImmutable::parse('2026-11-30 19:00:00', 'UTC')->getTimestamp().'-'.CarbonImmutable::parse('2026-12-31 19:00:00', 'UTC')->getTimestamp().':80', $problems);
+        $this->assertContains('payg_meta_internal:'.CarbonImmutable::parse('2026-11-30 19:00:00', 'UTC')->getTimestamp().'-'.CarbonImmutable::parse('2026-12-31 19:00:00', 'UTC')->getTimestamp().':100', $problems);
         $this->assertSame([], $this->api($owner, $b));
         $this->assertSame(0, DB::table('wallet_transactions')->count(), 'nothing is charged to the restaurant');
     }
@@ -751,7 +751,7 @@ class PaygMetaAllowanceNoticesTest extends TestCase
         $this->pass();
         $problems = array_filter(app(BotAlertService::class)->problems(), fn ($m, $k) => str_starts_with($k, 'payg_meta_internal:'), ARRAY_FILTER_USE_BOTH);
 
-        $start = CarbonImmutable::parse('2026-11-30 19:00:00', 'UTC')->getTimestamp();
+        $start = CarbonImmutable::parse('2026-11-30 19:00:00', 'UTC')->getTimestamp().'-'.CarbonImmutable::parse('2026-12-31 19:00:00', 'UTC')->getTimestamp();
         $this->assertEqualsCanonicalizing(["payg_meta_internal:{$start}:80", "payg_meta_internal:{$start}:100"], array_keys($problems), 'one problem per period and threshold');
         foreach ([80, 100] as $percent) {
             $message = $problems["payg_meta_internal:{$start}:{$percent}"];
@@ -761,6 +761,38 @@ class PaygMetaAllowanceNoticesTest extends TestCase
             $this->assertStringContainsString('observed delivered service messages', $message);
             $this->assertStringContainsString('incomplete', $message);
             $this->assertStringContainsString('not confirmed Meta charges', $message);
+        }
+        $this->assertSame([0, 0], [Event::query()->count(), Delivery::query()->count()], 'zero customer events, deliveries or emails');
+    }
+
+    public function test_internal_groups_keep_periods_with_the_same_utc_start_but_a_different_utc_end_separate(): void
+    {
+        // March 2027: New York is EST->EDT (local month ends 04:00 UTC on 1 April), Bogota has no DST (ends 05:00 UTC). Same UTC start.
+        $this->on(['waba-ny1' => 'America/New_York', 'waba-ny2' => 'America/New_York', 'waba-bo1' => 'America/Bogota', 'waba-bo2' => 'America/Bogota']);
+        Carbon::setTestNow($this->now = CarbonImmutable::parse('2027-03-20 12:00:00', 'UTC'));
+        config(['commercial_notifications.email_enabled' => true]);
+        foreach (['ny1', 'ny2', 'bo1', 'bo2'] as $k) {
+            [$b] = $this->restaurant("pn-{$k}", "waba-{$k}");
+            $this->member($b, 'owner');
+            $this->owner($b, "pn-{$k}", WhatsAppNumberBillingOwner::OWNER_ORDERPILOT, '2026-06-01 00:00:00');
+            $this->evidenceSince('2027-02-01 00:00:00', $b);
+            $this->deliver($b, "pn-{$k}", 1000, '2027-03-10 12:00:00');
+        }
+
+        $this->pass();
+        $problems = array_filter(app(BotAlertService::class)->problems(), fn ($m, $k) => str_starts_with($k, 'payg_meta_internal:'), ARRAY_FILTER_USE_BOTH);
+
+        $start = CarbonImmutable::parse('2027-03-01 05:00:00', 'UTC')->getTimestamp();
+        $ny = $start.'-'.CarbonImmutable::parse('2027-04-01 04:00:00', 'UTC')->getTimestamp();
+        $bo = $start.'-'.CarbonImmutable::parse('2027-04-01 05:00:00', 'UTC')->getTimestamp();
+        $this->assertEqualsCanonicalizing(["payg_meta_internal:{$ny}:80", "payg_meta_internal:{$ny}:100", "payg_meta_internal:{$bo}:80", "payg_meta_internal:{$bo}:100"], array_keys($problems), 'four separate groups');
+        foreach ([80, 100] as $percent) {
+            foreach ([[$ny, 'pn-ny'], [$bo, 'pn-bo']] as [$span, $prefix]) {
+                $message = $problems["payg_meta_internal:{$span}:{$percent}"];
+                $this->assertStringStartsWith('2 OrderPilot-billed WhatsApp number(s)', $message);
+                $this->assertSame(2, preg_match_all('/pn-(ny|bo)\d/', $message));
+                $this->assertSame(2, substr_count($message, $prefix), 'only the numbers of this period only');
+            }
         }
         $this->assertSame([0, 0], [Event::query()->count(), Delivery::query()->count()], 'zero customer events, deliveries or emails');
     }
