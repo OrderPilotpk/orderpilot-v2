@@ -169,8 +169,9 @@ class SuperAdminBusiness360ContractTest extends TestCase
             'current_period_ends_at' => now()->addDays(25),
         ]);
 
-        // Override broadcast to true even though planAccess is false
+        // Override broadcast and voice ordering to true even though planAccess is false
         $business->setFeatureOverride('broadcast', true, 'VIP access granted');
+        $business->setFeatureOverride('voice_ordering', true, 'VIP voice');
 
         $res = $this->actingAs($this->admin)->getJson("/api/v1/superadmin/businesses/{$business->id}");
 
@@ -191,8 +192,14 @@ class SuperAdminBusiness360ContractTest extends TestCase
         $broadcastFeature = $features->firstWhere('featureKey', 'broadcast');
         $this->assertFalse($broadcastFeature['planAccess']);
         $this->assertTrue($broadcastFeature['adminOverride']);
-        $this->assertTrue($broadcastFeature['finalAccess']);
+        // Phase 6: broadcast is not implemented, so no override can make it accessible (it is "unavailable" for everyone).
+        $this->assertFalse($broadcastFeature['finalAccess']);
+        $this->assertSame('unavailable', $broadcastFeature['entitlementState']);
         $this->assertEquals('VIP access granted', $broadcastFeature['overrideReason']);
+
+        // An override still beats the legacy plan for an implemented feature.
+        $voice = $features->firstWhere('featureKey', 'voice_ordering');
+        $this->assertSame([false, true, true, 'core', 'admin_override'], [$voice['planAccess'], $voice['adminOverride'], $voice['finalAccess'], $voice['entitlementState'], $voice['entitlementSource']]);
     }
 
     public function test_whatsapp_connection_contract_null_when_missing_and_real_when_present(): void

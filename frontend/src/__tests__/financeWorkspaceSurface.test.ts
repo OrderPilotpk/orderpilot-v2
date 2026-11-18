@@ -20,10 +20,11 @@ describe('Finance workspace foundation', () => {
     expect(sidebar).toContain('AI Monitoring');
   });
 
-  it('has six URL-controlled sections (including Wallet Top-ups) with a safe overview fallback', () => {
-    expect(financePage).toContain("['overview', 'restaurants', 'payments', 'wallet-topups', 'costs', 'setup']");
+  it('has seven URL-controlled sections (including Wallet Top-ups and, since Phase 9, PAYG) with a safe overview fallback', () => {
+    expect(financePage).toContain("['overview', 'restaurants', 'payments', 'wallet-topups', 'payg', 'costs', 'setup']");
     expect(financePage).toContain("'wallet-topups': 'Wallet Top-ups'");
     expect(financePage).toContain('<TabsContent value="wallet-topups"><FinanceWalletTopUps /></TabsContent>');
+    expect(financePage).toContain('<TabsContent value="payg"><PaygControl /></TabsContent>');
     // The weekly Payments section is still its own, separate tab.
     expect(financePage).toContain('<TabsContent value="payments"><FinancePayments /></TabsContent>');
     expect(financePage).toContain(": 'overview'");

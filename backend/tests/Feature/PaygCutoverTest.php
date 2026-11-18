@@ -436,12 +436,15 @@ class PaygCutoverTest extends TestCase
         $admin = User::factory()->create(['is_superadmin' => true]);
         $this->configureTemplate();
 
-        // A newly approved restaurant keeps weekly billing: priced as before, but not prepaid.
+        // A NEW restaurant is never approved onto weekly billing: with the rollout off the approval is refused and nothing is written.
         $new = $this->signUp('Weekly Forever Kitchen', 'weekly@example.com');
-        $this->actingAs($admin)->postJson("/api/v1/superadmin/businesses/{$new->id}/approve", ['plan_id' => 'business', 'trial_days' => 14])->assertOk();
-        $this->assertGreaterThan(0, DB::table('business_billing_pricing_versions')->where('business_id', $new->id)->count());
+        $this->actingAs($admin)->postJson("/api/v1/superadmin/businesses/{$new->id}/approve", ['plan_id' => 'business', 'trial_days' => 14])
+            ->assertStatus(409)->assertJsonPath('error.code', 'PAYG_ONBOARDING_UNAVAILABLE');
+        $this->assertSame('pending', $new->fresh()->approval_status);
+        $this->assertSame(0, DB::table('business_billing_pricing_versions')->where('business_id', $new->id)->count());
         $this->assertSame(0, BusinessBillingMode::query()->count());
-        $this->assertFalse($this->modes->isPrepaid($new->id));
+        $new = $this->legacyBusiness();      // an EXISTING weekly restaurant keeps working unchanged
+        $this->pricing($new);
 
         // The manual switch is refused, the wallet stays closed, and weekly statements still work.
         $existing = $this->legacyBusiness();

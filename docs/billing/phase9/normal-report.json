@@ -1,0 +1,268 @@
+[
+  {
+    "viewport": "desktop",
+    "screen": "1-health",
+    "finalUrl": "?section=payg"
+  },
+  {
+    "viewport": "desktop",
+    "screen": "1-health",
+    "pageOverflowPx": 0
+  },
+  {
+    "viewport": "desktop",
+    "screen": "2-restaurants",
+    "finalUrl": "?section=payg&payg=restaurants"
+  },
+  {
+    "viewport": "desktop",
+    "screen": "2-restaurants",
+    "pageOverflowPx": 0
+  },
+  {
+    "viewport": "desktop",
+    "screen": "3-incidents",
+    "finalUrl": "?section=payg&payg=incidents"
+  },
+  {
+    "viewport": "desktop",
+    "screen": "3-incidents",
+    "pageOverflowPx": 0
+  },
+  {
+    "viewport": "desktop",
+    "screen": "4-pricing",
+    "finalUrl": "?section=payg&payg=pricing"
+  },
+  {
+    "viewport": "desktop",
+    "screen": "4-pricing",
+    "pageOverflowPx": 0
+  },
+  {
+    "viewport": "desktop",
+    "screen": "5-sheet-ledger",
+    "finalUrl": "?section=payg&payg=restaurants&business_id=00000000-0000-4000-8000-000000000003&detail_tab=payg&pa=ledger"
+  },
+  {
+    "viewport": "desktop",
+    "screen": "5-sheet-ledger",
+    "pageOverflowPx": 0
+  },
+  {
+    "viewport": "desktop",
+    "screen": "5-sheet-access",
+    "finalUrl": "?section=payg&payg=restaurants&business_id=00000000-0000-4000-8000-000000000003&detail_tab=payg&pa=access"
+  },
+  {
+    "viewport": "desktop",
+    "screen": "5-sheet-access",
+    "pageOverflowPx": 0
+  },
+  {
+    "viewport": "desktop",
+    "screen": "5-sheet-features",
+    "finalUrl": "?section=payg&payg=restaurants&business_id=00000000-0000-4000-8000-000000000003&detail_tab=payg&pa=features"
+  },
+  {
+    "viewport": "desktop",
+    "screen": "5-sheet-features",
+    "pageOverflowPx": 0
+  },
+  {
+    "viewport": "desktop",
+    "screen": "5-sheet-whatsapp",
+    "finalUrl": "?section=payg&payg=restaurants&business_id=00000000-0000-4000-8000-000000000003&detail_tab=payg&pa=whatsapp"
+  },
+  {
+    "viewport": "desktop",
+    "screen": "5-sheet-whatsapp",
+    "pageOverflowPx": 0
+  },
+  {
+    "viewport": "desktop",
+    "screen": "5-sheet-contribution",
+    "finalUrl": "?section=payg&payg=restaurants&business_id=00000000-0000-4000-8000-000000000003&detail_tab=payg&pa=contribution"
+  },
+  {
+    "viewport": "desktop",
+    "screen": "5-sheet-contribution",
+    "pageOverflowPx": 0
+  },
+  {
+    "viewport": "desktop",
+    "screen": "5-sheet-history",
+    "finalUrl": "?section=payg&payg=restaurants&business_id=00000000-0000-4000-8000-000000000003&detail_tab=payg&pa=history"
+  },
+  {
+    "viewport": "desktop",
+    "screen": "5-sheet-history",
+    "pageOverflowPx": 0
+  },
+  {
+    "viewport": "desktop",
+    "screen": "6-incidents-again",
+    "finalUrl": "?section=payg&payg=incidents"
+  },
+  {
+    "viewport": "desktop",
+    "screen": "6-incidents-again",
+    "pageOverflowPx": 0
+  },
+  {
+    "viewport": "desktop",
+    "screen": "dialog",
+    "pageOverflowPx": 0
+  },
+  {
+    "viewport": "desktop",
+    "dialog": {
+      "focusMovedInside": true,
+      "confirmDisabledWhenEmpty": true,
+      "tabStaysInside": true,
+      "confirmEnabledWithReason": true,
+      "errorText": "Someone already acknowledged this incident. The queue has been refreshed.",
+      "escapeClosed": true,
+      "focusAfterClose": "Acknowledge"
+    }
+  },
+  {
+    "viewport": "desktop",
+    "pageErrors": [
+      "console: Failed to load resource: the server responded with a status of 409 (Conflict)"
+    ]
+  },
+  {
+    "viewport": "mobile",
+    "screen": "1-health",
+    "finalUrl": "?section=payg"
+  },
+  {
+    "viewport": "mobile",
+    "screen": "1-health",
+    "pageOverflowPx": 0
+  },
+  {
+    "viewport": "mobile",
+    "screen": "2-restaurants",
+    "finalUrl": "?section=payg&payg=restaurants"
+  },
+  {
+    "viewport": "mobile",
+    "screen": "2-restaurants",
+    "pageOverflowPx": 0
+  },
+  {
+    "viewport": "mobile",
+    "screen": "3-incidents",
+    "finalUrl": "?section=payg&payg=incidents"
+  },
+  {
+    "viewport": "mobile",
+    "screen": "3-incidents",
+    "pageOverflowPx": 0
+  },
+  {
+    "viewport": "mobile",
+    "screen": "4-pricing",
+    "finalUrl": "?section=payg&payg=pricing"
+  },
+  {
+    "viewport": "mobile",
+    "screen": "4-pricing",
+    "pageOverflowPx": 0
+  },
+  {
+    "viewport": "mobile",
+    "screen": "5-sheet-ledger",
+    "finalUrl": "?section=payg&payg=restaurants&business_id=00000000-0000-4000-8000-000000000003&detail_tab=payg&pa=ledger"
+  },
+  {
+    "viewport": "mobile",
+    "screen": "5-sheet-ledger",
+    "pageOverflowPx": 0
+  },
+  {
+    "viewport": "mobile",
+    "screen": "5-sheet-access",
+    "finalUrl": "?section=payg&payg=restaurants&business_id=00000000-0000-4000-8000-000000000003&detail_tab=payg&pa=access"
+  },
+  {
+    "viewport": "mobile",
+    "screen": "5-sheet-access",
+    "pageOverflowPx": 0
+  },
+  {
+    "viewport": "mobile",
+    "screen": "5-sheet-features",
+    "finalUrl": "?section=payg&payg=restaurants&business_id=00000000-0000-4000-8000-000000000003&detail_tab=payg&pa=features"
+  },
+  {
+    "viewport": "mobile",
+    "screen": "5-sheet-features",
+    "pageOverflowPx": 0
+  },
+  {
+    "viewport": "mobile",
+    "screen": "5-sheet-whatsapp",
+    "finalUrl": "?section=payg&payg=restaurants&business_id=00000000-0000-4000-8000-000000000003&detail_tab=payg&pa=whatsapp"
+  },
+  {
+    "viewport": "mobile",
+    "screen": "5-sheet-whatsapp",
+    "pageOverflowPx": 0
+  },
+  {
+    "viewport": "mobile",
+    "screen": "5-sheet-contribution",
+    "finalUrl": "?section=payg&payg=restaurants&business_id=00000000-0000-4000-8000-000000000003&detail_tab=payg&pa=contribution"
+  },
+  {
+    "viewport": "mobile",
+    "screen": "5-sheet-contribution",
+    "pageOverflowPx": 0
+  },
+  {
+    "viewport": "mobile",
+    "screen": "5-sheet-history",
+    "finalUrl": "?section=payg&payg=restaurants&business_id=00000000-0000-4000-8000-000000000003&detail_tab=payg&pa=history"
+  },
+  {
+    "viewport": "mobile",
+    "screen": "5-sheet-history",
+    "pageOverflowPx": 0
+  },
+  {
+    "viewport": "mobile",
+    "screen": "6-incidents-again",
+    "finalUrl": "?section=payg&payg=incidents"
+  },
+  {
+    "viewport": "mobile",
+    "screen": "6-incidents-again",
+    "pageOverflowPx": 0
+  },
+  {
+    "viewport": "mobile",
+    "screen": "dialog",
+    "pageOverflowPx": 0
+  },
+  {
+    "viewport": "mobile",
+    "dialog": {
+      "focusMovedInside": true,
+      "confirmDisabledWhenEmpty": true,
+      "tabStaysInside": true,
+      "confirmEnabledWithReason": true,
+      "errorText": "Someone already acknowledged this incident. The queue has been refreshed.",
+      "escapeClosed": true,
+      "focusAfterClose": "Acknowledge"
+    }
+  },
+  {
+    "viewport": "mobile",
+    "pageErrors": [
+      "console: Failed to load resource: the server responded with a status of 409 (Conflict)"
+    ]
+  }
+]

@@ -44,6 +44,8 @@ type CustomerDealDialogProps = {
   onAddDealToCart?: (deal: DealDetails) => void
   /** True when the restaurant is closed for online orders: browsing stays, adding is disabled. */
   orderingClosed?: boolean
+  /** Why ordering is blocked (closed hours by default, or the server's pause message). */
+  closedTitle?: string
   className?: string
 }
 
@@ -60,6 +62,7 @@ export function CustomerDealDialog({
   onOpenChange,
   onAddDealToCart,
   orderingClosed = false,
+  closedTitle = CLOSED_TITLE,
   className,
 }: CustomerDealDialogProps) {
   const instructionsId = useId()
@@ -149,7 +152,7 @@ export function CustomerDealDialog({
                 aria-disabled={orderingClosed || undefined}
                 className="h-11 rounded-full px-6 text-sm font-semibold"
                 disabled={orderingClosed}
-                title={orderingClosed ? CLOSED_TITLE : undefined}
+                title={orderingClosed ? closedTitle : undefined}
                 onClick={() =>
                   onAddDealToCart?.({
                     ...deal,

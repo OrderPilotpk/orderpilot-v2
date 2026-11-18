@@ -6,6 +6,7 @@ use App\Models\Business;
 use App\Models\User;
 use Database\Seeders\PlanSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Tests\Support\ConfiguresCommercialPricingTemplate;
 use Tests\TestCase;
 
@@ -18,8 +19,8 @@ class TrialAndApprovalTest extends TestCase
     {
         parent::setUp();
         $this->seed(PlanSeeder::class);
-        // Weekly (legacy) approvals must be able to price the restaurant, or they are refused (Phase 2, T03).
-        $this->configureWeeklyPricingTemplate();
+        // New restaurants are onboarded on wallet-funded PAYG only: PAYG onboarding must be on for any approval to succeed.
+        config(['commercial_billing.prepaid_enabled' => true]);
     }
 
     public function test_self_signup_creates_pending_business_and_blocks_direct_login(): void
@@ -65,7 +66,7 @@ class TrialAndApprovalTest extends TestCase
         $pendingLoginRes->assertJsonPath('error.code', 'REGISTRATION_PENDING');
     }
 
-    public function test_superadmin_can_approve_pending_business_and_start_3_day_trial(): void
+    public function test_superadmin_can_approve_pending_business_and_start_the_14_day_trial(): void
     {
         $superAdmin = User::factory()->create([
             'email' => 'admin@orderpilot.com',
@@ -90,7 +91,7 @@ class TrialAndApprovalTest extends TestCase
         $approveRes = $this->actingAs($superAdmin)
             ->postJson("/api/v1/superadmin/businesses/{$business->id}/approve", [
                 'plan_id' => 'business',
-                'trial_days' => 3,
+                'trial_days' => 14,
             ]);
 
         $approveRes->assertStatus(200);
@@ -99,7 +100,7 @@ class TrialAndApprovalTest extends TestCase
         $business->refresh();
         $this->assertTrue($business->is_active);
         $this->assertEquals('approved', $business->approval_status);
-        $this->assertNotNull($business->trial_ends_at);
+        $this->assertEqualsWithDelta(14 * 24 * 3600, $business->trial_ends_at->diffInSeconds($business->trial_started_at, true), 2);
 
         // SuperAdmin approval does NOT auto-verify email: unverified login is blocked
         $unverifiedLogin = $this->postJson('/api/v1/auth/login', [
@@ -121,7 +122,7 @@ class TrialAndApprovalTest extends TestCase
         $loginRes->assertJsonPath('data.user.email', 'trialuser@test.com');
     }
 
-    public function test_expired_3_day_trial_blocks_login_and_api_access(): void
+    public function test_expired_14_day_payg_trial_does_not_lock_the_restaurant_out(): void
     {
         $superAdmin = User::factory()->create(['is_superadmin' => true]);
 
@@ -146,14 +147,13 @@ class TrialAndApprovalTest extends TestCase
         // Verify owner's email so login can reach the trial check
         User::where('email', 'expired@test.com')->update(['email_verified_at' => now()]);
 
-        // Login should be blocked with TRIAL_EXPIRED 403
+        // A PAYG restaurant is wallet-funded: the end of the free trial never locks it out (commission simply starts).
         $loginRes = $this->postJson('/api/v1/auth/login', [
             'email' => 'expired@test.com',
             'password' => 'Password123!',
         ]);
 
-        $loginRes->assertStatus(403);
-        $loginRes->assertJsonPath('error.code', 'TRIAL_EXPIRED');
+        $loginRes->assertStatus(200);
     }
 
     private function pendingBusiness(string $name, string $email): Business
@@ -165,7 +165,7 @@ class TrialAndApprovalTest extends TestCase
             'business_name' => $name,
             'business_type' => 'restaurant',
             'address' => 'Plot 22, Saddar, Hyderabad',
-            'phone' => '+923001112299',
+            'phone' => '+92300'.str_pad((string) (crc32($email) % 10000000), 7, '0', STR_PAD_LEFT),
         ])->assertStatus(201);
 
         return Business::where('name', $name)->firstOrFail();
@@ -192,7 +192,7 @@ class TrialAndApprovalTest extends TestCase
         $this->assertTrue($business->fresh()->isTrialExpired());
     }
 
-    public function test_the_trial_length_set_in_platform_settings_is_used_when_approving(): void
+    public function test_the_platform_trial_setting_never_changes_the_14_day_payg_trial(): void
     {
         $superAdmin = User::factory()->create(['is_superadmin' => true]);
         $this->actingAs($superAdmin)
@@ -203,23 +203,37 @@ class TrialAndApprovalTest extends TestCase
         $this->actingAs($superAdmin)
             ->postJson("/api/v1/superadmin/businesses/{$business->id}/approve", ['plan_id' => 'business'])
             ->assertStatus(200);
+        $this->assertEqualsWithDelta(14 * 24 * 3600, $business->fresh()->trial_ends_at->diffInSeconds(now(), true), 120);
 
-        $this->assertEqualsWithDelta(21 * 24 * 3600, $business->fresh()->trial_ends_at->diffInSeconds(now(), true), 120);
+        $other = $this->pendingBusiness('Three Day Cafe', 'threeday@test.com');
+        $this->actingAs($superAdmin)->postJson("/api/v1/superadmin/businesses/{$other->id}/approve", ['trial_days' => 3])
+            ->assertStatus(422);
+        $this->assertSame('pending', $other->fresh()->approval_status);
     }
 
-    public function test_an_expired_trial_message_does_not_claim_a_fixed_number_of_days(): void
+    public function test_signup_stays_available_and_pending_while_payg_onboarding_is_off(): void
     {
+        config(['commercial_billing.prepaid_enabled' => false]);
+
+        $business = $this->pendingBusiness('Offline Signup Diner', 'offlinesignup@test.com');
+
+        $this->assertSame(['pending', false, null], [$business->approval_status, (bool) $business->is_active, $business->trial_ends_at]);
+        $this->assertSame(0, DB::table('business_billing_modes')->where('business_id', $business->id)->count());
+    }
+
+    public function test_a_new_restaurant_is_never_approved_onto_weekly_billing_when_payg_onboarding_is_off(): void
+    {
+        config(['commercial_billing.prepaid_enabled' => false]);
         $superAdmin = User::factory()->create(['is_superadmin' => true]);
-        $business = $this->pendingBusiness('Message Diner', 'message@test.com');
-        $this->actingAs($superAdmin)->postJson("/api/v1/superadmin/businesses/{$business->id}/approve")->assertOk();
-        $this->travel(15)->days();
-        User::where('email', 'message@test.com')->update(['email_verified_at' => now()]);
+        $business = $this->pendingBusiness('Refused Diner', 'refused@test.com');
 
-        $res = $this->postJson('/api/v1/auth/login', ['email' => 'message@test.com', 'password' => 'Password123!']);
+        $this->actingAs($superAdmin)->postJson("/api/v1/superadmin/businesses/{$business->id}/approve")
+            ->assertStatus(409)->assertJsonPath('error.code', 'PAYG_ONBOARDING_UNAVAILABLE');
 
-        $res->assertStatus(403)->assertJsonPath('error.code', 'TRIAL_EXPIRED');
-        $this->assertStringContainsString('free trial', $res->json('error.message'));
-        $this->assertStringNotContainsString('3-day', strtolower($res->json('error.message')));
+        $business->refresh();
+        $this->assertSame(['pending', false, null, null], [$business->approval_status, (bool) $business->is_active, $business->trial_started_at, $business->trial_ends_at]);
+        $this->assertSame(0, DB::table('business_billing_pricing_versions')->where('business_id', $business->id)->count());
+        $this->assertSame(0, DB::table('business_billing_modes')->where('business_id', $business->id)->count());
     }
 
     public function test_superadmin_can_create_business_directly_with_instant_activation(): void

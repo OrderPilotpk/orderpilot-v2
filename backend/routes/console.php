@@ -78,12 +78,30 @@ Schedule::command('commercial:recover-statement-pdfs')
     ->onOneServer()
     ->name('commercial-statement-pdf-recovery');
 
+// Phase 7: records PAYG commercial access transitions caused by time (trial end without funds, grace elapsed) and repairs
+// missed evaluations. Idempotent; a no-op while COMMERCIAL_ACCESS_LIFECYCLE_MODE is off. Enforcement never waits for it.
+Schedule::command('commercial:reconcile-access-lifecycle')
+    ->everyFiveMinutes()
+    ->timezone(config('app.timezone'))
+    ->withoutOverlapping(10)
+    ->onOneServer()
+    ->name('commercial-access-lifecycle-reconciliation');
+
 Schedule::command('commercial:process-billing-reminders')
     ->hourly()
     ->timezone(config('app.timezone'))
     ->withoutOverlapping(15)
     ->onOneServer()
     ->name('commercial-billing-process-reminders');
+
+// B2: PAYG billing notices (trial D-4/D-2/ended). A no-op while COMMERCIAL_PAYG_NOTIFICATIONS_MODE is off (the default); read-only
+// detectors, idempotent events, leased delivery. Never touches wallets, orders or the AI.
+Schedule::command('commercial:process-payg-notifications')
+    ->everyFiveMinutes()
+    ->timezone(config('app.timezone'))
+    ->withoutOverlapping(10)
+    ->onOneServer()
+    ->name('commercial-payg-notifications');
 
 Schedule::command('bot:alert')
     ->everyFiveMinutes()

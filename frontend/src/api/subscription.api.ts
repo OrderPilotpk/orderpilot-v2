@@ -1,4 +1,5 @@
 import { apiClient } from './http';
+import type { FeatureEntitlement } from '../types';
 
 export interface PlanData {
   id: string;
@@ -11,16 +12,21 @@ export interface PlanData {
 }
 
 export interface SubscriptionData {
-  id: string;
+  /** null when a legacy restaurant has no subscription row (status 'none'); 'payg-…' for a PAYG restaurant. */
+  id: string | null;
+  /** 'payg' or 'legacy_weekly' (Phase 6). A PAYG restaurant has no plan and no recurring fee. */
+  billing_model?: 'payg' | 'legacy_weekly';
+  /** Includes 'none' when a legacy restaurant has no subscription row (nothing is invented). */
   status: string;
-  billing_cycle: string;
+  billing_cycle: string | null;
   amount: number;
   currency: string;
   starts_at?: string;
-  current_period_ends_at?: string;
-  trial_ends_at?: string;
-  payment_method?: string;
+  current_period_ends_at?: string | null;
+  trial_ends_at?: string | null;
+  payment_method?: string | null;
   plan: PlanData | null;
+  note?: string;
 }
 
 export interface SubscriptionResponse {
@@ -28,10 +34,13 @@ export interface SubscriptionResponse {
   usage: {
     staff_users: {
       used: number;
-      max: number;
-      available: number;
+      /** null when no legacy plan defines a limit (PAYG has none; it is not enforced). */
+      max: number | null;
+      available: number | null;
     };
   };
+  /** Phase 6: the canonical entitlement of each feature. */
+  entitlements?: FeatureEntitlement[];
 }
 
 export const subscriptionApi = {

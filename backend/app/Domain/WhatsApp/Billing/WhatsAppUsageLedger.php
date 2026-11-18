@@ -261,13 +261,14 @@ final class WhatsAppUsageLedger
      *
      * @return list<array<string, mixed>>
      */
-    private function messages(CarbonImmutable $from, CarbonImmutable $end, ?string $businessId): array
+    private function messages(CarbonImmutable $from, CarbonImmutable $end, ?string $businessId, ?string $phoneNumberId = null): array
     {
         $deliveredRows = WhatsAppMessageBillingEvent::withoutGlobalScopes()
             ->whereIn('status', ['delivered', 'read'])
             ->where(fn ($q) => $q->where(fn ($p) => $p->whereNotNull('provider_status_at')->where('provider_status_at', '>=', $from->subDays(31))->where('provider_status_at', '<', $end))
                 ->orWhere(fn ($r) => $r->whereNull('provider_status_at')->where('received_at', '>=', $from->subDays(31))->where('received_at', '<', $end)))
             ->when($businessId !== null, fn ($q) => $q->where('business_id', $businessId))
+            ->when($phoneNumberId !== null, fn ($q) => $q->where('phone_number_id', $phoneNumberId))   // read-only narrowing for per-number callers; null = unchanged
             ->get(['business_id', 'provider_message_id']);
         $keys = $deliveredRows->map(fn ($r) => $r->business_id.'|'.$r->provider_message_id)->unique()->values();
 
@@ -358,6 +359,19 @@ final class WhatsAppUsageLedger
             'conflicts' => $conflicts,
             'merged' => count(array_unique(array_intersect_key($sources, ['billable' => 1, 'category' => 1, 'country_code' => 1]))) > 1,
         ];
+    }
+
+    /**
+     * READ-ONLY additive accessor: every DELIVERED message (consolidated exactly as summarize() does) whose first delivered/read time
+     * lies in [start, end), with its resolved category and any evidence conflicts. It applies no calendar-month or allowance
+     * logic, so a caller can count in ANY exact UTC window (for example a WABA-local month). summarize() is unchanged.
+     *
+     * @return list<array{business_id: string, phone_number_id: string, provider_message_id: string, delivered_at: CarbonImmutable, category: string, conflicts: list<string>}>
+     */
+    public function deliveredMessages(CarbonInterface $start, CarbonInterface $end, ?string $businessId = null, ?string $phoneNumberId = null): array
+    {
+        return array_map(fn (array $m) => array_intersect_key($m, array_flip(['business_id', 'phone_number_id', 'provider_message_id', 'delivered_at', 'category', 'conflicts'])),
+            $this->messages(CarbonImmutable::instance($start)->utc(), CarbonImmutable::instance($end)->utc(), $businessId, $phoneNumberId));
     }
 
     /** Failed statuses in the period of messages that were never delivered. @return list<array{business_id: string, phone_number_id: string}> */

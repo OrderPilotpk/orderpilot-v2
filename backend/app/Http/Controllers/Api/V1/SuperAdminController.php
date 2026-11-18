@@ -13,6 +13,7 @@ use App\Domain\Business\Services\BusinessApprovalException;
 use App\Domain\Business\Services\BusinessApprovalService;
 use App\Domain\CommercialBilling\Access\BusinessAccessPolicy;
 use App\Domain\CommercialBilling\CommercialPricingProvisioner;
+use App\Domain\CommercialBilling\Entitlements\EntitlementResolver;
 use App\Enums\BusinessMemberRole;
 use App\Http\Controllers\Controller;
 use App\Models\AiProviderCall;
@@ -557,9 +558,11 @@ class SuperAdminController extends Controller
 
         $hasAuthoritativePlan = (bool) ($activeSub && $activeSub->plan);
         $accessPolicy = app(BusinessAccessPolicy::class);
-        $featureAccess = array_map(function ($feat) use ($business, $activeSub, $hasAuthoritativePlan, $accessPolicy) {
+        $resolver = app(EntitlementResolver::class);
+        $featureAccess = array_map(function ($feat) use ($business, $activeSub, $hasAuthoritativePlan, $accessPolicy, $resolver) {
             $key = $feat['featureKey'];
             $planAccess = $hasAuthoritativePlan ? (bool) $activeSub->plan->hasFeature($key) : null;
+            $entitlement = $resolver->resolve($business, $key);
 
             return [
                 'featureKey' => $key,
@@ -569,6 +572,9 @@ class SuperAdminController extends Controller
                 'adminOverride' => $business->getFeatureOverride($key),
                 'finalAccess' => $accessPolicy->featureEnabled($business, $key),
                 'overrideReason' => $business->getFeatureOverrideReason($key),
+                // Phase 6: the canonical decision behind finalAccess (for PAYG, planAccess is legacy information only).
+                'entitlementState' => $entitlement->state,
+                'entitlementSource' => $entitlement->source,
             ];
         }, $featuresCatalog);
 

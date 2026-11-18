@@ -357,7 +357,7 @@ export function Sidebar() {
                         // Premium entries stay visible; a small lock marks the ones that are not available right now.
                         const premiumFeature = PREMIUM_FEATURE_BY_PATH[item.href];
                         const locked = premiumFeature
-                          ? premiumLockFor(premiumFeature, currentWorkspace.features, Boolean(currentUser?.is_superadmin)) !== null
+                          ? premiumLockFor(premiumFeature, currentWorkspace.features, Boolean(currentUser?.is_superadmin), currentWorkspace.entitlements) !== null
                           : false;
                         return (
                           <NavLink

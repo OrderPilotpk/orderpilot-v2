@@ -84,6 +84,8 @@ type CustomerCheckoutPageProps = {
   isSubmitting?: boolean
   isWebOrderingDisabled?: boolean
   isRestaurantClosed?: boolean
+  /** Phase 8: the server paused new orders of this channel; its customer-safe message, or null. Applies to dine-in too. */
+  orderingPausedMessage?: string | null
   isDineIn?: boolean
   fulfillmentMode?: "delivery" | "pickup" | "dine_in"
   isSupplementalOrder?: boolean
@@ -140,6 +142,7 @@ export function CustomerCheckoutPage({
   isSubmitting = false,
   isWebOrderingDisabled = false,
   isRestaurantClosed = false,
+  orderingPausedMessage = null,
   isDineIn = false,
   fulfillmentMode = "delivery",
   isSupplementalOrder = false,
@@ -333,7 +336,17 @@ export function CustomerCheckoutPage({
           </h1>
         )}
 
-        {isRestaurantClosed && !isDineIn && (
+        {orderingPausedMessage && (
+          <div
+            className="mb-8 rounded-xl border border-amber-300 bg-amber-50 p-5 text-sm font-medium text-amber-900 shadow-sm"
+            data-testid="online-ordering-paused"
+            role="status"
+          >
+            {orderingPausedMessage}
+          </div>
+        )}
+
+        {isRestaurantClosed && !isDineIn && !orderingPausedMessage && (
           <div
             className="mb-8 rounded-xl border border-amber-300 bg-amber-50 p-5 text-sm font-medium text-amber-900 shadow-sm"
             role="status"
@@ -839,7 +852,7 @@ export function CustomerCheckoutPage({
 
                 <Button
                   className="h-14 w-full rounded-xl text-lg font-semibold shadow-md"
-                  disabled={!items.length || isSubmitting || (isRestaurantClosed && !isDineIn) || (isWebOrderingDisabled && !isDineIn) || (!isDineIn && !isPickup && (quoteState !== "valid" || (quote?.minimumOrder !== null && quote?.minimumOrder !== undefined && subtotal < quote.minimumOrder)))}
+                  disabled={!items.length || isSubmitting || Boolean(orderingPausedMessage) || (isRestaurantClosed && !isDineIn) || (isWebOrderingDisabled && !isDineIn) || (!isDineIn && !isPickup && (quoteState !== "valid" || (quote?.minimumOrder !== null && quote?.minimumOrder !== undefined && subtotal < quote.minimumOrder)))}
                   type="submit"
                 >
                   {isSubmitting ? (
@@ -849,7 +862,7 @@ export function CustomerCheckoutPage({
                   )}
                   {isSubmitting
                     ? "Placing Order..."
-                    : (isWebOrderingDisabled || isRestaurantClosed) && !isDineIn
+                    : orderingPausedMessage || ((isWebOrderingDisabled || isRestaurantClosed) && !isDineIn)
                     ? "Ordering Unavailable"
                     : `${isSupplementalOrder ? "Place Additional Order" : "Place Order"} • ${formatMoney(isDineIn ? subtotal + tax : total, currencyLabel)}`}
                 </Button>

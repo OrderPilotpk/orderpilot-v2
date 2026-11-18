@@ -11,6 +11,8 @@ use App\Http\Controllers\Api\V1\BusinessWalletAdminController;
 use App\Http\Controllers\Api\V1\WalletTopUpAdminController;
 use App\Http\Controllers\Api\V1\ConversationController;
 use App\Http\Controllers\Api\V1\CustomerController;
+use App\Http\Controllers\Api\V1\EntitlementAdminController;
+use App\Http\Controllers\Api\V1\EntitlementController;
 use App\Http\Controllers\Api\V1\KnowledgeController;
 use App\Http\Controllers\Api\V1\KdsController;
 use App\Http\Controllers\Api\V1\KitchenStationController;
@@ -20,6 +22,7 @@ use App\Http\Controllers\Api\V1\MenuFlyerController;
 use App\Http\Controllers\Api\V1\MenuItemImageController;
 use App\Http\Controllers\Api\V1\MetaConnectController;
 use App\Http\Controllers\Api\V1\MetaWebhookController;
+use App\Http\Controllers\Api\V1\PrepaidAdminController;
 use App\Http\Controllers\Api\V1\RestaurantDealController;
 use App\Http\Controllers\Api\V1\SuperAdminNotificationController;
 use App\Http\Controllers\Api\V1\RestaurantKitchenController;
@@ -29,6 +32,8 @@ use App\Http\Controllers\Api\V1\RestaurantOrderChangeRequestController;
 use App\Http\Controllers\Api\V1\RestaurantTableServiceRequestController;
 use App\Http\Controllers\Api\V1\RestaurantTableSettlementController;
 use App\Http\Controllers\Api\V1\StorefrontController;
+use App\Http\Controllers\Api\V1\CommercialAccessAdminController;
+use App\Http\Controllers\Api\V1\CommercialAccessController;
 use App\Http\Controllers\Api\V1\SubscriptionController;
 use App\Http\Controllers\Api\V1\SuperAdminController;
 use App\Http\Controllers\Api\V1\WhatsAppConnectionController;
@@ -172,6 +177,19 @@ Route::prefix('v1')->group(function () {
                 Route::post('businesses/{business}/whatsapp-numbers/{phoneNumberId}/billing-owner', [WhatsAppUsageAdminController::class, 'setOwner'])->whereUuid('business')->middleware('throttle:30,1');
                 Route::get('whatsapp-rates', [WhatsAppUsageAdminController::class, 'rates']);
                 Route::post('whatsapp-rates', [WhatsAppUsageAdminController::class, 'recordRate'])->middleware('throttle:60,1');
+                // Phase 6: read-only entitlements and add-on catalog (no catalog writes or sales are exposed).
+                Route::get('businesses/{business}/entitlements', [EntitlementAdminController::class, 'show'])->whereUuid('business');
+                Route::get('addon-catalog', [EntitlementAdminController::class, 'catalog']);
+                // Phase 9: read-only PAYG cohort views for SuperAdmin (mutations stay in their existing, audited endpoints).
+                Route::get('prepaid/overview', [PrepaidAdminController::class, 'overview']);
+                Route::get('prepaid/restaurants', [PrepaidAdminController::class, 'restaurants']);
+                Route::get('prepaid/config', [PrepaidAdminController::class, 'config']);
+                Route::get('businesses/{business}/prepaid-detail', [PrepaidAdminController::class, 'detail'])->whereUuid('business');
+                // Phase 7: commercial access lifecycle and finance incidents (SuperAdmin; resolving an incident moves no money).
+                Route::get('businesses/{business}/access-lifecycle', [CommercialAccessAdminController::class, 'show'])->whereUuid('business');
+                Route::get('finance-incidents', [CommercialAccessAdminController::class, 'incidents']);
+                Route::post('finance-incidents/{incident}/acknowledge', [CommercialAccessAdminController::class, 'acknowledge'])->whereUuid('incident')->middleware('throttle:30,1');
+                Route::post('finance-incidents/{incident}/resolve', [CommercialAccessAdminController::class, 'resolve'])->whereUuid('incident')->middleware('throttle:30,1');
                 Route::get('businesses', [CommercialBillingAdminController::class, 'businesses']);
                 Route::get('statements', [CommercialBillingAdminController::class, 'allStatements']);
                 Route::get('payments', [CommercialBillingAdminController::class, 'payments']);
@@ -254,9 +272,19 @@ Route::prefix('v1')->group(function () {
                 Route::get('receiving-accounts', [CommercialBillingController::class, 'receivingAccounts']);
                 Route::get('overview', [CommercialBillingController::class, 'overview']);
                 Route::get('reminders', [CommercialBillingController::class, 'reminders']);
+                // B2: the restaurant's in-app PAYG billing notices (read-only; empty while COMMERCIAL_PAYG_NOTIFICATIONS_MODE is not on).
+                Route::get('notifications', [\App\Http\Controllers\Api\V1\PaygNotificationController::class, 'index']);
                 Route::get('orders', [CommercialBillingController::class, 'orders']);
                 // Phase 5: the restaurant's own WhatsApp usage and estimated Meta charges (never charged to the wallet).
                 Route::get('whatsapp-usage', [WhatsAppUsageController::class, 'show']);
+                // Phase 6: canonical feature entitlements and add-ons (purchases refused while COMMERCIAL_ADDON_PURCHASES_ENABLED is off).
+                // Phase 7: the restaurant's commercial access (healthy / grace / paused); readable in every state.
+                Route::get('access', [CommercialAccessController::class, 'show']);
+                // Phase 8: one read-only snapshot for the PAYG billing screen (trial, wallet, AI orders, access, entitlements, add-ons).
+                Route::get('summary', [\App\Http\Controllers\Api\V1\BillingSummaryController::class, 'show']);
+                Route::get('entitlements', [EntitlementController::class, 'index']);
+                Route::get('addons', [EntitlementController::class, 'addons']);
+                Route::post('addons/{sku}/purchase', [EntitlementController::class, 'purchase'])->middleware(['business.role:owner', 'throttle:10,1']);
                 Route::get('orders/{order}', [CommercialBillingController::class, 'order'])->whereUuid('order');
                 Route::get('statements', [CommercialBillingController::class, 'statements']);
                 Route::get('statements/{statement}', [CommercialBillingController::class, 'statement'])->whereUuid('statement');

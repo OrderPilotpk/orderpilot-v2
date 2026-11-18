@@ -14,6 +14,8 @@ export type StorefrontCatalog = {
     deliveryFee: number
     minOrder: number
     tableOrderingEnabled: boolean
+    /** Phase 7: which public channels take new orders right now (server decision; missing = open, the server enforces). */
+    onlineOrdering?: { tableQr?: boolean; web?: boolean; pausedMessage?: string | null }
     deliveryEnabled?: boolean
     takeawayEnabled?: boolean
     paymentMethods?: Array<{

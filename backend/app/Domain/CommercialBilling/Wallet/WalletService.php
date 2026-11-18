@@ -2,6 +2,7 @@
 
 namespace App\Domain\CommercialBilling\Wallet;
 
+use App\Domain\CommercialBilling\Access\CommercialAccessLifecycle;
 use App\Domain\CommercialBilling\CommercialAccountingException;
 use App\Models\Business;
 use App\Models\BusinessWallet;
@@ -31,7 +32,8 @@ use Illuminate\Support\Facades\DB;
  * balance simply stops new reservations until the wallet is topped up. No other operation can overspend: holds need
  * available funds, and a settlement can never exceed its own hold.
  *
- * Nothing here is wired to signup, trial rules, order creation or the bot. It is the accounting foundation only.
+ * Nothing here is wired to signup, trial rules, order creation or the bot. It is the accounting foundation only. After each
+ * committed change it notifies the commercial access lifecycle (Phase 7), which never changes money.
  */
 final class WalletService
 {
@@ -40,6 +42,9 @@ final class WalletService
     public const SOURCE_TOPUP = 'wallet_topup';
 
     public const SOURCE_ORDER = 'restaurant_order';
+
+    /** A paid add-on period (Phase 6). Only ever written by AddonPurchaseService, and only while add-on purchases are enabled. */
+    public const SOURCE_ADDON = 'addon_purchase';
 
     /** @return array{currency: string, balance_minor: int, reserved_minor: int, available_minor: int} */
     public function summary(string $businessId): array
@@ -361,7 +366,13 @@ final class WalletService
                     return $this->replay($existing, $intent);
                 }
 
-                return $apply($wallet);
+                $result = $apply($wallet);
+                // Phase 7: once this change has COMMITTED (never for a replay or a rollback), the commercial access lifecycle
+                // re-evaluates the restaurant. It never throws and does nothing while the lifecycle is off.
+                $transactionId = (string) $result['transaction']->id;
+                DB::afterCommit(static fn () => app(CommercialAccessLifecycle::class)->walletChanged($businessId, $transactionId));
+
+                return $result;
             });
         } catch (QueryException $exception) {
             if (! $this->isUniqueViolation($exception)) {

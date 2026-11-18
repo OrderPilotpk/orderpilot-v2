@@ -5,6 +5,7 @@ namespace Tests\Feature\Phase1;
 use App\Domain\AI\Accounting\AiSpendAuthorizationService;
 use App\Domain\AI\Metering\AiProviderCallContext;
 use App\Domain\CommercialBilling\Access\BusinessAccessPolicy;
+use App\Domain\CommercialBilling\Access\CommercialAccessLifecycle;
 use App\Domain\CommercialBilling\BillingModeService;
 use App\Domain\CommercialBilling\CommercialPricingVersionService;
 use App\Domain\CommercialBilling\EligibleOrderValueCalculator;
@@ -157,24 +158,18 @@ class BillingBaselineCharacterizationTest extends TestCase
     }
 
     /**
-     * LEGACY, WEEKLY COHORT ONLY (kept by contract S-4 until Phase 10): a 0-day weekly approval creates an active paid plan
-     * subscription, which keeps the trial from ever expiring. PAYG refuses trial_days other than 14 (see the D3 target).
+     * A NEW restaurant can no longer be approved onto weekly billing: with PAYG onboarding unavailable the approval is refused
+     * (the former 0-day weekly approval that created a paid plan subscription is gone). Existing weekly restaurants keep theirs.
      */
-    public function test_legacy_weekly_zero_trial_days_creates_a_paid_subscription_and_the_trial_never_expires(): void
+    public function test_a_new_restaurant_cannot_be_approved_onto_weekly_billing(): void
     {
         config(['commercial_billing.prepaid_enabled' => false]);
         $this->configureWeeklyPricingTemplate();
         $business = $this->pendingBusiness();
-        Carbon::setTestNow('2026-11-01 09:00:00');
-        $this->approve($business, ['plan_id' => 'business', 'trial_days' => 0])->assertOk();
+        $this->approve($business, ['plan_id' => 'business', 'trial_days' => 0])->assertStatus(409)->assertJsonPath('error.code', 'PAYG_ONBOARDING_UNAVAILABLE');
 
-        $sub = Subscription::where('business_id', $business->id)->firstOrFail();
-        $this->assertSame('active', $sub->status);
-        $this->assertSame('monthly', $sub->billing_cycle);
-        $this->assertGreaterThan(0, (float) $sub->amount);
-
-        Carbon::setTestNow('2027-02-01 09:00:00');
-        $this->assertFalse($business->fresh()->isTrialExpired());
+        $this->assertSame('pending', $business->fresh()->approval_status);
+        $this->assertFalse(Subscription::where('business_id', $business->id)->exists());
     }
 
     /**
@@ -228,13 +223,20 @@ class BillingBaselineCharacterizationTest extends TestCase
         $this->assertSame('PREPAID_FUNDED', $this->policy()->status($business)['reason_code']);
     }
 
-    /** LEGACY (fixed by Phase 7): an expired, unfunded prepaid restaurant keeps the public storefront (no grace lifecycle). */
-    public function test_legacy_expired_unfunded_prepaid_storefront_stays_open(): void
+    /**
+     * INVARIANT (Phase 7, default-off activation): while COMMERCIAL_ACCESS_LIFECYCLE_MODE is off — the default — an expired,
+     * unfunded prepaid restaurant keeps the public storefront exactly as before Phase 7. The grace / pause behaviour is the
+     * T15 target (BillingContractTargetSpecTest), which runs with enforcement switched on explicitly.
+     */
+    public function test_while_the_access_lifecycle_is_off_an_expired_unfunded_prepaid_storefront_stays_open(): void
     {
+        $this->assertSame('off', config('commercial_billing.access_lifecycle.mode'));
         $business = $this->directPrepaidBusiness(-30);
         $this->assertSame(0, app(WalletService::class)->summary((string) $business->id)['available_minor']);
 
         $this->assertTrue($this->policy()->canUseStorefront($business));
+        $this->assertTrue(app(CommercialAccessLifecycle::class)->decide($business)->channelOpen('web'));
+        $this->assertTrue(app(CommercialAccessLifecycle::class)->decide($business)->channelOpen('table_qr'));
     }
 
     // ---- commission (contract §5, D2) --------------------------------------------------------------------------------
@@ -287,7 +289,10 @@ class BillingBaselineCharacterizationTest extends TestCase
         $sources = collect((new ReflectionClass(WalletService::class))->getConstants())
             ->filter(fn ($value, string $name) => str_starts_with($name, 'SOURCE_'))->values()->sort()->values()->all();
 
-        $this->assertSame(['restaurant_order', 'wallet_topup'], $sources);
+        // Phase 6 adds exactly one source: a paid add-on period (AddonPurchaseService, refused while add-on purchases are off).
+        // Still an exact allow-list, so an AI (or Meta) source can never appear silently.
+        $this->assertSame(['addon_purchase', 'restaurant_order', 'wallet_topup'], $sources);
+        $this->assertEmpty(array_filter($sources, fn (string $s) => str_contains($s, 'ai') || str_contains($s, 'meta') || str_contains($s, 'whatsapp')));
     }
 
     /** LEGACY (addressed by Phase 4/7): managed AI runtime is never spend-limited. */

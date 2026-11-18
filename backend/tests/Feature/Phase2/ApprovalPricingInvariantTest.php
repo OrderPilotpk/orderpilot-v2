@@ -62,12 +62,12 @@ class ApprovalPricingInvariantTest extends TestCase
         return $cases;
     }
 
-    /** The approvals that can succeed with a weekly template configured: both paths, PAYG on and off. @return array<string, array{0: string, 1: bool}> */
+    /** The approvals that can succeed: both paths, PAYG onboarding on (a new restaurant is never approved onto weekly billing). @return array<string, array{0: string, 1: bool}> */
     public static function pricedPaths(): array
     {
         $cases = [];
         foreach (['registration', 'direct'] as $path) {
-            foreach ([true, false] as $payg) {
+            foreach ([true] as $payg) {
                 $cases["{$path}, PAYG ".($payg ? 'on' : 'off')] = [$path, $payg];
             }
         }
@@ -120,7 +120,7 @@ class ApprovalPricingInvariantTest extends TestCase
 
         [$response, $id, $email] = $this->approveVia($path);
 
-        if ($payg || $template) {
+        if ($payg) {
             $response->assertStatus($path === 'direct' ? 201 : 200);
             $business = Business::findOrFail($id);
             $this->assertSame(['approved', true], [$business->approval_status, (bool) $business->is_active]);
@@ -128,7 +128,8 @@ class ApprovalPricingInvariantTest extends TestCase
             $this->assertSame(2, BusinessBillingPricingVersion::withoutGlobalScopes()->where('business_id', $id)->count(), 'a 0% trial version and a paid version');
             $this->assertSame(1, Subscription::where('business_id', $id)->where('status', 'trialing')->where('amount', 0)->count());
         } else {
-            $response->assertStatus(409)->assertJsonPath('error.code', 'COMMERCIAL_PRICING_NOT_PROVISIONED');
+            // PAYG onboarding off: refused whole, whatever the weekly template says. Never a weekly-billed restaurant.
+            $response->assertStatus(409)->assertJsonPath('error.code', 'PAYG_ONBOARDING_UNAVAILABLE');
             if ($path === 'direct') {
                 $this->assertNull($id);
                 $this->assertSame(0, User::where('email', $email)->count(), 'the owner account is rolled back too');
@@ -143,7 +144,7 @@ class ApprovalPricingInvariantTest extends TestCase
         $this->assertNoActiveApprovedBusinessWithoutPricing();
     }
 
-    /** A failure while writing the pricing rolls everything back on both paths, with PAYG on (own pricing) and off (template). */
+    /** A failure while writing the pricing rolls everything back on both paths. */
     #[DataProvider('pricedPaths')]
     public function test_a_pricing_failure_rolls_the_whole_approval_back(string $path, bool $payg): void
     {
@@ -171,9 +172,9 @@ class ApprovalPricingInvariantTest extends TestCase
         $this->assertNoActiveApprovedBusinessWithoutPricing();
     }
 
-    /** Both paths: PAYG gets exactly 14 days whatever the platform setting says; weekly follows the setting (legacy). */
+    /** Both paths: PAYG gets exactly 14 days whatever the platform setting says. */
     #[DataProvider('pricedPaths')]
-    public function test_the_trial_length_is_fourteen_days_for_payg_and_the_platform_setting_for_weekly(string $path, bool $payg): void
+    public function test_the_trial_length_is_always_fourteen_days_whatever_the_platform_setting_says(string $path, bool $payg): void
     {
         config(['commercial_billing.prepaid_enabled' => $payg]);
         $this->configureWeeklyPricingTemplate();

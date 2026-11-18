@@ -1,9 +1,13 @@
 <?php
 
 use App\Domain\Business\Services\BusinessApprovalService;
+use App\Domain\CommercialBilling\Access\CommercialAccessLifecycle;
+use App\Domain\CommercialBilling\Access\CommercialFinanceIncidentService;
+use App\Domain\CommercialBilling\Admin\PrepaidAdminReadService;
 use App\Domain\CommercialBilling\BillingModeService;
 use App\Domain\CommercialBilling\CommercialPaymentService;
 use App\Domain\CommercialBilling\Contribution\AiProviderInvoiceService;
+use App\Domain\CommercialBilling\Entitlements\AddonPurchaseService;
 use App\Domain\CommercialBilling\Payg\PaygPricingResolver;
 use App\Domain\CommercialBilling\Payg\PaygPricingSettingsService;
 use App\Domain\CommercialBilling\Wallet\CommissionRefundService;
@@ -42,8 +46,8 @@ $expected = (int) $expected;
 
 // A job may switch commercial billing settings for its own process (e.g. the Phase 3 commission terms). Only that namespace.
 foreach ((array) ($payload['config'] ?? []) as $key => $value) {
-    if (! str_starts_with((string) $key, 'commercial_billing.')) {
-        fwrite(STDERR, 'Refusing a non-commercial-billing config key.
+    if (! str_starts_with((string) $key, 'commercial_billing.') && ! str_starts_with((string) $key, 'commercial_notifications.') && ! in_array((string) $key, ['services.meta.billing_capture_enabled', 'services.meta.free_service_messages_per_number_month'], true)) {
+        fwrite(STDERR, 'Refusing a config key outside the billing / notification namespaces.
 ');
         exit(2);
     }
@@ -196,6 +200,84 @@ try {
             );
 
             return ['id' => (string) $record->id];
+        })(),
+        // Phase 6: a paid add-on purchase (enable it for this process with config commercial_billing.addon_purchases_enabled).
+        'purchase_addon' => (function () use ($payload) {
+            $out = app(AddonPurchaseService::class)->purchase($payload['business_id'], $payload['sku'], $payload['key'], null);
+
+            return ['id' => (string) $out['purchase']->id, 'replayed' => $out['replayed'], 'starts' => $out['purchase']->period_starts_at->toIso8601String()];
+        })(),
+        // Phase 7: a scheduled commercial access reconciliation (switch the lifecycle on with config commercial_billing.access_lifecycle.*).
+        'reconcile_access' => (function () use ($payload) {
+            $transition = app(CommercialAccessLifecycle::class)->reconcile($payload['business_id'], CommercialAccessLifecycle::TRIGGER_SCHEDULE);
+
+            return ['transition_id' => $transition?->id, 'to_state' => $transition?->to_state];
+        })(),
+        // Phase 7 review: SuperAdmin acknowledgement / resolution of a finance incident.
+        'acknowledge_incident' => (function () use ($payload) {
+            $out = app(CommercialFinanceIncidentService::class)->acknowledge($payload['incident_id'], $payload['note'], $payload['admin_id']);
+
+            return ['status' => $out['incident']->status(), 'replayed' => $out['replayed']];
+        })(),
+        'resolve_incident' => (function () use ($payload) {
+            $out = app(CommercialFinanceIncidentService::class)->resolve($payload['incident_id'], $payload['reason'], $payload['admin_id']);
+
+            return ['status' => $out['incident']->status(), 'replayed' => $out['replayed']];
+        })(),
+        // Phase 9: money moving (a hold, then a settlement or a release, each its own transaction) while reports are read.
+        'ledger_churn' => (function () use ($wallet, $payload) {
+            $rounds = 0;
+            for ($i = 0; $i < (int) $payload['rounds']; $i++) {
+                $source = (string) Str::uuid();
+                $wallet->reserve($payload['business_id'], 100, 'restaurant_order', $source, 'churn-h-'.$source);
+                if ($i % 2 === 0) {
+                    $wallet->settle($payload['business_id'], 'restaurant_order', $source, 100, 'churn-s-'.$source);
+                } else {
+                    $wallet->release($payload['business_id'], 'restaurant_order', $source, 'churn-r-'.$source);
+                }
+                $rounds++;
+            }
+
+            return ['rounds' => $rounds];
+        })(),
+        // Phase 9: the SuperAdmin PAYG reports, read repeatedly. A read that shows the wallet and its ledger disagreeing is counted.
+        'read_prepaid' => (function () use ($payload) {
+            $read = app(PrepaidAdminReadService::class);
+            $business = Business::withoutGlobalScopes()->findOrFail($payload['business_id']);
+            $inconsistent = 0;
+            $reads = 0;
+            for ($i = 0; $i < (int) $payload['reads']; $i++) {
+                $detail = $read->detail($business);
+                $row = collect($read->restaurants(['search' => $business->name, 'per_page' => 50])->items())->firstWhere('id', (string) $business->id);
+                $read->overview();
+                $bad = ! $detail['ledger']['matches_wallet'] || ! $detail['ledger']['integrity']['ok']
+                    || in_array('ledger_mismatch', $row['anomalies'] ?? ['row_missing'], true) || in_array((string) $business->id, $read->mismatchedBusinessIds([(string) $business->id]), true);
+                $inconsistent += $bad ? 1 : 0;
+                $reads++;
+            }
+
+            return ['reads' => $reads, 'inconsistent' => $inconsistent];
+        })(),
+        // B2: a notification event recorded by many processes at once (config commercial_notifications.mode).
+        'notify_record' => (function () use ($payload) {
+            $event = app(\App\Domain\CommercialBilling\Notifications\PaygNotificationRecorder::class)->record([
+                'business_id' => $payload['business_id'], 'kind' => $payload['kind'], 'dedupe_key' => $payload['dedupe_key'],
+                'occurred_at' => \Carbon\CarbonImmutable::now(), 'facts' => ['trial_ends_at' => $payload['trial_ends_at']],
+            ]);
+
+            return ['event_id' => $event?->id, 'snapshot_hash' => $event ? md5(json_encode($event->facts['recipient_snapshot'] ?? null)) : null];
+        })(),
+        // B2: the whole scheduled pass in many processes; the transport only records a row (nothing is ever sent).
+        'notify_run' => (function () {
+            app()->bind(\App\Domain\CommercialBilling\Notifications\PaygNoticeTransport::class, fn () => new class implements \App\Domain\CommercialBilling\Notifications\PaygNoticeTransport
+            {
+                public function send(\App\Models\CommercialNotificationDelivery $delivery, \App\Models\CommercialNotificationEvent $event, \App\Models\User $recipient, string $businessName): void
+                {
+                    DB::table('notify_worker_sends')->insert(['delivery_id' => $delivery->id, 'at' => now()]);
+                }
+            });
+
+            return app(\App\Domain\CommercialBilling\Notifications\PaygNotificationProcessor::class)->run();
         })(),
         default => throw new InvalidArgumentException('Unknown wallet worker action.'),
     };

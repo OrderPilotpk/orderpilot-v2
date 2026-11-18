@@ -4,6 +4,7 @@ namespace App\Models;
 
 use App\Domain\CommercialBilling\Access\BusinessAccessPolicy;
 use App\Domain\CommercialBilling\BillingModeService;
+use App\Domain\CommercialBilling\Entitlements\EntitlementResolver;
 use App\Domain\MultiTenancy\Traits\HasUuid;
 use App\Enums\BusinessType;
 use Illuminate\Database\Eloquent\Builder;
@@ -306,7 +307,21 @@ class Business extends Model
             ->latest('created_at');
     }
 
+    /**
+     * Whether the restaurant may use a feature. The single canonical decision (Phase 6): EntitlementResolver. PAYG restaurants
+     * get canonical entitlements (core / trial / paid add-on), never plan tiers; legacy weekly restaurants keep their plan
+     * semantics (legacyPlanHasFeature). Every guard — API, AI bot and tools, queue workers, dashboard flags — goes through here.
+     */
     public function hasFeature(string $featureKey): bool
+    {
+        return app(EntitlementResolver::class)->allows($this, $featureKey);
+    }
+
+    /**
+     * The historical plan/override semantics, kept unchanged for the legacy weekly cohort (contract S-4). Not an entitlement
+     * decision on its own: only EntitlementResolver calls it.
+     */
+    public function legacyPlanHasFeature(string $featureKey): bool
     {
         // 1. Explicit Admin Override has highest precedence
         $override = $this->getFeatureOverride($featureKey);
@@ -353,13 +368,16 @@ class Business extends Model
         $trialExpired = $this->isTrialExpired();
         $prepaidFunded = $trialExpired && app(BusinessAccessPolicy::class)->expiredPrepaidMayTakeAiOrders($this);
 
-        // 1. If subscription is expired, auto-pause AI bot
-        $latestSub = $this->relationLoaded('latestSubscription')
-            ? $this->latestSubscription
-            : $this->latestSubscription()->first();
+        // 1. A legacy (weekly) restaurant whose subscription expired: auto-pause the AI bot. A PAYG restaurant never depends on
+        // a subscription record or its expiry (contract S-5); its trial and wallet admission decide below.
+        if (! $this->trialIgnoresSubscriptions()) {
+            $latestSub = $this->relationLoaded('latestSubscription')
+                ? $this->latestSubscription
+                : $this->latestSubscription()->first();
 
-        if ($latestSub && $latestSub->status === 'expired' && ! $prepaidFunded) {
-            return false;
+            if ($latestSub && $latestSub->status === 'expired') {
+                return false;
+            }
         }
 
         // 1b. An expired trial pauses the bot, the same way it blocks the dashboard login. A paid active
@@ -368,11 +386,17 @@ class Business extends Model
             return false;
         }
 
-        // 2. AI bot feature must be entitled and not disabled via admin override
+        // 2. AI bot feature must be entitled (canonical entitlement; core for PAYG) and not disabled via admin override
         if (! $this->hasFeature('ai_bot')) {
             return false;
         }
 
+        return $this->aiRequestedActive();
+    }
+
+    /** The owner's own AI switch (the last step of isAiEnabled(); Phase 8 reads it to explain why AI is off). */
+    public function aiRequestedActive(): bool
+    {
         if (isset($this->metadata['ai_active'])) {
             return (bool) $this->metadata['ai_active'];
         }

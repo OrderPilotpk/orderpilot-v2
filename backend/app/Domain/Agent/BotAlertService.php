@@ -2,9 +2,14 @@
 
 namespace App\Domain\Agent;
 
+use App\Domain\AI\Monitoring\AiCostAnomalyMonitor;
+use App\Domain\CommercialBilling\Notifications\NotificationMode;
+use App\Domain\CommercialBilling\Notifications\PaygNotificationDeliveryService;
+use App\Domain\CommercialBilling\Notifications\WalletNoticeDetector;
 use App\Domain\WhatsApp\Services\MetaCloudGateway;
 use App\Mail\BotAlertMail;
 use App\Models\AiRun;
+use App\Models\CommercialFinanceIncident;
 use App\Models\Message;
 use App\Models\User;
 use App\Models\WhatsAppConnection;
@@ -73,6 +78,52 @@ class BotAlertService
             }
         } catch (\Throwable $e) {
             $problems['queue_unreachable'] = 'The job queue could not be read: '.mb_substr($e->getMessage(), 0, 160);
+        }
+
+        // B2: PAYG billing notices that could not be delivered (internal; only while notifications are on).
+        try {
+            if (NotificationMode::isOn() && ($failed = app(PaygNotificationDeliveryService::class)->failedRecently()) > 0) {
+                $problems['payg_notice_delivery_failing'] = "{$failed} restaurant billing notice(s) could not be delivered in the last 24 hours (see the delivery records); the in-app notices are unaffected.";
+            }
+        } catch (\Throwable $e) {
+            Log::warning('PAYG notice delivery monitoring failed; the other alerts are unaffected.', ['error' => mb_substr($e->getMessage(), 0, 200)]);
+        }
+
+        // B2 T34 / D8: a negative wallet is SuperAdmin-INTERNAL only (never an owner notice). One problem per open finance incident
+        // (the incident id is the dedupe key); read-only, and a failure here never hides the other alerts.
+        try {
+            // Gated by the wallet switch as well (the D8 alert belongs to the T34 feature). EVERY open incident is reported (cursor, oldest
+            // first, no cap), so none can starve behind older ones; each is its own problem keyed by the incident id.
+            if (NotificationMode::isOn() && WalletNoticeDetector::enabled()) {
+                foreach (CommercialFinanceIncident::query()->where('kind', CommercialFinanceIncident::KIND_NEGATIVE_BALANCE)->whereNull('cleared_at')
+                    ->orderBy('opened_at')->orderBy('id')->select(['id', 'business_id', 'detected_balance_minor'])->cursor() as $incident) {
+                    $problems['payg_wallet_negative:'.$incident->id] = "Restaurant {$incident->business_id} has a negative wallet balance (finance incident {$incident->id}, balance {$incident->detected_balance_minor} paisa). See the finance incident queue.";
+                }
+            }
+        } catch (\Throwable $e) {
+            Log::warning('Negative wallet monitoring failed; the other alerts are unaffected.', ['error' => mb_substr($e->getMessage(), 0, 200)]);
+        }
+
+        // Meta allowance: SuperAdmin-INTERNAL only for OrderPilot-billed numbers, and evidence-gap problems (unknown billing owner,
+        // unresolved WABA timezone, owner change, unreliable classification...). Read-only; never reaches a restaurant.
+        try {
+            // OBSERVE is enough for these INTERNAL diagnostics (supervised review before any owner communication); OFF reports nothing.
+            if (\App\Domain\CommercialBilling\Notifications\NotificationMode::current() !== 'off' && \App\Domain\CommercialBilling\Notifications\MetaAllowanceNoticeDetector::enabled()) {
+                // Reuse the scheduled pass's result when it is fresh; otherwise compute it once here.
+                $meta = \Illuminate\Support\Facades\Cache::get(\App\Domain\CommercialBilling\Notifications\MetaAllowanceNoticeDetector::DIAGNOSTICS_CACHE_KEY)
+                    ?? app(\App\Domain\CommercialBilling\Notifications\MetaAllowanceNoticeDetector::class)->detect(\Carbon\CarbonImmutable::now());
+                $problems += ($meta['internal'] ?? []) + ($meta['gaps'] ?? []);
+            }
+        } catch (\Throwable $e) {
+            Log::warning('Meta allowance monitoring failed; the other alerts are unaffected.', ['error' => mb_substr($e->getMessage(), 0, 200)]);
+        }
+
+        // Internal AI cost notices (read-only, see AiCostAnomalyMonitor), resolved lazily so constructing this service stays exactly as it
+        // was for every other caller (e.g. BusinessIncidentService reads only recipients()). A failure here must never hide other alerts.
+        try {
+            $problems += app(AiCostAnomalyMonitor::class)->problems();
+        } catch (\Throwable $e) {
+            Log::warning('AI cost anomaly monitoring failed; the other alerts are unaffected.', ['error' => mb_substr($e->getMessage(), 0, 200)]);
         }
 
         return $problems;

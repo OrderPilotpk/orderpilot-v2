@@ -18,6 +18,7 @@
         <server name="AGENT_ORDERING_ENABLED" value="false"/>
         <server name="AGENT_PILOT_ENABLED" value="false"/>
         <server name="APP_MAINTENANCE_DRIVER" value="file"/>
+        <server name="SUPERADMIN_2FA_REQUIRED" value="false"/>
         <server name="BCRYPT_ROUNDS" value="4"/>
         <server name="CACHE_STORE" value="array"/>
         <server name="MAIL_MAILER" value="array"/>
