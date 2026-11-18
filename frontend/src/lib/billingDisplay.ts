@@ -218,7 +218,7 @@ export function ledgerView(row: WalletLedgerRow): LedgerView {
   const addon = row.source_type === 'addon_purchase';
   switch (row.type) {
     case 'credit':
-      return { ...base, label: 'Top-up added', detail: row.reference ? `Reference ${row.reference}` : null, tone: 'ok' };
+      return { ...base, label: 'Money added', detail: row.reference ? `Reference ${row.reference}` : null, tone: 'ok' };
     case 'debit':
       return addon
         ? { ...base, label: 'Add-on purchased', detail: null, tone: 'neutral' }
@@ -226,15 +226,15 @@ export function ledgerView(row: WalletLedgerRow): LedgerView {
     case 'reversal':
       if (topUp) return { ...base, label: 'Top-up reversed', detail: row.reason ?? (row.reference ? `Reference ${row.reference}` : null), tone: 'danger' };
       if (addon) return { ...base, label: 'Add-on refunded', detail: row.reason, tone: 'ok' };
-      return { ...base, label: 'Commission refunded', detail: [order, row.reason].filter(Boolean).join(' — ') || null, tone: 'ok' };
+      return { ...base, label: 'Refund', detail: [order, row.reason].filter(Boolean).join(' — ') || null, tone: 'ok' };
     case 'reservation':
       return row.amount_minor === 0
         ? { ...base, label: 'Free-trial order — no commission', detail: order, tone: 'neutral' }
-        : { ...base, label: 'Held for an open order', detail: order, tone: 'neutral' };
+        : { ...base, label: 'Money held for an open order', detail: order, tone: 'neutral' };
     case 'reservation_adjustment':
-      return { ...base, label: 'Held amount changed', detail: order, tone: 'neutral' };
+      return { ...base, label: 'Money held changed', detail: order, tone: 'neutral' };
     case 'release':
-      return { ...base, label: 'Hold released', detail: order, tone: 'neutral' };
+      return { ...base, label: 'Money released', detail: order, tone: 'neutral' };
     default:
       return { ...base, label: 'Wallet entry', detail: null, tone: 'neutral' };
   }

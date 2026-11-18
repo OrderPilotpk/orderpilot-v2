@@ -164,7 +164,10 @@ const KnowledgePage = lazy(() =>
   import('../features/knowledge/KnowledgePage').then((m) => ({ default: m.KnowledgePage }))
 );
 const SettingsPage = lazy(() =>
-  import('../features/settings/SettingsPage').then((m) => ({ default: m.SettingsPage }))
+  import('../features/settings/SettingsRoute').then((m) => ({ default: m.SettingsRoute }))
+);
+const BillingPage = lazy(() =>
+  import('../features/billing/BillingPage').then((m) => ({ default: m.BillingPage }))
 );
 
 // Vertical Component Module Registry
@@ -545,6 +548,10 @@ export const router = createBrowserRouter([{
         path: 'settings',
         element: <SettingsPage />,
       },
+      {
+        path: 'billing',
+        element: <BillingPage />,
+      },
 
       // Aliased /app/* routes for spec compatibility
       {
@@ -659,6 +666,10 @@ export const router = createBrowserRouter([{
           {
             path: 'settings',
             element: <SettingsPage />,
+          },
+          {
+            path: 'billing',
+            element: <BillingPage />,
           },
           {
             path: '*',

@@ -58,8 +58,8 @@ describe('Owner Commercial Billing Completion', () => {
 
   it('integrates compact commercial billing alert into RestaurantDashboard for owner/manager', () => {
     expect(dashboardComponent).toContain('commercialBillingApi.getReminders');
-    expect(dashboardComponent).toContain('/settings?tab=billing_usage');
-    expect(dashboardComponent).toContain('Open OrderPilot Billing');
+    expect(dashboardComponent).toContain("'/billing'");
+    expect(dashboardComponent).toContain('Open Wallet & Billing');
     expect(dashboardComponent).toContain("['owner', 'manager'].includes(String(currentUser?.role || '').toLowerCase())");
     expect(dashboardComponent).toContain("enabled: isOwnerOrManager");
     expect(dashboardComponent).toContain('dashboard-billing-alert');

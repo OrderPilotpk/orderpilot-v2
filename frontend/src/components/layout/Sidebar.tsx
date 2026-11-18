@@ -10,6 +10,7 @@ import {
   BarChart3,
   Brain,
   Settings,
+  Wallet,
   Store,
   X,
   CalendarDays,
@@ -42,6 +43,7 @@ const iconMap: Record<string, any> = {
   BarChart3,
   Brain,
   Settings,
+  Wallet,
   CalendarDays,
   Scissors,
   Package,
@@ -398,7 +400,7 @@ export function Sidebar() {
                   </p>
                   <div className="space-y-0.5">
                     {config.navItems
-                      .filter((item) => item.section === 'system')
+                      .filter((item) => item.section === 'system' && (!item.roles || item.roles.includes(String(currentUser?.role || '').toLowerCase())))
                       .map((item) => {
                         const Icon = iconMap[item.icon] || Settings;
                         return (

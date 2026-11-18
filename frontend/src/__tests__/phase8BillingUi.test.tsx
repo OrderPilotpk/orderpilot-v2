@@ -215,15 +215,15 @@ describe('commission, ledger and usage wording', () => {
   });
 
   it('labels every kind of ledger row in plain words', () => {
-    expect(ledgerView(ledgerRow({ type: 'credit', source_type: 'wallet_topup', reference: 'JC-1', balance_delta_minor: 50_000 })).label).toBe('Top-up added');
+    expect(ledgerView(ledgerRow({ type: 'credit', source_type: 'wallet_topup', reference: 'JC-1', balance_delta_minor: 50_000 })).label).toBe('Money added');
     expect(ledgerView(ledgerRow({ type: 'reversal', source_type: 'wallet_topup', reason: 'Bank recall' })).label).toBe('Top-up reversed');
     expect(ledgerView(ledgerRow({})).label).toBe('Commission charged');
-    expect(ledgerView(ledgerRow({ type: 'reversal', reason: 'incorrect charge' }))).toMatchObject({ label: 'Commission refunded', detail: 'Order OP-1001 — incorrect charge' });
+    expect(ledgerView(ledgerRow({ type: 'reversal', reason: 'incorrect charge' }))).toMatchObject({ label: 'Refund', detail: 'Order OP-1001 — incorrect charge' });
     // Regression (found in Phase 9): the ledger's real type is reservation_adjustment, not adjustment.
-    expect(ledgerView(ledgerRow({ type: 'reservation_adjustment' })).label).toBe('Held amount changed');
+    expect(ledgerView(ledgerRow({ type: 'reservation_adjustment' })).label).toBe('Money held changed');
     expect(ledgerView(ledgerRow({ type: 'reservation', amount_minor: 0 })).label).toBe('Free-trial order — no commission');
-    expect(ledgerView(ledgerRow({ type: 'reservation', amount_minor: 2_500 })).label).toBe('Held for an open order');
-    expect(ledgerView(ledgerRow({ type: 'release' })).label).toBe('Hold released');
+    expect(ledgerView(ledgerRow({ type: 'reservation', amount_minor: 2_500 })).label).toBe('Money held for an open order');
+    expect(ledgerView(ledgerRow({ type: 'release' })).label).toBe('Money released');
     expect(ledgerView(ledgerRow({ type: 'debit', source_type: 'addon_purchase', order_number: null })).label).toBe('Add-on purchased');
   });
 
@@ -275,49 +275,65 @@ describe('commercial access and entitlements', () => {
 // ---- the hub ------------------------------------------------------------------------------------------------------
 
 describe('the billing hub', () => {
-  it('has four sections, kept in the URL, reachable by keyboard', async () => {
+  it('is one page without tabs; the secondary pages open by link, are kept in the URL, and lead back', async () => {
     openRestaurant('a', 'owner', access());
     summaryApi.get.mockResolvedValue(summary());
     wrap(<WalletBillingSettings />);
 
-    const tabs = await screen.findAllByRole('tab');
-    expect(tabs.map((t) => t.textContent)).toEqual(['Overview', 'Transactions', 'WhatsApp usage', 'Premium features']);
-    expect(tabs[0].getAttribute('aria-selected')).toBe('true');
-    fireEvent.click(tabs[2]);
+    expect(await screen.findByTestId('wallet-card')).toBeTruthy();
+    await screen.findByTestId('billing-status');
+    await screen.findByTestId('commission-card');
+    await screen.findByTestId('recent-activity');
+    expect(screen.queryAllByRole('tab')).toHaveLength(0);
+    expect(screen.queryByRole('tablist')).toBeNull();
+    // The four sections, in order: status, wallet, charges, activity.
+    const order = ['billing-status', 'wallet-card', 'commission-card', 'recent-activity'].map((id) => screen.getByTestId(id));
+    order.slice(1).forEach((el, i) => expect(order[i].compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy());
+
+    fireEvent.click(screen.getByRole('button', { name: 'WhatsApp message usage' }));
     expect(await screen.findByTestId('billing-whatsapp-usage')).toBeTruthy();
     expect(screen.getByTestId('location').textContent).toContain('section=whatsapp');
-    fireEvent.keyDown(screen.getByRole('tablist'), { key: 'ArrowRight' });
-    expect(await screen.findByTestId('billing-premium-features')).toBeTruthy();
-    fireEvent.keyDown(screen.getByRole('tablist'), { key: 'ArrowRight' });
-    expect(await screen.findByTestId('billing-overview')).toBeTruthy();
+    fireEvent.click(screen.getByTestId('billing-back'));
+    expect(await screen.findByTestId('wallet-card')).toBeTruthy();
     expect(screen.getByTestId('location').textContent).not.toContain('section=');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Your features' }));
+    expect(await screen.findByTestId('billing-premium-features')).toBeTruthy();
+    fireEvent.click(screen.getByTestId('billing-back'));
+
+    fireEvent.click(await screen.findByTestId('view-all-activity'));
+    expect(await screen.findByTestId('billing-transactions')).toBeTruthy();
+    expect(screen.getByTestId('location').textContent).toContain('section=transactions');
   });
 
   it('a link to a section opens it directly', async () => {
     openRestaurant('a', 'owner', access());
     summaryApi.get.mockResolvedValue(summary());
-    wrap(<WalletBillingSettings />, '/settings?tab=billing_usage&section=transactions');
+    wrap(<WalletBillingSettings />, '/billing?section=transactions');
     expect(await screen.findByTestId('billing-transactions')).toBeTruthy();
   });
 
-  it('the summary shows the exact paid rate, this month net and WhatsApp allowance, from the server only', async () => {
+  it('the page shows the exact paid rate, this month net and the balance once, from the server only', async () => {
     openRestaurant('a', 'owner', access());
     wallet.getOverview.mockResolvedValue(walletOverview(45_000) as any);
     summaryApi.get.mockResolvedValue(summary({ wallet: { currency: 'PKR', balance_minor: 45_000, reserved_minor: 0, available_minor: 45_000, pending_topups: 0 }, ai_orders: ai(true, 'AI_ON') }));
     wrap(<WalletBillingSettings />);
 
-    expect((await screen.findByTestId('strip-available')).textContent).toBe('Rs. 450.00');
-    expect(screen.getByTestId('strip-rate').textContent).toBe('5%');
-    expect(screen.getByTestId('strip-month').textContent).toBe('Rs. 100.00');
-    expect(screen.getByText('Commissions — December 2026')).toBeTruthy();
-    await waitFor(() => expect(screen.getByTestId('strip-whatsapp').textContent).toBe('840 / 1,000 free'));
-    expect(screen.getByTestId('strip-features').textContent).toBe('None bought');
-    expect(screen.getByTestId('billing-headline').textContent).toBe('Active');
+    expect((await screen.findByTestId('wallet-available')).textContent).toBe('Rs. 450.00');
+    expect(screen.getAllByText('Rs. 450.00')).toHaveLength(1); // the balance is not repeated in a second card
+    expect(screen.queryByTestId('wallet-held')).toBeNull();     // nothing is held, so nothing about holds is shown
+    expect(await screen.findByTestId('commission-rate')).toBeTruthy();
+    expect(screen.getByTestId('commission-rate').textContent).toBe('5%');
+    expect(screen.queryByTestId('commission-trial-rate')).toBeNull();   // no trial block after the trial
+    expect(screen.queryByTestId('billing-summary-strip')).toBeNull();
+    // A healthy account has no warning card; the AI-orders state is one quiet line.
+    expect(screen.queryByTestId('overview-add-funds')).toBeNull();
     const month = screen.getByTestId('commission-month');
+    expect(within(month).getByText('December 2026')).toBeTruthy();
     expect([within(month).getByTestId('month-gross').textContent, within(month).getByTestId('month-refunded').textContent, within(month).getByTestId('month-net').textContent]).toEqual(['Rs. 125.00', 'Rs. 25.00', 'Rs. 100.00']);
   });
 
-  it('during the trial it shows 0% now and the paid terms from the exact trial end, and funds for after the trial', async () => {
+  it('during the trial it shows zero commission now, the paid terms from the exact trial end, and funds saved for after the trial', async () => {
     openRestaurant('a', 'owner', access({ trial_state: 'active', reason_code: 'TRIAL_ACTIVE', new_ai_orders_permitted: true }));
     wallet.getOverview.mockResolvedValue(walletOverview(500_000) as any);
     summaryApi.get.mockResolvedValue(summary({
@@ -328,37 +344,40 @@ describe('the billing hub', () => {
     wrap(<WalletBillingSettings />);
 
     expect((await screen.findByTestId('trial-status')).textContent).toMatch(/ends on 4 Dec 2026/);
-    expect(screen.getByTestId('commission-terms').textContent).toMatch(/no commission is charged on orders placed before 4 Dec 2026.*From then: You pay 5%/);
-    expect(screen.getByTestId('strip-rate').textContent).toBe('5%');
-    expect(screen.getByText('Available after your trial')).toBeTruthy();
-    expect(screen.getByTestId('wallet-note').textContent).toContain('used only for commissions on orders placed after your trial ends');
+    expect(screen.getByTestId('trial-promises').textContent).toContain('zero OrderPilot commission');
+    expect(screen.getByTestId('trial-promises').textContent).toContain('stays saved and is used only after the trial ends');
+    expect(screen.getByTestId('commission-trial-rate').textContent).toBe('0% — no commission');
+    expect(screen.getByTestId('commission-trial').textContent).toMatch(/before 4 Dec 2026/);
+    expect(screen.getByTestId('commission-rate').textContent).toBe('5%');
+    expect(screen.getByTestId('wallet-available').textContent).toBe('Rs. 5,000.00');
+    expect(screen.queryByText('Available after your trial')).toBeNull();
     expect(screen.queryByTestId('overview-add-funds')).toBeNull();
   });
 
-  it('P1: during the trial the strip shows the PAID rate from after the trial, never the trial 0%', async () => {
+  it('P1: during the trial the post-trial block shows the PAID rate from after the trial, never the trial 0%', async () => {
     openRestaurant('a', 'owner', access({ trial_state: 'active', reason_code: 'TRIAL_ACTIVE', new_ai_orders_permitted: true }));
     summaryApi.get.mockResolvedValue(summary({
       trial: { state: 'active', started_at: '2026-11-20T14:00:00+00:00', ends_at: '2026-12-04T14:00:00+00:00' }, ai_orders: ai(true, 'AI_ON'),
       commission: { ...summary().commission!, current: terms({ rate_basis_points: 0, source: 'payg_trial' }), after_trial: terms({ rate_basis_points: 300 }) },
     }));
     wrap(<WalletBillingSettings />);
-    expect((await screen.findByTestId('strip-rate')).textContent).toBe('3%');
-    expect(screen.getByText('Commission after your trial')).toBeTruthy();
-    expect(screen.getByTestId('commission-terms').textContent).toContain('From then: You pay 3%');
+    expect((await screen.findByTestId('commission-rate')).textContent).toBe('3%');
+    expect(screen.getByText('After your trial')).toBeTruthy();
+    expect(screen.getByTestId('commission-sentence').textContent).toContain('You pay 3%');
   });
 
-  it('P1: a valid 0% trial with UNREADABLE paid terms says "Paid rate unavailable", never 0%', async () => {
+  it('P1: a valid 0% trial with UNREADABLE paid terms says the rate is unavailable, never 0%', async () => {
     openRestaurant('a', 'owner', access({ trial_state: 'active', reason_code: 'TRIAL_ACTIVE', new_ai_orders_permitted: true }));
     summaryApi.get.mockResolvedValue(summary({
       trial: { state: 'active', started_at: '2026-11-20T14:00:00+00:00', ends_at: '2026-12-04T14:00:00+00:00' }, ai_orders: ai(true, 'AI_ON'),
       commission: { ...summary().commission!, current: terms({ rate_basis_points: 0, source: 'payg_trial' }), after_trial: null },
     }));
     wrap(<WalletBillingSettings />);
-    expect((await screen.findByTestId('strip-rate')).textContent).toBe('Paid rate unavailable');
-    expect(screen.getByTestId('commission-trial').textContent).toMatch(/Free trial: no commission is charged on orders placed before 4 Dec 2026/);
+    expect((await screen.findByTestId('commission-trial')).textContent).toMatch(/before 4 Dec 2026/);
     expect(screen.getByTestId('commission-paid-unavailable').textContent).toContain('Please contact OrderPilot support');
-    expect(screen.getByTestId('commission-terms').textContent).not.toMatch(/You pay 0%|\b0%/);
-    expect(screen.getByTestId('billing-summary-strip').textContent).not.toContain('0%');
+    expect(screen.queryByTestId('commission-rate')).toBeNull();                       // no post-trial rate at all
+    expect(screen.getByTestId('commission-trial-rate').textContent).toBe('0% — no commission'); // the trial's own 0% is labelled as the trial
+    expect(screen.getByText('After your trial').closest('div')!.textContent).not.toMatch(/0%/);
   });
 
   it('P1: an active trial whose current terms are also unreadable still never shows a rate', async () => {
@@ -368,16 +387,16 @@ describe('the billing hub', () => {
       commission: { ...summary().commission!, current: null, after_trial: null },
     }));
     wrap(<WalletBillingSettings />);
-    expect((await screen.findByTestId('strip-rate')).textContent).toBe('Paid rate unavailable');
-    expect(screen.getByTestId('commission-paid-unavailable')).toBeTruthy();
+    expect((await screen.findByTestId('commission-paid-unavailable'))).toBeTruthy();
+    expect(screen.queryByTestId('commission-rate')).toBeNull();
   });
 
   it('unreadable commission terms show no rate at all', async () => {
     openRestaurant('a', 'owner', access());
     summaryApi.get.mockResolvedValue(summary({ ai_orders: ai(false, 'PRICING_UNAVAILABLE'), commission: { ...summary().commission!, current: null } }));
     wrap(<WalletBillingSettings />);
-    expect((await screen.findByTestId('strip-rate')).textContent).toBe('Not available');
-    expect(screen.getByTestId('commission-terms-unavailable')).toBeTruthy();
+    expect(await screen.findByTestId('commission-terms-unavailable')).toBeTruthy();
+    expect(screen.queryByTestId('commission-rate')).toBeNull();
     expect(screen.queryByTestId('overview-add-funds')).toBeNull();
   });
 
@@ -392,7 +411,6 @@ describe('the billing hub', () => {
     const card = await screen.findByTestId('ai-orders-status');
     expect(card.textContent).not.toMatch(/resume new AI orders automatically|Add money to resume/);
     expect(screen.queryByTestId('overview-add-funds')).toBeNull();
-    expect(screen.getByTestId('billing-headline').textContent).not.toBe('Top up to resume orders');
   });
 
   it('AI on with an empty wallet: AI paused with an actionable top-up for the owner', async () => {
@@ -400,13 +418,13 @@ describe('the billing hub', () => {
     summaryApi.get.mockResolvedValue(summary());
     wrap(<WalletBillingSettings />);
     expect((await screen.findByTestId('ai-orders-status')).textContent).toContain("Your wallet cannot cover a new order commission. Add money to resume new AI orders");
-    expect(screen.getByTestId('billing-headline').textContent).toBe('Top up to resume orders');
     await waitFor(() => expect((screen.getByTestId('overview-add-funds') as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(screen.getByTestId('overview-add-funds'));
     expect(await screen.findByText('Submit top-up')).toBeTruthy();
+    expect(screen.getByRole('form', { name: 'Add wallet funds' })).toBeTruthy();
   });
 
-  it('a manager sees everything read-only and is told only the owner can add funds', async () => {
+  it('a manager sees everything read-only and is told only the owner can add money', async () => {
     openRestaurant('a', 'manager', access());
     summaryApi.get.mockResolvedValue(summary());
     wrap(<WalletBillingSettings />);
@@ -443,7 +461,6 @@ describe('the billing hub', () => {
     expect((await screen.findByTestId('commercial-access')).getAttribute('data-state')).toBe('paused');
     await waitFor(() => expect(screen.getByTestId('commercial-access-banner').getAttribute('data-state')).toBe('paused'));
     expect(screen.getByTestId('commercial-access-banner').textContent).toContain('New table QR and web orders are paused — wallet top-up required.');
-    expect(screen.getByTestId('billing-headline').textContent).toBe('Paused — top up to resume online orders');
   });
 
   it('a negative balance is shown exactly, never styled as available money', async () => {
@@ -453,7 +470,8 @@ describe('the billing hub', () => {
     wrap(<WalletBillingSettings />);
     expect((await screen.findByTestId('wallet-available')).textContent).toBe('-Rs. 300.00');
     expect(screen.getByTestId('wallet-available').className).toContain('text-rose-700');
-    expect(screen.getByTestId('wallet-available-card').className).not.toContain('emerald');
+    expect(screen.getByTestId('wallet-card').className).not.toContain('emerald');
+    expect(screen.getByTestId('wallet-negative').textContent).toContain('below zero after a reversed top-up');
   });
 
   it('when the snapshot cannot be loaded the wallet still works and nothing is granted or invented', async () => {
@@ -461,7 +479,7 @@ describe('the billing hub', () => {
     summaryApi.get.mockRejectedValue(new Error('down'));
     wrap(<WalletBillingSettings />);
     expect(await screen.findByTestId('billing-overview-error')).toBeTruthy();
-    expect(await screen.findByTestId('wallet-balance')).toBeTruthy();
+    expect(await screen.findByTestId('wallet-available')).toBeTruthy();
     expect(screen.queryByTestId('billing-summary-strip')).toBeNull();
     expect(screen.queryByTestId('commercial-access')).toBeNull();
   });
@@ -499,7 +517,7 @@ describe('Transactions', () => {
     });
     await open();
     const rows = await screen.findAllByTestId('ledger-row');
-    expect(rows.map((r) => r.querySelector('p')?.textContent)).toEqual(['Commission refunded', 'Commission charged', 'Held for an open order', 'Top-up added']);
+    expect(rows.map((r) => r.querySelector('p')?.textContent)).toEqual(['Refund', 'Commission charged', 'Money held for an open order', 'Money added']);
     expect(rows.map((r) => within(r).getByTestId('ledger-amount').textContent)).toEqual(['+Rs. 25.00', '-Rs. 25.00', 'Held Rs. 25.00', '+Rs. 500.00']);
     expect(rows[3].textContent).toContain('Reference JC-77');
     expect(rows[0].textContent).toContain('Balance after Rs. 500.00');
@@ -539,7 +557,9 @@ describe('Transactions', () => {
     (URL as any).revokeObjectURL = vi.fn();
     wallet.getTopUpProof.mockResolvedValueOnce(new Blob(['x'])).mockRejectedValueOnce(new Error('404'));
     await open();
+    fireEvent.click(await screen.findByRole('button', { name: 'Top-up requests' }));
     const rows = await screen.findAllByTestId('topup-row');
+    expect(rows).toHaveLength(2);
     expect(within(rows[1]).queryByRole('button', { name: /View proof/ })).toBeNull();
     fireEvent.click(within(rows[0]).getByRole('button', { name: 'View proof for top-up JC-1' }));
     await waitFor(() => expect(openSpy).toHaveBeenCalledWith('blob:proof', '_blank', 'noopener'));

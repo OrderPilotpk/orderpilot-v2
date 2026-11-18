@@ -7,6 +7,8 @@ export interface NavItemConfig {
   icon: string; // Lucide icon identifier
   badge?: string;
   section?: 'operations' | 'customers' | 'growth' | 'ai' | 'system';
+  /** When set, only users with one of these workspace roles see the entry (the route enforces it too). */
+  roles?: string[];
 }
 
 export interface VerticalTerminology {

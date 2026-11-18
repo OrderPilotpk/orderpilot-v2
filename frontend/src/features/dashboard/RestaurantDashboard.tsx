@@ -330,14 +330,14 @@ export function RestaurantDashboard() {
           </div>
           <Button
             size="sm"
-            onClick={() => navigate('/settings?tab=billing_usage')}
+            onClick={() => navigate('/billing')}
             className={`h-8 px-3 text-xs font-semibold shrink-0 whitespace-nowrap self-start sm:self-auto ${
               reminderState.state === 'action_required' || reminderState.state === 'payment_partially_submitted'
                 ? 'bg-amber-700 hover:bg-amber-800 text-white'
                 : 'bg-blue-700 hover:bg-blue-800 text-white'
             }`}
           >
-            Open OrderPilot Billing
+            Open Wallet & Billing
           </Button>
         </div>
       )}
