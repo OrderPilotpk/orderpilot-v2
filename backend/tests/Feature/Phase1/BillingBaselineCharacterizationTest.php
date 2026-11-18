@@ -158,24 +158,18 @@ class BillingBaselineCharacterizationTest extends TestCase
     }
 
     /**
-     * LEGACY, WEEKLY COHORT ONLY (kept by contract S-4 until Phase 10): a 0-day weekly approval creates an active paid plan
-     * subscription, which keeps the trial from ever expiring. PAYG refuses trial_days other than 14 (see the D3 target).
+     * A NEW restaurant can no longer be approved onto weekly billing: with PAYG onboarding unavailable the approval is refused
+     * (the former 0-day weekly approval that created a paid plan subscription is gone). Existing weekly restaurants keep theirs.
      */
-    public function test_legacy_weekly_zero_trial_days_creates_a_paid_subscription_and_the_trial_never_expires(): void
+    public function test_a_new_restaurant_cannot_be_approved_onto_weekly_billing(): void
     {
         config(['commercial_billing.prepaid_enabled' => false]);
         $this->configureWeeklyPricingTemplate();
         $business = $this->pendingBusiness();
-        Carbon::setTestNow('2026-11-01 09:00:00');
-        $this->approve($business, ['plan_id' => 'business', 'trial_days' => 0])->assertOk();
+        $this->approve($business, ['plan_id' => 'business', 'trial_days' => 0])->assertStatus(409)->assertJsonPath('error.code', 'PAYG_ONBOARDING_UNAVAILABLE');
 
-        $sub = Subscription::where('business_id', $business->id)->firstOrFail();
-        $this->assertSame('active', $sub->status);
-        $this->assertSame('monthly', $sub->billing_cycle);
-        $this->assertGreaterThan(0, (float) $sub->amount);
-
-        Carbon::setTestNow('2027-02-01 09:00:00');
-        $this->assertFalse($business->fresh()->isTrialExpired());
+        $this->assertSame('pending', $business->fresh()->approval_status);
+        $this->assertFalse(Subscription::where('business_id', $business->id)->exists());
     }
 
     /**

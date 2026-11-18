@@ -209,10 +209,10 @@ class BillingContractTargetSpecTest extends TestCase
     /** T03: if pricing cannot be provisioned the approval does not commit; the business stays pending with no partial state. */
     public function test_target_t03_failed_provisioning_leaves_no_half_approved_business(): void
     {
-        config(['commercial_billing.prepaid_enabled' => false]); // weekly path with no template configured
+        config(['commercial_billing.prepaid_enabled' => false]); // PAYG onboarding unavailable: a new restaurant is refused, never weekly
         $business = $this->pendingBusiness();
 
-        $this->approve($business)->assertStatus(409)->assertJsonPath('error.code', 'COMMERCIAL_PRICING_NOT_PROVISIONED');
+        $this->approve($business)->assertStatus(409)->assertJsonPath('error.code', 'PAYG_ONBOARDING_UNAVAILABLE');
 
         $fresh = $business->fresh();
         $this->assertSame(['pending', false, null, null], [$fresh->approval_status, (bool) $fresh->is_active, $fresh->trial_ends_at, $fresh->trial_started_at]);
@@ -220,21 +220,21 @@ class BillingContractTargetSpecTest extends TestCase
         $this->assertFalse(Subscription::where('business_id', $business->id)->exists());
         $this->assertFalse(app(BillingModeService::class)->isPrepaid((string) $business->id));
 
-        $this->configureWeeklyPricingTemplate();
-        $this->approve($business)->assertOk(); // once pricing is possible, the same business approves normally
+        config(['commercial_billing.prepaid_enabled' => true]);
+        $this->approve($business)->assertOk(); // once PAYG onboarding is available, the same business approves normally
+        $this->assertTrue(app(BillingModeService::class)->isPrepaid((string) $business->id));
     }
 
-    /** Legacy weekly approvals keep a configurable trial, but only a whole number of days in 0..365. */
-    public function test_target_d3_legacy_weekly_trial_days_are_validated(): void
+    /** A new restaurant's trial is always exactly 14 days: any other trial_days is a validation error. */
+    public function test_target_d3_payg_trial_days_are_validated(): void
     {
-        config(['commercial_billing.prepaid_enabled' => false]);
-        $this->configureWeeklyPricingTemplate();
-        foreach ([-5, 366, 'abc', 2.5] as $days) {
+        config(['commercial_billing.prepaid_enabled' => true]);
+        foreach ([-5, 366, 'abc', 2.5, 3, 0] as $days) {
             $business = $this->pendingBusiness();
             $this->approve($business, ['trial_days' => $days])->assertStatus(422)->assertJsonPath('error.code', 'VALIDATION_ERROR')->assertJsonStructure(['error' => ['details' => ['trial_days']]]);
             $this->assertSame('pending', $business->fresh()->approval_status);
         }
-        $this->approve($this->pendingBusiness(), ['trial_days' => 3])->assertOk();
+        $this->approve($this->pendingBusiness(), ['trial_days' => 14])->assertOk();
     }
 
     // ---- D4: subscription compatibility (Phase 2: executable) ---------------------------------------------------------

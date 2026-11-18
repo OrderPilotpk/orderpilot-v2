@@ -537,7 +537,7 @@ class SuperAdminTest extends TestCase
 
         $admin = User::factory()->create(['is_superadmin' => true]);
 
-        $this->configureWeeklyPricingTemplate(); // an active weekly business must be priced (Phase 2, T03)
+        config(['commercial_billing.prepaid_enabled' => true]); // a directly created restaurant is onboarded on PAYG only
         $response = $this->actingAs($admin)
             ->postJson('/api/v1/superadmin/businesses', [
                 'name' => 'John Owner',
