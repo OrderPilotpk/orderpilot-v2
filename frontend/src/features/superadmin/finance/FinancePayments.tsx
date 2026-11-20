@@ -199,8 +199,7 @@ function FinancePaymentsContent({
 
   return <div className="space-y-5">
     <header>
-      <p className="text-xs font-bold uppercase tracking-[.18em] text-emerald-600">Platform Finance</p>
-      <h1 className="mt-1 text-2xl font-bold text-slate-900">Weekly Payments</h1>
+      <h3 className="text-base font-semibold text-slate-900">Weekly payment claims</h3>
       <p className="mt-1 text-sm text-slate-500" data-testid="weekly-payments-scope">Payments restaurants on legacy weekly billing submit against their weekly bills, for manual verification. Prepaid wallet top-ups are reviewed separately in Wallet Top-ups.</p>
       <p className="mt-3 flex gap-2 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900"><ShieldCheck className="h-4 w-4 shrink-0" />Submitted proof is evidence only. Verify only after confirming the money in OrderPilot&apos;s receiving account.</p>
     </header>

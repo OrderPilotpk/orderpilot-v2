@@ -1,23 +1,15 @@
-import { Fragment, useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useSearchParams } from 'react-router-dom';
 import {
   AlertCircle,
-  ArrowRight,
   Bell,
   Calendar,
   CheckCircle2,
-  ChevronDown,
-  ChevronUp,
-  FileText,
-  History,
   Info,
   Percent,
   RefreshCw,
   Save,
-  Shield,
   Sliders,
-  Wallet,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { Badge } from '../../../components/ui/badge';
@@ -27,23 +19,12 @@ import { Input } from '../../../components/ui/input';
 import { Skeleton } from '../../../components/ui/skeleton';
 import { Switch } from '../../../components/ui/switch';
 import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '../../../components/ui/table';
-import {
   basisPointsToPercentString,
   commercialBillingAdminApi,
   percentToBasisPoints,
   type CommercialPlatformPolicy,
-  type CommercialPolicyAuditRow,
   type UpdateCommercialPlatformPolicyPayload,
 } from '../api/commercialBillingAdminApi';
-import { PaygPricingSection } from './PaygPricingSection';
-import { ReceivingAccountsSection } from './ReceivingAccountsSection';
 
 const BILLABLE_SOURCE_OPTIONS = [
   { id: 'whatsapp_ai', label: 'WhatsApp AI', description: 'Orders received and processed via WhatsApp AI bot' },
@@ -57,57 +38,9 @@ const ELIGIBLE_COMPONENT_OPTIONS = [
   { id: 'total', label: 'Order Total', description: 'Entire order total (cannot combine with Items or Delivery)' },
 ] as const;
 
-function translateAuditAction(action: string): string {
-  switch (action) {
-    case 'policy_updated':
-      return 'Billing policy updated';
-    case 'payg_pricing_changed':
-      return 'PAYG pricing updated';
-    case 'receiving_account_created':
-      return 'Receiving account added';
-    case 'receiving_account_updated':
-      return 'Receiving account updated';
-    case 'receiving_account_deactivated':
-      return 'Receiving account disabled';
-    case 'receiving_account_reactivated':
-      return 'Receiving account enabled';
-    default:
-      return action.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
-  }
-}
-
-function formatAuditTimestamp(isoString: string): string {
-  try {
-    const date = new Date(isoString);
-    if (isNaN(date.getTime())) return isoString;
-    return date.toLocaleString('en-US', {
-      month: 'short',
-      day: 'numeric',
-      year: 'numeric',
-      hour: '2-digit',
-      minute: '2-digit',
-    });
-  } catch {
-    return isoString;
-  }
-}
-
-/** A short heading that groups the Setup cards by the billing type they apply to. */
-function SetupGroupHeading({ title, description, testId }: { title: string; description: string; testId: string }) {
-  return (
-    <div className="border-b border-slate-200 pb-2 pt-2" data-testid={testId}>
-      <h3 className="text-sm font-bold uppercase tracking-wider text-slate-700">{title}</h3>
-      <p className="mt-0.5 text-xs text-slate-500">{description}</p>
-    </div>
-  );
-}
-
-export function FinanceSetup() {
-  const [, setSearchParams] = useSearchParams();
+/** Legacy weekly billing rules: fee template, billable sources, payment terms, PDF statements and reminders. Applies only to restaurants billed weekly. */
+export function LegacyWeeklyPolicySection() {
   const queryClient = useQueryClient();
-
-  const [auditPage, setAuditPage] = useState(1);
-  const [expandedAuditId, setExpandedAuditId] = useState<string | null>(null);
 
   // Form State
   const [ratePercentInput, setRatePercentInput] = useState<string>('');
@@ -124,11 +57,6 @@ export function FinanceSetup() {
   const policyQuery = useQuery({
     queryKey: ['commercial-setup-policy'],
     queryFn: () => commercialBillingAdminApi.setupPolicy(),
-  });
-
-  const auditQuery = useQuery({
-    queryKey: ['commercial-setup-audit', auditPage],
-    queryFn: () => commercialBillingAdminApi.setupAudit({ page: auditPage, per_page: 15 }),
   });
 
   // Sync form state when policy loads
@@ -328,21 +256,15 @@ export function FinanceSetup() {
   const handleRefresh = async () => {
     const isDirty = Boolean(changes?.isDirty);
     if (isDirty) {
-      await auditQuery.refetch();
       toast.info('Unsaved policy changes were preserved.');
     } else {
       const [policyRes] = await Promise.all([
         policyQuery.refetch(),
-        auditQuery.refetch(),
       ]);
       if (policyRes.data) {
         syncFormWithPolicy(policyRes.data);
       }
     }
-  };
-
-  const navigateToRestaurants = () => {
-    setSearchParams({ section: 'restaurants' });
   };
 
   if (policyQuery.isLoading) {
@@ -355,7 +277,7 @@ export function FinanceSetup() {
           </div>
           <Skeleton className="h-9 w-24" />
         </div>
-        <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+        <div className="grid grid-cols-1 gap-6 2xl:grid-cols-2">
           <Skeleton className="h-80 w-full rounded-xl" />
           <Skeleton className="h-80 w-full rounded-xl" />
         </div>
@@ -393,10 +315,9 @@ export function FinanceSetup() {
       {/* Header */}
       <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <h2 className="text-xl font-bold tracking-tight text-slate-900">Commercial Billing Setup</h2>
+          <h3 className="text-lg font-bold tracking-tight text-slate-900">Legacy weekly billing rules</h3>
           <p className="text-sm text-slate-500">
-            Settings for both ways restaurants pay OrderPilot: legacy weekly billing (fee template, weekly bills, payment terms,
-            reminders) and prepaid PAYG wallets (commission, maximum fee, minimum top-up). Receiving accounts and policy history are shared.
+            Used only for restaurants billed by weekly bills (fee template, weekly bills, payment terms, reminders). Pay-as-you-go restaurants never receive weekly bills; their commission is set under Commission Pricing.
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -404,23 +325,17 @@ export function FinanceSetup() {
             variant="outline"
             size="sm"
             onClick={handleRefresh}
-            disabled={policyQuery.isFetching || auditQuery.isFetching}
+            disabled={policyQuery.isFetching}
             className="text-xs"
           >
-            <RefreshCw className={`mr-1.5 h-3.5 w-3.5 ${(policyQuery.isFetching || auditQuery.isFetching) ? 'animate-spin' : ''}`} />
+            <RefreshCw className={`mr-1.5 h-3.5 w-3.5 ${policyQuery.isFetching ? 'animate-spin' : ''}`} />
             Refresh
           </Button>
         </div>
       </div>
 
-      <SetupGroupHeading
-        testId="setup-group-weekly"
-        title="Legacy Weekly Billing"
-        description="Applies to restaurants billed by weekly bills. Prepaid PAYG restaurants never receive weekly bills, and new prepaid restaurants are priced from the PAYG terms below instead of this template."
-      />
-
       {/* Main Grid: Policy Configuration */}
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+      <div className="grid grid-cols-1 gap-6 2xl:grid-cols-2">
         {/* SECTION A: Commercial Billing Rules */}
         <Card className="border-slate-200/80 shadow-xs">
           <CardHeader className="pb-4">
@@ -479,7 +394,7 @@ export function FinanceSetup() {
               <label className="text-xs font-semibold text-slate-700 uppercase tracking-wider">
                 Billable Order Sources
               </label>
-              <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+              <div className="grid grid-cols-1 gap-2 md:grid-cols-3">
                 {BILLABLE_SOURCE_OPTIONS.map((source) => {
                   const checked = billableSources.includes(source.id);
                   return (
@@ -518,7 +433,7 @@ export function FinanceSetup() {
               <label className="text-xs font-semibold text-slate-700 uppercase tracking-wider">
                 Fee Applies To
               </label>
-              <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+              <div className="grid grid-cols-1 gap-2 md:grid-cols-3">
                 {ELIGIBLE_COMPONENT_OPTIONS.map((comp) => {
                   const checked = eligibleComponents.includes(comp.id);
                   return (
@@ -820,216 +735,6 @@ export function FinanceSetup() {
               </div>
             </div>
           </div>
-        </CardContent>
-      </Card>
-
-      <SetupGroupHeading
-        testId="setup-group-prepaid"
-        title="Prepaid PAYG Billing"
-        description="Applies to prepaid restaurants: fees are charged to their wallet as orders complete. Wallet top-ups are restaurant funds, not OrderPilot revenue."
-      />
-
-      {/* SECTION: Prepaid PAYG pricing and minimum top-up (versioned) */}
-      <PaygPricingSection />
-
-      <SetupGroupHeading
-        testId="setup-group-shared"
-        title="Shared by Both Billing Types"
-        description="Receiving accounts, account protection and the policy history serve weekly and prepaid restaurants alike."
-      />
-
-      {/* SECTION: OrderPilot Receiving Accounts */}
-      <ReceivingAccountsSection />
-
-      {/* Account Limits Informational Card */}
-      <Card className="border-slate-200/80 bg-slate-50/40">
-        <CardHeader className="pb-3">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <Shield className="h-5 w-5 text-slate-700" />
-              <CardTitle className="text-sm font-semibold text-slate-900">Account Limits & Collection Protection</CardTitle>
-            </div>
-            <Badge variant="outline" className="text-[11px] text-slate-600">Per-Restaurant</Badge>
-          </div>
-          <CardDescription className="text-xs text-slate-500 mt-1">
-            Account exposure limits and ordering restriction thresholds are configured per restaurant from Restaurant Billing.
-            Exposure counts weekly-billing debt only (unpaid weekly bills and fees not yet on a bill); fees already collected from a prepaid wallet are never exposure.
-          </CardDescription>
-        </CardHeader>
-        <CardContent className="pt-0">
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={navigateToRestaurants}
-            className="text-xs font-medium text-slate-800 bg-white hover:bg-slate-100"
-          >
-            Open Restaurant Billing
-            <ArrowRight className="ml-1.5 h-3.5 w-3.5" />
-          </Button>
-        </CardContent>
-      </Card>
-
-      {/* SECTION D: Policy History */}
-      <Card className="border-slate-200/80 shadow-xs" data-testid="finance-setup-audit-section">
-        <CardHeader className="pb-4">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <History className="h-5 w-5 text-slate-700" />
-              <CardTitle className="text-base font-semibold text-slate-900">Policy History</CardTitle>
-            </div>
-            <Badge variant="outline" className="text-xs font-mono">
-              {auditQuery.data?.meta?.total ?? 0} {auditQuery.data?.meta?.total === 1 ? 'record' : 'records'}
-            </Badge>
-          </div>
-          <CardDescription className="text-xs text-slate-500 mt-1">
-            Immutable audit trail of changes made to platform billing settings, prepaid PAYG pricing and receiving accounts.
-          </CardDescription>
-        </CardHeader>
-        <CardContent className="space-y-4">
-          {auditQuery.isLoading ? (
-            <div className="space-y-2 py-4">
-              <Skeleton className="h-8 w-full" />
-              <Skeleton className="h-8 w-full" />
-              <Skeleton className="h-8 w-full" />
-            </div>
-          ) : auditQuery.isError ? (
-            <div className="rounded-lg border border-rose-200 bg-rose-50/40 p-4 text-center">
-              <p className="text-xs text-rose-700 font-medium mb-2">Failed to load policy history.</p>
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => auditQuery.refetch()}
-                className="text-xs border-rose-300 text-rose-700"
-              >
-                Retry
-              </Button>
-            </div>
-          ) : (auditQuery.data?.data?.length ?? 0) === 0 ? (
-            <div className="py-8 text-center rounded-lg border border-dashed border-slate-200">
-              <FileText className="mx-auto h-8 w-8 text-slate-300 mb-2" />
-              <p className="text-sm font-medium text-slate-700">No policy history recorded yet</p>
-              <p className="text-xs text-slate-500 mt-0.5">Modifications to platform settings will appear here automatically.</p>
-            </div>
-          ) : (
-            <div className="overflow-x-auto rounded-lg border border-slate-200/80">
-              <Table>
-                <TableHeader className="bg-slate-50/80">
-                  <TableRow>
-                    <TableHead className="w-[180px] text-xs font-semibold text-slate-700">Action</TableHead>
-                    <TableHead className="w-[180px] text-xs font-semibold text-slate-700">Changed By</TableHead>
-                    <TableHead className="text-xs font-semibold text-slate-700">Reason</TableHead>
-                    <TableHead className="w-[160px] text-xs font-semibold text-slate-700">When</TableHead>
-                    <TableHead className="w-[80px] text-xs font-semibold text-slate-700 text-right">Details</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {auditQuery.data?.data?.map((row: CommercialPolicyAuditRow) => {
-                    const isExpanded = expandedAuditId === row.id;
-                    const actorDisplay = row.actor?.name || row.actor?.email || 'System / unavailable';
-
-                    return (
-                      <Fragment key={row.id}>
-                        <TableRow className="hover:bg-slate-50/50">
-                          <TableCell className="text-xs font-semibold text-slate-900">
-                            <Badge variant="outline" className="text-[11px] font-medium bg-slate-50 text-slate-800 border-slate-200">
-                              {translateAuditAction(row.action)}
-                            </Badge>
-                          </TableCell>
-                          <TableCell className="text-xs text-slate-700">
-                            <span className="font-medium text-slate-900">{actorDisplay}</span>
-                            {row.actor?.email && row.actor.name && (
-                              <span className="block text-[11px] text-slate-400 font-mono">{row.actor.email}</span>
-                            )}
-                          </TableCell>
-                          <TableCell className="text-xs text-slate-600 max-w-md">
-                            <span className="line-clamp-2">{row.reason || '—'}</span>
-                          </TableCell>
-                          <TableCell className="text-xs text-slate-500 font-mono">
-                            {formatAuditTimestamp(row.created_at)}
-                          </TableCell>
-                          <TableCell className="text-right">
-                            {(row.before || row.after) ? (
-                              <Button
-                                variant="ghost"
-                                size="sm"
-                                onClick={() => setExpandedAuditId(isExpanded ? null : row.id)}
-                                className="h-7 w-7 p-0 text-slate-500 hover:text-slate-900"
-                              >
-                                {isExpanded ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
-                              </Button>
-                            ) : (
-                              <span className="text-slate-300 text-xs">—</span>
-                            )}
-                          </TableCell>
-                        </TableRow>
-                        {isExpanded && (
-                          <TableRow className="bg-slate-50/70 border-t-0">
-                            <TableCell colSpan={5} className="p-3">
-                              <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs bg-white rounded-lg border border-slate-200 p-3">
-                                <div>
-                                  <span className="text-[10px] font-semibold text-slate-500 uppercase tracking-wider block mb-1">
-                                    Previous State (Before)
-                                  </span>
-                                  {row.before ? (
-                                    <pre className="p-2 rounded bg-slate-50 font-mono text-[11px] text-slate-700 overflow-x-auto">
-                                      {JSON.stringify(row.before, null, 2)}
-                                    </pre>
-                                  ) : (
-                                    <span className="text-slate-400 italic">None</span>
-                                  )}
-                                </div>
-                                <div>
-                                  <span className="text-[10px] font-semibold text-slate-500 uppercase tracking-wider block mb-1">
-                                    New State (After)
-                                  </span>
-                                  {row.after ? (
-                                    <pre className="p-2 rounded bg-slate-50 font-mono text-[11px] text-slate-700 overflow-x-auto">
-                                      {JSON.stringify(row.after, null, 2)}
-                                    </pre>
-                                  ) : (
-                                    <span className="text-slate-400 italic">None</span>
-                                  )}
-                                </div>
-                              </div>
-                            </TableCell>
-                          </TableRow>
-                        )}
-                      </Fragment>
-                    );
-                  })}
-                </TableBody>
-              </Table>
-            </div>
-          )}
-
-          {/* Pagination */}
-          {auditQuery.data?.meta && auditQuery.data.meta.last_page > 1 && (
-            <div className="flex items-center justify-between pt-2">
-              <span className="text-xs text-slate-500">
-                Page {auditQuery.data.meta.current_page} of {auditQuery.data.meta.last_page} ({auditQuery.data.meta.total} total)
-              </span>
-              <div className="flex items-center gap-2">
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => setAuditPage((p) => Math.max(1, p - 1))}
-                  disabled={auditPage <= 1 || auditQuery.isFetching}
-                  className="text-xs"
-                >
-                  Previous
-                </Button>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => setAuditPage((p) => Math.min(auditQuery.data?.meta?.last_page || 1, p + 1))}
-                  disabled={auditPage >= (auditQuery.data?.meta?.last_page || 1) || auditQuery.isFetching}
-                  className="text-xs"
-                >
-                  Next
-                </Button>
-              </div>
-            </div>
-          )}
         </CardContent>
       </Card>
     </div>

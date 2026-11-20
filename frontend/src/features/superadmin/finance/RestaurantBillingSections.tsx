@@ -1,26 +1,13 @@
 import React, { useState, useMemo } from 'react';
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { useQuery, useMutation } from '@tanstack/react-query';
 import {
-  AlertCircle,
-  ArrowRight,
   ArrowUpRight,
-  CheckCircle2,
   Clock,
-  ExternalLink,
   Eye,
-  FileText,
   History,
   Info,
   Loader2,
-  Percent,
-  Receipt,
-  RefreshCw,
   Search,
-  Settings,
-  ShieldAlert,
-  Wallet,
-  X,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { Badge } from '../../../components/ui/badge';
@@ -35,259 +22,22 @@ import {
 } from '../../../components/ui/dialog';
 import { Input } from '../../../components/ui/input';
 import {
-  Sheet,
-  SheetContent,
-  SheetDescription,
-  SheetHeader,
-  SheetTitle,
-} from '../../../components/ui/sheet';
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '../../../components/ui/tabs';
-import { Skeleton } from '../../../components/ui/skeleton';
-import {
   commercialBillingAdminApi,
   percentToBasisPoints,
   parseDecimalToMinor,
-  type CommercialBusiness,
   type BusinessDetailResponse,
   type BusinessDetailOverview,
   type CommercialAccountLimitPayload,
-  type OrderEntry,
-  type OrderDetail,
-  type Statement,
-  type PricingVersion,
-  type CommercialPayment,
 } from '../api/commercialBillingAdminApi';
-import { CommercialOrderDrawer } from '../components/CommercialOrderDrawer';
 import {
   AccountProtectionOverviewCard,
   AccountProtectionSettingsSection,
 } from './AccountProtectionSection';
-import { WeeklyBillDetailDialog } from './WeeklyBillDetailDialog';
-import { getFinancePeriodRange } from './financePeriod';
-import { PrepaidRestaurantPanel } from './payg/PrepaidRestaurantPanel';
-import { BillingModeBadge, RestaurantWalletTab, WalletPositionCards } from './RestaurantWalletTab';
-
-interface RestaurantBillingDetailSheetProps {
-  businessId: string | null;
-  onClose: () => void;
-}
-
-export function RestaurantBillingDetailSheet({ businessId, onClose }: RestaurantBillingDetailSheetProps) {
-  const navigate = useNavigate();
-  const [searchParams, setSearchParams] = useSearchParams();
-  const queryClient = useQueryClient();
-
-  const activeTab = searchParams.get('detail_tab') || 'overview';
-
-  const handleTabChange = (tab: string) => {
-    const next = new URLSearchParams(searchParams);
-    next.set('detail_tab', tab);
-    setSearchParams(next, { replace: true });
-  };
-
-  const businessQuery = useQuery({
-    queryKey: ['admin-commercial-business', businessId],
-    queryFn: () => commercialBillingAdminApi.business(businessId!),
-    enabled: !!businessId,
-  });
-
-  const accountLimitQuery = useQuery({
-    queryKey: ['admin-commercial-account-limit', businessId],
-    queryFn: () => commercialBillingAdminApi.accountLimit(businessId!),
-    enabled: !!businessId,
-  });
-
-  const businessData = businessQuery.data;
-
-  // Billing mode + wallet position (read-only). Shared query key with the Wallet tab, so it is fetched once.
-  const walletQuery = useQuery({
-    queryKey: ['admin-restaurant-wallet', businessId],
-    queryFn: () => commercialBillingAdminApi.restaurantWallet(businessId!),
-    enabled: !!businessId,
-  });
-  const walletData = walletQuery.data;
-
-  // The Restaurant Billing activity period (URL period/start/end), so the Wallet tab's period totals match the list.
-  const periodParam = searchParams.get('period') || 'current';
-  const periodStartParam = searchParams.get('start') || '';
-  const periodEndParam = searchParams.get('end') || '';
-  const activityPeriod = useMemo(
-    () => getFinancePeriodRange(periodParam, periodStartParam, periodEndParam),
-    [periodParam, periodStartParam, periodEndParam],
-  );
-
-  // Selected Order for drawer
-  const [selectedOrderId, setSelectedOrderId] = useState<string | null>(null);
-  const selectedOrderQuery = useQuery({
-    queryKey: ['admin-commercial-order', businessId, selectedOrderId],
-    queryFn: () => commercialBillingAdminApi.order(businessId!, selectedOrderId!),
-    enabled: !!businessId && !!selectedOrderId,
-  });
-
-  // Selected Weekly Bill for drawer
-  const [selectedBillId, setSelectedBillId] = useState<string | null>(null);
-  const selectedBillQuery = useQuery({
-    queryKey: ['admin-commercial-statement', businessId, selectedBillId],
-    queryFn: () => commercialBillingAdminApi.statement(businessId!, selectedBillId!),
-    enabled: !!businessId && !!selectedBillId,
-  });
-
-  if (!businessId) return null;
-
-  return (
-    <Sheet open={!!businessId} onOpenChange={(open) => !open && onClose()}>
-      <SheetContent className="w-full sm:max-w-3xl overflow-y-auto p-0 flex flex-col">
-        {/* Header */}
-        <div className="border-b border-slate-200 bg-white px-6 py-5 sticky top-0 z-10">
-          <div className="flex items-start justify-between">
-            <div>
-              <div className="flex items-center gap-2">
-                <span className="text-xs font-bold uppercase tracking-wider text-emerald-600">Restaurant Billing</span>
-                <span className="text-slate-300">·</span>
-                <span className="font-mono text-xs text-slate-500">{businessData?.business?.slug || '...'}</span>
-              </div>
-              <h2 className="mt-1 text-xl font-bold text-slate-900">
-                {businessData?.business?.name || 'Restaurant Billing Detail'}
-              </h2>
-            </div>
-            <div className="flex items-center gap-2">
-              {walletData && <BillingModeBadge mode={walletData.billing_mode} />}
-              {businessData?.overview?.free_trial?.active && (
-                <Badge variant="outline" className="border-sky-300 bg-sky-50 text-sky-700" data-testid="free-trial-badge">
-                  Free Trial &middot; {daysLeftLabel(businessData.overview.free_trial.days_remaining)}
-                </Badge>
-              )}
-              {businessData?.billing_status && (
-                <Badge
-                  variant={businessData.billing_status === 'active' ? 'outline' : 'secondary'}
-                  className={businessData.billing_status === 'active' ? 'border-emerald-300 bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-600'}
-                >
-                  {businessData.billing_status === 'active' ? 'Billing Active' : 'Billing Paused'}
-                </Badge>
-              )}
-            </div>
-          </div>
-
-          <Tabs value={activeTab} onValueChange={handleTabChange} className="mt-4">
-            <TabsList className="h-auto w-full flex-wrap justify-start bg-slate-100/90">
-              <TabsTrigger value="overview" className="text-xs font-medium">Overview</TabsTrigger>
-              <TabsTrigger value="orders" className="text-xs font-medium">Orders</TabsTrigger>
-              <TabsTrigger value="bills" className="text-xs font-medium">Weekly Bills</TabsTrigger>
-              <TabsTrigger value="payments" className="text-xs font-medium">Payments</TabsTrigger>
-              <TabsTrigger value="wallet" className="text-xs font-medium">Wallet</TabsTrigger>
-              {/* Kept mounted while the wallet loads (and when it is the open tab): a Radix tab list focuses its first trigger when the sheet
-                  opens and would otherwise switch a deep link to the PAYG tab back to Overview before the wallet answers. */}
-              {(walletData?.is_prepaid || activeTab === 'payg') && <TabsTrigger value="payg" className="text-xs font-medium">PAYG</TabsTrigger>}
-              <TabsTrigger value="settings" className="text-xs font-medium">Settings</TabsTrigger>
-            </TabsList>
-          </Tabs>
-        </div>
-
-        {/* Tab Contents */}
-        <div className="flex-1 p-6">
-          {businessQuery.isLoading ? (
-            <div className="space-y-4">
-              <Skeleton className="h-24 w-full rounded-xl" />
-              <div className="grid grid-cols-2 gap-4">
-                <Skeleton className="h-20 w-full rounded-xl" />
-                <Skeleton className="h-20 w-full rounded-xl" />
-              </div>
-            </div>
-          ) : businessQuery.isError ? (
-            <div className="rounded-xl border border-rose-200 bg-rose-50 p-6 text-center text-rose-700">
-              <AlertCircle className="mx-auto h-8 w-8 mb-2" />
-              <p className="font-semibold">Failed to load restaurant billing details</p>
-              <Button variant="outline" size="sm" onClick={() => businessQuery.refetch()} className="mt-3">
-                <RefreshCw className="mr-2 h-4 w-4" /> Retry
-              </Button>
-            </div>
-          ) : (
-            <>
-              {businessData?.overview?.free_trial?.active && (
-                <FreeTrialNotice
-                  freeTrial={businessData.overview.free_trial}
-                  feeRatePercent={businessData.overview.current_fee_rate?.configured ? businessData.overview.current_fee_rate.percent : null}
-                />
-              )}
-              {activeTab === 'overview' && walletData?.is_prepaid && (
-                <div className="mb-6 space-y-2" data-testid="overview-wallet-position">
-                  <div className="text-xs font-semibold uppercase tracking-wider text-slate-500">Prepaid wallet</div>
-                  <WalletPositionCards wallet={walletData.wallet} />
-                </div>
-              )}
-              {activeTab === 'overview' && businessData && (
-                <DetailOverviewTab
-                  data={businessData}
-                  accountLimitQuery={accountLimitQuery}
-                />
-              )}
-              {activeTab === 'orders' && (
-                <DetailOrdersTab
-                  businessId={businessId}
-                  onSelectOrder={(id) => setSelectedOrderId(id)}
-                  onFreeTrial={Boolean(businessData?.overview?.free_trial?.active)}
-                />
-              )}
-              {activeTab === 'bills' && (
-                <DetailWeeklyBillsTab
-                  businessId={businessId}
-                  onSelectBill={(id) => setSelectedBillId(id)}
-                />
-              )}
-              {activeTab === 'payments' && (
-                <DetailPaymentsTab
-                  businessId={businessId}
-                  onNavigateToFinancePayments={() => {
-                    onClose();
-                    navigate(`/admin/finance?section=payments&business_id=${businessId}`);
-                  }}
-                />
-              )}
-              {activeTab === 'payg' && walletData?.is_prepaid !== false && <PrepaidRestaurantPanel businessId={businessId} />}
-              {activeTab === 'payg' && walletData?.is_prepaid === false && (
-                <p className="rounded-xl border border-dashed border-slate-200 p-6 text-center text-sm text-slate-500" data-testid="payg-tab-legacy">This restaurant is on legacy weekly billing and has no pay-as-you-go wallet.</p>
-              )}
-              {activeTab === 'wallet' && <RestaurantWalletTab businessId={businessId} period={activityPeriod} />}
-              {activeTab === 'settings' && businessData && (
-                <DetailSettingsTab
-                  businessId={businessId}
-                  data={businessData}
-                  accountLimitQuery={accountLimitQuery}
-                  onUpdateSuccess={() => {
-                    businessQuery.refetch();
-                    accountLimitQuery.refetch();
-                    queryClient.invalidateQueries({ queryKey: ['admin-commercial-businesses'] });
-                  }}
-                />
-              )}
-            </>
-          )}
-        </div>
-
-        {/* Order Details Drawer */}
-        {selectedOrderId && selectedOrderQuery.data && (
-          <CommercialOrderDrawer
-            order={selectedOrderQuery.data}
-            onClose={() => setSelectedOrderId(null)}
-          />
-        )}
-
-        {/* Weekly Bill Details Dialog */}
-        {selectedBillId && selectedBillQuery.data && (
-          <WeeklyBillDetailDialog
-            statement={selectedBillQuery.data}
-            onClose={() => setSelectedBillId(null)}
-          />
-        )}
-      </SheetContent>
-    </Sheet>
-  );
-}
 
 // ==========================================
 // 1. DETAIL OVERVIEW TAB
 // ==========================================
-function DetailOverviewTab({
+export function DetailOverviewTab({
   data,
   accountLimitQuery,
 }: {
@@ -438,7 +188,7 @@ export function FreeTrialNotice({ freeTrial, feeRatePercent }: { freeTrial: Free
 // ==========================================
 // 2. DETAIL ORDERS TAB
 // ==========================================
-function DetailOrdersTab({
+export function DetailOrdersTab({
   businessId,
   onSelectOrder,
   onFreeTrial = false,
@@ -614,7 +364,7 @@ function DetailOrdersTab({
 // ==========================================
 // 3. DETAIL WEEKLY BILLS TAB
 // ==========================================
-function DetailWeeklyBillsTab({
+export function DetailWeeklyBillsTab({
   businessId,
   onSelectBill,
 }: {
@@ -782,7 +532,7 @@ function DetailWeeklyBillsTab({
 // ==========================================
 // 4. DETAIL PAYMENTS TAB
 // ==========================================
-function DetailPaymentsTab({
+export function DetailPaymentsTab({
   businessId,
   onNavigateToFinancePayments,
 }: {
@@ -915,13 +665,16 @@ function DetailPaymentsTab({
 // ==========================================
 // 5. DETAIL SETTINGS TAB
 // ==========================================
-function DetailSettingsTab({
+export function DetailSettingsTab({
   businessId,
   data,
   accountLimitQuery,
   onUpdateSuccess,
+  omitHistory = false,
 }: {
   businessId: string;
+  /** The profile page shows the fee-rate history in its own Pricing section. */
+  omitHistory?: boolean;
   data: BusinessDetailResponse;
   accountLimitQuery: {
     data?: CommercialAccountLimitPayload;
@@ -1161,6 +914,7 @@ function DetailSettingsTab({
       </div>
 
       {/* 3. Fee Rate History (Pricing Versions) */}
+      {!omitHistory && (
       <div className="rounded-xl border border-slate-200 bg-white p-5">
         <h4 className="text-sm font-semibold text-slate-900">Fee Rate History</h4>
         <p className="text-xs text-slate-500 mb-4">Historical audit record of all pricing policies applied to this restaurant.</p>
@@ -1216,6 +970,7 @@ function DetailSettingsTab({
           </table>
         </div>
       </div>
+      )}
 
       {/* 4. Account Limit & Collection Protection Section */}
       <AccountProtectionSettingsSection

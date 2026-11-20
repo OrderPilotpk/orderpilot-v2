@@ -4,9 +4,17 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { MemoryRouter, useLocation, useNavigate } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
-import { FinanceRestaurantBilling } from '../features/superadmin/finance/FinanceRestaurantBilling';
+import { RestaurantFinanceProfile } from '../features/superadmin/finance/profile/RestaurantFinanceProfile';
 import { commercialBillingAdminApi } from '../features/superadmin/api/commercialBillingAdminApi';
 
+// The pay-as-you-go read-model sections are covered by phase9SuperAdminPayg; here only the period and the wallet totals matter.
+vi.mock('../features/superadmin/finance/payg/PrepaidRestaurantPanel', () => {
+  const stub = (id: string) => () => <div data-testid={`stub-${id}`} />;
+  return {
+    WalletPositionSection: stub('position'), CommissionTermsCard: stub('terms'), AccessSection: stub('access'), FeaturesSection: stub('features'),
+    WhatsAppSection: stub('whatsapp'), ContributionSection: stub('contribution'), HistorySection: stub('history'),
+  };
+});
 vi.mock('sonner', () => ({ toast: { info: vi.fn(), success: vi.fn(), error: vi.fn() } }));
 vi.mock('../features/superadmin/api/commercialBillingAdminApi', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../features/superadmin/api/commercialBillingAdminApi')>();
@@ -53,21 +61,16 @@ const params = () => new URLSearchParams(location.search);
 function wrap(entry: string) {
   return render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-      <MemoryRouter initialEntries={[entry]}><Probe /><FinanceRestaurantBilling /></MemoryRouter>
+      <MemoryRouter initialEntries={[entry]}><Probe /><RestaurantFinanceProfile businessId="biz-1" /></MemoryRouter>
     </QueryClientProvider>,
   );
 }
 
-const lastListPeriod = () => {
-  const filters = api.businesses.mock.calls.at(-1)?.[0] ?? {};
-  return { period_start: filters.period_start, period_end: filters.period_end };
-};
 const lastWalletPeriod = () => api.restaurantWalletSummary.mock.calls.at(-1)?.[1];
 const walletTopUps = () => screen.getByTestId('wallet-period-topups').textContent;
 
 beforeEach(() => {
   vi.clearAllMocks();
-  api.businesses.mockImplementation((async (filters: { period_start?: string }) => ({ data: [row(feeFor[filters.period_start ?? ''] ?? 0)], meta: meta(1) })) as never);
   api.business.mockResolvedValue({
     business: { id: 'biz-1', name: 'Karachi Biryani', slug: 'karachi-biryani', currency: 'PKR' }, billing_status: 'active',
     overview: { period: { start: CURRENT.period_start, end: CURRENT.period_end, label: 'This month' }, orders_handled: 0 },
@@ -90,31 +93,26 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 
-const RESTAURANT_WALLET = '/admin/finance?section=restaurants&business_id=biz-1&detail_tab=wallet';
+const RESTAURANT_WALLET = '/admin/finance/restaurants/biz-1';
 
-describe('Restaurant Billing period selector', () => {
-  it('Previous Month changes the list metrics and the open restaurant\'s wallet totals, keeping the restaurant open', async () => {
+describe('Restaurant profile activity period', () => {
+  it('Previous Month changes the wallet totals of the open restaurant', async () => {
     wrap(RESTAURANT_WALLET);
     await waitFor(() => expect(walletTopUps()).toBe('Rs. 1000.00'));
-    expect(lastListPeriod()).toEqual(CURRENT);
-    expect(screen.getAllByText('Rs. 111.00').length).toBeGreaterThan(0);
+    expect(lastWalletPeriod()).toEqual(CURRENT);
 
     fireEvent.click(screen.getByText('Previous Month'));
 
     await waitFor(() => expect(walletTopUps()).toBe('Rs. 2000.00'));
     expect(lastWalletPeriod()).toEqual(PREVIOUS);
-    await waitFor(() => expect(lastListPeriod()).toEqual(PREVIOUS));
-    await waitFor(() => expect(screen.getAllByText('Rs. 222.00').length).toBeGreaterThan(0));
     expect(screen.getByTestId('restaurant-billing-period-label').textContent).toContain('Previous Month');
 
     expect(params().get('period')).toBe('previous');
-    expect(params().get('business_id')).toBe('biz-1');
-    expect(params().get('detail_tab')).toBe('wallet');
-    expect(params().get('section')).toBe('restaurants');
+    expect(location.pathname).toBe('/admin/finance/restaurants/biz-1');
     expect(screen.getByTestId('restaurant-wallet-tab')).toBeTruthy();
   });
 
-  it('a custom range applies its inclusive end date as the exclusive UTC end, to the list and the wallet totals', async () => {
+  it('a custom range applies its inclusive end date as the exclusive UTC end to the wallet totals', async () => {
     wrap(RESTAURANT_WALLET);
     await waitFor(() => expect(walletTopUps()).toBe('Rs. 1000.00'));
 
@@ -126,11 +124,10 @@ describe('Restaurant Billing period selector', () => {
 
     await waitFor(() => expect(walletTopUps()).toBe('Rs. 3000.00'));
     expect(lastWalletPeriod()).toEqual(CUSTOM);
-    await waitFor(() => expect(lastListPeriod()).toEqual(CUSTOM));
     expect(screen.getByTestId('restaurant-billing-period-label').textContent).toBe('2026-08-05 to 2026-08-20');
     expect(screen.getByTestId('wallet-period-label').textContent).toBe('2026-08-05 to 2026-08-20');
     expect([params().get('period'), params().get('start'), params().get('end')]).toEqual(['custom', '2026-08-05', '2026-08-20']);
-    expect([params().get('business_id'), params().get('detail_tab')]).toEqual(['biz-1', 'wallet']);
+    expect(location.pathname).toBe('/admin/finance/restaurants/biz-1');
   });
 
   it('rejects an incomplete or reversed custom range without changing the period', async () => {
@@ -165,7 +162,6 @@ describe('Restaurant Billing period selector', () => {
     act(() => navigateTo(-1)); // Previous Month
     await waitFor(() => expect(walletTopUps()).toBe('Rs. 2000.00'));
     expect(params().get('period')).toBe('previous');
-    await waitFor(() => expect(lastListPeriod()).toEqual(PREVIOUS));
 
     act(() => navigateTo(-1)); // the original current month
     await waitFor(() => expect(walletTopUps()).toBe('Rs. 1000.00'));
@@ -175,15 +171,14 @@ describe('Restaurant Billing period selector', () => {
     await waitFor(() => expect(walletTopUps()).toBe('Rs. 3000.00'));
     expect((screen.getByLabelText('Period start date') as HTMLInputElement).value).toBe('2026-08-05');
     expect((screen.getByLabelText('Period end date') as HTMLInputElement).value).toBe('2026-08-20');
-    expect([params().get('business_id'), params().get('detail_tab')]).toEqual(['biz-1', 'wallet']);
+    expect(location.pathname).toBe('/admin/finance/restaurants/biz-1');
   });
 
   it('Reset returns a custom range to the current month', async () => {
-    wrap('/admin/finance?section=restaurants&period=custom&start=2026-08-05&end=2026-08-20');
-    await waitFor(() => expect(lastListPeriod()).toEqual(CUSTOM));
+    wrap('/admin/finance/restaurants/biz-1?period=custom&start=2026-08-05&end=2026-08-20');
+    await waitFor(() => expect(lastWalletPeriod()).toEqual(CUSTOM));
     fireEvent.click(screen.getByText('Reset'));
-    await waitFor(() => expect(lastListPeriod()).toEqual(CURRENT));
+    await waitFor(() => expect(lastWalletPeriod()).toEqual(CURRENT));
     expect([params().get('period'), params().get('start'), params().get('end')]).toEqual(['current', null, null]);
-    expect(params().get('section')).toBe('restaurants');
   });
 });

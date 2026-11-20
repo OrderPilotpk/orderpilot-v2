@@ -69,7 +69,7 @@ export function AdminSidebar({ onNavClick, className }: AdminSidebarProps) {
           to: '/admin/finance', label: 'Finance', icon: WalletCards,
           // Payments waiting for verification: the number shows here, and the link then opens them directly.
           badge: financeWaiting > 0 ? String(financeWaiting > 99 ? '99+' : financeWaiting) : undefined,
-          badgeTo: pendingPaymentCount > 0 ? '/admin/finance?section=payments' : '/admin/finance?section=wallet-topups',
+          badgeTo: pendingPaymentCount > 0 ? '/admin/finance?section=legacy&view=payments' : '/admin/finance?section=wallets',
         },
         {
           to: '/admin/issues', label: 'Business Issues', icon: AlertTriangle,

@@ -133,7 +133,10 @@ export function PaygPricingSection() {
   if (query.isError || !query.data || !current) {
     return (
       <Card>
-        <CardContent className="py-6 text-sm text-red-700">Could not load the PAYG pricing. Try again shortly.</CardContent>
+        <CardContent className="flex items-center justify-between gap-3 py-6 text-sm text-red-700">
+          <span>Could not load the PAYG pricing. Try again shortly.</span>
+          <Button type="button" variant="outline" size="sm" onClick={() => query.refetch()}>Retry</Button>
+        </CardContent>
       </Card>
     );
   }
@@ -143,23 +146,24 @@ export function PaygPricingSection() {
     { label: 'Commission per completed WhatsApp AI order', now: `${current.commission_percent}%`, next: proposed.bp === null ? '—' : `${basisPointsToPercentString(proposed.bp)}%` },
     { label: 'Most one order can cost', now: capLabel(current.max_fee_minor), next: cap.trim() === '' ? capLabel(current.max_fee_minor) : proposed.capMinor === null ? '—' : pkr(proposed.capMinor) },
     { label: 'Smallest wallet top-up', now: pkr(current.minimum_topup_minor), next: proposed.minMinor === null ? '—' : pkr(proposed.minMinor) },
+    { label: 'Takes effect', now: current.effective_from ? `Since ${formatWhen(current.effective_from)}` : 'Launch default', next: effective && localToIso(effective) ? formatWhen(localToIso(effective)) : 'As soon as it is saved' },
   ];
 
   return (
-    <Card className="border-slate-200/80" data-testid="payg-pricing-section">
+    <div className="space-y-5" data-testid="payg-pricing-section">
+    <Card className="border-slate-200/80" data-testid="payg-terms-now">
       <CardHeader>
         <div className="flex items-center justify-between gap-3">
           <div className="flex items-center gap-2">
             <Wallet className="h-4 w-4 text-brand-primary" />
-            <CardTitle className="text-base">Prepaid PAYG pricing</CardTitle>
+            <CardTitle className="text-base">Commission terms in force now</CardTitle>
           </div>
           <Badge variant="outline" className={view.prepaid_billing_enabled ? 'border-emerald-300 text-emerald-700' : 'border-amber-300 text-amber-700'}>
             {view.prepaid_billing_enabled ? 'Prepaid billing is ON' : 'Prepaid billing is OFF'}
           </Badge>
         </div>
         <CardDescription>
-          Every change is saved as a new version with a reason and a start time. Earlier versions, wallet entries and orders already accepted never change.
-          {!view.prepaid_billing_enabled && ' Prepaid billing is switched off, so no restaurant is billed from these terms yet; weekly billing is unaffected.'}
+          The platform terms for pay-as-you-go restaurants. {!view.prepaid_billing_enabled && ' Prepaid billing is switched off, so no restaurant is billed from these terms yet; weekly billing is unaffected.'}
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-5">
@@ -191,6 +195,21 @@ export function PaygPricingSection() {
           </div>
         )}
 
+        <p className="rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs text-slate-600" data-testid="payg-override-note">
+          Terms agreed for one restaurant (for example a special rate or per-order maximum) are managed on that restaurant&apos;s profile under Restaurants.
+          Changing the platform terms here never overwrites them.
+        </p>
+      </CardContent>
+    </Card>
+
+    <Card className="border-slate-200/80" data-testid="payg-terms-change">
+      <CardHeader>
+        <CardTitle className="text-base">Set new terms</CardTitle>
+        <CardDescription>
+          Every change is saved as a new version with a reason and a start time. Earlier versions, wallet entries and orders already accepted never change.
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="space-y-5">
         <div className="grid gap-3 sm:grid-cols-3">
           <label className="space-y-1 text-xs font-medium text-slate-700">
             New commission (%)
@@ -269,8 +288,16 @@ export function PaygPricingSection() {
           </div>
         )}
 
+      </CardContent>
+    </Card>
+
+    <Card className="border-slate-200/80" data-testid="payg-terms-history">
+      <CardHeader>
+        <CardTitle className="text-base">Version history</CardTitle>
+        <CardDescription>Newest first. Orders keep the terms they were accepted under.</CardDescription>
+      </CardHeader>
+      <CardContent>
         <div>
-          <h4 className="mb-2 text-sm font-semibold text-slate-800">Version history</h4>
           <Table>
             <TableHeader>
               <TableRow>
@@ -300,5 +327,6 @@ export function PaygPricingSection() {
         </div>
       </CardContent>
     </Card>
+    </div>
   );
 }

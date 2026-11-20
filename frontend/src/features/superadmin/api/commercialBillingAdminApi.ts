@@ -479,7 +479,7 @@ export interface RestaurantWalletTransaction {
   created_at: string | null;
 }
 
-export interface WalletTopUpFilters { business_id?: string; status?: WalletTopUpStatus | ''; search?: string; page?: number; per_page?: number }
+export interface WalletTopUpFilters { business_id?: string; status?: WalletTopUpStatus | ''; payment_method?: string; search?: string; page?: number; per_page?: number }
 
 const WALLET_TOPUPS = '/superadmin/commercial-billing/wallet-topups';
 

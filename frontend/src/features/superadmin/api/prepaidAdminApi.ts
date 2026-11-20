@@ -157,6 +157,8 @@ export interface CatalogView {
 export interface WhatsAppNumberAdmin {
   phone_number_id: string; delivered: number; free: number; billable: number; unknown_pricing: number; conflicting_pricing: number; failed_not_delivered: number;
   owners_seen: string[];
+  /** Delivered messages by Meta pricing category (service, utility, ...). Optional: older payloads omit it. */
+  delivered_by_category?: Record<string, number>;
   months: Record<string, { allowance_limit: number; service_delivered: number; allowance_used: number; allowance_remaining: number; evidence_complete: boolean }>;
   cost: { by_currency: Record<string, string>; estimated_complete: boolean; unresolved_market: number; unresolved_category: number; unresolved_rate: number };
 }
@@ -174,6 +176,15 @@ export interface WhatsAppUsageAdmin {
     unknown_owner_undetermined_messages: number;
     unresolved_messages: number;
   };
+}
+
+/** GET whatsapp-usage: every restaurant with captured usage in the period (restaurants with none are absent, never zero-filled). */
+export interface WhatsAppUsageIndex {
+  period: { start: string; end: string; semantics: string };
+  basis: 'estimated';
+  invoice_verified: false;
+  evidence_coverage: WhatsAppUsageAdmin['usage']['evidence_coverage'];
+  restaurants: Array<WhatsAppUsageAdmin['usage'] & { business: { id: string; name: string | null } }>;
 }
 
 export interface ContributionView {
@@ -229,6 +240,10 @@ export const prepaidAdminApi = {
 
   whatsappUsage: async (businessId: string, period?: { start: string; end: string }): Promise<WhatsAppUsageAdmin> =>
     (await apiClient<{ data: WhatsAppUsageAdmin }>(`${BASE}/whatsapp-usage/businesses/${businessId}?${qs({ period_start: period?.start, period_end: period?.end })}`)).data,
+
+  /** Read-only, one request per UTC month (server caps a period at 366 days, returns every restaurant with usage, no pagination). */
+  whatsappUsageIndex: async (period: { start: string; end: string }): Promise<WhatsAppUsageIndex> =>
+    (await apiClient<{ data: WhatsAppUsageIndex }>(`${BASE}/whatsapp-usage?${qs({ period_start: period.start, period_end: period.end })}`)).data,
 
   contribution: async (businessId: string): Promise<ContributionView> =>
     (await apiClient<{ data: ContributionView }>(`${BASE}/contribution/businesses/${businessId}`)).data,

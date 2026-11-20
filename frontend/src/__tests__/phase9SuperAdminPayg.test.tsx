@@ -37,13 +37,11 @@ const api = vi.hoisted(() => ({
 const admin = vi.hoisted(() => ({ paygPricing: vi.fn() }));
 vi.mock('../features/superadmin/api/prepaidAdminApi', async (importOriginal) => ({ ...(await importOriginal<object>()), prepaidAdminApi: api }));
 vi.mock('../features/superadmin/api/commercialBillingAdminApi', async (importOriginal) => ({ ...(await importOriginal<object>()), commercialBillingAdminApi: admin }));
-vi.mock('../features/superadmin/finance/RestaurantBillingDetailSheet', () => ({ RestaurantBillingDetailSheet: ({ businessId }: { businessId: string | null }) => (businessId ? <div data-testid="sheet">sheet {businessId}</div> : null) }));
 
-import { PaygHealth } from '../features/superadmin/finance/payg/PaygHealth';
 import { PaygRestaurants } from '../features/superadmin/finance/payg/PaygRestaurants';
 import { PaygIncidents, incidentErrorMessage } from '../features/superadmin/finance/payg/PaygIncidents';
-import { PaygPricingFeatures } from '../features/superadmin/finance/payg/PaygPricingFeatures';
-import { PrepaidRestaurantPanel } from '../features/superadmin/finance/payg/PrepaidRestaurantPanel';
+import { AccessPolicySection, AddOnCatalogSection, TechnicalFlagsSection, WhatsAppRateCardSection } from '../features/superadmin/finance/payg/PaygPricingFeatures';
+import { CommissionTermsCard, HistorySection, WalletPositionSection, WhatsAppSection } from '../features/superadmin/finance/payg/PrepaidRestaurantPanel';
 import { accessText, anomalyInfo, causeLabel, rateText, trialText } from '../features/superadmin/finance/payg/paygDisplay';
 
 const overview = {
@@ -72,7 +70,7 @@ const incident = (over: Record<string, unknown> = {}) => ({
 });
 const queue = (list: unknown[]) => ({ incidents: list, pagination: { page: 1, per_page: 25, total: list.length }, outstanding_total: list.length });
 
-function Loc() { const l = useLocation(); return <div data-testid="loc">{l.search}</div>; }
+function Loc() { const l = useLocation(); return <div data-testid="loc">{l.pathname}{l.search}</div>; }
 function mount(ui: React.ReactElement, url = '/admin/finance?section=payg') {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
   return render(<QueryClientProvider client={client}><MemoryRouter initialEntries={[url]}>{ui}<Loc /></MemoryRouter></QueryClientProvider>);
@@ -97,43 +95,18 @@ describe('display helpers', () => {
   });
 });
 
-describe('PaygHealth', () => {
-  it('shows server counts, links each to its list and says what the lifecycle does', async () => {
-    api.overview.mockResolvedValue(overview);
-    const onOpen = vi.fn();
-    mount(<PaygHealth onOpen={onOpen} />);
-    expect(await screen.findByTestId('kpi-payg-total')).toHaveTextContent('12');
-    expect(screen.getByTestId('lifecycle-note')).toHaveTextContent(/nothing is restricted/i);
-    expect(screen.getByTestId('kpi-negative-total')).toHaveTextContent('250');
-    expect(screen.getByTestId('anomaly-ledger_mismatch')).toHaveAttribute('data-count', '1');
-    fireEvent.click(screen.getByRole('button', { name: 'Show restaurants: Ledger mismatch' }));
-    expect(onOpen).toHaveBeenCalledWith({ tab: 'restaurants', cohort: 'mismatch' });
-    fireEvent.click(screen.getByRole('button', { name: 'Open incident queue' }));
-    expect(onOpen).toHaveBeenCalledWith({ tab: 'incidents' });
-  });
-  it('shows an error with retry and does not render zeros', async () => {
-    api.overview.mockRejectedValueOnce(new Error('boom')).mockResolvedValue(overview);
-    mount(<PaygHealth onOpen={vi.fn()} />);
-    expect(await screen.findByTestId('error-box')).toBeInTheDocument();
-    expect(screen.queryByTestId('kpi-payg-total')).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: /retry/i }));
-    expect(await screen.findByTestId('kpi-payg-total')).toBeInTheDocument();
-  });
-});
-
 describe('PaygRestaurants', () => {
-  it('lists rows from the server, filters through the URL and opens the shared sheet', async () => {
+  it('lists rows from the server, filters through the URL and opens the restaurant profile page', async () => {
     api.restaurants.mockResolvedValue(page([row(), row({ id: 'b2', name: 'Lahore Grill', anomalies: ['ledger_mismatch'], wallet: { balance_minor: -500, reserved_minor: 0, available_minor: -500 } })]));
     mount(<PaygRestaurants />);
     expect(await screen.findAllByTestId('payg-row')).toHaveLength(2);
-    expect(screen.getAllByTestId('row-available')[1]).toHaveClass('text-rose-700');
+    expect(screen.getByTestId('row-available')).toHaveClass('text-rose-700'); // only a negative available figure is called out
     expect(screen.getByText('Ledger mismatch')).toBeInTheDocument();
     fireEvent.change(screen.getByTestId('payg-cohort'), { target: { value: 'negative' } });
     await waitFor(() => expect(api.restaurants).toHaveBeenLastCalledWith(expect.objectContaining({ cohort: 'negative', page: 1 })));
     expect(screen.getByTestId('loc')).toHaveTextContent('pcohort=negative');
-    fireEvent.click(screen.getAllByRole('button', { name: 'Open Karachi Kitchen' })[0]);
-    expect(await screen.findByTestId('sheet')).toHaveTextContent('b1');
-    expect(screen.getByTestId('loc')).toHaveTextContent('detail_tab=payg');
+    fireEvent.click((await screen.findAllByRole('button', { name: 'Open Karachi Kitchen' }))[0]); // rows reload for the new filter, never shown under the old one
+    await waitFor(() => expect(screen.getByTestId('loc')).toHaveTextContent('/admin/finance/restaurants/b1'));
   });
   it('ignores an unknown cohort in the URL, debounces search and resets the page', async () => {
     api.restaurants.mockResolvedValue(page([row()], { last_page: 3, total: 60, current_page: 2 }));
@@ -156,10 +129,10 @@ describe('PaygRestaurants', () => {
   it('exposes a labelled table and named controls', async () => {
     api.restaurants.mockResolvedValue(page([row()]));
     mount(<PaygRestaurants />);
-    const table = await screen.findByRole('table', { name: 'PAYG restaurants' });
+    const table = await screen.findByRole('table', { name: 'Pay-as-you-go restaurants' });
     expect(within(table).getAllByRole('columnheader').length).toBeGreaterThanOrEqual(7);
-    expect(screen.getByLabelText('Search by name or address')).toBeInTheDocument();
-    expect(screen.getByLabelText('Group')).toBeInTheDocument();
+    expect(screen.getByLabelText('Search restaurants')).toBeInTheDocument();
+    expect(screen.getByLabelText('Show')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /sort direction/i })).toBeInTheDocument();
   });
 });
@@ -221,41 +194,50 @@ describe('PaygIncidents', () => {
   });
 });
 
-describe('PaygPricingFeatures (read-only)', () => {
+describe('Finance Settings read-only sections', () => {
   const config = { items: [
     { key: 'COMMERCIAL_PREPAID_BILLING_ENABLED', label: 'Prepaid billing', kind: 'switch', value: false, state: 'off', note: '' },
     { key: 'COMMERCIAL_ACCESS_GRACE_HOURS', label: 'Grace length', kind: 'setting', value: null, state: 'not_configured', note: 'No default.' },
   ], facts: { addon_catalog_versions: 0, addon_catalog_versions_approved: 0, addon_skus_sellable_now: 0, meta_pass_through: 'not_implemented', automatic_addon_renewal: 'not_implemented' }, notes: ['Flags are deployment settings.'] };
-  it('shows flags, versions and rates with no way to change them', async () => {
+  it('shows the access policy in plain words, without technical names, and with no way to change it', async () => {
     api.config.mockResolvedValue(config);
-    admin.paygPricing.mockResolvedValue({ fixed_rules: { trial_commission_basis_points: 0 }, history: [{ version: 2, commission_basis_points: 250, max_fee_minor: null, minimum_topup_minor: 50_000, effective_from: '2026-10-01T00:00:00Z', status: 'current', source: 'superadmin' }] });
-    api.catalog.mockResolvedValue({ addon_purchases_enabled: false, features: [{ feature: 'ai', name: 'AI assistant', tier: 'addon' }], skus: [], versions: [] });
-    api.whatsappRates.mockResolvedValue([]);
-    mount(<PaygPricingFeatures />);
-    expect(await screen.findAllByTestId('config-item')).toHaveLength(2);
+    mount(<AccessPolicySection />);
+    const items = await screen.findAllByTestId('access-policy-item');
+    expect(items).toHaveLength(1); // only the commercial access items
+    expect(items[0]).toHaveTextContent('Grace length');
     expect(screen.getByText('Not configured')).toBeInTheDocument();
-    expect(screen.getByTestId('config-facts')).toHaveTextContent('Not implemented');
-    expect(await screen.findByTestId('pricing-table')).toHaveTextContent('v2');
-    expect(await screen.findByTestId('catalog-empty')).toHaveTextContent(/nothing is for sale/i);
-    expect(screen.getByTestId('rates-empty')).toBeInTheDocument();
-    expect(screen.getByTestId('trial-rule')).toHaveTextContent(/free trial charges/i);
+    expect(document.body.textContent).not.toMatch(/COMMERCIAL_[A-Z_]+/);
     expect(screen.queryByRole('textbox')).toBeNull();
     expect(screen.queryByRole('switch')).toBeNull();
-    expect(screen.queryByRole('checkbox')).toBeNull();
     expect(screen.queryByRole('button')).toBeNull();
+  });
+  it('keeps the technical names inside a collapsed Technical details block', async () => {
+    api.config.mockResolvedValue(config);
+    mount(<TechnicalFlagsSection />);
+    expect(await screen.findAllByTestId('config-item')).toHaveLength(2);
+    const details = screen.getByTestId('technical-details') as HTMLDetailsElement;
+    expect(details.open).toBe(false);
+    expect(details).toHaveTextContent('COMMERCIAL_PREPAID_BILLING_ENABLED');
+    expect(screen.getByTestId('config-facts')).toHaveTextContent('Not implemented');
+  });
+  it('shows an empty catalog and rate card honestly', async () => {
+    api.catalog.mockResolvedValue({ addon_purchases_enabled: false, features: [{ feature: 'ai', name: 'AI assistant', tier: 'addon' }], skus: [], versions: [] });
+    api.whatsappRates.mockResolvedValue([]);
+    mount(<><AddOnCatalogSection /><WhatsAppRateCardSection /></>);
+    expect(await screen.findByTestId('catalog-empty')).toHaveTextContent(/nothing is for sale/i);
+    expect(await screen.findByTestId('rates-empty')).toBeInTheDocument();
+    expect(screen.getByTestId('addon-switch')).toHaveTextContent('switched off');
   });
   it('degrades per section when one source fails', async () => {
     api.config.mockRejectedValue(new Error('x'));
-    admin.paygPricing.mockResolvedValue({ fixed_rules: { trial_commission_basis_points: 0 }, history: [] });
     api.catalog.mockResolvedValue({ addon_purchases_enabled: false, features: [], skus: [], versions: [] });
-    api.whatsappRates.mockResolvedValue([]);
-    mount(<PaygPricingFeatures />);
+    mount(<><AccessPolicySection /><AddOnCatalogSection /></>);
     expect(await screen.findByTestId('error-box')).toBeInTheDocument();
     expect(await screen.findByTestId('catalog-empty')).toBeInTheDocument();
   });
 });
 
-describe('PrepaidRestaurantPanel', () => {
+describe('Restaurant profile read-model sections', () => {
   const detail = (over: Record<string, unknown> = {}) => ({
     generated_at: '2026-11-14T10:00:00Z', business: { id: 'b1', name: 'K', slug: 'k', timezone: 'Asia/Karachi', approval_status: 'approved', is_active: true, suspension: null },
     billing_mode: 'prepaid_payg', is_prepaid: true, pricing: { stored_version_in_force: true, effective: { source: 'payg_global', stored: true, rate_basis_points: 250 } }, trial: { state: 'ended', started_at: null, ends_at: null },
@@ -267,7 +249,7 @@ describe('PrepaidRestaurantPanel', () => {
   });
   it('explains the balance from ledger figures and has no mutation controls', async () => {
     api.detail.mockResolvedValue(detail());
-    mount(<PrepaidRestaurantPanel businessId="b1" />);
+    mount(<WalletPositionSection businessId="b1" />);
     expect(await screen.findByTestId('wallet-balance')).toHaveTextContent('100');
     expect(screen.getByTestId('bk-total')).toHaveTextContent(screen.getByTestId('wallet-balance').textContent ?? '');
     expect(screen.getByTestId('tu-pending')).toHaveTextContent('1');
@@ -276,7 +258,7 @@ describe('PrepaidRestaurantPanel', () => {
   });
   it('raises an alert and says not to hand-correct when the wallet disagrees with the ledger', async () => {
     api.detail.mockResolvedValue(detail({ ledger: { ...detail().ledger, matches_wallet: false, derived_balance_minor: 9_000, integrity: { ok: false, issues: ['balance differs'] } } }));
-    mount(<PrepaidRestaurantPanel businessId="b1" />);
+    mount(<WalletPositionSection businessId="b1" />);
     const alert = await screen.findByTestId('mismatch-alert');
     expect(alert).toHaveAttribute('role', 'alert');
     expect(alert).toHaveTextContent(/do not correct the wallet by hand/i);
@@ -284,7 +266,7 @@ describe('PrepaidRestaurantPanel', () => {
   });
   it('states that a legacy weekly restaurant has no wallet', async () => {
     api.detail.mockResolvedValue(detail({ is_prepaid: false, billing_mode: 'legacy_weekly' }));
-    mount(<PrepaidRestaurantPanel businessId="b1" />);
+    mount(<WalletPositionSection businessId="b1" />);
     expect(await screen.findByTestId('not-payg')).toBeInTheDocument();
   });
   it('separates the WhatsApp estimate from any invoice and warns on unknown billing owners', async () => {
@@ -293,7 +275,7 @@ describe('PrepaidRestaurantPanel', () => {
       usage: { numbers: [{ phone_number_id: '123', delivered: 10, free: 4, billable: 6, unknown_pricing: 1, conflicting_pricing: 0, failed_not_delivered: 0, owners_seen: ['unknown', 'orderpilot'], months: {}, cost: { by_currency: {}, estimated_complete: false, unresolved_market: 0, unresolved_category: 0, unresolved_rate: 1 } }],
         evidence_coverage: { status: 'partial', complete: false }, orderpilot_borne: { estimated_pkr: '12.3456', billable_messages: 6, priced_messages: 5, unpriced_messages: 1, unconverted_messages: 0, undetermined_messages: 0, complete: false }, unknown_owner_billable_messages: 2, unknown_owner_undetermined_messages: 0, unresolved_messages: 1 },
     });
-    mount(<PrepaidRestaurantPanel businessId="b1" />, '/x?pa=whatsapp');
+    mount(<WhatsAppSection businessId="b1" />);
     expect(await screen.findByTestId('estimate-note')).toHaveTextContent(/not verified against any meta invoice/i);
     expect(screen.getByTestId('wa-estimate')).toHaveTextContent('12.3456 · estimate');
     expect(screen.getByTestId('invoice-state')).toHaveTextContent('not verified');
@@ -301,15 +283,20 @@ describe('PrepaidRestaurantPanel', () => {
     expect(screen.getByTestId('unknown-owner')).toHaveTextContent('2');
     expect(screen.getByTestId('wa-number')).toHaveTextContent('Not confirmed');
   });
-  it('switches sections through the URL and reads history for this restaurant only', async () => {
-    api.detail.mockResolvedValue(detail());
+  it('reads the audit history of this restaurant only', async () => {
     api.audit.mockResolvedValue({ data: [{ id: 'a1', action: 'finance_incident.acknowledged', actor: { name: 'Root' }, reason: 'called', created_at: '2026-11-13T00:00:00Z' }], meta: { current_page: 1, last_page: 1, per_page: 30, total: 1 } });
-    mount(<PrepaidRestaurantPanel businessId="b1" />);
-    await screen.findByTestId('ledger-section');
-    fireEvent.click(screen.getByRole('button', { name: 'History' }));
+    mount(<HistorySection businessId="b1" />);
     expect(await screen.findByTestId('audit-row')).toHaveTextContent('Root');
     expect(api.audit).toHaveBeenCalledWith('b1', 1);
-    expect(screen.getByTestId('loc')).toHaveTextContent('pa=history');
+  });
+  it('shows the commission terms with their source and effective dates, as the server stored them', async () => {
+    api.detail.mockResolvedValue(detail({ commission: {
+      current: { rate_basis_points: 500, minimum_fee_minor: null, maximum_fee_minor: 10_000, eligible_value_components: ['delivery', 'items'], billable_sources: ['whatsapp_ai'], source: 'payg_override', effective_from: '2026-11-04T00:00:00Z', effective_until: null },
+      after_trial: null,
+    } }));
+    mount(<CommissionTermsCard businessId="b1" />);
+    expect(await screen.findByTestId('terms-current')).toHaveTextContent('5% on delivery + items (max Rs. 100.00)');
+    expect(screen.getByTestId('terms-current-source')).toHaveTextContent('Restaurant-specific terms, from 2026-11-04, no end date');
   });
 });
 
@@ -317,11 +304,11 @@ describe('pricing classification (review round 1)', () => {
   it('the restaurant panel says nothing is missing when only the stored version is absent, and says so when unresolvable', async () => {
     const base = { generated_at: '2026-11-14T10:00:00Z', business: { id: 'b1', name: 'K', slug: 'k', timezone: 'Asia/Karachi', approval_status: 'approved', is_active: true, suspension: null }, billing_mode: 'prepaid_payg', is_prepaid: true, trial: { state: 'ended', started_at: null, ends_at: null }, wallet: { currency: 'PKR', balance_minor: 0, reserved_minor: 0, available_minor: 0 }, ledger: { entries: 0, derived_balance_minor: 0, derived_reserved_minor: 0, breakdown: { topup_credits_minor: 0, topup_reversals_minor: 0, commission_debits_minor: 0, commission_refunds_minor: 0, addon_debits_minor: 0, addon_refunds_minor: 0 }, active_holds: { count: 0, total_minor: 0 }, integrity: { ok: true, issues: [] }, matches_wallet: true }, topups: { pending: { count: 0, total_minor: 0, oldest_submitted_at: null }, verified: { count: 0, total_minor: 0 }, rejected: { count: 0, total_minor: 0 }, reversed: { count: 0, total_minor: 0 } }, commission: { current: null, after_trial: null }, access: { state: 'healthy', reason_code: 'OK', enforced: false, grace_started_at: null, grace_ends_at: null, public_ordering: {} }, incidents: { total: 0, outstanding: 0, latest: null } };
     api.detail.mockResolvedValueOnce({ ...base, pricing: { stored_version_in_force: false, effective: { source: 'payg_global', stored: false, rate_basis_points: 250 } } });
-    mount(<PrepaidRestaurantPanel businessId="b1" />);
+    mount(<CommissionTermsCard businessId="b1" />);
     expect((await screen.findByTestId('pricing-state')).textContent).toMatch(/nothing is missing/i);
     cleanup();
     api.detail.mockResolvedValueOnce({ ...base, pricing: { stored_version_in_force: false, effective: null } });
-    mount(<PrepaidRestaurantPanel businessId="b1" />);
+    mount(<CommissionTermsCard businessId="b1" />);
     expect((await screen.findByTestId('pricing-state')).textContent).toMatch(/cannot be determined/i);
   });
   it('never calls a restaurant without a stored version unpriced, and reserves the alarm for unresolvable platform terms', () => {
@@ -330,14 +317,6 @@ describe('pricing classification (review round 1)', () => {
     expect(anomalyInfo('no_stored_pricing').explain).not.toMatch(/cannot be priced/i);
     expect(anomalyInfo('pricing_unavailable').tone).toBe('danger');
     expect(anomalyInfo('missing_pricing').label).toBe('missing pricing');
-  });
-  it('the health screen separates the two and reports deleted-restaurant mismatches apart', async () => {
-    api.overview.mockResolvedValue({ ...overview, anomalies: { ...overview.anomalies, no_stored_pricing: 2, pricing_unavailable: 0, ledger_mismatch_deleted: 3 } });
-    mount(<PaygHealth onOpen={vi.fn()} />);
-    expect(await screen.findByTestId('anomaly-no_stored_pricing')).toHaveAttribute('data-count', '2');
-    expect(screen.getByTestId('anomaly-pricing_unavailable')).toHaveAttribute('data-count', '0');
-    expect(screen.getByTestId('anomaly-ledger_mismatch_deleted')).toHaveTextContent(/not in the list above/i);
-    expect(screen.getByTestId('anomaly-ledger_mismatch_deleted')).toHaveAttribute('data-count', '3');
   });
 });
 
@@ -358,6 +337,6 @@ describe('visual-review fixes', () => {
     mount(<PaygRestaurants />);
     const rowEl = await screen.findByTestId('payg-row');
     const labels = Array.from(rowEl.querySelectorAll('td')).map((td) => td.getAttribute('data-label'));
-    expect(labels).toEqual(['Restaurant', 'Trial', 'Wallet', 'Commission', 'Commercial access', 'Incident', 'Needs attention']);
+    expect(labels).toEqual(['Restaurant', 'Billing model', 'Trial and status', 'Commission now', 'Wallet', 'Needs attention', '']);
   });
 });

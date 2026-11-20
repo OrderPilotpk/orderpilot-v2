@@ -8,7 +8,8 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { FinanceWalletTopUps } from '../features/superadmin/finance/FinanceWalletTopUps';
 import { FinancePayments } from '../features/superadmin/finance/FinancePayments';
 import { RestaurantWalletTab } from '../features/superadmin/finance/RestaurantWalletTab';
-import { FinancePage, financeSectionParams } from '../features/superadmin/pages/FinancePage';
+import { FinancePage } from '../features/superadmin/pages/FinancePage';
+import { resolveFinanceRedirect, restaurantProfilePath } from '../features/superadmin/finance/financeRoutes';
 import { commercialBillingAdminApi, type WalletTopUpClaim } from '../features/superadmin/api/commercialBillingAdminApi';
 
 vi.mock('sonner', () => ({ toast: { info: vi.fn(), success: vi.fn(), error: vi.fn() } }));
@@ -27,9 +28,12 @@ vi.mock('../features/superadmin/api/commercialBillingAdminApi', async (importOri
 });
 // Sections not under test.
 vi.mock('../features/superadmin/finance/FinanceOverview', () => ({ FinanceOverview: () => <div>overview section</div> }));
-vi.mock('../features/superadmin/finance/FinanceRestaurantBilling', () => ({ FinanceRestaurantBilling: () => <div>restaurants section</div> }));
+vi.mock('../features/superadmin/finance/FinanceRestaurantsDirectory', () => ({ FinanceRestaurantsDirectory: () => <div>restaurants section</div> }));
 vi.mock('../features/superadmin/finance/FinanceCosts', () => ({ FinanceCosts: () => <div>costs section</div> }));
-vi.mock('../features/superadmin/finance/FinanceSetup', () => ({ FinanceSetup: () => <div>setup section</div> }));
+vi.mock('../features/superadmin/finance/FinanceSettings', () => ({ FinanceSettings: () => <div>settings section</div> }));
+vi.mock('../features/superadmin/finance/FinanceLegacy', () => ({ FinanceLegacy: () => <div>legacy section</div> }));
+vi.mock('../features/superadmin/finance/FinanceTransactions', () => ({ FinanceTransactions: () => <div>transactions section</div> }));
+vi.mock('../features/superadmin/finance/payg/PaygIncidents', () => ({ PaygIncidents: () => <div>incidents section</div> }));
 
 const api = vi.mocked(commercialBillingAdminApi);
 
@@ -264,56 +268,76 @@ describe('Wallet Top-ups: review state when the restaurant changes', () => {
   });
 });
 
-describe('Finance section navigation', () => {
-  const params = (search: string) => new URLSearchParams(search);
+describe('Finance navigation: one level, and every old link still lands somewhere', () => {
+  const redirect = (search: string) => resolveFinanceRedirect(new URLSearchParams(search));
 
-  it('carries the restaurant only between Weekly Payments and Wallet Top-ups', () => {
-    expect(financeSectionParams(params('section=payments&business_id=biz-1'), 'payments', 'wallet-topups').toString())
-      .toBe('section=wallet-topups&business_id=biz-1');
-    expect(financeSectionParams(params('section=wallet-topups&business_id=biz-1'), 'wallet-topups', 'payments').toString())
-      .toBe('section=payments&business_id=biz-1');
+  it('maps every section of the previous layout onto its new destination and keeps meaningful filters', () => {
+    expect(redirect('section=payments&business_id=biz-1')).toBe('/admin/finance?business_id=biz-1&section=legacy&view=payments');
+    expect(redirect('section=wallet-topups&business_id=biz-1')).toBe('/admin/finance?business_id=biz-1&section=wallets');
+    expect(redirect('section=costs&period=previous')).toBe('/admin/finance?period=previous&section=ai-costs');
+    expect(redirect('section=setup')).toBe('/admin/finance?section=settings');
+    expect(redirect('section=payg')).toBe('/admin/finance?section=overview');
+    expect(redirect('section=payg&payg=incidents')).toBe('/admin/finance?section=incidents');
+    expect(redirect('section=payg&payg=whatsapp')).toBe('/admin/finance?section=whatsapp');
+    expect(redirect('section=payg&payg=pricing')).toBe('/admin/finance?section=settings&s=pricing');
+    expect(redirect('section=payg&payg=restaurants&pcohort=negative')).toBe('/admin/finance?pcohort=negative&section=restaurants&model=payg');
   });
 
-  it('drops the restaurant and other section filters everywhere else', () => {
-    expect(financeSectionParams(params('section=wallet-topups&business_id=biz-1'), 'wallet-topups', 'overview').toString()).toBe('section=overview');
-    // The restaurant detail sheet's own params must not leak into the claim queues.
-    expect(financeSectionParams(params('section=restaurants&business_id=biz-1&detail_tab=wallet'), 'restaurants', 'payments').toString()).toBe('section=payments');
-    expect(financeSectionParams(params('section=overview&period=custom&start=2026-10-01'), 'overview', 'costs').toString()).toBe('section=costs');
+  it('sends restaurant drawer links to the full-page profile, at the matching section', () => {
+    expect(redirect('section=restaurants&business_id=biz-1&detail_tab=overview')).toBe('/admin/finance/restaurants/biz-1');
+    expect(redirect('section=restaurants&business_id=biz-1&detail_tab=wallet')).toBe('/admin/finance/restaurants/biz-1#activity');
+    expect(redirect('section=restaurants&business_id=biz-1&detail_tab=bills')).toBe('/admin/finance/restaurants/biz-1#activity');
+    expect(redirect('section=restaurants&business_id=biz-1&detail_tab=settings')).toBe('/admin/finance/restaurants/biz-1#controls');
+    expect(redirect('section=payg&payg=restaurants&business_id=biz-1&detail_tab=payg&pa=whatsapp')).toBe(restaurantProfilePath('biz-1', 'whatsapp'));
   });
 
-  it('switching tabs on the Finance page keeps the restaurant and browser history works', async () => {
+  it('leaves current destinations alone', () => {
+    for (const section of ['overview', 'restaurants', 'wallets', 'transactions', 'whatsapp', 'ai-costs', 'settings', 'legacy', 'incidents']) {
+      expect(redirect(`section=${section}`)).toBeNull();
+    }
+    expect(redirect('')).toBeNull();
+  });
+
+  it('redirects an old Weekly Payments link, keeping the restaurant filter', async () => {
     wrap(<FinancePage />, '/admin/finance?section=payments&business_id=biz-1');
-    expect(await screen.findByRole('heading', { name: 'Weekly Payments' })).toBeTruthy();
-    await waitFor(() => expect(api.payments).toHaveBeenCalledWith(expect.objectContaining({ business_id: 'biz-1' })));
-
-    clickTab(/Wallet Top-ups/);
-    expect(await screen.findByText('HUB-PENDING')).toBeTruthy();
-    expect(location.search).toBe('?section=wallet-topups&business_id=biz-1');
-    expect(lastTopUpFilters()).toMatchObject({ business_id: 'biz-1' });
-
-    clickTab(/Overview/);
-    expect(await screen.findByText('overview section')).toBeTruthy();
-    expect(location.search).toBe('?section=overview');
-
-    act(() => navigateTo(-1));
-    expect(await screen.findByText('HUB-PENDING')).toBeTruthy();
-    expect(location.search).toBe('?section=wallet-topups&business_id=biz-1');
-    act(() => navigateTo(-1));
-    expect(await screen.findByRole('heading', { name: 'Weekly Payments' })).toBeTruthy();
-    expect(location.search).toBe('?section=payments&business_id=biz-1');
+    expect(await screen.findByText('legacy section')).toBeTruthy();
+    expect(new URLSearchParams(location.search).get('section')).toBe('legacy');
+    expect(new URLSearchParams(location.search).get('view')).toBe('payments');
+    expect(new URLSearchParams(location.search).get('business_id')).toBe('biz-1');
   });
 
-  it('labels the weekly tab Weekly Payments', () => {
-    wrap(<FinancePage />, '/admin/finance?section=overview');
-    expect(screen.getByRole('tab', { name: 'Weekly Payments' })).toBeTruthy();
-    expect(screen.getByRole('tab', { name: 'Wallet Top-ups' })).toBeTruthy();
+  it('shows seven destinations and legacy billing as plain links, with no tabs, and browser history works', async () => {
+    wrap(<FinancePage />, '/admin/finance?section=restaurants');
+    const nav = screen.getByRole('navigation', { name: 'Finance' });
+    for (const label of [/Overview/, /Restaurants/, /Wallets & Top-ups/, /Transactions & Audit/, /WhatsApp Billing/, /AI Costs/, /Finance Settings/, /Legacy weekly billing/]) {
+      expect(within(nav).getByRole('link', { name: label })).toBeTruthy();
+    }
+    expect(screen.queryByRole('tab')).toBeNull();
+    expect(within(nav).getByRole('link', { name: /Restaurants/ }).getAttribute('aria-current')).toBe('page');
+
+    fireEvent.click(within(nav).getByRole('link', { name: /Wallets & Top-ups/ }));
+    expect(await screen.findByText('HUB-PENDING')).toBeTruthy();
+    expect(location.search).toBe('?section=wallets');
+    fireEvent.click(within(nav).getByRole('link', { name: /Overview/ }));
+    expect(await screen.findByText('overview section')).toBeTruthy();
+
+    act(() => navigateTo(-1));
+    expect(await screen.findByText('HUB-PENDING')).toBeTruthy();
+    act(() => navigateTo(-1));
+    expect(await screen.findByText('restaurants section')).toBeTruthy();
+  });
+
+  it('keeps Restaurants highlighted on the incident history', () => {
+    wrap(<FinancePage />, '/admin/finance?section=incidents');
+    expect(screen.getByText('incidents section')).toBeTruthy();
+    expect(within(screen.getByRole('navigation', { name: 'Finance' })).getByRole('link', { name: /Restaurants/ }).getAttribute('aria-current')).toBe('page');
   });
 });
 
 describe('Weekly Payments clarity', () => {
   it('explains it handles legacy weekly bill payments, not wallet top-ups, and keeps the restaurant filter', async () => {
     wrap(<FinancePayments />, '/admin/finance?section=payments&business_id=biz-1');
-    expect(screen.getByRole('heading', { name: 'Weekly Payments' })).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'Weekly payment claims' })).toBeTruthy();
     const scope = screen.getByTestId('weekly-payments-scope').textContent ?? '';
     expect(scope).toContain('legacy weekly billing');
     expect(scope).toContain('Wallet Top-ups');
@@ -323,17 +347,17 @@ describe('Weekly Payments clarity', () => {
   });
 });
 
-describe('Restaurant wallet tab navigation', () => {
+describe('Restaurant wallet activity navigation', () => {
   it('links to the restaurant\'s Wallet Top-ups history', async () => {
     api.restaurantWallet.mockResolvedValue({ billing_mode: 'prepaid_payg', is_prepaid: true, wallet: { currency: 'PKR', balance_minor: 0, reserved_minor: 0, available_minor: 0 } });
     api.restaurantWalletTransactions.mockResolvedValue({ data: [], meta: meta(0) } as never);
     api.restaurantWalletSummary.mockResolvedValue({ business_id: 'biz-1', period: { start: '', end: '', semantics: '[start,end)' }, currency: 'PKR', net_topups_received: { minor: 0, formatted: 'Rs. 0.00', currency: 'PKR' }, net_commissions_collected: { minor: 0, formatted: 'Rs. 0.00', currency: 'PKR' } });
     wrap(<RestaurantWalletTab businessId="biz-1" />, '/admin/finance?section=restaurants&business_id=biz-1&detail_tab=wallet');
 
-    const link = await screen.findByRole('link', { name: /View in Wallet Top-ups/ });
-    expect(link.getAttribute('href')).toBe('/admin/finance?section=wallet-topups&business_id=biz-1');
+    const link = await screen.findByRole('link', { name: /View in Wallets & Top-ups/ });
+    expect(link.getAttribute('href')).toBe('/admin/finance?section=wallets&business_id=biz-1');
     fireEvent.click(link);
     expect(location.pathname).toBe('/admin/finance');
-    expect(location.search).toBe('?section=wallet-topups&business_id=biz-1');
+    expect(location.search).toBe('?section=wallets&business_id=biz-1');
   });
 });

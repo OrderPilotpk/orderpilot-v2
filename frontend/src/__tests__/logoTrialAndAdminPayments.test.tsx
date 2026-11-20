@@ -141,7 +141,7 @@ describe('admin is told about restaurant payments', () => {
 
     const badge = await screen.findByLabelText('7 waiting');
     expect(badge.textContent).toBe('7');
-    expect(screen.getByRole('link', { name: /Finance/ }).getAttribute('href')).toBe('/admin/finance?section=payments');
+    expect(screen.getByRole('link', { name: /Finance/ }).getAttribute('href')).toBe('/admin/finance?section=legacy&view=payments');
   });
 
   it('shows no badge when nothing is waiting', async () => {

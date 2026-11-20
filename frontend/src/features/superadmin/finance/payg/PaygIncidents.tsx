@@ -1,6 +1,8 @@
 import { useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
+import { restaurantProfilePath } from '../financeRoutes';
+import { FinanceSectionHeader } from '../FinanceSectionHeader';
 import { Button } from '../../../../components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '../../../../components/ui/dialog';
 import { ApiError } from '../../../../api/http';
@@ -97,6 +99,11 @@ export function PaygIncidents() {
 
   return (
     <div className="space-y-4" data-testid="payg-incidents">
+      <FinanceSectionHeader
+        title="Finance incidents"
+        purpose="A wallet that went below zero opens an incident. Acknowledge it when staff know, resolve it with a reason once the wallet is back at zero or above."
+        actions={<Link to="/admin/finance?section=restaurants" className="text-sm font-medium text-emerald-700 hover:underline">Back to restaurants</Link>}
+      />
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div role="group" aria-label="Incident status filter" className="flex flex-wrap gap-1">
           {FILTERS.map((f) => (
@@ -121,7 +128,7 @@ export function PaygIncidents() {
                     <li key={i.id} className="rounded-xl border border-slate-200 bg-white p-4" data-testid="incident-row" data-status={i.status}>
                       <div className="flex flex-wrap items-start justify-between gap-2">
                         <div>
-                          <button type="button" className="text-sm font-semibold text-emerald-700 hover:underline" onClick={() => set({ payg: 'restaurants', business_id: i.business_id, detail_tab: 'payg', pa: 'access' })} aria-label={`Open ${i.business_name ?? 'restaurant'}`}>{i.business_name ?? 'Restaurant'}</button>
+                          <Link to={restaurantProfilePath(i.business_id, 'controls')} className="text-sm font-semibold text-emerald-700 hover:underline" aria-label={`Open ${i.business_name ?? 'restaurant'}`}>{i.business_name ?? 'Restaurant'}</Link>
                           <div className="mt-1 flex flex-wrap items-center gap-2"><Pill tone={info.tone}>{info.label}</Pill>{i.outstanding && <Pill tone="danger">Wallet still negative</Pill>}</div>
                           <p className="mt-1 text-xs text-slate-500">{info.explain}</p>
                         </div>

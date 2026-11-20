@@ -1,59 +1,24 @@
 import { useQuery } from '@tanstack/react-query';
-import { useSearchParams } from 'react-router-dom';
 import { formatInZone } from '../../../../lib/billingDisplay';
 import { formatPkrMinor } from '../../../settings/api/walletBillingApi';
 import { prepaidAdminApi } from '../../api/prepaidAdminApi';
 import {
-  ENTITLEMENT_LABEL, accessText, causeLabel, incidentStatusInfo, ownerLabel, shownDecimal, termsText,
+  ENTITLEMENT_LABEL, accessText, causeLabel, incidentStatusInfo, ownerLabel, shownDecimal, termsSourceLabel, termsText, termsWindow,
 } from './paygDisplay';
 import { Empty, ErrorBox, LoadingBlock, Pager, Pill, SectionCard } from './paygUi';
 import { useState } from 'react';
-
-const SECTIONS = [
-  { value: 'ledger', label: 'Ledger' }, { value: 'access', label: 'Access' }, { value: 'features', label: 'Features' },
-  { value: 'whatsapp', label: 'WhatsApp' }, { value: 'contribution', label: 'Contribution' }, { value: 'history', label: 'History' },
-] as const;
-type Section = (typeof SECTIONS)[number]['value'];
-
-/**
- * Phase 9 — the "PAYG" tab of the existing restaurant billing sheet. Everything comes from server read models built on the
- * immutable ledger; a restaurant is only ever read through its own id, so no other restaurant's data can appear here. The tab is
- * read-only: incident actions live in the incident queue, money movements in Wallet Top-ups.
- */
-export function PrepaidRestaurantPanel({ businessId }: { businessId: string }) {
-  const [params, setParams] = useSearchParams();
-  const raw = params.get('pa') as Section | null;
-  const section: Section = SECTIONS.some((s) => s.value === raw) ? (raw as Section) : 'ledger';
-  const choose = (value: Section) => { const next = new URLSearchParams(params); next.set('pa', value); setParams(next, { replace: true }); };
-
-  return (
-    <div className="space-y-4" data-testid="prepaid-panel">
-      <div role="group" aria-label="PAYG sections" className="flex flex-wrap gap-1">
-        {SECTIONS.map((s) => (
-          <button key={s.value} type="button" aria-pressed={section === s.value} onClick={() => choose(s.value)}
-            className={`rounded-full border px-3 py-1 text-xs font-medium ${section === s.value ? 'border-emerald-600 bg-emerald-50 text-emerald-800' : 'border-slate-200 text-slate-600'}`}>{s.label}</button>
-        ))}
-      </div>
-      {section === 'ledger' && <LedgerSection businessId={businessId} />}
-      {section === 'access' && <AccessSection businessId={businessId} />}
-      {section === 'features' && <FeaturesSection businessId={businessId} />}
-      {section === 'whatsapp' && <WhatsAppSection businessId={businessId} />}
-      {section === 'contribution' && <ContributionSection businessId={businessId} />}
-      {section === 'history' && <HistorySection businessId={businessId} />}
-    </div>
-  );
-}
 
 const Row = ({ label, value, testId, strong }: { label: string; value: string; testId?: string; strong?: boolean }) => (
   <div className="flex items-baseline justify-between gap-3 border-b border-slate-100 py-1.5 text-sm"><dt className="text-slate-600">{label}</dt><dd className={`tabular-nums ${strong ? 'font-bold' : 'font-medium'} text-slate-900`} data-testid={testId}>{value}</dd></div>
 );
 
-function LedgerSection({ businessId }: { businessId: string }) {
+/** A PAYG restaurant's wallet, how the balance is made up from the ledger, and its top-up claims. Reads only; a legacy restaurant gets nothing here. */
+export function WalletPositionSection({ businessId }: { businessId: string }) {
   const q = useQuery({ queryKey: ['payg-detail', businessId], queryFn: () => prepaidAdminApi.detail(businessId) });
   if (q.isLoading) return <LoadingBlock label="Loading wallet…" />;
   if (q.isError || !q.data) return <ErrorBox message="The wallet details could not be loaded." onRetry={() => q.refetch()} />;
   const d = q.data;
-  if (!d.is_prepaid) return <Empty testId="not-payg">This restaurant is on legacy weekly billing. It has no pay-as-you-go wallet; use the other tabs.</Empty>;
+  if (!d.is_prepaid) return <Empty testId="not-payg">This restaurant is on legacy weekly billing and has no pay-as-you-go wallet.</Empty>;
   const b = d.ledger.breakdown;
   const issues = d.ledger.integrity.issues;
   return (
@@ -91,12 +56,26 @@ function LedgerSection({ businessId }: { businessId: string }) {
           <Row label="Rejected" value={`${d.topups.rejected.count} (${formatPkrMinor(d.topups.rejected.total_minor)})`} />
           <Row label="Reversed" value={`${d.topups.reversed.count} (${formatPkrMinor(d.topups.reversed.total_minor)})`} />
         </dl>
-        <p className="mt-2 text-xs text-slate-500">Approve, reject or reverse a claim in Finance → Wallet Top-ups. Nothing is changed from this page.</p>
+        <p className="mt-2 text-xs text-slate-500">Approve, reject or reverse a claim in Finance → Wallets & Top-ups. Nothing is changed from this page.</p>
       </SectionCard>
+    </div>
+  );
+}
+
+/** The commission terms in force (and after the trial), with where they come from and when they apply. Values are the server's, never recomputed. */
+export function CommissionTermsCard({ businessId }: { businessId: string }) {
+  const q = useQuery({ queryKey: ['payg-detail', businessId], queryFn: () => prepaidAdminApi.detail(businessId) });
+  if (q.isLoading) return <LoadingBlock label="Loading pricing…" />;
+  if (q.isError || !q.data) return <ErrorBox message="The pricing terms could not be loaded." onRetry={() => q.refetch()} />;
+  const d = q.data;
+  return (
+    <div data-testid="terms-wrap">
       <SectionCard title="Commission terms" testId="terms-card">
         <dl>
           <Row label="Now" value={termsText(d.commission.current)} testId="terms-current" />
+          {d.commission.current && <Row label="Now: source" value={`${termsSourceLabel(d.commission.current.source)}, ${termsWindow(d.commission.current)}`} testId="terms-current-source" />}
           {d.trial.state === 'active' && <Row label="After the trial" value={termsText(d.commission.after_trial)} testId="terms-after" />}
+          {d.trial.state === 'active' && d.commission.after_trial && <Row label="After: source" value={`${termsSourceLabel(d.commission.after_trial.source)}, ${termsWindow(d.commission.after_trial)}`} testId="terms-after-source" />}
         </dl>
         <p className="mt-2 text-xs text-slate-600" data-testid="pricing-state">
           {!d.pricing.effective ? 'The price for new orders cannot be determined: the platform terms cannot be resolved.'
@@ -108,7 +87,7 @@ function LedgerSection({ businessId }: { businessId: string }) {
   );
 }
 
-function AccessSection({ businessId }: { businessId: string }) {
+export function AccessSection({ businessId }: { businessId: string }) {
   const q = useQuery({ queryKey: ['payg-access', businessId], queryFn: () => prepaidAdminApi.accessLifecycle(businessId) });
   if (q.isLoading) return <LoadingBlock label="Loading commercial access…" />;
   if (q.isError || !q.data) return <ErrorBox message="Commercial access could not be loaded." onRetry={() => q.refetch()} />;
@@ -133,7 +112,7 @@ function AccessSection({ businessId }: { businessId: string }) {
             </li>
           ))}</ul>
         )}
-        <p className="mt-2 text-xs text-slate-500">Acknowledge or resolve in the PAYG → Incidents queue.</p>
+        <p className="mt-2 text-xs text-slate-500">Acknowledge or resolve in Finance → Restaurants → Incident history.</p>
       </SectionCard>
       <SectionCard title="State changes" description="Every recorded transition, oldest first." testId="transitions-card">
         {v.transitions.length === 0 ? <Empty testId="no-transitions">No state change has been recorded.</Empty> : (
@@ -146,7 +125,7 @@ function AccessSection({ businessId }: { businessId: string }) {
   );
 }
 
-function FeaturesSection({ businessId }: { businessId: string }) {
+export function FeaturesSection({ businessId }: { businessId: string }) {
   const q = useQuery({ queryKey: ['payg-entitlements', businessId], queryFn: () => prepaidAdminApi.entitlements(businessId) });
   if (q.isLoading) return <LoadingBlock label="Loading features…" />;
   if (q.isError || !q.data) return <ErrorBox message="Features could not be loaded." onRetry={() => q.refetch()} />;
@@ -172,7 +151,7 @@ function FeaturesSection({ businessId }: { businessId: string }) {
   );
 }
 
-function WhatsAppSection({ businessId }: { businessId: string }) {
+export function WhatsAppSection({ businessId }: { businessId: string }) {
   const q = useQuery({ queryKey: ['payg-whatsapp', businessId], queryFn: () => prepaidAdminApi.whatsappUsage(businessId) });
   if (q.isLoading) return <LoadingBlock label="Loading WhatsApp usage…" />;
   if (q.isError || !q.data) return <ErrorBox message="WhatsApp usage could not be loaded." onRetry={() => q.refetch()} />;
@@ -200,7 +179,8 @@ function WhatsAppSection({ businessId }: { businessId: string }) {
             <li key={n.phone_number_id} className="rounded-lg border border-slate-100 p-2" data-testid="wa-number">
               <div className="font-mono">{n.phone_number_id}</div>
               <div>Delivered {n.delivered} · free {n.free} · billable {n.billable} · unknown pricing {n.unknown_pricing}</div>
-              <div>Billing owner: {n.owners_seen.length === 0 ? 'none seen' : n.owners_seen.map(ownerLabel).join(', ')}</div>
+              <div>Recorded billing owner: {n.owners_seen.length === 0 ? 'none seen' : n.owners_seen.map(ownerLabel).join(', ')}</div>
+              <div className="text-slate-500">Recorded by a SuperAdmin; not independently verified with Meta.</div>
             </li>
           ))}</ul>
         )}
@@ -209,7 +189,7 @@ function WhatsAppSection({ businessId }: { businessId: string }) {
   );
 }
 
-function ContributionSection({ businessId }: { businessId: string }) {
+export function ContributionSection({ businessId }: { businessId: string }) {
   const q = useQuery({ queryKey: ['payg-contribution', businessId], queryFn: () => prepaidAdminApi.contribution(businessId) });
   if (q.isLoading) return <LoadingBlock label="Loading contribution…" />;
   if (q.isError || !q.data) return <ErrorBox message="Contribution could not be loaded." onRetry={() => q.refetch()} />;
@@ -231,7 +211,7 @@ function ContributionSection({ businessId }: { businessId: string }) {
   );
 }
 
-function HistorySection({ businessId }: { businessId: string }) {
+export function HistorySection({ businessId }: { businessId: string }) {
   const [page, setPage] = useState(1);
   const q = useQuery({ queryKey: ['payg-audit', businessId, page], queryFn: () => prepaidAdminApi.audit(businessId, page), placeholderData: (p) => p });
   if (q.isLoading) return <LoadingBlock label="Loading history…" />;

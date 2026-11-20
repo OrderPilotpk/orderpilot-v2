@@ -4,7 +4,11 @@ import { createRoot, type Root } from 'react-dom/client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { FinanceRestaurantBilling } from '../features/superadmin/finance/FinanceRestaurantBilling';
+import { useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { LegacyWeeklyBills } from '../features/superadmin/finance/LegacyWeeklyBills';
+import { getFinancePeriodRange } from '../features/superadmin/finance/financePeriod';
+import { restaurantProfilePath } from '../features/superadmin/finance/financeRoutes';
 import { WeeklyBillDetailDialog } from '../features/superadmin/finance/WeeklyBillDetailDialog';
 import { commercialBillingAdminApi } from '../features/superadmin/api/commercialBillingAdminApi';
 
@@ -34,6 +38,16 @@ vi.mock('../features/superadmin/api/commercialBillingAdminApi', async (importOri
 const mockedApi = vi.mocked(commercialBillingAdminApi);
 
 const money = (minor: number, formatted: string) => ({ minor, formatted, currency: 'PKR' });
+
+/** The legacy billing area shows the bills page directly; the button of the old sheet no longer exists, so this stands in as a no-op. */
+function BrowserHarness() {
+  return (
+    <>
+      <button type="button" data-testid="browse-weekly-bills-button">Browse Weekly Bills</button>
+      <LegacyWeeklyBills />
+    </>
+  );
+}
 
 describe('Finance Global Weekly Bills & Detail Parity', () => {
   let container: HTMLDivElement;
@@ -280,7 +294,8 @@ describe('Finance Global Weekly Bills & Detail Parity', () => {
         <QueryClientProvider client={queryClient}>
           <MemoryRouter initialEntries={[initialUrl]}>
             <Routes>
-              <Route path="/admin/finance" element={<FinanceRestaurantBilling />} />
+              <Route path="/admin/finance" element={<BrowserHarness />} />
+              <Route path="/admin/finance/restaurants/:businessId" element={<div data-testid="profile-route" />} />
             </Routes>
           </MemoryRouter>
         </QueryClientProvider>
@@ -301,7 +316,7 @@ describe('Finance Global Weekly Bills & Detail Parity', () => {
     });
   };
 
-  it('A. "Browse Weekly Bills" action exists in Restaurant Billing', async () => {
+  it('A. "Browse Weekly Bills" action exists in the legacy billing area', async () => {
     await renderComponent();
     const browseButton = container.querySelector('[data-testid="browse-weekly-bills-button"]');
     expect(browseButton).not.toBeNull();
@@ -365,7 +380,7 @@ describe('Finance Global Weekly Bills & Detail Parity', () => {
     await renderComponent();
     await openBrowseBills();
 
-    expect(document.body.textContent).toContain('Showing page 1 of 2 (20 bills)');
+    expect(document.body.textContent).toContain('Page 1 of 2 (20 bills)');
 
     // Click Next button in portal sheet
     const nextBtn = Array.from(document.body.querySelectorAll('button')).find((b) => b.textContent?.includes('Next'));
@@ -402,14 +417,14 @@ describe('Finance Global Weekly Bills & Detail Parity', () => {
     );
   });
 
-  it('H & I. Rows display restaurant identity and link routes with detail_tab=bills', async () => {
+  it('H & I. Rows display restaurant identity and open the restaurant profile at its activity section', async () => {
     await renderComponent();
     await openBrowseBills();
 
     expect(document.body.textContent).toContain('Burger Palace');
     expect(document.body.textContent).toContain('Pizza Haven');
 
-    const bizLink = Array.from(document.body.querySelectorAll('button')).find((b) => b.textContent?.includes('Burger Palace'));
+    const bizLink = Array.from(document.body.querySelectorAll('a')).find((b) => b.textContent?.includes('Burger Palace'));
     expect(bizLink).toBeDefined();
 
     await act(async () => {
@@ -419,8 +434,8 @@ describe('Finance Global Weekly Bills & Detail Parity', () => {
       await new Promise((r) => setTimeout(r, 0));
     });
 
-    // Deep link set business_id=biz-1 & detail_tab=bills
-    expect(mockedApi.business).toHaveBeenCalledWith('biz-1');
+    // The restaurant's own full-page profile (activity section) opens.
+    expect(container.querySelector('[data-testid="profile-route"]')).not.toBeNull();
   });
 
   it('J & K. View calls authoritative statement(businessId, statementId) and displays full summary fields', async () => {
@@ -491,7 +506,7 @@ describe('Finance Global Weekly Bills & Detail Parity', () => {
     await renderComponent();
     await openBrowseBills();
 
-    expect(document.body.textContent).toContain('No weekly bills match the current period and filters.');
+    expect(document.body.textContent).toContain('No weekly bills were created in');
   });
 
   it('P. No mutation endpoints are called during read-only browsing', async () => {

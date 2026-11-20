@@ -10,6 +10,9 @@ import { Input } from '../../../components/ui/input';
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '../../../components/ui/sheet';
 import { formatPkrMinor } from '../../settings/api/walletBillingApi';
 import { commercialBillingAdminApi, type WalletTopUpClaim, type WalletTopUpStatus } from '../api/commercialBillingAdminApi';
+import { FinanceSectionHeader } from './FinanceSectionHeader';
+import { TOPUP_METHODS, TopUpRestaurantPicker } from './TopUpRestaurantPicker';
+import { WalletPositionStrip } from './WalletPositionStrip';
 
 const STATUSES: Array<[WalletTopUpStatus, string]> = [
   ['pending_verification', 'Pending'],
@@ -31,14 +34,18 @@ const amount = (claim: Pick<WalletTopUpClaim, 'amount_minor' | 'currency'>) =>
 function FinanceWalletTopUpsContent({
   businessIdParam,
   clearBusinessFilter,
+  setBusinessFilter,
 }: {
   businessIdParam?: string;
   clearBusinessFilter?: () => void;
+  /** Writes the restaurant filter (the business_id URL parameter). Absent outside a router, where the picker is hidden. */
+  setBusinessFilter?: (id: string | undefined) => void;
 } = {}) {
   const queryClient = useQueryClient();
   const [search, setSearch] = useState('');
   // The general queue opens on claims that need checking; a restaurant's view opens on its whole history (every status).
   const [status, setStatus] = useState<WalletTopUpStatus | ''>(businessIdParam ? '' : 'pending_verification');
+  const [methodFilter, setMethodFilter] = useState('');
   const [page, setPage] = useState(1);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [verifyOpen, setVerifyOpen] = useState(false);
@@ -88,9 +95,9 @@ function FinanceWalletTopUpsContent({
     close();
     if (businessIdParam) setStatus('');
   }, [businessIdParam, close]);
-  useEffect(() => { setPage(1); }, [search, status, businessIdParam]);
+  useEffect(() => { setPage(1); }, [search, status, methodFilter, businessIdParam]);
 
-  const filters = { page, per_page: 20, business_id: businessIdParam, status: status || undefined, search: search.trim() || undefined };
+  const filters = { page, per_page: 20, business_id: businessIdParam, status: status || undefined, payment_method: methodFilter || undefined, search: search.trim() || undefined };
   const list = useQuery({ queryKey: ['finance-wallet-topups', filters], queryFn: () => commercialBillingAdminApi.walletTopUps(filters) });
   const selected = useQuery({ queryKey: ['finance-wallet-topup', selectedId], queryFn: () => commercialBillingAdminApi.walletTopUp(selectedId!), enabled: !!selectedId });
   const claim = selected.data;
@@ -159,14 +166,22 @@ function FinanceWalletTopUpsContent({
 
   return (
     <div className="space-y-5" data-testid="wallet-topups">
-      <header>
-        <p className="text-xs font-bold uppercase tracking-[.18em] text-emerald-600">Platform Finance</p>
-        <h1 className="mt-1 text-2xl font-bold text-slate-900">Wallet Top-ups</h1>
-        <p className="mt-1 text-sm text-slate-500">Prepaid restaurants asking to add funds to their wallet. This is separate from weekly statement payments.</p>
-        <p className="mt-3 flex gap-2 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
-          <ShieldCheck className="h-4 w-4 shrink-0" />Submitted proof is evidence only. Verify only after confirming the money in OrderPilot&apos;s receiving account.
-        </p>
-      </header>
+      <FinanceSectionHeader
+        title="Wallets & Top-ups"
+        purpose="Restaurants ask to add money to their wallet. Check the money arrived in OrderPilot's account, then verify. A top-up is the restaurant's money, never OrderPilot revenue."
+        actions={(
+          <div role="group" aria-label="Top-up view" className="inline-flex rounded-lg border border-slate-200 p-0.5">
+            <button type="button" aria-pressed={status === 'pending_verification'} onClick={() => setStatus('pending_verification')} data-testid="topups-view-pending"
+              className={`rounded-md px-3 py-1.5 text-sm font-medium ${status === 'pending_verification' ? 'bg-slate-900 text-white' : 'text-slate-600 hover:bg-slate-100'}`}>Needs review</button>
+            <button type="button" aria-pressed={status !== 'pending_verification'} onClick={() => setStatus('')} data-testid="topups-view-history"
+              className={`rounded-md px-3 py-1.5 text-sm font-medium ${status !== 'pending_verification' ? 'bg-slate-900 text-white' : 'text-slate-600 hover:bg-slate-100'}`}>History</button>
+          </div>
+        )}
+      />
+      <WalletPositionStrip />
+      <p className="flex gap-2 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
+        <ShieldCheck className="h-4 w-4 shrink-0" />Submitted proof is evidence only. Verify only after confirming the money in OrderPilot&apos;s receiving account.
+      </p>
 
       {businessIdParam && (
         <div className="flex items-center justify-between gap-3 rounded-xl border border-blue-200 bg-blue-50 px-4 py-2.5 text-xs text-blue-900" data-testid="topups-business-filter">
@@ -193,12 +208,21 @@ function FinanceWalletTopUpsContent({
           <option value="">All statuses</option>
           {STATUSES.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
         </select>
+        <select aria-label="Filter top-up payment method" value={methodFilter} onChange={(event) => setMethodFilter(event.target.value)} className="rounded-xl border px-3 text-sm">
+          <option value="">All methods</option>
+          {TOPUP_METHODS.map((id) => <option key={id} value={id}>{id.replace("_", " ")}</option>)}
+        </select>
+        {setBusinessFilter && <TopUpRestaurantPicker selectedId={businessIdParam} selectedName={filteredName} onPick={setBusinessFilter} />}
+        {(search || status || methodFilter || businessIdParam) && (
+          <Button type="button" variant="ghost" size="sm" className="self-center text-xs" data-testid="topups-clear-filters"
+            onClick={() => { setSearch(''); setStatus(''); setMethodFilter(''); setBusinessFilter?.(undefined); }}>Clear all filters</Button>
+        )}
       </div>
 
       <section className="overflow-x-auto rounded-2xl border bg-white">
-        <table className="min-w-[860px] w-full text-sm">
+        <table className="w-full text-sm">
           <thead className="bg-slate-50 text-left text-xs text-slate-500">
-            <tr>{['Restaurant', 'Amount', 'Method', 'Reference', 'Submitted', 'Status', 'Action'].map((header) => <th className="p-4 font-semibold" key={header}>{header}</th>)}</tr>
+            <tr>{['Restaurant', 'Amount', 'Method', 'Reference', 'Submitted', 'Status', 'Action'].map((header) => <th className={`p-2 font-semibold sm:p-4 ${header === 'Method' || header === 'Reference' || header === 'Submitted' ? 'max-xl:hidden' : ''}`} key={header}>{header}</th>)}</tr>
           </thead>
           <tbody>
             {list.isLoading ? (
@@ -206,14 +230,14 @@ function FinanceWalletTopUpsContent({
             ) : list.isError ? (
               <tr><td colSpan={7} className="p-8 text-center">Wallet top-ups could not be loaded. <button className="underline" onClick={() => list.refetch()}>Try again</button></td></tr>
             ) : rows.length ? rows.map((row) => (
-              <tr key={row.id} className="border-t hover:bg-slate-50" data-testid="topup-claim-row">
-                <td className="p-4 font-medium">{row.business_name || 'Restaurant'}</td>
-                <td className="p-4">{amount(row)}</td>
-                <td className="p-4 capitalize">{method(row.payment_method)}</td>
-                <td className="p-4">{row.reference || '—'}</td>
-                <td className="p-4 text-xs">{date(row.submitted_at)}</td>
-                <td className="p-4"><StatusBadge value={row.status} /></td>
-                <td className="p-4"><Button size="sm" variant="outline" onClick={() => select(row.id)}>Review</Button></td>
+              <tr key={row.id} className="border-t hover:bg-slate-50 max-xl:cursor-pointer" data-testid="topup-claim-row" onClick={(event) => { if (!(event.target as HTMLElement).closest('button')) select(row.id); }}>
+                <td className="p-2 font-medium sm:p-4">{row.business_name || 'Restaurant'}</td>
+                <td className="p-2 sm:p-4">{amount(row)}</td>
+                <td className="p-4 capitalize max-xl:hidden">{method(row.payment_method)}</td>
+                <td className="p-4 max-xl:hidden">{row.reference || '—'}</td>
+                <td className="p-4 text-xs max-xl:hidden">{date(row.submitted_at)}</td>
+                <td className="p-2 sm:p-4"><StatusBadge value={row.status} /></td>
+                <td className="p-2 sm:p-4"><Button size="sm" variant="outline" onClick={() => select(row.id)}>Review</Button></td>
               </tr>
             )) : (
               <tr><td colSpan={7} className="p-8 text-center text-slate-500">{emptyMessage}</td></tr>
@@ -336,7 +360,12 @@ function FinanceWalletTopUpsWithRouter() {
     next.delete('business_id');
     setSearchParams(next);
   };
-  return <FinanceWalletTopUpsContent businessIdParam={businessIdParam} clearBusinessFilter={clearBusinessFilter} />;
+  const setBusinessFilter = (id: string | undefined) => {
+    const next = new URLSearchParams(searchParams);
+    if (id) next.set('business_id', id); else next.delete('business_id');
+    setSearchParams(next);
+  };
+  return <FinanceWalletTopUpsContent businessIdParam={businessIdParam} clearBusinessFilter={clearBusinessFilter} setBusinessFilter={setBusinessFilter} />;
 }
 
 export function FinanceWalletTopUps() {

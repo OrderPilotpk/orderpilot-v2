@@ -37,6 +37,7 @@ import { WhatsAppErrorItem, BusinessType } from '../mock/mockAdminData';
 import { useSuperAdminBusinessDetail, useSuperAdminMutations } from '../../../hooks/useSuperAdmin';
 import { BusinessUsageApiPanel } from '../ai/business/BusinessUsageApiPanel';
 import { commercialBillingAdminApi } from '../api/commercialBillingAdminApi';
+import { restaurantProfilePath } from '../finance/financeRoutes';
 
 const CANONICAL_TABS = [
   'overview',
@@ -628,12 +629,10 @@ export function Business360DetailPage() {
                 <p className="text-xs text-brand-muted">Fees accrued on orders and weekly bills still owed. An accrued fee is not necessarily unpaid.</p>
               </div>
               <a
-                href={`/admin/finance?section=restaurants&business_id=${business.id}&detail_tab=overview`}
+                href={restaurantProfilePath(business.id)}
                 onClick={(e) => {
                   e.preventDefault();
-                  navigate(
-                    `/admin/finance?section=restaurants&business_id=${business.id}&detail_tab=overview`
-                  );
+                  navigate(restaurantProfilePath(business.id));
                 }}
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-brand-primary bg-brand-primary-light/60 hover:bg-brand-primary-light rounded-xl border border-brand-primary/20 transition-colors"
               >
@@ -651,12 +650,10 @@ export function Business360DetailPage() {
               <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-500 flex items-center justify-between">
                 <span>Commercial billing summary is currently unavailable for this business.</span>
                 <a
-                  href={`/admin/finance?section=restaurants&business_id=${business.id}&detail_tab=overview`}
+                  href={restaurantProfilePath(business.id)}
                   onClick={(e) => {
                     e.preventDefault();
-                    navigate(
-                      `/admin/finance?section=restaurants&business_id=${business.id}&detail_tab=overview`
-                    );
+                    navigate(restaurantProfilePath(business.id));
                   }}
                   className="text-brand-primary font-semibold hover:underline shrink-0 ml-2"
                 >

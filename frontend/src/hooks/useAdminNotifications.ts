@@ -59,7 +59,7 @@ export function useAdminNotifications({ announce = false }: { announce?: boolean
     toast.info('New payment to verify', {
       description: message,
       duration: 15_000,
-      action: { label: 'Review', onClick: () => navigate('/admin/finance?section=payments') },
+      action: { label: 'Review', onClick: () => navigate('/admin/finance?section=legacy&view=payments') },
     });
   }, [announce, query.data, navigate]);
 
@@ -83,7 +83,7 @@ export function useAdminNotifications({ announce = false }: { announce?: boolean
           ? `${fresh[0].business_name} submitted ${fresh[0].amount_formatted} (${fresh[0].payment_method.replace('_', ' ')})`
           : `${fresh.length} new wallet top-ups were submitted`,
       duration: 15_000,
-      action: { label: 'Review', onClick: () => navigate('/admin/finance?section=wallet-topups') },
+      action: { label: 'Review', onClick: () => navigate('/admin/finance?section=wallets') },
     });
   }, [announce, query.data, navigate]);
 

@@ -4,7 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { FinanceSetup } from '../features/superadmin/finance/FinanceSetup';
+import { FinanceSettings } from '../features/superadmin/finance/FinanceSettings';
 import {
   commercialBillingAdminApi,
   type CommercialPlatformPolicy,
@@ -20,7 +20,11 @@ const api = vi.hoisted(() => ({
   receivingAccounts: vi.fn(),
   createReceivingAccount: vi.fn(),
   updateReceivingAccount: vi.fn(),
+  paygPricing: vi.fn(),
 }));
+
+const prepaid = vi.hoisted(() => ({ config: vi.fn(), catalog: vi.fn(), whatsappRates: vi.fn() }));
+vi.mock('../features/superadmin/api/prepaidAdminApi', async (importOriginal) => ({ ...(await importOriginal<object>()), prepaidAdminApi: prepaid }));
 
 vi.mock('../features/superadmin/api/commercialBillingAdminApi', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../features/superadmin/api/commercialBillingAdminApi')>();
@@ -193,7 +197,10 @@ const input = async (element: HTMLInputElement, value: string) => {
   await flush();
 };
 
-function renderComponent(initialRoute = '/admin/finance?section=setup') {
+const ADVANCED = '/admin/finance?section=settings&s=advanced';
+const FUNDING = '/admin/finance?section=settings&s=funding';
+
+function renderComponent(initialRoute = ADVANCED) {
   container = document.createElement('div');
   document.body.appendChild(container);
   root = createRoot(container);
@@ -209,7 +216,7 @@ function renderComponent(initialRoute = '/admin/finance?section=setup') {
       <QueryClientProvider client={client}>
         <MemoryRouter initialEntries={[initialRoute]}>
           <Routes>
-            <Route path="/admin/finance" element={<FinanceSetup />} />
+            <Route path="/admin/finance" element={<FinanceSettings />} />
           </Routes>
         </MemoryRouter>
       </QueryClientProvider>
@@ -217,11 +224,11 @@ function renderComponent(initialRoute = '/admin/finance?section=setup') {
   });
 
   return vi.waitFor(() => {
-    expect(document.querySelector('[data-testid="finance-setup-container"]')).toBeTruthy();
+    expect(document.querySelector('[data-testid="finance-setup-container"], [data-testid="funding-methods-list"], [data-testid="funding-methods-none"]')).toBeTruthy();
   });
 }
 
-describe('FinanceSetup Component', () => {
+describe('Finance Settings: Advanced & Legacy policy and Wallet Funding', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
@@ -231,6 +238,10 @@ describe('FinanceSetup Component', () => {
       meta: { current_page: 1, last_page: 1, per_page: 15, total: 2 },
     });
     api.receivingAccounts.mockResolvedValue([]);
+    api.paygPricing.mockRejectedValue(new Error('not under test here'));
+    prepaid.config.mockResolvedValue({ items: [], facts: { addon_catalog_versions: 0, addon_catalog_versions_approved: 0, addon_skus_sellable_now: 0, meta_pass_through: 'not_implemented', automatic_addon_renewal: 'not_implemented' }, notes: [] });
+    prepaid.catalog.mockResolvedValue({ addon_purchases_enabled: false, features: [], skus: [], versions: [] });
+    prepaid.whatsappRates.mockResolvedValue([]);
   });
 
   afterEach(() => {
@@ -251,7 +262,7 @@ describe('FinanceSetup Component', () => {
     });
 
     // Verify header and description
-    expect(document.body.textContent).toContain('Commercial Billing Setup');
+    expect(document.body.textContent).toContain('Legacy weekly billing rules');
     expect(document.body.textContent).toContain('Default Pricing Template');
     expect(document.body.textContent).not.toContain('FinanceFoundationState');
 
@@ -390,45 +401,26 @@ describe('FinanceSetup Component', () => {
     expect(document.body.textContent).not.toContain('fake-admin');
   });
 
-  it('groups settings into legacy weekly, prepaid PAYG and shared sections in that order', async () => {
+  it('keeps weekly rules, rate card, technical details and policy history together under Advanced & Legacy, in that order', async () => {
     await renderComponent();
-    await vi.waitFor(() => expect(document.querySelector('[data-testid="setup-group-weekly"]')).toBeTruthy());
-
-    const text = (id: string) => document.querySelector(`[data-testid="${id}"]`)?.textContent ?? '';
-    expect(text('setup-group-weekly')).toContain('Legacy Weekly Billing');
-    expect(text('setup-group-weekly')).toContain('new prepaid restaurants are priced from the PAYG terms below');
-    expect(text('setup-group-prepaid')).toContain('Prepaid PAYG Billing');
-    expect(text('setup-group-prepaid')).toContain('Wallet top-ups are restaurant funds, not OrderPilot revenue.');
-    expect(text('setup-group-shared')).toContain('Shared by Both Billing Types');
-
-    // Weekly cards sit under the weekly heading, PAYG pricing under the prepaid heading, receiving accounts and history under shared.
+    await vi.waitFor(() => expect(document.querySelector('[data-testid="rates-section"]')).toBeTruthy());
     const body = document.body.textContent ?? '';
     const at = (s: string) => body.indexOf(s);
-    expect(at('Legacy Weekly Billing')).toBeLessThan(at('Commercial Billing Rules'));
-    expect(at('Automatic Reminders')).toBeLessThan(at('Prepaid PAYG Billing'));
-    // (The PAYG pricing card itself, rendered between these two headings, is covered by paygPricingSection.test.tsx.)
-    expect(at('Prepaid PAYG Billing')).toBeLessThan(at('Shared by Both Billing Types'));
-    expect(at('Shared by Both Billing Types')).toBeLessThan(at('OrderPilot Receiving Accounts'));
-    expect(at('OrderPilot Receiving Accounts')).toBeLessThan(at('Policy History'));
-
+    expect(at('Legacy weekly billing rules')).toBeLessThan(at('Commercial Billing Rules'));
+    expect(at('Automatic Reminders')).toBeLessThan(at('WhatsApp rate card'));
+    expect(at('WhatsApp rate card')).toBeLessThan(at('Technical details'));
+    expect(at('Technical details')).toBeLessThan(at('Policy History'));
     expect(body).toContain('Used when provisioning pricing for weekly-billed restaurants.');
-    expect(body).toContain('when topping up a prepaid wallet');
-    expect(body).toContain('a wallet top-up method is offered only while it has an active account');
-    expect(body).toContain('Exposure counts weekly-billing debt only');
-    expect(body).toContain('prepaid PAYG pricing and receiving accounts');
+    // Pay-as-you-go pricing and receiving accounts are not on this page any more.
+    expect(body).not.toContain('Commission terms in force now');
+    expect(body).not.toContain('OrderPilot Receiving Accounts');
   });
 
-  it('provides Account Limits CTA routing to Restaurant Billing and OrderPilot Receiving Accounts section', async () => {
+  it('points to the restaurant profile for per-restaurant account limits instead of editing them here', async () => {
     await renderComponent();
-
-    expect(document.body.textContent).toContain('Account Limits & Collection Protection');
-    expect(document.body.textContent).toContain('Account exposure limits and ordering restriction thresholds are configured per restaurant from Restaurant Billing.');
-
-    const ctaBtn = [...document.querySelectorAll('button')].find((b) => b.textContent?.includes('Open Restaurant Billing'))!;
-    expect(ctaBtn).toBeTruthy();
-
-    expect(document.body.textContent).toContain('OrderPilot Receiving Accounts');
-    // Verify no fake numbers
+    const pointer = document.querySelector('[data-testid="settings-account-limits-pointer"]')!;
+    expect(pointer.textContent).toContain('Account limits and collection protection are set per restaurant');
+    expect(pointer.querySelector('a')?.getAttribute('href')).toBe('/admin/finance?section=restaurants');
     expect(document.body.textContent).not.toContain('PK00FAKE');
   });
 
@@ -702,7 +694,7 @@ describe('FinanceSetup Component', () => {
   describe('Receiving Accounts Section', () => {
     it('renders empty receiving accounts state truthfully with no placeholder accounts', async () => {
       api.receivingAccounts.mockResolvedValue([]);
-      await renderComponent();
+      await renderComponent(FUNDING);
 
       expect(document.querySelector('[data-testid="receiving-accounts-section"]')).toBeTruthy();
       expect(document.querySelector('[data-testid="receiving-accounts-empty"]')).toBeTruthy();
@@ -713,7 +705,7 @@ describe('FinanceSetup Component', () => {
 
     it('renders real receiving accounts across bank, Raast, and wallet methods with active/inactive badges', async () => {
       api.receivingAccounts.mockResolvedValue(mockReceivingAccounts);
-      await renderComponent();
+      await renderComponent(FUNDING);
 
       expect(document.querySelector('[data-testid="receiving-accounts-list"]')).toBeTruthy();
       expect(document.body.textContent).toContain('Primary Meezan Corporate');
@@ -738,7 +730,7 @@ describe('FinanceSetup Component', () => {
 
     it('supports multiple active receiving accounts simultaneously', async () => {
       api.receivingAccounts.mockResolvedValue(mockReceivingAccounts);
-      await renderComponent();
+      await renderComponent(FUNDING);
 
       const card1 = document.querySelector('[data-testid="receiving-account-card-rec-acc-1"]');
       const card2 = document.querySelector('[data-testid="receiving-account-card-rec-acc-2"]');
@@ -750,7 +742,7 @@ describe('FinanceSetup Component', () => {
       api.receivingAccounts.mockResolvedValue([]);
       api.createReceivingAccount.mockResolvedValue(mockReceivingAccounts[0]);
 
-      await renderComponent();
+      await renderComponent(FUNDING);
 
       const addBtn = document.querySelector('[data-testid="add-receiving-account-btn"]')!;
       await click(addBtn);
@@ -792,7 +784,7 @@ describe('FinanceSetup Component', () => {
       api.receivingAccounts.mockResolvedValue([]);
       api.createReceivingAccount.mockResolvedValue(mockReceivingAccounts[1]);
 
-      await renderComponent();
+      await renderComponent(FUNDING);
 
       const addBtn = document.querySelector('[data-testid="add-receiving-account-btn"]')!;
       await click(addBtn);
@@ -839,7 +831,7 @@ describe('FinanceSetup Component', () => {
       api.receivingAccounts.mockResolvedValue([]);
       api.createReceivingAccount.mockResolvedValue(mockReceivingAccounts[2]);
 
-      await renderComponent();
+      await renderComponent(FUNDING);
 
       const addBtn = document.querySelector('[data-testid="add-receiving-account-btn"]')!;
       await click(addBtn);
@@ -884,7 +876,7 @@ describe('FinanceSetup Component', () => {
         is_active: false,
       });
 
-      await renderComponent();
+      await renderComponent(FUNDING);
 
       const addBtn = document.querySelector('[data-testid="add-receiving-account-btn"]')!;
       await click(addBtn);
@@ -933,7 +925,7 @@ describe('FinanceSetup Component', () => {
         instructions: 'New payment reference requirement',
       });
 
-      await renderComponent();
+      await renderComponent(FUNDING);
 
       const card1 = document.querySelector('[data-testid="receiving-account-card-rec-acc-1"]')!;
       const editBtn = [...card1.querySelectorAll('button')].find((b) => b.textContent?.includes('Edit'))!;
@@ -967,7 +959,7 @@ describe('FinanceSetup Component', () => {
 
     it('keeps Save button disabled when no fields are modified in edit modal', async () => {
       api.receivingAccounts.mockResolvedValue(mockReceivingAccounts);
-      await renderComponent();
+      await renderComponent(FUNDING);
 
       const card1 = document.querySelector('[data-testid="receiving-account-card-rec-acc-1"]')!;
       const editBtn = [...card1.querySelectorAll('button')].find((b) => b.textContent?.includes('Edit'))!;
@@ -988,7 +980,7 @@ describe('FinanceSetup Component', () => {
         display_order: 5,
       });
 
-      await renderComponent();
+      await renderComponent(FUNDING);
       await vi.waitFor(() => {
         expect(document.querySelector('[data-testid="receiving-account-card-rec-acc-1"]')).toBeTruthy();
       });
@@ -1030,7 +1022,7 @@ describe('FinanceSetup Component', () => {
         label: 'Primary Bank',
       });
 
-      await renderComponent();
+      await renderComponent(FUNDING);
 
       const card = document.querySelector(`[data-testid="receiving-account-card-${initialAccount.id}"]`)!;
       const editBtn = [...card.querySelectorAll('button')].find((b) => b.textContent?.includes('Edit'))!;
@@ -1069,7 +1061,7 @@ describe('FinanceSetup Component', () => {
         label: 'OrderPilot Updated Wallet',
       });
 
-      await renderComponent();
+      await renderComponent(FUNDING);
 
       const card = document.querySelector(`[data-testid="receiving-account-card-${inactiveAccount.id}"]`)!;
       const editBtn = [...card.querySelectorAll('button')].find((b) => b.textContent?.includes('Edit'))!;
@@ -1111,7 +1103,7 @@ describe('FinanceSetup Component', () => {
         iban: null,
       });
 
-      await renderComponent();
+      await renderComponent(FUNDING);
 
       const card = document.querySelector(`[data-testid="receiving-account-card-${bankAccount.id}"]`)!;
       const editBtn = [...card.querySelectorAll('button')].find((b) => b.textContent?.includes('Edit'))!;
@@ -1163,7 +1155,7 @@ describe('FinanceSetup Component', () => {
         account_number: null,
       });
 
-      await renderComponent();
+      await renderComponent(FUNDING);
       await vi.waitFor(() => {
         expect(document.querySelector(`[data-testid="receiving-account-card-${walletAccount.id}"]`)).toBeTruthy();
       });
@@ -1218,7 +1210,7 @@ describe('FinanceSetup Component', () => {
         raast_id: 'orderpilot.finance@raast',
       });
 
-      await renderComponent();
+      await renderComponent(FUNDING);
 
       const card = document.querySelector(`[data-testid="receiving-account-card-${bankAccount.id}"]`)!;
       const editBtn = [...card.querySelectorAll('button')].find((b) => b.textContent?.includes('Edit'))!;
@@ -1262,7 +1254,7 @@ describe('FinanceSetup Component', () => {
         account_number: '03009876543',
       });
 
-      await renderComponent();
+      await renderComponent(FUNDING);
 
       const card = document.querySelector(`[data-testid="receiving-account-card-${raastAccount.id}"]`)!;
       const editBtn = [...card.querySelectorAll('button')].find((b) => b.textContent?.includes('Edit'))!;
@@ -1301,7 +1293,7 @@ describe('FinanceSetup Component', () => {
         is_active: false,
       });
 
-      await renderComponent();
+      await renderComponent(FUNDING);
       await vi.waitFor(() => {
         expect(document.querySelector('[data-testid="receiving-account-card-rec-acc-1"]')).toBeTruthy();
       });
@@ -1333,7 +1325,7 @@ describe('FinanceSetup Component', () => {
         is_active: true,
       });
 
-      await renderComponent();
+      await renderComponent(FUNDING);
 
       const card3 = document.querySelector('[data-testid="receiving-account-card-rec-acc-3"]')!;
       const enableBtn = [...card3.querySelectorAll('button')].find((b) => b.textContent?.includes('Enable'))!;
@@ -1359,7 +1351,7 @@ describe('FinanceSetup Component', () => {
       api.receivingAccounts.mockResolvedValue([]);
       api.createReceivingAccount.mockRejectedValue(new Error('COMMERCIAL_RECEIVING_ACCOUNT_TITLE_REQUIRED: Invalid title'));
 
-      await renderComponent();
+      await renderComponent(FUNDING);
 
       const addBtn = document.querySelector('[data-testid="add-receiving-account-btn"]')!;
       await click(addBtn);
@@ -1385,23 +1377,11 @@ describe('FinanceSetup Component', () => {
       expect((document.querySelector('#receiving-account-label') as HTMLInputElement).value).toBe('Test Bank Account');
     });
 
-    it('ensures unsaved platform policy edits survive receiving account modal actions and mutations', async () => {
+    it('adding a receiving account never loads or refetches the weekly billing policy (separate page)', async () => {
       api.receivingAccounts.mockResolvedValue(mockReceivingAccounts);
       api.createReceivingAccount.mockResolvedValue(mockReceivingAccounts[0]);
 
-      await renderComponent();
-
-      // 1. Edit the upper Platform Policy form (dirty)
-      const policyRateInput = document.querySelector('#default-fee-rate') as HTMLInputElement;
-      await input(policyRateInput, '18.75');
-
-      const policyReasonInput = document.querySelector('#policy-change-reason') as HTMLInputElement;
-      await input(policyReasonInput, 'Work in progress policy rate update');
-
-      // Verify upper form is dirty
-      expect(document.body.textContent).toContain('Unsaved Platform Policy Changes');
-      expect(policyRateInput.value).toBe('18.75');
-      expect(policyReasonInput.value).toBe('Work in progress policy rate update');
+      await renderComponent(FUNDING);
 
       // 2. Perform a Receiving Account Add action
       const addBtn = document.querySelector('[data-testid="add-receiving-account-btn"]')!;
@@ -1422,13 +1402,8 @@ describe('FinanceSetup Component', () => {
       const submitBtn = document.querySelector('[data-testid="receiving-account-submit-btn"]') as HTMLButtonElement;
       await click(submitBtn);
 
-      // 3. Verify upper Platform Policy form remains dirty with its exact values intact
-      expect(policyRateInput.value).toBe('18.75');
-      expect(policyReasonInput.value).toBe('Work in progress policy rate update');
-      expect(document.body.textContent).toContain('Unsaved Platform Policy Changes');
-
-      // Verify setupPolicy was only called on initial load (not refetched on receiving account mutation)
-      expect(api.setupPolicy).toHaveBeenCalledTimes(1);
+      expect(api.createReceivingAccount).toHaveBeenCalledTimes(1);
+      expect(api.setupPolicy).not.toHaveBeenCalled();
     });
   });
 });

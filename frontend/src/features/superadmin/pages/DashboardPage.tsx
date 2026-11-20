@@ -170,7 +170,7 @@ export function DashboardPage() {
                 <p className="text-xs text-brand-muted">Prepaid restaurants that sent money to their wallet and are waiting for you to confirm it</p>
               </div>
               <button
-                onClick={() => navigate('/admin/finance?section=wallet-topups')}
+                onClick={() => navigate('/admin/finance?section=wallets')}
                 className="text-xs font-semibold text-brand-primary hover:text-brand-primary-hover flex items-center gap-1 shrink-0"
               >
                 Open top-ups
@@ -194,7 +194,7 @@ export function DashboardPage() {
                     </p>
                   </div>
                   <button
-                    onClick={() => navigate('/admin/finance?section=wallet-topups')}
+                    onClick={() => navigate('/admin/finance?section=wallets')}
                     className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-semibold text-amber-800 bg-amber-100 hover:bg-amber-200 border border-amber-300 shrink-0 self-start sm:self-auto"
                   >
                     Review
@@ -223,7 +223,7 @@ export function DashboardPage() {
                 <p className="text-xs text-brand-muted">Restaurants that have paid their weekly bill and are waiting for you to confirm it</p>
               </div>
               <button
-                onClick={() => navigate('/admin/finance?section=payments')}
+                onClick={() => navigate('/admin/finance?section=legacy&view=payments')}
                 className="text-xs font-semibold text-brand-primary hover:text-brand-primary-hover flex items-center gap-1 shrink-0"
               >
                 Open payments
@@ -247,7 +247,7 @@ export function DashboardPage() {
                     </p>
                   </div>
                   <button
-                    onClick={() => navigate('/admin/finance?section=payments')}
+                    onClick={() => navigate('/admin/finance?section=legacy&view=payments')}
                     className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-semibold text-amber-800 bg-amber-100 hover:bg-amber-200 border border-amber-300 shrink-0 self-start sm:self-auto"
                   >
                     Verify payment

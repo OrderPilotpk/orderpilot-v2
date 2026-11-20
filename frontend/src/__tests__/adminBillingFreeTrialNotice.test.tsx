@@ -1,21 +1,26 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 
-import { RestaurantBillingDetailSheet } from '../features/superadmin/finance/RestaurantBillingDetailSheet';
+import { RestaurantFinanceProfile } from '../features/superadmin/finance/profile/RestaurantFinanceProfile';
 import {
   commercialBillingAdminApi,
   type BusinessDetailResponse,
 } from '../features/superadmin/api/commercialBillingAdminApi';
 
+vi.mock('../features/superadmin/finance/payg/PrepaidRestaurantPanel', () => {
+  const stub = () => () => null;
+  return { WalletPositionSection: stub(), CommissionTermsCard: stub(), AccessSection: stub(), FeaturesSection: stub(), WhatsAppSection: stub(), ContributionSection: stub(), HistorySection: stub() };
+});
 vi.mock('../features/superadmin/api/commercialBillingAdminApi', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../features/superadmin/api/commercialBillingAdminApi')>();
   return {
     ...actual,
     commercialBillingAdminApi: {
       business: vi.fn(),
+      restaurantWallet: vi.fn(),
       accountLimit: vi.fn(),
       orders: vi.fn(),
       order: vi.fn(),
@@ -57,20 +62,24 @@ const orderRow = (feeMinor: number) => ({
   fee: money(feeMinor, feeMinor === 0 ? 'Rs. 0.00' : 'Rs. 55.20'), billing_status: 'charged', exclusion_reason: null, currency: 'PKR',
 });
 
-function renderSheet(tab: 'overview' | 'orders') {
+/** The restaurant's profile page (a legacy weekly restaurant, whose orders list sits in the collapsed Activity group until opened). */
+async function renderSheet(tab: 'overview' | 'orders') {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return render(
+  render(
     <QueryClientProvider client={client}>
-      <MemoryRouter initialEntries={[`/admin/finance?business_id=biz-1&detail_tab=${tab}`]}>
+      <MemoryRouter initialEntries={['/admin/finance/restaurants/biz-1']}>
         <Routes>
-          <Route path="/admin/finance" element={<RestaurantBillingDetailSheet businessId="biz-1" onClose={() => {}} />} />
+          <Route path="/admin/finance/restaurants/:businessId" element={<RestaurantFinanceProfile businessId="biz-1" />} />
         </Routes>
       </MemoryRouter>
     </QueryClientProvider>,
   );
+  if (tab === 'orders') fireEvent.click(await screen.findByRole('button', { name: /Orders and fees/ }));
 }
 
 beforeEach(() => {
+  api.restaurantWallet.mockResolvedValue({ billing_mode: 'legacy_weekly', is_prepaid: false, wallet: { currency: 'PKR', balance_minor: 0, reserved_minor: 0, available_minor: 0 } });
+  api.statements.mockResolvedValue({ data: [], meta: { current_page: 1, last_page: 1, per_page: 20, total: 0 } } as any);
   (globalThis as any).ResizeObserver = class { observe() {} unobserve() {} disconnect() {} };
   api.accountLimit.mockResolvedValue({ configured: false, account_limit: null, state: 'not_configured', restriction: { state: 'unrestricted', is_restricted: false, new_billable_orders_allowed: true, restricted_at: null, reason: null, restricted_by_id: null }, exposure: { amount_minor: 0, currency: 'PKR' }, breakdown: { finalized_outstanding_minor: 0, unbilled_fee_minor: 0, unbilled_adjustments_minor: 0, unbilled_accrued_minor: 0 }, remaining_headroom_minor: null, over_limit_minor: null, other_currency_exposure: [] } as any);
   api.orders.mockResolvedValue({ data: [orderRow(0)], meta: { current_page: 1, last_page: 1, per_page: 20, total: 1 } } as any);
@@ -83,7 +92,7 @@ afterEach(() => {
 describe('admin restaurant billing panel for a restaurant on its free trial', () => {
   it('says clearly that the restaurant is on a free trial, why fees are zero, and what happens after', async () => {
     api.business.mockResolvedValue(detail({ active: true, ends_at: '2026-11-11T00:00:00Z', days_remaining: 5 }));
-    renderSheet('overview');
+    await renderSheet('overview');
 
     const notice = await screen.findByTestId('free-trial-notice');
     expect(notice.textContent).toContain('This restaurant is on a free trial');
@@ -97,14 +106,14 @@ describe('admin restaurant billing panel for a restaurant on its free trial', ()
 
   it('shows the fee rate as "Free trial (no fee), then 8.00%" instead of a bare rate', async () => {
     api.business.mockResolvedValue(detail({ active: true, ends_at: '2026-11-11T00:00:00Z', days_remaining: 5 }));
-    renderSheet('overview');
+    await renderSheet('overview');
 
     expect((await screen.findByTestId('detail-fee-rate')).textContent).toBe('Free trial (no fee), then 8.00%');
   });
 
   it('copes with a fee rate that is not set yet, and with the last day', async () => {
     api.business.mockResolvedValue(detail({ active: true, ends_at: null, days_remaining: 1 }, null));
-    renderSheet('overview');
+    await renderSheet('overview');
 
     const notice = await screen.findByTestId('free-trial-notice');
     expect(notice.textContent).toContain('1 day left');
@@ -114,7 +123,7 @@ describe('admin restaurant billing panel for a restaurant on its free trial', ()
 
   it('is shown on the Orders tab too, where the zero fee actually looks odd, with a tag on each zero-fee order', async () => {
     api.business.mockResolvedValue(detail({ active: true, ends_at: '2026-11-11T00:00:00Z', days_remaining: 5 }));
-    renderSheet('orders');
+    await renderSheet('orders');
 
     expect(await screen.findByTestId('free-trial-notice')).toBeTruthy();
     expect((await screen.findByTestId('order-free-trial-tag')).textContent).toBe('Free trial: no fee');
@@ -124,7 +133,7 @@ describe('admin restaurant billing panel for a restaurant on its free trial', ()
   it('does not tag an order that really was charged', async () => {
     api.business.mockResolvedValue(detail({ active: true, ends_at: '2026-11-11T00:00:00Z', days_remaining: 5 }));
     api.orders.mockResolvedValue({ data: [orderRow(5520)], meta: { current_page: 1, last_page: 1, per_page: 20, total: 1 } } as any);
-    renderSheet('orders');
+    await renderSheet('orders');
 
     await screen.findByText('OP-0001');
     expect(screen.queryByTestId('order-free-trial-tag')).toBeNull();
@@ -134,7 +143,7 @@ describe('admin restaurant billing panel for a restaurant on its free trial', ()
 describe('admin restaurant billing panel for a restaurant that is not on a trial', () => {
   it('shows no trial wording and the plain fee rate, exactly as before', async () => {
     api.business.mockResolvedValue(detail({ active: false, ends_at: null, days_remaining: null }));
-    renderSheet('overview');
+    await renderSheet('overview');
 
     expect((await screen.findByTestId('detail-fee-rate')).textContent).toBe('8.00%');
     expect(screen.queryByTestId('free-trial-notice')).toBeNull();
@@ -144,7 +153,7 @@ describe('admin restaurant billing panel for a restaurant that is not on a trial
   it('shows no trial wording when the server sends no trial information at all', async () => {
     api.business.mockResolvedValue(detail(undefined));
     api.orders.mockResolvedValue({ data: [orderRow(0)], meta: { current_page: 1, last_page: 1, per_page: 20, total: 1 } } as any);
-    renderSheet('orders');
+    await renderSheet('orders');
 
     await waitFor(() => expect(screen.getByText('OP-0001')).toBeTruthy());
     expect(screen.queryByTestId('free-trial-notice')).toBeNull();

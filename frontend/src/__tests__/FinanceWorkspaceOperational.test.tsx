@@ -5,10 +5,19 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { FinanceOverview } from '../features/superadmin/finance/FinanceOverview';
-import { FinanceRestaurantBilling } from '../features/superadmin/finance/FinanceRestaurantBilling';
+import { RestaurantFinanceProfilePage } from '../features/superadmin/pages/RestaurantFinanceProfilePage';
 import { FinancePage } from '../features/superadmin/pages/FinancePage';
 import { commercialBillingAdminApi } from '../features/superadmin/api/commercialBillingAdminApi';
 
+// Pay-as-you-go read-model sections and the PAYG list are covered by phase9SuperAdminPayg.
+vi.mock('../features/superadmin/finance/payg/PrepaidRestaurantPanel', () => {
+  const stub = () => () => null;
+  return { WalletPositionSection: stub(), CommissionTermsCard: stub(), AccessSection: stub(), FeaturesSection: stub(), WhatsAppSection: stub(), ContributionSection: stub(), HistorySection: stub() };
+});
+vi.mock('../features/superadmin/api/prepaidAdminApi', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  prepaidAdminApi: { overview: vi.fn().mockRejectedValue(new Error('not under test')), restaurants: vi.fn() },
+}));
 vi.mock('../features/superadmin/api/commercialBillingAdminApi', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../features/superadmin/api/commercialBillingAdminApi')>();
   return {
@@ -17,6 +26,7 @@ vi.mock('../features/superadmin/api/commercialBillingAdminApi', async (importOri
       overview: vi.fn(),
       businesses: vi.fn(),
       business: vi.fn(),
+      restaurantWallet: vi.fn(),
       orders: vi.fn(),
       statements: vi.fn(),
       statement: vi.fn(),
@@ -52,6 +62,7 @@ describe('Finance Workspace Operational UI', () => {
     });
 
     // Provide default successful mock responses
+    mockedApi.restaurantWallet.mockResolvedValue({ billing_mode: 'legacy_weekly', is_prepaid: false, wallet: { currency: 'PKR', balance_minor: 0, reserved_minor: 0, available_minor: 0 } });
     mockedApi.accountLimit.mockResolvedValue({
       configured: false,
       account_limit: null,
@@ -249,6 +260,14 @@ describe('Finance Workspace Operational UI', () => {
     container.remove();
   });
 
+  /** Opens a collapsed activity group of the restaurant profile by its heading. */
+  const openGroup = async (title: string) => {
+    const button = Array.from(document.querySelectorAll('button')).find((b) => b.textContent?.includes(title));
+    expect(button, title).toBeDefined();
+    await act(async () => { button?.click(); });
+    for (let i = 0; i < 4; i++) await act(async () => { await new Promise((r) => setTimeout(r, 20)); });
+  };
+
   const renderComponent = async (initialUrl = '/admin/finance?section=overview') => {
     await act(async () => {
       root.render(
@@ -256,6 +275,7 @@ describe('Finance Workspace Operational UI', () => {
           <MemoryRouter initialEntries={[initialUrl]}>
             <Routes>
               <Route path="/admin/finance" element={<FinancePage />} />
+              <Route path="/admin/finance/restaurants/:businessId" element={<RestaurantFinanceProfilePage />} />
             </Routes>
           </MemoryRouter>
         </QueryClientProvider>
@@ -292,8 +312,8 @@ describe('Finance Workspace Operational UI', () => {
     expect(collectedKpi?.textContent).toContain('Rs. 300.00');
 
     // 6. Needs Attention uses real overdue count and pending payment review count
-    expect(document.body.textContent).toContain('1 Overdue Bill');
-    expect(document.body.textContent).toContain('3 Pending Payment Claims');
+    expect(document.body.textContent).toContain('1 overdue weekly bill');
+    expect(document.body.textContent).toContain('3 weekly payment claims waiting for verification');
   });
 
   it('5. Switching activity period in Overview updates period query while keeping all-time receivables distinct', async () => {
@@ -301,7 +321,7 @@ describe('Finance Workspace Operational UI', () => {
 
     // Click "Previous Month"
     const prevButton = Array.from(document.querySelectorAll('button')).find(
-      (b) => b.textContent?.includes('Previous Month')
+      (b) => b.textContent?.includes('Last month')
     );
     expect(prevButton).toBeDefined();
 
@@ -323,8 +343,8 @@ describe('Finance Workspace Operational UI', () => {
     expect(dueKpi?.textContent).toContain('Rs. 800.00');
   });
 
-  it('7. Restaurant Billing renders operational table, search/filter/sort, and calls backend contract', async () => {
-    await renderComponent('/admin/finance?section=restaurants');
+  it('7. The legacy weekly directory renders the operational table and calls the backend contract', async () => {
+    await renderComponent('/admin/finance?section=restaurants&model=legacy');
 
     // Confirm foundation placeholder is absent
     expect(document.body.textContent).not.toContain('Weekly restaurant charges, bills, balances, and payment status will live here');
@@ -335,7 +355,7 @@ describe('Finance Workspace Operational UI', () => {
     // Contains row for The Burger Lab
     expect(document.body.textContent).toContain('The Burger Lab');
     expect(document.body.textContent).toContain('10.00%');
-    expect(document.body.textContent).toContain('Rs. 250.00'); // OrderPilot Fees (accrued)
+    expect(document.body.textContent).toContain('Legacy weekly');
     expect(document.body.textContent).toContain('Rs. 500.00'); // Amount Due (all-time)
     expect(document.body.textContent).toContain('Rs. 200.00'); // Overdue (all-time)
 
@@ -343,8 +363,8 @@ describe('Finance Workspace Operational UI', () => {
     expect(mockedApi.businesses).toHaveBeenCalled();
   });
 
-  it('8. Selecting a restaurant opens the Finance-native detail sheet with all 5 tabs', async () => {
-    await renderComponent('/admin/finance?section=restaurants');
+  it('8. Selecting a restaurant opens its full-page profile', async () => {
+    await renderComponent('/admin/finance?section=restaurants&model=legacy');
 
     const row = document.querySelector('[data-testid="restaurant-row-biz-1"]');
     expect(row).toBeDefined();
@@ -359,9 +379,11 @@ describe('Finance Workspace Operational UI', () => {
       });
     }
 
-    // Detail sheet is rendered in portal (document.body)
+    // A page, not a drawer: the profile has its own sections and no tab list.
     expect(mockedApi.business).toHaveBeenCalledWith('biz-1');
-    expect(document.body.textContent).toContain('Restaurant Billing');
+    expect(document.querySelector('[data-testid="restaurant-profile"]')).not.toBeNull();
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    expect(document.querySelector('[role="tablist"]')).toBeNull();
     expect(document.body.textContent).toContain('burger-lab');
     expect(document.body.textContent).toContain('The Burger Lab');
 
@@ -376,8 +398,9 @@ describe('Finance Workspace Operational UI', () => {
     expect(overdue?.textContent).toContain('Rs. 200.00');
   });
 
-  it('11. Detail Orders tab renders server-backed data', async () => {
+  it('11. Orders group renders server-backed data (old orders deep link lands on the profile activity section)', async () => {
     await renderComponent('/admin/finance?section=restaurants&business_id=biz-1&detail_tab=orders');
+    await openGroup('Orders and fees');
 
     expect(mockedApi.orders).toHaveBeenCalledWith('biz-1', expect.anything());
     expect(document.body.textContent).toContain('ORD-991');
@@ -385,7 +408,7 @@ describe('Finance Workspace Operational UI', () => {
     expect(document.body.textContent).toContain('Rs. 12.00');  // OrderPilot Fee
   });
 
-  it('12. Detail Weekly Bills tab renders server-backed bills and correct terminology', async () => {
+  it('12. Weekly Bills group renders server-backed bills and correct terminology', async () => {
     await renderComponent('/admin/finance?section=restaurants&business_id=biz-1&detail_tab=bills');
 
     expect(mockedApi.statements).toHaveBeenCalledWith('biz-1', expect.anything());
@@ -393,17 +416,18 @@ describe('Finance Workspace Operational UI', () => {
     expect(document.body.textContent).toContain('Rs. 140.00'); // Amount Due
   });
 
-  it('13. Detail Payments tab renders history and provides "Review in Payments" action', async () => {
+  it('13. Payments group renders history and provides "Review in Payments" action', async () => {
     await renderComponent('/admin/finance?section=restaurants&business_id=biz-1&detail_tab=payments');
+    await openGroup('Payments');
 
     expect(mockedApi.payments).toHaveBeenCalledWith(expect.objectContaining({ business_id: 'biz-1' }));
     expect(document.body.textContent).toContain('Review in Payments');
   });
 
-  it('14. Detail Settings tab shows Fee Rate History and supports supersede rate change', async () => {
+  it('14. Pricing and controls show the fee-rate history and support a supersede rate change', async () => {
     await renderComponent('/admin/finance?section=restaurants&business_id=biz-1&detail_tab=settings');
 
-    expect(document.body.textContent).toContain('Fee Rate History');
+    expect(document.body.textContent).toContain('Pricing versions for this restaurant');
     expect(document.body.textContent).toContain('v1');
     expect(document.body.textContent).toContain('10.00%');
 
@@ -423,10 +447,10 @@ describe('Finance Workspace Operational UI', () => {
     );
   });
 
-  it('15. Restaurant Billing "Has amount due" balance control maps to amount_due_only, not outstanding_only, and supports sort=amount_due', async () => {
-    await renderComponent('/admin/finance?section=restaurants');
+  it('15. Legacy directory "Has amount due" maps to amount_due_only, not outstanding_only, and supports sort=amount_due', async () => {
+    await renderComponent('/admin/finance?section=restaurants&model=legacy');
 
-    const balanceSelect = document.querySelector('select[aria-label="Balance Filter"]') as HTMLSelectElement;
+    const balanceSelect = document.querySelector('select[aria-label="Show"]') as HTMLSelectElement;
     expect(balanceSelect).toBeDefined();
 
     await act(async () => {
@@ -447,10 +471,10 @@ describe('Finance Workspace Operational UI', () => {
     );
     expect((mockedApi.businesses.mock.lastCall?.[0] as any).outstanding_only).toBeUndefined();
 
-    const sortSelect = document.querySelector('select[aria-label="Sort By"]') as HTMLSelectElement;
+    const sortSelect = document.querySelector('select[aria-label="Sort by"]') as HTMLSelectElement;
     expect(sortSelect).toBeDefined();
     expect(sortSelect.innerHTML).toContain('value="amount_due"');
-    expect(sortSelect.innerHTML).toContain('Sort by Amount Due');
+    expect(sortSelect.innerHTML).toContain('Sort: Amount due');
 
     await act(async () => {
       sortSelect.value = 'amount_due';
@@ -596,7 +620,7 @@ describe('Finance Workspace Operational UI', () => {
     expect(rateInput.value).toBe('');
 
     // Check sources start empty / unchecked
-    const checkboxes = Array.from(document.querySelectorAll('input[type="checkbox"]')) as HTMLInputElement[];
+    const checkboxes = Array.from(document.querySelectorAll('[role="dialog"] input[type="checkbox"]')) as HTMLInputElement[];
     expect(checkboxes.length).toBeGreaterThan(0);
     checkboxes.forEach((cb) => expect(cb.checked).toBe(false));
 
@@ -782,7 +806,7 @@ describe('Finance Workspace Operational UI', () => {
       setNativeValue(rateInput, '5.0');
     });
 
-    const checkboxes = Array.from(document.querySelectorAll('input[type="checkbox"]')) as HTMLInputElement[];
+    const checkboxes = Array.from(document.querySelectorAll('[role="dialog"] input[type="checkbox"]')) as HTMLInputElement[];
     const webCheck = checkboxes.find((c) => c.parentElement?.textContent?.includes('Web Storefront'));
     const waCheck = checkboxes.find((c) => c.parentElement?.textContent?.includes('WhatsApp AI'));
 
@@ -891,7 +915,7 @@ describe('Finance Workspace Operational UI', () => {
       setNativeValue(rateInput, '3');
     });
 
-    const checkboxes = Array.from(document.querySelectorAll('input[type="checkbox"]')) as HTMLInputElement[];
+    const checkboxes = Array.from(document.querySelectorAll('[role="dialog"] input[type="checkbox"]')) as HTMLInputElement[];
     const webCheck = checkboxes.find((c) => c.parentElement?.textContent?.includes('Web Storefront'));
     await act(async () => {
       webCheck?.click();
@@ -1047,7 +1071,7 @@ describe('Finance Workspace Operational UI', () => {
       setNativeValue(rateInput, '5.0');
     });
 
-    const checkboxes = Array.from(document.querySelectorAll('input[type="checkbox"]')) as HTMLInputElement[];
+    const checkboxes = Array.from(document.querySelectorAll('[role="dialog"] input[type="checkbox"]')) as HTMLInputElement[];
     const webCheck = checkboxes.find((c) => c.parentElement?.textContent?.includes('Web Storefront'));
     await act(async () => {
       webCheck?.click();

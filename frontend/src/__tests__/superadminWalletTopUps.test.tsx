@@ -30,10 +30,11 @@ vi.mock('../features/superadmin/api/commercialBillingAdminApi', () => ({
 }));
 // The other Finance sections are not under test here.
 vi.mock('../features/superadmin/finance/FinanceOverview', () => ({ FinanceOverview: () => <div>overview section</div> }));
-vi.mock('../features/superadmin/finance/FinanceRestaurantBilling', () => ({ FinanceRestaurantBilling: () => <div>restaurants section</div> }));
-vi.mock('../features/superadmin/finance/FinancePayments', () => ({ FinancePayments: () => <div>weekly payments section</div> }));
+vi.mock('../features/superadmin/finance/FinanceRestaurantsDirectory', () => ({ FinanceRestaurantsDirectory: () => <div>restaurants section</div> }));
+vi.mock('../features/superadmin/finance/FinanceLegacy', () => ({ FinanceLegacy: () => <div>weekly payments section</div> }));
+vi.mock('../features/superadmin/finance/FinanceTransactions', () => ({ FinanceTransactions: () => <div>transactions section</div> }));
 vi.mock('../features/superadmin/finance/FinanceCosts', () => ({ FinanceCosts: () => <div>costs section</div> }));
-vi.mock('../features/superadmin/finance/FinanceSetup', () => ({ FinanceSetup: () => <div>setup section</div> }));
+vi.mock('../features/superadmin/finance/FinanceSettings', () => ({ FinanceSettings: () => <div>setup section</div> }));
 
 const api = vi.mocked(commercialBillingAdminApi);
 
@@ -232,15 +233,23 @@ describe('rejecting and reversing', () => {
 });
 
 describe('the Finance page', () => {
-  it('has a Wallet Top-ups section next to the unchanged weekly Payments section', async () => {
-    wrap(<FinancePage />, newClient(), '/?section=wallet-topups');
+  it('has a Wallets & Top-ups destination apart from the legacy weekly payments, and the old links still land there', async () => {
+    wrap(<FinancePage />, newClient(), '/?section=wallets');
     expect(await screen.findByTestId('wallet-topups')).toBeTruthy();
-    expect(screen.getAllByText('Wallet Top-ups').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('Wallets & Top-ups').length).toBeGreaterThan(0);
     cleanup();
 
-    wrap(<FinancePage />, newClient(), '/?section=payments');
+    wrap(<FinancePage />, newClient(), '/?section=legacy&view=payments');
     expect(await screen.findByText('weekly payments section')).toBeTruthy();
     expect(screen.queryByTestId('wallet-topups')).toBeNull();
+    cleanup();
+
+    // Previous-layout links: ?section=wallet-topups and ?section=payments.
+    wrap(<FinancePage />, newClient(), '/?section=wallet-topups');
+    expect(await screen.findByTestId('wallet-topups')).toBeTruthy();
+    cleanup();
+    wrap(<FinancePage />, newClient(), '/?section=payments');
+    expect(await screen.findByText('weekly payments section')).toBeTruthy();
   });
 });
 
@@ -286,13 +295,13 @@ describe('notifications', () => {
     vi.spyOn(superAdminApi, 'getNotifications').mockResolvedValue(data([notice('1')], 3));
     wrap(<AdminSidebar />);
     expect((await screen.findByLabelText('3 waiting')).textContent).toBe('3');
-    expect(screen.getByRole('link', { name: /Finance/ }).getAttribute('href')).toBe('/admin/finance?section=wallet-topups');
+    expect(screen.getByRole('link', { name: /Finance/ }).getAttribute('href')).toBe('/admin/finance?section=wallets');
     cleanup();
 
     vi.spyOn(superAdminApi, 'getNotifications').mockResolvedValue(data([notice('1')], 3, 2));
     wrap(<AdminSidebar />);
     expect((await screen.findByLabelText('5 waiting')).textContent).toBe('5');
-    expect(screen.getByRole('link', { name: /Finance/ }).getAttribute('href')).toBe('/admin/finance?section=payments');
+    expect(screen.getByRole('link', { name: /Finance/ }).getAttribute('href')).toBe('/admin/finance?section=legacy&view=payments');
   });
 
   it('the dashboard shows a Wallet Top-ups to verify panel only when claims are pending', async () => {
