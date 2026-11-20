@@ -6,7 +6,7 @@ import { Button } from '../../../components/ui/button';
 import { Input } from '../../../components/ui/input';
 import { Skeleton } from '../../../components/ui/skeleton';
 import { formatPkrMinor } from '../../settings/api/walletBillingApi';
-import { commercialBillingAdminApi, type CommercialKpis } from '../api/commercialBillingAdminApi';
+import { commercialBillingAdminApi } from '../api/commercialBillingAdminApi';
 import { prepaidAdminApi, type PaygOverview } from '../api/prepaidAdminApi';
 import { getFinancePeriodRange } from './financePeriod';
 import { FinanceSectionHeader } from './FinanceSectionHeader';
@@ -38,9 +38,9 @@ const Go = ({ to, children }: { to: string; children: ReactNode }) => <Link to={
 interface AttentionItem { id: string; label: string; detail: string; to: string; cta: string; tone: 'danger' | 'warn' }
 
 /** Only things that are actually wrong or waiting, each with the count the server reported. An empty queue is a single calm line. */
-export function buildAttention(payg: PaygOverview | undefined, kpis: CommercialKpis | undefined, pendingPaymentClaims: number): AttentionItem[] {
+export function buildAttention(payg: PaygOverview | undefined): AttentionItem[] {
   const items: AttentionItem[] = [];
-  const restaurants = (cohort: string) => `/admin/finance?section=restaurants&model=payg&pcohort=${cohort}`;
+  const restaurants = (cohort: string) => `/admin/finance?section=restaurants&pcohort=${cohort}`;
   if (payg) {
     if (payg.topups_pending.count > 0) items.push({ id: 'topups', tone: 'warn', label: `${payg.topups_pending.count} wallet top-up${payg.topups_pending.count === 1 ? '' : 's'} waiting for verification`, detail: `${formatPkrMinor(payg.topups_pending.total_minor)} claimed. Confirm the money arrived before approving.`, to: '/admin/finance?section=wallets', cta: 'Review top-ups' });
     if (payg.wallet_health.negative_count > 0) items.push({ id: 'negative', tone: 'danger', label: `${payg.wallet_health.negative_count} wallet${payg.wallet_health.negative_count === 1 ? ' is' : 's are'} below zero`, detail: `${formatPkrMinor(payg.wallet_health.negative_total_minor)} below zero in total, after reversals.`, to: restaurants('negative'), cta: 'See restaurants' });
@@ -51,9 +51,6 @@ export function buildAttention(payg: PaygOverview | undefined, kpis: CommercialK
     if (payg.anomalies.suspended_but_funded > 0) items.push({ id: 'suspended', tone: 'warn', label: `${payg.anomalies.suspended_but_funded} suspended restaurant${payg.anomalies.suspended_but_funded === 1 ? '' : 's'} with available funds`, detail: 'A top-up never lifts a suspension.', to: restaurants('suspended'), cta: 'See restaurants' });
     if (payg.cohorts.no_available_after_trial > 0) items.push({ id: 'nofunds', tone: 'warn', label: `${payg.cohorts.no_available_after_trial} restaurant${payg.cohorts.no_available_after_trial === 1 ? '' : 's'} out of funds after the trial`, detail: 'New orders that carry a commission cannot be accepted.', to: restaurants('no_available'), cta: 'See restaurants' });
   }
-  const overdue = kpis?.receivables?.overdue_statement_count ?? 0;
-  if (overdue > 0) items.push({ id: 'overdue', tone: 'danger', label: `${overdue} overdue weekly bill${overdue === 1 ? '' : 's'}`, detail: `${kpis?.receivables?.overdue.formatted ?? ''} past due on legacy weekly billing.`, to: '/admin/finance?section=restaurants&model=legacy&balance=overdue', cta: 'See restaurants' });
-  if (pendingPaymentClaims > 0) items.push({ id: 'claims', tone: 'warn', label: `${pendingPaymentClaims} weekly payment claim${pendingPaymentClaims === 1 ? '' : 's'} waiting for verification`, detail: 'Legacy weekly billing payments submitted by restaurants.', to: '/admin/finance?section=legacy&view=payments', cta: 'Review payments' });
   return items;
 }
 
@@ -87,18 +84,10 @@ export function FinanceOverview() {
     queryFn: () => commercialBillingAdminApi.overview({ period_start: range.period_start, period_end: range.period_end }),
   });
   const paygQuery = useQuery({ queryKey: ['payg-overview'], queryFn: prepaidAdminApi.overview });
-  const pendingPaymentsQuery = useQuery({
-    queryKey: ['finance-pending-payments-count'],
-    queryFn: () => commercialBillingAdminApi.payments({ status: 'pending_verification', per_page: 1 }),
-  });
-
   const overview = overviewQuery.data;
   const prepaid = overview?.prepaid_wallet;
   const payg = paygQuery.data;
-  const pendingClaims = pendingPaymentsQuery.data?.meta?.total ?? 0;
-  const attention = useMemo(() => buildAttention(payg, overview, pendingClaims), [payg, overview, pendingClaims]);
-  const legacyCount = payg?.cohorts.legacy_weekly ?? null;
-  const legacyActive = legacyCount === null || legacyCount > 0 || (overview?.receivables?.amount_due?.minor ?? 0) > 0 || (overview?.collected?.minor ?? 0) > 0;
+  const attention = useMemo(() => buildAttention(payg), [payg]);
 
   if (overviewQuery.isLoading) {
     return (
@@ -158,7 +147,7 @@ export function FinanceOverview() {
         <Metric
           label="Restaurant wallet funds" scope="Right now" value={prepaid?.current_balance?.formatted ?? '—'} valueTestId="kpi-wallet-balance"
           sub={prepaid ? <>Held for restaurants, <strong>not revenue</strong>. {prepaid.current_available.formatted} available · {prepaid.current_reserved.formatted} held for orders in progress · {prepaid.wallet_count} wallet{prepaid.wallet_count === 1 ? '' : 's'}.</> : 'Wallet balances are not available.'}
-          action={<Go to="/admin/finance?section=restaurants&model=payg">Open restaurants</Go>}
+          action={<Go to="/admin/finance?section=restaurants">Open restaurants</Go>}
         />
         <Metric
           label="Waiting for approval" scope="Right now" tone={payg && payg.topups_pending.count > 0 ? 'warn' : 'neutral'}
@@ -212,24 +201,9 @@ export function FinanceOverview() {
         </div>
       </details>
 
-      {legacyActive && (
-        <details className="rounded-xl border border-slate-200 bg-white shadow-sm" data-testid="legacy-receivables">
-          <summary className="cursor-pointer select-none p-4 text-sm font-semibold text-slate-900">Legacy weekly billing <span className="ml-2 font-normal text-slate-500">receivables from restaurants billed weekly{legacyCount !== null ? ` (${legacyCount})` : ''}</span></summary>
-          <div className="space-y-3 border-t border-slate-100 p-4">
-            <dl className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-              <div className="rounded-lg border border-slate-200 p-3"><dt className="text-xs font-semibold uppercase tracking-wider text-slate-500">Weekly bills collected <Scope>This period</Scope></dt><dd className="mt-1 text-lg font-bold text-slate-900" data-testid="kpi-collected">{overview?.collected?.formatted || 'Rs. 0.00'}</dd><p className="text-xs text-slate-500">Legacy weekly bills only; excludes wallets. Period payable {overview?.finalized_payable?.formatted || 'Rs. 0.00'}.</p></div>
-              <div className="rounded-lg border border-slate-200 p-3"><dt className="text-xs font-semibold uppercase tracking-wider text-slate-500">Amount due <Scope>All time</Scope></dt><dd className="mt-1 text-lg font-bold text-slate-900" data-testid="kpi-amount-due">{overview?.receivables?.amount_due?.formatted || 'Rs. 0.00'}</dd><p className="text-xs text-slate-500">{overview?.receivables?.outstanding_statement_count ?? 0} unpaid finalized bills.</p></div>
-              <div className="rounded-lg border border-slate-200 p-3"><dt className="text-xs font-semibold uppercase tracking-wider text-slate-500">Overdue <Scope>All time</Scope></dt><dd className="mt-1 text-lg font-bold text-slate-900" data-testid="kpi-overdue">{overview?.receivables?.overdue?.formatted || 'Rs. 0.00'}</dd><p className="text-xs text-slate-500">{overview?.receivables?.overdue_statement_count ?? 0} overdue bills past their due date.</p></div>
-              <div className="rounded-lg border border-slate-200 p-3"><dt className="text-xs font-semibold uppercase tracking-wider text-slate-500">Restaurants billed <Scope>This period</Scope></dt><dd className="mt-1 text-lg font-bold text-slate-900">{overview?.active_billed_businesses ?? 0}</dd><p className="text-xs text-slate-500">With pricing configured.</p></div>
-            </dl>
-            <Go to="/admin/finance?section=legacy">Open legacy weekly billing</Go>
-          </div>
-        </details>
-      )}
-
       {payg && (
         <p className="text-xs text-slate-500" data-testid="overview-mix">
-          {payg.cohorts.payg_total} restaurant{payg.cohorts.payg_total === 1 ? '' : 's'} on pay-as-you-go ({payg.cohorts.trial_active} in free trial) · {payg.cohorts.legacy_weekly} on legacy weekly billing ·{' '}
+          {payg.cohorts.payg_total} restaurant{payg.cohorts.payg_total === 1 ? '' : 's'} on pay-as-you-go ({payg.cohorts.trial_active} in free trial) ·{' '}
           <Link to="/admin/finance?section=settings&s=pricing" className="font-medium text-emerald-700 hover:underline">Review pricing</Link> ·{' '}
           <Link to="/admin/finance?section=transactions" className="font-medium text-emerald-700 hover:underline">Open transactions</Link>
         </p>

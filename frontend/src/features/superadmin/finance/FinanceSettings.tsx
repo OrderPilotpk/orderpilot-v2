@@ -1,6 +1,5 @@
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { FinanceSectionHeader } from './FinanceSectionHeader';
-import { LegacyWeeklyPolicySection } from './LegacyWeeklyPolicySection';
 import { PaygPricingSection } from './PaygPricingSection';
 import { PolicyHistorySection } from './PolicyHistorySection';
 import { WalletFundingSection } from './WalletFundingSection';
@@ -10,7 +9,7 @@ export const SETTINGS_SECTIONS = [
   { id: 'pricing', label: 'Commission Pricing', hint: 'Platform commission, per-order maximum, versions' },
   { id: 'funding', label: 'Wallet Funding', hint: 'Minimum top-up, receiving accounts, payment methods' },
   { id: 'access', label: 'Access & Features', hint: 'Access policy, add-on catalog, feature availability' },
-  { id: 'advanced', label: 'Advanced & Legacy', hint: 'Weekly billing rules, technical flags, rate card, policy history' },
+  { id: 'advanced', label: 'Advanced', hint: 'Technical flags, rate card, policy history' },
 ] as const;
 export type SettingsSectionId = (typeof SETTINGS_SECTIONS)[number]['id'];
 
@@ -87,7 +86,6 @@ export function FinanceSettings() {
           )}
           {active === 'advanced' && (
             <>
-              <LegacyWeeklyPolicySection />
               <WhatsAppRateCardSection />
               <TechnicalFlagsSection />
               <PolicyHistorySection />

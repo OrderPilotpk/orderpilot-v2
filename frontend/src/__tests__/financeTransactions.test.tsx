@@ -5,13 +5,11 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { MemoryRouter, useLocation } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { FinanceTransactions } from '../features/superadmin/finance/FinanceTransactions';
-import { FinanceLegacy } from '../features/superadmin/finance/FinanceLegacy';
 import { signedPkr, transactionInfo } from '../features/superadmin/finance/transactionDisplay';
 import type { RestaurantWalletTransaction } from '../features/superadmin/api/commercialBillingAdminApi';
 
 const admin = vi.hoisted(() => ({
-  restaurantWalletTransactions: vi.fn(), business: vi.fn(), setupAudit: vi.fn(), allStatements: vi.fn(), statement: vi.fn(),
-  payments: vi.fn(), payment: vi.fn(), paymentProof: vi.fn(),
+  restaurantWalletTransactions: vi.fn(), business: vi.fn(), setupAudit: vi.fn(),
 }));
 const prepaid = vi.hoisted(() => ({ audit: vi.fn() }));
 vi.mock('../features/superadmin/api/commercialBillingAdminApi', async (importOriginal) => ({ ...(await importOriginal<object>()), commercialBillingAdminApi: admin }));
@@ -110,48 +108,5 @@ describe('Transactions & Audit', () => {
     fireEvent.change(screen.getByLabelText('Filter by restaurant'), { target: { value: 'Second' } });
     fireEvent.click(await screen.findByRole('button', { name: 'Second Cafe' }, { timeout: 2000 }));
     await waitFor(() => expect(screen.getByTestId('loc').textContent).toContain('business_id=b2'));
-  });
-});
-
-describe('Legacy weekly billing', () => {
-  const bill = { id: 's1', statement_number: 'WB-1001', business: { id: 'b1', name: 'Weekly Legacy' }, period: { start: '2026-11-02T00:00:00Z', end: '2026-11-09T00:00:00Z' }, statement_status: 'finalized', collection_status: 'unpaid', final_payable: { minor: 50_000, formatted: 'Rs. 500.00', currency: 'PKR' }, outstanding: { minor: 50_000, formatted: 'Rs. 500.00', currency: 'PKR' } };
-
-  it('opens on the payments queue, explains the model and switches to weekly bills without nested tabs', async () => {
-    admin.payments.mockResolvedValue({ data: [], meta: meta(1, 1, 0) });
-    admin.allStatements.mockResolvedValue({ data: [bill], meta: meta(1, 1, 1) });
-    mount(<FinanceLegacy />, '/admin/finance?section=legacy');
-    expect(screen.getByTestId('legacy-banner').textContent).toMatch(/billed weekly, not from a wallet/);
-    expect(screen.getByTestId('legacy-banner').textContent).toMatch(/stay available while any obligation is outstanding/);
-    expect(screen.getByTestId('legacy-restaurants-link').getAttribute('href')).toBe('/admin/finance?section=restaurants&model=legacy');
-    expect(screen.getByTestId('legacy-view-payments').getAttribute('aria-pressed')).toBe('true');
-    await waitFor(() => expect(admin.payments).toHaveBeenCalled());
-    expect(admin.allStatements).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByTestId('legacy-view-bills'));
-    const row = await screen.findByTestId('weekly-bill-row');
-    expect(row.textContent).toContain('WB-1001');
-    expect(row.textContent).toContain('Unpaid');
-    expect(within(row).getByRole('link', { name: 'Weekly Legacy' }).getAttribute('href')).toBe('/admin/finance/restaurants/b1#activity');
-    expect(screen.getByTestId('loc').textContent).toContain('view=bills');
-    expect(admin.allStatements).toHaveBeenCalledWith(expect.objectContaining({ page: 1, per_page: 15 }));
-  });
-
-  it('filters weekly bills on the server and resets to page 1', async () => {
-    admin.allStatements.mockResolvedValue({ data: [bill], meta: meta(2, 3, 40) });
-    mount(<FinanceLegacy />, '/admin/finance?section=legacy&view=bills');
-    await screen.findByTestId('weekly-bill-row');
-    fireEvent.click(screen.getByRole('button', { name: 'Next' }));
-    await waitFor(() => expect(admin.allStatements).toHaveBeenLastCalledWith(expect.objectContaining({ page: 2 })));
-    fireEvent.change(screen.getByLabelText('Filter by payment status'), { target: { value: 'unpaid' } });
-    await waitFor(() => expect(admin.allStatements).toHaveBeenLastCalledWith(expect.objectContaining({ page: 1, collection_status: 'unpaid' })));
-  });
-
-  it('shows empty and error states for weekly bills', async () => {
-    admin.allStatements.mockResolvedValueOnce({ data: [], meta: meta(1, 1, 0) });
-    mount(<FinanceLegacy />, '/admin/finance?section=legacy&view=bills');
-    expect(await screen.findByText(/No weekly bills were created in/)).toBeTruthy();
-    cleanup();
-    admin.allStatements.mockRejectedValueOnce(new Error('x'));
-    mount(<FinanceLegacy />, '/admin/finance?section=legacy&view=bills');
-    expect(await screen.findByText('Unable to load weekly bills.')).toBeTruthy();
   });
 });

@@ -9,7 +9,7 @@ const payg = vi.hoisted(() => ({
   overview: vi.fn(), restaurants: vi.fn(), detail: vi.fn(), whatsappUsage: vi.fn(), audit: vi.fn(), accessLifecycle: vi.fn(), entitlements: vi.fn(), contribution: vi.fn(),
 }));
 const commercial = vi.hoisted(() => ({
-  businesses: vi.fn(), business: vi.fn(), restaurantWallet: vi.fn(), accountLimit: vi.fn(), statements: vi.fn(), payments: vi.fn(), orders: vi.fn(),
+  business: vi.fn(), restaurantWallet: vi.fn(), accountLimit: vi.fn(), orders: vi.fn(),
   restaurantWalletTransactions: vi.fn(), walletTopUps: vi.fn(), restaurantWalletSummary: vi.fn(),
 }));
 vi.mock('sonner', () => ({ toast: { info: vi.fn(), success: vi.fn(), error: vi.fn() } }));
@@ -29,12 +29,6 @@ const paygRow = (over: Record<string, unknown> = {}) => ({
   pending_topups: { count: 0, total_minor: 0 }, commission: { current_basis_points: 0, after_trial_basis_points: 500 },
   access: null, incident: null, anomalies: [], ...over,
 });
-const legacyRow = (over: Record<string, unknown> = {}) => ({
-  id: 'arab', name: 'Arab Cuisine', slug: 'arab-cuisine', billing_status: 'active', current_rate: { version: 1, basis_points: 1000, percent: '10.00%' },
-  billable_orders: 0, eligible_order_value: rs(0), estimated_open_charges: rs(0), finalized_payable: rs(0), collected: rs(0), outstanding: rs(0),
-  receivables: { amount_due: rs(50_000), overdue: rs(20_000), outstanding_statement_count: 1, overdue_statement_count: 1 }, ...over,
-});
-
 let location: ReturnType<typeof useLocation>;
 function Probe() { location = useLocation(); return null; }
 function mount(entry: string) {
@@ -56,55 +50,30 @@ beforeEach(() => {
   vi.clearAllMocks();
   payg.overview.mockResolvedValue({ cohorts: { payg_total: 1, legacy_weekly: 74 } });
   payg.restaurants.mockResolvedValue({ data: [paygRow()], meta: meta(1) });
-  commercial.businesses.mockResolvedValue({ data: [legacyRow()], meta: meta(1) });
 });
 afterEach(cleanup);
 
 describe('Restaurants directory', () => {
-  it('opens on pay-as-you-go with one choice of billing model, never a merged or summed list', async () => {
+  it('is a single pay-as-you-go list: no billing-model switch, no legacy list, nothing merged or summed', async () => {
     mount('/admin/finance?section=restaurants');
     const row = await screen.findByTestId('payg-row');
     expect(row.textContent).toContain('Turkish Hub');
     expect(row.textContent).toContain('Pay-as-you-go');
     expect(row.textContent).toContain('0% now, 5% after trial');
     expect(row.textContent).toMatch(/2,?050\.00/); // balance of this wallet only
-    expect(commercial.businesses).not.toHaveBeenCalled();
-    // The model choice shows each model's own count, read from the server.
-    expect(text(await screen.findByTestId('model-payg'))).toContain('1');
-    expect(text(screen.getByTestId('model-legacy'))).toContain('74');
+    expect(screen.queryByTestId('model-payg')).toBeNull();
+    expect(screen.queryByTestId('model-legacy')).toBeNull();
+    expect(screen.queryByRole('group', { name: 'Billing model' })).toBeNull();
     expect(screen.queryByRole('tab')).toBeNull();
+    expect(document.body.textContent).not.toMatch(/legacy|weekly/i);
   });
 
-  it('switches to legacy weekly billing, shows what is owed and flags overdue amounts', async () => {
-    mount('/admin/finance?section=restaurants');
-    await screen.findByTestId('payg-row');
-    fireEvent.click(screen.getByTestId('model-legacy'));
-    const row = await screen.findByTestId('restaurant-row-arab');
-    expect(new URLSearchParams(location.search).get('model')).toBe('legacy');
-    expect(row.textContent).toContain('Legacy weekly');
-    expect(row.textContent).toContain('10.00%');
-    expect(row.textContent).toContain('Rs. 500.00');
-    expect(row.textContent).toContain('Overdue Rs. 200.00');
-    expect(screen.queryByTestId('row-balance')).toBeNull(); // a legacy restaurant is not shown a wallet
-  });
-
-  it('maps legacy filters to the server, resets the page on a filter change and clears them again', async () => {
-    commercial.businesses.mockImplementation(async (f: { page?: number }) => ({ data: [legacyRow()], meta: meta(40, 3, f.page ?? 1) }));
-    mount('/admin/finance?section=restaurants&model=legacy');
-    await screen.findByTestId('restaurant-row-arab');
-    fireEvent.click(screen.getByRole('button', { name: 'Next' }));
-    await waitFor(() => expect(commercial.businesses).toHaveBeenLastCalledWith(expect.objectContaining({ page: 2 })));
-
-    fireEvent.change(screen.getByLabelText('Show'), { target: { value: 'overdue' } });
-    await waitFor(() => expect(commercial.businesses).toHaveBeenLastCalledWith(expect.objectContaining({ page: 1, overdue_only: true })));
-    expect((commercial.businesses.mock.lastCall?.[0] as Record<string, unknown>).amount_due_only).toBeUndefined();
-
-    fireEvent.change(screen.getByLabelText('Pricing'), { target: { value: 'missing' } });
-    await waitFor(() => expect(commercial.businesses).toHaveBeenLastCalledWith(expect.objectContaining({ pricing: 'missing', overdue_only: true, page: 1 })));
-
-    fireEvent.click(screen.getByTestId('legacy-clear-filters'));
-    await waitFor(() => expect(commercial.businesses).toHaveBeenLastCalledWith(expect.objectContaining({ page: 1, pricing: undefined, overdue_only: undefined })));
-    expect(screen.queryByTestId('legacy-clear-filters')).toBeNull();
+  it('falls back to the pay-as-you-go list for an old legacy-model link, ignoring the retired parameters', async () => {
+    mount('/admin/finance?section=restaurants&model=legacy&balance=overdue');
+    expect(await screen.findByTestId('payg-row')).toBeTruthy();
+    expect(payg.restaurants).toHaveBeenCalledWith(expect.objectContaining({ cohort: 'all' }));
+    expect(screen.queryByTestId('legacy-empty')).toBeNull();
+    expect(document.body.textContent).not.toMatch(/legacy|weekly/i);
   });
 
   it('maps pay-as-you-go filters to the server through the URL, resets the page and shows only real problems', async () => {
@@ -139,18 +108,14 @@ describe('Restaurants directory', () => {
     await waitFor(() => expect(location.pathname).toBe('/admin/finance/restaurants/hub'));
   });
 
-  it('has loading, empty and error states for each model', async () => {
+  it('has empty and error states', async () => {
     payg.restaurants.mockResolvedValueOnce({ data: [], meta: meta(0) });
     mount('/admin/finance?section=restaurants');
     expect(text(await screen.findByTestId('payg-empty'))).toMatch(/no restaurant is on pay-as-you-go/i);
     cleanup();
-    commercial.businesses.mockRejectedValueOnce(new Error('boom'));
-    mount('/admin/finance?section=restaurants&model=legacy');
+    payg.restaurants.mockRejectedValueOnce(new Error('boom'));
+    mount('/admin/finance?section=restaurants');
     expect(await screen.findByTestId('error-box')).toBeTruthy();
-    cleanup();
-    commercial.businesses.mockResolvedValueOnce({ data: [], meta: meta(0) });
-    mount('/admin/finance?section=restaurants&model=legacy&balance=overdue');
-    expect(text(await screen.findByTestId('legacy-empty'))).toMatch(/no legacy weekly restaurant matches/i);
   });
 });
 
@@ -180,8 +145,6 @@ describe('Restaurant profile page', () => {
 
   beforeEach(() => {
     commercial.accountLimit.mockResolvedValue(accountLimit);
-    commercial.statements.mockResolvedValue(empty);
-    commercial.payments.mockResolvedValue(empty);
     commercial.orders.mockResolvedValue(empty);
     commercial.walletTopUps.mockResolvedValue(empty);
     commercial.restaurantWalletTransactions.mockResolvedValue(empty);
@@ -212,34 +175,35 @@ describe('Restaurant profile page', () => {
     expect(screen.queryByRole('tablist')).toBeNull();
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(screen.getByTestId('back-to-restaurants').getAttribute('href')).toBe('/admin/finance?section=restaurants');
-    // Weekly bills are not forced on a pay-as-you-go restaurant.
-    expect(commercial.statements).not.toHaveBeenCalled();
+    expect(document.body.textContent).not.toMatch(/weekly bills|Earlier weekly/i);
   });
 
-  it('shows a legacy weekly restaurant by what it owes, with no wallet operations and a way back to the legacy list', async () => {
+  it('shows a restaurant that is not on pay-as-you-go only its identity and the retirement sentence, with no wallet, pricing, controls or weekly bills', async () => {
     commercial.business.mockResolvedValue(businessBody({
       business: { id: 'arab', name: 'Arab Cuisine', slug: 'arab-cuisine', currency: 'PKR' },
-      overview: { period: { start: '', end: '', label: 'November 2026' }, orders_handled: 0, eligible_order_value: rs(0), current_fee_rate: { configured: true, basis_points: 1000, percent: '10.00%', effective_from: '2026-09-30T00:00:00Z' }, estimated_charges: rs(0), pricing_explanation: '', receivables: { amount_due: rs(50_000), overdue: rs(20_000), outstanding_statement_count: 1, overdue_statement_count: 1, next_due_at: null } },
       pricing_versions: [], current_pricing_version: null,
     }));
     commercial.restaurantWallet.mockResolvedValue({ billing_mode: 'legacy_weekly', is_prepaid: false, wallet: { currency: 'PKR', balance_minor: 0, reserved_minor: 0, available_minor: 0 } });
     mount('/admin/finance/restaurants/arab');
 
     expect(text(await screen.findByTestId('profile-name'))).toContain('Arab Cuisine');
-    expect(text(await screen.findByTestId('billing-mode-badge'))).toContain('Legacy weekly billing');
-    expect(text(await screen.findByTestId('detail-amount-due'))).toContain('Rs. 500.00');
-    expect(text(screen.getByTestId('detail-overdue'))).toContain('Rs. 200.00');
-    expect(text(screen.getByTestId('pricing-fee-rate'))).toContain('10.00%');
-    expect(payg.detail).not.toHaveBeenCalled(); // no pay-as-you-go wallet reads for a legacy restaurant
+    expect(text(await screen.findByTestId('weekly-billing-retired'))).toContain('Weekly billing has been retired');
+    expect(screen.queryByTestId('detail-amount-due')).toBeNull();
+    expect(screen.queryByTestId('pricing-fee-rate')).toBeNull();
     expect(screen.queryByTestId('wallet-position')).toBeNull();
-    expect(commercial.restaurantWalletTransactions).not.toHaveBeenCalled(); // wallet history stays collapsed until asked for
-    expect(screen.getByTestId('pricing-history-empty')).toBeTruthy();
-    expect(screen.getByTestId('back-to-restaurants').getAttribute('href')).toBe('/admin/finance?section=restaurants&model=legacy');
+    expect(screen.queryByTestId('profile-anchors')).toBeNull();
+    for (const id of ['position', 'pricing', 'activity', 'whatsapp', 'controls', 'history']) expect(document.getElementById(id), id).toBeNull();
+    expect(screen.queryByRole('button')).toBeNull(); // no financial control of any kind
+    expect(payg.detail).not.toHaveBeenCalled();
+    expect(commercial.restaurantWalletTransactions).not.toHaveBeenCalled();
+    expect(commercial.orders).not.toHaveBeenCalled();
+    expect(screen.getByTestId('back-to-restaurants').getAttribute('href')).toBe('/admin/finance?section=restaurants');
   });
 
   it('shows an honest error with a retry when the restaurant cannot be loaded', async () => {
     commercial.business.mockRejectedValueOnce(new Error('boom')).mockResolvedValue(businessBody());
-    commercial.restaurantWallet.mockResolvedValue({ billing_mode: 'legacy_weekly', is_prepaid: false, wallet: { currency: 'PKR', balance_minor: 0, reserved_minor: 0, available_minor: 0 } });
+    commercial.restaurantWallet.mockResolvedValue({ billing_mode: 'prepaid_payg', is_prepaid: true, wallet: { currency: 'PKR', balance_minor: 0, reserved_minor: 0, available_minor: 0 } });
+    payg.detail.mockResolvedValue(profileDetail());
     mount('/admin/finance/restaurants/hub');
     expect(text(await screen.findByTestId('profile-error'))).toMatch(/could not be loaded/i);
     fireEvent.click(screen.getByRole('button', { name: /retry/i }));

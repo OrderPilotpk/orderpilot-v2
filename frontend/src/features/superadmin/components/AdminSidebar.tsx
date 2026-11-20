@@ -37,7 +37,7 @@ interface NavSection {
     icon: any;
     end?: boolean;
     badge?: string;
-    /** Where the link goes while the badge is showing (for example straight to the waiting payments). */
+    /** Where the link goes while the badge is showing (for example straight to the waiting top-ups). */
     badgeTo?: string;
   }[];
 }
@@ -46,8 +46,8 @@ export function AdminSidebar({ onNavClick, className }: AdminSidebarProps) {
   const navigate = useNavigate();
   const { currentUser, clearAuth } = useWorkspaceStore();
   const [profileDropdownOpen, setProfileDropdownOpen] = useState(false);
-  const { pendingPaymentCount, pendingWalletTopUpCount, openIssueCount } = useAdminNotifications();
-  const financeWaiting = pendingPaymentCount + pendingWalletTopUpCount;
+  const { pendingWalletTopUpCount, openIssueCount } = useAdminNotifications();
+  const financeWaiting = pendingWalletTopUpCount;
 
   const navSections: NavSection[] = [
     {
@@ -67,9 +67,9 @@ export function AdminSidebar({ onNavClick, className }: AdminSidebarProps) {
       items: [
         {
           to: '/admin/finance', label: 'Finance', icon: WalletCards,
-          // Payments waiting for verification: the number shows here, and the link then opens them directly.
+          // Wallet top-ups waiting for verification: the number shows here, and the link then opens them directly.
           badge: financeWaiting > 0 ? String(financeWaiting > 99 ? '99+' : financeWaiting) : undefined,
-          badgeTo: pendingPaymentCount > 0 ? '/admin/finance?section=legacy&view=payments' : '/admin/finance?section=wallets',
+          badgeTo: '/admin/finance?section=wallets',
         },
         {
           to: '/admin/issues', label: 'Business Issues', icon: AlertTriangle,

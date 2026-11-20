@@ -6,24 +6,9 @@ const financeOverview = readFileSync(
   'utf8',
 );
 const readSrc = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf8');
-// The weekly-bill browser was split out of the restaurant list; both are part of the legacy restaurant billing surface.
-const financeRestaurantBilling =
-  readSrc('../features/superadmin/finance/FinanceRestaurantBilling.tsx') + readSrc('../features/superadmin/finance/LegacyWeeklyBills.tsx');
-const weeklyBillDialog = readFileSync(
-  new URL('../features/superadmin/finance/WeeklyBillDetailDialog.tsx', import.meta.url),
-  'utf8',
-);
 // The restaurant's full-page financial profile and the sections it is built from.
 const restaurantSheet =
   readSrc('../features/superadmin/finance/RestaurantBillingSections.tsx') + readSrc('../features/superadmin/finance/profile/RestaurantFinanceProfile.tsx');
-const financePayments = readFileSync(
-  new URL('../features/superadmin/finance/FinancePayments.tsx', import.meta.url),
-  'utf8',
-);
-const financeSetup = readFileSync(
-  new URL('../features/superadmin/finance/LegacyWeeklyPolicySection.tsx', import.meta.url),
-  'utf8',
-);
 const aiPage = readFileSync(
   new URL('../features/superadmin/pages/AiUsageMonitoringPage.tsx', import.meta.url),
   'utf8',
@@ -65,13 +50,11 @@ describe('Commercial Billing & AI Hardening UI integration', () => {
   describe('SuperAdmin → Finance Commercial Billing', () => {
     it('renders unified Finance overview with canonical accounting metrics', () => {
       expect(financeOverview).toContain('accrued_gross_fee');
-      expect(financeOverview).toContain('finalized_payable');
-      expect(financeOverview).toContain('collected');
-      expect(financeOverview).toContain('amount_due');
-      expect(financeOverview).toContain('overdue');
       expect(financeOverview).toContain('eligible_order_value');
-      expect(financeOverview).toContain('finalized_payable');
-      expect(financeOverview).toContain('eligible_order_value');
+      expect(financeOverview).toContain('prepaid_wallet');
+      // Weekly billing is retired: the overview reads no weekly receivables.
+      expect(financeOverview).not.toContain('amount_due');
+      expect(financeOverview).not.toContain('finalized_payable');
     });
 
     it('provides period controls and error retry in Finance Overview without page reload', () => {
@@ -82,26 +65,9 @@ describe('Commercial Billing & AI Hardening UI integration', () => {
       expect(financeOverview).not.toContain('window.location.reload');
     });
 
-    it('provides the Legacy weekly bills page with cross-business filters', () => {
-      expect(financeRestaurantBilling).toContain('allStatements');
-      expect(financeRestaurantBilling).toContain('Filter by bill status');
-      expect(financeRestaurantBilling).not.toContain('window.dispatchEvent');
-    });
-
-    it('renders Weekly Bill detail dialog and restaurant sheet with full accounting parity', () => {
-      expect(weeklyBillDialog).toContain('Included Orders');
-      expect(weeklyBillDialog).toContain('adjustment_history');
-      expect(weeklyBillDialog).toContain('Settled Payments Received');
-      expect(weeklyBillDialog).toContain('Reversed Allocation History');
-      expect(restaurantSheet).toContain('Pricing Version');
+    it('renders the restaurant profile with pricing versions and account limit controls', () => {
+      expect(restaurantSheet).toContain('Pricing versions');
       expect(restaurantSheet).toContain('Account Limit & Collection Protection');
-    });
-
-    it('provides Finance Payments and Setup sections for financial operations', () => {
-      expect(financePayments).toContain('Verify Payment');
-      expect(financePayments).toContain('Apply payment to bills');
-      expect(financeSetup).toContain('Legacy weekly billing rules');
-      expect(financeSetup).toContain('Commercial Billing Rules');
     });
   });
 

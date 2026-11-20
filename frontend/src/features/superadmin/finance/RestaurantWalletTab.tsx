@@ -14,7 +14,7 @@ import {
 } from '../api/commercialBillingAdminApi';
 import { getFinancePeriodRange } from './financePeriod';
 
-const MODE_LABEL = { prepaid_payg: 'Pay-as-you-go', legacy_weekly: 'Legacy weekly billing' } as const;
+const MODE_LABEL = { prepaid_payg: 'Pay-as-you-go', legacy_weekly: 'Weekly billing (retired)' } as const;
 
 export function BillingModeBadge({ mode }: { mode: RestaurantWallet['billing_mode'] }) {
   const prepaid = mode === 'prepaid_payg';
@@ -181,11 +181,6 @@ export function RestaurantWalletTab({ businessId, period, hidePosition = false }
         <>
           <div className="flex flex-wrap items-center gap-2">
             <BillingModeBadge mode={walletQuery.data.billing_mode} />
-            {!walletQuery.data.is_prepaid && (
-              <span className="text-xs text-slate-500" data-testid="wallet-legacy-note">
-                This restaurant is billed weekly. Its wallet is not used for fees.
-              </span>
-            )}
           </div>
           <WalletPositionCards wallet={walletQuery.data.wallet} />
         </>

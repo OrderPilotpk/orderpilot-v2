@@ -23,12 +23,13 @@ vi.mock('../features/superadmin/api/commercialBillingAdminApi', async (importOri
     commercialBillingAdminApi: {
       business: vi.fn(),
       restaurantWallet: vi.fn(),
-      statements: vi.fn(),
+      restaurantWalletTransactions: vi.fn(),
+      restaurantWalletSummary: vi.fn(),
+      walletTopUps: vi.fn(),
       accountLimit: vi.fn(),
       updateAccountLimit: vi.fn(),
       updateRestriction: vi.fn(),
       order: vi.fn(),
-      statement: vi.fn(),
       updateStatus: vi.fn(),
       createPricing: vi.fn(),
       supersedePricing: vi.fn(),
@@ -215,8 +216,7 @@ describe('RestaurantBillingAccountProtection', () => {
     });
 
     mockedApi.business.mockResolvedValue(defaultBusiness);
-    mockedApi.restaurantWallet.mockResolvedValue({ billing_mode: 'legacy_weekly', is_prepaid: false, wallet: { currency: 'PKR', balance_minor: 0, reserved_minor: 0, available_minor: 0 } });
-    mockedApi.statements.mockResolvedValue({ data: [], meta: { current_page: 1, last_page: 1, per_page: 20, total: 0 } } as never);
+    mockedApi.restaurantWallet.mockResolvedValue({ billing_mode: 'prepaid_payg', is_prepaid: true, wallet: { currency: 'PKR', balance_minor: 0, reserved_minor: 0, available_minor: 0 } });
   });
 
   afterEach(() => {

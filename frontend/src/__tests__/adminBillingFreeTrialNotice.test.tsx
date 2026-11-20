@@ -24,9 +24,6 @@ vi.mock('../features/superadmin/api/commercialBillingAdminApi', async (importOri
       accountLimit: vi.fn(),
       orders: vi.fn(),
       order: vi.fn(),
-      statement: vi.fn(),
-      statements: vi.fn(),
-      payments: vi.fn(),
     },
   };
 });
@@ -62,7 +59,7 @@ const orderRow = (feeMinor: number) => ({
   fee: money(feeMinor, feeMinor === 0 ? 'Rs. 0.00' : 'Rs. 55.20'), billing_status: 'charged', exclusion_reason: null, currency: 'PKR',
 });
 
-/** The restaurant's profile page (a legacy weekly restaurant, whose orders list sits in the collapsed Activity group until opened). */
+/** The restaurant's profile page (a pay-as-you-go restaurant, whose orders list sits in the collapsed Activity group until opened). */
 async function renderSheet(tab: 'overview' | 'orders') {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
@@ -74,12 +71,11 @@ async function renderSheet(tab: 'overview' | 'orders') {
       </MemoryRouter>
     </QueryClientProvider>,
   );
-  if (tab === 'orders') fireEvent.click(await screen.findByRole('button', { name: /Orders and fees/ }));
+  if (tab === 'orders') fireEvent.click(await screen.findByRole('button', { name: /Orders and commission/ }));
 }
 
 beforeEach(() => {
-  api.restaurantWallet.mockResolvedValue({ billing_mode: 'legacy_weekly', is_prepaid: false, wallet: { currency: 'PKR', balance_minor: 0, reserved_minor: 0, available_minor: 0 } });
-  api.statements.mockResolvedValue({ data: [], meta: { current_page: 1, last_page: 1, per_page: 20, total: 0 } } as any);
+  api.restaurantWallet.mockResolvedValue({ billing_mode: 'prepaid_payg', is_prepaid: true, wallet: { currency: 'PKR', balance_minor: 0, reserved_minor: 0, available_minor: 0 } });
   (globalThis as any).ResizeObserver = class { observe() {} unobserve() {} disconnect() {} };
   api.accountLimit.mockResolvedValue({ configured: false, account_limit: null, state: 'not_configured', restriction: { state: 'unrestricted', is_restricted: false, new_billable_orders_allowed: true, restricted_at: null, reason: null, restricted_by_id: null }, exposure: { amount_minor: 0, currency: 'PKR' }, breakdown: { finalized_outstanding_minor: 0, unbilled_fee_minor: 0, unbilled_adjustments_minor: 0, unbilled_accrued_minor: 0 }, remaining_headroom_minor: null, over_limit_minor: null, other_currency_exposure: [] } as any);
   api.orders.mockResolvedValue({ data: [orderRow(0)], meta: { current_page: 1, last_page: 1, per_page: 20, total: 1 } } as any);
@@ -104,13 +100,6 @@ describe('admin restaurant billing panel for a restaurant on its free trial', ()
     expect(screen.getByTestId('free-trial-badge').textContent).toContain('Free Trial');
   });
 
-  it('shows the fee rate as "Free trial (no fee), then 8.00%" instead of a bare rate', async () => {
-    api.business.mockResolvedValue(detail({ active: true, ends_at: '2026-11-11T00:00:00Z', days_remaining: 5 }));
-    await renderSheet('overview');
-
-    expect((await screen.findByTestId('detail-fee-rate')).textContent).toBe('Free trial (no fee), then 8.00%');
-  });
-
   it('copes with a fee rate that is not set yet, and with the last day', async () => {
     api.business.mockResolvedValue(detail({ active: true, ends_at: null, days_remaining: 1 }, null));
     await renderSheet('overview');
@@ -118,7 +107,6 @@ describe('admin restaurant billing panel for a restaurant on its free trial', ()
     const notice = await screen.findByTestId('free-trial-notice');
     expect(notice.textContent).toContain('1 day left');
     expect(notice.textContent).toContain('once a fee rate is set');
-    expect(screen.getByTestId('detail-fee-rate').textContent).toBe('Free trial (no fee)');
   });
 
   it('is shown on the Orders tab too, where the zero fee actually looks odd, with a tag on each zero-fee order', async () => {
@@ -141,11 +129,11 @@ describe('admin restaurant billing panel for a restaurant on its free trial', ()
 });
 
 describe('admin restaurant billing panel for a restaurant that is not on a trial', () => {
-  it('shows no trial wording and the plain fee rate, exactly as before', async () => {
+  it('shows no trial wording', async () => {
     api.business.mockResolvedValue(detail({ active: false, ends_at: null, days_remaining: null }));
     await renderSheet('overview');
 
-    expect((await screen.findByTestId('detail-fee-rate')).textContent).toBe('8.00%');
+    await screen.findByTestId('profile-name');
     expect(screen.queryByTestId('free-trial-notice')).toBeNull();
     expect(screen.queryByTestId('free-trial-badge')).toBeNull();
   });

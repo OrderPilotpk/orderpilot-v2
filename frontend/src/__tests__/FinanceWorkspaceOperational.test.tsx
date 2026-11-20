@@ -24,13 +24,12 @@ vi.mock('../features/superadmin/api/commercialBillingAdminApi', async (importOri
     ...actual,
     commercialBillingAdminApi: {
       overview: vi.fn(),
-      businesses: vi.fn(),
       business: vi.fn(),
       restaurantWallet: vi.fn(),
       orders: vi.fn(),
-      statements: vi.fn(),
-      statement: vi.fn(),
-      payments: vi.fn(),
+      restaurantWalletTransactions: vi.fn(),
+      restaurantWalletSummary: vi.fn(),
+      walletTopUps: vi.fn(),
       createPricing: vi.fn(),
       supersedePricing: vi.fn(),
       updateStatus: vi.fn(),
@@ -62,7 +61,7 @@ describe('Finance Workspace Operational UI', () => {
     });
 
     // Provide default successful mock responses
-    mockedApi.restaurantWallet.mockResolvedValue({ billing_mode: 'legacy_weekly', is_prepaid: false, wallet: { currency: 'PKR', balance_minor: 0, reserved_minor: 0, available_minor: 0 } });
+    mockedApi.restaurantWallet.mockResolvedValue({ billing_mode: 'prepaid_payg', is_prepaid: true, wallet: { currency: 'PKR', balance_minor: 0, reserved_minor: 0, available_minor: 0 } });
     mockedApi.accountLimit.mockResolvedValue({
       configured: false,
       account_limit: null,
@@ -106,37 +105,6 @@ describe('Finance Workspace Operational UI', () => {
         outstanding_statement_count: 3,
         overdue_statement_count: 1,
       },
-    });
-
-    mockedApi.payments.mockResolvedValue({
-      data: [],
-      meta: { current_page: 1, last_page: 1, per_page: 1, total: 3 },
-    });
-
-    mockedApi.businesses.mockResolvedValue({
-      data: [
-        {
-          id: 'biz-1',
-          name: 'The Burger Lab',
-          slug: 'burger-lab',
-          billing_status: 'active',
-          current_rate: { version: 1, basis_points: 1000, percent: '10.00%' },
-          billable_orders: 25,
-          eligible_order_value: money(250000, 'Rs. 2,500.00'),
-          accrued_gross_fee: money(25000, 'Rs. 250.00'),
-          estimated_open_charges: money(0, 'Rs. 0.00'),
-          finalized_payable: money(25000, 'Rs. 250.00'),
-          collected: money(20000, 'Rs. 200.00'),
-          outstanding: money(5000, 'Rs. 50.00'),
-          receivables: {
-            amount_due: money(50000, 'Rs. 500.00'),
-            overdue: money(20000, 'Rs. 200.00'),
-            outstanding_statement_count: 2,
-            overdue_statement_count: 1,
-          },
-        },
-      ],
-      meta: { current_page: 1, last_page: 1, per_page: 15, total: 1 },
     });
 
     mockedApi.business.mockResolvedValue({
@@ -228,29 +196,9 @@ describe('Finance Workspace Operational UI', () => {
       meta: { current_page: 1, last_page: 1, per_page: 15, total: 1 },
     });
 
-    mockedApi.statements.mockResolvedValue({
-      data: [
-        {
-          id: 'st-1',
-          statement_number: 'ST-2026-W40-001',
-          period: { start: '2026-09-28T00:00:00Z', end: '2026-10-05T00:00:00Z' },
-          billable_orders: 14,
-          included_order_count: 14,
-          eligible_order_value: money(140000, 'Rs. 1,400.00'),
-          gross_fee: money(14000, 'Rs. 140.00'),
-          adjustments: money(0, 'Rs. 0.00'),
-          final_payable: money(14000, 'Rs. 140.00'),
-          settled: money(0, 'Rs. 0.00'),
-          outstanding: money(14000, 'Rs. 140.00'),
-          statement_status: 'finalized',
-          collection_status: 'unpaid',
-          finalized_at: '2026-10-05T00:00:00Z',
-          due_at: '2026-10-12T00:00:00Z',
-          currency: 'PKR',
-        },
-      ],
-      meta: { current_page: 1, last_page: 1, per_page: 15, total: 1 },
-    });
+    mockedApi.restaurantWalletTransactions.mockResolvedValue({ data: [], meta: { current_page: 1, last_page: 1, per_page: 20, total: 0 } } as never);
+    mockedApi.restaurantWalletSummary.mockResolvedValue({ business_id: 'biz-1', period: { start: '', end: '', semantics: '[start,end)' }, currency: 'PKR', net_topups_received: money(0, 'Rs. 0.00'), net_commissions_collected: money(0, 'Rs. 0.00') } as never);
+    mockedApi.walletTopUps.mockResolvedValue({ data: [], meta: { current_page: 1, last_page: 1, per_page: 20, total: 0 } } as never);
   });
 
   afterEach(() => {
@@ -292,37 +240,21 @@ describe('Finance Workspace Operational UI', () => {
   it('1. Finance Overview no longer renders foundation placeholder and displays real primary metrics', async () => {
     await renderComponent('/admin/finance?section=overview');
 
-    // Confirm foundation placeholder is absent
     expect(document.body.textContent).not.toContain('Finance overview is being consolidated from restaurant billing');
 
-    // 2. OrderPilot Fees uses accrued_gross_fee
+    // OrderPilot fees use accrued_gross_fee
     const feesKpi = document.querySelector('[data-testid="kpi-accrued-fees"]');
     expect(feesKpi?.textContent).toContain('Rs. 450.00');
 
-    // 3. Amount Due uses all-time receivables.amount_due
-    const dueKpi = document.querySelector('[data-testid="kpi-amount-due"]');
-    expect(dueKpi?.textContent).toContain('Rs. 800.00');
-
-    // 4. Overdue uses receivables.overdue
-    const overdueKpi = document.querySelector('[data-testid="kpi-overdue"]');
-    expect(overdueKpi?.textContent).toContain('Rs. 200.00');
-
-    // Received uses period collected
-    const collectedKpi = document.querySelector('[data-testid="kpi-collected"]');
-    expect(collectedKpi?.textContent).toContain('Rs. 300.00');
-
-    // 6. Needs Attention uses real overdue count and pending payment review count
-    expect(document.body.textContent).toContain('1 overdue weekly bill');
-    expect(document.body.textContent).toContain('3 weekly payment claims waiting for verification');
+    // Weekly billing is retired: none of its receivables figures or attention items remain on the Overview.
+    for (const id of ['kpi-amount-due', 'kpi-overdue', 'kpi-collected']) expect(document.querySelector(`[data-testid="${id}"]`)).toBeNull();
+    expect(document.body.textContent).not.toMatch(/overdue weekly bill|weekly payment claim/i);
   });
 
-  it('5. Switching activity period in Overview updates period query while keeping all-time receivables distinct', async () => {
+  it('5. Switching activity period in Overview updates the period query', async () => {
     await renderComponent('/admin/finance?section=overview');
 
-    // Click "Previous Month"
-    const prevButton = Array.from(document.querySelectorAll('button')).find(
-      (b) => b.textContent?.includes('Last month')
-    );
+    const prevButton = Array.from(document.querySelectorAll('button')).find((b) => b.textContent?.includes('Last month'));
     expect(prevButton).toBeDefined();
 
     await act(async () => {
@@ -337,70 +269,26 @@ describe('Finance Workspace Operational UI', () => {
 
     // Overview query called again with previous month range
     expect(mockedApi.overview).toHaveBeenCalledTimes(2);
-
-    // Receivables KPIs still show all-time values
-    const dueKpi = document.querySelector('[data-testid="kpi-amount-due"]');
-    expect(dueKpi?.textContent).toContain('Rs. 800.00');
   });
 
-  it('7. The legacy weekly directory renders the operational table and calls the backend contract', async () => {
-    await renderComponent('/admin/finance?section=restaurants&model=legacy');
+  it('8. A restaurant opens as a full page (no drawer, no tab list) with its profile sections', async () => {
+    await renderComponent('/admin/finance/restaurants/biz-1');
 
-    // Confirm foundation placeholder is absent
-    expect(document.body.textContent).not.toContain('Weekly restaurant charges, bills, balances, and payment status will live here');
-
-    const table = document.querySelector('[data-testid="restaurant-billing-table"]');
-    expect(table).toBeDefined();
-
-    // Contains row for The Burger Lab
-    expect(document.body.textContent).toContain('The Burger Lab');
-    expect(document.body.textContent).toContain('10.00%');
-    expect(document.body.textContent).toContain('Legacy weekly');
-    expect(document.body.textContent).toContain('Rs. 500.00'); // Amount Due (all-time)
-    expect(document.body.textContent).toContain('Rs. 200.00'); // Overdue (all-time)
-
-    // Verify backend call was made
-    expect(mockedApi.businesses).toHaveBeenCalled();
-  });
-
-  it('8. Selecting a restaurant opens its full-page profile', async () => {
-    await renderComponent('/admin/finance?section=restaurants&model=legacy');
-
-    const row = document.querySelector('[data-testid="restaurant-row-biz-1"]');
-    expect(row).toBeDefined();
-
-    await act(async () => {
-      (row as HTMLElement).click();
-    });
-
-    for (let i = 0; i < 4; i++) {
-      await act(async () => {
-        await new Promise((r) => setTimeout(r, 20));
-      });
-    }
-
-    // A page, not a drawer: the profile has its own sections and no tab list.
     expect(mockedApi.business).toHaveBeenCalledWith('biz-1');
     expect(document.querySelector('[data-testid="restaurant-profile"]')).not.toBeNull();
     expect(document.querySelector('[role="dialog"]')).toBeNull();
     expect(document.querySelector('[role="tablist"]')).toBeNull();
     expect(document.body.textContent).toContain('burger-lab');
     expect(document.body.textContent).toContain('The Burger Lab');
-
-    // 10. Overview detail uses current_week + receivables
-    const weekFee = document.querySelector('[data-testid="detail-current-week-fee"]');
-    expect(weekFee?.textContent).toContain('Rs. 80.00');
-
-    const amountDue = document.querySelector('[data-testid="detail-amount-due"]');
-    expect(amountDue?.textContent).toContain('Rs. 500.00');
-
-    const overdue = document.querySelector('[data-testid="detail-overdue"]');
-    expect(overdue?.textContent).toContain('Rs. 200.00');
+    for (const id of ['position', 'pricing', 'activity', 'whatsapp', 'controls', 'history']) expect(document.getElementById(id)).not.toBeNull();
+    // No weekly-bill figures on the profile.
+    expect(document.querySelector('[data-testid="detail-amount-due"]')).toBeNull();
+    expect(document.querySelector('[data-testid="detail-current-week-fee"]')).toBeNull();
   });
 
   it('11. Orders group renders server-backed data (old orders deep link lands on the profile activity section)', async () => {
     await renderComponent('/admin/finance?section=restaurants&business_id=biz-1&detail_tab=orders');
-    await openGroup('Orders and fees');
+    await openGroup('Orders and commission');
 
     expect(mockedApi.orders).toHaveBeenCalledWith('biz-1', expect.anything());
     expect(document.body.textContent).toContain('ORD-991');
@@ -408,20 +296,14 @@ describe('Finance Workspace Operational UI', () => {
     expect(document.body.textContent).toContain('Rs. 12.00');  // OrderPilot Fee
   });
 
-  it('12. Weekly Bills group renders server-backed bills and correct terminology', async () => {
+  it('12. Old weekly-bill and payment deep links land on the profile activity section, without weekly bill or payment groups', async () => {
     await renderComponent('/admin/finance?section=restaurants&business_id=biz-1&detail_tab=bills');
 
-    expect(mockedApi.statements).toHaveBeenCalledWith('biz-1', expect.anything());
-    expect(document.body.textContent).toContain('ST-2026-W40-001');
-    expect(document.body.textContent).toContain('Rs. 140.00'); // Amount Due
-  });
-
-  it('13. Payments group renders history and provides "Review in Payments" action', async () => {
-    await renderComponent('/admin/finance?section=restaurants&business_id=biz-1&detail_tab=payments');
-    await openGroup('Payments');
-
-    expect(mockedApi.payments).toHaveBeenCalledWith(expect.objectContaining({ business_id: 'biz-1' }));
-    expect(document.body.textContent).toContain('Review in Payments');
+    expect(document.querySelector('[data-testid="activity-orders"]')).not.toBeNull();
+    expect(document.querySelector('[data-testid="activity-bills"]')).toBeNull();
+    expect(document.querySelector('[data-testid="activity-payments"]')).toBeNull();
+    expect(document.querySelector('[data-testid="activity-legacy-history"]')).toBeNull();
+    expect(document.body.textContent).not.toMatch(/Weekly bills|Review in Payments/);
   });
 
   it('14. Pricing and controls show the fee-rate history and support a supersede rate change', async () => {
@@ -444,53 +326,6 @@ describe('Finance Workspace Operational UI', () => {
     // Confirmation note is visible
     expect(document.body.textContent).toContain(
       'Existing orders keep their historical rate. The new rate applies according to the selected effective date.'
-    );
-  });
-
-  it('15. Legacy directory "Has amount due" maps to amount_due_only, not outstanding_only, and supports sort=amount_due', async () => {
-    await renderComponent('/admin/finance?section=restaurants&model=legacy');
-
-    const balanceSelect = document.querySelector('select[aria-label="Show"]') as HTMLSelectElement;
-    expect(balanceSelect).toBeDefined();
-
-    await act(async () => {
-      balanceSelect.value = 'amount_due';
-      balanceSelect.dispatchEvent(new Event('change', { bubbles: true }));
-    });
-
-    for (let i = 0; i < 3; i++) {
-      await act(async () => {
-        await new Promise((r) => setTimeout(r, 20));
-      });
-    }
-
-    expect(mockedApi.businesses).toHaveBeenLastCalledWith(
-      expect.objectContaining({
-        amount_due_only: true,
-      })
-    );
-    expect((mockedApi.businesses.mock.lastCall?.[0] as any).outstanding_only).toBeUndefined();
-
-    const sortSelect = document.querySelector('select[aria-label="Sort by"]') as HTMLSelectElement;
-    expect(sortSelect).toBeDefined();
-    expect(sortSelect.innerHTML).toContain('value="amount_due"');
-    expect(sortSelect.innerHTML).toContain('Sort: Amount due');
-
-    await act(async () => {
-      sortSelect.value = 'amount_due';
-      sortSelect.dispatchEvent(new Event('change', { bubbles: true }));
-    });
-
-    for (let i = 0; i < 3; i++) {
-      await act(async () => {
-        await new Promise((r) => setTimeout(r, 20));
-      });
-    }
-
-    expect(mockedApi.businesses).toHaveBeenCalledWith(
-      expect.objectContaining({
-        sort: 'amount_due',
-      })
     );
   });
 

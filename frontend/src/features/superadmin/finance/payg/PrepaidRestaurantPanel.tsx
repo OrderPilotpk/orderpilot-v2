@@ -12,13 +12,13 @@ const Row = ({ label, value, testId, strong }: { label: string; value: string; t
   <div className="flex items-baseline justify-between gap-3 border-b border-slate-100 py-1.5 text-sm"><dt className="text-slate-600">{label}</dt><dd className={`tabular-nums ${strong ? 'font-bold' : 'font-medium'} text-slate-900`} data-testid={testId}>{value}</dd></div>
 );
 
-/** A PAYG restaurant's wallet, how the balance is made up from the ledger, and its top-up claims. Reads only; a legacy restaurant gets nothing here. */
+/** A PAYG restaurant's wallet, how the balance is made up from the ledger, and its top-up claims. Reads only; a restaurant that is not on pay-as-you-go gets nothing here. */
 export function WalletPositionSection({ businessId }: { businessId: string }) {
   const q = useQuery({ queryKey: ['payg-detail', businessId], queryFn: () => prepaidAdminApi.detail(businessId) });
   if (q.isLoading) return <LoadingBlock label="Loading wallet…" />;
   if (q.isError || !q.data) return <ErrorBox message="The wallet details could not be loaded." onRetry={() => q.refetch()} />;
   const d = q.data;
-  if (!d.is_prepaid) return <Empty testId="not-payg">This restaurant is on legacy weekly billing and has no pay-as-you-go wallet.</Empty>;
+  if (!d.is_prepaid) return <Empty testId="not-payg">This restaurant is not on pay-as-you-go and has no wallet.</Empty>;
   const b = d.ledger.breakdown;
   const issues = d.ledger.integrity.issues;
   return (

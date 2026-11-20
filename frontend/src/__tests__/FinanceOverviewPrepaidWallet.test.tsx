@@ -10,7 +10,7 @@ import { prepaidAdminApi, type PaygOverview } from '../features/superadmin/api/p
 
 vi.mock('../features/superadmin/api/commercialBillingAdminApi', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../features/superadmin/api/commercialBillingAdminApi')>();
-  return { ...actual, commercialBillingAdminApi: { overview: vi.fn(), payments: vi.fn() } };
+  return { ...actual, commercialBillingAdminApi: { overview: vi.fn() } };
 });
 vi.mock('../features/superadmin/api/prepaidAdminApi', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../features/superadmin/api/prepaidAdminApi')>();
@@ -76,7 +76,6 @@ describe('Finance Overview', () => {
     container = document.createElement('div');
     document.body.appendChild(container);
     root = createRoot(container);
-    mockedApi.payments.mockResolvedValue({ data: [], meta: { current_page: 1, last_page: 1, per_page: 1, total: 0 } });
     mockedPayg.overview.mockResolvedValue(payg());
   });
 
@@ -105,7 +104,7 @@ describe('Finance Overview', () => {
     }
   };
 
-  it('keeps fees earned, wallet funds and legacy receivables distinct, and never labels top-ups as revenue', async () => {
+  it('keeps fees earned and wallet funds distinct, and never labels top-ups as revenue', async () => {
     mockedApi.overview.mockResolvedValue({ ...baseOverview, prepaid_wallet: wallet() });
     await render();
 
@@ -124,12 +123,18 @@ describe('Finance Overview', () => {
     expect(byId('kpi-wallet-commissions-scope')).toContain('Already included in Fees earned, not extra revenue');
     expect(byId('kpi-wallet-reserved')).toContain('Rs. 400.00');
     expect(byId('kpi-wallet-available')).toContain('Rs. 8600.00');
+  });
 
-    // Legacy weekly figures keep their own values, in their own section.
-    expect(byId('kpi-collected')).toContain('Rs. 300.00');
-    expect(byId('kpi-amount-due')).toContain('Rs. 800.00');
-    expect(byId('kpi-overdue')).toContain('Rs. 200.00');
-    expect(byId('legacy-receivables')).toContain('excludes wallets');
+  it('has no legacy weekly billing section, figures or links', async () => {
+    mockedApi.overview.mockResolvedValue({ ...baseOverview, prepaid_wallet: wallet() });
+    await render();
+    expect(document.querySelector('[data-testid="legacy-receivables"]')).toBeNull();
+    for (const id of ['kpi-collected', 'kpi-amount-due', 'kpi-overdue']) expect(document.querySelector(`[data-testid="${id}"]`)).toBeNull();
+    expect(text()).not.toMatch(/weekly/i);
+    expect(text()).not.toMatch(/legacy/i);
+    expect(document.querySelector('a[href*="section=legacy"]')).toBeNull();
+    // The overview no longer reads the weekly payment claims list.
+    expect(mockedApi).not.toHaveProperty('payments');
   });
 
   it('says what every figure covers (this period, right now, all time)', async () => {
@@ -139,7 +144,6 @@ describe('Finance Overview', () => {
     expect(balances).toContain('Right now');
     expect(balances).toContain('not affected by the period');
     expect(text()).toContain('This period');
-    expect(byId('legacy-receivables')).toContain('All time');
   });
 
   it('shows negative net receipts after a later reversal without clamping', async () => {
@@ -157,37 +161,35 @@ describe('Finance Overview', () => {
     await render();
     expect(byId('kpi-wallet-balance')).toBe('—');
     expect(text()).not.toContain('100%');
-    expect(byId('kpi-collected')).toContain('Rs. 300.00');
   });
 
-  it('lists only real exceptions in the attention queue, each with its destination', async () => {
+  it('lists only real wallet exceptions in the attention queue, each with its destination', async () => {
     mockedApi.overview.mockResolvedValue({ ...baseOverview, prepaid_wallet: wallet() });
     mockedPayg.overview.mockResolvedValue(payg({
       topups_pending: { count: 2, total_minor: 450000, oldest_submitted_at: null },
       wallet_health: { negative_count: 1, negative_total_minor: 5000 },
       incidents: { open: 1, acknowledged: 0, cleared_unresolved: 0, resolved: 0, outstanding: 1 },
     }));
-    mockedApi.payments.mockResolvedValue({ data: [], meta: { current_page: 1, last_page: 1, per_page: 1, total: 3 } });
     await render();
 
     const queue = byId('attention-queue');
     expect(queue).toContain('2 wallet top-ups waiting for verification');
     expect(queue).toContain('1 wallet is below zero');
     expect(queue).toContain('1 unresolved finance incident');
-    expect(queue).toContain('1 overdue weekly bill');
-    expect(queue).toContain('3 weekly payment claims waiting for verification');
+    // Weekly billing is retired: no overdue weekly bills and no weekly payment claims in the queue.
+    expect(queue).not.toMatch(/weekly/i);
     // Zero-count anomalies are not listed at all.
     expect(queue).not.toContain('ledger');
     expect(queue).not.toContain('no resolvable price');
-    expect(byId('kpi-attention')).toBe('5');
+    expect(byId('kpi-attention')).toBe('3');
     const negative = document.querySelector('[data-testid="attention-negative"] a') as HTMLAnchorElement;
-    expect(negative.getAttribute('href')).toBe('/admin/finance?section=restaurants&model=payg&pcohort=negative');
+    expect(negative.getAttribute('href')).toBe('/admin/finance?section=restaurants&pcohort=negative');
     const topups = document.querySelector('[data-testid="attention-topups"] a') as HTMLAnchorElement;
     expect(topups.getAttribute('href')).toBe('/admin/finance?section=wallets');
   });
 
   it('shows one calm line when nothing needs attention, and flags an incomplete list when exceptions cannot be loaded', async () => {
-    mockedApi.overview.mockResolvedValue({ ...baseOverview, receivables: { ...baseOverview.receivables, overdue_statement_count: 0 }, prepaid_wallet: wallet() });
+    mockedApi.overview.mockResolvedValue({ ...baseOverview, prepaid_wallet: wallet() });
     await render();
     expect(byId('attention-empty')).toContain('Nothing needs attention');
     expect(byId('kpi-attention')).toBe('0');

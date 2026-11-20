@@ -2,7 +2,7 @@
  * SuperAdmin Finance navigation: ONE level of destinations (no tabs inside tabs). Everything is addressed by `?section=` so existing
  * links keep working; `resolveFinanceRedirect` maps every section/deep link of the previous layout onto the new destinations.
  */
-export const FINANCE_SECTIONS = ['overview', 'restaurants', 'wallets', 'transactions', 'whatsapp', 'ai-costs', 'settings', 'legacy', 'incidents'] as const;
+export const FINANCE_SECTIONS = ['overview', 'restaurants', 'wallets', 'transactions', 'whatsapp', 'ai-costs', 'settings', 'incidents'] as const;
 export type FinanceSection = (typeof FINANCE_SECTIONS)[number];
 
 export interface FinanceDestination { id: FinanceSection; label: string; hint: string }
@@ -10,7 +10,7 @@ export interface FinanceDestination { id: FinanceSection; label: string; hint: s
 /** The seven primary destinations, in the order an administrator works through them. */
 export const PRIMARY_DESTINATIONS: FinanceDestination[] = [
   { id: 'overview', label: 'Overview', hint: 'Financial position and what needs attention' },
-  { id: 'restaurants', label: 'Restaurants', hint: 'Every restaurant\'s billing model, wallet and pricing' },
+  { id: 'restaurants', label: 'Restaurants', hint: 'Every restaurant\'s trial, wallet and pricing' },
   { id: 'wallets', label: 'Wallets & Top-ups', hint: 'Review and verify wallet top-ups' },
   { id: 'transactions', label: 'Transactions & Audit', hint: 'Trace money movements and decisions' },
   { id: 'whatsapp', label: 'WhatsApp Billing', hint: 'Observed messaging usage and recorded Meta billing owner' },
@@ -18,11 +18,9 @@ export const PRIMARY_DESTINATIONS: FinanceDestination[] = [
   { id: 'settings', label: 'Finance Settings', hint: 'Pricing, wallet funding, access and advanced policies' },
 ];
 
-export const LEGACY_DESTINATION: FinanceDestination = { id: 'legacy', label: 'Legacy weekly billing', hint: 'Weekly statements and payments of restaurants not on pay-as-you-go' };
-
 export const SECTION_TITLES: Record<FinanceSection, string> = {
   overview: 'Overview', restaurants: 'Restaurants', wallets: 'Wallets & Top-ups', transactions: 'Transactions & Audit', whatsapp: 'WhatsApp Billing',
-  'ai-costs': 'AI Costs', settings: 'Finance Settings', legacy: 'Legacy weekly billing', incidents: 'Finance incidents',
+  'ai-costs': 'AI Costs', settings: 'Finance Settings', incidents: 'Finance incidents',
 };
 
 /** The destination highlighted in the navigation for a section (incident history belongs under Restaurants). */
@@ -54,6 +52,8 @@ function legacyAnchor(detailTab: string | null, pa: string | null): ProfileAncho
  */
 export function resolveFinanceRedirect(params: URLSearchParams): string | null {
   const raw = params.get('section');
+  // Weekly billing has been retired: its old destinations land on the Overview.
+  if (raw === 'legacy' || raw === 'payments') return '/admin/finance';
   if (isSection(raw)) {
     // A restaurant deep link of the old drawer now opens the full-page profile.
     if (raw === 'restaurants' && params.get('business_id') && params.get('detail_tab')) {
@@ -74,13 +74,12 @@ export function resolveFinanceRedirect(params: URLSearchParams): string | null {
   };
   const businessId = params.get('business_id');
   switch (raw) {
-    case 'payments': return to('legacy', { view: 'payments' });
     case 'wallet-topups': return to('wallets');
     case 'costs': return to('ai-costs');
     case 'setup': return to('settings');
     case 'payg': {
       const view = params.get('payg');
-      if (view === 'restaurants') return businessId ? restaurantProfilePath(businessId, legacyAnchor('payg', params.get('pa'))) : to('restaurants', { model: 'payg' });
+      if (view === 'restaurants') return businessId ? restaurantProfilePath(businessId, legacyAnchor('payg', params.get('pa'))) : to('restaurants');
       if (view === 'incidents') return to('incidents');
       if (view === 'whatsapp') return to('whatsapp');
       if (view === 'pricing') return to('settings', { s: 'pricing' });

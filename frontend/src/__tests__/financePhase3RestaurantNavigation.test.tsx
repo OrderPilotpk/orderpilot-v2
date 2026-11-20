@@ -6,7 +6,6 @@ import { MemoryRouter, useLocation, useNavigate } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
 import { FinanceWalletTopUps } from '../features/superadmin/finance/FinanceWalletTopUps';
-import { FinancePayments } from '../features/superadmin/finance/FinancePayments';
 import { RestaurantWalletTab } from '../features/superadmin/finance/RestaurantWalletTab';
 import { FinancePage } from '../features/superadmin/pages/FinancePage';
 import { resolveFinanceRedirect, restaurantProfilePath } from '../features/superadmin/finance/financeRoutes';
@@ -20,8 +19,6 @@ vi.mock('../features/superadmin/api/commercialBillingAdminApi', async (importOri
     commercialBillingAdminApi: {
       walletTopUps: vi.fn(), walletTopUp: vi.fn(), walletTopUpProof: vi.fn(),
       verifyWalletTopUp: vi.fn(), rejectWalletTopUp: vi.fn(), reverseWalletTopUp: vi.fn(),
-      payments: vi.fn(), payment: vi.fn(), statements: vi.fn(), paymentProof: vi.fn(),
-      verifyPayment: vi.fn(), rejectPayment: vi.fn(), reversePayment: vi.fn(),
       restaurantWallet: vi.fn(), restaurantWalletTransactions: vi.fn(), restaurantWalletSummary: vi.fn(),
     },
   };
@@ -31,7 +28,6 @@ vi.mock('../features/superadmin/finance/FinanceOverview', () => ({ FinanceOvervi
 vi.mock('../features/superadmin/finance/FinanceRestaurantsDirectory', () => ({ FinanceRestaurantsDirectory: () => <div>restaurants section</div> }));
 vi.mock('../features/superadmin/finance/FinanceCosts', () => ({ FinanceCosts: () => <div>costs section</div> }));
 vi.mock('../features/superadmin/finance/FinanceSettings', () => ({ FinanceSettings: () => <div>settings section</div> }));
-vi.mock('../features/superadmin/finance/FinanceLegacy', () => ({ FinanceLegacy: () => <div>legacy section</div> }));
 vi.mock('../features/superadmin/finance/FinanceTransactions', () => ({ FinanceTransactions: () => <div>transactions section</div> }));
 vi.mock('../features/superadmin/finance/payg/PaygIncidents', () => ({ PaygIncidents: () => <div>incidents section</div> }));
 
@@ -94,7 +90,6 @@ beforeEach(() => {
   claimsFor = seedClaims();
   api.walletTopUps.mockImplementation(topUpsImpl as never);
   api.walletTopUp.mockImplementation(async (id: string) => allClaims().find((row) => row.id === id)!);
-  api.payments.mockResolvedValue({ data: [], meta: meta(0) } as never);
 });
 afterEach(cleanup);
 
@@ -272,7 +267,9 @@ describe('Finance navigation: one level, and every old link still lands somewher
   const redirect = (search: string) => resolveFinanceRedirect(new URLSearchParams(search));
 
   it('maps every section of the previous layout onto its new destination and keeps meaningful filters', () => {
-    expect(redirect('section=payments&business_id=biz-1')).toBe('/admin/finance?business_id=biz-1&section=legacy&view=payments');
+    // Weekly billing has been retired: its old destinations land on the Overview.
+    expect(redirect('section=payments&business_id=biz-1')).toBe('/admin/finance');
+    expect(redirect('section=legacy&view=bills')).toBe('/admin/finance');
     expect(redirect('section=wallet-topups&business_id=biz-1')).toBe('/admin/finance?business_id=biz-1&section=wallets');
     expect(redirect('section=costs&period=previous')).toBe('/admin/finance?period=previous&section=ai-costs');
     expect(redirect('section=setup')).toBe('/admin/finance?section=settings');
@@ -280,7 +277,7 @@ describe('Finance navigation: one level, and every old link still lands somewher
     expect(redirect('section=payg&payg=incidents')).toBe('/admin/finance?section=incidents');
     expect(redirect('section=payg&payg=whatsapp')).toBe('/admin/finance?section=whatsapp');
     expect(redirect('section=payg&payg=pricing')).toBe('/admin/finance?section=settings&s=pricing');
-    expect(redirect('section=payg&payg=restaurants&pcohort=negative')).toBe('/admin/finance?pcohort=negative&section=restaurants&model=payg');
+    expect(redirect('section=payg&payg=restaurants&pcohort=negative')).toBe('/admin/finance?pcohort=negative&section=restaurants');
   });
 
   it('sends restaurant drawer links to the full-page profile, at the matching section', () => {
@@ -292,27 +289,27 @@ describe('Finance navigation: one level, and every old link still lands somewher
   });
 
   it('leaves current destinations alone', () => {
-    for (const section of ['overview', 'restaurants', 'wallets', 'transactions', 'whatsapp', 'ai-costs', 'settings', 'legacy', 'incidents']) {
+    for (const section of ['overview', 'restaurants', 'wallets', 'transactions', 'whatsapp', 'ai-costs', 'settings', 'incidents']) {
       expect(redirect(`section=${section}`)).toBeNull();
     }
     expect(redirect('')).toBeNull();
   });
 
-  it('redirects an old Weekly Payments link, keeping the restaurant filter', async () => {
+  it('redirects an old Weekly Payments or legacy link to the Overview', async () => {
     wrap(<FinancePage />, '/admin/finance?section=payments&business_id=biz-1');
-    expect(await screen.findByText('legacy section')).toBeTruthy();
-    expect(new URLSearchParams(location.search).get('section')).toBe('legacy');
-    expect(new URLSearchParams(location.search).get('view')).toBe('payments');
-    expect(new URLSearchParams(location.search).get('business_id')).toBe('biz-1');
+    expect(await screen.findByText('overview section')).toBeTruthy();
+    expect(location.pathname + location.search).toBe('/admin/finance');
   });
 
-  it('shows seven destinations and legacy billing as plain links, with no tabs, and browser history works', async () => {
+  it('shows exactly seven destinations as plain links, with no tabs and no legacy link, and browser history works', async () => {
     wrap(<FinancePage />, '/admin/finance?section=restaurants');
     const nav = screen.getByRole('navigation', { name: 'Finance' });
-    for (const label of [/Overview/, /Restaurants/, /Wallets & Top-ups/, /Transactions & Audit/, /WhatsApp Billing/, /AI Costs/, /Finance Settings/, /Legacy weekly billing/]) {
+    for (const label of [/Overview/, /Restaurants/, /Wallets & Top-ups/, /Transactions & Audit/, /WhatsApp Billing/, /AI Costs/, /Finance Settings/]) {
       expect(within(nav).getByRole('link', { name: label })).toBeTruthy();
     }
     expect(screen.queryByRole('tab')).toBeNull();
+    expect(within(nav).getAllByRole('link')).toHaveLength(7);
+    expect(within(nav).queryByRole('link', { name: /Legacy/ })).toBeNull();
     expect(within(nav).getByRole('link', { name: /Restaurants/ }).getAttribute('aria-current')).toBe('page');
 
     fireEvent.click(within(nav).getByRole('link', { name: /Wallets & Top-ups/ }));
@@ -331,19 +328,6 @@ describe('Finance navigation: one level, and every old link still lands somewher
     wrap(<FinancePage />, '/admin/finance?section=incidents');
     expect(screen.getByText('incidents section')).toBeTruthy();
     expect(within(screen.getByRole('navigation', { name: 'Finance' })).getByRole('link', { name: /Restaurants/ }).getAttribute('aria-current')).toBe('page');
-  });
-});
-
-describe('Weekly Payments clarity', () => {
-  it('explains it handles legacy weekly bill payments, not wallet top-ups, and keeps the restaurant filter', async () => {
-    wrap(<FinancePayments />, '/admin/finance?section=payments&business_id=biz-1');
-    expect(screen.getByRole('heading', { name: 'Weekly payment claims' })).toBeTruthy();
-    const scope = screen.getByTestId('weekly-payments-scope').textContent ?? '';
-    expect(scope).toContain('legacy weekly billing');
-    expect(scope).toContain('Wallet Top-ups');
-    expect(screen.getByText('Filtered for Restaurant ID:')).toBeTruthy();
-    await waitFor(() => expect(api.payments).toHaveBeenCalledWith(expect.objectContaining({ business_id: 'biz-1', status: 'pending_verification' })));
-    expect(api.walletTopUps).not.toHaveBeenCalled();
   });
 });
 

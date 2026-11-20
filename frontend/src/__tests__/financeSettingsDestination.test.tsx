@@ -7,8 +7,8 @@ import { MemoryRouter, useLocation } from 'react-router-dom';
 import { FinanceSettings } from '../features/superadmin/finance/FinanceSettings';
 
 const admin = vi.hoisted(() => ({
-  paygPricing: vi.fn(), receivingAccounts: vi.fn(), setupPolicy: vi.fn(), setupAudit: vi.fn(),
-  createReceivingAccount: vi.fn(), updateReceivingAccount: vi.fn(), updatePaygPricing: vi.fn(), updateSetupPolicy: vi.fn(),
+  paygPricing: vi.fn(), receivingAccounts: vi.fn(), setupAudit: vi.fn(),
+  createReceivingAccount: vi.fn(), updateReceivingAccount: vi.fn(), updatePaygPricing: vi.fn(),
 }));
 const prepaid = vi.hoisted(() => ({ config: vi.fn(), catalog: vi.fn(), whatsappRates: vi.fn() }));
 vi.mock('../features/superadmin/api/commercialBillingAdminApi', async (importOriginal) => ({ ...(await importOriginal<object>()), commercialBillingAdminApi: admin }));
@@ -26,12 +26,6 @@ const pricingView = {
     { id: null, ...terms({ version: 0, commission_basis_points: 300, commission_percent: '3', max_fee_minor: 7_500, effective_from: null }), status: 'superseded', reason: 'Approved launch defaults' },
   ],
   limits: { max_fee_minor: [1, 100_000_000], minimum_topup_minor: [100, 100_000_000] }, fixed_rules: { trial_commission_basis_points: 0 },
-};
-const policy = {
-  pricing_template: { configured: true, rate_percent: '12.00%', rate_basis_points: 1200, billable_sources: ['whatsapp_ai'], eligible_components: ['items'], discount_treatment: 'before_discount' },
-  billing_schedule: { frequency: 'weekly', week_start: 'monday', semantics: 'business_local_closed_week', editable: false },
-  payment_terms_days: 7, pdf_generation_enabled: false,
-  automatic_reminders: { enabled: true, schedule: { bill_ready: true, pre_due_days: 2, due_date: true, overdue_days: [3, 7] }, editable_cadence: false },
 };
 const config = {
   items: [
@@ -52,7 +46,6 @@ beforeEach(() => {
   vi.clearAllMocks();
   admin.paygPricing.mockResolvedValue(pricingView);
   admin.receivingAccounts.mockResolvedValue([account('a1', 'bank_transfer', true), account('a2', 'easypaisa', false), account('a3', 'jazzcash', true)]);
-  admin.setupPolicy.mockResolvedValue(policy);
   admin.setupAudit.mockResolvedValue({ data: [], meta: { current_page: 1, last_page: 1, per_page: 15, total: 0 } });
   prepaid.config.mockResolvedValue(config);
   prepaid.catalog.mockResolvedValue({ addon_purchases_enabled: false, features: [], skus: [], versions: [] });
@@ -129,11 +122,11 @@ describe('Finance Settings destination', () => {
     expect(document.body.textContent).not.toMatch(/COMMERCIAL_[A-Z_]+|META_[A-Z_]+/);
   });
 
-  it('Advanced & Legacy holds the weekly policy editor, the rate card, collapsed technical names and the policy history', async () => {
+  it('Advanced holds the rate card, collapsed technical names and the policy history, and no weekly billing editor', async () => {
     mount('/admin/finance?section=settings&s=advanced');
-    expect(await screen.findByTestId('finance-setup-container')).toBeTruthy();
-    expect((document.querySelector('#default-fee-rate') as HTMLInputElement).value).toBe('12.00');
     expect(await screen.findByTestId('rates-empty')).toBeTruthy();
+    expect(screen.queryByTestId('finance-setup-container')).toBeNull();
+    expect(document.querySelector('#default-fee-rate')).toBeNull();
     expect(screen.getByTestId('finance-setup-audit-section')).toBeTruthy();
     const details = screen.getByTestId('technical-details') as HTMLDetailsElement;
     expect(details.open).toBe(false);

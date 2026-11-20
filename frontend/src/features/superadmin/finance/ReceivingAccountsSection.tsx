@@ -378,9 +378,8 @@ export function ReceivingAccountsSection() {
                 OrderPilot Receiving Accounts
               </CardTitle>
               <CardDescription className="text-xs text-slate-500 mt-0.5">
-                These are the payment destinations restaurants use when paying OrderPilot weekly bills and when topping up a prepaid wallet.
+                These are the payment destinations restaurants use when topping up a prepaid wallet.
                 Only active accounts are shown to restaurants; a wallet top-up method is offered only while it has an active account.
-                Active accounts are also snapshotted onto future finalized weekly bills.
               </CardDescription>
             </div>
           </div>

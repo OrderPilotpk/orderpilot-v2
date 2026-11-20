@@ -15,7 +15,6 @@ vi.mock('../features/superadmin/finance/FinanceTransactions', () => ({ FinanceTr
 vi.mock('../features/superadmin/finance/FinanceWhatsApp', () => ({ FinanceWhatsApp: section('whatsapp') }));
 vi.mock('../features/superadmin/finance/FinanceCosts', () => ({ FinanceCosts: section('ai-costs') }));
 vi.mock('../features/superadmin/finance/FinanceSettings', () => ({ FinanceSettings: section('settings') }));
-vi.mock('../features/superadmin/finance/FinanceLegacy', () => ({ FinanceLegacy: section('legacy') }));
 vi.mock('../features/superadmin/finance/payg/PaygIncidents', () => ({ PaygIncidents: section('incidents') }));
 
 afterEach(cleanup);
@@ -23,17 +22,18 @@ afterEach(cleanup);
 const redirect = (query: string) => resolveFinanceRedirect(new URLSearchParams(query));
 
 describe('Finance navigation', () => {
-  it('has seven destinations in one level, plus a separate legacy link, and nothing nested', () => {
+  it('has exactly seven destinations in one level, no legacy link, and nothing nested', () => {
     expect(PRIMARY_DESTINATIONS.map((d) => d.label)).toEqual([
       'Overview', 'Restaurants', 'Wallets & Top-ups', 'Transactions & Audit', 'WhatsApp Billing', 'AI Costs', 'Finance Settings',
     ]);
     const client = new QueryClient();
     render(<QueryClientProvider client={client}><MemoryRouter initialEntries={['/admin/finance']}><Routes><Route path="/admin/finance" element={<FinancePage />} /></Routes></MemoryRouter></QueryClientProvider>);
     const nav = screen.getByRole('navigation', { name: 'Finance' });
-    expect(nav.querySelectorAll('a')).toHaveLength(8);
+    expect(nav.querySelectorAll('a')).toHaveLength(7);
+    expect(screen.queryByTestId('finance-nav-legacy')).toBeNull();
     expect(screen.queryAllByRole('tab')).toHaveLength(0); // no tab bars anywhere on the page
     expect(screen.getByTestId('finance-nav-overview').getAttribute('aria-current')).toBe('page');
-    expect(screen.getByTestId('finance-nav-legacy').textContent).toContain('Legacy weekly billing');
+    expect(nav.textContent).not.toMatch(/legacy|weekly/i);
   });
 
   it('highlights the destination of the current section and shows its content', () => {
@@ -60,7 +60,10 @@ describe('Finance navigation', () => {
 
 describe('links of the previous Finance layout', () => {
   it('maps every old section onto its new destination and keeps useful parameters', () => {
-    expect(redirect('section=payments&business_id=b1')).toBe('/admin/finance?business_id=b1&section=legacy&view=payments');
+    // Weekly billing has been retired: its old destinations land on the Overview.
+    expect(redirect('section=payments&business_id=b1')).toBe('/admin/finance');
+    expect(redirect('section=legacy')).toBe('/admin/finance');
+    expect(redirect('section=legacy&view=bills')).toBe('/admin/finance');
     expect(redirect('section=wallet-topups&business_id=b1')).toBe('/admin/finance?business_id=b1&section=wallets');
     expect(redirect('section=costs&period=previous')).toBe('/admin/finance?period=previous&section=ai-costs');
     expect(redirect('section=setup')).toBe('/admin/finance?section=settings');
@@ -68,7 +71,7 @@ describe('links of the previous Finance layout', () => {
     expect(redirect('section=payg&payg=incidents')).toBe('/admin/finance?section=incidents');
     expect(redirect('section=payg&payg=whatsapp')).toBe('/admin/finance?section=whatsapp');
     expect(redirect('section=payg&payg=pricing')).toBe('/admin/finance?section=settings&s=pricing');
-    expect(redirect('section=payg&payg=restaurants&pcohort=negative')).toBe('/admin/finance?pcohort=negative&section=restaurants&model=payg');
+    expect(redirect('section=payg&payg=restaurants&pcohort=negative')).toBe('/admin/finance?pcohort=negative&section=restaurants');
   });
 
   it('opens the full-page profile for drawer deep links, at the right part of the page', () => {

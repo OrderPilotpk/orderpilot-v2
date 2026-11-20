@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, useLocation, useSearchParams } from 'react-router-dom';
 import { AlertCircle, ArrowLeft, RefreshCw } from 'lucide-react';
 import { Badge } from '../../../../components/ui/badge';
 import { Button } from '../../../../components/ui/button';
@@ -13,11 +13,9 @@ import {
   AccessSection, CommissionTermsCard, ContributionSection, FeaturesSection, HistorySection, WalletPositionSection, WhatsAppSection,
 } from '../payg/PrepaidRestaurantPanel';
 import { Empty } from '../payg/paygUi';
-import {
-  DetailOrdersTab, DetailOverviewTab, DetailPaymentsTab, DetailSettingsTab, DetailWeeklyBillsTab, FreeTrialNotice,
-} from '../RestaurantBillingSections';
+import { AccountProtectionOverviewCard } from '../AccountProtectionSection';
+import { DetailOrdersTab, DetailSettingsTab, FreeTrialNotice } from '../RestaurantBillingSections';
 import { BillingModeBadge, RestaurantWalletTab } from '../RestaurantWalletTab';
-import { WeeklyBillDetailDialog } from '../WeeklyBillDetailDialog';
 
 const ANCHORS: Array<{ id: ProfileAnchor; label: string }> = [
   { id: 'position', label: 'Financial position' },
@@ -146,12 +144,12 @@ function PeriodBar({ label }: { label: string }) {
 
 /**
  * One restaurant's financial profile on a full page: who it is and how it is billed, where its money stands, what it pays, what happened,
- * and the controls an administrator may use. Page sections, not tabs. A pay-as-you-go restaurant is explained from its wallet ledger; a
- * legacy weekly restaurant from its weekly bills, with no wallet screens of zeros. Everything is read from the existing admin endpoints.
+ * and the controls an administrator may use. Page sections, not tabs. The wallet is explained from its immutable ledger. Weekly billing has
+ * been retired: a restaurant that is not on pay-as-you-go shows only who it is, with no financial figures or controls. Everything is read
+ * from the existing admin endpoints.
  */
 export function RestaurantFinanceProfile({ businessId }: { businessId: string }) {
   const location = useLocation();
-  const navigate = useNavigate();
   const queryClient = useQueryClient();
   const [params] = useSearchParams();
   const period = useMemo(
@@ -164,20 +162,17 @@ export function RestaurantFinanceProfile({ businessId }: { businessId: string })
   const walletQuery = useQuery({ queryKey: ['admin-restaurant-wallet', businessId], queryFn: () => commercialBillingAdminApi.restaurantWallet(businessId) });
   const data = businessQuery.data;
   const wallet = walletQuery.data;
-  const modelKnown = Boolean(wallet);
   const isPayg = wallet?.is_prepaid === true;
 
   const [selectedOrderId, setSelectedOrderId] = useState<string | null>(null);
   const orderQuery = useQuery({ queryKey: ['admin-commercial-order', businessId, selectedOrderId], queryFn: () => commercialBillingAdminApi.order(businessId, selectedOrderId!), enabled: !!selectedOrderId });
-  const [selectedBillId, setSelectedBillId] = useState<string | null>(null);
-  const billQuery = useQuery({ queryKey: ['admin-commercial-statement', businessId, selectedBillId], queryFn: () => commercialBillingAdminApi.statement(businessId, selectedBillId!), enabled: !!selectedBillId });
 
   // A link to #whatsapp (etc.) scrolls once the page has content.
   const hash = location.hash.replace('#', '');
   useEffect(() => {
     if (!hash || !data) return;
     document.getElementById(hash)?.scrollIntoView?.({ block: 'start' });
-  }, [hash, data, modelKnown]);
+  }, [hash, data, isPayg]);
 
   if (businessQuery.isLoading) {
     return <div className="space-y-4" data-testid="profile-loading"><Skeleton className="h-20 w-full rounded-xl" /><Skeleton className="h-40 w-full rounded-xl" /></div>;
@@ -192,6 +187,41 @@ export function RestaurantFinanceProfile({ businessId }: { businessId: string })
     );
   }
 
+  const identity = (
+    <header className="space-y-3">
+      <Link to="/admin/finance?section=restaurants" className="inline-flex items-center gap-1 text-sm font-medium text-emerald-700 hover:underline" data-testid="back-to-restaurants">
+        <ArrowLeft className="h-4 w-4" aria-hidden="true" /> All restaurants
+      </Link>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0">
+          <h2 className="text-2xl font-bold text-slate-900" data-testid="profile-name">{data.business.name}</h2>
+          <p className="font-mono text-xs text-slate-500">{data.business.slug}</p>
+        </div>
+        {wallet && <BillingModeBadge mode={wallet.billing_mode} />}
+      </div>
+    </header>
+  );
+  if (walletQuery.isLoading) return <div className="space-y-4" data-testid="profile-loading">{identity}<Skeleton className="h-32 w-full rounded-xl" /></div>;
+  if (!wallet) {
+    return (
+      <div className="space-y-4" data-testid="restaurant-profile">
+        {identity}
+        <Empty testId="model-unknown">The billing model could not be read, so no financial figures or controls are shown.</Empty>
+        <Button variant="outline" size="sm" onClick={() => walletQuery.refetch()}><RefreshCw className="mr-2 h-4 w-4" /> Retry</Button>
+      </div>
+    );
+  }
+  if (!isPayg) {
+    return (
+      <div className="space-y-4" data-testid="restaurant-profile">
+        {identity}
+        <p className="rounded-xl border border-slate-200 bg-white p-4 text-sm text-slate-700" data-testid="weekly-billing-retired">
+          Weekly billing has been retired. This restaurant is not on pay-as-you-go, so there is no wallet, pricing or billing control to show here.
+        </p>
+      </div>
+    );
+  }
+
   const freeTrial = data.overview.free_trial;
   const refreshAfterUpdate = () => {
     businessQuery.refetch();
@@ -200,12 +230,11 @@ export function RestaurantFinanceProfile({ businessId }: { businessId: string })
     queryClient.invalidateQueries({ queryKey: ['payg-detail', businessId] });
     queryClient.invalidateQueries({ queryKey: ['payg-restaurants'] });
   };
-  const backTo = `/admin/finance?section=restaurants${wallet && !isPayg ? '&model=legacy' : ''}`;
 
   return (
     <div className="space-y-8" data-testid="restaurant-profile">
       <header className="space-y-3">
-        <Link to={backTo} className="inline-flex items-center gap-1 text-sm font-medium text-emerald-700 hover:underline" data-testid="back-to-restaurants">
+        <Link to="/admin/finance?section=restaurants" className="inline-flex items-center gap-1 text-sm font-medium text-emerald-700 hover:underline" data-testid="back-to-restaurants">
           <ArrowLeft className="h-4 w-4" aria-hidden="true" /> All restaurants
         </Link>
         <div className="flex flex-wrap items-start justify-between gap-3">
@@ -214,7 +243,7 @@ export function RestaurantFinanceProfile({ businessId }: { businessId: string })
             <p className="font-mono text-xs text-slate-500">{data.business.slug}</p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            {wallet && <BillingModeBadge mode={wallet.billing_mode} />}
+            <BillingModeBadge mode={wallet.billing_mode} />
             {freeTrial?.active && (
               <Badge variant="outline" className="border-sky-300 bg-sky-50 text-sky-700" data-testid="free-trial-badge">
                 Free Trial · {freeTrial.days_remaining ?? 0} {freeTrial.days_remaining === 1 ? 'day' : 'days'} left
@@ -234,48 +263,20 @@ export function RestaurantFinanceProfile({ businessId }: { businessId: string })
 
       {freeTrial?.active && <FreeTrialNotice freeTrial={freeTrial} feeRatePercent={data.overview.current_fee_rate?.configured ? data.overview.current_fee_rate.percent : null} />}
 
-      <ProfileSection id="position" title="Financial position" purpose={isPayg ? 'The wallet, explained from its immutable ledger. Held funds are not spent; top-ups are not revenue.' : 'What this restaurant owes on its weekly bills.'}>
-        {!modelKnown ? (walletQuery.isError ? <Empty testId="model-unknown">The billing model could not be read, so wallet and weekly-bill figures are not shown.</Empty> : <Skeleton className="h-32 w-full rounded-xl" />)
-          : isPayg ? <WalletPositionSection businessId={businessId} />
-            : <DetailOverviewTab data={data} accountLimitQuery={accountLimitQuery} />}
+      <ProfileSection id="position" title="Financial position" purpose="The wallet, explained from its immutable ledger. Held funds are not spent; top-ups are not revenue.">
+        <WalletPositionSection businessId={businessId} />
+        <AccountProtectionOverviewCard payload={accountLimitQuery.data} isLoading={accountLimitQuery.isLoading} isError={accountLimitQuery.isError} onRetry={() => accountLimitQuery.refetch()} />
       </ProfileSection>
 
       <ProfileSection id="pricing" title="Pricing" purpose="The commission this restaurant is charged, where it comes from and when it applies. These are the server's terms, shown as stored.">
-        {isPayg ? <CommissionTermsCard businessId={businessId} /> : (
-          <div className="rounded-xl border border-slate-200 bg-white p-4 text-sm" data-testid="legacy-pricing-summary">
-            <div className="flex flex-wrap justify-between gap-2"><span className="text-slate-600">Fee rate in force</span><span className="font-semibold text-slate-900" data-testid="pricing-fee-rate">{data.overview.current_fee_rate?.configured ? data.overview.current_fee_rate.percent : 'Not set'}</span></div>
-            <div className="mt-1 flex flex-wrap justify-between gap-2"><span className="text-slate-600">In force since</span><span className="text-slate-900">{when(data.overview.current_fee_rate?.effective_from)}</span></div>
-            {data.overview.pricing_explanation && <p className="mt-2 text-xs text-slate-500">{data.overview.pricing_explanation}</p>}
-          </div>
-        )}
+        <CommissionTermsCard businessId={businessId} />
         <PricingHistory versions={data.pricing_versions} currentId={data.current_pricing_version?.id ?? null} />
       </ProfileSection>
 
-      <ProfileSection id="activity" title="Activity" purpose={isPayg ? 'Wallet movements, top-ups and the orders that were charged commission.' : 'Weekly bills, payments and the orders behind the fees.'}>
+      <ProfileSection id="activity" title="Activity" purpose="Wallet movements, top-ups and the orders that were charged commission.">
         <PeriodBar label={period.label} />
-        {modelKnown && isPayg && (
-          <>
-            <Disclosure title="Wallet transactions and top-ups" defaultOpen testId="activity-wallet"><RestaurantWalletTab businessId={businessId} period={period} hidePosition /></Disclosure>
-            <Disclosure title="Orders and commission" testId="activity-orders"><DetailOrdersTab businessId={businessId} onSelectOrder={setSelectedOrderId} onFreeTrial={Boolean(freeTrial?.active)} /></Disclosure>
-            <Disclosure title="Earlier weekly bills and payments" hint="from before pay-as-you-go; kept for the record" testId="activity-legacy-history">
-              <div className="space-y-4">
-                <DetailWeeklyBillsTab businessId={businessId} onSelectBill={setSelectedBillId} />
-                <DetailPaymentsTab businessId={businessId} onNavigateToFinancePayments={() => navigate(`/admin/finance?section=legacy&view=payments&business_id=${businessId}`)} />
-              </div>
-            </Disclosure>
-          </>
-        )}
-        {modelKnown && !isPayg && (
-          <>
-            <Disclosure title="Weekly bills" defaultOpen testId="activity-bills"><DetailWeeklyBillsTab businessId={businessId} onSelectBill={setSelectedBillId} /></Disclosure>
-            <Disclosure title="Payments" testId="activity-payments">
-              <DetailPaymentsTab businessId={businessId} onNavigateToFinancePayments={() => navigate(`/admin/finance?section=legacy&view=payments&business_id=${businessId}`)} />
-            </Disclosure>
-            <Disclosure title="Orders and fees" testId="activity-orders"><DetailOrdersTab businessId={businessId} onSelectOrder={setSelectedOrderId} onFreeTrial={Boolean(freeTrial?.active)} /></Disclosure>
-            <Disclosure title="Wallet history" hint="read-only; this restaurant is not billed from a wallet" testId="activity-wallet-history"><RestaurantWalletTab businessId={businessId} period={period} hidePosition /></Disclosure>
-          </>
-        )}
-        {!modelKnown && !walletQuery.isError && <Skeleton className="h-24 w-full rounded-xl" />}
+        <Disclosure title="Wallet transactions and top-ups" defaultOpen testId="activity-wallet"><RestaurantWalletTab businessId={businessId} period={period} hidePosition /></Disclosure>
+        <Disclosure title="Orders and commission" testId="activity-orders"><DetailOrdersTab businessId={businessId} onSelectOrder={setSelectedOrderId} onFreeTrial={Boolean(freeTrial?.active)} /></Disclosure>
       </ProfileSection>
 
       <ProfileSection id="whatsapp" title="WhatsApp" purpose="Observed message usage and the Meta billing owner a SuperAdmin recorded. Estimates, not an invoice.">
@@ -284,20 +285,17 @@ export function RestaurantFinanceProfile({ businessId }: { businessId: string })
 
       <ProfileSection id="controls" title="Account controls" purpose="Change billing status, the fee rate or the account limit. Each change asks for a reason and is recorded in the audit history.">
         <DetailSettingsTab businessId={businessId} data={data} accountLimitQuery={accountLimitQuery} omitHistory onUpdateSuccess={refreshAfterUpdate} />
-        {isPayg && (
-          <Disclosure title="Commercial access and features" hint="read-only" testId="controls-access">
-            <div className="space-y-4"><AccessSection businessId={businessId} /><FeaturesSection businessId={businessId} /></div>
-          </Disclosure>
-        )}
+        <Disclosure title="Commercial access and features" hint="read-only" testId="controls-access">
+          <div className="space-y-4"><AccessSection businessId={businessId} /><FeaturesSection businessId={businessId} /></div>
+        </Disclosure>
       </ProfileSection>
 
       <ProfileSection id="history" title="Audit history" purpose="Every audited billing action for this restaurant, newest first.">
-        {isPayg && <Disclosure title="Contribution after estimated costs" hint="estimates" testId="history-contribution"><ContributionSection businessId={businessId} /></Disclosure>}
+        <Disclosure title="Contribution after estimated costs" hint="estimates" testId="history-contribution"><ContributionSection businessId={businessId} /></Disclosure>
         <HistorySection businessId={businessId} />
       </ProfileSection>
 
       {selectedOrderId && orderQuery.data && <CommercialOrderDrawer order={orderQuery.data} onClose={() => setSelectedOrderId(null)} />}
-      {selectedBillId && billQuery.data && <WeeklyBillDetailDialog statement={billQuery.data} onClose={() => setSelectedBillId(null)} />}
     </div>
   );
 }

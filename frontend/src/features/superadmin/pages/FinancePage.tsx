@@ -1,7 +1,6 @@
 import { Navigate, useSearchParams } from 'react-router-dom';
 import { AdminHeader } from '../components/AdminHeader';
 import { FinanceCosts } from '../finance/FinanceCosts';
-import { FinanceLegacy } from '../finance/FinanceLegacy';
 import { FinanceNav } from '../finance/FinanceNav';
 import { FinanceOverview } from '../finance/FinanceOverview';
 import { FinanceRestaurantsDirectory } from '../finance/FinanceRestaurantsDirectory';
@@ -13,7 +12,7 @@ import { FinanceWhatsApp } from '../finance/FinanceWhatsApp';
 import { PaygIncidents } from '../finance/payg/PaygIncidents';
 
 /**
- * SuperAdmin Finance. One level of navigation (see financeNav.ts), one destination per administrator goal. Links of the previous
+ * SuperAdmin Finance. One level of navigation (see financeRoutes.ts), one destination per administrator goal. Links of the previous
  * layout (`?section=payments`, `?section=payg&payg=…`, drawer deep links…) are redirected to their new home.
  */
 export function FinancePage() {
@@ -36,7 +35,6 @@ export function FinancePage() {
         {section === 'whatsapp' && <FinanceWhatsApp />}
         {section === 'ai-costs' && <FinanceCosts />}
         {section === 'settings' && <FinanceSettings />}
-        {section === 'legacy' && <FinanceLegacy />}
         {section === 'incidents' && <PaygIncidents />}
       </div>
     </div>

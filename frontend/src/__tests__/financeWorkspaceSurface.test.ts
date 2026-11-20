@@ -20,11 +20,13 @@ describe('Finance workspace foundation', () => {
     expect(sidebar).toContain('AI Monitoring');
   });
 
-  it('has seven single-level destinations plus legacy billing, with a safe overview fallback and redirects for old links', () => {
+  it('has seven single-level destinations, with a safe overview fallback and redirects for old links', () => {
     expect(financePage).toContain('<FinanceNav active={section} />');
     expect(financePage).toContain('resolveFinanceRedirect(searchParams)');
     expect(financePage).toContain("section === 'wallets' && <FinanceWalletTopUps />");
-    expect(financePage).toContain("section === 'legacy' && <FinanceLegacy />");
+    // Weekly billing is retired: no legacy destination, component or import remains on the page.
+    expect(financePage).not.toMatch(/legacy/i);
+    expect(financePage).not.toContain('FinanceLegacy');
     expect(financePage).toContain("section === 'whatsapp' && <FinanceWhatsApp />");
     expect(financePage).toContain(": 'overview'");
     // No tab bar and no nested PAYG control any more.

@@ -53,34 +53,6 @@ describe('commercial admin receivables and overview API', () => {
     expect(result.receivables?.overdue_statement_count).toBe(2);
   });
 
-  it('serializes outstanding_only and overdue_only correctly', async () => {
-    request.mockResolvedValueOnce({ data: [], meta: { current_page: 1, last_page: 1, per_page: 20, total: 0 } });
-
-    await commercialBillingAdminApi.businesses({
-      outstanding_only: true,
-      overdue_only: true,
-      sort: 'overdue',
-      direction: 'desc',
-    });
-
-    expect(request).toHaveBeenCalledWith(
-      '/superadmin/commercial-billing/businesses?outstanding_only=1&overdue_only=1&sort=overdue&direction=desc&per_page=20'
-    );
-  });
-
-  it('serializes accrued_fee sort correctly', async () => {
-    request.mockResolvedValueOnce({ data: [], meta: { current_page: 1, last_page: 1, per_page: 20, total: 0 } });
-
-    await commercialBillingAdminApi.businesses({
-      sort: 'accrued_fee',
-      direction: 'desc',
-    });
-
-    expect(request).toHaveBeenCalledWith(
-      '/superadmin/commercial-billing/businesses?sort=accrued_fee&direction=desc&per_page=20'
-    );
-  });
-
   it('correctly types business detail response with current_week and receivables', async () => {
     const mockDetail = {
       business: { id: 'biz-1', name: 'Burger Lab', slug: 'burger-lab', currency: 'PKR' },
@@ -145,20 +117,6 @@ describe('commercial admin receivables and overview API', () => {
     expect(detail.overview.receivables?.amount_due.minor).toBe(45000);
     expect(detail.overview.receivables?.overdue.minor).toBe(15000);
     expect(detail.pricing_versions[0].version).toBe(1);
-  });
-
-  it('serializes amount_due_only and sort=amount_due correctly', async () => {
-    request.mockResolvedValueOnce({ data: [], meta: { current_page: 1, last_page: 1, per_page: 20, total: 0 } });
-
-    await commercialBillingAdminApi.businesses({
-      amount_due_only: true,
-      sort: 'amount_due',
-      direction: 'desc',
-    });
-
-    expect(request).toHaveBeenCalledWith(
-      '/superadmin/commercial-billing/businesses?amount_due_only=1&sort=amount_due&direction=desc&per_page=20'
-    );
   });
 
   describe('percentToBasisPoints exact string parser', () => {

@@ -44,7 +44,7 @@ import { TrialAlertItem } from '../../../api/superadmin.api';
 
 export function DashboardPage() {
   const navigate = useNavigate();
-  const { pendingPaymentCount, pendingPayments, pendingWalletTopUpCount, pendingWalletTopUps } = useAdminNotifications();
+  const { pendingWalletTopUpCount, pendingWalletTopUps } = useAdminNotifications();
   const [dateRange, setDateRange] = useState('last_30');
   const [selectedType, setSelectedType] = useState<BusinessType | 'all'>('all');
   const [growthTimeframe, setGrowthTimeframe] = useState<'7d' | '14d' | '30d'>('30d');
@@ -204,59 +204,6 @@ export function DashboardPage() {
               ))}
               {pendingWalletTopUpCount > pendingWalletTopUps.length && (
                 <p className="text-[11px] text-brand-muted">and {pendingWalletTopUpCount - pendingWalletTopUps.length} more in Wallet Top-ups</p>
-              )}
-            </div>
-          </div>
-        )}
-
-      {/* Restaurant payments waiting for verification */}
-        {pendingPaymentCount > 0 && (
-          <div className="bg-white rounded-2xl border border-amber-200 p-5 shadow-xs space-y-3" data-testid="pending-payments-panel">
-            <div className="flex items-center justify-between gap-3">
-              <div>
-                <div className="flex items-center gap-2">
-                  <h2 className="text-base font-bold text-brand-navy">Payments to verify</h2>
-                  <span className="px-2 py-0.5 text-[10px] font-bold bg-amber-100 text-amber-800 rounded-full">
-                    {pendingPaymentCount} waiting
-                  </span>
-                </div>
-                <p className="text-xs text-brand-muted">Restaurants that have paid their weekly bill and are waiting for you to confirm it</p>
-              </div>
-              <button
-                onClick={() => navigate('/admin/finance?section=legacy&view=payments')}
-                className="text-xs font-semibold text-brand-primary hover:text-brand-primary-hover flex items-center gap-1 shrink-0"
-              >
-                Open payments
-                <ArrowRight className="w-3.5 h-3.5" />
-              </button>
-            </div>
-            <div className="space-y-2">
-              {pendingPayments.map((payment) => (
-                <div
-                  key={payment.id}
-                  className="p-3 rounded-xl bg-amber-50/60 border border-amber-200/70 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-2"
-                >
-                  <div className="space-y-0.5">
-                    <p className="font-bold text-brand-navy">
-                      {payment.business_name} paid {payment.amount_formatted}
-                    </p>
-                    <p className="text-brand-muted text-[11px]">
-                      {payment.payment_method.replace('_', ' ')}
-                      {payment.external_reference ? ` \u2022 Ref ${payment.external_reference}` : ''}
-                      {payment.submitted_at ? ` \u2022 ${new Date(payment.submitted_at).toLocaleString()}` : ''}
-                    </p>
-                  </div>
-                  <button
-                    onClick={() => navigate('/admin/finance?section=legacy&view=payments')}
-                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-semibold text-amber-800 bg-amber-100 hover:bg-amber-200 border border-amber-300 shrink-0 self-start sm:self-auto"
-                  >
-                    Verify payment
-                    <ArrowRight className="w-3 h-3" />
-                  </button>
-                </div>
-              ))}
-              {pendingPaymentCount > pendingPayments.length && (
-                <p className="text-[11px] text-brand-muted">and {pendingPaymentCount - pendingPayments.length} more in Payments</p>
               )}
             </div>
           </div>
