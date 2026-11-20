@@ -225,6 +225,66 @@ describe('activity: a transaction appears once', () => {
     expect(onViewAll).toHaveBeenCalled();
   });
 
+  it('says what each top-up amount means: pending and rejected amounts are never read as money in the wallet', async () => {
+    openAs('owner');
+    mock();
+    mountIn(<RecentActivity onViewAll={() => undefined} />);
+    await screen.findAllByTestId('activity-topup-request');
+    const amounts = screen.getAllByTestId('claim-amount').map((e) => e.textContent);
+    expect(amounts).toEqual(['Rs. 1,000.00', 'Rs. 1,000.00']);                                 // plain amounts, never a +/-
+    expect(screen.getAllByTestId('claim-caption').map((e) => e.textContent)).toEqual(['Pending verification', 'Not added to wallet']);
+    expect(screen.getByTestId('recent-activity').textContent).not.toMatch(/-Rs\. 1,000\.00/);   // no false debit for a rejected top-up
+    expect(screen.getAllByTestId('ledger-amount')[0].textContent).toBe('+Rs. 3,000.00');   // only the verified ledger credit is a plus
+    cleanup();
+
+    mock();
+    mountIn(<BillingTransactions />);
+    await screen.findAllByTestId('topup-row');
+    expect(screen.getAllByTestId('claim-amount').map((e) => e.textContent)).toEqual(['Rs. 1,000.00', 'Rs. 1,000.00']);
+    fireEvent.click(screen.getByRole('button', { name: 'Top-up requests' }));
+    expect(screen.getAllByTestId('claim-amount').map((e) => e.textContent?.replace(/\s+via.*/, ''))).toEqual(['Rs. 1,000.00 pending', 'Rs. 1,000.00 not added', 'Rs. 3,000.00 added']);
+  });
+
+  it('tells the owner when top-up requests could not be loaded instead of silently omitting pending ones', async () => {
+    openAs('owner');
+    wallet.getTopUps.mockRejectedValue(new Error('down'));
+    wallet.getTransactions.mockResolvedValue({ data: [], meta: { current_page: 1, last_page: 1, per_page: 20, total: 0 } } as any);
+    mountIn(<RecentActivity onViewAll={() => undefined} />);
+    expect(await screen.findByTestId('requests-error')).toBeTruthy();
+    expect(screen.queryByTestId('ledger-empty')).toBeNull();     // no "no activity yet" claim while requests are unknown
+  });
+
+  it('orders the feed newest first by the time of each event, whatever kind of entry it is', async () => {
+    openAs('owner');
+    // A request rejected on 18 Nov must NOT sit above a verified credit from 19 Nov, and a pending request from 20 Nov sits on top.
+    wallet.getTopUps.mockResolvedValue({
+      data: [
+        claim({ id: 'rej', status: 'rejected', reference: 'JC-REJ', submitted_at: '2026-11-17T09:00:00+00:00', rejected_at: '2026-11-18T09:00:00+00:00', rejection_reason: 'Reference not found' }),
+        claim({ id: 'pen', status: 'pending_verification', reference: 'JC-PEN', submitted_at: '2026-11-20T09:00:00+00:00' }),
+        claim({ id: 'v', status: 'verified', reference: 'JC-V', amount_minor: 300_000 }),
+      ],
+      meta: { current_page: 1, last_page: 1, per_page: 10, total: 3 },
+    } as any);
+    wallet.getTransactions.mockResolvedValue({
+      data: [
+        ledger({ id: 'credit', created_at: '2026-11-19T10:00:00+00:00' }),
+        ledger({ id: 'debit', type: 'debit', source_type: 'restaurant_order', source_id: 'o1', order_number: 'OP-9', balance_delta_minor: -2_500, amount_minor: 2_500, reference: null, created_at: '2026-11-18T12:00:00+00:00' }),
+        ledger({ id: 'old', source_id: 'old', reference: 'JC-OLD', created_at: '2026-11-18T09:00:00+00:00' }),   // same instant as the rejection: input order wins
+      ],
+      meta: { current_page: 1, last_page: 1, per_page: 20, total: 3 },
+    } as any);
+    mountIn(<RecentActivity onViewAll={() => undefined} />);
+    await screen.findAllByTestId('ledger-row');
+    const order = Array.from(screen.getByTestId('recent-activity').querySelectorAll('li')).map((li) => li.querySelector('p')?.textContent);
+    expect(order).toEqual(['Top-up awaiting verification', 'Money added', 'Commission charged', 'Money added', 'Top-up rejected']);
+    // The rejected request (18 Nov 09:00) ties with the ledger credit "old" (18 Nov 09:00): the ledger row comes first (stable order).
+    cleanup();
+    mountIn(<BillingTransactions />);
+    await screen.findAllByTestId('ledger-row');
+    const full = Array.from(screen.getByTestId('billing-transactions').querySelectorAll('ul[aria-label="Wallet activity"] > li')).map((li) => li.querySelector('p')?.textContent);
+    expect(full).toEqual(['Top-up awaiting verification', 'Money added', 'Commission charged', 'Money added', 'Top-up rejected']);
+  });
+
   it('shows at most five recent entries', async () => {
     openAs('owner');
     wallet.getTopUps.mockResolvedValue({ data: [], meta: { current_page: 1, last_page: 1, per_page: 10, total: 0 } } as any);
@@ -248,7 +308,8 @@ describe('activity: a transaction appears once', () => {
     // Requests awaiting verification or rejected are listed once, at the top.
     const waiting = screen.getAllByTestId('topup-row');
     expect(waiting.map((r) => r.getAttribute('data-status'))).toEqual(['pending_verification', 'rejected']);
-    expect(waiting[1].textContent).toContain('Reference not found');
+    expect(waiting[1].closest('li')!.textContent).toContain('Reference not found');
+    expect(waiting[1].closest('li')!.textContent).toContain('Not added to wallet');
     // The verified top-up is a single "Money added" entry that carries its request's status and proof.
     const credit = screen.getAllByTestId('ledger-row').find((r) => r.getAttribute('data-type') === 'credit')!;
     expect(within(credit).getByTestId('request-detail').textContent).toContain('Added to wallet');

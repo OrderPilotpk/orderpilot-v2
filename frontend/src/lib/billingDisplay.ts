@@ -244,10 +244,14 @@ export function ledgerView(row: WalletLedgerRow): LedgerView {
 
 /** The server's billing-owner code in plain words. */
 export function metaBillsLabel(value: string): string {
-  if (value === 'you_directly') return 'Meta bills you directly';
-  if (value === 'orderpilot') return 'Billed to OrderPilot';
-  return 'Not confirmed yet';
+  // OrderPilot's own record of who Meta bills. It is a classification, not proof of who owns the Meta account.
+  if (value === 'you_directly') return 'Recorded as billed to you (not verified)';
+  if (value === 'orderpilot') return 'Recorded as billed to OrderPilot';
+  return 'Billing not confirmed yet';
 }
+
+/** Meta's own payment-methods page (generic: Meta documents no account-specific link). Payment details are entered only there. */
+export const META_BILLING_HUB_URL = 'https://business.facebook.com/latest/billing_hub/payment_methods/';
 
 /** Fraction digits shown for an estimate; anything smaller is written as "< 0.000001", never as zero. */
 export const ESTIMATE_MAX_FRACTION_DIGITS = 6;

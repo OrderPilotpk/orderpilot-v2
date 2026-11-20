@@ -97,12 +97,12 @@ describe('Billing Hub trial notices (T35)', () => {
     expect(screen.queryByTestId('billing-notice')).toBeNull();
   });
 
-  it('shows a loading state and then an error with a retry', async () => {
+  it('shows no placeholder while loading, then an error with a retry', async () => {
     open('owner');
     let reject!: (e: Error) => void;
     api.list.mockReturnValueOnce(new Promise((_, r) => { reject = r; }));
     wrap(<BillingNotices />);
-    expect(screen.getByRole('status').textContent).toMatch(/Loading notices/);
+    expect(screen.queryByTestId('billing-notices')).toBeNull();      // no placeholder card pushing the dashboard down while loading
 
     reject(new Error('boom'));
     expect(await screen.findByRole('alert')).toBeTruthy();

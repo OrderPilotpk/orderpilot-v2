@@ -39,6 +39,8 @@ export function BillingNotices() {
   if (!allowed) return null;
   // An empty list is not shown at all; loading, a failure to load and active notices are.
   if (notices.isSuccess && notices.data.length === 0) return null;
+  // While loading nothing is shown (no placeholder card pushing the dashboard down); a failure to load, and active notices, are.
+  if (notices.isLoading) return null;
 
   return (
     <Card className="p-4 sm:p-5 rounded-2xl border border-slate-200 bg-white space-y-3" data-testid="billing-notices">

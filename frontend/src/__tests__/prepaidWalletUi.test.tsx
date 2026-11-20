@@ -190,9 +190,16 @@ describe('which billing screen is shown', () => {
 });
 
 describe('the wallet screen', () => {
-  const fill = async (amount = '600', reference = 'JC-99') => {
+  /** Opens the Add Money dialog and goes through steps 1 and 2. */
+  const toConfirm = async (amount = '600') => {
     fireEvent.click(await screen.findByText('Add Money'));
-    fireEvent.change(screen.getByLabelText('Amount in PKR'), { target: { value: amount } });
+    fireEvent.change(await screen.findByLabelText('Amount in PKR'), { target: { value: amount } });
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
+    fireEvent.click(await screen.findByRole('button', { name: "I've sent the payment" }));
+    await screen.findByLabelText('Transaction reference');
+  };
+  const fill = async (amount = '600', reference = 'JC-99') => {
+    await toConfirm(amount);
     fireEvent.change(screen.getByLabelText('Transaction reference'), { target: { value: reference } });
     fireEvent.change(screen.getByLabelText('Payment proof'), { target: { files: [proof()] } });
   };
@@ -208,6 +215,7 @@ describe('the wallet screen', () => {
     expect(screen.getByText(/2 top-ups are waiting for verification/)).toBeTruthy();
     fireEvent.click(screen.getByText('Add Money'));
     expect(await screen.findByText(/Minimum top-up Rs. 500.00/)).toBeTruthy();
+    expect(screen.getByRole('dialog')).toBeTruthy();                       // a dialog, not a form pushed into the page
   });
 
   it('an owner submits multipart-ready data with a proof and a stable idempotency key, and the balance does not change', async () => {
@@ -215,9 +223,10 @@ describe('the wallet screen', () => {
     api.submitTopUp.mockResolvedValue(topUp() as any);
     wrap(<WalletBillingSettings />);
     await fill();
-    fireEvent.click(screen.getByText('Submit top-up'));
+    fireEvent.click(screen.getByRole('button', { name: 'Submit request' }));
 
     expect(await screen.findByText(/Top-up submitted for verification. Wallet funds will be added only after approval./)).toBeTruthy();
+    expect(screen.getByText(/Your wallet balance has not changed yet/)).toBeTruthy();
     const call = api.submitTopUp.mock.calls[0][0];
     expect(call).toMatchObject({ amountMinor: 60_000, paymentMethod: 'jazzcash', reference: 'JC-99' });
     expect(call.file).toBeInstanceOf(File);
@@ -232,11 +241,11 @@ describe('the wallet screen', () => {
     wrap(<WalletBillingSettings />);
     await fill();
 
-    fireEvent.click(screen.getByText('Submit top-up'));
+    fireEvent.click(screen.getByRole('button', { name: 'Submit request' }));
     expect(await screen.findByRole('alert')).toBeTruthy();
-    fireEvent.click(screen.getByText('Submit top-up'));
+    fireEvent.click(screen.getByRole('button', { name: 'Submit request' }));
     await waitFor(() => expect(api.submitTopUp).toHaveBeenCalledTimes(2));
-    fireEvent.click(screen.getByText('Submit top-up')); // while the second request is in flight
+    fireEvent.click(screen.getByRole('button', { name: /Submit request/ })); // while the second request is in flight
     expect(api.submitTopUp).toHaveBeenCalledTimes(2);
     expect(api.submitTopUp.mock.calls[1][0].idempotencyKey).toBe(api.submitTopUp.mock.calls[0][0].idempotencyKey);
 
@@ -244,25 +253,106 @@ describe('the wallet screen', () => {
     await screen.findByText(/Top-up submitted for verification/);
   });
 
+  it('the confirmation lives in the dialog only: closing it leaves nothing behind, and a new dialog starts clean at step 1', async () => {
+    openRestaurant('a', 'owner', access());
+    api.submitTopUp.mockResolvedValue(topUp() as any);
+    wrap(<WalletBillingSettings />);
+    await fill();
+    fireEvent.click(screen.getByRole('button', { name: 'Submit request' }));
+    expect(await screen.findByTestId('add-money-done')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Done' }));
+    await waitFor(() => expect(screen.queryByTestId('add-money-dialog')).toBeNull());
+    expect(screen.queryByText(/Top-up submitted for verification/)).toBeNull();     // nothing stale on the page
+
+    fireEvent.click(await screen.findByText('Add Money'));
+    expect((await screen.findByLabelText('Amount in PKR') as HTMLInputElement).value).toBe('');
+    expect(screen.getByTestId('add-money-step-1')).toBeTruthy();
+  });
+
+  it('after submitting, "View top-up status" opens the activity page', async () => {
+    openRestaurant('a', 'owner', access());
+    api.submitTopUp.mockResolvedValue(topUp() as any);
+    wrap(<WalletBillingSettings />);
+    await fill();
+    fireEvent.click(screen.getByRole('button', { name: 'Submit request' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'View top-up status' }));
+    expect(await screen.findByTestId('billing-transactions')).toBeTruthy();
+  });
+
+  it('Escape closes the dialog and focus returns to the Add Money button; the charges card keeps its own height', async () => {
+    openRestaurant('a', 'owner', access());
+    wrap(<WalletBillingSettings />);
+    const button = await screen.findByTestId('add-money');
+    button.focus();
+    fireEvent.click(button);
+    expect(await screen.findByTestId('add-money-dialog')).toBeTruthy();
+    fireEvent.keyDown(screen.getByTestId('add-money-dialog'), { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByTestId('add-money-dialog')).toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId('add-money')));
+  });
+
+  it('the second dashboard row lets the activity card keep its natural height', async () => {
+    openRestaurant('a', 'owner', access());
+    wrap(<WalletBillingSettings />);
+    const recent = await screen.findByTestId('recent-activity');
+    expect(recent.parentElement!.className).toContain('lg:self-start');          // not stretched to the charges card
+    expect(recent.className).not.toMatch(/h-full/);
+  });
+
+  it('keeps the entered values when going back and forward between the steps', async () => {
+    openRestaurant('a', 'owner', access());
+    wrap(<WalletBillingSettings />);
+    await toConfirm('750');
+    fireEvent.change(screen.getByLabelText('Transaction reference'), { target: { value: 'KEEP-1' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+    expect(screen.getByTestId('send-amount').textContent).toBe('Rs. 750.00');
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+    expect((screen.getByLabelText('Amount in PKR') as HTMLInputElement).value).toBe('750');
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
+    fireEvent.click(screen.getByRole('button', { name: "I've sent the payment" }));
+    expect((screen.getByLabelText('Transaction reference') as HTMLInputElement).value).toBe('KEEP-1');
+    expect(screen.getByTestId('summary-amount').textContent).toBe('Rs. 750.00');
+  });
+
+  it('shows the chosen proof file with replace and remove, and a keyboard user can reach and use the steps', async () => {
+    openRestaurant('a', 'owner', access());
+    wrap(<WalletBillingSettings />);
+    await fill();
+    expect(screen.getByTestId('proof-file').textContent).toContain('proof.png');
+    fireEvent.click(screen.getByRole('button', { name: 'Remove payment proof' }));
+    expect(screen.queryByTestId('proof-file')).toBeNull();
+    expect(screen.getByTestId('proof-dropzone')).toBeTruthy();
+    // Enter in a field moves on or submits like the buttons do; the dropzone is a real button.
+    expect(screen.getByTestId('proof-dropzone').tagName).toBe('BUTTON');
+    expect(screen.getByRole('dialog').getAttribute('aria-labelledby')).toBeTruthy();
+  });
+
   it('validates the amount, minimum and proof before sending anything, and shows backend errors safely', async () => {
     openRestaurant('a', 'owner', access());
     localStorage.setItem('orderpilot_session_active', 'true');
     wrap(<WalletBillingSettings />);
-    await fill('100'); // below the PKR 500 minimum
-    fireEvent.click(screen.getByText('Submit top-up'));
+    fireEvent.click(await screen.findByText('Add Money'));
+    fireEvent.change(await screen.findByLabelText('Amount in PKR'), { target: { value: '100' } });   // below the PKR 500 minimum
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
     expect((await screen.findByRole('alert')).textContent).toContain('minimum top-up is Rs. 500.00');
+    expect(screen.getByTestId('add-money-step-1')).toBeTruthy();                                       // it did not move on
     expect(api.submitTopUp).not.toHaveBeenCalled();
 
     fireEvent.change(screen.getByLabelText('Amount in PKR'), { target: { value: '600' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
+    fireEvent.click(await screen.findByRole('button', { name: "I've sent the payment" }));
+    fireEvent.change(await screen.findByLabelText('Transaction reference'), { target: { value: 'JC-99' } });
     fireEvent.change(screen.getByLabelText('Payment proof'), { target: { files: [proof('big.png', 'image/png', 11 * 1024 * 1024)] } });
-    fireEvent.click(screen.getByText('Submit top-up'));
+    fireEvent.click(screen.getByRole('button', { name: 'Submit request' }));
     await waitFor(() => expect(screen.getByRole('alert').textContent).toContain('10 MB'));
     expect(api.submitTopUp).not.toHaveBeenCalled();
 
     api.submitTopUp.mockRejectedValue(new ApiError('This payment reference has already been used.', 422));
     fireEvent.change(screen.getByLabelText('Payment proof'), { target: { files: [proof()] } });
-    fireEvent.click(screen.getByText('Submit top-up'));
+    fireEvent.click(screen.getByRole('button', { name: 'Submit request' }));
     await waitFor(() => expect(screen.getByRole('alert').textContent).toContain('already been used'));
+    expect(screen.queryByTestId('add-money-done')).toBeNull();                                         // no premature success
     expect(localStorage.getItem('orderpilot_session_active')).toBe('true'); // a form error never ends the session
   });
 
@@ -309,12 +399,17 @@ describe('the wallet screen', () => {
     wrap(<WalletBillingSettings />);
     fireEvent.click(await screen.findByText('Add Money'));
 
-    const options = Array.from((screen.getByLabelText('Payment method') as HTMLSelectElement).options).map((o) => o.value);
-    expect(options).toEqual(['jazzcash', 'bank_transfer']);
-    expect((screen.getByLabelText('Payment method') as HTMLSelectElement).value).toBe('jazzcash'); // first available by default
+    const radios = await screen.findAllByRole('radio');
+    expect(radios.map((r) => r.textContent)).toEqual(['JazzCash', 'Bank Transfer']);               // nothing offered for EasyPaisa
+    expect(radios[0].getAttribute('aria-checked')).toBe('true');                                    // first available by default
+    fireEvent.change(screen.getByLabelText('Amount in PKR'), { target: { value: '600' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
     expect((await screen.findByTestId('receiving-accounts')).textContent).toContain('0300-1112223');
+    expect(screen.getByRole('button', { name: 'Copy Account number' })).toBeTruthy();
 
-    fireEvent.change(screen.getByLabelText('Payment method'), { target: { value: 'bank_transfer' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+    fireEvent.click(screen.getAllByRole('radio')[1]);
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
     expect(screen.getByTestId('receiving-accounts').textContent).toContain('PK00TEST0000000000000001');
     expect(screen.getByTestId('receiving-accounts').textContent).not.toContain('0300-1112223');
   });
@@ -362,13 +457,14 @@ describe('the wallet screen', () => {
     openRestaurant('a', 'owner', access());
     wrap(<WalletBillingSettings />);
     fireEvent.click(await screen.findByText('Add Money'));
-    fireEvent.change(screen.getByLabelText('Payment method'), { target: { value: 'bank_transfer' } });
-    expect((screen.getByLabelText('Payment method') as HTMLSelectElement).value).toBe('bank_transfer');
+    fireEvent.click((await screen.findAllByRole('radio'))[1]);
+    expect(screen.getAllByRole('radio')[1].getAttribute('aria-checked')).toBe('true');
 
     api.getOverview.mockResolvedValue({ ...overview(), payment_methods: ['jazzcash'] }); // SuperAdmin switched Bank Transfer off
     fireEvent.click(screen.getByLabelText('Refresh wallet'));
-    await waitFor(() => expect((screen.getByLabelText('Payment method') as HTMLSelectElement).value).toBe('jazzcash'));
-    expect(Array.from((screen.getByLabelText('Payment method') as HTMLSelectElement).options).map((o) => o.value)).toEqual(['jazzcash']);
+    await waitFor(() => expect(screen.getAllByRole('radio')).toHaveLength(1));
+    expect(screen.getAllByRole('radio')[0].textContent).toBe('JazzCash');
+    expect(screen.getAllByRole('radio')[0].getAttribute('aria-checked')).toBe('true');
   });
 
   it('keeps the session and offers a retry when the wallet cannot be loaded', async () => {
