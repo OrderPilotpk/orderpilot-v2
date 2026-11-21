@@ -67,12 +67,6 @@ test.describe('Restaurant owner', () => {
     await expect(page.getByTestId('wallet-balance')).toHaveText('-Rs. 300.00');
     await expect(page.getByTestId('wallet-available')).toHaveText('-Rs. 300.00');
   });
-
-  test('[UI] a legacy weekly restaurant is not shown a wallet', async ({ page }) => {
-    await login(page, 'owner.weekly@e2e.test');
-    await page.goto('/settings?tab=billing_usage');
-    await expect(page.getByTestId('wallet-billing')).toHaveCount(0);
-  });
 });
 
 test.describe('Signup, approval and the exact 14-day trial', () => {
@@ -172,15 +166,6 @@ test.describe('SuperAdmin', () => {
     expect(after.json.data.ledger.matches_wallet).toBe(true);
     expect(after.json.data.ledger.integrity.ok).toBe(true);
     expect(after.json.data.topups.pending.count).toBe(0);
-  });
-
-  test('[UI+API] the legacy weekly restaurant is outside the PAYG cohort', async ({ page }) => {
-    pageErrors.length = 0;
-    await login(page, 'admin@e2e.test');
-    await page.goto('/admin/finance?section=payg&payg=restaurants');
-    await expect(page.getByText('E2E Weekly Legacy')).toHaveCount(0);
-    const detail = await api(page, 'GET', `/superadmin/commercial-billing/businesses/${fixtures.weekly.id}/prepaid-detail`);
-    expect(detail.json.data.is_prepaid).toBe(false);
   });
 
   test('[API only] a restaurant owner gets 403 from the SuperAdmin finance API', async ({ page }) => {

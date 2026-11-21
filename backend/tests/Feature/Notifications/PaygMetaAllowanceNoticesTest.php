@@ -45,7 +45,7 @@ class PaygMetaAllowanceNoticesTest extends TestCase
     {
         parent::setUp();
         config([
-            'commercial_billing.prepaid_enabled' => true, 'services.meta.billing_capture_enabled' => true, 'services.meta.free_service_messages_per_number_month' => 1000,
+            'services.meta.billing_capture_enabled' => true, 'services.meta.free_service_messages_per_number_month' => 1000,
         ]);
         $this->now = CarbonImmutable::parse('2026-12-20 10:00:00', 'UTC');
         Carbon::setTestNow($this->now);
@@ -586,7 +586,6 @@ class PaygMetaAllowanceNoticesTest extends TestCase
         $this->on(['waba-1' => 'Asia/Karachi', 'waba-2' => 'Asia/Karachi', 'waba-3' => 'Asia/Karachi', 'waba-4' => 'Asia/Karachi']);
         config(['commercial_notifications.email_enabled' => true]);
         $cases = [
-            'legacy' => ['pn-1', 'waba-1', ['prepaid' => false]],
             'suspended' => ['pn-2', 'waba-2', ['active' => false]],
             'unapproved' => ['pn-3', 'waba-3', ['approval' => 'pending']],
             'eligible' => ['pn-4', 'waba-4', []],
@@ -604,7 +603,7 @@ class PaygMetaAllowanceNoticesTest extends TestCase
         $stats = $this->pass();
 
         $this->assertSame(1, $stats['meta_events']);
-        foreach (['legacy', 'suspended', 'unapproved'] as $name) {
+        foreach (['suspended', 'unapproved'] as $name) {
             $id = $businesses[$name]->id;
             $this->assertSame(0, Event::query()->where('business_id', $id)->count(), "{$name}: no event");
             $this->assertSame(0, Delivery::query()->whereIn('event_id', Event::query()->where('business_id', $id)->select('id'))->count(), "{$name}: no delivery, email or in-app row");
@@ -839,7 +838,6 @@ class PaygMetaAllowanceNoticesTest extends TestCase
             'is_active' => $options['active'] ?? true, 'approval_status' => $options['approval'] ?? 'approved',
         ]);
         if ($options['prepaid'] ?? true) {
-            app(BillingModeService::class)->assignToNewBusiness($business);
             $this->assertTrue(app(BillingModeService::class)->isPrepaid($business->id));
         }
         $connection = WhatsAppConnection::create([

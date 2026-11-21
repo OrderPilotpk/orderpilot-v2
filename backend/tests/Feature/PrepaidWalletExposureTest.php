@@ -50,7 +50,6 @@ class PrepaidWalletExposureTest extends TestCase
     {
         parent::setUp();
         Queue::fake();
-        config(['commercial_billing.prepaid_enabled' => true]);
         Carbon::setTestNow('2026-12-01 12:00:00');
         $this->admin = User::factory()->create(['is_superadmin' => true]);
     }
@@ -96,82 +95,6 @@ class PrepaidWalletExposureTest extends TestCase
         $this->assertSame('charged', OrderBillingEntry::withoutGlobalScopes()->where('restaurant_order_id', $refunded->id)->value('billing_status'));
 
         $this->assertExposure($business, finalized: 0, unbilledFee: 0, adjustments: 0, total: 0);
-    }
-
-    public function test_adjustments_follow_their_entry_wallet_path_ones_are_excluded_weekly_ones_still_count(): void
-    {
-        $prepaid = $this->prepaidRestaurant();
-        $this->fund($prepaid, 50_000);
-        $walletEntry = OrderBillingEntry::withoutGlobalScopes()->where('restaurant_order_id', $this->completedWalletOrder($prepaid)->id)->sole();
-        app(CommercialAdjustmentService::class)->add($prepaid->id, ['amount_minor' => 2_000, 'reason' => 'Manual correction', 'order_billing_entry_id' => $walletEntry->id]);
-        $this->assertExposure($prepaid, finalized: 0, unbilledFee: 0, adjustments: 0, total: 0);
-
-        $weekly = $this->weeklyRestaurant();
-        $weeklyEntry = $this->completedWeeklyOrder($weekly);
-        app(CommercialAdjustmentService::class)->add($weekly->id, ['amount_minor' => -10_000, 'reason' => 'Goodwill', 'order_billing_entry_id' => $weeklyEntry->id]);
-        $this->assertExposure($weekly, finalized: 0, unbilledFee: 50_000, adjustments: -10_000, total: 40_000);
-    }
-
-    public function test_a_weekly_restaurants_unbilled_and_unpaid_fees_are_still_exposure_and_can_exceed_the_limit(): void
-    {
-        $business = $this->weeklyRestaurant();
-        $this->completedWeeklyOrder($business);
-        $this->assertSame(0, WalletReservation::withoutGlobalScopes()->count());
-        $this->assertExposure($business, finalized: 0, unbilledFee: 50_000, adjustments: 0, total: 50_000);
-
-        $statements = app(CommercialStatementService::class);
-        $start = now()->startOfDay();
-        $statements->finalize($statements->generateDraft($business->id, $start, $start->copy()->addDay()), 'admin', 'close');
-        $this->assertExposure($business, finalized: 50_000, unbilledFee: 0, adjustments: 0, total: 50_000);
-
-        $limit = app(CommercialAccountLimitService::class)->update($business->id, ['account_limit_minor' => 10_000, 'reason' => 'Limit'], (string) $this->admin->id);
-        $this->assertSame(['limit_exceeded', 40_000], [$limit['state'], $limit['over_limit_minor']]);
-    }
-
-    public function test_after_a_switch_to_prepaid_reopened_weekly_debt_counts_and_new_wallet_fees_do_not(): void
-    {
-        $business = $this->weeklyRestaurant();
-        $this->completedWeeklyOrder($business);
-        $statements = app(CommercialStatementService::class);
-        $start = now()->startOfDay();
-        $statement = $statements->finalize($statements->generateDraft($business->id, $start, $start->copy()->addDay()), 'admin', 'close');
-        $collection = app(CommercialCollectionService::class)->record($business->id, $statement->id, 50_000, ['idempotency_key' => 'paid']);
-
-        Carbon::setTestNow(now()->addMinutes(5)); // the old price ends after its last priced completion
-        app(BillingModeService::class)->switchToPrepaid($business->id, (string) $this->admin->id, 'Weekly bills settled', 'payg_terms');
-        $this->assertTrue(app(BillingModeService::class)->isPrepaid($business->id));
-
-        $this->fund($business, 50_000);
-        $this->completedWalletOrder($business);
-        // The historical weekly payment is reversed after the switch: that statement is owed again.
-        app(CommercialCollectionService::class)->reverse($business->id, $collection->id, 'Bank returned the transfer');
-
-        // Only the reopened weekly statement is exposure. The weekly-era fee is on that statement (not double counted), and
-        // the wallet fee is never weekly debt even though the restaurant is prepaid now.
-        $this->assertExposure($business, finalized: 50_000, unbilledFee: 0, adjustments: 0, total: 50_000);
-    }
-
-    public function test_accrual_reporting_keeps_prepaid_fees_and_wallet_commissions_are_reported_net_and_separately(): void
-    {
-        $prepaid = $this->prepaidRestaurant();
-        $this->fund($prepaid, 50_000);
-        $this->completedWalletOrder($prepaid, 'Kept');
-        $refunded = $this->completedWalletOrder($prepaid, 'Refunded');
-        app(WalletOrderLifecycle::class)->reverseSettlement($refunded->fresh(), 'Refunded');
-        $weekly = $this->weeklyRestaurant();
-        $this->completedWeeklyOrder($weekly);
-
-        $overview = app(CommercialAdminReadService::class)->overview([
-            'period_start' => now()->startOfDay()->toIso8601String(), 'period_end' => now()->startOfDay()->addDay()->toIso8601String(),
-        ]);
-
-        // Accrual counts every charged fee earned in the period (weekly and prepaid alike); it is not cash received.
-        $this->assertSame(3, $overview['billable_orders']);
-        $this->assertSame(50_000 + 7_500 + 7_500, $overview['accrued_gross_fee']['minor']);
-        // Wallet commissions are debits minus reversals; top-ups are customer funds; weekly collections stay separate.
-        $this->assertSame(7_500, $overview['prepaid_wallet']['net_commissions_collected']['minor']);
-        $this->assertSame(50_000, $overview['prepaid_wallet']['net_topups_received']['minor']);
-        $this->assertSame(0, $overview['collected']['minor']);
     }
 
     // ---- helpers ------------------------------------------------------------------------------------------------------

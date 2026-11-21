@@ -21,7 +21,6 @@ class SuperAdminFeatureReportingTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
-        config(['commercial_billing.prepaid_enabled' => true]);
         $this->admin = User::factory()->create(['is_superadmin' => true]);
     }
 
@@ -36,7 +35,6 @@ class SuperAdminFeatureReportingTest extends TestCase
         $owner = User::factory()->create(['email_verified_at' => now()]);
         BusinessMember::create(['business_id' => $business->id, 'user_id' => $owner->id, 'role' => 'owner', 'is_active' => true]);
         if ($prepaid) {
-            app(BillingModeService::class)->assignToNewBusiness($business);
         }
 
         return [$owner, $business->fresh()];
@@ -104,24 +102,6 @@ class SuperAdminFeatureReportingTest extends TestCase
 
         $this->override($business, 'analytics', false)->assertOk();
         $this->assertFalse($this->actingAs($this->admin)->postJson('/api/v1/superadmin/businesses/'.$business->id.'/impersonate')->assertOk()->json('data.business.features.analytics'));
-    }
-
-    public function test_weekly_effective_access_is_unchanged(): void
-    {
-        [$starterOwner, $starter] = $this->restaurant(prepaid: false, plan: 'Starter', trialDays: 5);
-        $this->assertFalse($this->reported($starter, 'analytics')['finalAccess']);
-        $this->assertFalse($this->override($starter, 'knowledge_faqs', null)->assertOk()->json('data.enabled'));
-        $this->assertFalse($this->override($starter, 'analytics', null)->assertOk()->json('data.enabled'));
-
-        // An explicit enable still turns it on, an explicit disable on a full plan still turns it off.
-        $this->assertTrue($this->override($starter, 'analytics', true)->assertOk()->json('data.enabled'));
-        $this->assertTrue($this->reported($starter->fresh(), 'analytics')['finalAccess']);
-        $this->assertTrue($this->apiAllows($starterOwner, $starter->fresh(), '/api/v1/analytics/overview'));
-
-        [, $full] = $this->restaurant(prepaid: false, plan: 'Business', trialDays: 5);
-        $this->assertTrue($this->reported($full, 'analytics')['finalAccess']);
-        $this->assertFalse($this->override($full, 'analytics', false)->assertOk()->json('data.enabled'));
-        $this->assertFalse($this->reported($full->fresh(), 'analytics')['finalAccess']);
     }
 
     public function test_other_features_keep_the_same_reporting_and_planaccess_is_untouched(): void

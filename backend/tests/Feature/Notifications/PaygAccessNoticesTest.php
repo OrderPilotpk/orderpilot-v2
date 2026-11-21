@@ -45,7 +45,7 @@ class PaygAccessNoticesTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
-        config(['commercial_billing.prepaid_enabled' => true, 'commercial_billing.payg_commission_v2' => true]);
+        config(['commercial_billing.payg_commission_v2' => true]);
         $this->base = CarbonImmutable::parse('2026-12-20 10:00:00', 'UTC');
         Carbon::setTestNow($this->base);
     }

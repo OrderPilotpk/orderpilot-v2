@@ -40,7 +40,6 @@ class PaygTrialPolicyTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
-        config(['commercial_billing.prepaid_enabled' => true]);
         $this->ends = CarbonImmutable::parse('2026-12-15 09:00:00', 'UTC');
     }
 
@@ -338,7 +337,6 @@ class PaygTrialPolicyTest extends TestCase
         if ($template) {
             app(CommercialPricingProvisioner::class)->applyPlatformTemplate($business, $this->ends->subDays(14), $this->ends);
         } else {
-            app(BillingModeService::class)->assignToNewBusiness($business);   // PAYG without a platform price: the test sets its own
         }
         $this->assertTrue(app(BillingModeService::class)->isPrepaid($business->id));
 

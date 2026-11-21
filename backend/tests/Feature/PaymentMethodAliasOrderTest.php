@@ -17,6 +17,8 @@ use Tests\TestCase;
 
 class PaymentMethodAliasOrderTest extends TestCase
 {
+    protected bool $paygFixtureDefaults = true;
+
     use RefreshDatabase;
 
     public function test_esypsa_resolves_to_easypaisa_and_creates_awaiting_receipt_order(): void

@@ -52,7 +52,7 @@ class PaygDynamicPricingTest extends TestCase
     {
         parent::setUp();
         Storage::fake('local');
-        config(['commercial_billing.prepaid_enabled' => true, 'commercial_billing.payment_proof_disk' => null, 'filesystems.default' => 'local']);
+        config(['commercial_billing.payment_proof_disk' => null, 'filesystems.default' => 'local']);
         $this->settings = app(PaygPricingSettingsService::class);
         $this->admin = User::factory()->create(['is_superadmin' => true]);
     }
@@ -185,8 +185,6 @@ class PaygDynamicPricingTest extends TestCase
         $this->assertSame(PaygPricingSetting::query()->value('id'), $paid->payg_settings_version_id);
 
         // No pricing template is needed: the PAYG terms always exist.
-        $this->assertTrue(DB::table('business_billing_modes')->where('business_id', $business->id)->exists());
-
         // QR and web orders are not part of PAYG pricing: nothing is held for them.
         $this->fund($business, 100_000);
         $qr = $this->order($business, 1_000, 'confirmed', 'web');
@@ -263,7 +261,6 @@ class PaygDynamicPricingTest extends TestCase
     {
         Carbon::setTestNow('2026-12-01 09:00:00');
         $business = $this->makeBusiness();
-        app(BillingModeService::class)->assignToNewBusiness($business);
         $exception = app(CommercialPricingVersionService::class)->create($business->id, [
             'billing_model' => 'percentage', 'rate_basis_points' => 100, 'maximum_fee_minor' => 2_500, 'billable_sources' => ['whatsapp_ai'],
             'eligible_value_components' => ['items', 'delivery'], 'discount_treatment' => 'after_discount', 'charge_trigger' => 'completed',
@@ -284,13 +281,6 @@ class PaygDynamicPricingTest extends TestCase
         Carbon::setTestNow('2026-12-01 09:00:00');
         $prepaidA = $this->prepaidRestaurant(approvedDaysAgo: 40);
         $prepaidB = $this->prepaidRestaurant(approvedDaysAgo: 40);
-        $weekly = $this->makeBusiness();
-        $service = app(CommercialPricingVersionService::class);
-        $weeklyVersion = $service->create($weekly->id, [
-            'billing_model' => 'percentage', 'rate_basis_points' => 1000, 'billable_sources' => ['web'], 'eligible_value_components' => ['items'],
-            'discount_treatment' => 'after_discount', 'charge_trigger' => 'completed', 'billing_cycle' => 'per_order', 'currency' => 'PKR',
-            'effective_from' => now()->subWeek(),
-        ]);
         $this->fund($prepaidA, 100_000);
 
         Carbon::setTestNow('2026-12-02 09:00:00');
@@ -300,16 +290,6 @@ class PaygDynamicPricingTest extends TestCase
         // Only the restaurant that took an order refreshed its own pricing; nobody else's rows were touched.
         $this->assertSame(1, BusinessBillingPricingVersion::withoutGlobalScopes()->where('business_id', $prepaidB->id)->where('pricing_source', 'payg_global')->count());
         $this->assertSame(2, BusinessBillingPricingVersion::withoutGlobalScopes()->where('business_id', $prepaidA->id)->where('pricing_source', 'payg_global')->count());
-
-        // A weekly-billed restaurant keeps exactly its price and its completion-time pricing.
-        $this->assertSame(1, BusinessBillingPricingVersion::withoutGlobalScopes()->where('business_id', $weekly->id)->count());
-        $order = $this->order($weekly, 1_000, 'completed', 'web');
-        $entry = app(CommercialOrderBillingService::class)->process($order->id);
-        $this->assertSame((string) $weeklyVersion->id, (string) $entry->pricing_version_id);
-        $this->assertSame(10_000, $entry->fee_amount_minor);
-        $this->assertNull(BusinessBillingPricingVersion::withoutGlobalScopes()->find($weeklyVersion->id)->pricing_source);
-        $start = now()->startOfDay();
-        $this->assertSame(10_000, app(CommercialStatementService::class)->generateDraft($weekly->id, $start, $start->copy()->addDay())->gross_fee_minor);
     }
 
     // ---- the minimum top-up ---------------------------------------------------------------------------------------

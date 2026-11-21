@@ -29,7 +29,7 @@ class WalletTopUpMethodAvailabilityTest extends TestCase
     {
         parent::setUp();
         Storage::fake('local');
-        config(['commercial_billing.prepaid_enabled' => true, 'commercial_billing.payment_proof_disk' => null, 'filesystems.default' => 'local']);
+        config(['commercial_billing.payment_proof_disk' => null, 'filesystems.default' => 'local']);
         $this->admin = User::factory()->create(['is_superadmin' => true]);
     }
 
@@ -42,7 +42,6 @@ class WalletTopUpMethodAvailabilityTest extends TestCase
         ]);
         $user = User::factory()->create(['email_verified_at' => now()]);
         BusinessMember::create(['business_id' => $business->id, 'user_id' => $user->id, 'role' => $role, 'is_active' => true]);
-        app(BillingModeService::class)->assignToNewBusiness($business);
 
         return [$user, $business->fresh()];
     }

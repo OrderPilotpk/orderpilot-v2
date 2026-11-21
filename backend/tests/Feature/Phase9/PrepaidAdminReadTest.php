@@ -40,7 +40,7 @@ class PrepaidAdminReadTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
-        config(['commercial_billing.prepaid_enabled' => true, 'commercial_billing.payg_commission_v2' => true]);
+        config(['commercial_billing.payg_commission_v2' => true]);
         Carbon::setTestNow('2026-12-01 12:00:00');
         $this->admin = User::factory()->create(['is_superadmin' => true]);
     }
@@ -184,12 +184,10 @@ class PrepaidAdminReadTest extends TestCase
         $this->fund($tampered, 50_000);
         DB::table('business_wallets')->where('business_id', $tampered->id)->update(['balance_minor' => DB::raw('balance_minor + 100')]);
         $this->restaurant(now()->subDays(5))->delete();                    // soft-deleted: not in the cohort
-        Business::create(['name' => 'Weekly', 'slug' => 'weekly-'.uniqid(), 'type' => 'restaurant', 'is_active' => true, 'approval_status' => 'approved']);
-
         $data = $this->read('/prepaid/overview');
 
         $this->assertSame(6, $data['cohorts']['payg_total']);
-        $this->assertSame(1, $data['cohorts']['legacy_weekly']);
+        $this->assertSame(0, $data['cohorts']['legacy_weekly'], 'weekly billing is retired');
         $this->assertSame([1, 5, 0], [$data['cohorts']['trial_active'], $data['cohorts']['trial_ended'], $data['cohorts']['no_trial_dates']]);
         $this->assertSame(3, $data['cohorts']['no_available_after_trial'], 'unfunded, negative and unpriced (a pending claim is not funds)');
         $this->assertSame([1, -30_000], [$data['wallet_health']['negative_count'], $data['wallet_health']['negative_total_minor']]);
@@ -391,15 +389,13 @@ class PrepaidAdminReadTest extends TestCase
         $this->actingAs($this->admin)->getJson(self::BASE.'/businesses/not-a-uuid/prepaid-detail')->assertNotFound();
     }
 
-    public function test_a_suspended_restaurants_detail_shows_why_and_a_weekly_restaurant_is_not_reported_as_payg(): void
+    public function test_a_suspended_restaurants_detail_shows_why(): void
     {
         $suspended = $this->restaurant(now()->subDays(2), active: false);
         $suspended->forceFill(['metadata' => ['suspension_reason' => 'Fraud review', 'suspension_notes' => 'Chargeback', 'suspended_at' => '2026-11-30T10:00:00+00:00']])->save();
         $detail = $this->read("/businesses/{$suspended->id}/prepaid-detail");
         $this->assertSame([false, 'Fraud review', 'Chargeback'], [$detail['business']['is_active'], $detail['business']['suspension']['reason'], $detail['business']['suspension']['notes']]);
 
-        $weekly = Business::create(['name' => 'Weekly', 'slug' => 'weekly-'.uniqid(), 'type' => 'restaurant', 'is_active' => true, 'approval_status' => 'approved']);
-        $this->assertSame([false, 'legacy_weekly'], [$this->read("/businesses/{$weekly->id}/prepaid-detail")['is_prepaid'], $this->read("/businesses/{$weekly->id}/prepaid-detail")['billing_mode']]);
     }
 
     public function test_reading_changes_nothing(): void
@@ -421,11 +417,11 @@ class PrepaidAdminReadTest extends TestCase
     public function test_the_config_report_shows_flags_off_by_default_never_invents_a_grace_length_and_leaks_no_secret(): void
     {
         config(['services.meta.app_secret' => 'SECRET-APP-VALUE-123', 'services.meta.system_user_token' => 'TOKEN-VALUE-456', 'services.meta.webhook_verify_token' => 'VERIFY-789']);
-        config(['commercial_billing.prepaid_enabled' => false, 'commercial_billing.payg_commission_v2' => false]);
+        config(['commercial_billing.payg_commission_v2' => false]);
         $data = $this->read('/prepaid/config');
         $items = collect($data['items'])->keyBy('key');
 
-        foreach (['COMMERCIAL_PAYG_COMMISSION_V2', 'COMMERCIAL_ADDON_PURCHASES_ENABLED', 'META_BILLING_CAPTURE_ENABLED', 'COMMERCIAL_PREPAID_BILLING_ENABLED'] as $flag) {
+        foreach (['COMMERCIAL_PAYG_COMMISSION_V2', 'COMMERCIAL_ADDON_PURCHASES_ENABLED', 'META_BILLING_CAPTURE_ENABLED'] as $flag) {
             $this->assertSame(['switch', false, 'off'], [$items[$flag]['kind'], $items[$flag]['value'], $items[$flag]['state']], $flag);
         }
         $this->assertSame(['off', 'off'], [$items['COMMERCIAL_ACCESS_LIFECYCLE_MODE']['value'], $items['COMMERCIAL_ACCESS_LIFECYCLE_MODE']['state']]);

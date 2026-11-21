@@ -41,6 +41,8 @@ use Tests\TestCase;
 
 class AdversarialArchitectureHardeningTest extends TestCase
 {
+    protected bool $paygFixtureDefaults = true;
+
     use RefreshDatabase;
 
     private Business $business;
@@ -307,43 +309,6 @@ class AdversarialArchitectureHardeningTest extends TestCase
         $this->assertArrayHasKey('operating_hours', $nativeResult);
         $this->assertArrayHasKey('payment_methods', $nativeResult);
         $this->assertArrayHasKey('delivery_policy', $nativeResult);
-    }
-
-    /**
-     * Invariant 12: Fail-closed subscription capabilities (no plan -> false, unknown plan -> false, Pro -> analytics true).
-     */
-    public function test_feature_subscription_fail_closed_behavior_for_no_plan_unknown_plan_and_overrides(): void
-    {
-        // 1. No plan -> false (not Pro)
-        $this->business->plan = null;
-        $this->assertFalse($this->business->hasFeature('analytics'));
-        $this->assertFalse($this->business->hasFeature('ai_bot'));
-        $this->assertFalse($this->business->hasFeature('voice_ordering'));
-
-        // 2. Unknown plan -> false (fail closed)
-        $this->business->plan = 'SuperPlatinumEnterpriseMega';
-        $this->assertFalse($this->business->hasFeature('analytics'));
-        $this->assertFalse($this->business->hasFeature('ai_bot'));
-
-        // 3. Starter plan
-        $this->business->plan = 'Starter';
-        $this->assertTrue($this->business->hasFeature('ai_bot'));
-        $this->assertFalse($this->business->hasFeature('analytics'));
-        $this->assertFalse($this->business->hasFeature('voice_ordering'));
-
-        // 4. Pro plan
-        $this->business->plan = 'Pro';
-        $this->assertTrue($this->business->hasFeature('ai_bot'));
-        $this->assertTrue($this->business->hasFeature('analytics'));
-        $this->assertFalse($this->business->hasFeature('voice_ordering'));
-
-        // 5. Explicit admin allow override takes precedence
-        $this->business->setFeatureOverride('voice_ordering', true, 'Special VIP beta trial');
-        $this->assertTrue($this->business->hasFeature('voice_ordering'));
-
-        // 6. Explicit admin deny override takes precedence
-        $this->business->setFeatureOverride('analytics', false, 'Non-payment hold');
-        $this->assertFalse($this->business->hasFeature('analytics'));
     }
 
     /**
@@ -863,6 +828,10 @@ class AdversarialArchitectureHardeningTest extends TestCase
         $this->business->save();
 
         Carbon::setTestNow(Carbon::parse('2026-09-18 12:00:00'));
+        // The fixture restaurant was approved "today"; this test runs in September, so it is approved (trial + PAYG price) at that moment instead.
+        DB::table('business_billing_pricing_versions')->where('business_id', $this->business->id)->delete();
+        $this->business->forceFill(['trial_started_at' => now()->startOfSecond(), 'trial_ends_at' => now()->startOfSecond()->addDays(14)])->save();
+        app(\App\Domain\CommercialBilling\CommercialPricingProvisioner::class)->applyPlatformTemplate($this->business->fresh(), now()->startOfSecond(), now()->startOfSecond()->addDays(14));
 
         $customer = Customer::create([
             'business_id' => $this->business->id,

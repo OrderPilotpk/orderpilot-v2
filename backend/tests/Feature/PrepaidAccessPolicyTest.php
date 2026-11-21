@@ -37,7 +37,7 @@ class PrepaidAccessPolicyTest extends TestCase
         parent::setUp();
         $this->configureWalletReceivingAccounts();
         Storage::fake('local');
-        config(['commercial_billing.prepaid_enabled' => true, 'commercial_billing.payment_proof_disk' => null, 'filesystems.default' => 'local']);
+        config(['commercial_billing.payment_proof_disk' => null, 'filesystems.default' => 'local']);
         $this->admin = User::factory()->create(['is_superadmin' => true]);
     }
 
@@ -53,7 +53,6 @@ class PrepaidAccessPolicyTest extends TestCase
         $user = User::factory()->create(['password' => bcrypt(self::PASSWORD), 'email_verified_at' => now()]);
         BusinessMember::create(['business_id' => $business->id, 'user_id' => $user->id, 'role' => $role, 'is_active' => true]);
         if ($prepaid) {
-            app(BillingModeService::class)->assignToNewBusiness($business);
             $this->assertTrue(app(BillingModeService::class)->isPrepaid($business->id));
         }
 
@@ -108,20 +107,10 @@ class PrepaidAccessPolicyTest extends TestCase
     public function test_a_prepaid_restaurant_is_not_made_weekly_by_an_empty_wallet_or_the_rollout_switch(): void
     {
         [$owner, $business] = $this->restaurant(prepaid: true);
-        config(['commercial_billing.prepaid_enabled' => false]);
 
         $this->assertTrue(app(BillingModeService::class)->isPrepaid($business->id));
         $this->login($owner)->assertOk();
         $this->assertSame('prepaid', app(BusinessAccessPolicy::class)->status($business)['billing_mode']);
-    }
-
-    public function test_a_weekly_restaurant_with_an_expired_trial_is_still_locked_out(): void
-    {
-        [$owner, $business] = $this->restaurant(prepaid: false);
-
-        $this->login($owner)->assertStatus(403)->assertJsonPath('error.code', 'TRIAL_EXPIRED');
-        $this->as($owner, $business)->getJson('/api/v1/billing/wallet')->assertStatus(403)->assertJsonPath('error.code', 'TRIAL_EXPIRED');
-        $this->assertSame('TRIAL_EXPIRED', app(BusinessAccessPolicy::class)->status($business)['reason_code']);
     }
 
     public function test_unapproved_and_suspended_restaurants_stay_blocked_even_when_prepaid_and_expired(): void
@@ -208,14 +197,6 @@ class PrepaidAccessPolicyTest extends TestCase
         $this->assertFalse($planless->fresh()->isAiEnabled(), 'Funds never create an AI entitlement.');
     }
 
-    public function test_a_weekly_restaurant_never_gets_the_bot_back_after_an_expired_trial_whatever_its_wallet(): void
-    {
-        [, $business] = $this->restaurant(prepaid: false);
-
-        $this->assertFalse($business->isAiEnabled());
-        $this->assertSame('not_applicable', app(BusinessAccessPolicy::class)->status($business)['wallet_state']);
-    }
-
     // ---- 6. accepted orders and the inbox stay manageable ------------------------------------------------------------
 
     public function test_an_expired_unfunded_prepaid_owner_keeps_orders_and_the_inbox_but_new_ai_orders_stay_off(): void
@@ -228,18 +209,6 @@ class PrepaidAccessPolicyTest extends TestCase
     }
 
     // ---- 7. QR / Web ---------------------------------------------------------------------------------------------------
-
-    public function test_qr_and_web_stay_open_for_prepaid_after_expiry_but_not_for_weekly_or_suspended_restaurants(): void
-    {
-        [, $prepaid] = $this->restaurant(prepaid: true);
-        $this->getJson('/api/v1/storefront/'.$prepaid->slug.'/menu')->assertOk();
-
-        [, $weekly] = $this->restaurant(prepaid: false);
-        $this->getJson('/api/v1/storefront/'.$weekly->slug.'/menu')->assertStatus(403)->assertJsonPath('error.code', 'TRIAL_EXPIRED');
-
-        [, $suspended] = $this->restaurant(prepaid: true, active: false);
-        $this->assertNotSame(200, $this->getJson('/api/v1/storefront/'.$suspended->slug.'/menu')->status());
-    }
 
     // ---- 8. active trial -------------------------------------------------------------------------------------------------
 

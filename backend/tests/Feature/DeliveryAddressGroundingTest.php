@@ -17,6 +17,8 @@ use Tests\TestCase;
 
 class DeliveryAddressGroundingTest extends TestCase
 {
+    protected bool $paygFixtureDefaults = true;
+
     use RefreshDatabase;
 
     private Business $restaurant;

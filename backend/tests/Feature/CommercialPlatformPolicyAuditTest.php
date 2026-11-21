@@ -41,7 +41,7 @@ class CommercialPlatformPolicyAuditTest extends TestCase
         $response->assertJsonPath('meta.current_page', 1);
     }
 
-    public function test_superadmin_can_list_policy_update_and_receiving_account_audits_newest_first(): void
+    public function test_superadmin_can_list_receiving_account_audits_newest_first(): void
     {
         $admin = User::factory()->create([
             'is_superadmin' => true,
@@ -49,22 +49,10 @@ class CommercialPlatformPolicyAuditTest extends TestCase
             'email' => 'superadmin@example.com',
         ]);
 
-        // 1. Policy update
-        $this->actingAs($admin)
-            ->patchJson('/api/v1/superadmin/commercial-billing/setup/policy', [
-                'reason' => 'Configure initial baseline rate and terms',
-                'default_rate_basis_points' => 300,
-                'default_billable_sources' => ['whatsapp_ai', 'web'],
-                'default_eligible_components' => ['items'],
-                'default_discount_treatment' => 'after_discount',
-                'payment_terms_days' => 10,
-            ])
-            ->assertOk();
-
         // Advance time slightly
         Carbon::setTestNow(now()->addMinutes(5));
 
-        // 2. Receiving account creation
+        // 1. Receiving account creation
         $resCreate = $this->actingAs($admin)
             ->postJson('/api/v1/superadmin/commercial-billing/setup/receiving-accounts', [
                 'reason' => 'Add primary Meezan bank account',
@@ -82,7 +70,7 @@ class CommercialPlatformPolicyAuditTest extends TestCase
 
         Carbon::setTestNow(now()->addMinutes(10));
 
-        // 3. Receiving account update (deactivation)
+        // 2. Receiving account update (deactivation)
         $this->actingAs($admin)
             ->patchJson("/api/v1/superadmin/commercial-billing/setup/receiving-accounts/{$accountId}", [
                 'reason' => 'Temporary deactivation for maintenance',
@@ -96,7 +84,7 @@ class CommercialPlatformPolicyAuditTest extends TestCase
             ->assertOk();
 
         $data = $response->json('data');
-        $this->assertCount(3, $data);
+        $this->assertCount(2, $data);
 
         // Newest first check:
         // Index 0: deactivation
@@ -115,11 +103,6 @@ class CommercialPlatformPolicyAuditTest extends TestCase
         $this->assertSame('bank_transfer', $data[1]['after']['method']);
         $this->assertSame('Meezan Bank', $data[1]['after']['provider_name']);
 
-        // Index 2: policy update
-        $this->assertSame('policy_updated', $data[2]['action']);
-        $this->assertSame('Configure initial baseline rate and terms', $data[2]['reason']);
-        $this->assertSame(300, $data[2]['after']['default_rate_basis_points']);
-        $this->assertSame(10, $data[2]['after']['payment_terms_days']);
     }
 
     public function test_deleted_or_null_actor_resolves_to_null_actor(): void

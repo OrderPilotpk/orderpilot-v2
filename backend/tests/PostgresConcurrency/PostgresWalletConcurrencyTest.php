@@ -32,7 +32,6 @@ class PostgresWalletConcurrencyTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
-        config(['commercial_billing.prepaid_enabled' => true]);
         $this->assertSame('pgsql', config('database.default'), 'PostgreSQL suite refused a non-pgsql connection.');
         $this->assertSame('orderpilot_concurrency_test', config('database.connections.pgsql.database'), 'PostgreSQL suite refused a non-disposable database.');
         $this->assertTrue(Schema::hasTable('wallet_transactions') && Schema::hasTable('wallet_topups') && Schema::hasTable('business_billing_modes') && Schema::hasTable('payg_pricing_settings') && Schema::hasColumns('business_billing_pricing_versions', ['pricing_source', 'payg_settings_version_id']), 'Run the migrations on the disposable database first.');
@@ -211,48 +210,6 @@ class PostgresWalletConcurrencyTest extends TestCase
         $this->assertSame('reversed', WalletTopUp::withoutGlobalScopes()->find($topUp->id)->status);
     }
 
-    public function test_a_wallet_top_up_and_a_weekly_payment_cannot_both_claim_one_bank_transaction(): void
-    {
-        // A new claim needs a method SuperAdmin has set up: committed here so the worker processes see it.
-        \App\Models\CommercialReceivingAccount::query()->firstOrCreate(
-            ['method' => 'jazzcash', 'label' => 'PG concurrency JazzCash'],
-            ['account_title' => 'OrderPilot Pvt Ltd', 'account_number' => '03001234567', 'is_active' => true, 'display_order' => 0],
-        );
-        $jobs = [];
-        foreach (range(1, 3) as $n) {
-            [$business, $owner] = $this->business();
-            $jobs[] = ['action' => 'submit_topup', 'business_id' => $business->id, 'actor_id' => (string) $owner->id, 'reference' => 'CROSS PATH 424242', 'key' => "cross-topup-{$n}", 'salt' => "cross-file-{$n}"];
-        }
-        $weekly = Business::create(['name' => 'PG Weekly '.uniqid(), 'slug' => 'pg-weekly-'.uniqid(), 'type' => 'restaurant', 'phone' => '+923001234567', 'currency' => 'PKR', 'is_active' => true, 'approval_status' => 'approved']);
-        $jobs[] = ['action' => 'legacy_submit', 'business_id' => $weekly->id, 'reference' => 'cross path 424242', 'key' => 'cross-weekly', 'method' => 'jazzcash'];
-
-        $results = $this->workers($jobs);
-
-        $this->assertCount(1, collect($results)->where('ok', true), json_encode($results));
-        $this->assertTrue(collect($results)->where('ok', false)->every(fn (array $r) => str_contains((string) $r['error'], 'WALLET_TOPUP_DUPLICATE') || str_contains((string) $r['error'], 'COMMERCIAL_PAYMENT_REFERENCE_ALREADY_CLAIMED')), json_encode($results));
-        $claims = WalletTopUp::withoutGlobalScopes()->where('reference_key', 'jazzcash:CROSSPATH424242')->count()
-            + DB::table('commercial_payments')->where('payment_method', 'jazzcash')->whereRaw("upper(regexp_replace(external_reference, '[^A-Za-z0-9]', '', 'g')) = 'CROSSPATH424242'")->count();
-        $this->assertSame(1, $claims);
-    }
-
-    public function test_a_weekly_payment_and_a_switch_to_prepaid_never_both_succeed(): void
-    {
-        foreach (range(1, 5) as $round) {
-            $business = Business::create(['name' => 'PG Switch '.uniqid(), 'slug' => 'pg-switch-'.uniqid(), 'type' => 'restaurant', 'phone' => '+923001234567', 'currency' => 'PKR', 'is_active' => true, 'approval_status' => 'approved']);
-            $admin = User::factory()->create(['is_superadmin' => true]);
-
-            $results = $this->workers([
-                ['action' => 'legacy_submit', 'business_id' => $business->id, 'reference' => "SWITCH RACE {$round}0001", 'key' => "switch-race-{$round}", 'method' => 'cash'],
-                ['action' => 'switch_mode', 'business_id' => $business->id, 'admin_id' => (string) $admin->id],
-            ]);
-
-            $this->assertCount(1, collect($results)->where('ok', true), json_encode($results));
-            $isPrepaid = DB::table('business_billing_modes')->where('business_id', $business->id)->exists();
-            $hasClaim = DB::table('commercial_payments')->where('business_id', $business->id)->exists();
-            $this->assertNotSame($isPrepaid, $hasClaim, 'A restaurant must never be prepaid and also hold a weekly payment claim.');
-        }
-    }
-
     public function test_parallel_changes_to_the_payg_terms_never_share_a_version_number(): void
     {
         DB::table('payg_pricing_settings')->delete();
@@ -286,7 +243,6 @@ class PostgresWalletConcurrencyTest extends TestCase
         $outcome = app(CommercialPricingProvisioner::class)->applyPlatformTemplate($business, $approved, $approved->copy()->addDays(14));
 
         $this->assertSame(CommercialPricingProvisioner::APPLIED, $outcome, 'The approval provisioner must price the new restaurant.');
-        $this->assertTrue(DB::table('business_billing_modes')->where('business_id', $business->id)->where('mode', 'prepaid_payg')->exists(), 'The new restaurant must be prepaid.');
         $initial = DB::table('business_billing_pricing_versions')->where('business_id', $business->id)->where('pricing_source', 'payg_global')->get();
         $this->assertCount(1, $initial, 'Exactly one initial global PAYG version must exist before the race.');
         $this->assertNull($initial[0]->payg_settings_version_id, 'The initial version must come from the launch-default terms.');
@@ -416,7 +372,6 @@ class PostgresWalletConcurrencyTest extends TestCase
             'phone' => '+923001234567', 'currency' => 'PKR', 'is_active' => true, 'approval_status' => 'approved',
         ]);
 
-        app(BillingModeService::class)->assignToNewBusiness($business);
 
         return [$business, User::factory()->create(['is_superadmin' => false]), User::factory()->create(['is_superadmin' => true])];
     }

@@ -45,7 +45,6 @@ class CanonicalEntitlementsTest extends TestCase
         parent::setUp();
         Queue::fake();
         $this->seed(PlanSeeder::class);
-        config(['commercial_billing.prepaid_enabled' => true]);
         Carbon::setTestNow('2026-12-01 12:00:00');
         $this->admin = User::factory()->create(['is_superadmin' => true]);
         $this->resolver = app(EntitlementResolver::class);
@@ -152,50 +151,7 @@ class CanonicalEntitlementsTest extends TestCase
 
     // ---- legacy weekly cohort ---------------------------------------------------------------------------------------
 
-    public function test_legacy_weekly_restaurants_keep_their_plan_semantics_and_subscription_history(): void
-    {
-        config(['commercial_billing.prepaid_enabled' => false]);
-        $starter = $this->weekly('plan-starter', 'active');
-        $business = $this->weekly('plan-business', 'active');
-        $history = Subscription::orderBy('id')->get()->map->only(['id', 'plan_id', 'status', 'amount'])->all();
-
-        $this->assertSame([Entitlement::NOT_PURCHASED, Entitlement::SOURCE_LEGACY_PLAN], [$this->resolver->resolve($starter, 'ai_bot')->state, $this->resolver->resolve($starter, 'ai_bot')->source]);
-        $this->assertSame([true, true, false], [$business->hasFeature('ai_bot'), $business->hasFeature('table_ordering'), $business->hasFeature('broadcast')], 'Business plan unchanged, except the unfinished broadcast');
-        foreach (array_diff(FeatureCatalog::keys(), ['broadcast']) as $feature) {
-            $this->assertSame($starter->legacyPlanHasFeature($feature), $starter->hasFeature($feature), "legacy {$feature}");
-        }
-        Subscription::where('business_id', $business->id)->update(['status' => 'expired']);
-        $business->forceFill(['metadata' => array_merge($business->metadata ?? [], ['ai_active' => true])])->save();
-        $this->assertFalse($business->fresh()->isAiEnabled(), 'a legacy expired subscription still pauses the bot');
-        Subscription::where('business_id', $business->id)->update(['status' => 'active']);
-        $this->assertSame($history, Subscription::orderBy('id')->get()->map->only(['id', 'plan_id', 'status', 'amount'])->all(), 'no subscription is rewritten');
-    }
-
     // ---- one decision everywhere ------------------------------------------------------------------------------------
-
-    public function test_api_bot_and_dashboard_read_the_same_decision_for_every_feature(): void
-    {
-        config(['commercial_billing.prepaid_enabled' => false]);
-        $weekly = $this->weekly('plan-pro', 'active');
-        config(['commercial_billing.prepaid_enabled' => true]);
-        $payg = $this->prepaidRestaurant(approvedDaysAgo: 30);
-        $payg->setFeatureOverride('knowledge_faqs', false, 'Off');
-        $policy = app(BusinessAccessPolicy::class);
-
-        foreach ([$payg->fresh(), $weekly] as $business) {
-            $workspace = $this->workspace($business);
-            foreach (FeatureCatalog::keys() as $feature) {
-                $allowed = $this->resolver->allows($business, $feature);
-                $this->assertSame($allowed, $business->hasFeature($feature), $feature);
-                $this->assertSame($allowed, $policy->featureEnabled($business, $feature), $feature);
-                $this->assertSame($allowed, $policy->premiumFeatureDenial($business, $feature) === null, $feature);
-                $this->assertSame($allowed, $workspace['entitlements'][$feature]['allowed'], $feature);
-                if (array_key_exists($feature, $workspace['features']) && $feature !== 'whatsapp_gateway') {
-                    $this->assertSame($allowed, $workspace['features'][$feature], "workspace flag {$feature}");
-                }
-            }
-        }
-    }
 
     // ---- honest billing responses -----------------------------------------------------------------------------------
 
@@ -215,24 +171,6 @@ class CanonicalEntitlementsTest extends TestCase
         $workspace = $api->getJson('/api/v1/workspace')->assertOk()->json('data');
         $this->assertSame(['payg', 'payg'], [$workspace['plan'] ?? null, $workspace['billing_model'] ?? null]);
         $this->assertSame('unavailable', $api->getJson('/api/v1/billing/entitlements')->assertOk()->json('data.features.'.array_search('broadcast', FeatureCatalog::keys()).'.state'));
-    }
-
-    public function test_a_legacy_restaurant_without_a_subscription_is_not_shown_an_invented_active_plan(): void
-    {
-        config(['commercial_billing.prepaid_enabled' => false]);
-        $business = $this->weekly(null, null);
-        $data = $this->actingAs($this->owner($business))->withHeader('X-Business-Id', $business->id)->getJson('/api/v1/subscription')->assertOk()->json('data');
-
-        $this->assertSame(['none', 0, null, null], [$data['subscription']['status'], $data['subscription']['amount'], $data['subscription']['plan'], $data['subscription']['current_period_ends_at']]);
-    }
-
-    public function test_a_legacy_subscription_shows_its_stored_amount_not_the_plan_list_price(): void
-    {
-        config(['commercial_billing.prepaid_enabled' => false]);
-        $business = $this->weekly('plan-business', 'trialing');
-        $data = $this->actingAs($this->owner($business))->withHeader('X-Business-Id', $business->id)->getJson('/api/v1/subscription')->assertOk()->json('data');
-
-        $this->assertSame([0, 24999], [(int) $data['subscription']['amount'], (int) $data['subscription']['plan']['price_monthly']], 'stored 0, list price only inside the plan');
     }
 
     // ---- add-on foundation: disabled, nothing invented --------------------------------------------------------------
@@ -312,16 +250,6 @@ class CanonicalEntitlementsTest extends TestCase
         $this->assertSame(Entitlement::NOT_PURCHASED, $this->resolver->resolve($business->fresh(), 'table_ordering')->state, 'ends exactly at the period end');
         $this->expectException(\LogicException::class);
         BusinessAddonPurchase::query()->firstOrFail()->update(['amount_minor' => 1]);
-    }
-
-    public function test_a_weekly_restaurant_cannot_buy_an_add_on(): void
-    {
-        config(['commercial_billing.addon_purchases_enabled' => true, 'commercial_billing.prepaid_enabled' => false]);
-        $business = $this->weekly('plan-pro', 'active');
-        $this->approvedSku('table_qr', ['table_ordering'], 99_900, 30, now()->subDay());
-
-        $this->expectExceptionMessage('ADDON_NOT_ELIGIBLE');
-        app(AddonPurchaseService::class)->purchase((string) $business->id, 'table_qr', 'k', null);
     }
 
     public function test_superadmin_entitlement_reads_are_superadmin_only(): void

@@ -79,57 +79,6 @@ class StateConvergenceAndEntitlementTest extends TestCase
     }
 
     /**
-     * Requirement C: AI effective state behaves strictly according to plan entitlement and requested toggle.
-     */
-    public function test_ai_effective_state_requires_both_plan_entitlement_and_active_flag(): void
-    {
-        // Case 1: ai_active=true, ai_enabled=true, plan=null -> isAiEnabled() must be false
-        $businessWithoutPlan = Business::create([
-            'name' => 'No Plan Biz',
-            'slug' => 'no-plan-biz',
-            'type' => 'restaurant',
-            'plan' => null,
-            'ai_enabled' => true,
-            'metadata' => [
-                'ai_active' => true,
-            ],
-        ]);
-
-        $this->assertFalse($businessWithoutPlan->hasFeature('ai_bot'));
-        $this->assertFalse($businessWithoutPlan->isAiEnabled());
-
-        // Case 2: valid entitled plan + ai_active=true -> isAiEnabled() must be true
-        $businessWithProPlan = Business::create([
-            'name' => 'Pro Biz',
-            'slug' => 'pro-biz',
-            'type' => 'restaurant',
-            'plan' => 'Pro',
-            'ai_enabled' => true,
-            'metadata' => [
-                'ai_active' => true,
-            ],
-        ]);
-
-        $this->assertTrue($businessWithProPlan->hasFeature('ai_bot'));
-        $this->assertTrue($businessWithProPlan->isAiEnabled());
-
-        // Case 3: valid entitled plan + ai_active=false -> isAiEnabled() must be false
-        $businessWithProDisabled = Business::create([
-            'name' => 'Pro Disabled Biz',
-            'slug' => 'pro-disabled-biz',
-            'type' => 'restaurant',
-            'plan' => 'Pro',
-            'ai_enabled' => false,
-            'metadata' => [
-                'ai_active' => false,
-            ],
-        ]);
-
-        $this->assertTrue($businessWithProDisabled->hasFeature('ai_bot'));
-        $this->assertFalse($businessWithProDisabled->isAiEnabled());
-    }
-
-    /**
      * Requirement D & E: Canonical operating hours in business_hours, settings save updates business_hours, and
      * legacy metadata cannot override. Sign-up no longer asks for hours (owner decision, 2026-11-03): the account
      * starts with an openly flagged starting week (12:00 PM to 12:00 AM) so it can take orders, and the owner is

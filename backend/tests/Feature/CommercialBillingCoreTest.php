@@ -77,66 +77,6 @@ class CommercialBillingCoreTest extends TestCase
         $this->assertSame('Contract renewal', $audit->reason);
     }
 
-    public function test_exact_value_and_round_half_up_fee_are_snapshot_based(): void
-    {
-        $business = $this->business('exact');
-        $this->pricing($business, ['rate_basis_points' => 750, 'discount_treatment' => 'after_discount']);
-        $order = $this->order($business, 'qr_menu', 'completed', false, [
-            'subtotal' => '100.00', 'delivery_fee' => '20.00', 'discount' => '10.00', 'total' => '110.00',
-        ]);
-
-        $entry = app(CommercialOrderBillingService::class)->process($order->id);
-
-        $this->assertSame(OrderBillingEntry::STATUS_CHARGED, $entry->billing_status);
-        $this->assertSame(11000, $entry->eligible_value_minor);
-        $this->assertSame(825, $entry->fee_amount_minor);
-        $this->assertSame('table_qr', $entry->source_snapshot);
-        $this->assertSame(750, $entry->rate_snapshot_basis_points);
-        $this->assertSame(1, OrderBillingEntry::withoutGlobalScopes()->where('restaurant_order_id', $order->id)->count());
-    }
-
-    public function test_billable_sources_are_normalized_and_non_billable_sources_are_excluded(): void
-    {
-        $business = $this->business('sources');
-        $this->pricing($business, ['billable_sources' => ['whatsapp_ai', 'web', 'table_qr']]);
-        $billing = app(CommercialOrderBillingService::class);
-
-        foreach (['whatsapp_ai', 'web', 'qr_menu'] as $source) {
-            $entry = $billing->process($this->order($business, $source, 'completed', false)->id);
-            $this->assertSame(OrderBillingEntry::STATUS_CHARGED, $entry->billing_status);
-        }
-        foreach (['dashboard', 'admin', 'whatsapp', 'whatsapp_human'] as $source) {
-            $entry = $billing->process($this->order($business, $source, 'completed', false)->id);
-            $this->assertSame(OrderBillingEntry::STATUS_EXCLUDED, $entry->billing_status);
-            $this->assertNotNull($entry->exclusion_reason);
-            $this->assertSame(0, $entry->fee_amount_minor);
-        }
-
-        $testEntry = $billing->process($this->order($business, 'web', 'completed', true)->id);
-        $this->assertSame('test_order', $testEntry->exclusion_reason);
-        $cancelledEntry = $billing->process($this->order($business, 'web', 'cancelled', false)->id);
-        $this->assertSame('charge_trigger_not_reached', $cancelledEntry->exclusion_reason);
-    }
-
-    public function test_missing_pricing_is_pending_and_reconciliation_can_later_charge_once(): void
-    {
-        $business = $this->business('missing-pricing');
-        $order = $this->order($business, 'web', 'completed', false);
-        $billing = app(CommercialOrderBillingService::class);
-
-        $pending = $billing->process($order->id);
-        $this->assertSame(OrderBillingEntry::STATUS_PENDING, $pending->billing_status);
-        $this->assertSame('missing_pricing', $pending->exclusion_reason);
-        $this->assertSame(0, $pending->fee_amount_minor);
-
-        $this->pricing($business);
-        $charged = $billing->process($order->id);
-        $again = $billing->process($order->id);
-        $this->assertSame(OrderBillingEntry::STATUS_CHARGED, $charged->billing_status);
-        $this->assertSame($charged->id, $again->id);
-        $this->assertSame(1, OrderBillingEntry::withoutGlobalScopes()->where('restaurant_order_id', $order->id)->count());
-    }
-
     public function test_inconsistent_order_financial_snapshots_require_review_instead_of_charging(): void
     {
         $business = $this->business('reconciliation');

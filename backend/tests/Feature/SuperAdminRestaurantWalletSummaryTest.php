@@ -134,35 +134,6 @@ class SuperAdminRestaurantWalletSummaryTest extends TestCase
         $this->assertSame(22_000, $summary['net_topups_received']['minor']);
     }
 
-    public function test_a_switched_restaurant_keeps_weekly_history_out_of_wallet_figures(): void
-    {
-        $biz = $this->business('a');
-        // Weekly history from before the switch: a bill with a collection. It is never wallet money.
-        BusinessBillingStatement::create([
-            'business_id' => $biz->id, 'statement_number' => 'ST-OCT-1', 'period_start' => Carbon::parse('2026-10-01', 'UTC'),
-            'period_end' => Carbon::parse('2026-10-08', 'UTC'), 'statement_status' => BusinessBillingStatement::STATUS_FINALIZED,
-            'collection_status' => 'paid', 'billable_orders' => 4, 'gross_fee_minor' => 5_000, 'adjustments_minor' => 0,
-            'final_payable_minor' => 5_000, 'settled_minor' => 5_000, 'outstanding_minor' => 0, 'currency' => 'PKR',
-            'finalized_at' => Carbon::parse('2026-10-08', 'UTC'), 'due_at' => Carbon::parse('2026-10-15', 'UTC'),
-        ]);
-        $this->at('2026-11-01 00:00:00', fn () => BusinessBillingMode::query()->create([
-            'business_id' => $biz->id, 'mode' => BusinessBillingMode::MODE_PREPAID, 'source' => BusinessBillingMode::SOURCE_SWITCHED,
-            'effective_from' => now(), 'set_by_id' => (string) $this->admin->id, 'reason' => 'Weekly bills settled',
-        ]));
-        $this->at('2026-11-04 10:00:00', function () use ($biz) {
-            $this->wallet->creditVerifiedTopUp($biz->id, $this->topUp($biz, 60_000));
-            $this->wallet->reserve($biz->id, 2_000, WalletService::SOURCE_ORDER, 'order-1', 'res-1');
-            $this->wallet->settle($biz->id, WalletService::SOURCE_ORDER, 'order-1', 2_000, 'set-1');
-        });
-
-        $oct = $this->summary($biz, self::OCT);
-        $this->assertSame([0, 0], [$oct['net_topups_received']['minor'], $oct['net_commissions_collected']['minor']]);
-        $nov = $this->summary($biz, self::NOV);
-        $this->assertSame([60_000, 2_000], [$nov['net_topups_received']['minor'], $nov['net_commissions_collected']['minor']]);
-        // The weekly history itself is untouched and still readable.
-        $this->assertSame(5_000, (int) BusinessBillingStatement::withoutGlobalScopes()->where('business_id', $biz->id)->value('settled_minor'));
-    }
-
     public function test_a_restaurant_with_no_wallet_activity_gets_zeros(): void
     {
         $summary = $this->summary($this->business('a'), self::OCT);

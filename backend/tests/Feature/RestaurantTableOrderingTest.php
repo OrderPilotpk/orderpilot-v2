@@ -27,6 +27,8 @@ use Tests\TestCase;
 
 class RestaurantTableOrderingTest extends TestCase
 {
+    protected bool $paygFixtureDefaults = true;
+
     use RefreshDatabase;
 
     private Business $business;
@@ -490,20 +492,6 @@ class RestaurantTableOrderingTest extends TestCase
         $this->updateTableSettings(['tables' => ['1'], 'enabled' => false]);
         $this->getJson("/api/v1/storefront/table-test-restaurant/table/validate?table=1&table_token={$disabledToken}")
             ->assertStatus(422);
-    }
-
-    public function test_table_ordering_requires_plan_entitlement_for_qr_validation_and_ordering(): void
-    {
-        $this->business->update(['plan' => 'Starter']);
-        $token = TableToken::generate($this->business->id, '1');
-
-        $this->getJson("/api/v1/storefront/table-test-restaurant/table/validate?table=1&table_token={$token}")
-            ->assertStatus(422)
-            ->assertJsonPath('error.code', 'INVALID_TABLE_QR');
-
-        $before = $this->counts();
-        $this->postOrder()->assertStatus(403)->assertJsonPath('error.code', 'TABLE_ORDERING_UNAVAILABLE');
-        $this->assertSame($before, $this->counts());
     }
 
     public function test_superadmin_force_off_wins_over_valid_token_and_hides_qr_credentials(): void

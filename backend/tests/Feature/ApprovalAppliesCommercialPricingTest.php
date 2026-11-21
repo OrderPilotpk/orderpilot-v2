@@ -29,7 +29,7 @@ class ApprovalAppliesCommercialPricingTest extends TestCase
         parent::setUp();
         $this->seed(PlanSeeder::class);
         $this->superAdmin = User::factory()->create(['is_superadmin' => true]);
-        config(['commercial_billing.prepaid_enabled' => true]);   // new restaurants are onboarded on wallet-funded PAYG only
+        config([]);   // new restaurants are onboarded on wallet-funded PAYG only
     }
 
     protected function tearDown(): void
@@ -92,23 +92,6 @@ class ApprovalAppliesCommercialPricingTest extends TestCase
         $this->assertSame('2026-11-24 12:00:00', $paid->effective_from->format('Y-m-d H:i:s'));
         $this->assertNull($paid->effective_until);
         $this->assertSame('PKR', $paid->currency);
-        $this->assertSame(1, DB::table('business_billing_modes')->where('business_id', $business->id)->where('mode', 'prepaid_payg')->count());
-    }
-
-    /** PAYG-only: a registration that already has pricing is never silently approved onto weekly billing. */
-    public function test_a_pending_restaurant_that_already_has_a_price_is_refused_not_approved_onto_weekly_billing(): void
-    {
-        $business = $this->pendingBusiness('Custom Grill');
-        app(CommercialPricingVersionService::class)->create($business->id, [
-            'rate_basis_points' => 500, 'billable_sources' => ['web'], 'eligible_value_components' => ['total'],
-            'discount_treatment' => 'before_discount', 'currency' => 'PKR', 'effective_from' => now()->subDay(),
-        ]);
-
-        $this->approve($business)->assertStatus(409)->assertJsonPath('error.code', 'PAYG_ONBOARDING_UNAVAILABLE');
-
-        $this->assertSame('pending', $business->fresh()->approval_status);
-        $this->assertCount(1, $this->versions($business));
-        $this->assertSame(0, $this->modes($business));
     }
 
     /** Phase 2 (D3): a second approval is a conflict; it neither adds prices nor restarts the trial. */
@@ -122,23 +105,6 @@ class ApprovalAppliesCommercialPricingTest extends TestCase
 
         $this->assertCount(2, $this->versions($business));
         $this->assertSame($trialEnd, $business->fresh()->trial_ends_at->toIso8601String());
-    }
-
-    /** With the rollout off the approval is refused whole: no trial, no price, no mode, still pending (no weekly fallback). */
-    public function test_with_payg_onboarding_off_the_approval_is_refused_and_nothing_is_written(): void
-    {
-        config(['commercial_billing.prepaid_enabled' => false]);
-        $this->weeklyTemplate();                                      // even a configured weekly template is never used for a new restaurant
-        $business = $this->pendingBusiness('Unpriced Grill');
-
-        $response = $this->approve($business)->assertStatus(409)->assertJsonPath('error.code', 'PAYG_ONBOARDING_UNAVAILABLE');
-
-        $this->assertStringContainsString('pay-as-you-go', $response->json('error.message'));
-        $this->assertCount(0, $this->versions($business));
-        $fresh = $business->fresh();
-        $this->assertSame(['pending', false, null, null], [$fresh->approval_status, (bool) $fresh->is_active, $fresh->trial_started_at, $fresh->trial_ends_at]);
-        $this->assertSame(0, DB::table('subscriptions')->where('business_id', $business->id)->count());
-        $this->assertSame(0, $this->modes($business));
     }
 
     /** Missing pricing (the price store fails) rolls the whole approval back. */
@@ -161,7 +127,6 @@ class ApprovalAppliesCommercialPricingTest extends TestCase
     /** An EXISTING weekly restaurant is untouched: same mode, prices and trial dates after a refused repeat approval. */
     public function test_an_existing_weekly_restaurant_is_unchanged(): void
     {
-        config(['commercial_billing.prepaid_enabled' => false]);
         $legacy = Business::create(['name' => 'Old Diner', 'slug' => 'old-diner-'.uniqid(), 'type' => 'restaurant', 'is_active' => true, 'approval_status' => 'approved', 'trial_ends_at' => now()->subYear()]);
         app(CommercialPricingVersionService::class)->create($legacy->id, [
             'rate_basis_points' => 200, 'billable_sources' => ['web'], 'eligible_value_components' => ['total'],

@@ -168,36 +168,6 @@ class SuperAdminPrepaidWalletOverviewTest extends TestCase
         $this->assertSame(3, $wallet['wallet_count']);
     }
 
-    public function test_legacy_weekly_metrics_are_unchanged_by_wallet_activity(): void
-    {
-        $biz = $this->business('a');
-        BusinessBillingStatement::create([
-            'business_id' => $biz->id, 'statement_number' => 'ST-OCT-1', 'period_start' => Carbon::parse('2026-10-01', 'UTC'),
-            'period_end' => Carbon::parse('2026-10-08', 'UTC'), 'statement_status' => BusinessBillingStatement::STATUS_FINALIZED,
-            'collection_status' => 'partially_paid', 'billable_orders' => 4, 'gross_fee_minor' => 5_000, 'adjustments_minor' => 0,
-            'final_payable_minor' => 5_000, 'settled_minor' => 2_000, 'outstanding_minor' => 3_000, 'currency' => 'PKR',
-            'finalized_at' => Carbon::parse('2026-10-08', 'UTC'), 'due_at' => Carbon::parse('2026-12-01', 'UTC'),
-        ]);
-
-        $before = $this->actingAs($this->admin)->getJson('/api/v1/superadmin/commercial-billing/overview'.self::OCT)->assertOk()->json('data');
-
-        $this->at('2026-10-09 10:00:00', function () use ($biz) {
-            $this->wallet->creditVerifiedTopUp($biz->id, $this->topUp($biz, 99_000));
-            $this->wallet->reserve($biz->id, 1_000, WalletService::SOURCE_ORDER, 'o-1', 'res-1');
-            $this->wallet->settle($biz->id, WalletService::SOURCE_ORDER, 'o-1', 1_000, 'set-1');
-        });
-
-        $after = $this->actingAs($this->admin)->getJson('/api/v1/superadmin/commercial-billing/overview'.self::OCT)->assertOk()->json('data');
-
-        $this->assertSame(2_000, $after['collected']['minor']);
-        $this->assertSame(5_000, $after['net_revenue']['minor']);
-        $this->assertSame(5_000, $after['gross_revenue']['minor']);
-        $this->assertSame(3_000, $after['receivables']['amount_due']['minor']);
-        $legacy = fn (array $d) => array_diff_key($d, ['prepaid_wallet' => true]);
-        $this->assertSame($legacy($before), $legacy($after));
-        $this->assertArrayHasKey('prepaid_wallet', $after);
-    }
-
     public function test_financial_summary_is_superadmin_only(): void
     {
         $this->business('a');

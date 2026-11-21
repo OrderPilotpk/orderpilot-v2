@@ -29,7 +29,7 @@ if (app()->environment() !== 'pgsql.testing' || config('database.connections.pgs
     fwrite(STDERR, "Refusing to seed outside the disposable PostgreSQL environment.\n");
     exit(2);
 }
-config(['commercial_billing.prepaid_enabled' => true, 'commercial_billing.payg_commission_v2' => true, 'commercial_billing.access_lifecycle.mode' => 'observe']);
+config(['commercial_billing.payg_commission_v2' => true, 'commercial_billing.access_lifecycle.mode' => 'observe']);
 
 // The legacy plans catalogue exists in every real database (decision D4 keeps a compatibility subscription row at approval).
 (new PlanSeeder)->run();
@@ -95,16 +95,8 @@ $wallet->settle((string) $negative->id, WalletService::SOURCE_ORDER, $source, 30
 $wallet->reverseTopUpCredit((string) $negative->id, $recalled, 'bank recall (seed)', (string) $admin->id);
 $incident = app(CommercialFinanceIncidentService::class)->syncNegativeBalance((string) $negative->id);
 
-// A legacy weekly restaurant (never prepaid).
-$weekly = Business::create([
-    'name' => 'E2E Weekly Legacy', 'slug' => 'e2e-weekly-'.Str::lower(Str::random(4)), 'type' => 'restaurant', 'phone' => '+923001234569', 'currency' => 'PKR',
-    'timezone' => 'Asia/Karachi', 'is_active' => true, 'approval_status' => 'approved',
-]);
-$member($weekly, 'owner', 'owner.weekly@e2e.test');
-
 echo json_encode([
     'password' => PASSWORD,
     'paid' => ['id' => (string) $paid->id, 'name' => $paid->name], 'negative' => ['id' => (string) $negative->id, 'name' => $negative->name, 'incident' => (string) ($incident?->id ?? '')],
-    'weekly' => ['id' => (string) $weekly->id, 'name' => $weekly->name], 'pending_claim' => (string) $pending->id,
-    'weekly_is_prepaid' => app(BillingModeService::class)->isPrepaid((string) $weekly->id),
+    'pending_claim' => (string) $pending->id,
 ], JSON_THROW_ON_ERROR)."\n";

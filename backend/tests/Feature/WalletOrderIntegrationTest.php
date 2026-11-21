@@ -57,7 +57,6 @@ class WalletOrderIntegrationTest extends TestCase
     {
         parent::setUp();
         Queue::fake();
-        config(['commercial_billing.prepaid_enabled' => true]);
         Carbon::setTestNow('2026-12-01 12:00:00');
         $this->wallet = app(WalletService::class);
         $this->settings = app(PaygPricingSettingsService::class);
@@ -326,27 +325,6 @@ class WalletOrderIntegrationTest extends TestCase
 
         $this->assertSame(0, WalletTransaction::withoutGlobalScopes()->where('business_id', $business->id)->whereIn('type', ['reservation', 'debit'])->count());
         $this->assertSame(['balance_minor' => 50_000, 'reserved_minor' => 0], $this->pick($this->wallet->summary($business->id)));
-    }
-
-    public function test_a_weekly_restaurants_orders_follow_the_original_flow_without_the_wallet(): void
-    {
-        $business = $this->makeBusiness();
-        app(CommercialPricingVersionService::class)->create($business->id, [
-            'billing_model' => 'percentage', 'rate_basis_points' => 1000, 'billable_sources' => ['whatsapp_ai'], 'eligible_value_components' => ['items', 'delivery'],
-            'discount_treatment' => 'after_discount', 'charge_trigger' => 'completed', 'billing_cycle' => 'per_order', 'currency' => 'PKR', 'effective_from' => now()->subWeek(),
-        ]);
-        $order = $this->orderFrom($this->placeOrder($business));
-        $this->assertSame(0, WalletReservation::withoutGlobalScopes()->count());
-
-        $this->advanceToReady($order);
-        app(RestaurantOrderActionService::class)->complete($order->fresh());
-        Queue::assertPushed(CommercialOrderBillingJob::class); // billed by the job, as before
-        $entry = app(CommercialOrderBillingService::class)->process((string) $order->id);
-
-        $this->assertSame(['charged', 50_000], [$entry->billing_status, $entry->fee_amount_minor]); // 10% of PKR 5,000
-        $this->assertSame(0, WalletTransaction::withoutGlobalScopes()->count());
-        $start = now()->startOfDay();
-        $this->assertSame(1, app(CommercialStatementService::class)->generateDraft($business->id, $start, $start->copy()->addDay())->billable_orders);
     }
 
     // ---- never silently uncollected -------------------------------------------------------------------------------

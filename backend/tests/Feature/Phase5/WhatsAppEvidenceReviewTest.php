@@ -143,9 +143,7 @@ class WhatsAppEvidenceReviewTest extends TestCase
 
     public function test_unknown_ownership_is_counted_whether_or_not_a_price_exists_and_is_never_orderpilot_cost(): void
     {
-        config(['commercial_billing.prepaid_enabled' => true]);
         [$business] = $this->restaurant('pn-604', 'waba-604');
-        app(BillingModeService::class)->assignToNewBusiness($business);
         $this->evidenceSince($business, '2026-09-01 00:00:00');
         $this->connect($business, 'pn-605');
         $this->connect($business, 'pn-606');
@@ -230,9 +228,7 @@ class WhatsAppEvidenceReviewTest extends TestCase
 
     public function test_a_period_without_captured_or_retained_evidence_is_never_a_complete_zero(): void
     {
-        config(['commercial_billing.prepaid_enabled' => true]);
         [$business] = $this->restaurant('pn-611', 'waba-611');
-        app(BillingModeService::class)->assignToNewBusiness($business);
         $owner = User::factory()->create(['email_verified_at' => now()]);
         BusinessMember::create(['business_id' => $business->id, 'user_id' => $owner->id, 'role' => 'owner', 'is_active' => true]);
         $ledger = app(WhatsAppUsageLedger::class);
@@ -298,10 +294,8 @@ class WhatsAppEvidenceReviewTest extends TestCase
 
     public function test_a_period_that_has_not_fully_elapsed_is_never_complete(): void
     {
-        config(['commercial_billing.prepaid_enabled' => true]);
         Carbon::setTestNow('2026-10-15 12:00:00');
         [$business] = $this->restaurant('pn-613', 'waba-613');
-        app(BillingModeService::class)->assignToNewBusiness($business);
         $this->evidenceSince($business, '2026-08-01 00:00:00');
         $this->fact($business, 'pn-613', 'sep', '2026-09-10 09:00:00', 'service', false, 'free_customer_service');
         $this->fact($business, 'pn-613', 'oct', '2026-10-10 09:00:00', 'service', false, 'free_customer_service');

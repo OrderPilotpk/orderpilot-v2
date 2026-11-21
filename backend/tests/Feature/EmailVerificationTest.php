@@ -17,12 +17,10 @@ use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\URL;
 use Illuminate\Support\Str;
-use Tests\Support\ConfiguresCommercialPricingTemplate;
 use Tests\TestCase;
 
 class EmailVerificationTest extends TestCase
 {
-    use ConfiguresCommercialPricingTemplate;
     use RefreshDatabase;
 
     protected function setUp(): void
@@ -323,7 +321,7 @@ class EmailVerificationTest extends TestCase
             'is_active' => true,
         ]);
 
-        config(['commercial_billing.prepaid_enabled' => true]); // new restaurants are approved onto PAYG only
+        config([]); // new restaurants are approved onto PAYG only
         $this->actingAs($superAdmin)
             ->postJson("/api/v1/superadmin/businesses/{$business->id}/approve", [
                 'plan_id' => 'business',

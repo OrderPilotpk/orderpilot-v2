@@ -28,7 +28,6 @@ class SuperAdminRestaurantWalletTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
-        config(['commercial_billing.prepaid_enabled' => true]);
         $this->wallet = app(WalletService::class);
         $this->admin = User::factory()->create(['is_superadmin' => true]);
         $this->owner = User::factory()->create(['is_superadmin' => false]);
@@ -67,16 +66,6 @@ class SuperAdminRestaurantWalletTest extends TestCase
         $tx = $this->walletGet($biz, '/wallet/transactions');
         $this->assertSame([], $tx->json('data'));
         $this->assertSame(0, $tx->json('meta.total'));
-    }
-
-    public function test_legacy_restaurant_reports_legacy_mode(): void
-    {
-        $biz = $this->business('legacy', prepaid: false);
-
-        $data = $this->walletGet($biz, '/wallet')->json('data');
-        $this->assertSame('legacy_weekly', $data['billing_mode']);
-        $this->assertFalse($data['is_prepaid']);
-        $this->assertSame(0, $data['wallet']['balance_minor']);
     }
 
     public function test_converted_restaurant_keeps_wallet_history_visible_with_correct_balances(): void
@@ -240,7 +229,6 @@ class SuperAdminRestaurantWalletTest extends TestCase
             'phone' => '+923001234567', 'currency' => 'PKR', 'is_active' => true, 'approval_status' => 'approved',
         ]);
         if ($prepaid) {
-            app(BillingModeService::class)->assignToNewBusiness($business);
         }
 
         return $business;

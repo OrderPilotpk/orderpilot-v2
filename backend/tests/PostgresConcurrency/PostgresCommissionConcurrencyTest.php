@@ -33,7 +33,7 @@ use Tests\TestCase;
  */
 class PostgresCommissionConcurrencyTest extends TestCase
 {
-    private const V2 = ['commercial_billing.prepaid_enabled' => true, 'commercial_billing.payg_commission_v2' => true];
+    private const V2 = ['commercial_billing.payg_commission_v2' => true];
 
     private User $admin;
 
@@ -180,7 +180,6 @@ class PostgresCommissionConcurrencyTest extends TestCase
             'name' => 'PG Commission '.uniqid(), 'slug' => 'pg-commission-'.uniqid(), 'type' => 'restaurant', 'phone' => '+923001234567',
             'currency' => 'PKR', 'is_active' => true, 'approval_status' => 'approved',
         ]);
-        app(BillingModeService::class)->assignToNewBusiness($business);
         $this->assertTrue(app(BillingModeService::class)->isPrepaid($business->id));
         app(CommercialPricingVersionService::class)->create($business->id, [
             'rate_basis_points' => 500, 'minimum_fee_minor' => null, 'maximum_fee_minor' => null, 'billable_sources' => ['whatsapp_ai'],

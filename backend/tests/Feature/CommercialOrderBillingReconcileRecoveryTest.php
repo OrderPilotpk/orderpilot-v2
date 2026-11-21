@@ -18,38 +18,6 @@ class CommercialOrderBillingReconcileRecoveryTest extends TestCase
 {
     use RefreshDatabase;
 
-    public function test_recent_completed_order_without_entry_is_recovered_by_default_invocation(): void
-    {
-        $business = $this->business('recent');
-        $this->pricing($business);
-
-        $order = $this->completedOrder($business, now()->subHours(2));
-        $this->assertSame(0, OrderBillingEntry::withoutGlobalScopes()->where('restaurant_order_id', $order->id)->count());
-
-        Artisan::call('commercial:reconcile-order-billing');
-
-        $entry = OrderBillingEntry::withoutGlobalScopes()->where('restaurant_order_id', $order->id)->first();
-        $this->assertNotNull($entry);
-        $this->assertSame(OrderBillingEntry::STATUS_CHARGED, $entry->billing_status);
-        $this->assertSame(10000, $entry->eligible_value_minor);
-        $this->assertSame(1000, $entry->fee_amount_minor);
-    }
-
-    public function test_an_order_missed_for_days_is_still_recovered_by_default(): void
-    {
-        $business = $this->business('missed-days');
-        $this->pricing($business);
-
-        // A billing job missed for 4 days (100 hours): the old 72 hour window lost this fee for good.
-        $order = $this->completedOrder($business, now()->subHours(100));
-
-        $this->assertSame(0, Artisan::call('commercial:reconcile-order-billing'));
-
-        $entry = OrderBillingEntry::withoutGlobalScopes()->where('restaurant_order_id', $order->id)->first();
-        $this->assertNotNull($entry);
-        $this->assertSame(OrderBillingEntry::STATUS_CHARGED, $entry->billing_status);
-    }
-
     public function test_an_order_older_than_the_90_day_window_needs_an_explicit_since(): void
     {
         $business = $this->business('very-old');
@@ -125,23 +93,6 @@ class CommercialOrderBillingReconcileRecoveryTest extends TestCase
         Log::shouldNotHaveReceived('error');
     }
 
-    public function test_since_option_can_recover_older_order(): void
-    {
-        $business = $this->business('since');
-        $this->pricing($business);
-
-        $order = $this->completedOrder($business, now()->subDays(10));
-        $this->assertNull(OrderBillingEntry::withoutGlobalScopes()->where('restaurant_order_id', $order->id)->first());
-
-        Artisan::call('commercial:reconcile-order-billing', [
-            '--since' => now()->subDays(15)->toIso8601String(),
-        ]);
-
-        $entry = OrderBillingEntry::withoutGlobalScopes()->where('restaurant_order_id', $order->id)->first();
-        $this->assertNotNull($entry);
-        $this->assertSame(OrderBillingEntry::STATUS_CHARGED, $entry->billing_status);
-    }
-
     public function test_existing_billing_entry_is_not_duplicated(): void
     {
         $business = $this->business('idempotent');
@@ -172,27 +123,6 @@ class CommercialOrderBillingReconcileRecoveryTest extends TestCase
 
         $this->assertNotNull(OrderBillingEntry::withoutGlobalScopes()->where('restaurant_order_id', $orderA->id)->first());
         $this->assertNull(OrderBillingEntry::withoutGlobalScopes()->where('restaurant_order_id', $orderB->id)->first());
-    }
-
-    public function test_pending_missing_pricing_entry_is_retried_when_pricing_added(): void
-    {
-        $business = $this->business('pending-retry');
-        // Completed order without pricing first -> gets created as pending missing_pricing
-        $order = $this->completedOrder($business, now()->subHours(4));
-
-        Artisan::call('commercial:reconcile-order-billing');
-        $entry = OrderBillingEntry::withoutGlobalScopes()->where('restaurant_order_id', $order->id)->first();
-        $this->assertNotNull($entry);
-        $this->assertSame(OrderBillingEntry::STATUS_PENDING, $entry->billing_status);
-        $this->assertSame('missing_pricing', $entry->exclusion_reason);
-
-        // Now add pricing
-        $this->pricing($business);
-
-        Artisan::call('commercial:reconcile-order-billing');
-        $entry->refresh();
-        $this->assertSame(OrderBillingEntry::STATUS_CHARGED, $entry->billing_status);
-        $this->assertSame(1000, $entry->fee_amount_minor);
     }
 
     private function business(string $suffix): Business

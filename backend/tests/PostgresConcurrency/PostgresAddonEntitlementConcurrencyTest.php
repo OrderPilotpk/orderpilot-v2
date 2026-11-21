@@ -47,7 +47,6 @@ class PostgresAddonEntitlementConcurrencyTest extends TestCase
                 $table->primary(['barrier', 'worker_id']);
             });
         }
-        config(['commercial_billing.prepaid_enabled' => true]);
         $this->admin = User::factory()->create(['is_superadmin' => true]);
     }
 
@@ -58,7 +57,7 @@ class PostgresAddonEntitlementConcurrencyTest extends TestCase
         $key = 'retry-'.Str::random(8);
 
         $results = collect($this->workers(array_fill(0, 6, ['action' => 'purchase_addon', 'business_id' => (string) $business->id, 'sku' => $sku, 'key' => $key,
-            'config' => ['commercial_billing.addon_purchases_enabled' => true, 'commercial_billing.prepaid_enabled' => true]])));
+            'config' => ['commercial_billing.addon_purchases_enabled' => true, ]])));
 
         $this->assertTrue($results->every(fn (array $r) => $r['ok'] === true), json_encode($results->all()));
         $this->assertSame(1, $results->pluck('result.id')->unique()->count(), 'every retry returns the same period');
@@ -75,7 +74,7 @@ class PostgresAddonEntitlementConcurrencyTest extends TestCase
         $business = $this->fundedRestaurant(2 * self::PRICE + 50_000); // enough for exactly two periods
 
         $results = collect($this->workers(array_map(fn (int $n) => ['action' => 'purchase_addon', 'business_id' => (string) $business->id, 'sku' => $sku, 'key' => "k{$n}-".Str::random(6),
-            'config' => ['commercial_billing.addon_purchases_enabled' => true, 'commercial_billing.prepaid_enabled' => true]], range(1, 6))));
+            'config' => ['commercial_billing.addon_purchases_enabled' => true, ]], range(1, 6))));
 
         $this->assertSame(2, $results->where('ok', true)->count(), json_encode($results->all()));
         $this->assertTrue($results->where('ok', false)->every(fn (array $r) => str_contains((string) $r['error'], 'ADDON_INSUFFICIENT_FUNDS')), json_encode($results->all()));
@@ -98,7 +97,7 @@ class PostgresAddonEntitlementConcurrencyTest extends TestCase
         $walletRows = WalletTransaction::withoutGlobalScopes()->where('business_id', $business->id)->count();
 
         $results = collect($this->workers(array_map(fn (int $n) => ['action' => 'purchase_addon', 'business_id' => (string) $business->id, 'sku' => $sku, 'key' => "t{$n}-".Str::random(6),
-            'config' => ['commercial_billing.addon_purchases_enabled' => true, 'commercial_billing.prepaid_enabled' => true]], range(1, 6))));
+            'config' => ['commercial_billing.addon_purchases_enabled' => true, ]], range(1, 6))));
 
         $this->assertTrue($results->every(fn (array $r) => $r['ok'] === false && str_contains((string) $r['error'], 'ADDON_TRIAL_ACTIVE')), json_encode($results->all()));
         $this->assertSame(0, BusinessAddonPurchase::query()->where('business_id', $business->id)->count());
@@ -135,7 +134,6 @@ class PostgresAddonEntitlementConcurrencyTest extends TestCase
             'name' => 'PG Addon '.uniqid(), 'slug' => 'pg-addon-'.uniqid(), 'type' => 'restaurant', 'phone' => '+923001234567',
             'currency' => 'PKR', 'is_active' => true, 'approval_status' => 'approved',
         ]);
-        app(BillingModeService::class)->assignToNewBusiness($business);
         $owner = User::factory()->create();
         $unique = Str::lower(Str::random(12));
         $topUp = WalletTopUp::withoutGlobalScopes()->create([

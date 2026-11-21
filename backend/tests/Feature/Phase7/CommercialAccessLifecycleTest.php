@@ -73,7 +73,7 @@ class CommercialAccessLifecycleTest extends TestCase
         Queue::fake();
         Storage::fake('local');
         $this->configureWalletReceivingAccounts();
-        config(['commercial_billing.prepaid_enabled' => true, 'commercial_billing.payg_commission_v2' => true,
+        config(['commercial_billing.payg_commission_v2' => true,
             'commercial_billing.payment_proof_disk' => null, 'filesystems.default' => 'local']);
         Carbon::setTestNow('2026-12-01 12:00:00');
         $this->admin = User::factory()->create(['is_superadmin' => true]);
@@ -509,21 +509,6 @@ class CommercialAccessLifecycleTest extends TestCase
         }
         $this->expectException(\LogicException::class);
         $this->state($business)->delete();
-    }
-
-    public function test_legacy_weekly_restaurants_are_not_touched(): void
-    {
-        $this->enforce();
-        $weekly = Business::create(['name' => 'Weekly '.uniqid(), 'slug' => 'weekly-'.uniqid(), 'type' => 'restaurant', 'is_active' => true, 'approval_status' => 'approved']);
-        $weekly->forceFill(['trial_ends_at' => now()->subDays(3)])->save();
-        $this->assertFalse(app(BillingModeService::class)->isPrepaid($weekly->id));
-
-        $this->assertNull($this->lifecycle()->reconcile($weekly->id, CommercialAccessLifecycle::TRIGGER_MANUAL));
-        $this->assertSame(CommercialAccessDecision::REASON_NOT_PREPAID, $this->lifecycle()->decide($weekly)->reasonCode);
-        Artisan::call('commercial:reconcile-access-lifecycle');
-        $this->assertSame(0, BusinessCommercialAccessState::count());
-        // The legacy trial-expired storefront rule is unchanged.
-        $this->getJson("/api/v1/storefront/{$weekly->slug}/menu")->assertStatus(403)->assertJsonPath('error.code', 'TRIAL_EXPIRED');
     }
 
     public function test_a_running_trial_and_unreadable_pricing_never_start_grace(): void

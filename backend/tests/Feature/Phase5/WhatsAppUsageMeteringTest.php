@@ -214,9 +214,7 @@ class WhatsAppUsageMeteringTest extends TestCase
 
     public function test_contribution_subtracts_only_the_orderpilot_borne_meta_estimate(): void
     {
-        config(['commercial_billing.prepaid_enabled' => true]);
         [$business] = $this->restaurant('pn-512', 'waba-512');
-        app(BillingModeService::class)->assignToNewBusiness($business);
         $this->evidenceSince($business, '2026-09-01 00:00:00');
         $this->owner($business, 'pn-512', WhatsAppNumberBillingOwner::OWNER_ORDERPILOT, '2026-09-01 00:00:00');
         app(WhatsAppRateCardService::class)->record('92', 'marketing', 'PKR', '12.345', Carbon::parse('2026-01-01'), 'Meta rate card (PKR)', null, (string) $this->admin->id);
@@ -263,9 +261,7 @@ class WhatsAppUsageMeteringTest extends TestCase
 
     public function test_meta_usage_never_creates_a_wallet_transaction(): void
     {
-        config(['commercial_billing.prepaid_enabled' => true]);
         [$business] = $this->restaurant('pn-516', 'waba-516');
-        app(BillingModeService::class)->assignToNewBusiness($business);
         $this->owner($business, 'pn-516', WhatsAppNumberBillingOwner::OWNER_ORDERPILOT, '2026-09-01 00:00:00');
         app(WhatsAppRateCardService::class)->record('92', 'marketing', 'PKR', '10', Carbon::parse('2026-01-01'), 'Meta rate card (PKR)', null, (string) $this->admin->id);
         $before = [WalletTransaction::withoutGlobalScopes()->count(), app(WalletService::class)->summary($business->id)];

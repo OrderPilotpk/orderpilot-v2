@@ -22,7 +22,7 @@ use Tests\TestCase;
  */
 class PostgresPrepaidAdminReadCostTest extends TestCase
 {
-    private const CONFIG = ['commercial_billing.prepaid_enabled' => true, 'commercial_billing.payg_commission_v2' => true];
+    private const CONFIG = ['commercial_billing.payg_commission_v2' => true];
 
     private User $admin;
 
@@ -87,7 +87,6 @@ class PostgresPrepaidAdminReadCostTest extends TestCase
                 'currency' => 'PKR', 'timezone' => 'UTC', 'is_active' => true, 'approval_status' => 'approved',
             ]);
             $start = now()->subDays(40)->startOfSecond();
-            app(BillingModeService::class)->assignToNewBusiness($business);
             app(CommercialPricingVersionService::class)->create($business->id, [
                 'rate_basis_points' => 500, 'minimum_fee_minor' => null, 'maximum_fee_minor' => null, 'billable_sources' => ['whatsapp_ai'],
                 'eligible_value_components' => ['items'], 'discount_treatment' => 'after_discount', 'currency' => 'PKR',
