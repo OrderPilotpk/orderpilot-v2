@@ -47,6 +47,16 @@ class SuperAdminDirectCreationPrepaidTest extends TestCase
         $this->assertSame(0, DB::table('business_billing_pricing_versions')->where('business_id', $id)->count());
     }
 
+    public function test_a_pending_direct_creation_gets_no_trial_and_no_pricing_until_it_is_approved(): void
+    {
+        $id = $this->create('pending-only@example.com', activate: false)->assertStatus(201)->json('data.id');
+
+        $business = Business::findOrFail($id);
+        $this->assertSame('pending', $business->approval_status);
+        $this->assertNull($business->trial_started_at);
+        $this->assertSame(0, BusinessBillingPricingVersion::withoutGlobalScopes()->where('business_id', $id)->count());
+    }
+
     private function assertNothingCreated(string $email, int $businesses): void
     {
         $this->assertSame($businesses, Business::withoutGlobalScopes()->count());

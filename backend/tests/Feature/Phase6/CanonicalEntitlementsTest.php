@@ -153,6 +153,27 @@ class CanonicalEntitlementsTest extends TestCase
 
     // ---- one decision everywhere ------------------------------------------------------------------------------------
 
+    public function test_api_bot_and_dashboard_read_the_same_decision_for_every_feature(): void
+    {
+        $payg = $this->prepaidRestaurant(approvedDaysAgo: 30);
+        $payg->setFeatureOverride('knowledge_faqs', false, 'Off');
+        $policy = app(BusinessAccessPolicy::class);
+
+        $business = $payg->fresh();
+        $workspace = $this->workspace($business);
+        foreach (FeatureCatalog::keys() as $feature) {
+            $allowed = $this->resolver->allows($business, $feature);
+            $this->assertSame($allowed, $business->hasFeature($feature), $feature);
+            $this->assertSame($allowed, $policy->featureEnabled($business, $feature), $feature);
+            $this->assertSame($allowed, $policy->premiumFeatureDenial($business, $feature) === null, $feature);
+            $this->assertSame($allowed, $workspace['entitlements'][$feature]['allowed'], $feature);
+            if (array_key_exists($feature, $workspace['features']) && $feature !== 'whatsapp_gateway') {
+                $this->assertSame($allowed, $workspace['features'][$feature], "workspace flag {$feature}");
+            }
+        }
+        $this->assertFalse($this->resolver->allows($business, 'knowledge_faqs'), 'the explicit administrative switch-off is honoured by every surface');
+    }
+
     // ---- honest billing responses -----------------------------------------------------------------------------------
 
     public function test_payg_billing_responses_show_entitlements_never_an_invented_plan_or_price(): void

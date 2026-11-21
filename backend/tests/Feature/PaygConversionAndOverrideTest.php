@@ -62,6 +62,22 @@ class PaygConversionAndOverrideTest extends TestCase
 
     // ---- converting a weekly restaurant ---------------------------------------------------------------------------
 
+    public function test_a_price_a_superadmin_sets_for_a_restaurant_is_recorded_as_an_override_that_a_global_change_never_touches(): void
+    {
+        $business = $this->prepaidRestaurant();
+        $payload = $this->versionAttributes(rate: 120, from: now()->addDays(1)) + ['reason' => 'Special deal', 'effective_from' => now()->addDays(1)->toIso8601String()];
+        $this->actingAs($this->admin)->postJson("/api/v1/superadmin/commercial-billing/businesses/{$business->id}/pricing-versions/supersede", $payload)->assertCreated();
+
+        $override = BusinessBillingPricingVersion::withoutGlobalScopes()->where('business_id', $business->id)->orderByDesc('version')->first();
+        $this->assertSame('payg_override', $override->pricing_source, 'a price a SuperAdmin sets for one restaurant is an intentional agreement');
+        $this->assertSame(120, (int) $override->rate_basis_points);
+
+        // A later change of the platform terms never rewrites that restaurant's agreement.
+        $this->settings->update(['commission_basis_points' => 800, 'max_fee_minor' => 10_000, 'minimum_topup_minor' => 50_000], 'Raise', (string) $this->admin->id);
+        $this->assertSame(120, (int) BusinessBillingPricingVersion::withoutGlobalScopes()->whereKey($override->id)->value('rate_basis_points'));
+        $this->assertSame('payg_override', BusinessBillingPricingVersion::withoutGlobalScopes()->whereKey($override->id)->value('pricing_source'));
+    }
+
     // ---- a price scheduled after a global change ---------------------------------------------------------------------
 
     public function test_a_global_change_before_a_scheduled_override_applies_until_it_starts_and_never_after(): void

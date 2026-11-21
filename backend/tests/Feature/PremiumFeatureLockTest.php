@@ -250,6 +250,31 @@ class PremiumFeatureLockTest extends TestCase
 
     // ---- tenants, roles, legacy ---------------------------------------------------------------------------------------------------
 
+    public function test_feature_flags_are_exposed_for_the_workspace_and_for_me_and_agree(): void
+    {
+        // Every restaurant is pay-as-you-go: core features are on whatever the stored plan label says; broadcast is not built.
+        [$owner, $business] = $this->restaurant(prepaid: true, trialDays: -3, plan: 'Starter');
+        $me = $this->actingAs($owner)->getJson('/api/v1/auth/me')->assertOk()->json('data.businesses.0.features');
+        $workspace = $this->as($owner, $business)->getJson('/api/v1/workspace')->assertOk()->json('data.features');
+        $this->assertSame([true, true], [$me['analytics'], $me['knowledge_faqs']]);
+        $this->assertSame([$me['analytics'], $me['knowledge_faqs']], [$workspace['analytics'], $workspace['knowledge_faqs']]);
+        $this->assertArrayHasKey('broadcast', $me);
+        $this->assertFalse($me['broadcast']);
+    }
+
+    public function test_other_tenants_and_lower_roles_stay_locked_out_of_premium_apis(): void
+    {
+        [$ownerA] = $this->restaurant(prepaid: true, trialDays: 5);
+        [, $b] = $this->restaurant(prepaid: true, trialDays: 5);
+        $this->as($ownerA, $b)->getJson('/api/v1/analytics/overview')->assertStatus(403)->assertJsonPath('error.code', 'FORBIDDEN_WORKSPACE');
+
+        // Analytics stays owner/manager only.
+        [$operator, $c] = $this->restaurant(prepaid: true, trialDays: 5, role: 'operator');
+        $this->as($operator, $c)->getJson('/api/v1/analytics/overview')->assertStatus(403);
+        $this->as($operator, $c)->getJson('/api/v1/knowledge/faqs')->assertOk();
+        $this->as($operator, $c)->postJson('/api/v1/knowledge/faqs', [])->assertStatus(403);
+    }
+
     public function test_superadmin_access_to_premium_apis_is_unchanged(): void
     {
         [, $business] = $this->restaurant(prepaid: true, trialDays: -3, plan: 'Starter');

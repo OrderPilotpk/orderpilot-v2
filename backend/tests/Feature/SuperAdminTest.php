@@ -59,6 +59,26 @@ class SuperAdminTest extends TestCase
             ->assertJsonPath('data.services.backend_api.status', 'healthy');
     }
 
+    public function test_superadmin_can_toggle_business_ai_and_status(): void
+    {
+        $admin = User::factory()->create(['is_superadmin' => true]);
+        $business = Business::create([
+            'name' => 'Test Restaurant', 'slug' => 'test-restaurant', 'type' => 'restaurant', 'phone' => '+923001234567',
+            'is_active' => true, 'approval_status' => 'approved', 'plan' => 'Pro', 'ai_enabled' => true,
+        ]);
+
+        // AI is switched off and back on while the restaurant is operational (every restaurant is pay-as-you-go).
+        $this->actingAs($admin)->postJson("/api/v1/superadmin/businesses/{$business->id}/toggle-ai")
+            ->assertStatus(200)->assertJsonPath('data.ai_enabled', false);
+        $this->actingAs($admin)->postJson("/api/v1/superadmin/businesses/{$business->id}/toggle-ai")
+            ->assertStatus(200)->assertJsonPath('data.ai_enabled', true);
+
+        // Suspending flips the status and is persisted.
+        $this->actingAs($admin)->postJson("/api/v1/superadmin/businesses/{$business->id}/toggle-status")
+            ->assertStatus(200)->assertJsonPath('data.is_active', false);
+        $this->assertDatabaseHas('businesses', ['id' => $business->id, 'is_active' => false]);
+    }
+
     public function test_superadmin_can_retrieve_gateway_sessions_with_real_metrics(): void
     {
         $admin = User::factory()->create(['is_superadmin' => true]);

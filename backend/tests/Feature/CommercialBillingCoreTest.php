@@ -3,7 +3,10 @@
 namespace Tests\Feature;
 
 use App\Domain\CommercialBilling\CommercialOrderBillingService;
+use App\Domain\CommercialBilling\CommercialPricingProvisioner;
 use App\Domain\CommercialBilling\CommercialPricingVersionService;
+use App\Domain\CommercialBilling\Wallet\WalletOrderLifecycle;
+use App\Domain\CommercialBilling\Wallet\WalletService;
 use App\Models\Business;
 use App\Models\BusinessBillingPricingVersion;
 use App\Models\CommercialAuditRecord;
@@ -11,6 +14,8 @@ use App\Models\Customer;
 use App\Models\OrderBillingEntry;
 use App\Models\RestaurantOrder;
 use App\Models\RestaurantOrderItem;
+use App\Models\User;
+use App\Models\WalletTopUp;
 use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use LogicException;
@@ -99,6 +104,42 @@ class CommercialBillingCoreTest extends TestCase
         $this->assertSame('non_delivery_order_has_delivery_fee', $entry->calculation_breakdown['review_reason']);
     }
 
+    public function test_only_a_held_whatsapp_ai_order_is_charged_and_every_other_source_or_state_is_free_or_excluded(): void
+    {
+        $business = $this->business('sources');
+        $approved = now()->subDays(30)->startOfSecond();
+        $business->forceFill(['trial_started_at' => $approved, 'trial_ends_at' => $approved->copy()->addDays(14)])->save();
+        app(CommercialPricingProvisioner::class)->applyPlatformTemplate($business, $approved, $approved->copy()->addDays(14));
+        $this->fund($business, 1_000_000);
+        $billing = app(CommercialOrderBillingService::class);
+
+        // A WhatsApp AI order: its commission is held when it is accepted, then charged exactly that when it completes.
+        $order = $this->order($business, 'whatsapp_ai', 'confirmed', false);
+        $hold = app(WalletOrderLifecycle::class)->reserveForOrder($order);
+        $this->assertGreaterThan(0, $hold['reservation']->amount_minor);
+        $order->update(['status' => 'completed', 'completed_at' => now()]);
+        $entry = $billing->process($order->id);
+        $this->assertSame(OrderBillingEntry::STATUS_CHARGED, $entry->billing_status);
+        $this->assertSame((int) $hold['reservation']->amount_minor, $entry->fee_amount_minor);
+
+        // QR and web orders (any spelling) are free under pay-as-you-go: recorded, never charged.
+        foreach (['web', 'qr_menu'] as $source) {
+            $free = $billing->process($this->order($business, $source, 'completed', false)->id);
+            $this->assertSame(OrderBillingEntry::STATUS_EXCLUDED, $free->billing_status, $source);
+            $this->assertSame(0, $free->fee_amount_minor);
+            $this->assertContains($free->exclusion_reason, ['prepaid_source_free', 'source_not_billable_by_policy'], 'free because the PAYG price only bills WhatsApp AI orders');
+        }
+        // Manual and human-handled sources are never commissionable.
+        foreach (['dashboard', 'admin', 'whatsapp', 'whatsapp_human'] as $source) {
+            $manual = $billing->process($this->order($business, $source, 'completed', false)->id);
+            $this->assertSame(OrderBillingEntry::STATUS_EXCLUDED, $manual->billing_status, $source);
+            $this->assertNotNull($manual->exclusion_reason);
+            $this->assertSame(0, $manual->fee_amount_minor);
+        }
+        $this->assertSame('test_order', $billing->process($this->order($business, 'whatsapp_ai', 'completed', true)->id)->exclusion_reason);
+        $this->assertSame('charge_trigger_not_reached', $billing->process($this->order($business, 'whatsapp_ai', 'cancelled', false)->id)->exclusion_reason);
+    }
+
     public function test_pricing_and_entries_are_business_scoped(): void
     {
         $businessA = $this->business('tenant-a');
@@ -177,5 +218,21 @@ class CommercialBillingCoreTest extends TestCase
         ]);
 
         return $order->fresh('items');
+    }
+
+    private function fund(Business $business, int $amountMinor): void
+    {
+        $owner = User::factory()->create();
+        $verifier = User::factory()->create();
+        $verifier->forceFill(['is_superadmin' => true])->save();
+        $unique = uniqid();
+        $topUp = WalletTopUp::withoutGlobalScopes()->create([
+            'business_id' => $business->id, 'amount_minor' => $amountMinor, 'currency' => 'PKR', 'payment_method' => 'bank_transfer', 'reference' => 'fund-'.$unique,
+            'reference_key' => 'bank_transfer:FUND'.strtoupper($unique), 'status' => WalletTopUp::STATUS_VERIFIED, 'idempotency_key' => 'fund-'.$unique,
+            'minimum_applied_minor' => 50_000, 'proof_disk' => 'local', 'proof_path' => 'p/'.$unique.'.png', 'proof_mime_type' => 'image/png', 'proof_size_bytes' => 1,
+            'proof_sha256' => hash('sha256', $unique), 'proof_key' => hash('sha256', $unique), 'submitted_at' => now()->subHour(), 'submitted_by_type' => 'user',
+            'submitted_by_id' => (string) $owner->id, 'verified_at' => now(), 'verified_by_type' => 'user', 'verified_by_id' => (string) $verifier->id,
+        ]);
+        app(WalletService::class)->creditVerifiedTopUp($business->id, $topUp);
     }
 }

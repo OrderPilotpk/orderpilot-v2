@@ -158,6 +158,30 @@ class CommercialAccountRestrictionTest extends TestCase
         ])->assertStatus(422)->assertJsonFragment(['message' => 'COMMERCIAL_ACCOUNT_RESTRICTION_NO_CHANGE: The account is not restricted.']);
     }
 
+    public function test_exposure_falling_below_the_limit_does_not_auto_unrestrict(): void
+    {
+        $admin = User::factory()->create(['is_superadmin' => true]);
+        $business = $this->createBusiness();
+        app(CommercialAccountLimitService::class)->update($business->id, ['account_limit_minor' => 6000000, 'reason' => 'Limit setup'], (string) $admin->id);
+        $this->createFinalizedStatement($business, 6500000);
+
+        app(CommercialAccountRestrictionService::class)->update($business->id, ['restricted' => true, 'reason' => 'Over limit restriction'], (string) $admin->id);
+        $this->assertTrue(app(CommercialAccountExposureService::class)->getAccountLimitPayload($business)['restriction']['is_restricted']);
+
+        // The limit is raised above the exposure: the state is within the limit, but the restriction is NOT lifted by itself.
+        app(CommercialAccountLimitService::class)->update($business->id, ['account_limit_minor' => 9000000, 'reason' => 'Limit raised'], (string) $admin->id);
+        $fresh = app(CommercialAccountExposureService::class)->getAccountLimitPayload($business);
+        $this->assertSame('within_limit', $fresh['state']);
+        $this->assertSame(6500000, $fresh['exposure']['amount_minor']);
+        $this->assertTrue($fresh['restriction']['is_restricted']);
+        $this->assertFalse($fresh['restriction']['new_billable_orders_allowed']);
+
+        // Only an explicit SuperAdmin action lifts it.
+        $lifted = app(CommercialAccountRestrictionService::class)->update($business->id, ['restricted' => false, 'reason' => 'Exposure now within the approved limit.'], (string) $admin->id);
+        $this->assertFalse($lifted['restriction']['is_restricted']);
+        $this->assertTrue($lifted['restriction']['new_billable_orders_allowed']);
+    }
+
     public function test_table_qr_blocks_new_order_without_side_effects_when_restricted(): void
     {
         $admin = User::factory()->create(['is_superadmin' => true]);

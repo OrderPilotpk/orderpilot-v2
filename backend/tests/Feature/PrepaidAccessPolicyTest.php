@@ -210,6 +210,15 @@ class PrepaidAccessPolicyTest extends TestCase
 
     // ---- 7. QR / Web ---------------------------------------------------------------------------------------------------
 
+    public function test_qr_and_web_stay_open_after_the_trial_for_a_payg_restaurant_but_not_for_a_suspended_one(): void
+    {
+        [, $payg] = $this->restaurant(prepaid: true);
+        $this->getJson('/api/v1/storefront/'.$payg->slug.'/menu')->assertOk();
+
+        [, $suspended] = $this->restaurant(prepaid: true, active: false);
+        $this->assertNotSame(200, $this->getJson('/api/v1/storefront/'.$suspended->slug.'/menu')->status());
+    }
+
     // ---- 8. active trial -------------------------------------------------------------------------------------------------
 
     public function test_an_active_trial_keeps_its_current_behaviour_prepaid_or_weekly(): void
