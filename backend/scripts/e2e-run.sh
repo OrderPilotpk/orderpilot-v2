@@ -19,7 +19,7 @@ e2e_assert_ports_free "$API_PORT" "$WEB_PORT" || exit $?
 if [ "${1:-}" = "--preflight-only" ]; then echo "ports ${API_PORT} and ${WEB_PORT} are free"; exit 0; fi
 
 : "${DISPOSABLE_PG_TOKEN:?run through scripts/disposable-pg-test.sh --exec}"
-export COMMERCIAL_PREPAID_BILLING_ENABLED=true COMMERCIAL_PAYG_COMMISSION_V2=true COMMERCIAL_ACCESS_LIFECYCLE_MODE=observe
+export COMMERCIAL_PAYG_COMMISSION_V2=true COMMERCIAL_ACCESS_LIFECYCLE_MODE=observe
 export SUPERADMIN_2FA_REQUIRED=false APP_DEBUG=false MAIL_MAILER=array QUEUE_CONNECTION=sync CACHE_STORE=array SESSION_DRIVER=array
 E2E_FIXTURES="$(mktemp)"
 export E2E_FIXTURES

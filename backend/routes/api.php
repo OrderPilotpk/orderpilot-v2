@@ -155,8 +155,6 @@ Route::prefix('v1')->group(function () {
 
             // Commercial Billing is separate from internal AI & Platform Costs.
             Route::prefix('commercial-billing')->group(function () {
-                Route::get('setup/policy', [CommercialBillingAdminController::class, 'getPlatformPolicy']);
-                Route::patch('setup/policy', [CommercialBillingAdminController::class, 'updatePlatformPolicy']);
                 Route::get('setup/receiving-accounts', [CommercialBillingAdminController::class, 'receivingAccounts']);
                 Route::post('setup/receiving-accounts', [CommercialBillingAdminController::class, 'createReceivingAccount']);
                 Route::patch('setup/receiving-accounts/{account}', [CommercialBillingAdminController::class, 'updateReceivingAccount'])->whereUuid('account');
@@ -190,14 +188,6 @@ Route::prefix('v1')->group(function () {
                 Route::get('finance-incidents', [CommercialAccessAdminController::class, 'incidents']);
                 Route::post('finance-incidents/{incident}/acknowledge', [CommercialAccessAdminController::class, 'acknowledge'])->whereUuid('incident')->middleware('throttle:30,1');
                 Route::post('finance-incidents/{incident}/resolve', [CommercialAccessAdminController::class, 'resolve'])->whereUuid('incident')->middleware('throttle:30,1');
-                Route::get('businesses', [CommercialBillingAdminController::class, 'businesses']);
-                Route::get('statements', [CommercialBillingAdminController::class, 'allStatements']);
-                Route::get('payments', [CommercialBillingAdminController::class, 'payments']);
-                Route::get('payments/{payment}', [CommercialBillingAdminController::class, 'payment'])->whereUuid('payment');
-                Route::get('payments/{payment}/proof', [CommercialBillingAdminController::class, 'paymentProof'])->whereUuid('payment');
-                Route::post('payments/{payment}/verify', [CommercialBillingAdminController::class, 'verifyPayment'])->whereUuid('payment');
-                Route::post('payments/{payment}/reject', [CommercialBillingAdminController::class, 'rejectPayment'])->whereUuid('payment');
-                Route::post('payments/{payment}/reverse', [CommercialBillingAdminController::class, 'reversePayment'])->whereUuid('payment');
 
                 // Prepaid wallet top-ups (separate from statement payments).
                 Route::get('wallet-topups', [WalletTopUpAdminController::class, 'index']);
@@ -221,18 +211,7 @@ Route::prefix('v1')->group(function () {
                 Route::post('businesses/{business}/pricing-versions/supersede', [CommercialBillingAdminController::class, 'supersedePricing']);
                 Route::get('businesses/{business}/orders', [CommercialBillingAdminController::class, 'orders']);
                 Route::get('businesses/{business}/orders/{entry}', [CommercialBillingAdminController::class, 'order']);
-                Route::get('businesses/{business}/statements', [CommercialBillingAdminController::class, 'statements']);
-                Route::post('businesses/{business}/statements', [CommercialBillingAdminController::class, 'generateStatement']);
-                Route::get('businesses/{business}/statements/{statement}', [CommercialBillingAdminController::class, 'statement']);
-                Route::get('businesses/{business}/statements/{statement}/pdf', [CommercialBillingAdminController::class, 'statementPdf'])->whereUuid('statement');
-                Route::post('businesses/{business}/statements/{statement}/finalize', [CommercialBillingAdminController::class, 'finalize']);
-                Route::get('businesses/{business}/adjustments', [CommercialBillingAdminController::class, 'adjustments']);
-                Route::post('businesses/{business}/adjustments', [CommercialBillingAdminController::class, 'addAdjustment']);
-                Route::post('businesses/{business}/adjustments/{adjustment}/reverse', [CommercialBillingAdminController::class, 'reverseAdjustment']);
-                Route::post('businesses/{business}/statements/{statement}/collections', [CommercialBillingAdminController::class, 'collections']);
-                Route::post('businesses/{business}/collections/{collection}/reverse', [CommercialBillingAdminController::class, 'reverseCollection']);
                 Route::get('businesses/{business}/audit', [CommercialBillingAdminController::class, 'audit']);
-                Route::get('businesses/{business}/reminders', [CommercialBillingAdminController::class, 'reminders']);
             });
 
             // AI usage and billing administration

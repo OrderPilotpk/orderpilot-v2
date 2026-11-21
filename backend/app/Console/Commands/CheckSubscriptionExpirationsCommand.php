@@ -2,7 +2,7 @@
 
 namespace App\Console\Commands;
 
-use App\Models\BusinessBillingMode;
+use App\Models\Business;
 use App\Models\Subscription;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Log;
@@ -17,9 +17,9 @@ class CheckSubscriptionExpirationsCommand extends Command
     {
         $now = now();
         $graceDays = 3;
-        // PAYG (prepaid) businesses keep only a zero-amount compatibility record (billing contract §5, D4). Expiring it would
-        // switch off plan-based features such as the AI bot after day 14, so this legacy job never touches them.
-        $prepaid = BusinessBillingMode::query()->where('mode', BusinessBillingMode::MODE_PREPAID)->select('business_id');
+        // Every business is PAYG and keeps only a zero-amount compatibility record (billing contract §5, D4). Expiring it would
+        // switch off plan-based features such as the AI bot after day 14, so this legacy job never touches any of them.
+        $prepaid = Business::withoutGlobalScopes()->select('id');
 
         // 1. Active / trialing subscriptions whose period ended within the last 3 days -> grace_period
         $toGrace = Subscription::whereIn('status', ['active', 'trialing'])

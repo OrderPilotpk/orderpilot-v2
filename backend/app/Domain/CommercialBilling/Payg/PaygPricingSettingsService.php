@@ -118,7 +118,7 @@ final class PaygPricingSettingsService
         $scheduled = collect($history)->first(fn (array $h) => $h['status'] === 'scheduled');
 
         return [
-            'prepaid_billing_enabled' => (bool) config('commercial_billing.prepaid_enabled', false),
+            'prepaid_billing_enabled' => true, // every restaurant is pay-as-you-go; kept so the response shape does not change
             'current' => $current->toArray(),
             'scheduled' => $scheduled,
             'defaults' => $this->defaults()->toArray(),

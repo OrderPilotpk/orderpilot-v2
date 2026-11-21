@@ -3,7 +3,6 @@
 namespace App\Domain\CommercialBilling\Notifications;
 
 use App\Models\Business;
-use App\Models\BusinessBillingMode;
 use App\Models\CommercialNotificationEvent;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\Cache;
@@ -40,7 +39,6 @@ final class PaygNotificationProcessor
         $cfg = (array) config('commercial_notifications.trial');
         Business::withoutGlobalScopes()->whereNotNull('trial_ends_at')
             ->whereBetween('trial_ends_at', [$now->subHours((int) $cfg['ended_relevant_hours']), $now->addHours((int) $cfg['d4_hours'])])
-            ->whereExists(fn ($q) => $q->select(DB::raw(1))->from('business_billing_modes as m')->whereColumn('m.business_id', 'businesses.id')->where('m.mode', BusinessBillingMode::MODE_PREPAID))
             ->chunkById(100, function ($businesses) use (&$stats, $now): void {
                 foreach ($businesses as $business) {
                     $stats['businesses']++;
@@ -58,7 +56,6 @@ final class PaygNotificationProcessor
         // T34 wallet notices (read-only detection of the ledger; a failure for one restaurant never reaches money, orders or the AI).
         if (WalletNoticeDetector::enabled()) {
             Business::withoutGlobalScopes()->where('approval_status', 'approved')->where('is_active', true)
-                ->whereExists(fn ($q) => $q->select(DB::raw(1))->from('business_billing_modes as m')->whereColumn('m.business_id', 'businesses.id')->where('m.mode', BusinessBillingMode::MODE_PREPAID))
                 ->chunkById(100, function ($businesses) use (&$stats, $now): void {
                     foreach ($businesses as $business) {
                         try {

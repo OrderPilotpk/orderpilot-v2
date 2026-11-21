@@ -50,8 +50,4 @@ class OrderBillingEntry extends Model
         return $this->belongsTo(BusinessBillingPricingVersion::class, 'pricing_version_id');
     }
 
-    public function statementItem(): HasOne
-    {
-        return $this->hasOne(BusinessBillingStatementItem::class, 'order_billing_entry_id');
-    }
 }

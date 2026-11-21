@@ -9,7 +9,6 @@ use App\Domain\CommercialBilling\CommercialMoney;
 use App\Domain\CommercialBilling\CommercialPaymentProofStorageService;
 use App\Domain\CommercialBilling\ReferenceClaimLock;
 use App\Models\Business;
-use App\Models\CommercialPayment;
 use App\Models\User;
 use App\Models\WalletTopUp;
 use Illuminate\Database\QueryException;
@@ -24,8 +23,7 @@ use Throwable;
  * SuperAdmin who checked that the money really arrived verifies it, and verification and the wallet credit happen in one
  * database transaction, exactly once. A claim never credits anything by itself.
  *
- * Strictly separate from statement payments (CommercialPayment): different table, different routes, no shared state.
- * Money in the wallet is never a payment of a weekly statement and the other way round.
+ * One bank reference or proof file can be claimed only once among all top-ups (reference_key and proof_key are unique).
  */
 final class WalletTopUpService
 {
@@ -225,24 +223,10 @@ final class WalletTopUpService
     {
         // Deliberately generic: it must not reveal whether another restaurant used the reference or the file.
         $taken = WalletTopUp::withoutGlobalScopes()->where('reference_key', $referenceKey)->exists()
-            || WalletTopUp::withoutGlobalScopes()->where('proof_key', $sha256)->exists()
-            || $this->usedByStatementPayment($method, $reference);
+            || WalletTopUp::withoutGlobalScopes()->where('proof_key', $sha256)->exists();
         if ($taken) {
             throw new CommercialAccountingException('WALLET_TOPUP_DUPLICATE: This payment reference or proof was already submitted.');
         }
-    }
-
-    /** The same bank transaction must not be claimed once for a statement and once for the wallet. */
-    private function usedByStatementPayment(string $method, string $reference): bool
-    {
-        $normalized = strtoupper((string) preg_replace('/[^A-Za-z0-9]/', '', $reference));
-
-        return CommercialPayment::withoutGlobalScopes()
-            ->where('payment_method', $method)
-            ->whereIn('status', [CommercialPayment::STATUS_PENDING, CommercialPayment::STATUS_VERIFIED])
-            ->whereNotNull('external_reference')
-            ->get(['external_reference'])
-            ->contains(fn ($payment) => strtoupper((string) preg_replace('/[^A-Za-z0-9]/', '', (string) $payment->external_reference)) === $normalized);
     }
 
     private function byKey(string $businessId, string $key): ?WalletTopUp

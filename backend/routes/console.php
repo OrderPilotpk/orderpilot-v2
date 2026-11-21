@@ -25,15 +25,6 @@ Schedule::command('ai:release-stale-reservations')
     ->onOneServer()
     ->name('ai-billing-stale-reservation-cleanup');
 
-// Legacy AI customer statements are retained for historical reads only. Commercial
-// pay-per-order statements are the authoritative customer billing lifecycle.
-Schedule::command('commercial:generate-statements')
-    ->dailyAt('00:15')
-    ->timezone(config('app.timezone'))
-    ->withoutOverlapping(60)
-    ->onOneServer()
-    ->name('commercial-closed-week-statement-recovery');
-
 Schedule::command('whatsapp:prune-gateway-events')
     ->dailyAt('02:00')
     ->timezone(config('app.timezone'))
@@ -71,13 +62,6 @@ Schedule::command('commercial:reconcile-order-billing')
     ->onOneServer()
     ->name('commercial-order-billing-reconciliation');
 
-Schedule::command('commercial:recover-statement-pdfs')
-    ->everyFiveMinutes()
-    ->timezone(config('app.timezone'))
-    ->withoutOverlapping(10)
-    ->onOneServer()
-    ->name('commercial-statement-pdf-recovery');
-
 // Phase 7: records PAYG commercial access transitions caused by time (trial end without funds, grace elapsed) and repairs
 // missed evaluations. Idempotent; a no-op while COMMERCIAL_ACCESS_LIFECYCLE_MODE is off. Enforcement never waits for it.
 Schedule::command('commercial:reconcile-access-lifecycle')
@@ -86,13 +70,6 @@ Schedule::command('commercial:reconcile-access-lifecycle')
     ->withoutOverlapping(10)
     ->onOneServer()
     ->name('commercial-access-lifecycle-reconciliation');
-
-Schedule::command('commercial:process-billing-reminders')
-    ->hourly()
-    ->timezone(config('app.timezone'))
-    ->withoutOverlapping(15)
-    ->onOneServer()
-    ->name('commercial-billing-process-reminders');
 
 // B2: PAYG billing notices (trial D-4/D-2/ended). A no-op while COMMERCIAL_PAYG_NOTIFICATIONS_MODE is off (the default); read-only
 // detectors, idempotent events, leased delivery. Never touches wallets, orders or the AI.

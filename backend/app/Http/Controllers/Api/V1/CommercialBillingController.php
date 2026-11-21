@@ -2,43 +2,38 @@
 
 namespace App\Http\Controllers\Api\V1;
 
-use App\Domain\CommercialBilling\CommercialAccountingException;
-use App\Domain\CommercialBilling\CommercialBillingReminderService;
-use App\Domain\CommercialBilling\CommercialPaymentProofService;
-use App\Domain\CommercialBilling\CommercialPaymentProofStorageService;
-use App\Domain\CommercialBilling\CommercialPaymentReadService;
-use App\Domain\CommercialBilling\CommercialPaymentService;
 use App\Domain\CommercialBilling\CommercialReadService;
 use App\Domain\CommercialBilling\CommercialReceivingAccountService;
-use App\Domain\CommercialBilling\CommercialStatementPdfDownloadService;
 use App\Domain\MultiTenancy\CurrentBusinessResolver;
 use App\Http\Controllers\Controller;
-use App\Models\BusinessBillingStatement;
-use App\Models\CommercialPaymentProof;
 use App\Support\ApiResponse;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Illuminate\Http\Response;
-use InvalidArgumentException;
-use RuntimeException;
-use Symfony\Component\HttpFoundation\StreamedResponse;
 
+/**
+ * The restaurant's own commercial billing reads. Every restaurant pays from its pay-as-you-go wallet (see /billing/wallet and
+ * /billing/summary); weekly billing has been retired. The weekly-statement and statement-payment endpoints below remain only
+ * so a restaurant dashboard that still calls them keeps working: they answer truthfully (nothing to pay, no statements) and
+ * accept nothing. They can be removed once no frontend calls them.
+ */
 class CommercialBillingController extends Controller
 {
+    private const RETIRED = 'WEEKLY_BILLING_RETIRED';
+
     public function __construct(
         private readonly CommercialReadService $read,
-        private readonly CommercialPaymentReadService $paymentRead,
-        private readonly CommercialPaymentService $payments,
-        private readonly CommercialPaymentProofService $proofs,
-        private readonly CommercialPaymentProofStorageService $proofStorage,
         private readonly CommercialReceivingAccountService $receivingAccounts,
-        private readonly CommercialStatementPdfDownloadService $pdfDownload,
-        private readonly CommercialBillingReminderService $reminders,
     ) {}
 
+    /** There are no weekly bills to remind about: the state is always clear. */
     public function reminders(): JsonResponse
     {
-        return ApiResponse::success($this->reminders->getDashboardReminderState($this->business()));
+        $zero = ['minor' => 0, 'formatted' => 'Rs. 0.00', 'currency' => 'PKR'];
+
+        return ApiResponse::success([
+            'state' => 'clear', 'outstanding' => $zero, 'pending_verification' => $zero,
+            'latest_event' => null, 'events' => [], 'currencies' => [],
+        ]);
     }
 
     public function overview(): JsonResponse
@@ -71,89 +66,54 @@ class CommercialBillingController extends Controller
         return ApiResponse::success($this->read->order($this->business(), $order));
     }
 
+    /** Retired: no weekly statements exist, so the list is empty. */
     public function statements(Request $request): JsonResponse
     {
-        $data = $request->validate(['search' => ['nullable', 'string', 'max:120'], 'status' => ['nullable', 'in:open,finalized'], 'collection_status' => ['nullable', 'in:unpaid,partial,paid'], 'period_start' => ['nullable', 'date'], 'period_end' => ['nullable', 'date'], 'per_page' => ['nullable', 'integer', 'min:1', 'max:100']]);
-        $paginator = $this->read->statements($this->business(), $data);
-
-        return ApiResponse::success($paginator->items(), $this->meta($paginator));
+        return $this->emptyPage($request);
     }
 
+    /** Retired: no weekly statements exist, so a single one is never found. */
     public function statement(string $statement): JsonResponse
     {
-        return ApiResponse::success($this->read->statement($this->business(), $statement));
+        return ApiResponse::error('STATEMENT_NOT_FOUND', 'Weekly statements no longer exist.', 404);
     }
 
-    public function statementPdf(string $statement): Response|JsonResponse
+    public function statementPdf(string $statement): JsonResponse
     {
-        $business = $this->business();
-        $record = BusinessBillingStatement::withoutGlobalScopes()
-            ->where('business_id', $business->id)
-            ->whereKey($statement)
-            ->first();
-
-        if ($record === null) {
-            return $this->pdfDownload->unavailableResponse();
-        }
-
-        return $this->pdfDownload->download($record);
+        return ApiResponse::error('STATEMENT_NOT_FOUND', 'Weekly statements no longer exist.', 404);
     }
 
+    /** Retired: statement payments no longer exist, so the list is empty. */
     public function payments(Request $request): JsonResponse
     {
-        $data = $request->validate([
-            'status' => ['nullable', 'in:pending_verification,verified,rejected,reversed'],
-            'payment_method' => ['nullable', 'in:bank_transfer,easypaisa,jazzcash,raast,cash,other'],
-            'per_page' => ['nullable', 'integer', 'min:1', 'max:100'],
-        ]);
-        $paginator = $this->paymentRead->tenantPayments($this->business(), $data);
-
-        return ApiResponse::success($paginator->items(), $this->meta($paginator));
+        return $this->emptyPage($request);
     }
 
     public function payment(string $payment): JsonResponse
     {
-        return ApiResponse::success($this->paymentRead->tenantPayment($this->business(), $payment));
+        return ApiResponse::error('PAYMENT_NOT_FOUND', 'Weekly statement payments no longer exist.', 404);
     }
 
     public function uploadPaymentProof(Request $request, string $payment): JsonResponse
     {
-        $data = $request->validate(['file' => ['required', 'file', 'max:10240']]);
-        try {
-            $proof = $this->proofs->upload($this->business(), $payment, $data['file'], (string) $request->user()->id);
-
-            return ApiResponse::success($this->proofMetadata($proof), [], 201);
-        } catch (InvalidArgumentException|CommercialAccountingException $exception) {
-            return response()->json(['message' => $exception->getMessage()], 422);
-        }
+        return ApiResponse::error(self::RETIRED, 'Weekly billing has been retired. Add money to your wallet instead.', 410);
     }
 
-    public function paymentProof(string $payment): StreamedResponse|JsonResponse
+    public function paymentProof(string $payment): JsonResponse
     {
-        try {
-            return $this->proofStorage->response($this->proofs->tenantProof($this->business(), $payment));
-        } catch (RuntimeException $exception) {
-            return ApiResponse::error('COMMERCIAL_PAYMENT_PROOF_UNAVAILABLE', 'Payment proof file is unavailable.', 404);
-        }
+        return ApiResponse::error('PAYMENT_NOT_FOUND', 'Weekly statement payments no longer exist.', 404);
     }
 
     public function submitPayment(Request $request): JsonResponse
     {
-        $data = $request->validate([
-            'amount_minor' => ['required', 'integer', 'min:1'],
-            'currency' => ['required', 'regex:/^[A-Za-z]{3}$/'],
-            'payment_method' => ['required', 'in:bank_transfer,easypaisa,jazzcash,raast,cash,other'],
-            'external_reference' => ['nullable', 'string', 'max:160'],
-            'notes' => ['nullable', 'string', 'max:500'],
-            'idempotency_key' => ['nullable', 'string', 'max:160'],
-        ]);
-        try {
-            $payment = $this->payments->submit($this->business()->id, $data, (string) $request->user()->id);
+        return ApiResponse::error(self::RETIRED, 'Weekly billing has been retired. Add money to your wallet instead.', 410);
+    }
 
-            return ApiResponse::success($this->paymentRead->tenantPayment($this->business(), $payment->id), [], 201);
-        } catch (InvalidArgumentException|CommercialAccountingException $exception) {
-            return response()->json(['message' => $exception->getMessage()], 422);
-        }
+    private function emptyPage(Request $request): JsonResponse
+    {
+        $perPage = max(1, min(100, (int) $request->query('per_page', 20)));
+
+        return ApiResponse::success([], ['current_page' => 1, 'last_page' => 1, 'per_page' => $perPage, 'total' => 0]);
     }
 
     private function business()
@@ -167,16 +127,5 @@ class CommercialBillingController extends Controller
     private function meta($paginator): array
     {
         return ['current_page' => $paginator->currentPage(), 'last_page' => $paginator->lastPage(), 'per_page' => $paginator->perPage(), 'total' => $paginator->total()];
-    }
-
-    private function proofMetadata(CommercialPaymentProof $proof): array
-    {
-        return [
-            'id' => $proof->id,
-            'mime_type' => $proof->mime_type,
-            'file_size_bytes' => $proof->file_size_bytes,
-            'uploaded_at' => $proof->uploaded_at?->toIso8601String(),
-            'original_name' => $proof->original_name,
-        ];
     }
 }

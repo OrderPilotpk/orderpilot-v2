@@ -11,7 +11,6 @@ use App\Domain\CommercialBilling\Payg\PaygPricingResolver;
 use App\Domain\CommercialBilling\Payg\PaygPricingSettingsService;
 use App\Models\Business;
 use App\Models\BusinessBillingPricingVersion;
-use App\Models\BusinessBillingStatementItem;
 use App\Models\OrderBillingEntry;
 use App\Models\RestaurantOrder;
 use App\Models\WalletReservation;
@@ -137,9 +136,6 @@ final class WalletOrderLifecycle
         }
         if ($entry->billing_status !== OrderBillingEntry::STATUS_CHARGED) {
             throw new CommercialAccountingException('WALLET_ENTRY_NOT_CHARGED: The billing entry has not been charged.');
-        }
-        if (BusinessBillingStatementItem::withoutGlobalScopes()->where('order_billing_entry_id', $entry->id)->exists()) {
-            throw new CommercialAccountingException('WALLET_ORDER_ON_STATEMENT: This order is already on a statement and cannot also be charged to the wallet.');
         }
 
         $reservation = $this->reservationFor($order);
