@@ -24,7 +24,6 @@ vi.mock('../features/settings/api/paygNotificationsApi', async (importOriginal) 
   const actual = await importOriginal<typeof import('../features/settings/api/paygNotificationsApi')>();
   return { ...actual, paygNotificationsApi: { list: vi.fn().mockResolvedValue([]) } };
 });
-vi.mock('../features/settings/components/BillingUsageSettings', () => ({ BillingUsageSettings: () => <div>weekly billing screen</div> }));
 vi.mock('../components/layout/Sidebar', () => ({ Sidebar: () => null }));
 vi.mock('../components/layout/Topbar', () => ({ Topbar: () => null }));
 vi.mock('../components/layout/WhatsAppReconnectBanner', () => ({ WhatsAppReconnectBanner: () => null }));
@@ -166,16 +165,16 @@ describe('the wallet banner', () => {
 });
 
 describe('which billing screen is shown', () => {
-  it('prepaid shows the wallet and weekly shows the existing billing screen', async () => {
+  it('prepaid shows the wallet and a non-prepaid mode shows only a retirement message, never a wallet or a payment form', async () => {
     openRestaurant('a', 'owner', access());
     wrap(<BillingModeSwitch />);
     expect(await screen.findByTestId('wallet-billing')).toBeTruthy();
-    expect(screen.queryByText('weekly billing screen')).toBeNull();
+    expect(screen.queryByTestId('weekly-billing-retired')).toBeNull();
     cleanup();
 
     openRestaurant('b', 'owner', access({ billing_mode: 'weekly', wallet_state: 'not_applicable' }));
     wrap(<BillingModeSwitch />);
-    expect(screen.getByText('weekly billing screen')).toBeTruthy();
+    expect(screen.getByTestId('weekly-billing-retired').textContent).toContain('Weekly billing has been retired');
     expect(screen.queryByTestId('wallet-billing')).toBeNull();
   });
 
@@ -184,7 +183,7 @@ describe('which billing screen is shown', () => {
     wrap(<BillingModeSwitch />);
     expect(screen.getByText(/temporarily unavailable/)).toBeTruthy();
     expect(screen.queryByTestId('wallet-billing')).toBeNull();
-    expect(screen.queryByText('weekly billing screen')).toBeNull();
+    expect(screen.queryByTestId('weekly-billing-retired')).toBeNull();
     expect(screen.getByText('Try again')).toBeTruthy();
   });
 });

@@ -1,6 +1,5 @@
 import { useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import { commercialBillingApi } from '../settings/api/commercialBillingApi';
 import { useWorkspaceStore } from '../../store/workspace.store';
 import { useOrders } from '../../hooks/useOrders';
 import { useAnalytics } from '../../hooks/useAnalytics';
@@ -24,7 +23,6 @@ import {
   AlertCircle,
   RefreshCw,
   Lock,
-  Clock,
 } from 'lucide-react';
 
 function MetricChangeBadge({ changePct, state }: { changePct?: number | null; state?: string }) {
@@ -134,21 +132,8 @@ export function RestaurantDashboard() {
   const navigate = useNavigate();
   const { currentUser, currentWorkspace } = useWorkspaceStore();
 
-  // Commercial billing reminders (Owner/Manager only)
   const isOwnerOrManager = ['owner', 'manager'].includes(String(currentUser?.role || '').toLowerCase());
-  const { data: reminderState } = useQuery({
-    queryKey: ['commercial-billing-reminders', currentWorkspace?.id],
-    queryFn: commercialBillingApi.getReminders,
-    enabled: isOwnerOrManager,
-    retry: false,
-  });
 
-  const showBillingAlert = Boolean(
-    isOwnerOrManager &&
-    reminderState &&
-    ['action_required', 'payment_partially_submitted', 'payment_awaiting_verification'].includes(reminderState.state)
-  );
-  
   // FIX 8: Fetch only limited (5) recent orders on dashboard polling
   const { orders, isLoading: ordersLoading, error: ordersError } = useOrders({ limit: 5, pollingInterval: 15000 });
   const { data: analytics, isLoading: analyticsLoading, error: analyticsError, refetch: refetchAnalytics } = useAnalytics({ preset: 'today' }, { pollingInterval: 30000 });
@@ -290,57 +275,6 @@ export function RestaurantDashboard() {
           Here's what's happening with your business today.
         </p>
       </div>
-
-      {/* Commercial Billing Alert for Owner/Manager */}
-      {showBillingAlert && reminderState && (
-        <div
-          data-testid="dashboard-billing-alert"
-          className={`p-3.5 sm:p-4 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs ${
-            reminderState.state === 'action_required'
-              ? 'bg-amber-50/90 border-amber-300 text-amber-950'
-              : reminderState.state === 'payment_partially_submitted'
-              ? 'bg-amber-50/80 border-amber-200 text-amber-900'
-              : 'bg-blue-50/80 border-blue-200 text-blue-900'
-          }`}
-        >
-          <div className="flex items-start sm:items-center gap-2.5">
-            {reminderState.state === 'action_required' ? (
-              <AlertCircle className="w-4.5 h-4.5 text-amber-600 shrink-0 mt-0.5 sm:mt-0" />
-            ) : reminderState.state === 'payment_partially_submitted' ? (
-              <Clock className="w-4.5 h-4.5 text-amber-600 shrink-0 mt-0.5 sm:mt-0" />
-            ) : (
-              <Clock className="w-4.5 h-4.5 text-blue-600 shrink-0 mt-0.5 sm:mt-0" />
-            )}
-            <div>
-              <div className="font-bold text-xs sm:text-sm">
-                {reminderState.state === 'action_required'
-                  ? reminderState.latest_event?.title || 'Action Required on Weekly Bill'
-                  : reminderState.state === 'payment_partially_submitted'
-                  ? 'Payment Partially Submitted'
-                  : 'Payment Awaiting Verification'}
-              </div>
-              <p className="mt-0.5 opacity-90">
-                {reminderState.state === 'action_required'
-                  ? reminderState.latest_event?.message || 'You have outstanding weekly bills requiring payment.'
-                  : reminderState.state === 'payment_partially_submitted'
-                  ? 'Part of your balance has been submitted for verification. The remaining balance requires attention.'
-                  : 'OrderPilot has received your payment claim. Outstanding balance remains unchanged until verified.'}
-              </p>
-            </div>
-          </div>
-          <Button
-            size="sm"
-            onClick={() => navigate('/billing')}
-            className={`h-8 px-3 text-xs font-semibold shrink-0 whitespace-nowrap self-start sm:self-auto ${
-              reminderState.state === 'action_required' || reminderState.state === 'payment_partially_submitted'
-                ? 'bg-amber-700 hover:bg-amber-800 text-white'
-                : 'bg-blue-700 hover:bg-blue-800 text-white'
-            }`}
-          >
-            Open Wallet & Billing
-          </Button>
-        </div>
-      )}
 
       {/* Permission Restriction Banner (Fix 7) */}
       {isAnalyticsForbidden && (

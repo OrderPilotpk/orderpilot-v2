@@ -2,13 +2,12 @@ import { useState } from 'react';
 import { useAccessStatus } from '../../../hooks/useAccessStatus';
 import { Button } from '../../../components/ui/button';
 import { Card } from '../../../components/ui/card';
-import { BillingUsageSettings } from './BillingUsageSettings';
 import { WalletBillingSettings } from './WalletBillingSettings';
 
 /**
- * Chooses the billing screen from the restaurant's verified billing mode: a prepaid restaurant gets the wallet, a weekly one keeps
- * the statements screen. When the mode is not known it shows neither (a prepaid top-up must never go through the statement
- * payment API, and a weekly restaurant must not be shown a wallet), only a retry.
+ * Shows the wallet for a restaurant whose verified billing mode is prepaid (pay-as-you-go), which is every restaurant now: weekly
+ * billing has been retired. When the mode is not known, or is not prepaid, it shows no wallet and no payment form, only a plain
+ * message (and a retry when the status could not be read), so a top-up can never go to the wrong place.
  */
 export function BillingModeSwitch() {
   const { access, refresh } = useAccessStatus();
@@ -42,5 +41,14 @@ export function BillingModeSwitch() {
     );
   }
 
-  return access.billing_mode === 'prepaid' ? <WalletBillingSettings /> : <BillingUsageSettings />;
+  if (access.billing_mode !== 'prepaid') {
+    return (
+      <Card className="p-6 rounded-2xl border border-slate-200 bg-white space-y-2" role="status" data-testid="weekly-billing-retired">
+        <p className="text-sm font-medium text-slate-900">Weekly billing has been retired.</p>
+        <p className="text-sm text-slate-600">Your restaurant is not on pay-as-you-go billing yet. Please contact OrderPilot support to be moved to the wallet.</p>
+      </Card>
+    );
+  }
+
+  return <WalletBillingSettings />;
 }

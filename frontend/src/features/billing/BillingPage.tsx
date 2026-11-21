@@ -5,7 +5,7 @@ import { BillingModeSwitch } from '../settings/components/BillingModeSwitch';
 /**
  * Wallet & Billing: the restaurant's own billing page (previously a tab inside Settings). Owners and managers only, exactly as the
  * Settings tab was; anyone else is sent to the dashboard. The page itself decides which screen the restaurant gets (wallet PAYG, or
- * the legacy weekly statements for existing weekly restaurants) from the verified billing mode.
+ * a short retirement message for any restaurant not on pay-as-you-go) from the verified billing mode.
  */
 export function BillingPage() {
   const role = String(useWorkspaceStore((s) => s.currentUser?.role) || '').toLowerCase();
