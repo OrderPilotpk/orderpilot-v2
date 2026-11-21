@@ -409,7 +409,8 @@ class CommercialAdminReceivablesAndOverviewTest extends TestCase
             'outstanding_minor' => 10000,
             'currency' => 'PKR',
             'finalized_at' => Carbon::parse('2026-10-08 00:00:00', 'UTC'),
-            'due_at' => Carbon::parse('2026-11-20 00:00:00', 'UTC'),
+            // Relative to now so the bill is always "not yet due": a fixed calendar date turns into an overdue bill once it passes.
+            'due_at' => Carbon::now('UTC')->addDays(30)->startOfDay(),
         ]);
 
         $octStart = urlencode('2026-10-01T00:00:00Z');
