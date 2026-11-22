@@ -186,6 +186,20 @@ class StorefrontWebOrderingTest extends TestCase
             ->assertCreated();
     }
 
+    public function test_a_malformed_order_id_is_not_found_and_never_reaches_the_database(): void
+    {
+        \Illuminate\Support\Facades\DB::enableQueryLog();
+
+        foreach (['does-not-exist', '123', '0000', 'not-a-uuid-at-all'] as $malformed) {
+            $this->getJson('/api/v1/storefront/orders/'.$malformed.'/status', ['X-Order-Tracking-Token' => 'anything'])
+                ->assertNotFound()
+                ->assertJsonPath('error.code', 'NOT_FOUND');
+        }
+
+        $touched = collect(\Illuminate\Support\Facades\DB::getQueryLog())->contains(fn ($q) => str_contains($q['query'], 'restaurant_orders'));
+        $this->assertFalse($touched, 'A malformed id must not be sent to the restaurant_orders query (PostgreSQL rejects it with a uuid syntax error).');
+    }
+
     private function place(array $overrides = []): \Illuminate\Testing\TestResponse
     {
         $payload = array_merge(['fulfillment_type' => 'delivery', 'customer_name' => 'Ayesha', 'customer_phone' => '+923001234567', 'delivery_address' => 'Unmatched neighbourhood', 'payment_method' => 'cod', 'items' => [['menu_item_id' => $this->item->id, 'quantity' => 1, 'expected_unit_price' => 1760]]], $overrides);

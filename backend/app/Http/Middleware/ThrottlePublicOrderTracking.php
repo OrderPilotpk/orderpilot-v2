@@ -34,7 +34,10 @@ class ThrottlePublicOrderTracking
         $tokenHash = $trackingToken !== '' ? OrderTrackingToken::hash($trackingToken) : null;
         $orderId = (string) $request->route('orderId');
 
+        // A malformed id can never be a valid credential and must not reach PostgreSQL (uuid syntax error = 500): it simply counts
+        // against the invalid-attempt limit like any other bad request.
         $validCredential = $tokenHash !== null
+            && \Illuminate\Support\Str::isUuid($orderId)
             && RestaurantOrder::query()
                 ->whereKey($orderId)
                 ->where('source', 'qr_menu')
