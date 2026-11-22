@@ -8,7 +8,7 @@ import { superAdminApi } from '../api/superadmin.api';
 export const ADMIN_NOTIFICATIONS_REFRESH_MS = 30_000;
 
 /**
- * What needs the SuperAdmin's attention (restaurant payments and prepaid wallet top-ups waiting for verification).
+ * What needs the SuperAdmin's attention (prepaid wallet top-ups waiting for verification).
  *
  * `announce` makes this call pop up a message when a payment arrives that was not there before. Use it in ONE place
  * (the admin layout) so it is announced once; everywhere else just reads the same shared data.
@@ -38,32 +38,7 @@ export function useAdminNotifications({ announce = false }: { announce?: boolean
     });
   }, [announce, query.data, openIssues, navigate]);
 
-  const seen = useRef<Set<string> | null>(null);
-  useEffect(() => {
-    if (!announce || !query.data) return;
-    const items = query.data.pending_payments.items;
-    // The first load only learns what is already waiting: those are shown by the badge and the dashboard panel.
-    if (seen.current === null) {
-      seen.current = new Set(items.map((item) => item.id));
-      return;
-    }
-    const known = seen.current;
-    const fresh = items.filter((item) => !known.has(item.id));
-    items.forEach((item) => known.add(item.id));
-    if (fresh.length === 0) return;
-
-    const message =
-      fresh.length === 1
-        ? `${fresh[0].business_name} paid ${fresh[0].amount_formatted} (${fresh[0].payment_method.replace('_', ' ')})`
-        : `${fresh.length} new payments were submitted`;
-    toast.info('New payment to verify', {
-      description: message,
-      duration: 15_000,
-      action: { label: 'Review', onClick: () => navigate('/admin/finance?section=payments') },
-    });
-  }, [announce, query.data, navigate]);
-
-  // Prepaid wallet top-up claims: announced the same way, from their own list, so the two workflows never mask each other.
+  // Prepaid wallet top-up claims waiting for verification: announced once when new ones arrive.
   const seenTopUps = useRef<Set<string> | null>(null);
   useEffect(() => {
     if (!announce || !query.data) return;
@@ -83,7 +58,7 @@ export function useAdminNotifications({ announce = false }: { announce?: boolean
           ? `${fresh[0].business_name} submitted ${fresh[0].amount_formatted} (${fresh[0].payment_method.replace('_', ' ')})`
           : `${fresh.length} new wallet top-ups were submitted`,
       duration: 15_000,
-      action: { label: 'Review', onClick: () => navigate('/admin/finance?section=wallet-topups') },
+      action: { label: 'Review', onClick: () => navigate('/admin/finance?section=wallets') },
     });
   }, [announce, query.data, navigate]);
 
@@ -91,8 +66,6 @@ export function useAdminNotifications({ announce = false }: { announce?: boolean
     pendingWalletTopUpCount: query.data?.pending_wallet_topups?.count ?? 0,
     pendingWalletTopUps: query.data?.pending_wallet_topups?.items ?? [],
     openIssueCount: openIssues,
-    pendingPaymentCount: query.data?.pending_payments.count ?? 0,
-    pendingPayments: query.data?.pending_payments.items ?? [],
     isLoading: query.isLoading,
     isError: query.isError,
   };

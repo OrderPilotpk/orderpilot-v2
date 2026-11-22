@@ -469,11 +469,10 @@ describe('Business360TruthAndNavigation.test.tsx', () => {
     expect(note).toContain('not fees');
     expect(note).toContain('wallet commissions collected');
 
-    const financeCta = container.querySelector('a[href*="/admin/finance?section=restaurants"]');
+    // The CTA opens the restaurant's full-page financial profile.
+    const financeCta = container.querySelector('a[href*="/admin/finance/restaurants/"]');
     expect(financeCta).not.toBeNull();
-    expect(financeCta?.getAttribute('href')).toBe(
-      '/admin/finance?section=restaurants&business_id=biz-1&detail_tab=overview'
-    );
+    expect(financeCta?.getAttribute('href')).toBe('/admin/finance/restaurants/biz-1');
   });
 
   it('proves no Change Pricing / Finalize Statement / Record Payment actions exist in Business360', async () => {

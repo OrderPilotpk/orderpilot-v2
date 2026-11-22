@@ -51,6 +51,9 @@ const CommercialBillingLegacyRedirect = lazy(() =>
 const FinancePage = lazy(() =>
   import('../features/superadmin/pages/FinancePage').then((m) => ({ default: m.FinancePage }))
 );
+const RestaurantFinanceProfilePage = lazy(() =>
+  import('../features/superadmin/pages/RestaurantFinanceProfilePage').then((m) => ({ default: m.RestaurantFinanceProfilePage }))
+);
 const BusinessIssuesPage = lazy(() =>
   import('../features/superadmin/pages/BusinessIssuesPage').then((m) => ({ default: m.BusinessIssuesPage }))
 );
@@ -773,6 +776,14 @@ export const router = createBrowserRouter([{
         element: (
           <Suspense fallback={<RouteLoadingFallback />}>
             <FinancePage />
+          </Suspense>
+        ),
+      },
+      {
+        path: 'finance/restaurants/:businessId',
+        element: (
+          <Suspense fallback={<RouteLoadingFallback />}>
+            <RestaurantFinanceProfilePage />
           </Suspense>
         ),
       },

@@ -34,29 +34,7 @@ export interface CommercialKpis {
   receivables?: CommercialReceivables;
   prepaid_wallet?: PrepaidWalletSummary;
 }
-export interface CommercialBusiness {
-  id: string;
-  name: string;
-  slug: string;
-  billing_status: 'active' | 'paused';
-  current_rate: { version: number; basis_points: number; percent: string } | null;
-  billable_orders: number;
-  eligible_order_value: Money;
-  accrued_gross_fee?: Money;
-  estimated_open_charges: Money;
-  finalized_payable: Money;
-  collected: Money;
-  outstanding: Money;
-  receivables?: CommercialReceivables;
-}
 export interface PricingVersion { id: string; version: number; billing_model: string; rate_basis_points: number; percent: string; minimum_fee_minor: number | null; maximum_fee_minor: number | null; billable_sources: string[]; eligible_value_components: string[]; discount_treatment: string; charge_trigger: string; billing_cycle: string; currency: string; effective_from: string; effective_until: string | null; created_by: string | null; created_at: string | null; used: boolean }
-export interface Statement { id: string; statement_number: string; business?: { id: string; name: string }; period: { start: string; end: string }; billable_orders: number; included_order_count: number; eligible_order_value: Money; gross_fee: Money; adjustments: Money; final_payable: Money; settled: Money; outstanding: Money; statement_status: string; collection_status: string; finalized_at: string | null; due_at: string | null; currency: string; collections?: Array<{ id: string; amount: Money; status: string; reference: string | null; notes: string | null; collected_at: string; recorded_by_id: string | null; reversal_of_id: string | null }>; adjustment_history?: Array<{ id: string; type: string; amount: Money; reason: string; reference: string | null; created_at: string; reversal_of_id: string | null }>; included_orders?: OrderEntry[] }
-export type CommercialPaymentStatus = 'pending_verification' | 'verified' | 'rejected' | 'reversed';
-export type CommercialPaymentMethod = 'bank_transfer' | 'easypaisa' | 'jazzcash' | 'raast' | 'cash' | 'other';
-export interface CommercialPaymentProof { id: string; mime_type: 'image/jpeg' | 'image/png' | 'image/webp' | 'application/pdf'; file_size_bytes: number; uploaded_at: string; original_name: string | null }
-export interface CommercialPaymentAllocation { id: string; statement_id: string; statement_number: string | null; amount: Money; created_at: string }
-export interface CommercialPayment { id: string; amount: Money; currency: string; payment_method: CommercialPaymentMethod; external_reference: string | null; status: CommercialPaymentStatus; submitted_at: string; submitted_by_type: string | null; submitted_by_id: string | null; verified_at: string | null; verified_by_type: string | null; verified_by_id: string | null; rejected_at: string | null; rejection_reason: string | null; reversed_at: string | null; reversal_reason: string | null; notes: string | null; has_proof: boolean; proof?: CommercialPaymentProof | null; business?: { id: string; name: string; slug: string }; allocations: CommercialPaymentAllocation[] }
-export interface PaymentFilters { page?: number; per_page?: number; business_id?: string; status?: CommercialPaymentStatus; payment_method?: CommercialPaymentMethod; submitted_from?: string; submitted_to?: string; search?: string }
 export interface OrderItemSnapshot { id: string; name: string; quantity: number; unit_price: Money; variant_price_adjustment: Money; variant: string | null; add_ons: unknown[] | null; deal: Record<string, unknown> | null; line_total: Money }
 export interface OrderDetail { id: string; order_number: string; date: string | null; source: string; source_label: string; eligible_value: Money; applied_rate: { basis_points: number; percent: string } | null; fee: Money; billing_status: string; exclusion_reason: string | null; currency: string; order: { id: string | null; order_number: string | null; customer: { name: string | null; phone: string | null; email: string | null } | null; customer_name: string | null; completed_at: string | null; status: string | null; source: string | null; fulfillment_type: string | null; payment_method: string | null; payment_status: string | null; delivery_address: string | null; area: string | null; table_number: string | null; items: OrderItemSnapshot[]; delivery_fee: Money; total: Money } | null; calculation: Record<string, unknown> | null; commercial: { pricing_version_id: string | null; pricing_version: number | null; billing_model: string | null; order_value: Money; eligible_value: Money; fee: Money; currency: string; billing_status: string; exclusion_reason: string | null; calculated_at: string | null; finalized_at: string | null } }
 export type OrderEntry = Omit<OrderDetail, 'order' | 'calculation' | 'commercial'>;
@@ -170,9 +148,7 @@ export interface BusinessDetailResponse {
   pricing_versions: PricingVersion[];
 }
 
-export interface BusinessFilters { page?: number; per_page?: number; search?: string; billing_status?: string; pricing?: string; outstanding_only?: boolean; amount_due_only?: boolean; overdue_only?: boolean; period_start?: string; period_end?: string; sort?: string; direction?: string }
 export interface OrderFilters { page?: number; search?: string; source?: string; billing_status?: string; pricing_version_id?: string; period_start?: string; period_end?: string }
-export interface StatementFilters { page?: number; per_page?: number; business_id?: string; search?: string; status?: string; collection_status?: string; outstanding_only?: boolean; period_start?: string; period_end?: string }
 
 /** The SuperAdmin's prepaid pay-as-you-go terms (versioned; see the PAYG pricing section in Finance > Setup). */
 export interface PaygTerms {
@@ -298,53 +274,11 @@ export function basisPointsToPercentString(basisPoints: number | null | undefine
   return `${whole}.${decimal}`;
 }
 
-export interface CommercialPricingTemplate {
-  configured: boolean;
-  rate_percent: string | null;
-  rate_basis_points: number | null;
-  billable_sources: string[];
-  eligible_components: string[];
-  discount_treatment: 'before_discount' | 'after_discount' | null;
-}
 
-export interface CommercialBillingSchedule {
-  frequency: string;
-  week_start: string;
-  semantics: string;
-  editable: boolean;
-}
 
-export interface CommercialAutomaticRemindersSchedule {
-  bill_ready: string;
-  pre_due_days: number;
-  due_date: boolean;
-  overdue_days: number[];
-}
 
-export interface CommercialAutomaticReminders {
-  enabled: boolean;
-  schedule: CommercialAutomaticRemindersSchedule;
-  editable_schedule: boolean;
-}
 
-export interface CommercialPlatformPolicy {
-  pricing_template: CommercialPricingTemplate;
-  billing_schedule: CommercialBillingSchedule;
-  payment_terms_days: number;
-  pdf_generation_enabled: boolean;
-  automatic_reminders: CommercialAutomaticReminders;
-}
 
-export interface UpdateCommercialPlatformPolicyPayload {
-  reason: string;
-  default_rate_basis_points?: number | null;
-  default_billable_sources?: string[];
-  default_eligible_components?: string[];
-  default_discount_treatment?: 'before_discount' | 'after_discount';
-  payment_terms_days?: number;
-  pdf_generation_enabled?: boolean;
-  reminders_enabled?: boolean;
-}
 
 export interface CommercialPolicyAuditActor {
   name?: string;
@@ -479,7 +413,7 @@ export interface RestaurantWalletTransaction {
   created_at: string | null;
 }
 
-export interface WalletTopUpFilters { business_id?: string; status?: WalletTopUpStatus | ''; search?: string; page?: number; per_page?: number }
+export interface WalletTopUpFilters { business_id?: string; status?: WalletTopUpStatus | ''; payment_method?: string; search?: string; page?: number; per_page?: number }
 
 const WALLET_TOPUPS = '/superadmin/commercial-billing/wallet-topups';
 
@@ -495,33 +429,12 @@ export const commercialBillingAdminApi = {
   rejectWalletTopUp: async (id: string, reason: string) => (await apiClient<{ data: WalletTopUpClaim }>(`${WALLET_TOPUPS}/${id}/reject`, { method: 'POST', body: JSON.stringify({ reason }) })).data,
   reverseWalletTopUp: async (id: string, reason: string) => (await apiClient<{ data: WalletTopUpClaim }>(`${WALLET_TOPUPS}/${id}/reverse`, { method: 'POST', body: JSON.stringify({ reason }) })).data,
   overview: async (filters: { period_start?: string; period_end?: string } = {}) => (await apiClient<{ data: CommercialKpis }>(`/superadmin/commercial-billing/overview?${query(filters)}`)).data,
-  businesses: async (filters: BusinessFilters = {}) => apiClient<{ data: CommercialBusiness[]; meta: Page<CommercialBusiness>['meta'] }>(`/superadmin/commercial-billing/businesses?${query({ ...filters, per_page: filters.per_page ?? 20 })}`),
-  allStatements: async (filters: StatementFilters = {}) => apiClient<{ data: Statement[]; meta: Page<Statement>['meta'] }>(`/superadmin/commercial-billing/statements?${query({ ...filters, per_page: filters.per_page ?? 20 })}`),
-  payments: async (filters: PaymentFilters = {}) => apiClient<{ data: CommercialPayment[]; meta: Page<CommercialPayment>['meta'] }>(`/superadmin/commercial-billing/payments?${query({ ...filters, submitted_from: paymentDateBoundary(filters.submitted_from, 'start'), submitted_to: paymentDateBoundary(filters.submitted_to, 'end'), per_page: filters.per_page ?? 20 })}`),
-  payment: async (id: string) => (await apiClient<{ data: CommercialPayment }>(`/superadmin/commercial-billing/payments/${id}`)).data,
-  paymentProof: (id: string) => apiBlob(`/superadmin/commercial-billing/payments/${id}/proof`),
-  verifyPayment: async (id: string, allocations: Array<{ statement_id: string; amount_minor: number }>) => (await apiClient<{ data: CommercialPayment }>(`/superadmin/commercial-billing/payments/${id}/verify`, { method: 'POST', body: JSON.stringify({ allocations }) })).data,
-  rejectPayment: async (id: string, reason: string) => (await apiClient<{ data: CommercialPayment }>(`/superadmin/commercial-billing/payments/${id}/reject`, { method: 'POST', body: JSON.stringify({ reason }) })).data,
-  reversePayment: async (id: string, reason: string) => (await apiClient<{ data: CommercialPayment }>(`/superadmin/commercial-billing/payments/${id}/reverse`, { method: 'POST', body: JSON.stringify({ reason }) })).data,
   business: async (id: string) => (await apiClient<{ data: BusinessDetailResponse }>(`/superadmin/commercial-billing/businesses/${id}`)).data,
-  pricing: async (id: string) => (await apiClient<{ data: PricingVersion[] }>(`/superadmin/commercial-billing/businesses/${id}/pricing-versions`)).data,
   createPricing: async (id: string, body: Record<string, unknown>) => (await apiClient<{ data: PricingVersion }>(`/superadmin/commercial-billing/businesses/${id}/pricing-versions`, { method: 'POST', body: JSON.stringify(body) })).data,
   supersedePricing: async (id: string, body: Record<string, unknown>) => (await apiClient<{ data: PricingVersion }>(`/superadmin/commercial-billing/businesses/${id}/pricing-versions/supersede`, { method: 'POST', body: JSON.stringify(body) })).data,
   updateStatus: async (id: string, status: 'active' | 'paused', reason: string) => (await apiClient<{ data: { status: string } }>(`/superadmin/commercial-billing/businesses/${id}/billing-status`, { method: 'PATCH', body: JSON.stringify({ status, reason }) })).data,
   orders: async (id: string, filters: OrderFilters = {}) => apiClient<{ data: OrderEntry[]; meta: Page<OrderEntry>['meta'] }>(`/superadmin/commercial-billing/businesses/${id}/orders?${query({ ...filters, per_page: 20 })}`),
   order: async (businessId: string, entryId: string) => (await apiClient<{ data: OrderDetail }>(`/superadmin/commercial-billing/businesses/${businessId}/orders/${entryId}`)).data,
-  statements: async (id: string, filters: StatementFilters = {}) => apiClient<{ data: Statement[]; meta: Page<Statement>['meta'] }>(`/superadmin/commercial-billing/businesses/${id}/statements?${query({ ...filters, per_page: filters.per_page ?? 20 })}`),
-  generateStatement: async (id: string, body: { period_start: string; period_end: string }) => (await apiClient<{ data: Statement }>(`/superadmin/commercial-billing/businesses/${id}/statements`, { method: 'POST', body: JSON.stringify(body) })).data,
-  statement: async (businessId: string, statementId: string) => (await apiClient<{ data: Statement }>(`/superadmin/commercial-billing/businesses/${businessId}/statements/${statementId}`)).data,
-  finalize: async (businessId: string, statementId: string, reason: string) => apiClient(`/superadmin/commercial-billing/businesses/${businessId}/statements/${statementId}/finalize`, { method: 'POST', body: JSON.stringify({ reason }) }),
-  adjustments: async (id: string, page = 1) => apiClient(`/superadmin/commercial-billing/businesses/${id}/adjustments?page=${page}&per_page=20`),
-  addAdjustment: async (id: string, body: Record<string, unknown>) => apiClient(`/superadmin/commercial-billing/businesses/${id}/adjustments`, { method: 'POST', body: JSON.stringify(body) }),
-  reverseAdjustment: async (businessId: string, adjustmentId: string, reason: string) => apiClient(`/superadmin/commercial-billing/businesses/${businessId}/adjustments/${adjustmentId}/reverse`, { method: 'POST', body: JSON.stringify({ reason }) }),
-  collect: async (businessId: string, statementId: string, body: Record<string, unknown>) => apiClient(`/superadmin/commercial-billing/businesses/${businessId}/statements/${statementId}/collections`, { method: 'POST', body: JSON.stringify(body) }),
-  reverseCollection: async (businessId: string, collectionId: string, reason: string) => apiClient(`/superadmin/commercial-billing/businesses/${businessId}/collections/${collectionId}/reverse`, { method: 'POST', body: JSON.stringify({ reason }) }),
-  audit: async (id: string, page = 1) => apiClient<{ data: CommercialAuditLog[]; meta?: Page<CommercialAuditLog>['meta'] }>(`/superadmin/commercial-billing/businesses/${id}/audit?page=${page}&per_page=30`),
-  setupPolicy: async () => (await apiClient<{ data: CommercialPlatformPolicy }>('/superadmin/commercial-billing/setup/policy')).data,
-  updateSetupPolicy: async (body: UpdateCommercialPlatformPolicyPayload) => (await apiClient<{ data: CommercialPlatformPolicy }>('/superadmin/commercial-billing/setup/policy', { method: 'PATCH', body: JSON.stringify(body) })).data,
   paygPricing: async () => (await apiClient<{ data: PaygPricingView }>('/superadmin/commercial-billing/setup/payg-pricing')).data,
   updatePaygPricing: async (body: UpdatePaygPricingPayload) => (await apiClient<{ data: PaygPricingView }>('/superadmin/commercial-billing/setup/payg-pricing', { method: 'PATCH', body: JSON.stringify(body) })).data,
   setupAudit: async (filters: { page?: number; per_page?: number } = {}) => apiClient<{ data: CommercialPolicyAuditRow[]; meta: Page<CommercialPolicyAuditRow>['meta'] }>(`/superadmin/commercial-billing/setup/audit?${query({ per_page: filters.per_page ?? 15, ...filters })}`),

@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { useSearchParams } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { Search } from 'lucide-react';
 import { formatPkrMinor } from '../../../settings/api/walletBillingApi';
 import { prepaidAdminApi, type PaygCohort, type PaygSort } from '../../api/prepaidAdminApi';
-import { RestaurantBillingDetailSheet } from '../RestaurantBillingDetailSheet';
+import { directoryBodyClass, directoryCellClass, directoryHeadClass, directoryRowClass, directoryTableClass } from '../directoryUi';
+import { restaurantProfilePath } from '../financeRoutes';
 import { COHORT_OPTIONS, accessText, anomalyInfo, incidentStatusInfo, rateText, trialText } from './paygDisplay';
 import { Empty, ErrorBox, LoadingBlock, Pager, Pill } from './paygUi';
 
@@ -13,13 +14,24 @@ const SORTS: Array<{ value: PaygSort; label: string }> = [
 ];
 const COHORT_VALUES = COHORT_OPTIONS.map((o) => o.value);
 
+/** The "Show" choices, grouped by what an administrator wants: everything, what needs attention, or a lifecycle stage. */
+const SHOW_GROUPS: Array<{ label: string; values: PaygCohort[] }> = [
+  { label: 'Needs attention', values: ['negative', 'no_available', 'mismatch', 'incident', 'pricing_unavailable', 'suspended', 'paused', 'grace'] },
+  { label: 'Trial stage', values: ['trial', 'post_trial'] },
+  { label: 'Other', values: ['no_stored_pricing'] },
+];
+const optionLabel = (value: PaygCohort) => COHORT_OPTIONS.find((o) => o.value === value)?.label ?? value;
+
+/** An anomaly that is information, not a problem ("no stored price yet" is expected before the first order). */
+const isProblem = (anomaly: string) => anomaly !== 'no_stored_pricing';
+
 /**
- * Phase 9 — PAYG restaurants: a filtered, paginated list of the pay-as-you-go cohort. The filters live in the URL (so a view can be
- * shared and survives a refresh) and a row opens the SAME restaurant detail sheet the weekly billing list uses; its "PAYG" tab
- * explains the wallet from the ledger. All figures come from the server's single read model.
+ * Pay-as-you-go restaurants: the PAYG half of the Restaurants directory. Filters live in the URL (shareable, survive refresh); a row opens
+ * the restaurant's full profile page. Every figure is the server's single read model; nothing here is summed across the page.
  */
 export function PaygRestaurants() {
   const [params, setParams] = useSearchParams();
+  const navigate = useNavigate();
   const rawCohort = params.get('pcohort') as PaygCohort | null;
   const cohort: PaygCohort = rawCohort && COHORT_VALUES.includes(rawCohort) ? rawCohort : 'all';
   const rawSort = params.get('psort') as PaygSort | null;
@@ -29,13 +41,6 @@ export function PaygRestaurants() {
   const urlSearch = params.get('pq') ?? '';
   const [typed, setTyped] = useState(urlSearch);
   useEffect(() => setTyped(urlSearch), [urlSearch]);
-  // The search box waits for a pause in typing before it changes the URL (and so the query).
-  useEffect(() => {
-    if (typed === urlSearch) return undefined;
-    const id = window.setTimeout(() => update({ pq: typed.trim() || null, ppage: null }), 350);
-    return () => window.clearTimeout(id);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [typed]);
 
   const update = (changes: Record<string, string | null>) => {
     const next = new URLSearchParams(params);
@@ -45,89 +50,100 @@ export function PaygRestaurants() {
     }
     setParams(next, { replace: true });
   };
+  // The search box waits for a pause in typing before it changes the URL (and so the query).
+  useEffect(() => {
+    if (typed === urlSearch) return undefined;
+    const id = window.setTimeout(() => update({ pq: typed.trim() || null, ppage: null }), 350);
+    return () => window.clearTimeout(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [typed]);
 
   const list = useQuery({
     queryKey: ['payg-restaurants', { search: urlSearch, cohort, sort, direction, page }],
     queryFn: () => prepaidAdminApi.restaurants({ search: urlSearch, cohort, sort, direction, page }),
-    placeholderData: (previous) => previous,
   });
-  const selectedId = params.get('business_id');
-  const open = (id: string) => update({ business_id: id, detail_tab: params.get('detail_tab') ?? 'payg' });
-  const close = () => update({ business_id: null, detail_tab: null });
   const rows = list.data?.data ?? [];
   const hint = COHORT_OPTIONS.find((o) => o.value === cohort)?.hint;
+  const filtered = Boolean(urlSearch || cohort !== 'all');
+  const select = 'h-9 rounded-lg border border-slate-200 bg-white px-2 text-sm text-slate-700';
 
   return (
     <div className="space-y-4" data-testid="payg-restaurants">
-      <div className="flex flex-wrap items-end gap-3 rounded-xl border border-slate-200 bg-white p-4">
-        <label className="flex min-w-[14rem] flex-1 flex-col text-xs font-medium text-slate-600">
-          Search by name or address
-          <span className="relative mt-1">
-            <Search className="pointer-events-none absolute left-2.5 top-2.5 h-4 w-4 text-slate-400" aria-hidden="true" />
-            <input
-              type="search" value={typed} onChange={(e) => setTyped(e.target.value)} maxLength={100} placeholder="Restaurant name"
-              className="h-9 w-full rounded-lg border border-slate-200 bg-white pl-8 pr-3 text-sm" data-testid="payg-search"
-            />
-          </span>
-        </label>
-        <label className="flex flex-col text-xs font-medium text-slate-600">
-          Group
-          <select value={cohort} onChange={(e) => update({ pcohort: e.target.value === 'all' ? null : e.target.value, ppage: null })} className="mt-1 h-9 rounded-lg border border-slate-200 bg-white px-2 text-sm" data-testid="payg-cohort">
-            {COHORT_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
-          </select>
-        </label>
-        <label className="flex flex-col text-xs font-medium text-slate-600">
-          Sort by
-          <select value={sort} onChange={(e) => update({ psort: e.target.value === 'name' ? null : e.target.value, ppage: null })} className="mt-1 h-9 rounded-lg border border-slate-200 bg-white px-2 text-sm" data-testid="payg-sort">
-            {SORTS.map((s) => <option key={s.value} value={s.value}>{s.label}</option>)}
-          </select>
-        </label>
-        <button type="button" onClick={() => update({ pdir: direction === 'asc' ? 'desc' : null, ppage: null })} className="h-9 rounded-lg border border-slate-200 px-3 text-xs font-medium text-slate-700" aria-label={`Sort direction: ${direction === 'asc' ? 'ascending' : 'descending'}. Change`} data-testid="payg-direction">
+      <div className="flex flex-wrap items-center gap-2 rounded-xl border border-slate-200 bg-white p-3">
+        <div className="relative min-w-52 flex-1">
+          <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" aria-hidden="true" />
+          <input
+            type="search" value={typed} onChange={(e) => setTyped(e.target.value)} maxLength={100} placeholder="Search restaurant name"
+            aria-label="Search restaurants" className="h-9 w-full rounded-lg border border-slate-200 bg-white pl-9 pr-3 text-sm" data-testid="payg-search"
+          />
+        </div>
+        <select aria-label="Show" value={cohort} onChange={(e) => update({ pcohort: e.target.value === 'all' ? null : e.target.value, ppage: null })} className={select} data-testid="payg-cohort">
+          <option value="all">All pay-as-you-go restaurants</option>
+          {SHOW_GROUPS.map((g) => (
+            <optgroup key={g.label} label={g.label}>{g.values.map((v) => <option key={v} value={v}>{optionLabel(v)}</option>)}</optgroup>
+          ))}
+        </select>
+        <select aria-label="Sort by" value={sort} onChange={(e) => update({ psort: e.target.value === 'name' ? null : e.target.value, ppage: null })} className={select} data-testid="payg-sort">
+          {SORTS.map((s) => <option key={s.value} value={s.value}>Sort: {s.label}</option>)}
+        </select>
+        <button type="button" onClick={() => update({ pdir: direction === 'asc' ? 'desc' : null, ppage: null })} className="h-9 rounded-lg border border-slate-200 px-3 text-xs font-medium text-slate-700" aria-label={`Sort direction: ${direction === 'asc' ? 'ascending' : 'descending'}`} data-testid="payg-direction">
           {direction === 'asc' ? 'Ascending ↑' : 'Descending ↓'}
         </button>
+        {filtered && (
+          <button type="button" onClick={() => { setTyped(''); update({ pq: null, pcohort: null, ppage: null }); }} className="h-9 rounded-lg px-3 text-xs font-medium text-slate-600 hover:bg-slate-100" data-testid="payg-clear-filters">Clear filters</button>
+        )}
       </div>
       {hint && cohort !== 'all' && <p className="text-xs text-slate-500" data-testid="cohort-hint">{hint}</p>}
 
       {list.isLoading ? <LoadingBlock label="Loading restaurants…" />
         : list.isError ? <ErrorBox message="The restaurant list could not be loaded." onRetry={() => list.refetch()} />
-          : rows.length === 0 ? <Empty testId="payg-empty">{urlSearch || cohort !== 'all' ? 'No PAYG restaurant matches these filters.' : 'No restaurant is on pay-as-you-go yet.'}</Empty>
+          : rows.length === 0 ? <Empty testId="payg-empty">{filtered ? 'No pay-as-you-go restaurant matches these filters.' : 'No restaurant is on pay-as-you-go yet.'}</Empty>
             : (
               <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
-                <table className="w-full text-left text-xs max-md:block md:min-w-[60rem]" data-testid="payg-table">
-                  <caption className="sr-only">PAYG restaurants</caption>
-                  <thead className="bg-slate-50 text-slate-500 max-md:sr-only">
+                <table className={directoryTableClass} data-testid="payg-table">
+                  <caption className="sr-only">Pay-as-you-go restaurants</caption>
+                  <thead className={directoryHeadClass}>
                     <tr>
-                      {['Restaurant', 'Trial', 'Wallet', 'Commission', 'Commercial access', 'Incident', 'Needs attention'].map((h) => <th key={h} scope="col" className="px-3 py-2 font-semibold">{h}</th>)}
+                      {['Restaurant', 'Billing model', 'Trial and status', 'Commission now', 'Wallet', 'Needs attention', ''].map((h, i) => <th key={i} scope="col" className="px-3 py-2.5 font-semibold">{h || <span className="sr-only">Open</span>}</th>)}
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-100 max-md:block">
+                  <tbody className={directoryBodyClass}>
                     {rows.map((row) => {
                       const access = accessText(row.access);
+                      const showAccess = row.access && (row.access.state === 'grace' || row.access.state === 'paused');
+                      const problems = row.anomalies.filter(isProblem);
+                      const open = () => navigate(restaurantProfilePath(row.id));
                       return (
-                        <tr key={row.id} className="hover:bg-slate-50 max-md:block max-md:space-y-2 max-md:p-3" data-testid="payg-row" data-id={row.id}>
-                          <td data-label="Restaurant" className="px-3 py-2 max-md:block max-md:px-0 max-md:py-1 before:mb-0.5 before:block before:text-[11px] before:font-medium before:uppercase before:tracking-wide before:text-slate-500 before:content-[attr(data-label)] md:before:hidden">
-                            <button type="button" className="text-left font-semibold text-emerald-700 hover:underline" onClick={() => open(row.id)} aria-label={`Open ${row.name}`}>{row.name}</button>
-                            <div className="font-mono text-[11px] text-slate-500">{row.slug}</div>
-                            {!row.is_active && <Pill tone="danger">Suspended</Pill>}
-                            {row.approval_status !== 'approved' && <Pill tone="warn">{row.approval_status}</Pill>}
+                        <tr key={row.id} className={directoryRowClass} onClick={open} data-testid="payg-row" data-id={row.id}>
+                          <td data-label="Restaurant" className={directoryCellClass}>
+                            <button type="button" className="text-left font-semibold text-slate-900 hover:text-emerald-700 hover:underline" onClick={(e) => { e.stopPropagation(); open(); }} aria-label={`Open ${row.name}`}>{row.name}</button>
+                            <div className="font-mono text-[11px] text-slate-400">{row.slug}</div>
                           </td>
-                          <td data-label="Trial" className="px-3 py-2 text-slate-700 max-md:block max-md:px-0 max-md:py-1 before:mb-0.5 before:block before:text-[11px] before:font-medium before:uppercase before:tracking-wide before:text-slate-500 before:content-[attr(data-label)] md:before:hidden">{trialText(row.trial, row.timezone)}</td>
-                          <td data-label="Wallet" className="px-3 py-2 tabular-nums max-md:block max-md:px-0 max-md:py-1 before:mb-0.5 before:block before:text-[11px] before:font-medium before:uppercase before:tracking-wide before:text-slate-500 before:content-[attr(data-label)] md:before:hidden">
-                            <div data-testid="row-balance"><span className="text-slate-500">Balance </span><span className="whitespace-nowrap">{formatPkrMinor(row.wallet.balance_minor)}</span></div>
-                            <div><span className="text-slate-500">Held </span><span className="whitespace-nowrap">{formatPkrMinor(row.wallet.reserved_minor)}</span></div>
-                            <div className={row.wallet.available_minor < 0 ? 'font-semibold text-rose-700' : ''} data-testid="row-available"><span className="text-slate-500">Available </span><span className="whitespace-nowrap">{formatPkrMinor(row.wallet.available_minor)}</span></div>
-                            {row.pending_topups.count > 0 && <div className="text-amber-700">{row.pending_topups.count} claim{row.pending_topups.count === 1 ? '' : 's'} pending ({formatPkrMinor(row.pending_topups.total_minor)})</div>}
-                          </td>
-                          <td data-label="Commission" className="px-3 py-2 text-slate-700 max-md:block max-md:px-0 max-md:py-1 before:mb-0.5 before:block before:text-[11px] before:font-medium before:uppercase before:tracking-wide before:text-slate-500 before:content-[attr(data-label)] md:before:hidden" data-testid="row-rate">{rateText(row)}</td>
-                          <td data-label="Commercial access" className="px-3 py-2 max-md:block max-md:px-0 max-md:py-1 before:mb-0.5 before:block before:text-[11px] before:font-medium before:uppercase before:tracking-wide before:text-slate-500 before:content-[attr(data-label)] md:before:hidden">
-                            <Pill tone={access.tone}>{access.label}</Pill>
-                            {access.note && <div className="mt-1 text-[11px] text-slate-500">{access.note}</div>}
-                          </td>
-                          <td data-label="Incident" className="px-3 py-2 max-md:block max-md:px-0 max-md:py-1 before:mb-0.5 before:block before:text-[11px] before:font-medium before:uppercase before:tracking-wide before:text-slate-500 before:content-[attr(data-label)] md:before:hidden">{row.incident ? <Pill tone={incidentStatusInfo(row.incident.status).tone}>{incidentStatusInfo(row.incident.status).label}</Pill> : <span className="text-slate-400">—</span>}</td>
-                          <td data-label="Needs attention" className="px-3 py-2 max-md:block max-md:px-0 max-md:py-1 before:mb-0.5 before:block before:text-[11px] before:font-medium before:uppercase before:tracking-wide before:text-slate-500 before:content-[attr(data-label)] md:before:hidden">
-                            <div className="flex flex-wrap gap-1">
-                              {row.anomalies.length === 0 ? <span className="text-slate-400">—</span> : row.anomalies.map((a) => <Pill key={a} tone={anomalyInfo(a).tone} title={anomalyInfo(a).explain}>{anomalyInfo(a).label}</Pill>)}
+                          <td data-label="Billing model" className={directoryCellClass}><Pill tone="info">Pay-as-you-go</Pill></td>
+                          <td data-label="Trial and status" className={`${directoryCellClass} text-slate-700`}>
+                            <div>{trialText(row.trial, row.timezone)}</div>
+                            <div className="mt-1 flex flex-wrap gap-1">
+                              {!row.is_active && <Pill tone="danger">Suspended</Pill>}
+                              {row.approval_status !== 'approved' && <Pill tone="warn">{row.approval_status}</Pill>}
                             </div>
+                          </td>
+                          <td data-label="Commission now" className={`${directoryCellClass} text-slate-800`}>{rateText(row)}</td>
+                          <td data-label="Wallet" className={`${directoryCellClass} tabular-nums`}>
+                            <div className="font-semibold text-slate-900" data-testid="row-balance">{formatPkrMinor(row.wallet.balance_minor)}</div>
+                            {row.wallet.reserved_minor > 0 && <div className="text-xs text-slate-500">{formatPkrMinor(row.wallet.reserved_minor)} held</div>}
+                            {row.wallet.available_minor < 0 && <div className="text-xs font-semibold text-rose-700" data-testid="row-available">{formatPkrMinor(row.wallet.available_minor)} available</div>}
+                            {row.pending_topups.count > 0 && <div className="text-xs text-amber-700">{row.pending_topups.count} top-up{row.pending_topups.count === 1 ? '' : 's'} to review ({formatPkrMinor(row.pending_topups.total_minor)})</div>}
+                          </td>
+                          <td data-label="Needs attention" className={directoryCellClass}>
+                            <div className="flex flex-wrap gap-1">
+                              {problems.map((a) => <Pill key={a} tone={anomalyInfo(a).tone} title={anomalyInfo(a).explain}>{anomalyInfo(a).label}</Pill>)}
+                              {row.incident && <Pill tone={incidentStatusInfo(row.incident.status).tone}>Incident: {incidentStatusInfo(row.incident.status).label}</Pill>}
+                              {showAccess && <Pill tone={access.tone} title={access.note ?? undefined}>Access {access.label.toLowerCase()}</Pill>}
+                              {problems.length === 0 && !row.incident && !showAccess && <span className="text-slate-300">—</span>}
+                            </div>
+                          </td>
+                          <td data-label="" className={`${directoryCellClass} xl:text-right`}>
+                            <button type="button" onClick={(e) => { e.stopPropagation(); open(); }} className="h-8 rounded-lg border border-slate-200 px-3 text-xs font-medium text-slate-700 hover:bg-slate-50" aria-label={`Open ${row.name} profile`}>Open</button>
                           </td>
                         </tr>
                       );
@@ -137,8 +153,6 @@ export function PaygRestaurants() {
               </div>
             )}
       {list.data && <Pager meta={list.data.meta} onPage={(p) => update({ ppage: p === 1 ? null : String(p) })} label="PAYG restaurants pages" />}
-
-      <RestaurantBillingDetailSheet businessId={selectedId} onClose={close} />
     </div>
   );
 }

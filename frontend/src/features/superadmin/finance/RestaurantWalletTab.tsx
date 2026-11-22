@@ -14,7 +14,7 @@ import {
 } from '../api/commercialBillingAdminApi';
 import { getFinancePeriodRange } from './financePeriod';
 
-const MODE_LABEL = { prepaid_payg: 'Prepaid PAYG', legacy_weekly: 'Legacy Weekly Billing' } as const;
+const MODE_LABEL = { prepaid_payg: 'Pay-as-you-go', legacy_weekly: 'Weekly billing (retired)' } as const;
 
 export function BillingModeBadge({ mode }: { mode: RestaurantWallet['billing_mode'] }) {
   const prepaid = mode === 'prepaid_payg';
@@ -138,8 +138,11 @@ function WalletPeriodTotals({ businessId, period }: { businessId: string; period
   );
 }
 
-/** Read-only wallet tab: position, top-up history and the wallet ledger. Verification stays in the Wallet Top-ups queue. */
-export function RestaurantWalletTab({ businessId, period }: { businessId: string; period?: ReportingPeriod }) {
+/**
+ * Read-only wallet activity: position, period totals, top-up history and the wallet ledger. Verification stays in Wallets & Top-ups.
+ * `hidePosition` drops the position cards and the model line when the surrounding page already shows them.
+ */
+export function RestaurantWalletTab({ businessId, period, hidePosition = false }: { businessId: string; period?: ReportingPeriod; hidePosition?: boolean }) {
   const [topUpPage, setTopUpPage] = useState(1);
   const [txPage, setTxPage] = useState(1);
   const reportingPeriod = useMemo(() => period ?? getFinancePeriodRange('current'), [period]);
@@ -170,7 +173,7 @@ export function RestaurantWalletTab({ businessId, period }: { businessId: string
 
   return (
     <div className="space-y-6" data-testid="restaurant-wallet-tab">
-      {walletQuery.isLoading ? (
+      {hidePosition ? null : walletQuery.isLoading ? (
         <div className="flex justify-center p-6"><Loader2 className="h-5 w-5 animate-spin text-slate-400" /></div>
       ) : walletQuery.isError || !walletQuery.data ? (
         <ErrorBox message="Failed to load wallet" onRetry={() => walletQuery.refetch()} />
@@ -178,11 +181,6 @@ export function RestaurantWalletTab({ businessId, period }: { businessId: string
         <>
           <div className="flex flex-wrap items-center gap-2">
             <BillingModeBadge mode={walletQuery.data.billing_mode} />
-            {!walletQuery.data.is_prepaid && (
-              <span className="text-xs text-slate-500" data-testid="wallet-legacy-note">
-                This restaurant is billed weekly. Its wallet is not used for fees.
-              </span>
-            )}
           </div>
           <WalletPositionCards wallet={walletQuery.data.wallet} />
         </>
@@ -194,11 +192,11 @@ export function RestaurantWalletTab({ businessId, period }: { businessId: string
         <div className="mb-2 flex items-center justify-between gap-2">
           <h4 className="text-sm font-semibold text-slate-900">Top-up history</h4>
           <Link
-            to={`/admin/finance?section=wallet-topups&business_id=${encodeURIComponent(businessId)}`}
+            to={`/admin/finance?section=wallets&business_id=${encodeURIComponent(businessId)}`}
             className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700 hover:underline"
             data-testid="view-in-wallet-topups"
           >
-            View in Wallet Top-ups <ExternalLink className="h-3 w-3" />
+            View in Wallets & Top-ups <ExternalLink className="h-3 w-3" />
           </Link>
         </div>
         {topUpsQuery.isError ? (
@@ -239,7 +237,7 @@ export function RestaurantWalletTab({ businessId, period }: { businessId: string
           </div>
         )}
         {topUpMeta && <Pager page={topUpMeta.current_page} last={topUpMeta.last_page} onChange={setTopUpPage} />}
-        <p className="mt-2 text-[11px] text-slate-500">Verification and rejection happen in Finance → Wallet Top-ups.</p>
+        <p className="mt-2 text-[11px] text-slate-500">Verification and rejection happen in Finance → Wallets & Top-ups.</p>
       </section>
 
       <section>

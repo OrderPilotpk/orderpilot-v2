@@ -4,7 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { RestaurantBillingDetailSheet } from '../features/superadmin/finance/RestaurantBillingDetailSheet';
+import { RestaurantFinanceProfile } from '../features/superadmin/finance/profile/RestaurantFinanceProfile';
 import {
   commercialBillingAdminApi,
   formatAccountLimitMoney,
@@ -12,17 +12,24 @@ import {
   type BusinessDetailResponse,
 } from '../features/superadmin/api/commercialBillingAdminApi';
 
+vi.mock('../features/superadmin/finance/payg/PrepaidRestaurantPanel', () => {
+  const stub = () => () => null;
+  return { WalletPositionSection: stub(), CommissionTermsCard: stub(), AccessSection: stub(), FeaturesSection: stub(), WhatsAppSection: stub(), ContributionSection: stub(), HistorySection: stub() };
+});
 vi.mock('../features/superadmin/api/commercialBillingAdminApi', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../features/superadmin/api/commercialBillingAdminApi')>();
   return {
     ...actual,
     commercialBillingAdminApi: {
       business: vi.fn(),
+      restaurantWallet: vi.fn(),
+      restaurantWalletTransactions: vi.fn(),
+      restaurantWalletSummary: vi.fn(),
+      walletTopUps: vi.fn(),
       accountLimit: vi.fn(),
       updateAccountLimit: vi.fn(),
       updateRestriction: vi.fn(),
       order: vi.fn(),
-      statement: vi.fn(),
       updateStatus: vi.fn(),
       createPricing: vi.fn(),
       supersedePricing: vi.fn(),
@@ -209,6 +216,7 @@ describe('RestaurantBillingAccountProtection', () => {
     });
 
     mockedApi.business.mockResolvedValue(defaultBusiness);
+    mockedApi.restaurantWallet.mockResolvedValue({ billing_mode: 'prepaid_payg', is_prepaid: true, wallet: { currency: 'PKR', balance_minor: 0, reserved_minor: 0, available_minor: 0 } });
   });
 
   afterEach(() => {
@@ -218,7 +226,8 @@ describe('RestaurantBillingAccountProtection', () => {
     document.body.innerHTML = '';
   });
 
-  const renderSheet = async (initialUrl = '/admin/finance?business_id=biz-1&detail_tab=overview') => {
+  /** The restaurant's profile page: the overview card (position section) and the settings (controls section) are both on it. */
+  const renderSheet = async (_legacyUrl = '') => {
     act(() => {
       root.unmount();
     });
@@ -230,11 +239,11 @@ describe('RestaurantBillingAccountProtection', () => {
     await act(async () => {
       root.render(
         <QueryClientProvider client={queryClient}>
-          <MemoryRouter initialEntries={[initialUrl]}>
+          <MemoryRouter initialEntries={['/admin/finance']}>
             <Routes>
               <Route
                 path="/admin/finance"
-                element={<RestaurantBillingDetailSheet businessId="biz-1" onClose={() => {}} />}
+                element={<RestaurantFinanceProfile businessId="biz-1" />}
               />
             </Routes>
           </MemoryRouter>
@@ -932,7 +941,7 @@ describe('RestaurantBillingAccountProtection', () => {
   });
 
   // N. Overview tab remains mutation-free
-  it('Task 10A.7C2 N: Overview tab displays restricted badge and remains mutation-free', async () => {
+  it('Task 10A.7C2 N: the position section displays the restricted badge and remains mutation-free', async () => {
     mockedApi.accountLimit.mockResolvedValue(restrictedLimitExceededPayload);
 
     await renderSheet('/admin/finance?business_id=biz-1&detail_tab=overview');
@@ -940,7 +949,9 @@ describe('RestaurantBillingAccountProtection', () => {
     expect(document.querySelector('[data-testid="overview-restricted-badge"]')?.textContent).toContain(
       'Ordering Restricted'
     );
-    expect(document.querySelector('[data-testid="restrict-orders-button"]')).toBeNull();
-    expect(document.querySelector('[data-testid="restore-orders-button"]')).toBeNull();
+    // The position section is read-only; the controls section further down the page owns the restrict/restore actions.
+    const position = document.getElementById('position')!;
+    expect(position.querySelector('[data-testid="restrict-orders-button"]')).toBeNull();
+    expect(position.querySelector('[data-testid="restore-orders-button"]')).toBeNull();
   });
 });

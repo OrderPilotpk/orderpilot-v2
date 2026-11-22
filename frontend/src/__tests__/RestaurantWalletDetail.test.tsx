@@ -1,12 +1,22 @@
 // @vitest-environment jsdom
-import { act } from 'react';
+import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { RestaurantBillingDetailSheet } from '../features/superadmin/finance/RestaurantBillingDetailSheet';
+import { RestaurantFinanceProfile } from '../features/superadmin/finance/profile/RestaurantFinanceProfile';
+import { RestaurantWalletTab } from '../features/superadmin/finance/RestaurantWalletTab';
+import { getFinancePeriodRange } from '../features/superadmin/finance/financePeriod';
 import { commercialBillingAdminApi } from '../features/superadmin/api/commercialBillingAdminApi';
 
+// The pay-as-you-go read-model sections are covered by phase9SuperAdminPayg.
+vi.mock('../features/superadmin/finance/payg/PrepaidRestaurantPanel', () => {
+  const stub = (id: string) => () => <div data-testid={`stub-${id}`} />;
+  return {
+    WalletPositionSection: stub('position'), CommissionTermsCard: stub('terms'), AccessSection: stub('access'), FeaturesSection: stub('features'),
+    WhatsAppSection: stub('whatsapp'), ContributionSection: stub('contribution'), HistorySection: stub('history'),
+  };
+});
 vi.mock('../features/superadmin/api/commercialBillingAdminApi', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../features/superadmin/api/commercialBillingAdminApi')>();
   return {
@@ -18,8 +28,6 @@ vi.mock('../features/superadmin/api/commercialBillingAdminApi', async (importOri
       restaurantWalletTransactions: vi.fn(),
       restaurantWalletSummary: vi.fn(),
       walletTopUps: vi.fn(),
-      statements: vi.fn(),
-      payments: vi.fn(),
       orders: vi.fn(),
     },
   };
@@ -62,7 +70,7 @@ const legacy = {
   wallet: { currency: 'PKR', balance_minor: 0, reserved_minor: 0, available_minor: 0 },
 };
 
-describe('Restaurant billing detail: wallet visibility', () => {
+describe('Restaurant financial profile: wallet visibility', () => {
   let container: HTMLDivElement;
   let root: Root;
 
@@ -90,8 +98,6 @@ describe('Restaurant billing detail: wallet visibility', () => {
       over_limit_minor: null,
       other_currency_exposure: [],
     } as never);
-    api.statements.mockResolvedValue({ data: [], meta: meta(0) } as never);
-    api.payments.mockResolvedValue({ data: [], meta: meta(0) } as never);
     api.orders.mockResolvedValue({ data: [], meta: meta(0) } as never);
     api.walletTopUps.mockResolvedValue({ data: [], meta: meta(0) });
     api.restaurantWalletTransactions.mockResolvedValue({ data: [], meta: meta(0) });
@@ -103,15 +109,13 @@ describe('Restaurant billing detail: wallet visibility', () => {
     container.remove();
   });
 
-  const render = async (tab = 'overview', extra = '') => {
+  const mount = async (element: React.ReactElement, url = '/admin/finance/restaurants/biz-1') => {
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
     await act(async () => {
       root.render(
         <QueryClientProvider client={queryClient}>
-          <MemoryRouter initialEntries={[`/admin/finance?detail_tab=${tab}${extra}`]}>
-            <Routes>
-              <Route path="/admin/finance" element={<RestaurantBillingDetailSheet businessId="biz-1" onClose={() => {}} />} />
-            </Routes>
+          <MemoryRouter initialEntries={[url]}>
+            <Routes><Route path="*" element={element} /></Routes>
           </MemoryRouter>
         </QueryClientProvider>,
       );
@@ -122,47 +126,57 @@ describe('Restaurant billing detail: wallet visibility', () => {
       });
     }
   };
+  const renderProfile = () => mount(<RestaurantFinanceProfile businessId="biz-1" />);
+  /** The wallet activity list as the profile's Activity section shows it (and with its own position cards). */
+  const renderWallet = (period?: ReturnType<typeof getFinancePeriodRange>) => mount(<RestaurantWalletTab businessId="biz-1" period={period} />);
+  const clickByText = async (label: string) => {
+    const el = [...document.querySelectorAll('button')].find((b) => b.textContent?.includes(label));
+    expect(el, label).toBeDefined();
+    await act(async () => { (el as HTMLButtonElement).click(); });
+    for (let i = 0; i < 4; i++) await act(async () => { await new Promise((r) => setTimeout(r, 20)); });
+  };
 
-  it('shows Prepaid PAYG and the wallet position on the overview, and keeps every existing tab', async () => {
+  it('shows Pay-as-you-go with the page sections of the profile, not tabs', async () => {
     api.restaurantWallet.mockResolvedValue(prepaid);
-    await render('overview');
+    await renderProfile();
 
-    expect(byId('billing-mode-badge')).toBe('Prepaid PAYG');
-    expect(byId('wallet-balance')).toContain('PKR 9,700');
-    expect(byId('wallet-reserved')).toContain('PKR 400');
-    expect(byId('wallet-available')).toContain('PKR 9,300');
-    for (const label of ['Overview', 'Orders', 'Weekly Bills', 'Payments', 'Wallet', 'Settings']) {
-      expect(text()).toContain(label);
-    }
+    expect(byId('billing-mode-badge')).toBe('Pay-as-you-go');
+    expect(document.querySelector('[data-testid="stub-position"]')).not.toBeNull(); // the ledger-explained wallet
+    expect(document.querySelector('[data-testid="stub-terms"]')).not.toBeNull(); // the commission terms
+    for (const id of ['position', 'pricing', 'activity', 'whatsapp', 'controls', 'history']) expect(document.getElementById(id), id).not.toBeNull();
+    expect(document.querySelector('[role="tablist"]')).toBeNull();
+    expect(document.querySelector('[data-testid="profile-anchors"]')?.textContent).toContain('Financial position');
   });
 
-  it('shows Legacy Weekly Billing without the prepaid wallet cards', async () => {
+  it('shows a restaurant that is not on pay-as-you-go only its identity and a plain retirement sentence, with no wallet, pricing or controls', async () => {
     api.restaurantWallet.mockResolvedValue(legacy);
-    await render('overview');
+    await renderProfile();
 
-    expect(byId('billing-mode-badge')).toBe('Legacy Weekly Billing');
-    expect(document.querySelector('[data-testid="overview-wallet-position"]')).toBeNull();
+    expect(byId('profile-name')).toBe('Karachi Biryani');
+    expect(byId('weekly-billing-retired')).toContain('Weekly billing has been retired');
+    // None of the financial sections, controls or reads of the profile are present.
+    for (const id of ['position', 'pricing', 'activity', 'whatsapp', 'controls', 'history']) expect(document.getElementById(id), id).toBeNull();
+    for (const id of ['stub-position', 'stub-terms', 'detail-amount-due', 'wallet-position', 'restaurant-wallet-tab']) expect(document.querySelector(`[data-testid="${id}"]`), id).toBeNull();
+    expect(document.querySelector('button')).toBeNull();
+    expect(text()).not.toMatch(/Change Fee Rate|Pause Billing|Account Limit|Weekly bills\b/);
+    expect(api.restaurantWalletTransactions).not.toHaveBeenCalled();
+    expect(api.accountLimit).toHaveBeenCalledTimes(1); // read once with the profile data, never offered as a control
   });
 
-  it('keeps historical weekly bills and payments reachable for a converted (prepaid) restaurant', async () => {
-    api.restaurantWallet.mockResolvedValue(prepaid);
-    api.statements.mockResolvedValue({
-      data: [{
-        id: 'st-1', statement_number: 'ST-OLD-1', period: { start: '2026-08-01T00:00:00Z', end: '2026-08-08T00:00:00Z' },
-        statement_status: 'finalized', collection_status: 'paid', billable_orders: 3,
-        eligible_order_value: { minor: 1000, formatted: 'Rs. 10.00', currency: 'PKR' }, gross_fee: { minor: 100, formatted: 'Rs. 1.00', currency: 'PKR' },
-        final_payable: { minor: 100, formatted: 'Rs. 1.00', currency: 'PKR' }, settled: { minor: 100, formatted: 'Rs. 1.00', currency: 'PKR' },
-        outstanding: { minor: 0, formatted: 'Rs. 0.00', currency: 'PKR' }, due_at: '2026-08-15T00:00:00Z', currency: 'PKR',
-      }],
-      meta: meta(1),
-    } as never);
-    await render('bills');
-    expect(text()).toContain('ST-OLD-1');
+  it('shows no financial figures or controls when the billing model cannot be read, and offers a retry', async () => {
+    api.restaurantWallet.mockRejectedValue(new Error('boom'));
+    await renderProfile();
 
-    act(() => root.unmount());
-    root = createRoot(container);
-    await render('payments');
-    expect(text()).toContain('No payment claims submitted for this restaurant yet.');
+    expect(byId('model-unknown')).toContain('billing model could not be read');
+    expect(document.getElementById('controls')).toBeNull();
+    expect([...document.querySelectorAll('button')].map((b) => b.textContent?.trim())).toEqual(['Retry']);
+  });
+
+  it('has no earlier weekly bills or payments group on a pay-as-you-go restaurant', async () => {
+    api.restaurantWallet.mockResolvedValue(prepaid);
+    await renderProfile();
+    expect(document.querySelector('[data-testid="activity-legacy-history"]')).toBeNull();
+    expect(text()).not.toMatch(/Earlier weekly bills|weekly bills and payments/i);
   });
 
   it('Wallet tab lists top-ups in every status and wallet transactions with references', async () => {
@@ -186,7 +200,7 @@ describe('Restaurant billing detail: wallet visibility', () => {
       ] as never,
       meta: meta(5),
     });
-    await render('wallet');
+    await renderWallet();
 
     expect(api.walletTopUps).toHaveBeenCalledWith(expect.objectContaining({ business_id: 'biz-1' }));
     const topUps = byId('wallet-topups-table');
@@ -205,29 +219,28 @@ describe('Restaurant billing detail: wallet visibility', () => {
 
   it('Wallet tab shows empty states for a restaurant with no wallet activity', async () => {
     api.restaurantWallet.mockResolvedValue({ ...prepaid, wallet: { currency: 'PKR', balance_minor: 0, reserved_minor: 0, available_minor: 0 } });
-    await render('wallet');
+    await renderWallet();
 
     expect(text()).toContain('No top-ups yet for this restaurant.');
     expect(text()).toContain('No wallet transactions yet.');
     expect(byId('wallet-balance')).toContain('PKR 0');
   });
 
-  it('Wallet tab shows the legacy note and surfaces history load errors independently', async () => {
-    api.restaurantWallet.mockResolvedValue(legacy);
+  it('Wallet tab surfaces history load errors independently', async () => {
+    api.restaurantWallet.mockResolvedValue(prepaid);
     api.walletTopUps.mockRejectedValue(new Error('boom'));
     api.restaurantWalletTransactions.mockRejectedValue(new Error('boom'));
-    await render('wallet');
+    await renderWallet();
 
-    expect(byId('wallet-legacy-note')).toContain('billed weekly');
     expect(text()).toContain('Failed to load top-ups');
     expect(text()).toContain('Failed to load wallet transactions');
-    expect(byId('wallet-balance')).toContain('PKR 0');
+    expect(byId('wallet-balance')).toContain('PKR 970000'.replace('970000', '9,700'));
   });
 
   it('Wallet tab shows period totals for the Restaurant Billing period from the URL, beside the live position', async () => {
     api.restaurantWallet.mockResolvedValue(prepaid);
     api.restaurantWalletSummary.mockResolvedValue(periodSummary(120000, 4500));
-    await render('wallet', '&section=restaurants&business_id=biz-1&period=custom&start=2026-10-01&end=2026-10-31');
+    await renderWallet(getFinancePeriodRange('custom', '2026-10-01', '2026-10-31'));
 
     // The custom range is inclusive of its end day, so the API gets the exclusive UTC end of 1 Nov.
     expect(api.restaurantWalletSummary).toHaveBeenCalledWith('biz-1', {
@@ -248,7 +261,7 @@ describe('Restaurant billing detail: wallet visibility', () => {
 
   it('Wallet tab period totals default to the current UTC month and show an empty note when nothing was posted', async () => {
     api.restaurantWallet.mockResolvedValue(prepaid);
-    await render('wallet');
+    await renderWallet();
 
     const now = new Date();
     const start = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1)).toISOString();
@@ -261,7 +274,7 @@ describe('Restaurant billing detail: wallet visibility', () => {
   it('Wallet tab shows negative period totals as they are (a later reversal), never clamped', async () => {
     api.restaurantWallet.mockResolvedValue(prepaid);
     api.restaurantWalletSummary.mockResolvedValue(periodSummary(-100000, -3000));
-    await render('wallet');
+    await renderWallet();
     expect(byId('wallet-period-topups')).toContain('-Rs. 1000.00');
     expect(byId('wallet-period-commissions')).toContain('-Rs. 30.00');
     expect(document.querySelector('[data-testid="wallet-period-empty"]')).toBeNull();
@@ -270,7 +283,7 @@ describe('Restaurant billing detail: wallet visibility', () => {
   it('Wallet tab shows a period totals error with retry, independently of the live position', async () => {
     api.restaurantWallet.mockResolvedValue(prepaid);
     api.restaurantWalletSummary.mockRejectedValueOnce(new Error('boom')).mockResolvedValue(periodSummary(5000, 0));
-    await render('wallet');
+    await renderWallet();
 
     expect(text()).toContain('Failed to load period totals');
     expect(byId('wallet-balance')).toContain('PKR 9,700');
@@ -282,7 +295,7 @@ describe('Restaurant billing detail: wallet visibility', () => {
 
   it('Wallet tab shows an error when the wallet summary cannot be loaded', async () => {
     api.restaurantWallet.mockRejectedValue(new Error('boom'));
-    await render('wallet');
+    await renderWallet();
     expect(text()).toContain('Failed to load wallet');
   });
 });

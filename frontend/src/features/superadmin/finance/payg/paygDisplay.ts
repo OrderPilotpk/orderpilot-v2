@@ -99,6 +99,19 @@ export function termsText(terms: CommissionTerms | null): string {
   return `${formatRate(terms.rate_basis_points)} on ${basis} (${bounds})`;
 }
 
+/** Where a set of commission terms came from, in plain words. Unknown codes are shown as given, never guessed. */
+export function termsSourceLabel(source: string | null | undefined): string {
+  return ({ payg_trial: 'Free trial terms', payg_global: 'Platform PAYG terms', payg_override: 'Restaurant-specific terms' } as Record<string, string>)[source ?? ''] ?? (source ? source.replace(/_/g, ' ') : 'Source not recorded');
+}
+
+/** Effective window of a terms record, exactly as the server reported it. */
+export function termsWindow(terms: CommissionTerms | null): string {
+  if (!terms) return '';
+  const from = terms.effective_from ? `from ${terms.effective_from.slice(0, 10)}` : 'from the start';
+  const until = terms.effective_until ? ` until ${terms.effective_until.slice(0, 10)}` : ', no end date';
+  return `${from}${until}`;
+}
+
 export const LEDGER_TYPE_LABEL: Record<string, string> = {
   credit: 'Top-up credit', debit: 'Charge', reservation: 'Hold', reservation_adjustment: 'Hold changed', release: 'Hold released', reversal: 'Reversal',
 };
@@ -118,10 +131,39 @@ export const ENTITLEMENT_LABEL: Record<string, { label: string; tone: Tone }> = 
   unavailable: { label: 'Not available yet', tone: 'neutral' },
 };
 
-/** Meta billing-owner codes in plain words. */
+/**
+ * Meta billing-owner codes in plain words. These are what a SuperAdmin RECORDED; OrderPilot cannot independently verify who
+ * Meta actually bills, so nothing here claims verified direct billing.
+ */
 export function ownerLabel(owner: string): string {
-  return ({ restaurant_direct: 'Restaurant (Meta bills it directly)', orderpilot: 'OrderPilot', unknown: 'Not confirmed' } as Record<string, string>)[owner] ?? owner;
+  return ({ restaurant_direct: 'Recorded as billed to the restaurant', orderpilot: 'Recorded as billed to OrderPilot', unknown: 'Not confirmed' } as Record<string, string>)[owner] ?? owner;
 }
 
 /** Decimal-string amounts from the API are shown as given (never parsed to floating point). */
-export const shownDecimal = (value: string): string => (value === '' ? '0' : value);
+export const shownDecimal = (value: string): string => {
+  if (value === '') return '0';
+  if (!/^-?\d+\.\d+$/.test(value)) return value;
+  // Trailing zeros of a server decimal are noise ("0.000000000000"); keep at least two decimals. String-only, never floating point.
+  const [whole, fraction] = value.split('.');
+  return `${whole}.${fraction.replace(/0+$/, '').padEnd(2, '0')}`;
+};
+
+/** Evidence-coverage status of a WhatsApp usage period, in admin wording. Unknown statuses fail closed (not usable). */
+export function waCoverageInfo(status: string): { label: string; tone: Tone; usable: boolean; explain: string } {
+  switch (status) {
+    case 'complete': return { label: 'Complete evidence', tone: 'ok', usable: true, explain: 'The period has ended and Meta billing evidence covers all of it. Still an estimate, not an invoice.' };
+    case 'period_in_progress': return { label: 'Month in progress', tone: 'info', usable: true, explain: 'Observed to date. Later deliveries and status updates will add usage.' };
+    case 'before_first_retained_evidence': return { label: 'Partial: before first evidence', tone: 'warn', usable: true, explain: 'The period starts before the oldest retained evidence, so the figures can be low.' };
+    case 'out_of_retention': return { label: 'Partial: outside retention', tone: 'warn', usable: true, explain: 'Part of the evidence may have been pruned, so the figures can be low.' };
+    case 'no_evidence': return { label: 'No evidence captured yet', tone: 'neutral', usable: false, explain: 'Nothing has been captured, so no usage can be shown. This is not zero usage.' };
+    case 'capture_disabled': return { label: 'Capture is off', tone: 'danger', usable: false, explain: 'Meta billing capture is disabled, so usage cannot be complete. Any figures shown are partial, not a total.' };
+    default: return { label: 'Coverage unknown', tone: 'neutral', usable: false, explain: 'The server reported a coverage state this screen does not know.' };
+  }
+}
+
+/** UTC calendar month [start, end) for an offset from the current UTC month (0 = current, -1 = previous). */
+export function utcMonthPeriod(offset: number, now: Date = new Date()): { start: string; end: string; label: string } {
+  const start = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + offset, 1));
+  const end = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + offset + 1, 1));
+  return { start: start.toISOString(), end: end.toISOString(), label: start.toLocaleString('en-GB', { month: 'long', year: 'numeric', timeZone: 'UTC' }) };
+}

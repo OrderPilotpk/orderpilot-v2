@@ -20,18 +20,17 @@ describe('Finance workspace foundation', () => {
     expect(sidebar).toContain('AI Monitoring');
   });
 
-  it('has seven URL-controlled sections (including Wallet Top-ups and, since Phase 9, PAYG) with a safe overview fallback', () => {
-    expect(financePage).toContain("['overview', 'restaurants', 'payments', 'wallet-topups', 'payg', 'costs', 'setup']");
-    expect(financePage).toContain("'wallet-topups': 'Wallet Top-ups'");
-    expect(financePage).toContain('<TabsContent value="wallet-topups"><FinanceWalletTopUps /></TabsContent>');
-    expect(financePage).toContain('<TabsContent value="payg"><PaygControl /></TabsContent>');
-    // The weekly Payments section is still its own, separate tab.
-    expect(financePage).toContain('<TabsContent value="payments"><FinancePayments /></TabsContent>');
+  it('has seven single-level destinations, with a safe overview fallback and redirects for old links', () => {
+    expect(financePage).toContain('<FinanceNav active={section} />');
+    expect(financePage).toContain('resolveFinanceRedirect(searchParams)');
+    expect(financePage).toContain("section === 'wallets' && <FinanceWalletTopUps />");
+    // Weekly billing is retired: no legacy destination, component or import remains on the page.
+    expect(financePage).not.toMatch(/legacy/i);
+    expect(financePage).not.toContain('FinanceLegacy');
+    expect(financePage).toContain("section === 'whatsapp' && <FinanceWhatsApp />");
     expect(financePage).toContain(": 'overview'");
-    expect(financePage).toContain('value={activeSection}');
-    // Switching sections starts from the section alone; only a restaurant filter between claim queues is carried over.
-    expect(financePage).toContain("new URLSearchParams({ section: to })");
-    expect(financePage).toContain("restaurantScopedSections: readonly FinanceSection[] = ['payments', 'wallet-topups']");
-    expect(financePage).toContain('setSearchParams(financeSectionParams(searchParams, activeSection, section as FinanceSection))');
+    // No tab bar and no nested PAYG control any more.
+    expect(financePage).not.toContain('TabsList');
+    expect(financePage).not.toContain('PaygControl');
   });
 });
