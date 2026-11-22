@@ -40,13 +40,13 @@ export function ConfirmModal({
 
   return (
     <Dialog open={isOpen} onOpenChange={(open) => !open && !isLoading && onClose()}>
-      <DialogContent className="max-w-md p-6 rounded-2xl border-brand-border">
+      <DialogContent className="max-w-md p-6">
         <div className="flex items-start gap-4">
           <div
-            className={`w-11 h-11 rounded-2xl flex items-center justify-center shrink-0 ${
+            className={`h-11 w-11 rounded-lg flex items-center justify-center shrink-0 ${
               variant === 'danger'
-                ? 'bg-rose-100 text-rose-600'
-                : 'bg-amber-100 text-amber-600'
+                ? 'bg-danger-soft text-danger'
+                : 'bg-warning-soft text-warning'
             }`}
           >
             {variant === 'danger' ? (
@@ -56,22 +56,22 @@ export function ConfirmModal({
             )}
           </div>
           <div className="space-y-1.5 flex-1">
-            <DialogTitle className="text-base font-bold text-brand-navy">
+            <DialogTitle className="text-base font-semibold text-ink">
               {title}
             </DialogTitle>
-            <DialogDescription className="text-xs text-brand-muted leading-relaxed">
+            <DialogDescription className="text-sm text-ink-muted leading-relaxed">
               {description}
             </DialogDescription>
           </div>
         </div>
 
-        <DialogFooter className="mt-6 flex items-center justify-end gap-2 pt-4 border-t border-brand-border/60">
+        <DialogFooter className="mt-6 flex items-center justify-end gap-2 border-t border-line pt-4">
           <Button
             type="button"
             variant="outline"
             onClick={onClose}
             disabled={isLoading}
-            className="text-xs font-semibold"
+            className="font-semibold"
           >
             {cancelText}
           </Button>
@@ -79,11 +79,8 @@ export function ConfirmModal({
             type="button"
             onClick={handleConfirm}
             disabled={isLoading}
-            className={`text-xs font-bold gap-1.5 text-white ${
-              variant === 'danger'
-                ? 'bg-rose-600 hover:bg-rose-700'
-                : 'bg-brand-primary hover:bg-brand-primary/90'
-            }`}
+            variant={variant === 'danger' ? 'destructive' : 'default'}
+            className="gap-1.5 font-semibold"
           >
             {isLoading ? (
               <>

@@ -175,23 +175,23 @@ export function OrderBoardCard({
           {canVerify ? (
             <>
               <button type="button" disabled={busy || !actions.onVerifyPayment} onClick={actions.onVerifyPayment}
-                className="inline-flex h-8 flex-1 items-center justify-center gap-1 rounded-lg bg-[#16A34A] px-2.5 text-xs font-bold text-white hover:bg-[#15803D] disabled:opacity-50">
+                className="inline-flex h-11 flex-1 items-center justify-center gap-1 rounded-lg bg-accent px-2.5 text-sm font-semibold text-accent-on hover:bg-accent-strong disabled:opacity-50 sm:h-9">
                 <CheckCircle2 className="h-3.5 w-3.5" />Verify
               </button>
               <button type="button" disabled={busy || !actions.onRejectPayment} onClick={actions.onRejectPayment}
-                className="inline-flex h-8 items-center justify-center rounded-lg border border-rose-200 bg-white px-2.5 text-xs font-bold text-rose-700 hover:bg-rose-50 disabled:opacity-50">
+                className="inline-flex h-11 items-center justify-center rounded-lg border border-danger/40 bg-paper px-2.5 text-sm font-semibold text-danger hover:bg-danger-soft disabled:opacity-50 sm:h-9">
                 Reject
               </button>
             </>
           ) : next ? (
             <>
               <button type="button" disabled={busy || !actions.onAdvance} onClick={actions.onAdvance} aria-label={next.label}
-                className="inline-flex h-8 flex-1 items-center justify-center gap-1.5 rounded-lg bg-slate-900 px-2.5 text-xs font-bold text-white hover:bg-slate-800 disabled:opacity-50">
+                className="inline-flex h-11 flex-1 items-center justify-center gap-1.5 rounded-lg bg-accent px-2.5 text-sm font-semibold text-accent-on hover:bg-accent-strong disabled:opacity-50 sm:h-9">
                 {next.label}<ArrowRight className="h-3.5 w-3.5" />
               </button>
               {next.key === 'start_preparing' && actions.onSkipToReady && (
                 <button type="button" disabled={busy} onClick={actions.onSkipToReady} aria-label="Skip to ready" title="Skip to Ready (start preparing and mark ready together)"
-                  className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 disabled:opacity-50">
+                  className="inline-flex h-11 w-11 items-center justify-center rounded-lg border border-line-strong bg-paper text-ink-muted hover:bg-counter disabled:opacity-50 sm:h-9 sm:w-9">
                   <FastForward className="h-3.5 w-3.5" />
                 </button>
               )}

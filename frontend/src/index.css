@@ -2,59 +2,169 @@
 @tailwind components;
 @tailwind utilities;
 
+/*
+ * OrderPilot design tokens (dashboard).
+ *
+ * Identity: a restaurant counter. Ink on paper, one action colour, flat bordered surfaces, and the order drawn as a kitchen chit.
+ * Every colour exists twice: `--name` is the documented hex, `--name-rgb` is the same colour as space separated channels so Tailwind
+ * can still apply opacity modifiers (`bg-accent/10`). applyTheme() in lib/theme.ts rewrites both together. Never edit one without the other.
+ * docs/design/TOKEN_MIGRATION.md lists how the old classes map onto these.
+ */
+@layer base {
+  :root {
+    --ink: #12202B;            --ink-rgb: 18 32 43;
+    --ink-muted: #4B5B68;      --ink-muted-rgb: 75 91 104;
+    --ink-subtle: #6B7B88;     --ink-subtle-rgb: 107 123 136;
+    --paper: #FFFFFF;          --paper-rgb: 255 255 255;
+    --counter: #F3F5F4;        --counter-rgb: 243 245 244;
+    --line: #DDE3E1;           --line-rgb: 221 227 225;
+    --line-strong: #C3CCC9;    --line-strong-rgb: 195 204 201;
+
+    --accent: #15803D;         --accent-rgb: 21 128 61;
+    --accent-strong: #116A32;  --accent-strong-rgb: 17 106 50;
+    --accent-soft: #E6F4EA;    --accent-soft-rgb: 230 244 234;
+    --on-accent: #FFFFFF;      --on-accent-rgb: 255 255 255;
+
+    --danger: #B42318;         --danger-rgb: 180 35 24;
+    --danger-soft: #FDECEA;    --danger-soft-rgb: 253 236 234;
+    --warning: #B54708;        --warning-rgb: 181 71 8;
+    --warning-soft: #FEF3E2;   --warning-soft-rgb: 254 243 226;
+    --success: #1D7A4F;        --success-rgb: 29 122 79;
+    --success-soft: #E3F3EA;   --success-soft-rgb: 227 243 234;
+
+    /* Only two corner radii exist. A theme may swap the pair (sharp / soft / round). */
+    --radius-control: 8px;
+    --radius-surface: 12px;
+
+    /* Overlays only (menus, dialogs, popovers). Ordinary surfaces use a 1px --line border and no shadow. */
+    --shadow-raised: 0 1px 2px rgba(18, 32, 43, 0.08), 0 4px 12px rgba(18, 32, 43, 0.06);
+
+    --font-sans: 'Public Sans', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+
+    /* shadcn-style names some components read. They point at the tokens above. */
+    --background: var(--counter);
+    --foreground: var(--ink);
+    --card: var(--paper);
+    --card-foreground: var(--ink);
+    --popover: var(--paper);
+    --popover-foreground: var(--ink);
+    --primary: var(--accent);
+    --primary-foreground: var(--on-accent);
+    --secondary: var(--counter);
+    --secondary-foreground: var(--ink);
+    --muted: var(--counter);
+    --muted-foreground: var(--ink-muted);
+    --accent-foreground: var(--accent);
+    --destructive: var(--danger);
+    --destructive-foreground: #FFFFFF;
+    --border: var(--line);
+    --input: var(--line-strong);
+    --ring: var(--accent);
+    --radius: var(--radius-surface);
+  }
+
+  * {
+    @apply border-line;
+  }
+
+  html {
+    font-family: var(--font-sans);
+  }
+
+  body {
+    @apply bg-counter text-ink antialiased selection:bg-accent-soft selection:text-accent-strong;
+    font-family: var(--font-sans);
+    font-size: 0.875rem;
+    line-height: 1.5;
+    font-feature-settings: "rlig" 1, "calt" 1;
+  }
+
+  /* Amounts and counts line up in columns. */
+  table {
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* One visible focus ring everywhere: 2px accent, 2px offset. Components may add their own, never remove it. */
+  :focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      scroll-behavior: auto !important;
+      transition-duration: 0.01ms !important;
+    }
+  }
+
+  /*
+   * Phones: a finger is the pointer. Every control is at least 44px tall and text fields are 16px so the browser does not zoom
+   * in on focus. A dense place opts out with data-compact (never below 36px) instead of silently shrinking.
+   */
+  @media (max-width: 639px) {
+    button:not([data-compact]):not([role="switch"]):not([role="checkbox"]),
+    [role="button"]:not([data-compact]),
+    [role="tab"]:not([data-compact]),
+    select:not([data-compact]),
+    summary:not([data-compact]) {
+      min-height: 44px;
+    }
+    input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([data-compact]) {
+      min-height: 44px;
+    }
+    input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+    select,
+    textarea {
+      font-size: 16px;
+    }
+    /* A switch or checkbox keeps its drawn size; a 44px area around it takes the tap. */
+    [role="switch"],
+    [role="checkbox"] {
+      position: relative;
+    }
+    [role="switch"]::after,
+    [role="checkbox"]::after {
+      content: '';
+      position: absolute;
+      inset: -10px;
+    }
+  }
+}
+
 @layer components {
+  /* Text field / select used by forms that do not use <Input>. */
   .control {
-    @apply mt-0.5 h-11 w-full min-w-0 rounded-xl border border-brand-border bg-white px-3.5 text-sm font-medium text-brand-navy shadow-sm outline-none transition;
+    @apply mt-0.5 h-11 w-full min-w-0 rounded-lg border border-line-strong bg-paper px-3.5 text-base font-medium text-ink outline-none transition-colors sm:text-sm;
   }
 
   .control::placeholder {
-    @apply font-normal text-brand-muted;
+    @apply font-normal text-ink-subtle;
   }
 
   .control:hover {
-    @apply border-slate-300;
+    @apply border-ink-subtle;
   }
 
   .control:focus {
-    @apply border-brand-primary ring-4 ring-brand-primary/10;
+    @apply border-accent ring-2 ring-accent/20;
   }
 
   select.control {
     @apply cursor-pointer appearance-none bg-[linear-gradient(45deg,transparent_50%,#64748b_50%),linear-gradient(135deg,#64748b_50%,transparent_50%)] bg-[position:calc(100%-18px)_18px,calc(100%-13px)_18px] bg-[length:5px_5px,5px_5px] bg-no-repeat pr-10;
   }
-}
 
-@layer base {
-  :root {
-    --background: #F8FAF9;
-    --foreground: #1E293B;
-    --card: #FFFFFF;
-    --card-foreground: #081D2A;
-    --popover: #FFFFFF;
-    --popover-foreground: #081D2A;
-    --primary: #16A34A;
-    --primary-foreground: #FFFFFF;
-    --secondary: #F0F3F1;
-    --secondary-foreground: #081D2A;
-    --muted: #F1F5F3;
-    --muted-foreground: #667085;
-    --accent: #E8F5EE;
-    --accent-foreground: #16A34A;
-    --destructive: #EF4444;
-    --destructive-foreground: #FFFFFF;
-    --border: #E5E7EB;
-    --input: #E5E7EB;
-    --ring: #16A34A;
-    --radius: 0.75rem;
-  }
-
-  * {
-    @apply border-brand-border;
-  }
-
-  body {
-    @apply bg-brand-bg text-brand-slate antialiased selection:bg-brand-primary-light selection:text-brand-primary-hover;
-    font-feature-settings: "rlig" 1, "calt" 1;
+  /* The order as a kitchen chit: flat paper, a ruled border and a perforated top edge. Use it where an order is the subject. */
+  .chit {
+    @apply relative rounded-xl border border-line bg-paper;
+    background-image: linear-gradient(to right, var(--line-strong) 50%, transparent 50%);
+    background-size: 8px 1px;
+    background-repeat: repeat-x;
+    background-position: 0 10px;
+    padding-top: 1.5rem;
   }
 }
 
@@ -77,7 +187,7 @@
 }
 
 ::-webkit-scrollbar-thumb {
-  background: #CBD5E1;
+  background: var(--line-strong);
   border-radius: 9999px;
 }
 
@@ -91,7 +201,7 @@
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: #94A3B8;
+  background: var(--ink-subtle);
 }
 
 /* Hide scrollbar while keeping full scroll functionality */
@@ -129,4 +239,3 @@
     opacity: 1 !important;
   }
 }
-

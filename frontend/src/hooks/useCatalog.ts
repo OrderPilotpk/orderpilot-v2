@@ -3,6 +3,12 @@ import { catalogApi } from '../api/catalog.api';
 import { MenuItem } from '../types';
 import { useWorkspaceStore } from '../store/workspace.store';
 
+// One shared empty array per kind. `data ?? []` would build a NEW array on every render while the data is loading or failed, and
+// MenuItemForm re-runs its reset effect (which sets state) whenever `categories` or `items` change identity: a render loop.
+const NO_ITEMS: MenuItem[] = [];
+type CategoryList = Awaited<ReturnType<typeof catalogApi.getCategories>>;
+const NO_CATEGORIES: CategoryList = [];
+
 export function useCatalog() {
   const queryClient = useQueryClient();
   const businessId = useWorkspaceStore((s) => s.currentWorkspace?.id || '');
@@ -98,8 +104,8 @@ export function useCatalog() {
   });
 
   return {
-    items: menuQuery.data ?? [],
-    categories: categoriesQuery.data ?? [],
+    items: menuQuery.data ?? NO_ITEMS,
+    categories: categoriesQuery.data ?? NO_CATEGORIES,
     isLoading: menuQuery.isLoading || categoriesQuery.isLoading,
     isError: menuQuery.isError || categoriesQuery.isError,
     error: menuQuery.error || categoriesQuery.error,

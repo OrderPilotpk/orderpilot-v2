@@ -2,29 +2,29 @@ import * as React from 'react';
 import { cva, type VariantProps } from 'class-variance-authority';
 import { cn } from '../../lib/utils';
 
+/**
+ * A status label has four tones: neutral, success, warning, danger. Soft background, strong text, sentence case.
+ * `default`, `info`, `secondary` and `outline` are deprecated aliases that resolve to the neutral tone, so old call sites keep working.
+ */
+const neutral = 'border border-line bg-counter text-ink';
+
 const badgeVariants = cva(
-  'inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-semibold transition-colors focus:outline-none focus:ring-2 focus:ring-offset-2',
+  'inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-semibold transition-colors',
   {
     variants: {
       variant: {
-        default:
-          'bg-brand-primary/10 text-brand-primary border border-brand-primary/20',
-        success:
-          'bg-status-success-bg text-status-success-text border border-status-success/20',
-        warning:
-          'bg-status-warning-bg text-status-warning-text border border-status-warning/20',
-        danger:
-          'bg-status-danger-bg text-status-danger-text border border-status-danger/20',
-        info:
-          'bg-status-info-bg text-status-info-text border border-status-info/20',
-        secondary:
-          'bg-brand-bg text-brand-slate border border-brand-border',
-        outline:
-          'text-brand-slate border border-brand-border bg-white',
+        neutral,
+        default: neutral,
+        info: neutral,
+        secondary: neutral,
+        outline: 'border border-line-strong bg-paper text-ink',
+        success: 'border border-success/20 bg-success-soft text-success',
+        warning: 'border border-warning/20 bg-warning-soft text-warning',
+        danger: 'border border-danger/20 bg-danger-soft text-danger',
       },
     },
     defaultVariants: {
-      variant: 'default',
+      variant: 'neutral',
     },
   }
 );

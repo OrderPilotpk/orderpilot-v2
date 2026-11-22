@@ -21,7 +21,7 @@ export function Topbar() {
       return (
         <Link
           to="/settings"
-          className="flex items-center gap-2 px-3 py-1.5 rounded-full bg-status-success-bg border border-status-success/20 text-status-success-text text-xs font-semibold hover:bg-emerald-100/60 transition-colors"
+          className="flex items-center gap-2 px-3 py-1.5 rounded-full bg-status-success-bg border border-status-success/20 text-status-success-text text-xs font-semibold hover:bg-accent-soft/60 transition-colors"
           title="WhatsApp Connected - Click to manage settings"
         >
           <span className="relative flex h-2 w-2">
@@ -38,10 +38,10 @@ export function Topbar() {
       return (
         <Link
           to="/settings"
-          className="flex items-center gap-2 px-3 py-1.5 rounded-full bg-amber-50 border border-amber-200 text-amber-800 text-xs font-semibold hover:bg-amber-100 transition-colors"
+          className="flex items-center gap-2 px-3 py-1.5 rounded-full bg-warning-soft border border-warning/30 text-warning text-xs font-semibold transition-colors"
           title="WhatsApp Connecting - Click to scan QR code"
         >
-          <Loader2 className="w-3.5 h-3.5 animate-spin text-amber-600" />
+          <Loader2 className="w-3.5 h-3.5 animate-spin text-warning" />
           <span className="hidden sm:inline">
             {status === 'qr_ready' ? 'Scan QR Code' : 'Connecting...'}
           </span>
@@ -53,10 +53,10 @@ export function Topbar() {
     return (
       <Link
         to="/settings"
-        className="flex items-center gap-2 px-3 py-1.5 rounded-full bg-red-50 border border-red-200 text-red-700 text-xs font-semibold hover:bg-red-100 transition-colors"
+        className="flex items-center gap-2 px-3 py-1.5 rounded-full bg-danger-soft border border-danger/30 text-danger text-xs font-semibold transition-colors"
         title="WhatsApp Disconnected - Click to connect"
       >
-        <AlertCircle className="w-3.5 h-3.5 text-red-500" />
+        <AlertCircle className="w-3.5 h-3.5 text-danger" />
         <span className="hidden sm:inline">WhatsApp Disconnected</span>
         <span className="sm:hidden">Offline</span>
       </Link>
@@ -65,12 +65,12 @@ export function Topbar() {
 
   return (
     <>
-      <header className="sticky top-0 z-30 h-16 bg-white/95 backdrop-blur-sm border-b border-brand-border px-3 sm:px-6 flex items-center justify-between gap-2 sm:gap-4">
+      <header className="sticky top-0 z-30 h-16 bg-paper border-b border-line px-3 sm:px-6 flex items-center justify-between gap-2 sm:gap-4">
         {/* Left: Mobile Toggle */}
         <div className="flex items-center gap-2 sm:gap-3">
           <button
             onClick={toggleSidebar}
-            className="p-1.5 sm:p-2 rounded-lg text-brand-muted hover:text-brand-navy hover:bg-brand-bg transition-colors lg:hidden shrink-0"
+            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-ink-muted transition-colors hover:bg-counter hover:text-ink lg:hidden"
             aria-label="Toggle menu"
           >
             <Menu className="w-5 h-5" />

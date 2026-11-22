@@ -43,6 +43,9 @@ function tree() {
 }
 
 let play: ReturnType<typeof vi.spyOn>;
+const openList = () => {
+  fireEvent.click(screen.getByTestId('order-alert-toggle'));
+};
 const advance = async (ms: number) => {
   await act(async () => {
     await vi.advanceTimersByTimeAsync(ms);
@@ -75,6 +78,7 @@ describe('Viewing an alert answers it', () => {
     render(tree());
     await advance(0);
     expect(play).toHaveBeenCalledTimes(1);
+    openList();
 
     fireEvent.click(screen.getByRole('button', { name: /^view$/i }));
     await advance(0);
@@ -91,6 +95,7 @@ describe('Viewing an alert answers it', () => {
     state.orders = [receipt({ id: 'p1', orderNumber: '#OP-0001' }), makeOrder({ id: 'n2', orderNumber: '#OP-0002' })];
     render(tree());
     await advance(0);
+    openList();
 
     fireEvent.click(within(screen.getByTestId('alert-payment:p1')).getByRole('button', { name: /^view$/i }));
     await advance(0);
@@ -106,6 +111,7 @@ describe('Viewing an alert answers it', () => {
     state.orders = [receipt()];
     const first = render(tree());
     await advance(0);
+    openList();
     fireEvent.click(screen.getByRole('button', { name: /^view$/i }));
     await advance(0);
     first.unmount();
@@ -120,6 +126,7 @@ describe('Viewing an alert answers it', () => {
     state.orders = [makeOrder({ paymentMethod: 'jazzcash', paymentStatus: 'pending' })];
     const view = render(tree());
     await advance(0);
+    openList();
     fireEvent.click(screen.getByRole('button', { name: /^view$/i }));
     await advance(0);
     expect(screen.queryByTestId('order-alert-center')).toBeNull();
@@ -137,6 +144,7 @@ describe('Viewing an alert answers it', () => {
     state.orders = [makeOrder()];
     const view = render(tree());
     await advance(0);
+    openList();
     fireEvent.click(screen.getByRole('button', { name: /^view$/i }));
     await advance(0);
 
@@ -148,6 +156,7 @@ describe('Viewing an alert answers it', () => {
     state.orders = [makeOrder({ id: 'o9', orderNumber: '#OP-0009' })];
     view.rerender(tree());
     await advance(0);
+    // The strip was already open when the viewed order was handled, and it stays open.
     expect(screen.getByTestId('alert-order:o9')).toBeTruthy();
   });
 
@@ -155,6 +164,7 @@ describe('Viewing an alert answers it', () => {
     state.conversations = [{ id: 'c9', customerName: 'Sara', aiStatus: 'needs_attention' }];
     render(tree());
     await advance(0);
+    openList();
 
     fireEvent.click(screen.getByRole('button', { name: /open chat/i }));
     await advance(0);
@@ -163,115 +173,29 @@ describe('Viewing an alert answers it', () => {
   });
 });
 
-describe('The alert popup can be moved', () => {
-  const rect = { left: 600, right: 1000, top: 300, bottom: 740, width: 400, height: 440, x: 600, y: 300, toJSON: () => ({}) };
-
-  const handle = () => screen.getByTestId('order-alert-handle');
-  const pointer = (type: string, x: number, y: number, target: Element = handle()) =>
-    fireEvent(target, new MouseEvent(type, { clientX: x, clientY: y, button: 0, bubbles: true }));
-  const popup = () => screen.getByTestId('order-alert-center');
-
-  beforeEach(() => {
-    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(rect as DOMRect);
+describe('The alert strip does not float, so there is nothing to drag', () => {
+  it('has no drag handle and no inline position, and a position saved by the old floating popup is ignored', async () => {
+    localStorage.setItem('orderpilot_alert_position', JSON.stringify({ right: 40, bottom: 40 }));
     state.orders = [receipt()];
-  });
-
-  it('starts in the bottom right corner with no custom position', async () => {
     render(tree());
     await advance(0);
 
-    expect(popup().style.right).toBe('');
-    expect(popup().style.bottom).toBe('');
+    expect(screen.queryByTestId('order-alert-handle')).toBeNull();
+    const strip = screen.getByTestId('order-alert-center');
+    expect(strip.getAttribute('style')).toBeNull();
+    expect(strip.className).not.toContain('fixed');
   });
 
-  it('follows the pointer when the header is dragged and remembers where it was left', async () => {
-    render(tree());
-    await advance(0);
-
-    pointer('pointerdown', 800, 320);
-    pointer('pointermove', 700, 270); // 100 px left, 50 px up
-    expect(popup().style.right).toBe('124px'); // was 24 from the right edge
-    expect(popup().style.bottom).toBe('78px'); // was 28 from the bottom edge
-    pointer('pointerup', 700, 270);
-
-    expect(JSON.parse(localStorage.getItem('orderpilot_alert_position') || 'null')).toEqual({ right: 124, bottom: 78 });
-  });
-
-  it('never leaves the screen', async () => {
-    render(tree());
-    await advance(0);
-
-    pointer('pointerdown', 800, 320);
-    pointer('pointermove', -5000, -5000);
-    expect(popup().style.right).toBe('624px'); // 1024 wide minus the 400 px card
-    expect(popup().style.bottom).toBe('328px'); // 768 high minus the 440 px card
-    pointer('pointermove', 9000, 9000);
-    expect(popup().style.right).toBe('0px');
-    expect(popup().style.bottom).toBe('0px');
-  });
-
-  it('comes back on the next visit where the owner left it', async () => {
-    localStorage.setItem('orderpilot_alert_position', JSON.stringify({ right: 200, bottom: 120 }));
-
-    render(tree());
-    await advance(0);
-
-    expect(popup().style.right).toBe('200px');
-    expect(popup().style.bottom).toBe('120px');
-  });
-
-  it('a double-click on the header puts it back in the corner', async () => {
-    localStorage.setItem('orderpilot_alert_position', JSON.stringify({ right: 200, bottom: 120 }));
-    render(tree());
-    await advance(0);
-
-    fireEvent.doubleClick(handle());
-
-    expect(popup().style.right).toBe('');
-    expect(localStorage.getItem('orderpilot_alert_position')).toBeNull();
-  });
-
-  it('pressing the Silence button does not start a drag', async () => {
-    render(tree());
-    await advance(0);
-
-    const silence = screen.getByRole('button', { name: /silence/i });
-    pointer('pointerdown', 900, 320, silence);
-    pointer('pointermove', 600, 100);
-
-    expect(popup().style.right).toBe('');
-  });
-
-  it('on a phone the popup is a fixed bottom sheet: no dragging, and a saved position is ignored', async () => {
-    Object.defineProperty(window, 'innerWidth', { value: 400, configurable: true, writable: true });
-    localStorage.setItem('orderpilot_alert_position', JSON.stringify({ right: 200, bottom: 120 }));
-    render(tree());
-    await advance(0);
-
-    expect(popup().style.right).toBe('');
-    pointer('pointerdown', 200, 320);
-    pointer('pointermove', 100, 200);
-    expect(popup().style.right).toBe('');
-  });
-
-  it('a saved position is pulled back on screen when the window gets smaller', async () => {
-    localStorage.setItem('orderpilot_alert_position', JSON.stringify({ right: 600, bottom: 100 }));
-    render(tree());
-    await advance(0);
-
-    Object.defineProperty(window, 'innerWidth', { value: 800, configurable: true, writable: true });
-    await act(async () => {
-      window.dispatchEvent(new Event('resize'));
-    });
-
-    expect(popup().style.right).toBe('400px'); // 800 wide minus the 400 px card
-  });
-
-  it('ignores a broken saved position', async () => {
-    localStorage.setItem('orderpilot_alert_position', 'not json');
-    render(tree());
-    await advance(0);
-
-    expect(popup().style.right).toBe('');
+  it('is the same on a phone and on a desktop: a strip in the page flow', async () => {
+    for (const width of [390, 1280]) {
+      Object.defineProperty(window, 'innerWidth', { value: width, configurable: true, writable: true });
+      state.orders = [receipt()];
+      const view = render(tree());
+      await advance(0);
+      const strip = screen.getByTestId('order-alert-center');
+      expect(strip.className).toContain('mb-4');
+      expect(strip.className).not.toMatch(/(^|\s)(fixed|absolute|sticky)(\s|$)/);
+      view.unmount();
+    }
   });
 });

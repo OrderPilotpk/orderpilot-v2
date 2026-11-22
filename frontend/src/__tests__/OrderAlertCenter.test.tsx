@@ -72,7 +72,12 @@ const advance = async (ms: number) => {
   });
 };
 
-describe('OrderAlertCenter: a popup and a repeating sound until the owner acts', () => {
+/** The strip shows one line until the owner opens it. */
+const openList = () => {
+  fireEvent.click(screen.getByTestId('order-alert-toggle'));
+};
+
+describe('OrderAlertCenter: a strip in the page and a repeating sound until the owner acts', () => {
   it('shows nothing and stays quiet when there is nothing to act on', async () => {
     mount();
     await advance(ALERT_REPEAT_MS * 2);
@@ -81,11 +86,19 @@ describe('OrderAlertCenter: a popup and a repeating sound until the owner acts',
     expect(play).not.toHaveBeenCalled();
   });
 
-  it('a new order shows a popup with its details and rings at once', async () => {
+  it('a new order shows one line with the count first, then its details when opened, and rings at once', async () => {
     state.orders = [makeOrder()];
     mount();
     await advance(0);
 
+    // Collapsed: one line, the count and the newest thing, and no buttons that could cover or be mistaken for the page's own.
+    expect(screen.getByTestId('order-alert-summary').textContent).toContain('1 thing needs your action');
+    expect(screen.getByTestId('order-alert-summary').textContent).toContain('New order #OP-0001');
+    expect(screen.queryByRole('button', { name: /confirm/i })).toBeNull();
+    expect(screen.getByTestId('order-alert-toggle').getAttribute('aria-expanded')).toBe('false');
+
+    openList();
+    expect(screen.getByTestId('order-alert-toggle').getAttribute('aria-expanded')).toBe('true');
     const popup = screen.getByTestId('order-alert-center');
     expect(popup.textContent).toContain('New order #OP-0001');
     expect(popup.textContent).toContain('Ali');
@@ -98,18 +111,32 @@ describe('OrderAlertCenter: a popup and a repeating sound until the owner acts',
     expect(play).toHaveBeenLastCalledWith('order', { speak: true });
   });
 
-  it('is laid out for phones and desktops: full width at the bottom, a 400px card at the bottom right from sm up', async () => {
+  it('is part of the page: it never floats over content, so it cannot hide a Save or Confirm button or swallow a tap', async () => {
+    state.orders = [makeOrder(), makeOrder({ id: 'o2', orderNumber: '#OP-0002' })];
+    mount();
+    await advance(0);
+    openList();
+
+    const strip = screen.getByTestId('order-alert-center');
+    for (const element of [strip, ...Array.from(strip.querySelectorAll('*'))]) {
+      const classes = (element as HTMLElement).className?.toString() ?? '';
+      expect(classes, `${element.tagName} must stay in the flow`).not.toMatch(/(^|\s)(fixed|absolute|sticky)(\s|$)/);
+      expect(classes).not.toContain('z-[');
+      expect(classes).not.toMatch(/(^|\s)pointer-events-none(\s|$)/);
+    }
+    expect(screen.getByTestId('order-alert-summary').textContent).toContain('2 things need your action');
+  });
+
+  it('every control on the strip is at least 44px tall on a phone', async () => {
     state.orders = [makeOrder()];
     mount();
     await advance(0);
+    openList();
 
-    const classes = screen.getByTestId('order-alert-center').className;
-    expect(classes).toContain('fixed');
-    expect(classes).toContain('inset-x-0');
-    expect(classes).toContain('bottom-0');
-    expect(classes).toContain('sm:right-6');
-    expect(classes).toContain('sm:w-[400px]');
-    expect(classes).toContain('safe-area-inset-bottom');
+    const strip = screen.getByTestId('order-alert-center');
+    for (const button of Array.from(strip.querySelectorAll('button'))) {
+      expect(button.className, `"${button.textContent}" needs a 44px phone height`).toMatch(/(^|\s)h-11(\s|$)/);
+    }
   });
 
   it('keeps ringing every 15 seconds while the order is untouched, and stops once it is handled', async () => {
@@ -165,6 +192,7 @@ describe('OrderAlertCenter: a popup and a repeating sound until the owner acts',
     state.orders = [makeOrder()];
     mount();
     await advance(0);
+    openList();
 
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: /confirm/i }));
@@ -177,6 +205,7 @@ describe('OrderAlertCenter: a popup and a repeating sound until the owner acts',
     state.orders = [makeOrder()];
     mount();
     await advance(0);
+    openList();
 
     fireEvent.click(screen.getByRole('button', { name: /reject/i }));
     expect(cancelOrderAsync).not.toHaveBeenCalled();
@@ -191,6 +220,7 @@ describe('OrderAlertCenter: a popup and a repeating sound until the owner acts',
     state.orders = [makeOrder()];
     mount();
     await advance(0);
+    openList();
 
     fireEvent.click(screen.getByRole('button', { name: /view/i }));
 
@@ -203,6 +233,7 @@ describe('OrderAlertCenter: a popup and a repeating sound until the owner acts',
     state.orders = [makeOrder()];
     mount();
     await advance(0);
+    openList();
 
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: /confirm/i }));
@@ -216,6 +247,7 @@ describe('OrderAlertCenter: a popup and a repeating sound until the owner acts',
     state.orders = [makeOrder({ paymentMethod: 'jazzcash', paymentStatus: 'verification_pending' })];
     mount();
     await advance(0);
+    openList();
 
     expect(screen.getByTestId('order-alert-center').textContent).toContain('Verify payment #OP-0001');
     expect(play).toHaveBeenCalledWith('payment', { speak: true });
@@ -260,6 +292,7 @@ describe('OrderAlertCenter: a popup and a repeating sound until the owner acts',
     state.conversations = [{ id: 'c9', customerName: 'Sara', aiStatus: 'needs_attention' }, { id: 'c8', customerName: 'Omar', aiStatus: 'needs_attention' }];
     mount();
     await advance(0);
+    openList();
 
     expect(screen.getByTestId('order-alert-center').textContent).toContain('Sara');
     expect(play).toHaveBeenCalledWith('chat', { speak: true });
@@ -276,13 +309,14 @@ describe('OrderAlertCenter: a popup and a repeating sound until the owner acts',
     state.orders = [1, 2, 3, 4, 5].map((n) => makeOrder({ id: `o${n}`, orderNumber: `#OP-000${n}` }));
     mount();
     await advance(0);
+    openList();
 
     expect(screen.getAllByRole('listitem')).toHaveLength(3);
     fireEvent.click(screen.getByRole('button', { name: /show 2 more/i }));
     expect(screen.getAllByRole('listitem')).toHaveLength(5);
   });
 
-  it('shows the popup but plays nothing when sound alerts are switched off in Settings', async () => {
+  it('shows the strip but plays nothing when sound alerts are switched off in Settings', async () => {
     vi.spyOn(soundAlertService, 'isEnabled').mockReturnValue(false);
     play.mockResolvedValue('disabled');
     state.orders = [makeOrder()];
