@@ -29,6 +29,11 @@ export interface WhatsAppNumberUsage {
   estimated_meta_charges: Record<string, string>;
   estimated_complete: boolean;
   meta_bills: 'you_directly' | 'orderpilot' | 'not_confirmed' | string;
+  /**
+   * Independent proof (from Meta) that the restaurant owns the Messaging account billed for this number. The backend does not send it
+   * yet: until it does, no "Open Meta Billing" action is offered, because `meta_bills` alone is only an OrderPilot classification.
+   */
+  ownership_verified?: boolean;
 }
 
 export interface WhatsAppUsage {

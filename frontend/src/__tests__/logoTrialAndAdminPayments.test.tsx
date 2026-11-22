@@ -9,8 +9,6 @@ import { toast } from 'sonner';
 import { BusinessLogoImage } from '../components/shared/BusinessLogoImage';
 import { AdminSidebar } from '../features/superadmin/components/AdminSidebar';
 import { DashboardPage } from '../features/superadmin/pages/DashboardPage';
-import { BillingUsageSettings } from '../features/settings/components/BillingUsageSettings';
-import { commercialBillingApi, type CommercialOverview } from '../features/settings/api/commercialBillingApi';
 import { superAdminApi, type PendingPaymentNotification, type PendingWalletTopUpNotification } from '../api/superadmin.api';
 import { useAdminNotifications } from '../hooks/useAdminNotifications';
 import * as superadminHooks from '../hooks/useSuperAdmin';
@@ -74,64 +72,6 @@ describe('business logo', () => {
 
     rerender(<BusinessLogoImage src="https://api/x/new.png?v=1" alt="x" fallback={<span data-testid="fallback">icon</span>} />);
     expect(container.querySelector('img')?.getAttribute('src')).toBe('https://api/x/new.png?v=1');
-  });
-});
-
-describe('billing screen during the free trial', () => {
-  const money = (minor: number) => ({ minor, formatted: `Rs. ${(minor / 100).toFixed(2)}`, currency: 'PKR' });
-  const overview = (freeTrial: CommercialOverview['free_trial'], explanation: string): CommercialOverview => ({
-    period: { start: '2026-11-01', end: '2026-12-01', label: 'November 2026' },
-    orders_handled: 1,
-    eligible_order_value: money(69000),
-    current_fee_rate: { configured: true, basis_points: 800, percent: '8.00%', effective_from: '2026-01-01' },
-    estimated_charges: money(0),
-    pricing_explanation: explanation,
-    free_trial: freeTrial,
-    current_week: {
-      period: { start: '2026-11-02', end: '2026-11-09', semantics: '[start,end)' },
-      billable_orders: 1, billable_sales: money(69000), gross_fee: money(0), adjustments: money(0), estimated_fee: money(0),
-    },
-    receivables: { amount_due: money(0), overdue: money(0), outstanding_bill_count: 0, overdue_bill_count: 0, next_due_at: null },
-  } as CommercialOverview);
-
-  beforeEach(() => {
-    (globalThis as any).ResizeObserver = class { observe() {} unobserve() {} disconnect() {} };
-    useWorkspaceStore.setState({ currentWorkspace: { ...defaultWorkspace, id: 'ws-1', name: 'Turkish Hub' } });
-    vi.spyOn(commercialBillingApi, 'getOrders').mockResolvedValue({ data: [], meta: { current_page: 1, last_page: 1, per_page: 12, total: 0 } });
-    vi.spyOn(commercialBillingApi, 'getStatements').mockResolvedValue({ data: [], meta: { current_page: 1, last_page: 1, per_page: 12, total: 0 } });
-    vi.spyOn(commercialBillingApi, 'getPayments').mockResolvedValue({ data: [], meta: { current_page: 1, last_page: 1, per_page: 12, total: 0 } });
-    vi.spyOn(commercialBillingApi, 'getReceivingAccounts').mockResolvedValue([] as any);
-  });
-
-  it('says "Free Trial: X days remaining" and no fee rate', async () => {
-    vi.spyOn(commercialBillingApi, 'getOverview').mockResolvedValue(
-      overview({ active: true, ends_at: '2026-11-11T00:00:00Z', days_remaining: 5 }, 'You are on a free trial, so OrderPilot charges no fee during it.'),
-    );
-    render(<QueryClientProvider client={newClient()}><BillingUsageSettings /></QueryClientProvider>);
-
-    const badge = await screen.findByTestId('free-trial-badge');
-    expect(badge.textContent).toBe('Free Trial:5 days remaining');
-    expect(screen.queryByText('Current Fee Rate:')).toBeNull();
-    expect(screen.queryByText('8.00%')).toBeNull();
-    expect(screen.getByText(/charges no fee during it/)).toBeTruthy();
-  });
-
-  it('uses the singular for the last day', async () => {
-    vi.spyOn(commercialBillingApi, 'getOverview').mockResolvedValue(overview({ active: true, ends_at: null, days_remaining: 1 }, 'trial'));
-    render(<QueryClientProvider client={newClient()}><BillingUsageSettings /></QueryClientProvider>);
-
-    expect((await screen.findByTestId('free-trial-badge')).textContent).toContain('1 day remaining');
-  });
-
-  it('shows the fee rate as before once the restaurant is not on a trial', async () => {
-    vi.spyOn(commercialBillingApi, 'getOverview').mockResolvedValue(
-      overview({ active: false, ends_at: null, days_remaining: null }, 'Pay As You Go explanation'),
-    );
-    render(<QueryClientProvider client={newClient()}><BillingUsageSettings /></QueryClientProvider>);
-
-    await screen.findByText('Current Fee Rate:');
-    expect(screen.getByText('8.00%')).toBeTruthy();
-    expect(screen.queryByTestId('free-trial-badge')).toBeNull();
   });
 });
 

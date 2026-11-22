@@ -1,52 +1,35 @@
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { AlertCircle, CheckCircle2, Loader2, RefreshCw, Upload, Wallet } from 'lucide-react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { ArrowLeft, Clock, Loader2, Plus, RefreshCw, Wallet } from 'lucide-react';
 import { useWorkspaceStore } from '../../../store/workspace.store';
 import { useAccessStatus } from '../../../hooks/useAccessStatus';
 import { Button } from '../../../components/ui/button';
 import { Card } from '../../../components/ui/card';
-import { Input } from '../../../components/ui/input';
-import {
-  TOPUP_PROOF_ACCEPT,
-  decimalToMinor,
-  formatPkrMinor,
-  validateTopUpProof,
-  walletBillingApi,
-} from '../api/walletBillingApi';
-import { billingSummaryApi } from '../api/billingSummaryApi';
-import { BILLING_SUMMARY_STALE_MS, PaygBillingOverview, billingSummaryKey, type BillingSection } from './PaygBillingOverview';
+import { formatPkrMinor, walletBillingApi } from '../api/walletBillingApi';
+import { AccountAlerts, ChargesSection, TrialCard, billingSummaryKey, useBillingSnapshot, type BillingSection } from './PaygBillingOverview';
+import { aiOrdersView } from '../../../lib/billingDisplay';
 import { BillingTransactions } from './BillingTransactions';
 import { BillingWhatsAppUsage } from './BillingWhatsAppUsage';
 import { BillingPremiumFeatures } from './BillingPremiumFeatures';
+import { RecentActivity } from './RecentActivity';
 import { BillingNotices } from './BillingNotices';
-import { walletNote } from '../../../lib/billingDisplay';
+import { AddMoneyDialog } from './AddMoneyDialog';
+import { WhatsAppUsageSummary } from './WhatsAppUsageSummary';
 
-const METHOD_LABELS: Record<string, string> = { bank_transfer: 'Bank Transfer', easypaisa: 'EasyPaisa', jazzcash: 'JazzCash', raast: 'Raast' };
-
-/** The four sections of the billing hub (plan §9.1). One level only: no deeper nesting. */
-const SECTIONS: Array<{ key: BillingSection; label: string }> = [
-  { key: 'overview', label: 'Overview' },
-  { key: 'transactions', label: 'Transactions' },
-  { key: 'whatsapp', label: 'WhatsApp usage' },
-  { key: 'features', label: 'Premium features' },
-];
-const isSection = (value: string | null): value is BillingSection => SECTIONS.some((s) => s.key === value);
-
-function newKey(): string {
-  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') return crypto.randomUUID();
-  return `topup_${Date.now()}_${Math.random().toString(36).slice(2, 11)}`;
-}
-
-function describe(error: unknown): string {
-  const message = (error as { message?: string } | null)?.message;
-  return message && message.length < 300 ? message : 'The top-up could not be submitted. Please check the details and try again.';
-}
+const SECONDARY: Record<Exclude<BillingSection, 'overview'>, { title: string; hint: string }> = {
+  transactions: { title: 'All wallet activity', hint: 'Every change to your wallet, newest first. Money held for an open order is not spent; it is released if the order is cancelled.' },
+  whatsapp: { title: 'WhatsApp message usage', hint: 'A report of your WhatsApp messages. Meta charges for messages are separate from OrderPilot commission.' },
+  features: { title: 'Your features', hint: 'What is included in your plan, and any add-ons you have bought.' },
+};
+const isSection = (value: string | null): value is BillingSection =>
+  value === 'overview' || value === 'transactions' || value === 'whatsapp' || value === 'features';
 
 /**
- * The PAYG billing hub (plan §9.1, Phase 8): Overview (status, wallet, commission, top-up), Transactions (ledger and top-up claims),
- * WhatsApp usage and Premium features. The section is kept in the URL (?section=) so a link or a refresh keeps it. Everything is
- * read from Laravel, which enforces every decision; funds are added only after a SuperAdmin verifies a top-up.
+ * Wallet & Billing (wallet-funded PAYG). ONE dashboard, no nested tabs: the wallet is the hero, beside the free-trial/account status;
+ * below, your charges and your recent activity. Add Money is a guided dialog, never a form that pushes the page down. The full
+ * activity history, WhatsApp usage and the feature list are separate pages reached by a link (?section=) with a way back. Everything is
+ * read from Laravel, which enforces every decision; money is added to the wallet only after a SuperAdmin verifies a top-up.
  */
 export function WalletBillingSettings() {
   const queryClient = useQueryClient();
@@ -63,39 +46,22 @@ export function WalletBillingSettings() {
     else params.set('section', next);
     setSearchParams(params, { replace: true });
   };
-  const onTabKey = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft') return;
-    const index = SECTIONS.findIndex((s) => s.key === section);
-    const next = SECTIONS[(index + (event.key === 'ArrowRight' ? 1 : SECTIONS.length - 1)) % SECTIONS.length];
-    goTo(next.key);
-    window.setTimeout(() => document.getElementById(`billing-tab-${next.key}`)?.focus(), 0);
-  };
 
   const overviewKey = ['wallet-overview', workspaceId];
   const topUpsKey = ['wallet-topups', workspaceId];
   const overview = useQuery({ queryKey: overviewKey, queryFn: walletBillingApi.getOverview, enabled: Boolean(workspaceId) });
-  const topUps = useQuery({ queryKey: topUpsKey, queryFn: () => walletBillingApi.getTopUps(1), enabled: Boolean(workspaceId) });
   const accounts = useQuery({ queryKey: ['wallet-receiving-accounts', workspaceId], queryFn: walletBillingApi.getReceivingAccounts, enabled: Boolean(workspaceId), staleTime: 60_000 });
-  // Phase 8: the same snapshot the overview reads (shared cache): it says what the wallet money means right now.
-  const summary = useQuery({ queryKey: billingSummaryKey(workspaceId), queryFn: billingSummaryApi.get, enabled: Boolean(workspaceId), staleTime: BILLING_SUMMARY_STALE_MS });
-  const formRef = useRef<HTMLDivElement | null>(null);
+  const { data: snapshot } = useBillingSnapshot(false);
 
-  const [open, setOpen] = useState(false);
-  const [amount, setAmount] = useState('');
-  const [method, setMethod] = useState('');
-  const [reference, setReference] = useState('');
-  const [notes, setNotes] = useState('');
-  const [file, setFile] = useState<File | null>(null);
-  const [formError, setFormError] = useState<string | null>(null);
-  const [submitted, setSubmitted] = useState(false);
-  const [refreshing, setRefreshing] = useState(false);
-
-  // One key per distinct claim: a retry of the same claim reuses it (so the backend can recognise it), an edited claim gets a new one.
-  const keyRef = useRef<{ fingerprint: string; key: string } | null>(null);
-  const keyFor = (fingerprint: string): string => {
-    if (!keyRef.current || keyRef.current.fingerprint !== fingerprint) keyRef.current = { fingerprint, key: newKey() };
-    return keyRef.current.key;
+  const [dialogOpen, setDialogOpen] = useState(false);
+  // Where focus returns when the dialog closes: whatever opened it (the hero button, or the "Add money" action in an alert).
+  const heroButton = useRef<HTMLButtonElement | null>(null);
+  const opener = useRef<HTMLElement | null>(null);
+  const openDialog = () => {
+    opener.current = document.activeElement instanceof HTMLElement && document.activeElement !== document.body ? document.activeElement : heroButton.current;
+    setDialogOpen(true);
   };
+  const [refreshing, setRefreshing] = useState(false);
 
   const data = overview.data;
   const minimumMinor = data?.minimum_topup_minor ?? 0;
@@ -105,64 +71,23 @@ export function WalletBillingSettings() {
     const offered = data?.payment_methods ?? [];
     return accounts.data ? offered.filter((m) => accounts.data!.some((a) => a.method === m)) : offered;
   }, [data, accounts.data]);
-  // The first available method by default; a choice that is no longer available is never kept.
-  const selectedMethod = methods.includes(method) ? method : (methods[0] ?? '');
-  const matchingAccounts = (accounts.data ?? []).filter((a) => a.method === selectedMethod);
   const accountsLoaded = accounts.isSuccess;
   const noMethodsAvailable = Boolean(data) && (data!.payment_methods.length === 0 || (accountsLoaded && methods.length === 0));
-  // A top-up can be submitted only when the payment details of the selected method are really loaded and shown.
-  const canTopUp = accountsLoaded && methods.length > 0 && selectedMethod !== '' && matchingAccounts.length > 0;
-  useEffect(() => {
-    if (method && !methods.includes(method)) setMethod('');
-  }, [method, methods]);
+  // A top-up can be submitted only when the payment details of at least one offered method are really loaded.
+  const canTopUp = accountsLoaded && methods.length > 0;
 
-  const submit = useMutation({
-    mutationFn: async () => {
-      const amountMinor = decimalToMinor(amount);
-      if (amountMinor === null) throw new Error('Enter a valid amount in PKR (up to 2 decimals).');
-      if (minimumMinor > 0 && amountMinor < minimumMinor) throw new Error(`The minimum top-up is ${formatPkrMinor(minimumMinor)}.`);
-      if (!canTopUp) throw new Error('Top-ups are not available right now because no payment details could be shown for this method.');
-      if (!selectedMethod) throw new Error('Choose a payment method.');
-      if (!reference.trim()) throw new Error('Enter the transaction reference.');
-      const proofError = validateTopUpProof(file);
-      if (proofError) throw new Error(proofError);
-
-      const fingerprint = [amountMinor, selectedMethod, reference.trim(), notes.trim(), file!.name, file!.size].join('|');
-      return walletBillingApi.submitTopUp({
-        amountMinor, paymentMethod: selectedMethod, reference: reference.trim(), notes: notes.trim() || undefined,
-        file: file!, idempotencyKey: keyFor(fingerprint),
-      });
-    },
-    onSuccess: async () => {
-      keyRef.current = null;
-      setSubmitted(true);
-      setOpen(false);
-      setAmount(''); setReference(''); setNotes(''); setFile(null); setFormError(null);
-      // Re-read the wallet and the history. The balance does not move until a SuperAdmin verifies the claim.
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: overviewKey }), queryClient.invalidateQueries({ queryKey: topUpsKey }),
-        queryClient.invalidateQueries({ queryKey: billingSummaryKey(workspaceId) }),
-      ]);
-    },
-    onError: (error) => setFormError(describe(error)),
-  });
-
-  const handleSubmit = (event: React.FormEvent) => {
-    event.preventDefault();
-    if (submit.isPending) return;
-    setFormError(null);
-    setSubmitted(false);
-    submit.mutate();
+  const refreshAll = async () => {
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: overviewKey }),
+      queryClient.invalidateQueries({ queryKey: topUpsKey }),
+      queryClient.invalidateQueries({ queryKey: billingSummaryKey(workspaceId) }),
+      queryClient.invalidateQueries({ queryKey: ['wallet-ledger', workspaceId] }),
+    ]);
   };
-
   const handleRefresh = async () => {
     setRefreshing(true);
     try {
-      await Promise.all([
-        overview.refetch(), topUps.refetch(), summary.refetch(), refreshAccess().catch(() => undefined),
-        queryClient.invalidateQueries({ queryKey: ['wallet-ledger', workspaceId] }),
-        queryClient.invalidateQueries({ queryKey: ['whatsapp-usage', workspaceId] }),
-      ]);
+      await Promise.all([refreshAll(), refreshAccess().catch(() => undefined), queryClient.invalidateQueries({ queryKey: ['whatsapp-usage', workspaceId] })]);
     } finally {
       setRefreshing(false);
     }
@@ -181,188 +106,160 @@ export function WalletBillingSettings() {
     if (!workspaceId) return;
     const onReturn = () => {
       if (document.visibilityState !== 'visible') return;
-      void Promise.all([
-        queryClient.invalidateQueries({ queryKey: ['wallet-overview', workspaceId] }),
-        queryClient.invalidateQueries({ queryKey: ['wallet-topups', workspaceId] }),
-        queryClient.invalidateQueries({ queryKey: billingSummaryKey(workspaceId) }),
-        queryClient.invalidateQueries({ queryKey: ['wallet-ledger', workspaceId] }),
-        refreshAccess().catch(() => undefined),
-      ]);
+      void Promise.all([refreshAll(), refreshAccess().catch(() => undefined)]);
     };
     document.addEventListener('visibilitychange', onReturn);
     return () => document.removeEventListener('visibilitychange', onReturn);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [workspaceId, queryClient, refreshAccess]);
+
+  // Another restaurant opening never keeps this one's dialog.
+  useEffect(() => { setDialogOpen(false); }, [workspaceId]);
 
   if (overview.isLoading) {
     return <div className="py-12 flex justify-center text-slate-400"><Loader2 className="w-5 h-5 animate-spin" aria-label="Loading wallet" /></div>;
   }
   if (overview.isError || !data) {
     return (
-      <Card className="p-6 rounded-2xl border border-slate-200 bg-white space-y-3" role="alert">
+      <Card className="p-6 space-y-3" role="alert">
         <p className="text-sm text-slate-700">Your wallet could not be loaded. Your session is still active.</p>
         <Button variant="outline" onClick={() => overview.refetch()}>Try again</Button>
       </Card>
     );
   }
 
-  const note = walletNote(summary.data, { balance_minor: data.wallet.balance_minor, reserved_minor: data.wallet.reserved_minor, pending_topups: data.pending_topups });
-  const trialActive = summary.data?.trial.state === 'active';
   const openTopUp = () => {
-    setSubmitted(false);
-    setOpen(true);
     if (section !== 'overview') goTo('overview');
-    window.setTimeout(() => formRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'start' }), 0);
+    openDialog();
   };
 
-  return (
-    <div className="space-y-5" data-testid="wallet-billing">
-      <div
-        role="tablist" aria-label="Billing sections" onKeyDown={onTabKey}
-        className="grid grid-cols-2 gap-1 sm:flex rounded-xl bg-slate-100/80 p-1 border border-slate-200"
-      >
-        {SECTIONS.map((s) => (
+  // Secondary pages: one level only, with a link back. The main page below has no tabs.
+  if (section !== 'overview') {
+    const meta = SECONDARY[section];
+    return (
+      <div className="space-y-4" data-testid="wallet-billing" data-view={section}>
+        <div className="space-y-2">
           <button
-            key={s.key} id={`billing-tab-${s.key}`} type="button" role="tab" aria-selected={section === s.key} aria-controls={`billing-panel-${s.key}`}
-            tabIndex={section === s.key ? 0 : -1} onClick={() => goTo(s.key)}
-            className={`rounded-lg px-3.5 py-2 sm:py-1.5 text-xs sm:text-sm font-medium transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/30 ${section === s.key ? 'bg-white text-slate-900 shadow-sm font-semibold' : 'text-slate-600 hover:text-slate-900'}`}
+            type="button" onClick={() => goTo('overview')} data-testid="billing-back"
+            className="inline-flex items-center gap-1.5 min-h-9 text-sm font-medium text-[#16A34A] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/40 rounded"
           >
-            {s.label}
+            <ArrowLeft className="w-4 h-4" aria-hidden="true" /> Wallet &amp; Billing
           </button>
-        ))}
-      </div>
-
-      {section === 'transactions' && <div role="tabpanel" id="billing-panel-transactions" aria-labelledby="billing-tab-transactions"><BillingTransactions /></div>}
-      {section === 'whatsapp' && <div role="tabpanel" id="billing-panel-whatsapp" aria-labelledby="billing-tab-whatsapp"><BillingWhatsAppUsage /></div>}
-      {section === 'features' && <div role="tabpanel" id="billing-panel-features" aria-labelledby="billing-tab-features"><BillingPremiumFeatures /></div>}
-
-      {section === 'overview' && (
-      <div role="tabpanel" id="billing-panel-overview" aria-labelledby="billing-tab-overview" className="space-y-5">
-      <PaygBillingOverview onAddFunds={openTopUp} canAddFunds={canSubmit && canTopUp} isOwner={canSubmit} onSection={goTo} />
-      <BillingNotices />
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-        <Card className="p-4 rounded-2xl border border-slate-200 bg-white">
-          <p className="text-[11px] uppercase tracking-wide text-slate-500">Wallet balance</p>
-          <p className="text-xl font-bold text-slate-900" data-testid="wallet-balance">{formatPkrMinor(data.wallet.balance_minor)}</p>
-        </Card>
-        <Card className="p-4 rounded-2xl border border-slate-200 bg-white">
-          <p className="text-[11px] uppercase tracking-wide text-slate-500">Held for open orders</p>
-          <p className="text-xl font-bold text-slate-900" data-testid="wallet-reserved">{formatPkrMinor(data.wallet.reserved_minor)}</p>
-        </Card>
-        <Card className={`p-4 rounded-2xl border ${data.wallet.available_minor > 0 ? 'border-emerald-200 bg-emerald-50/40' : 'border-slate-200 bg-white'}`} data-testid="wallet-available-card">
-          <p className={`text-[11px] uppercase tracking-wide ${data.wallet.available_minor > 0 ? 'text-emerald-700' : 'text-slate-500'}`}>{trialActive ? 'Available after your trial' : 'Available'}</p>
-          <p className={`text-xl font-bold ${data.wallet.available_minor > 0 ? 'text-emerald-800' : data.wallet.available_minor < 0 ? 'text-rose-700' : 'text-slate-900'}`} data-testid="wallet-available">{formatPkrMinor(data.wallet.available_minor)}</p>
-        </Card>
-      </div>
-      {note && (
-        <p className="text-xs leading-5 rounded-xl border border-sky-200 bg-sky-50/60 text-sky-900 p-3" data-testid="wallet-note">{note}</p>
-      )}
-
-      <Card className="p-4 sm:p-5 rounded-2xl border border-slate-200 bg-white space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="space-y-0.5">
-            <p className="text-sm font-semibold text-slate-900 flex items-center gap-2"><Wallet className="w-4 h-4 text-[#16A34A]" /> Prepaid wallet</p>
-            <p className="text-xs text-slate-500">
-              Minimum top-up {formatPkrMinor(minimumMinor)}. {data.pending_topups > 0 ? `${data.pending_topups} top-up${data.pending_topups === 1 ? '' : 's'} awaiting verification.` : 'No top-ups awaiting verification.'}
-            </p>
-          </div>
-          <div className="flex gap-2">
-            <Button variant="outline" onClick={handleRefresh} disabled={refreshing} aria-label="Refresh wallet">
-              <RefreshCw className={`w-3.5 h-3.5 mr-1.5 ${refreshing ? 'animate-spin' : ''}`} /> Refresh
-            </Button>
-            <Button onClick={() => { setOpen((v) => !v); setSubmitted(false); }} disabled={!canSubmit || !canTopUp} title={canSubmit ? undefined : 'Only the owner can add funds'}>
-              Add Funds
-            </Button>
-          </div>
+          <h2 className="text-xl font-bold tracking-tight text-slate-900">{meta.title}</h2>
+          <p className="text-sm text-slate-500 max-w-2xl">{meta.hint}</p>
         </div>
-        {!canSubmit && <p className="text-xs text-slate-500">Only the restaurant owner can submit a top-up. You can view the wallet and its history.</p>}
-        {noMethodsAvailable && (
-          <p role="status" data-testid="no-payment-methods" className="text-xs rounded-xl border border-amber-200 bg-amber-50 text-amber-900 p-3">
-            No payment methods are currently available. Please contact OrderPilot support.
-          </p>
-        )}
-        {accounts.isError && (
-          <div role="alert" className="flex flex-wrap items-center gap-2 text-xs rounded-xl border border-red-200 bg-red-50 text-red-800 p-3">
-            <span>The payment account details could not be loaded, so a top-up cannot be submitted right now.</span>
-            <Button variant="outline" size="sm" onClick={() => accounts.refetch()}>Try again</Button>
-          </div>
-        )}
-        {submitted && (
-          <div role="status" className="flex items-start gap-2 text-xs rounded-xl border border-emerald-200 bg-emerald-50 text-emerald-900 p-3">
-            <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
-            <span>Top-up submitted for verification. Wallet funds will be added only after approval.</span>
-          </div>
-        )}
-      </Card>
-
-      <div ref={formRef} />
-      {canSubmit && open && canTopUp && (
-        <Card className="p-4 sm:p-5 rounded-2xl border border-slate-200 bg-white">
-          <form onSubmit={handleSubmit} className="space-y-4" aria-label="Add wallet funds">
-            {matchingAccounts.length > 0 && (
-              <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs text-slate-700 space-y-2" data-testid="receiving-accounts">
-                <p className="font-semibold">Send your payment to</p>
-                {matchingAccounts.map((a) => (
-                  <div key={a.id}>
-                    <p className="font-medium">{a.label} — {a.account_title}</p>
-                    {a.provider_name && <p>{a.provider_name}</p>}
-                    {a.account_number && <p>Account: {a.account_number}</p>}
-                    {a.iban && <p>IBAN: {a.iban}</p>}
-                    {a.raast_id && <p>Raast ID: {a.raast_id}</p>}
-                    {a.instructions && <p className="text-slate-500">{a.instructions}</p>}
-                  </div>
-                ))}
-              </div>
-            )}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <label className="text-xs font-medium text-slate-700 space-y-1">
-                Amount (PKR)
-                <Input inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder={String(Math.ceil(minimumMinor / 100))} aria-label="Amount in PKR" />
-              </label>
-              <label className="text-xs font-medium text-slate-700 space-y-1">
-                Payment method
-                <select
-                  className="w-full h-10 rounded-lg border border-slate-200 bg-white px-3 text-sm"
-                  value={selectedMethod}
-                  onChange={(e) => setMethod(e.target.value)}
-                  aria-label="Payment method"
-                >
-                  {methods.map((m) => <option key={m} value={m}>{METHOD_LABELS[m] ?? m}</option>)}
-                </select>
-              </label>
-              <label className="text-xs font-medium text-slate-700 space-y-1">
-                Transaction reference
-                <Input value={reference} onChange={(e) => setReference(e.target.value)} maxLength={160} aria-label="Transaction reference" />
-              </label>
-              <label className="text-xs font-medium text-slate-700 space-y-1">
-                Payment proof (JPG, PNG, WebP or PDF, max 10 MB)
-                <input type="file" accept={TOPUP_PROOF_ACCEPT} onChange={(e) => setFile(e.target.files?.[0] ?? null)} aria-label="Payment proof" className="block w-full text-xs" />
-              </label>
-            </div>
-            <label className="text-xs font-medium text-slate-700 space-y-1 block">
-              Notes (optional)
-              <Input value={notes} onChange={(e) => setNotes(e.target.value)} maxLength={500} aria-label="Notes" />
-            </label>
-            {formError && (
-              <div role="alert" className="flex items-start gap-2 text-xs rounded-xl border border-red-200 bg-red-50 text-red-800 p-3">
-                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" /><span>{formError}</span>
-              </div>
-            )}
-            <div className="flex justify-end">
-              <Button type="submit" disabled={submit.isPending || !canTopUp}>
-                {submit.isPending ? <Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin" /> : <Upload className="w-3.5 h-3.5 mr-1.5" />}
-                Submit top-up
-              </Button>
-            </div>
-          </form>
-        </Card>
-      )}
-
-      {data.pending_topups > 0 && (
-        <p className="text-xs text-slate-600" data-testid="pending-claims-link">
-          <button type="button" className="font-medium text-[#16A34A] hover:underline" onClick={() => goTo('transactions')}>See top-up history</button>
-        </p>
-      )}
+        {section === 'transactions' && <BillingTransactions />}
+        {section === 'whatsapp' && <BillingWhatsAppUsage />}
+        {section === 'features' && <BillingPremiumFeatures />}
       </div>
+    );
+  }
+
+  const wallet = data.wallet;
+  const overdrawn = wallet.balance_minor < 0;
+  const trialActive = snapshot?.trial.state === 'active';
+  const ai = snapshot ? aiOrdersView(snapshot) : null;
+  const caption = overdrawn
+    ? 'Nothing is available to use.'
+    : trialActive ? 'Saved for after your free trial.'
+      : ai?.topUp ? 'Not enough to cover a new order commission.'
+        : 'Available for WhatsApp AI order commissions.';
+
+  return (
+    <div className="space-y-5" data-testid="wallet-billing" data-view="overview">
+      <AccountAlerts onAddFunds={openTopUp} canAddFunds={canSubmit && canTopUp} isOwner={canSubmit} />
+      <BillingNotices />
+
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+        {/* Wallet: the hero */}
+        <Card
+          className={`lg:col-span-7 lg:row-start-1 border-0 text-white p-6 sm:p-8 flex flex-col justify-between gap-8 shadow-[0_8px_24px_-12px_rgba(21,128,61,0.55)] ${overdrawn ? 'bg-gradient-to-br from-rose-600 to-rose-800' : 'bg-gradient-to-br from-[#16A34A] to-[#15803D]'}`}
+          data-testid="wallet-card" data-state={overdrawn ? 'negative' : 'ok'} aria-label="Wallet"
+        >
+          <div className="flex items-center justify-between gap-3">
+            <h2 className="text-sm font-semibold text-white/90 flex items-center gap-2">
+              <span className="rounded-xl bg-white/15 p-2" aria-hidden="true"><Wallet className="w-4 h-4" /></span> Your wallet
+            </h2>
+            <Button
+              variant="ghost" size="sm" onClick={handleRefresh} disabled={refreshing} aria-label="Refresh wallet"
+              className="text-white/90 hover:bg-white/15 hover:text-white min-h-9"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 mr-1.5 ${refreshing ? 'animate-spin' : ''}`} aria-hidden="true" /> Refresh
+            </Button>
+          </div>
+
+          <div className="space-y-1">
+            <p className="text-xs uppercase tracking-wider text-white/75">Available balance</p>
+            <p className="text-4xl sm:text-5xl font-bold tracking-tight tabular-nums break-words" data-testid="wallet-available">{formatPkrMinor(wallet.available_minor)}</p>
+            <p className="text-sm text-white/85" data-testid="wallet-balance-caption">{caption}</p>
+            {data.pending_topups > 0 && (
+              <button
+                type="button" onClick={() => goTo('transactions')} data-testid="pending-claims-link"
+                className="mt-2 inline-flex items-center gap-1.5 text-left text-xs font-semibold rounded-full bg-white/20 hover:bg-white/30 px-3 py-1.5 min-h-8 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+              >
+                <Clock className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                {data.pending_topups} top-up{data.pending_topups === 1 ? ' is' : 's are'} waiting for verification. Not part of your balance yet.
+              </button>
+            )}
+            {wallet.reserved_minor > 0 && (
+              <p className="text-xs text-white/80 pt-1" data-testid="wallet-held">
+                <strong data-testid="wallet-reserved">{formatPkrMinor(wallet.reserved_minor)}</strong> is held for open orders. It is not spent: it is paid when the order is completed and released if it is cancelled.
+              </p>
+            )}
+            {overdrawn && (
+              <p className="text-xs text-white pt-1" data-testid="wallet-negative">
+                Your balance is below zero after a reversed top-up. New verified top-ups first cover this amount; nothing is charged automatically.
+              </p>
+            )}
+          </div>
+
+          <div className="space-y-3">
+            {canSubmit ? (
+              <Button
+                ref={heroButton} size="lg" onClick={openDialog} disabled={!canTopUp} data-testid="add-money" aria-haspopup="dialog"
+                className="w-full sm:w-auto min-h-12 px-6 bg-white text-[#15803D] hover:bg-emerald-50 font-semibold shadow-sm"
+              >
+                <Plus className="w-4 h-4 mr-1.5" aria-hidden="true" /> Add Money
+              </Button>
+            ) : (
+              <p className="text-sm text-white/90" data-testid="owner-only-note">Only the restaurant owner can add money. You can view the wallet and its activity.</p>
+            )}
+            {noMethodsAvailable && (
+              <p role="status" data-testid="no-payment-methods" className="text-xs rounded-xl bg-amber-50 text-amber-900 p-3">
+                No payment methods are currently available. Please contact OrderPilot support.
+              </p>
+            )}
+            {accounts.isError && (
+              <div role="alert" className="flex flex-wrap items-center gap-2 text-xs rounded-xl bg-red-50 text-red-800 p-3">
+                <span>The payment account details could not be loaded, so a top-up cannot be submitted right now.</span>
+                <Button variant="outline" size="sm" onClick={() => accounts.refetch()}>Try again</Button>
+              </div>
+            )}
+          </div>
+        </Card>
+
+        {/* Free trial / account status */}
+        <div className="lg:col-span-5 lg:row-start-1"><TrialCard /></div>
+        {/* Second row: each card keeps its own natural height (self-start), so opening "How charges work" never stretches Recent activity. */}
+        {/* Charges */}
+        <div className="lg:col-span-5 lg:col-start-8 lg:row-start-2 lg:self-start"><ChargesSection /></div>
+        {/* Recent activity */}
+        <div className="lg:col-span-7 lg:col-start-1 lg:row-start-2 lg:self-start"><RecentActivity onViewAll={() => goTo('transactions')} /></div>
+      </div>
+
+      {/* WhatsApp message usage: its own compact entry, so the report is not hidden behind a footer link */}
+      <WhatsAppUsageSummary onOpen={() => goTo('whatsapp')} />
+
+      <p className="text-xs text-slate-500 flex flex-wrap items-center gap-x-4 gap-y-1" data-testid="billing-more">
+        <span>More:</span>
+        <button type="button" className="font-medium text-[#16A34A] hover:underline min-h-8" onClick={() => goTo('features')}>Your features</button>
+      </p>
+
+      {canSubmit && (
+        <AddMoneyDialog
+          open={dialogOpen} onOpenChange={setDialogOpen} minimumMinor={minimumMinor} methods={methods} accounts={accounts.data ?? []}
+          canTopUp={canTopUp} onSubmitted={refreshAll} onViewStatus={() => goTo('transactions')} returnFocusTo={opener}
+        />
       )}
     </div>
   );

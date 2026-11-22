@@ -218,7 +218,7 @@ export function ledgerView(row: WalletLedgerRow): LedgerView {
   const addon = row.source_type === 'addon_purchase';
   switch (row.type) {
     case 'credit':
-      return { ...base, label: 'Top-up added', detail: row.reference ? `Reference ${row.reference}` : null, tone: 'ok' };
+      return { ...base, label: 'Money added', detail: row.reference ? `Reference ${row.reference}` : null, tone: 'ok' };
     case 'debit':
       return addon
         ? { ...base, label: 'Add-on purchased', detail: null, tone: 'neutral' }
@@ -226,15 +226,15 @@ export function ledgerView(row: WalletLedgerRow): LedgerView {
     case 'reversal':
       if (topUp) return { ...base, label: 'Top-up reversed', detail: row.reason ?? (row.reference ? `Reference ${row.reference}` : null), tone: 'danger' };
       if (addon) return { ...base, label: 'Add-on refunded', detail: row.reason, tone: 'ok' };
-      return { ...base, label: 'Commission refunded', detail: [order, row.reason].filter(Boolean).join(' — ') || null, tone: 'ok' };
+      return { ...base, label: 'Refund', detail: [order, row.reason].filter(Boolean).join(' — ') || null, tone: 'ok' };
     case 'reservation':
       return row.amount_minor === 0
         ? { ...base, label: 'Free-trial order — no commission', detail: order, tone: 'neutral' }
-        : { ...base, label: 'Held for an open order', detail: order, tone: 'neutral' };
+        : { ...base, label: 'Money held for an open order', detail: order, tone: 'neutral' };
     case 'reservation_adjustment':
-      return { ...base, label: 'Held amount changed', detail: order, tone: 'neutral' };
+      return { ...base, label: 'Money held changed', detail: order, tone: 'neutral' };
     case 'release':
-      return { ...base, label: 'Hold released', detail: order, tone: 'neutral' };
+      return { ...base, label: 'Money released', detail: order, tone: 'neutral' };
     default:
       return { ...base, label: 'Wallet entry', detail: null, tone: 'neutral' };
   }
@@ -244,10 +244,14 @@ export function ledgerView(row: WalletLedgerRow): LedgerView {
 
 /** The server's billing-owner code in plain words. */
 export function metaBillsLabel(value: string): string {
-  if (value === 'you_directly') return 'Meta bills you directly';
-  if (value === 'orderpilot') return 'Billed to OrderPilot';
-  return 'Not confirmed yet';
+  // OrderPilot's own record of who Meta bills. It is a classification, not proof of who owns the Meta account.
+  if (value === 'you_directly') return 'Recorded as billed to you (not verified)';
+  if (value === 'orderpilot') return 'Recorded as billed to OrderPilot';
+  return 'Billing not confirmed yet';
 }
+
+/** Meta's own payment-methods page (generic: Meta documents no account-specific link). Payment details are entered only there. */
+export const META_BILLING_HUB_URL = 'https://business.facebook.com/latest/billing_hub/payment_methods/';
 
 /** Fraction digits shown for an estimate; anything smaller is written as "< 0.000001", never as zero. */
 export const ESTIMATE_MAX_FRACTION_DIGITS = 6;
