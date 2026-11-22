@@ -912,6 +912,12 @@ class StorefrontController extends Controller
      */
     public function orderStatus(Request $request, string $orderId): JsonResponse
     {
+        // Order ids are UUIDs. A malformed id (typo, truncated link) must answer 404 like any unknown order, not reach PostgreSQL,
+        // which rejects it with a uuid syntax error (a 500 and a false alert in the logs).
+        if (! \Illuminate\Support\Str::isUuid($orderId)) {
+            return ApiResponse::error('NOT_FOUND', 'Order not found', 404);
+        }
+
         $trackingToken = (string) $request->header('X-Order-Tracking-Token', '');
         $order = RestaurantOrder::where('id', $orderId)
             ->whereIn('source', ['qr_menu', 'web'])
