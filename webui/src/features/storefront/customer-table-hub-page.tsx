@@ -132,20 +132,20 @@ export function CustomerTableHubPage({
   }
 
   return (
-    <main className="min-h-svh bg-[#f7faf6] px-4 py-6 text-[#141e17]">
+    <main className="min-h-svh bg-counter px-4 py-6 text-ink">
       <div className="mx-auto max-w-xl space-y-4">
         {/* Table Visit Header */}
-        <header className="rounded-2xl border border-[#d9e4d6] bg-white p-5 shadow-sm">
-          <p className="text-xs font-bold tracking-widest text-[#16A34A]">
+        <header className="rounded-surface border border-line bg-paper p-5">
+          <p className="text-sm font-semibold text-accent">
             DINE-IN • TABLE {data.session.tableNumber}
           </p>
           <h1 className="mt-1 text-2xl font-bold">Your Table</h1>
-          <p className="mt-1 text-sm text-[#59635a]">Active visit</p>
+          <p className="mt-1 text-sm text-ink-muted">Active visit</p>
 
           <button
             type="button"
             onClick={onAddMore}
-            className="mt-4 w-full rounded-xl bg-[#196E19] px-4 py-3 font-semibold text-white hover:bg-[#145c14] transition-colors"
+            className="mt-4 w-full rounded-surface bg-accent px-4 py-3 font-semibold text-white hover:bg-accent-strong transition-colors"
           >
             Add More Items
           </button>
@@ -155,7 +155,7 @@ export function CustomerTableHubPage({
               type="button"
               disabled={Boolean(waiter)}
               onClick={() => setServiceDialog("waiter")}
-              className="rounded-xl border border-[#bfcab8] px-3 py-2.5 text-sm font-semibold disabled:opacity-60 hover:bg-slate-50 transition-colors"
+              className="rounded-surface border border-line-strong px-3 py-2.5 text-sm font-semibold disabled:opacity-60 hover:bg-counter transition-colors"
             >
               {waiter ? "Waiter Requested" : "Call Waiter"}
             </button>
@@ -163,15 +163,15 @@ export function CustomerTableHubPage({
               type="button"
               disabled={Boolean(bill)}
               onClick={() => setServiceDialog("bill")}
-              className="rounded-xl border border-[#bfcab8] px-3 py-2.5 text-sm font-semibold disabled:opacity-60 hover:bg-slate-50 transition-colors"
+              className="rounded-surface border border-line-strong px-3 py-2.5 text-sm font-semibold disabled:opacity-60 hover:bg-counter transition-colors"
             >
               {bill ? "Bill Requested" : "Request Bill"}
             </button>
           </div>
 
           {waiter && (
-            <p className="mt-3 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-950 flex items-center gap-1.5">
-              <Clock className="w-4 h-4 text-amber-700 shrink-0" />
+            <p className="mt-3 rounded-control bg-warning-soft px-3 py-2 text-sm text-ink flex items-center gap-1.5">
+              <Clock className="w-4 h-4 text-warning shrink-0" />
               <span>
                 {waiter.status === "acknowledged"
                   ? "Staff is on the way"
@@ -181,8 +181,8 @@ export function CustomerTableHubPage({
           )}
 
           {bill && (
-            <p className="mt-3 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-950 flex items-center gap-1.5">
-              <Clock className="w-4 h-4 text-amber-700 shrink-0" />
+            <p className="mt-3 rounded-control bg-warning-soft px-3 py-2 text-sm text-ink flex items-center gap-1.5">
+              <Clock className="w-4 h-4 text-warning shrink-0" />
               <span>
                 {bill.status === "acknowledged"
                   ? "Bill request acknowledged"
@@ -193,13 +193,13 @@ export function CustomerTableHubPage({
         </header>
 
         {data.bill && (
-          <section className="rounded-2xl border border-[#d9e4d6] bg-white p-5 shadow-sm">
-            <h2 className="font-bold text-slate-900">Current Table Total</h2>
+          <section className="rounded-surface border border-line bg-paper p-5">
+            <h2 className="font-bold text-ink">Current Table Total</h2>
             <div className="mt-2 flex items-end justify-between">
-              <span className="text-sm text-[#59635a]">Pay at Table</span>
+              <span className="text-sm text-ink-muted">Pay at Table</span>
               <strong className="text-xl">Rs. {Math.round(data.bill.tableTotal).toLocaleString("en-PK")}</strong>
             </div>
-            <p className="mt-1 text-xs text-[#59635a]">Paid: Rs. {Math.round(data.bill.amountPaid).toLocaleString("en-PK")} · Due: Rs. {Math.round(data.bill.amountDue).toLocaleString("en-PK")}</p>
+            <p className="mt-1 text-xs text-ink-muted">Paid: Rs. {Math.round(data.bill.amountPaid).toLocaleString("en-PK")} · Due: Rs. {Math.round(data.bill.amountDue).toLocaleString("en-PK")}</p>
           </section>
         )}
 
@@ -215,12 +215,12 @@ export function CustomerTableHubPage({
             ["new", "confirmed", "preparing", "ready"].includes(order.status)
 
           return (
-            <article key={order.id} className="rounded-2xl border border-[#d9e4d6] bg-white p-5 shadow-sm space-y-4">
+            <article key={order.id} className="rounded-surface border border-line bg-paper p-5 space-y-4">
               <div className="flex items-start justify-between gap-4">
                 <div>
                   <p className="font-bold text-base">Order {order.orderNumber}</p>
-                  <p className="mt-0.5 text-sm font-semibold text-[#16A34A]">{label}</p>
-                  {detail && <p className="text-xs text-[#59635a] mt-0.5">{detail}</p>}
+                  <p className="mt-0.5 text-sm font-semibold text-accent">{label}</p>
+                  {detail && <p className="text-xs text-ink-muted mt-0.5">{detail}</p>}
                 </div>
                 <p className="font-bold text-base">
                   Rs. {Math.round(order.total).toLocaleString("en-PK")}
@@ -228,21 +228,21 @@ export function CustomerTableHubPage({
               </div>
 
               {/* Items */}
-              <div className="space-y-3 border-t border-[#edf1eb] pt-3">
+              <div className="space-y-3 border-t border-line pt-3">
                 {order.items.map((item, index) => (
                   <div key={`${item.name}-${index}`} className="text-sm">
-                    <p className="font-semibold text-slate-900">
+                    <p className="font-semibold text-ink">
                       {item.quantity} × {item.name}
                     </p>
-                    {item.variant && <p className="text-xs text-[#59635a]">{item.variant}</p>}
+                    {item.variant && <p className="text-xs text-ink-muted">{item.variant}</p>}
                     {item.addOns.map((addOn, i) => (
-                      <p key={i} className="text-xs text-[#59635a]">
+                      <p key={i} className="text-xs text-ink-muted">
                         + {addOn.name}
                       </p>
                     ))}
                     {item.specialInstructions && (
-                      <div className="mt-1.5 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-950">
-                        <div className="flex items-center gap-1 font-bold text-amber-800 text-[10px] uppercase tracking-wide">
+                      <div className="mt-1.5 rounded-control border border-amber-300 bg-warning-soft px-3 py-2 text-xs text-ink">
+                        <div className="flex items-center gap-1 font-bold text-warning text-sm">
                           <AlertTriangle className="w-3 h-3 shrink-0" />
                           <span>Special instruction</span>
                         </div>
@@ -253,32 +253,32 @@ export function CustomerTableHubPage({
                 ))}
               </div>
 
-              <div className="flex items-center justify-between border-t border-[#edf1eb] pt-3 text-xs font-semibold text-[#59635a]">
+              <div className="flex items-center justify-between border-t border-line pt-3 text-xs font-semibold text-ink-muted">
                 <span>{payment}</span>
               </div>
 
               {/* Order Request Status Banner if present */}
               {orderRequest && (
                 <div
-                  className={`rounded-xl p-3 text-xs border ${
+                  className={`rounded-surface p-3 text-xs border ${
                     orderRequest.status === "rejected"
-                      ? "bg-rose-50 border-rose-200 text-rose-950"
+                      ? "bg-danger-soft border-danger/30 text-ink"
                       : orderRequest.status === "resolved"
-                      ? "bg-emerald-50 border-emerald-200 text-emerald-950"
-                      : "bg-amber-50 border-amber-200 text-amber-950"
+                      ? "bg-emerald-50 border-emerald-200 text-ink"
+                      : "bg-warning-soft border-warning/30 text-ink"
                   }`}
                 >
                   {orderRequest.type === "change_order" ? (
                     <div>
                       {orderRequest.status === "requested" && (
                         <div>
-                          <div className="flex items-center gap-1.5 font-bold text-amber-900">
+                          <div className="flex items-center gap-1.5 font-bold text-ink">
                             <Clock className="w-3.5 h-3.5" />
                             <span>Change request sent</span>
                           </div>
-                          <p className="mt-0.5 text-amber-800">Waiting for restaurant staff.</p>
+                          <p className="mt-0.5 text-warning">Waiting for restaurant staff.</p>
                           {orderRequest.customerNote && (
-                            <p className="mt-1 italic text-slate-700 bg-white/70 rounded p-1.5 border border-amber-200/50">
+                            <p className="mt-1 italic text-ink bg-paper/70 rounded p-1.5 border border-warning/30">
                               &ldquo;{orderRequest.customerNote}&rdquo;
                             </p>
                           )}
@@ -286,12 +286,12 @@ export function CustomerTableHubPage({
                       )}
                       {orderRequest.status === "acknowledged" && (
                         <div>
-                          <div className="flex items-center gap-1.5 font-bold text-amber-900">
+                          <div className="flex items-center gap-1.5 font-bold text-ink">
                             <Clock className="w-3.5 h-3.5 animate-pulse" />
                             <span>Staff is reviewing your request.</span>
                           </div>
                           {orderRequest.customerNote && (
-                            <p className="mt-1 italic text-slate-700 bg-white/70 rounded p-1.5 border border-amber-200/50">
+                            <p className="mt-1 italic text-ink bg-paper/70 rounded p-1.5 border border-warning/30">
                               &ldquo;{orderRequest.customerNote}&rdquo;
                             </p>
                           )}
@@ -299,20 +299,20 @@ export function CustomerTableHubPage({
                       )}
                       {orderRequest.status === "rejected" && (
                         <div>
-                          <div className="flex items-center gap-1.5 font-bold text-rose-900">
-                            <XCircle className="w-3.5 h-3.5 text-rose-600" />
+                          <div className="flex items-center gap-1.5 font-bold text-ink">
+                            <XCircle className="w-3.5 h-3.5 text-danger" />
                             <span>Request couldn&apos;t be applied.</span>
                           </div>
                           {orderRequest.rejectionReason ? (
-                            <p className="mt-0.5 text-rose-800">{orderRequest.rejectionReason}</p>
+                            <p className="mt-0.5 text-danger">{orderRequest.rejectionReason}</p>
                           ) : (
-                            <p className="mt-0.5 text-rose-800">Please speak with staff at your table.</p>
+                            <p className="mt-0.5 text-danger">Please speak with staff at your table.</p>
                           )}
                         </div>
                       )}
                       {orderRequest.status === "resolved" && (
-                        <div className="flex items-center gap-1.5 font-bold text-emerald-900">
-                          <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+                        <div className="flex items-center gap-1.5 font-bold text-ink">
+                          <CheckCircle2 className="w-3.5 h-3.5 text-success" />
                           <span>Change request handled.</span>
                         </div>
                       )}
@@ -322,33 +322,33 @@ export function CustomerTableHubPage({
                     <div>
                       {orderRequest.status === "requested" && (
                         <div>
-                          <div className="flex items-center gap-1.5 font-bold text-amber-900">
+                          <div className="flex items-center gap-1.5 font-bold text-ink">
                             <Clock className="w-3.5 h-3.5" />
                             <span>Cancellation requested</span>
                           </div>
-                          <p className="mt-0.5 text-amber-800">Waiting for restaurant staff.</p>
+                          <p className="mt-0.5 text-warning">Waiting for restaurant staff.</p>
                         </div>
                       )}
                       {orderRequest.status === "acknowledged" && (
-                        <div className="flex items-center gap-1.5 font-bold text-amber-900">
+                        <div className="flex items-center gap-1.5 font-bold text-ink">
                           <Clock className="w-3.5 h-3.5 animate-pulse" />
                           <span>Staff is reviewing your cancellation request.</span>
                         </div>
                       )}
                       {orderRequest.status === "rejected" && (
                         <div>
-                          <div className="flex items-center gap-1.5 font-bold text-rose-900">
-                            <XCircle className="w-3.5 h-3.5 text-rose-600" />
+                          <div className="flex items-center gap-1.5 font-bold text-ink">
+                            <XCircle className="w-3.5 h-3.5 text-danger" />
                             <span>Cancellation request couldn&apos;t be accepted.</span>
                           </div>
                           {orderRequest.rejectionReason && (
-                            <p className="mt-0.5 text-rose-800">{orderRequest.rejectionReason}</p>
+                            <p className="mt-0.5 text-danger">{orderRequest.rejectionReason}</p>
                           )}
                         </div>
                       )}
                       {orderRequest.status === "resolved" && (
-                        <div className="flex items-center gap-1.5 font-bold text-emerald-900">
-                          <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+                        <div className="flex items-center gap-1.5 font-bold text-ink">
+                          <CheckCircle2 className="w-3.5 h-3.5 text-success" />
                           <span>Cancellation request handled.</span>
                         </div>
                       )}
@@ -359,12 +359,12 @@ export function CustomerTableHubPage({
 
               {/* Action Button: Request Change / Cancel if eligible */}
               {isEligibleForRequest && (
-                <div className="border-t border-[#edf1eb] pt-3">
+                <div className="border-t border-line pt-3">
                   {hasActiveOrderRequest ? (
                     <button
                       type="button"
                       disabled
-                      className="w-full rounded-xl border border-amber-200 bg-amber-50/70 py-2 text-xs font-semibold text-amber-800 opacity-80 cursor-not-allowed"
+                      className="w-full rounded-surface border border-warning/30 bg-warning-soft/70 py-2 text-xs font-semibold text-warning opacity-80 cursor-not-allowed"
                     >
                       Request Pending
                     </button>
@@ -372,7 +372,7 @@ export function CustomerTableHubPage({
                     <button
                       type="button"
                       onClick={() => handleOpenOrderModal(order)}
-                      className="w-full rounded-xl border border-slate-300 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-colors"
+                      className="w-full rounded-surface border border-line-strong py-2 text-xs font-semibold text-ink hover:bg-counter transition-colors"
                     >
                       Request Change / Cancel
                     </button>
@@ -386,17 +386,17 @@ export function CustomerTableHubPage({
 
       {/* Service Request Dialog (Waiter / Bill) */}
       {serviceDialog && (
-        <div className="fixed inset-0 z-50 flex items-end bg-black/40 p-4 sm:items-center sm:justify-center">
-          <section className="w-full max-w-md rounded-2xl bg-white p-5 shadow-xl">
+        <div className="fixed inset-0 z-50 flex items-end bg-ink/50 p-4 sm:items-center sm:justify-center">
+          <section className="w-full max-w-md rounded-surface bg-paper p-5 shadow-raised">
             <h2 className="text-xl font-bold">
               {serviceDialog === "waiter" ? "Call Waiter" : "Request the bill?"}
             </h2>
             {serviceDialog === "waiter" ? (
               <>
-                <p className="mt-2 text-sm text-[#59635a]">What can staff help with?</p>
+                <p className="mt-2 text-sm text-ink-muted">What can staff help with?</p>
                 <select
                   aria-label="Waiter request reason"
-                  className="mt-4 w-full rounded-lg border border-slate-300 p-3 text-sm focus:outline-none focus:ring-2 focus:ring-[#16A34A]"
+                  className="mt-4 w-full rounded-control border border-line-strong p-3 text-sm focus:outline-none focus:ring-2 focus:ring-accent"
                   value={waiterReason}
                   onChange={(event) => setWaiterReason(event.target.value)}
                 >
@@ -407,7 +407,7 @@ export function CustomerTableHubPage({
                 </select>
               </>
             ) : (
-              <p className="mt-2 text-sm text-[#59635a]">
+              <p className="mt-2 text-sm text-ink-muted">
                 Restaurant staff will be notified that Table {data.session.tableNumber} is ready for the bill.
               </p>
             )}
@@ -415,7 +415,7 @@ export function CustomerTableHubPage({
               <button
                 type="button"
                 onClick={() => setServiceDialog(null)}
-                className="rounded-lg px-4 py-2 font-semibold text-slate-700 hover:bg-slate-100"
+                className="rounded-control px-4 py-2 font-semibold text-ink hover:bg-counter"
               >
                 Cancel
               </button>
@@ -423,7 +423,7 @@ export function CustomerTableHubPage({
                 type="button"
                 disabled={isSubmittingService}
                 onClick={() => void submitServiceRequest(serviceDialog === "waiter" ? "call_waiter" : "request_bill")}
-                className="rounded-lg bg-[#196E19] px-4 py-2 font-semibold text-white hover:bg-[#145c14] disabled:opacity-50"
+                className="rounded-control bg-accent px-4 py-2 font-semibold text-white hover:bg-accent-strong disabled:opacity-50"
               >
                 {serviceDialog === "waiter" ? "Call Waiter" : "Request Bill"}
               </button>
@@ -434,29 +434,29 @@ export function CustomerTableHubPage({
 
       {/* Customer Order Change / Cancel Modal */}
       {orderModalOrder && (
-        <div className="fixed inset-0 z-50 flex items-end bg-black/40 p-4 sm:items-center sm:justify-center">
-          <section className="w-full max-w-md rounded-2xl bg-white p-5 shadow-xl space-y-4">
+        <div className="fixed inset-0 z-50 flex items-end bg-ink/50 p-4 sm:items-center sm:justify-center">
+          <section className="w-full max-w-md rounded-surface bg-paper p-5 shadow-raised space-y-4">
             <div>
-              <h2 className="text-xl font-bold text-slate-900">
+              <h2 className="text-xl font-bold text-ink">
                 Order {orderModalOrder.orderNumber}
               </h2>
-              <p className="text-xs text-[#59635a] mt-0.5">
+              <p className="text-xs text-ink-muted mt-0.5">
                 Send a request to restaurant staff regarding this order.
               </p>
             </div>
 
             {/* Request Type Selector */}
-            <div className="grid grid-cols-2 gap-2 p-1 bg-slate-100 rounded-xl">
+            <div className="grid grid-cols-2 gap-2 p-1 bg-counter rounded-surface">
               <button
                 type="button"
                 onClick={() => {
                   setOrderRequestType("change_order")
                   setOrderRequestError(null)
                 }}
-                className={`py-2 text-xs font-semibold rounded-lg transition-all ${
+                className={`py-2 text-xs font-semibold rounded-control transition-all ${
                   orderRequestType === "change_order"
-                    ? "bg-white text-slate-900 shadow-sm"
-                    : "text-slate-600 hover:text-slate-900"
+                    ? "bg-paper text-ink"
+                    : "text-ink-muted hover:text-ink"
                 }`}
               >
                 Change this order
@@ -467,10 +467,10 @@ export function CustomerTableHubPage({
                   setOrderRequestType("cancel_order")
                   setOrderRequestError(null)
                 }}
-                className={`py-2 text-xs font-semibold rounded-lg transition-all ${
+                className={`py-2 text-xs font-semibold rounded-control transition-all ${
                   orderRequestType === "cancel_order"
-                    ? "bg-white text-slate-900 shadow-sm"
-                    : "text-slate-600 hover:text-slate-900"
+                    ? "bg-paper text-ink"
+                    : "text-ink-muted hover:text-ink"
                 }`}
               >
                 Cancel this order
@@ -480,8 +480,8 @@ export function CustomerTableHubPage({
             <form onSubmit={handleSubmitOrderRequest} className="space-y-3.5">
               {orderRequestType === "change_order" ? (
                 <div className="space-y-2">
-                  <label htmlFor="change-note-input" className="block text-xs font-bold uppercase tracking-wider text-slate-600">
-                    What would you like to change? <span className="text-rose-500">*</span>
+                  <label htmlFor="change-note-input" className="block text-sm font-semibold text-ink-muted">
+                    What would you like to change? <span className="text-danger">*</span>
                   </label>
                   <textarea
                     id="change-note-input"
@@ -490,23 +490,23 @@ export function CustomerTableHubPage({
                     onChange={(e) => setChangeNote(e.target.value)}
                     maxLength={300}
                     placeholder="Example: Please make the burger without onion."
-                    className="w-full rounded-xl border border-slate-300 p-3 text-xs focus:outline-none focus:ring-2 focus:ring-[#16A34A] resize-none"
+                    className="w-full rounded-surface border border-line-strong p-3 text-xs focus:outline-none focus:ring-2 focus:ring-accent resize-none"
                   />
-                  <p className="text-[11px] text-[#59635a]">
+                  <p className="text-sm text-ink-muted">
                     The restaurant will review your request. Changes may not be possible once preparation has started.
                   </p>
                 </div>
               ) : (
                 <div className="space-y-3">
                   <div className="space-y-1.5">
-                    <label htmlFor="cancel-reason-select" className="block text-xs font-bold uppercase tracking-wider text-slate-600">
-                      Reason for cancellation <span className="text-rose-500">*</span>
+                    <label htmlFor="cancel-reason-select" className="block text-sm font-semibold text-ink-muted">
+                      Reason for cancellation <span className="text-danger">*</span>
                     </label>
                     <select
                       id="cancel-reason-select"
                       value={cancelReasonCode}
                       onChange={(e) => setCancelReasonCode(e.target.value)}
-                      className="w-full rounded-xl border border-slate-300 p-2.5 text-xs focus:outline-none focus:ring-2 focus:ring-[#16A34A]"
+                      className="w-full rounded-surface border border-line-strong p-2.5 text-xs focus:outline-none focus:ring-2 focus:ring-accent"
                     >
                       <option value="ordered_by_mistake">Ordered by mistake</option>
                       <option value="no_longer_needed">No longer needed</option>
@@ -515,7 +515,7 @@ export function CustomerTableHubPage({
                     </select>
                   </div>
                   <div className="space-y-1">
-                    <label htmlFor="cancel-note-input" className="block text-[11px] font-medium text-slate-500">
+                    <label htmlFor="cancel-note-input" className="block text-sm font-medium text-ink-muted">
                       Additional note (optional)
                     </label>
                     <input
@@ -525,17 +525,17 @@ export function CustomerTableHubPage({
                       value={cancelNote}
                       onChange={(e) => setCancelNote(e.target.value)}
                       placeholder="Optional details for staff..."
-                      className="w-full rounded-xl border border-slate-300 p-2 text-xs focus:outline-none focus:ring-2 focus:ring-[#16A34A]"
+                      className="w-full rounded-surface border border-line-strong p-2 text-xs focus:outline-none focus:ring-2 focus:ring-accent"
                     />
                   </div>
-                  <p className="text-[11px] text-amber-800 bg-amber-50 rounded-lg p-2 border border-amber-200">
+                  <p className="text-sm text-warning bg-warning-soft rounded-control p-2 border border-warning/30">
                     Sending this request does not cancel the order immediately. Restaurant staff must review it.
                   </p>
                 </div>
               )}
 
               {orderRequestError && (
-                <div className="rounded-lg bg-rose-50 p-2.5 text-xs text-rose-700 border border-rose-200">
+                <div className="rounded-control bg-danger-soft p-2.5 text-xs text-danger border border-danger/30">
                   {orderRequestError}
                 </div>
               )}
@@ -545,14 +545,14 @@ export function CustomerTableHubPage({
                   type="button"
                   disabled={isSubmittingOrderRequest}
                   onClick={() => setOrderModalOrder(null)}
-                  className="rounded-xl px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+                  className="rounded-surface px-4 py-2 text-xs font-semibold text-ink hover:bg-counter"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
                   disabled={isSubmittingOrderRequest}
-                  className="rounded-xl bg-[#196E19] px-4 py-2 text-xs font-semibold text-white hover:bg-[#145c14] disabled:opacity-50"
+                  className="rounded-surface bg-accent px-4 py-2 text-xs font-semibold text-white hover:bg-accent-strong disabled:opacity-50"
                 >
                   {isSubmittingOrderRequest
                     ? "Sending..."
