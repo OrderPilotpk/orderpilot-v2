@@ -1,4 +1,6 @@
 export type StorefrontCatalog = {
+  /** The restaurant's look (accent, font, corners). Optional and validated field by field in lib/theme.ts. */
+  theme?: unknown
   restaurant: {
     id: string
     name: string
