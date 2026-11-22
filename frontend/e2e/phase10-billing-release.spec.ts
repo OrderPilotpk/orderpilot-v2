@@ -43,28 +43,24 @@ test.afterEach(() => { expect(pageErrors, 'no uncaught page errors').toEqual([])
 test.describe('Restaurant owner', () => {
   test('[UI] a funded owner sees the exact wallet (a pending claim is not money)', async ({ page }) => {
     await login(page, 'owner.paid@e2e.test');
-    await page.goto('/settings?tab=billing_usage');
+    await page.goto('/billing');
     await expect(page.getByTestId('wallet-billing')).toBeVisible();
-    await expect(page.getByTestId('wallet-balance')).toHaveText('Rs. 1,000.00');             // the verified Rs 1,000 claim; the pending Rs 600 is not money yet
-    await expect(page.getByTestId('wallet-reserved')).toHaveText('Rs. 0.00');
-    await expect(page.getByTestId('wallet-available')).toHaveText('Rs. 1,000.00');
+    await expect(page.getByTestId('wallet-available')).toHaveText('Rs. 1,000.00');           // the verified Rs 1,000 claim; the pending Rs 600 is not money yet
+    await expect(page.getByTestId('wallet-held')).toHaveCount(0);                              // nothing is held, so nothing about holds is shown
     await page.screenshot({ path: 'test-results/phase10-owner-billing.png', fullPage: true });
   });
 
-  test('[UI] a manager sees the wallet but the add-funds control is disabled', async ({ page }) => {
+  test('[UI] a manager sees the wallet but has no add-money control', async ({ page }) => {
     await login(page, 'manager.paid@e2e.test');
-    await page.goto('/settings?tab=billing_usage');
-    await expect(page.getByTestId('wallet-balance')).toHaveText('Rs. 1,000.00');
-    const fundButtons = page.getByRole('button', { name: /add money|add funds/i });
-    expect(await fundButtons.count(), 'the add-funds control is shown, but read-only').toBeGreaterThan(0);
-    for (const button of await fundButtons.all()) await expect(button).toBeDisabled();
+    await page.goto('/billing');
+    await expect(page.getByTestId('wallet-available')).toHaveText('Rs. 1,000.00');
+    await expect(page.getByRole('button', { name: /add money/i })).toHaveCount(0);
     await expect(page.getByText(/only the restaurant owner/i).first()).toBeVisible();
   });
 
   test('[UI] an owner whose top-up was recalled sees the negative wallet plainly', async ({ page }) => {
     await login(page, 'owner.negative@e2e.test');
-    await page.goto('/settings?tab=billing_usage');
-    await expect(page.getByTestId('wallet-balance')).toHaveText('-Rs. 300.00');
+    await page.goto('/billing');
     await expect(page.getByTestId('wallet-available')).toHaveText('-Rs. 300.00');
   });
 });
@@ -101,7 +97,7 @@ test.describe('Signup, approval and the exact 14-day trial', () => {
     execFileSync('php', ['tests/E2E/verify-email.php', 'owner.new@e2e.test'], { cwd: '../backend', stdio: 'pipe' });
 
     await login(owner, 'owner.new@e2e.test');
-    await owner.goto('/settings?tab=billing_usage');
+    await owner.goto('/billing');
     await expect(owner.getByTestId('wallet-billing')).toBeVisible();
     await expect(owner.getByText(/free trial/i).first()).toBeVisible();
   });

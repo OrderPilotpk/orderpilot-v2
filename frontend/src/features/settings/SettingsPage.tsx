@@ -89,7 +89,9 @@ export function SettingsPage() {
   const canManageKitchenDisplays = ['owner', 'manager'].includes(String(currentUser?.role || '').toLowerCase());
   // The old link target ?tab=billing is the billing tab (billing_usage); anyone who cannot see billing lands on the profile.
   const normalizedTab = requestedTab === 'billing' ? 'billing_usage' : requestedTab;
-  const activeTab = requestedTab === 'usage_api' || (normalizedTab === 'billing_usage' && !canViewCommercialBilling) ? 'profile' : normalizedTab;
+  // Restaurants have Wallet & Billing as their own page (/billing); the Settings tab remains only for the other business types.
+  const billingHasOwnPage = currentWorkspace.vertical === 'restaurant';
+  const activeTab = requestedTab === 'usage_api' || (normalizedTab === 'billing_usage' && (!canViewCommercialBilling || billingHasOwnPage)) ? 'profile' : normalizedTab;
   const queryClient = useQueryClient();
   const {
     connection,
@@ -884,7 +886,7 @@ export function SettingsPage() {
           <TabsTrigger value="payments">Payments</TabsTrigger>
           <TabsTrigger value="ai">AI Preferences</TabsTrigger>
           <TabsTrigger value="account">Account</TabsTrigger>
-          {canViewCommercialBilling && <TabsTrigger value="billing_usage">OrderPilot Billing</TabsTrigger>}
+          {canViewCommercialBilling && !billingHasOwnPage && <TabsTrigger value="billing_usage">OrderPilot Billing</TabsTrigger>}
         </TabsList>
 
         {/* 1. BUSINESS PROFILE */}
@@ -2747,9 +2749,11 @@ export function SettingsPage() {
           </Card>
         </TabsContent>
 
-        <TabsContent value="billing_usage" className="pt-4">
-          <BillingModeSwitch />
-        </TabsContent>
+        {!billingHasOwnPage && (
+          <TabsContent value="billing_usage" className="pt-4">
+            <BillingModeSwitch />
+          </TabsContent>
+        )}
       </Tabs>
     </div>
   );

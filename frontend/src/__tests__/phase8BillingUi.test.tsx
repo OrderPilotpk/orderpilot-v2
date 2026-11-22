@@ -35,6 +35,9 @@ vi.mock('../components/layout/WhatsAppReconnectBanner', () => ({ WhatsAppReconne
 vi.mock('../features/alerts/OrderAlertCenter', () => ({ OrderAlertCenter: () => null }));
 vi.mock('../hooks/useSubscription', () => ({ useSubscription: () => ({ subscription: undefined }) }));
 
+vi.mock('../hooks/useWhatsAppConnection', () => ({ useWhatsAppConnection: () => ({ connection: connectionState.value }) }));
+const connectionState: { value: any } = { value: undefined };
+
 const wallet = vi.mocked(walletBillingApi);
 const summaryApi = vi.mocked(billingSummaryApi);
 const usageApi = vi.mocked(whatsappUsageApi);
@@ -215,15 +218,15 @@ describe('commission, ledger and usage wording', () => {
   });
 
   it('labels every kind of ledger row in plain words', () => {
-    expect(ledgerView(ledgerRow({ type: 'credit', source_type: 'wallet_topup', reference: 'JC-1', balance_delta_minor: 50_000 })).label).toBe('Top-up added');
+    expect(ledgerView(ledgerRow({ type: 'credit', source_type: 'wallet_topup', reference: 'JC-1', balance_delta_minor: 50_000 })).label).toBe('Money added');
     expect(ledgerView(ledgerRow({ type: 'reversal', source_type: 'wallet_topup', reason: 'Bank recall' })).label).toBe('Top-up reversed');
     expect(ledgerView(ledgerRow({})).label).toBe('Commission charged');
-    expect(ledgerView(ledgerRow({ type: 'reversal', reason: 'incorrect charge' }))).toMatchObject({ label: 'Commission refunded', detail: 'Order OP-1001 — incorrect charge' });
+    expect(ledgerView(ledgerRow({ type: 'reversal', reason: 'incorrect charge' }))).toMatchObject({ label: 'Refund', detail: 'Order OP-1001 — incorrect charge' });
     // Regression (found in Phase 9): the ledger's real type is reservation_adjustment, not adjustment.
-    expect(ledgerView(ledgerRow({ type: 'reservation_adjustment' })).label).toBe('Held amount changed');
+    expect(ledgerView(ledgerRow({ type: 'reservation_adjustment' })).label).toBe('Money held changed');
     expect(ledgerView(ledgerRow({ type: 'reservation', amount_minor: 0 })).label).toBe('Free-trial order — no commission');
-    expect(ledgerView(ledgerRow({ type: 'reservation', amount_minor: 2_500 })).label).toBe('Held for an open order');
-    expect(ledgerView(ledgerRow({ type: 'release' })).label).toBe('Hold released');
+    expect(ledgerView(ledgerRow({ type: 'reservation', amount_minor: 2_500 })).label).toBe('Money held for an open order');
+    expect(ledgerView(ledgerRow({ type: 'release' })).label).toBe('Money released');
     expect(ledgerView(ledgerRow({ type: 'debit', source_type: 'addon_purchase', order_number: null })).label).toBe('Add-on purchased');
   });
 
@@ -248,7 +251,7 @@ describe('commission, ledger and usage wording', () => {
     expect(formatEstimateAmount('1e-9')).toBeNull();
     expect(formatEstimate({ USD: '0.0000004' })).toBe('< USD 0.000001');
     expect(formatEstimate({ USD: '0.0000004', PKR: '1.5' })).toBe('< USD 0.000001 + PKR 1.50');
-    expect([metaBillsLabel('you_directly'), metaBillsLabel('orderpilot'), metaBillsLabel('x')]).toEqual(['Meta bills you directly', 'Billed to OrderPilot', 'Not confirmed yet']);
+    expect([metaBillsLabel('you_directly'), metaBillsLabel('orderpilot'), metaBillsLabel('x')]).toEqual(['Recorded as billed to you (not verified)', 'Recorded as billed to OrderPilot', 'Billing not confirmed yet']);
   });
 });
 
@@ -275,49 +278,65 @@ describe('commercial access and entitlements', () => {
 // ---- the hub ------------------------------------------------------------------------------------------------------
 
 describe('the billing hub', () => {
-  it('has four sections, kept in the URL, reachable by keyboard', async () => {
+  it('is one page without tabs; the secondary pages open by link, are kept in the URL, and lead back', async () => {
     openRestaurant('a', 'owner', access());
     summaryApi.get.mockResolvedValue(summary());
     wrap(<WalletBillingSettings />);
 
-    const tabs = await screen.findAllByRole('tab');
-    expect(tabs.map((t) => t.textContent)).toEqual(['Overview', 'Transactions', 'WhatsApp usage', 'Premium features']);
-    expect(tabs[0].getAttribute('aria-selected')).toBe('true');
-    fireEvent.click(tabs[2]);
+    expect(await screen.findByTestId('wallet-card')).toBeTruthy();
+    await screen.findByTestId('billing-status');
+    await screen.findByTestId('commission-card');
+    await screen.findByTestId('recent-activity');
+    expect(screen.queryAllByRole('tab')).toHaveLength(0);
+    expect(screen.queryByRole('tablist')).toBeNull();
+    // The four sections, in order: status, wallet, charges, activity.
+    const order = ['billing-status', 'wallet-card', 'commission-card', 'recent-activity'].map((id) => screen.getByTestId(id));
+    order.slice(1).forEach((el, i) => expect(order[i].compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy());
+
+    fireEvent.click(screen.getByTestId('open-whatsapp-usage'));
     expect(await screen.findByTestId('billing-whatsapp-usage')).toBeTruthy();
     expect(screen.getByTestId('location').textContent).toContain('section=whatsapp');
-    fireEvent.keyDown(screen.getByRole('tablist'), { key: 'ArrowRight' });
-    expect(await screen.findByTestId('billing-premium-features')).toBeTruthy();
-    fireEvent.keyDown(screen.getByRole('tablist'), { key: 'ArrowRight' });
-    expect(await screen.findByTestId('billing-overview')).toBeTruthy();
+    fireEvent.click(screen.getByTestId('billing-back'));
+    expect(await screen.findByTestId('wallet-card')).toBeTruthy();
     expect(screen.getByTestId('location').textContent).not.toContain('section=');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Your features' }));
+    expect(await screen.findByTestId('billing-premium-features')).toBeTruthy();
+    fireEvent.click(screen.getByTestId('billing-back'));
+
+    fireEvent.click(await screen.findByTestId('view-all-activity'));
+    expect(await screen.findByTestId('billing-transactions')).toBeTruthy();
+    expect(screen.getByTestId('location').textContent).toContain('section=transactions');
   });
 
   it('a link to a section opens it directly', async () => {
     openRestaurant('a', 'owner', access());
     summaryApi.get.mockResolvedValue(summary());
-    wrap(<WalletBillingSettings />, '/settings?tab=billing_usage&section=transactions');
+    wrap(<WalletBillingSettings />, '/billing?section=transactions');
     expect(await screen.findByTestId('billing-transactions')).toBeTruthy();
   });
 
-  it('the summary shows the exact paid rate, this month net and WhatsApp allowance, from the server only', async () => {
+  it('the page shows the exact paid rate, this month net and the balance once, from the server only', async () => {
     openRestaurant('a', 'owner', access());
     wallet.getOverview.mockResolvedValue(walletOverview(45_000) as any);
     summaryApi.get.mockResolvedValue(summary({ wallet: { currency: 'PKR', balance_minor: 45_000, reserved_minor: 0, available_minor: 45_000, pending_topups: 0 }, ai_orders: ai(true, 'AI_ON') }));
     wrap(<WalletBillingSettings />);
 
-    expect((await screen.findByTestId('strip-available')).textContent).toBe('Rs. 450.00');
-    expect(screen.getByTestId('strip-rate').textContent).toBe('5%');
-    expect(screen.getByTestId('strip-month').textContent).toBe('Rs. 100.00');
-    expect(screen.getByText('Commissions — December 2026')).toBeTruthy();
-    await waitFor(() => expect(screen.getByTestId('strip-whatsapp').textContent).toBe('840 / 1,000 free'));
-    expect(screen.getByTestId('strip-features').textContent).toBe('None bought');
-    expect(screen.getByTestId('billing-headline').textContent).toBe('Active');
-    const month = screen.getByTestId('commission-month');
-    expect([within(month).getByTestId('month-gross').textContent, within(month).getByTestId('month-refunded').textContent, within(month).getByTestId('month-net').textContent]).toEqual(['Rs. 125.00', 'Rs. 25.00', 'Rs. 100.00']);
+    expect((await screen.findByTestId('wallet-available')).textContent).toBe('Rs. 450.00');
+    expect(screen.getAllByText('Rs. 450.00')).toHaveLength(1); // the balance is not repeated in a second card
+    expect(screen.queryByTestId('wallet-held')).toBeNull();     // nothing is held, so nothing about holds is shown
+    expect(await screen.findByTestId('commission-rate')).toBeTruthy();
+    expect(screen.getByTestId('commission-rate').textContent).toBe('5%');
+    expect(screen.queryByTestId('commission-trial-rate')).toBeNull();   // no trial block after the trial
+    expect(screen.queryByTestId('billing-summary-strip')).toBeNull();
+    // A healthy account has no warning card; the AI-orders state is one quiet line.
+    expect(screen.queryByTestId('overview-add-funds')).toBeNull();
+    const month = screen.getByTestId('commission-month-summary');
+    expect(within(month).getByText(/December 2026/)).toBeTruthy();
+    expect([within(month).getByTestId('month-gross-summary').textContent, within(month).getByTestId('month-refunded-summary').textContent, within(month).getByTestId('month-net-summary').textContent]).toEqual(['Rs. 125.00', 'Rs. 25.00', 'Rs. 100.00']);
   });
 
-  it('during the trial it shows 0% now and the paid terms from the exact trial end, and funds for after the trial', async () => {
+  it('during the trial it shows zero commission now, the paid terms from the exact trial end, and funds saved for after the trial', async () => {
     openRestaurant('a', 'owner', access({ trial_state: 'active', reason_code: 'TRIAL_ACTIVE', new_ai_orders_permitted: true }));
     wallet.getOverview.mockResolvedValue(walletOverview(500_000) as any);
     summaryApi.get.mockResolvedValue(summary({
@@ -327,38 +346,65 @@ describe('the billing hub', () => {
     }));
     wrap(<WalletBillingSettings />);
 
-    expect((await screen.findByTestId('trial-status')).textContent).toMatch(/ends on 4 Dec 2026/);
-    expect(screen.getByTestId('commission-terms').textContent).toMatch(/no commission is charged on orders placed before 4 Dec 2026.*From then: You pay 5%/);
-    expect(screen.getByTestId('strip-rate').textContent).toBe('5%');
-    expect(screen.getByText('Available after your trial')).toBeTruthy();
-    expect(screen.getByTestId('wallet-note').textContent).toContain('used only for commissions on orders placed after your trial ends');
+    const trialCard = await screen.findByTestId('trial-status');
+    expect(trialCard.textContent).toMatch(/Ends 4 Dec 2026/);
+    expect(within(trialCard).getByTestId('trial-left').textContent).toMatch(/left$/);
+    expect(within(trialCard).getByRole('progressbar')).toBeTruthy();                      // both dates came from the server
+    expect(screen.getByTestId('trial-promise').textContent).toBe('No commission is charged on orders placed during your free trial.');
+    expect(screen.getByTestId('wallet-balance-caption').textContent).toBe('Saved for after your free trial.');
+    expect(screen.getByTestId('commission-trial-rate').textContent).toBe('0%');
+    expect(screen.getByTestId('commission-trial').textContent).toMatch(/No commission on orders placed before 4 Dec 2026/);
+    expect(screen.getByTestId('commission-rate').textContent).toBe('5%');
+    expect(screen.getByTestId('wallet-available').textContent).toBe('Rs. 5,000.00');
+    expect(screen.queryByText('Available after your trial')).toBeNull();
     expect(screen.queryByTestId('overview-add-funds')).toBeNull();
   });
 
-  it('P1: during the trial the strip shows the PAID rate from after the trial, never the trial 0%', async () => {
+  it('the balance caption follows the trial: saved for after the trial, then available now', async () => {
+    openRestaurant('a', 'owner', access({ trial_state: 'active', reason_code: 'TRIAL_ACTIVE', new_ai_orders_permitted: true }));
+    wallet.getOverview.mockResolvedValue(walletOverview(500_000) as any);
+    summaryApi.get.mockResolvedValue(summary({ trial: { state: 'active', started_at: '2026-11-20T14:00:00+00:00', ends_at: '2026-12-04T14:00:00+00:00' }, ai_orders: ai(true, 'AI_ON') }));
+    wrap(<WalletBillingSettings />);
+    await waitFor(() => expect(screen.getByTestId('wallet-balance-caption').textContent).toBe('Saved for after your free trial.'));
+    cleanup();
+    summaryApi.get.mockResolvedValue(summary({ ai_orders: ai(true, 'AI_ON') }));
+    wrap(<WalletBillingSettings />);
+    await waitFor(() => expect(screen.getByTestId('wallet-balance-caption').textContent).toBe('Available for WhatsApp AI order commissions.'));
+  });
+
+  it('"How charges work" starts collapsed and the charges card sits in its own self-start grid cell', async () => {
+    openRestaurant('a', 'owner', access());
+    summaryApi.get.mockResolvedValue(summary({ ai_orders: ai(true, 'AI_ON') }));
+    wrap(<WalletBillingSettings />);
+    const details = await screen.findByTestId('how-charges-work');
+    expect((details as HTMLDetailsElement).open).toBe(false);
+    expect(screen.getByTestId('commission-card').parentElement!.className).toContain('lg:self-start');
+  });
+
+  it('P1: during the trial the post-trial block shows the PAID rate from after the trial, never the trial 0%', async () => {
     openRestaurant('a', 'owner', access({ trial_state: 'active', reason_code: 'TRIAL_ACTIVE', new_ai_orders_permitted: true }));
     summaryApi.get.mockResolvedValue(summary({
       trial: { state: 'active', started_at: '2026-11-20T14:00:00+00:00', ends_at: '2026-12-04T14:00:00+00:00' }, ai_orders: ai(true, 'AI_ON'),
       commission: { ...summary().commission!, current: terms({ rate_basis_points: 0, source: 'payg_trial' }), after_trial: terms({ rate_basis_points: 300 }) },
     }));
     wrap(<WalletBillingSettings />);
-    expect((await screen.findByTestId('strip-rate')).textContent).toBe('3%');
-    expect(screen.getByText('Commission after your trial')).toBeTruthy();
-    expect(screen.getByTestId('commission-terms').textContent).toContain('From then: You pay 3%');
+    expect((await screen.findByTestId('commission-rate')).textContent).toBe('3%');
+    expect(screen.getByText('After your trial')).toBeTruthy();
+    expect(screen.getByTestId('commission-sentence').textContent).toContain('You pay 3%');
   });
 
-  it('P1: a valid 0% trial with UNREADABLE paid terms says "Paid rate unavailable", never 0%', async () => {
+  it('P1: a valid 0% trial with UNREADABLE paid terms says the rate is unavailable, never 0%', async () => {
     openRestaurant('a', 'owner', access({ trial_state: 'active', reason_code: 'TRIAL_ACTIVE', new_ai_orders_permitted: true }));
     summaryApi.get.mockResolvedValue(summary({
       trial: { state: 'active', started_at: '2026-11-20T14:00:00+00:00', ends_at: '2026-12-04T14:00:00+00:00' }, ai_orders: ai(true, 'AI_ON'),
       commission: { ...summary().commission!, current: terms({ rate_basis_points: 0, source: 'payg_trial' }), after_trial: null },
     }));
     wrap(<WalletBillingSettings />);
-    expect((await screen.findByTestId('strip-rate')).textContent).toBe('Paid rate unavailable');
-    expect(screen.getByTestId('commission-trial').textContent).toMatch(/Free trial: no commission is charged on orders placed before 4 Dec 2026/);
+    expect((await screen.findByTestId('commission-trial')).textContent).toMatch(/before 4 Dec 2026/);
     expect(screen.getByTestId('commission-paid-unavailable').textContent).toContain('Please contact OrderPilot support');
-    expect(screen.getByTestId('commission-terms').textContent).not.toMatch(/You pay 0%|\b0%/);
-    expect(screen.getByTestId('billing-summary-strip').textContent).not.toContain('0%');
+    expect(screen.queryByTestId('commission-rate')).toBeNull();                       // no post-trial rate at all
+    expect(screen.getByTestId('commission-trial-rate').textContent).toBe('0%'); // the trial's own 0% is labelled as the trial
+    expect(screen.getByText('After your trial').closest('div')!.textContent).not.toMatch(/0%/);
   });
 
   it('P1: an active trial whose current terms are also unreadable still never shows a rate', async () => {
@@ -368,16 +414,16 @@ describe('the billing hub', () => {
       commission: { ...summary().commission!, current: null, after_trial: null },
     }));
     wrap(<WalletBillingSettings />);
-    expect((await screen.findByTestId('strip-rate')).textContent).toBe('Paid rate unavailable');
-    expect(screen.getByTestId('commission-paid-unavailable')).toBeTruthy();
+    expect((await screen.findByTestId('commission-paid-unavailable'))).toBeTruthy();
+    expect(screen.queryByTestId('commission-rate')).toBeNull();
   });
 
   it('unreadable commission terms show no rate at all', async () => {
     openRestaurant('a', 'owner', access());
     summaryApi.get.mockResolvedValue(summary({ ai_orders: ai(false, 'PRICING_UNAVAILABLE'), commission: { ...summary().commission!, current: null } }));
     wrap(<WalletBillingSettings />);
-    expect((await screen.findByTestId('strip-rate')).textContent).toBe('Not available');
-    expect(screen.getByTestId('commission-terms-unavailable')).toBeTruthy();
+    expect(await screen.findByTestId('commission-terms-unavailable')).toBeTruthy();
+    expect(screen.queryByTestId('commission-rate')).toBeNull();
     expect(screen.queryByTestId('overview-add-funds')).toBeNull();
   });
 
@@ -392,7 +438,6 @@ describe('the billing hub', () => {
     const card = await screen.findByTestId('ai-orders-status');
     expect(card.textContent).not.toMatch(/resume new AI orders automatically|Add money to resume/);
     expect(screen.queryByTestId('overview-add-funds')).toBeNull();
-    expect(screen.getByTestId('billing-headline').textContent).not.toBe('Top up to resume orders');
   });
 
   it('AI on with an empty wallet: AI paused with an actionable top-up for the owner', async () => {
@@ -400,13 +445,14 @@ describe('the billing hub', () => {
     summaryApi.get.mockResolvedValue(summary());
     wrap(<WalletBillingSettings />);
     expect((await screen.findByTestId('ai-orders-status')).textContent).toContain("Your wallet cannot cover a new order commission. Add money to resume new AI orders");
-    expect(screen.getByTestId('billing-headline').textContent).toBe('Top up to resume orders');
     await waitFor(() => expect((screen.getByTestId('overview-add-funds') as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(screen.getByTestId('overview-add-funds'));
-    expect(await screen.findByText('Submit top-up')).toBeTruthy();
+    expect(await screen.findByRole('dialog')).toBeTruthy();
+    expect(screen.getByTestId('add-money-step-1')).toBeTruthy();
+    expect(screen.getByTestId('wallet-balance-caption').textContent).toBe('Not enough to cover a new order commission.');
   });
 
-  it('a manager sees everything read-only and is told only the owner can add funds', async () => {
+  it('a manager sees everything read-only and is told only the owner can add money', async () => {
     openRestaurant('a', 'manager', access());
     summaryApi.get.mockResolvedValue(summary());
     wrap(<WalletBillingSettings />);
@@ -443,7 +489,6 @@ describe('the billing hub', () => {
     expect((await screen.findByTestId('commercial-access')).getAttribute('data-state')).toBe('paused');
     await waitFor(() => expect(screen.getByTestId('commercial-access-banner').getAttribute('data-state')).toBe('paused'));
     expect(screen.getByTestId('commercial-access-banner').textContent).toContain('New table QR and web orders are paused — wallet top-up required.');
-    expect(screen.getByTestId('billing-headline').textContent).toBe('Paused — top up to resume online orders');
   });
 
   it('a negative balance is shown exactly, never styled as available money', async () => {
@@ -452,8 +497,10 @@ describe('the billing hub', () => {
     summaryApi.get.mockResolvedValue(summary({ wallet: { currency: 'PKR', balance_minor: -30_000, reserved_minor: 0, available_minor: -30_000, pending_topups: 0 } }));
     wrap(<WalletBillingSettings />);
     expect((await screen.findByTestId('wallet-available')).textContent).toBe('-Rs. 300.00');
-    expect(screen.getByTestId('wallet-available').className).toContain('text-rose-700');
-    expect(screen.getByTestId('wallet-available-card').className).not.toContain('emerald');
+    expect(screen.getByTestId('wallet-card').getAttribute('data-state')).toBe('negative');
+    expect(screen.getByTestId('wallet-card').className).toContain('from-rose');
+    expect(screen.getByTestId('wallet-card').className).not.toContain('16A34A');      // never the green "money available" look
+    expect(screen.getByTestId('wallet-negative').textContent).toContain('below zero after a reversed top-up');
   });
 
   it('when the snapshot cannot be loaded the wallet still works and nothing is granted or invented', async () => {
@@ -461,7 +508,7 @@ describe('the billing hub', () => {
     summaryApi.get.mockRejectedValue(new Error('down'));
     wrap(<WalletBillingSettings />);
     expect(await screen.findByTestId('billing-overview-error')).toBeTruthy();
-    expect(await screen.findByTestId('wallet-balance')).toBeTruthy();
+    expect(await screen.findByTestId('wallet-available')).toBeTruthy();
     expect(screen.queryByTestId('billing-summary-strip')).toBeNull();
     expect(screen.queryByTestId('commercial-access')).toBeNull();
   });
@@ -499,10 +546,24 @@ describe('Transactions', () => {
     });
     await open();
     const rows = await screen.findAllByTestId('ledger-row');
-    expect(rows.map((r) => r.querySelector('p')?.textContent)).toEqual(['Commission refunded', 'Commission charged', 'Held for an open order', 'Top-up added']);
+    expect(rows.map((r) => r.querySelector('p')?.textContent)).toEqual(['Refund', 'Commission charged', 'Money held for an open order', 'Money added']);
     expect(rows.map((r) => within(r).getByTestId('ledger-amount').textContent)).toEqual(['+Rs. 25.00', '-Rs. 25.00', 'Held Rs. 25.00', '+Rs. 500.00']);
     expect(rows[3].textContent).toContain('Reference JC-77');
     expect(rows[0].textContent).toContain('Balance after Rs. 500.00');
+  });
+
+  it('offers only the filters a restaurant needs: held money is in All, Add-ons only when add-ons exist', async () => {
+    await open();
+    await screen.findByRole('button', { name: 'Charges & refunds' });
+    const names = () => screen.getAllByRole('button', { pressed: undefined as any }).map((b) => b.textContent);
+    expect(screen.queryByRole('button', { name: 'Held for orders' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Add-ons' })).toBeNull();
+    expect(names()).toEqual(expect.arrayContaining(['All', 'Money added', 'Charges & refunds', 'Top-up requests']));
+    cleanup();
+    openRestaurant('a', 'owner', access());
+    summaryApi.get.mockResolvedValue(summary({ addon_purchases_enabled: true }));
+    wrap(<WalletBillingSettings />, '/billing?section=transactions');
+    expect(await screen.findByRole('button', { name: 'Add-ons' })).toBeTruthy();
   });
 
   it('filters by kind on the server and pages through results', async () => {
@@ -512,9 +573,9 @@ describe('Transactions', () => {
     expect(wallet.getTransactions).toHaveBeenLastCalledWith(1, 'all');
     fireEvent.click(screen.getByRole('button', { name: 'Next' }));
     await waitFor(() => expect(wallet.getTransactions).toHaveBeenLastCalledWith(2, 'all'));
-    fireEvent.click(screen.getByRole('button', { name: 'Commissions & refunds' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Charges & refunds' }));
     await waitFor(() => expect(wallet.getTransactions).toHaveBeenLastCalledWith(1, 'commissions'));
-    expect(screen.getByRole('button', { name: 'Commissions & refunds' }).getAttribute('aria-pressed')).toBe('true');
+    expect(screen.getByRole('button', { name: 'Charges & refunds' }).getAttribute('aria-pressed')).toBe('true');
   });
 
   it('has honest empty and error states', async () => {
@@ -539,7 +600,9 @@ describe('Transactions', () => {
     (URL as any).revokeObjectURL = vi.fn();
     wallet.getTopUpProof.mockResolvedValueOnce(new Blob(['x'])).mockRejectedValueOnce(new Error('404'));
     await open();
+    fireEvent.click(await screen.findByRole('button', { name: 'Top-up requests' }));
     const rows = await screen.findAllByTestId('topup-row');
+    expect(rows).toHaveLength(2);
     expect(within(rows[1]).queryByRole('button', { name: /View proof/ })).toBeNull();
     fireEvent.click(within(rows[0]).getByRole('button', { name: 'View proof for top-up JC-1' }));
     await waitFor(() => expect(openSpy).toHaveBeenCalledWith('blob:proof', '_blank', 'noopener'));
@@ -560,14 +623,19 @@ describe('WhatsApp usage', () => {
   it('shows the free allowance, billable messages, the estimate as an estimate and who Meta bills; never a wallet charge', async () => {
     await open();
     const number = await screen.findByTestId('usage-number');
-    expect(within(number).getByTestId('allowance').textContent).toBe('840 / 1,000');
-    expect(number.textContent).toContain('160 free left');
+    expect(within(number).getByTestId('allowance').textContent).toBe('840');                 // counted so far, not an authoritative "used / 1,000"
+    expect(number.textContent).not.toMatch(/free left|\/ 1,000|remaining/i);               // and never a remaining allowance
+    expect(screen.getByText('(UTC calendar month)')).toBeTruthy();                           // the period is labelled for what it is
+    expect(within(number).getByTestId('delivered-by-category').textContent).toContain('20');
     expect(within(number).getByTestId('billable').textContent).toBe('20');
     expect(within(number).getByTestId('estimate').textContent).toBe('≈ USD 0.16');
     expect(number.textContent).toContain('Estimate');
-    expect(within(number).getByTestId('meta-bills').textContent).toBe('Meta bills you directly');
+    expect(within(number).getByTestId('meta-bills').textContent).toBe('Recorded as billed to you (not verified)');
     expect(number.textContent).toContain('OrderPilot does not charge you for these messages');
-    expect(screen.getByTestId('usage-disclaimer').textContent).toContain("Meta's own invoice is the final amount. Nothing here is charged to your OrderPilot wallet.");
+    expect(number.textContent).toContain('not verified against your Meta account');
+    expect(screen.getByTestId('usage-disclaimer').textContent).toContain("Meta's own invoice is the final amount");
+    expect(screen.getByTestId('usage-disclaimer').textContent).toContain('separate from OrderPilot commission');
+    expect(screen.getByTestId('usage-disclaimer').textContent).toContain('nothing here is charged to your OrderPilot wallet');
   });
 
   it('asks the SERVER for its current month (no device-clock period), and pins last month from the server period', async () => {
@@ -577,8 +645,8 @@ describe('WhatsApp usage', () => {
     await screen.findByTestId('usage-number');
     expect(usageApi.get).toHaveBeenCalledWith(); // no period: the server picks its own UTC month
     expect(usageApi.get.mock.calls.every((c) => c.length === 0)).toBe(true);
-    expect(screen.getByText(/WhatsApp usage — December 2026/)).toBeTruthy(); // from the server period, not the device
-    expect(within(screen.getByTestId('usage-number')).getByTestId('allowance').textContent).toBe('840 / 1,000');
+    expect(screen.getByText('December 2026')).toBeTruthy(); // from the server period, not the device
+    expect(within(screen.getByTestId('usage-number')).getByTestId('allowance').textContent).toBe('840');
     fireEvent.click(screen.getByRole('button', { name: 'Last month' }));
     await waitFor(() => expect(usageApi.get).toHaveBeenCalledWith({ start: '2026-11-01T00:00:00.000Z', end: '2026-12-01T00:00:00.000Z', key: '2026-11' }));
   });
@@ -606,7 +674,7 @@ describe('WhatsApp usage', () => {
 
     // A month the owner chose stays that month: November remains November.
     fireEvent.click(screen.getByRole('button', { name: 'Last month' }));
-    await vi.waitFor(() => expect(screen.getByText(/WhatsApp usage — November 2026/)).toBeTruthy());
+    await vi.waitFor(() => expect(screen.getByText('November 2026')).toBeTruthy());
     const pinnedCalls = usageApi.get.mock.calls.filter((c) => c.length === 1);
     expect(pinnedCalls.every(([period]) => (period as unknown as { key: string }).key === '2026-11')).toBe(true);
   });
@@ -625,7 +693,7 @@ describe('WhatsApp usage', () => {
       numbers: [{ ...usage().numbers[0], estimated_meta_charges: {}, estimated_complete: false, meta_bills: 'not_confirmed', unknown_pricing: 3 }],
     }));
     await open();
-    expect((await screen.findByTestId('usage-coverage')).textContent).toContain('the month is still in progress');
+    expect((await screen.findByTestId('usage-coverage')).textContent).toContain('still in progress');
     expect(screen.getByTestId('estimate').textContent).toBe('Not priced yet');
     expect(screen.getByText('Estimate — incomplete')).toBeTruthy();
     expect(screen.getByText(/3 delivered messages without clear pricing/)).toBeTruthy();
@@ -633,6 +701,18 @@ describe('WhatsApp usage', () => {
     usageApi.get.mockResolvedValue(usage({ numbers: [] }));
     await open();
     expect(await screen.findByTestId('usage-empty')).toBeTruthy();
+    cleanup();
+    // No numbers AND incomplete evidence (for example Meta capture off): never "no messages were recorded", never a confirmed zero.
+    usageApi.get.mockResolvedValue(usage({ numbers: [], evidence_coverage: { status: 'period_in_progress', complete: false, note: 'Figures change until the month ends.' } }));
+    await open();
+    expect((await screen.findByTestId('usage-unconfirmed')).textContent).toContain('not a final zero');
+    expect(screen.queryByTestId('usage-empty')).toBeNull();
+    cleanup();
+    usageApi.get.mockResolvedValue(usage({ numbers: [], evidence_coverage: { status: 'capture_disabled', complete: false, note: 'Meta billing capture is off, so usage cannot be complete.' } }));
+    await open();
+    expect((await screen.findByTestId('usage-unavailable')).textContent).toContain('Usage unavailable');
+    expect(screen.queryByTestId('usage-empty')).toBeNull();
+    expect(screen.getByTestId('usage-coverage').textContent).toContain('capture is off');
     cleanup();
     usageApi.get.mockRejectedValue(new Error('down'));
     await open();
@@ -657,11 +737,40 @@ describe('Premium features', () => {
     expect(within(panel).queryByRole('button', { name: /buy|unlock|purchase|subscribe/i })).toBeNull();
   });
 
-  it('with purchases closed it says nothing is charged', async () => {
+  it('groups features by what they really are, never invents a price or a purchase action, and keeps unavailable ones out of the way', async () => {
     openRestaurant('a', 'owner', access());
-    summaryApi.get.mockResolvedValue(summary());
-    wrap(<WalletBillingSettings />, '/settings?tab=billing_usage&section=features');
-    expect((await screen.findByTestId('addons')).textContent).toContain('Add-on purchases are not open yet, so nothing is charged.');
+    summaryApi.get.mockResolvedValue(summary({
+      entitlements: [
+        ent('ai_bot', 'core'), ent('meta_cloud_api', 'core', { name: 'WhatsApp Cloud API (Meta) connection' }), ent('table_ordering', 'trial'),
+        ent('analytics', 'administratively_denied'), ent('voice_ordering', 'not_purchased'), ent('broadcast', 'unavailable'),
+      ],
+    }));
+    connectionState.value = { status: 'disconnected', transport: 'meta_cloud' };
+    wrap(<WalletBillingSettings />, '/billing?section=features');
+    const panel = await screen.findByTestId('billing-premium-features');
+    expect(within(within(panel).getByTestId('entitlements')).getAllByTestId('entitlement-row').map((r) => r.getAttribute('data-feature'))).toEqual(['ai_bot', 'meta_cloud_api']);
+    // included in the plan is not the same as connected
+    expect(within(panel).getByTestId('connection-note').textContent).toBe('Included in your plan. Your Meta WhatsApp account is not connected yet.');
+    expect(within(panel).getByTestId('trial-features').textContent).toContain('Included during your free trial');
+    expect(within(panel).getByTestId('denied-features').textContent).toContain('Turned off by OrderPilot');
+    expect(within(panel).queryByTestId('addons')).toBeNull();                                   // nothing bought: no add-on card
+    const other = within(panel).getByTestId('other-features');
+    expect(other.tagName).toBe('DETAILS');                                                      // collapsed: not promoted
+    expect(within(other).getByTestId('not-bought-features').textContent).toContain('Purchases are not open yet, so nothing is charged');
+    expect(within(other).getByTestId('unavailable-features').textContent).toContain('Not available yet. Never charged.');
+    expect(panel.textContent).not.toMatch(/Rs\. \d|per month|\/month/i);                          // no invented price
+    expect(within(panel).queryByRole('button', { name: /buy|unlock|purchase|subscribe/i })).toBeNull();
+    cleanup();
+    connectionState.value = { status: 'connected', transport: 'meta_cloud' };
+    wrap(<WalletBillingSettings />, '/billing?section=features');
+    expect((await screen.findByTestId('connection-note')).textContent).toBe('Your Meta WhatsApp account is connected.');
+  });
+
+  it('says so plainly when there is nothing to show', async () => {
+    openRestaurant('a', 'owner', access());
+    summaryApi.get.mockResolvedValue(summary({ entitlements: [] }));
+    wrap(<WalletBillingSettings />, '/billing?section=features');
+    expect(await screen.findByTestId('features-none')).toBeTruthy();
   });
 });
 

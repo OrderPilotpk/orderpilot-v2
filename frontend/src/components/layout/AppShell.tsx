@@ -75,7 +75,7 @@ export function AppShell() {
             </div>
             {canOpenBilling && (
               <a
-                href="/settings?tab=billing_usage"
+                href="/billing"
                 className="px-3 py-1 bg-amber-600 text-white rounded-lg text-xs font-bold hover:bg-amber-700 transition-colors shrink-0"
               >
                 Add Wallet Funds
@@ -106,7 +106,7 @@ export function AppShell() {
               </span>
             </div>
             {canOpenBilling && (
-              <a href="/settings?tab=billing_usage" className="px-3 py-1 bg-amber-600 text-white rounded-lg text-xs font-bold hover:bg-amber-700 transition-colors shrink-0">
+              <a href="/billing" className="px-3 py-1 bg-amber-600 text-white rounded-lg text-xs font-bold hover:bg-amber-700 transition-colors shrink-0">
                 Add Wallet Funds
               </a>
             )}
@@ -127,7 +127,7 @@ export function AppShell() {
               </span>
             </div>
             <a
-              href="/settings?tab=billing_usage"
+              href="/billing"
               className="px-3 py-1 bg-white text-slate-900 rounded-lg text-xs font-bold hover:bg-slate-100 transition-colors shrink-0 shadow-xs"
             >
               Renew / Manage Plan
