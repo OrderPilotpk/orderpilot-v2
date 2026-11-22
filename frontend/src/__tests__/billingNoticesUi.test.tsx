@@ -47,7 +47,7 @@ function open(role: string, id = 'biz-1') {
 
 function wrap(ui: React.ReactElement) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return render(<QueryClientProvider client={client}><MemoryRouter initialEntries={['/settings?tab=billing_usage']}>{ui}</MemoryRouter></QueryClientProvider>);
+  return render(<QueryClientProvider client={client}><MemoryRouter initialEntries={['/billing']}>{ui}</MemoryRouter></QueryClientProvider>);
 }
 
 beforeEach(() => { localStorage.clear(); vi.clearAllMocks(); });
@@ -85,22 +85,24 @@ describe('Billing Hub trial notices (T35)', () => {
     expect(api.list).not.toHaveBeenCalled();
   });
 
-  it('is an empty section when the server returns nothing (notifications off or observing)', async () => {
+  it('is hidden when the server returns nothing (notifications off or observing)', async () => {
     open('owner');
     api.list.mockResolvedValue([]);
     wrap(<BillingNotices />);
 
-    expect(await screen.findByTestId('billing-notices-empty')).toBeTruthy();
-    expect(screen.getByTestId('billing-notices-empty').textContent).toBe('No billing notices right now.');
+    // An empty list is hidden entirely (no empty "notices" card on the page).
+    await waitFor(() => expect(api.list).toHaveBeenCalled());
+    await waitFor(() => expect(screen.queryByTestId('billing-notices')).toBeNull());
+    expect(screen.queryByTestId('billing-notices-empty')).toBeNull();
     expect(screen.queryByTestId('billing-notice')).toBeNull();
   });
 
-  it('shows a loading state and then an error with a retry', async () => {
+  it('shows no placeholder while loading, then an error with a retry', async () => {
     open('owner');
     let reject!: (e: Error) => void;
     api.list.mockReturnValueOnce(new Promise((_, r) => { reject = r; }));
     wrap(<BillingNotices />);
-    expect(screen.getByRole('status').textContent).toMatch(/Loading notices/);
+    expect(screen.queryByTestId('billing-notices')).toBeNull();      // no placeholder card pushing the dashboard down while loading
 
     reject(new Error('boom'));
     expect(await screen.findByRole('alert')).toBeTruthy();
@@ -141,7 +143,7 @@ describe('Billing Hub trial notices (T35)', () => {
     expect(screen.queryByText('Minimum funds check passed')).toBeNull();
   });
 
-  it('is part of the Billing Hub overview', async () => {
+  it('is shown on the Wallet & Billing page even when the status snapshot cannot be loaded', async () => {
     open('owner');
     wallet.getOverview.mockResolvedValue({ wallet: { currency: 'PKR', balance_minor: 0, reserved_minor: 0, available_minor: 0 }, minimum_topup_minor: 50_000, payment_methods: ['jazzcash'], pending_topups: 0 } as any);
     wallet.getTopUps.mockResolvedValue({ data: [], meta: {} } as any);

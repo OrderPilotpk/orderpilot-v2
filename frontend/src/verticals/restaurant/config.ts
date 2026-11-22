@@ -80,6 +80,13 @@ export const restaurantConfig: VerticalConfig = {
       section: 'ai',
     },
     {
+      label: 'Wallet & Billing',
+      href: '/billing',
+      icon: 'Wallet',
+      section: 'system',
+      roles: ['owner', 'manager'],
+    },
+    {
       label: 'Settings',
       href: '/settings',
       icon: 'Settings',

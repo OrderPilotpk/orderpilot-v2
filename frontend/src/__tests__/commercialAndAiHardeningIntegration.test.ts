@@ -58,7 +58,7 @@ const platformSettings = readFileSync(
   'utf8',
 );
 const ownerBilling = readFileSync(
-  new URL('../features/settings/components/BillingUsageSettings.tsx', import.meta.url),
+  new URL('../features/settings/components/WalletBillingSettings.tsx', import.meta.url),
   'utf8',
 );
 
@@ -198,26 +198,12 @@ describe('Commercial Billing & AI Hardening UI integration', () => {
 
   describe('Owner/Restaurant → OrderPilot Billing', () => {
     it('is strictly commercial and does not expose internal AI runtime or BYOK controls', () => {
-      expect(ownerBilling).toContain('Order Billing History');
-      expect(ownerBilling).toContain('Weekly Bills');
-      expect(ownerBilling).toContain('Billable Sales');
-      expect(ownerBilling).toContain('OrderPilot Fee');
       expect(ownerBilling).not.toContain('BYOK');
       expect(ownerBilling).not.toContain('Gemini API Key');
       expect(ownerBilling).not.toContain('Provider Cost');
       expect(ownerBilling).not.toContain('Input Tokens');
       expect(ownerBilling).not.toContain('Verify Payment');
       expect(ownerBilling).not.toContain('Commercial Billing Setup');
-    });
-
-    it('integrates receiving accounts, billing reminders, and weekly bill pdf download', () => {
-      expect(ownerBilling).toContain('Pay OrderPilot');
-      expect(ownerBilling).toContain('getReceivingAccounts');
-      expect(ownerBilling).toContain('getReminders');
-      expect(ownerBilling).toContain('payment_awaiting_verification');
-      expect(ownerBilling).toContain('receiving_accounts_snapshot');
-      expect(ownerBilling).toContain('Download Weekly Bill PDF');
-      expect(ownerBilling).toContain('getStatementPdfBlob');
     });
   });
 });

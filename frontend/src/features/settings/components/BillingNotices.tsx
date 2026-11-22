@@ -26,7 +26,7 @@ const WALLET_BADGE: Record<string, { text: string; tone: string } | undefined> =
 };
 
 /**
- * Read-only trial notices in the Billing Hub overview (QA T35). Owners and managers only; Laravel returns them tenant-scoped and
+ * Read-only billing notices on the Wallet & Billing page (QA T35). Owners and managers only; Laravel returns them tenant-scoped and
  * returns an EMPTY list whenever notifications are off or only being observed, so this shows exactly what the server returns and
  * never derives a notice, a date or a wallet state of its own.
  */
@@ -37,6 +37,10 @@ export function BillingNotices() {
   const notices = useQuery({ queryKey: paygNotificationsKey(workspaceId), queryFn: paygNotificationsApi.list, enabled: Boolean(workspaceId) && allowed, staleTime: 60_000 });
 
   if (!allowed) return null;
+  // An empty list is not shown at all; loading, a failure to load and active notices are.
+  if (notices.isSuccess && notices.data.length === 0) return null;
+  // While loading nothing is shown (no placeholder card pushing the dashboard down); a failure to load, and active notices, are.
+  if (notices.isLoading) return null;
 
   return (
     <Card className="p-4 sm:p-5 rounded-2xl border border-slate-200 bg-white space-y-3" data-testid="billing-notices">
@@ -52,9 +56,6 @@ export function BillingNotices() {
           <p className="text-xs text-slate-700">Your notices could not be loaded.</p>
           <Button variant="outline" size="sm" onClick={() => notices.refetch()}>Try again</Button>
         </div>
-      )}
-      {notices.isSuccess && notices.data.length === 0 && (
-        <p className="text-xs text-slate-500" data-testid="billing-notices-empty">No billing notices right now.</p>
       )}
       {notices.isSuccess && notices.data.length > 0 && (
         <ul className="space-y-3">
