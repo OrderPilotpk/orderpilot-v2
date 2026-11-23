@@ -193,7 +193,7 @@ export function ProductFormModal({
     <Dialog open={isOpen} onOpenChange={onClose}>
       <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto rounded-2xl p-6 sm:p-8">
         <DialogHeader>
-          <DialogTitle className="text-xl font-bold text-slate-900">
+          <DialogTitle className="text-xl font-bold text-ink">
             {productToEdit ? 'Edit Product' : 'Add New Product'}
           </DialogTitle>
         </DialogHeader>
@@ -202,26 +202,26 @@ export function ProductFormModal({
           {/* Core Info */}
           <div className="space-y-4">
             <div>
-              <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block mb-1.5">
-                Product Name <span className="text-rose-500">*</span>
+              <label className="text-[11px] font-bold uppercase tracking-wider text-ink-muted block mb-1.5">
+                Product Name <span className="text-danger">*</span>
               </label>
               <Input
                 {...register('name')}
                 placeholder="e.g. Heavyweight Oversized Fleece Hoodie"
               />
               {errors.name && (
-                <p className="text-[11px] text-rose-500 mt-1">{errors.name.message}</p>
+                <p className="text-[11px] text-danger mt-1">{errors.name.message}</p>
               )}
             </div>
 
             <div className="grid grid-cols-2 gap-3">
               <div>
-                <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block mb-1.5">
-                  Category <span className="text-rose-500">*</span>
+                <label className="text-[11px] font-bold uppercase tracking-wider text-ink-muted block mb-1.5">
+                  Category <span className="text-danger">*</span>
                 </label>
                 <select
                   {...register('category')}
-                  className="w-full text-xs h-11 px-3 rounded-xl border border-slate-200 bg-white text-slate-700 outline-none focus:border-[#16A34A] focus:ring-1 focus:ring-[#16A34A]"
+                  className="w-full text-xs h-11 px-3 rounded-xl border border-line bg-paper text-ink outline-none focus:border-accent focus:ring-1 focus:ring-accent"
                 >
                   <option value="">Select a category</option>
                   {(categories.length > 0 ? categories : ['Hoodies & Sweatshirts', 'T-Shirts & Tops', 'Jackets & Outerwear', 'Pants & Joggers', 'Caps & Accessories'])
@@ -233,13 +233,13 @@ export function ProductFormModal({
                     ))}
                 </select>
                 {errors.category && (
-                  <p className="text-[11px] text-rose-500 mt-1">{errors.category.message}</p>
+                  <p className="text-[11px] text-danger mt-1">{errors.category.message}</p>
                 )}
               </div>
 
               <div>
-                <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block mb-1.5">
-                  Retail Price (PKR) <span className="text-rose-500">*</span>
+                <label className="text-[11px] font-bold uppercase tracking-wider text-ink-muted block mb-1.5">
+                  Retail Price (PKR) <span className="text-danger">*</span>
                 </label>
                 <Input
                   type="number"
@@ -247,14 +247,14 @@ export function ProductFormModal({
                   placeholder="3490"
                 />
                 {errors.price && (
-                  <p className="text-[11px] text-rose-500 mt-1">{errors.price.message}</p>
+                  <p className="text-[11px] text-danger mt-1">{errors.price.message}</p>
                 )}
               </div>
             </div>
 
             <div className="grid grid-cols-3 gap-3">
               <div>
-                <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block mb-1.5">
+                <label className="text-[11px] font-bold uppercase tracking-wider text-ink-muted block mb-1.5">
                   Compare-at (PKR)
                 </label>
                 <Input
@@ -265,7 +265,7 @@ export function ProductFormModal({
               </div>
 
               <div>
-                <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block mb-1.5">
+                <label className="text-[11px] font-bold uppercase tracking-wider text-ink-muted block mb-1.5">
                   SKU (Optional)
                 </label>
                 <Input
@@ -275,7 +275,7 @@ export function ProductFormModal({
               </div>
 
               <div>
-                <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block mb-1.5">
+                <label className="text-[11px] font-bold uppercase tracking-wider text-ink-muted block mb-1.5">
                   Stock Units
                 </label>
                 <Input
@@ -287,22 +287,22 @@ export function ProductFormModal({
             </div>
 
             <div>
-              <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block mb-1.5">
-                Description <span className="text-rose-500">*</span>
+              <label className="text-[11px] font-bold uppercase tracking-wider text-ink-muted block mb-1.5">
+                Description <span className="text-danger">*</span>
               </label>
               <textarea
                 {...register('description')}
                 rows={3}
                 placeholder="Product fabrication details, fit notes, and styling instructions..."
-                className="w-full text-xs p-3 rounded-xl border border-slate-200 focus:border-[#16A34A] focus:ring-1 focus:ring-[#16A34A] outline-none text-slate-900"
+                className="w-full text-xs p-3 rounded-xl border border-line focus:border-accent focus:ring-1 focus:ring-accent outline-none text-ink"
               />
               {errors.description && (
-                <p className="text-[11px] text-rose-500 mt-1">{errors.description.message}</p>
+                <p className="text-[11px] text-danger mt-1">{errors.description.message}</p>
               )}
             </div>
 
             <div>
-              <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block mb-1.5">
+              <label className="text-[11px] font-bold uppercase tracking-wider text-ink-muted block mb-1.5">
                 Product Image URL (Optional)
               </label>
               <Input
@@ -311,10 +311,10 @@ export function ProductFormModal({
               />
             </div>
 
-            <div className="flex items-center justify-between p-3.5 rounded-xl border border-slate-200/80 bg-slate-50/80">
+            <div className="flex items-center justify-between p-3.5 rounded-xl border border-line bg-counter">
               <div>
-                <p className="text-xs font-bold text-slate-900">Publish in WhatsApp Catalog</p>
-                <p className="text-[11px] text-slate-500">
+                <p className="text-xs font-bold text-ink">Publish in WhatsApp Catalog</p>
+                <p className="text-[11px] text-ink-muted">
                   Allow AI to answer inquiries and generate order selections for this item.
                 </p>
               </div>
@@ -326,10 +326,10 @@ export function ProductFormModal({
           </div>
 
           {/* Variants Section */}
-          <div className="p-4 rounded-xl border border-slate-200/80 bg-white space-y-3">
+          <div className="p-4 rounded-xl border border-line bg-paper space-y-3">
             <div className="flex items-center justify-between">
-              <span className="text-xs font-bold uppercase tracking-wider text-slate-700 flex items-center gap-1.5">
-                <Tag className="w-3.5 h-3.5 text-[#16A34A]" />
+              <span className="text-xs font-bold uppercase tracking-wider text-ink flex items-center gap-1.5">
+                <Tag className="w-3.5 h-3.5 text-accent" />
                 Product Variants (Size / Color)
               </span>
               <Button
@@ -337,14 +337,14 @@ export function ProductFormModal({
                 variant="outline"
                 size="sm"
                 onClick={addVariantRow}
-                className="text-xs h-7 px-2.5 gap-1 rounded-lg border-slate-200 text-slate-700 hover:bg-slate-50"
+                className="text-xs h-7 px-2.5 gap-1 rounded-lg border-line text-ink hover:bg-counter"
               >
                 <Plus className="w-3 h-3" />
                 Add Option
               </Button>
             </div>
             {variants.length === 0 ? (
-              <p className="text-xs text-slate-400 italic py-1">
+              <p className="text-xs text-ink-subtle italic py-1">
                 No variants configured. Product sells as a single standard option.
               </p>
             ) : (
@@ -354,7 +354,7 @@ export function ProductFormModal({
                     <select
                       value={variant.name}
                       onChange={(e) => updateVariant(variant.id, 'name', e.target.value)}
-                      className="w-24 h-9 px-2 rounded-lg border border-slate-200 text-xs bg-white text-slate-700 outline-none"
+                      className="w-24 h-9 px-2 rounded-lg border border-line text-xs bg-paper text-ink outline-none"
                     >
                       <option value="Size">Size</option>
                       <option value="Color">Color</option>
@@ -382,7 +382,7 @@ export function ProductFormModal({
                     <button
                       type="button"
                       onClick={() => removeVariantRow(variant.id)}
-                      className="p-1.5 text-slate-400 hover:text-rose-600 rounded-lg hover:bg-rose-50"
+                      className="p-1.5 text-ink-subtle hover:text-danger rounded-lg hover:bg-danger-soft"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                     </button>
@@ -393,17 +393,17 @@ export function ProductFormModal({
           </div>
 
           {/* AI Details Collapsed Section */}
-          <Accordion type="single" collapsible className="border border-slate-200/80 rounded-xl bg-slate-50/50">
+          <Accordion type="single" collapsible className="border border-line rounded-xl bg-counter">
             <AccordionItem value="ai-details" className="border-none">
-              <AccordionTrigger className="px-4 py-3 text-xs font-bold text-slate-900 hover:no-underline">
+              <AccordionTrigger className="px-4 py-3 text-xs font-bold text-ink hover:no-underline">
                 <span className="flex items-center gap-2">
-                  <Sparkles className="w-4 h-4 text-[#16A34A]" />
+                  <Sparkles className="w-4 h-4 text-accent" />
                   AI Details (Optional Knowledge for WhatsApp Bot)
                 </span>
               </AccordionTrigger>
               <AccordionContent className="px-4 pb-4 space-y-3 text-xs">
                 <div>
-                  <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block mb-1">
+                  <label className="text-[11px] font-bold uppercase tracking-wider text-ink-muted block mb-1">
                     Customer Aliases (comma-separated terms used in WhatsApp)
                   </label>
                   <Input
@@ -414,7 +414,7 @@ export function ProductFormModal({
 
                 <div className="grid grid-cols-2 gap-3">
                   <div>
-                    <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block mb-1">
+                    <label className="text-[11px] font-bold uppercase tracking-wider text-ink-muted block mb-1">
                       Material / Fabric
                     </label>
                     <Input
@@ -424,7 +424,7 @@ export function ProductFormModal({
                   </div>
 
                   <div>
-                    <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block mb-1">
+                    <label className="text-[11px] font-bold uppercase tracking-wider text-ink-muted block mb-1">
                       Available Colors
                     </label>
                     <Input
@@ -435,7 +435,7 @@ export function ProductFormModal({
                 </div>
 
                 <div>
-                  <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block mb-1">
+                  <label className="text-[11px] font-bold uppercase tracking-wider text-ink-muted block mb-1">
                     Key Facts / Bullets
                   </label>
                   <Input
@@ -445,14 +445,14 @@ export function ProductFormModal({
                 </div>
 
                 <div>
-                  <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block mb-1">
+                  <label className="text-[11px] font-bold uppercase tracking-wider text-ink-muted block mb-1">
                     Sizing & FAQ Advice for AI
                   </label>
                   <textarea
                     {...register('faqNotes')}
                     rows={2}
                     placeholder="Streetwear boxy drop. For regular fit, recommend clients order one size down."
-                    className="w-full text-xs p-3 rounded-xl border border-slate-200 focus:border-[#16A34A] focus:ring-1 focus:ring-[#16A34A] outline-none text-slate-900"
+                    className="w-full text-xs p-3 rounded-xl border border-line focus:border-accent focus:ring-1 focus:ring-accent outline-none text-ink"
                   />
                 </div>
               </AccordionContent>
@@ -460,19 +460,19 @@ export function ProductFormModal({
           </Accordion>
 
           {/* Form Actions */}
-          <div className="flex items-center justify-end gap-3 pt-4 border-t border-slate-100">
+          <div className="flex items-center justify-end gap-3 pt-4 border-t border-line">
             <Button
               type="button"
               variant="outline"
               onClick={onClose}
-              className="rounded-xl border-slate-200 text-slate-700 hover:bg-slate-50"
+              className="rounded-xl border-line text-ink hover:bg-counter"
             >
               Cancel
             </Button>
             <Button
               type="submit"
               disabled={isSubmitting}
-              className="rounded-xl bg-[#16A34A] hover:bg-[#15803D] text-white font-semibold px-5 shadow-xs"
+              className="rounded-xl bg-accent hover:bg-accent-strong text-white font-semibold px-5 shadow-xs"
             >
               {isSubmitting ? 'Saving...' : productToEdit ? 'Update Product' : 'Add Product'}
             </Button>

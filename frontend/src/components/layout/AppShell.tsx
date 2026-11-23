@@ -147,7 +147,7 @@ export function AppShell() {
                 localStorage.removeItem('orderpilot_impersonated_business_name');
                 window.location.href = currentWorkspace.id ? `/admin/businesses/${currentWorkspace.id}` : '/admin/businesses';
               }}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-white/30 px-3 py-1.5 text-sm font-semibold text-white transition-colors hover:bg-white/10"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-white/30 px-3 py-1.5 text-sm font-semibold text-white transition-colors hover:bg-paper/10"
             >
               <ArrowLeft className="h-4 w-4" aria-hidden="true" />
               Return to Super Admin Console

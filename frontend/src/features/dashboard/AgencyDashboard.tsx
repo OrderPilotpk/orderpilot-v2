@@ -25,15 +25,15 @@ export function AgencyDashboard() {
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
           <div className="flex items-center gap-2.5">
-            <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900">
+            <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-ink">
               {currentWorkspace.name}
             </h1>
-            <span className="inline-flex items-center gap-1.5 text-xs font-semibold px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-700 border border-slate-200">
-              <Sparkles className="w-3.5 h-3.5 text-slate-500" />
+            <span className="inline-flex items-center gap-1.5 text-xs font-semibold px-2.5 py-0.5 rounded-full bg-counter text-ink border border-line">
+              <Sparkles className="w-3.5 h-3.5 text-ink-muted" />
               Agency Preview
             </span>
           </div>
-          <p className="text-sm text-slate-500 mt-1">
+          <p className="text-sm text-ink-muted mt-1">
             Agency workspace in {currentWorkspace.city || 'Pakistan'}.
           </p>
         </div>
@@ -43,7 +43,7 @@ export function AgencyDashboard() {
             size="sm"
             variant="outline"
             onClick={() => navigate('/settings')}
-            className="gap-2 font-semibold text-xs rounded-xl border-slate-200 text-slate-700 hover:bg-slate-50 h-9"
+            className="gap-2 font-semibold text-xs rounded-xl border-line text-ink hover:bg-counter h-9"
           >
             <Settings className="w-4 h-4" />
             <span>Workspace Settings</span>
@@ -52,16 +52,16 @@ export function AgencyDashboard() {
       </div>
 
       {/* Honest Non-Operational Notice */}
-      <div className="p-4 sm:p-5 rounded-2xl bg-amber-50/80 border border-amber-200/80 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+      <div className="p-4 sm:p-5 rounded-2xl bg-warning-soft/80 border border-warning/30 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
         <div className="flex items-start gap-3">
-          <div className="p-2 rounded-xl bg-amber-100 text-amber-800 shrink-0 mt-0.5 sm:mt-0">
-            <AlertCircle className="w-5 h-5 text-amber-700" />
+          <div className="p-2 rounded-xl bg-warning-soft text-warning shrink-0 mt-0.5 sm:mt-0">
+            <AlertCircle className="w-5 h-5 text-warning" />
           </div>
           <div>
-            <h3 className="text-sm font-bold text-amber-900">
+            <h3 className="text-sm font-bold text-warning">
               Agency Backend Operations Not Active
             </h3>
-            <p className="text-xs text-amber-700 mt-0.5 leading-relaxed">
+            <p className="text-xs text-warning mt-0.5 leading-relaxed">
               Client proposal tracking, project pipeline, and lead scoring backend are currently in preview mode for this vertical. Production operations are active for Restaurant workspaces.
             </p>
           </div>
@@ -85,7 +85,7 @@ export function AgencyDashboard() {
           value={0}
           subtitle="Awaiting response"
           icon={FileText}
-          iconColor="text-slate-400"
+          iconColor="text-ink-subtle"
         />
 
         <KPIStatCard
@@ -93,7 +93,7 @@ export function AgencyDashboard() {
           value={0}
           subtitle="Active clients"
           icon={Users}
-          iconColor="text-slate-400"
+          iconColor="text-ink-subtle"
         />
 
         <KPIStatCard
@@ -101,7 +101,7 @@ export function AgencyDashboard() {
           value={0}
           subtitle="Proposals open"
           icon={CheckCircle2}
-          iconColor="text-slate-400"
+          iconColor="text-ink-subtle"
         />
 
         <KPIStatCard
@@ -109,40 +109,40 @@ export function AgencyDashboard() {
           value="N/A"
           subtitle="Direct WhatsApp"
           icon={Clock}
-          iconColor="text-slate-400"
+          iconColor="text-ink-subtle"
         />
       </div>
 
       {/* 2. Honest Inquiries & Activity State */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         <div className="lg:col-span-2">
-          <Card className="p-6 rounded-2xl border border-slate-200/80 bg-white shadow-[0_1px_3px_rgba(0,0,0,0.02)] space-y-4">
-            <div className="flex items-center justify-between pb-3 border-b border-slate-100">
+          <Card className="p-6 rounded-2xl border border-line bg-paper shadow-[0_1px_3px_rgba(0,0,0,0.02)] space-y-4">
+            <div className="flex items-center justify-between pb-3 border-b border-line">
               <div className="flex items-center gap-2">
-                <FileText className="w-4 h-4 text-slate-400" />
-                <CardTitle className="text-base font-bold text-slate-900">Recent Lead Inquiries</CardTitle>
+                <FileText className="w-4 h-4 text-ink-subtle" />
+                <CardTitle className="text-base font-bold text-ink">Recent Lead Inquiries</CardTitle>
               </div>
             </div>
-            <div className="py-12 text-center text-slate-400 text-xs">
-              <FileText className="w-8 h-8 text-slate-300 mx-auto mb-2" />
-              <p className="font-semibold text-slate-600">No Inquiries Recorded</p>
-              <p className="text-slate-400 text-[11px] mt-1">Client leads will appear here once the vertical backend is activated.</p>
+            <div className="py-12 text-center text-ink-subtle text-xs">
+              <FileText className="w-8 h-8 text-ink-subtle mx-auto mb-2" />
+              <p className="font-semibold text-ink-muted">No Inquiries Recorded</p>
+              <p className="text-ink-subtle text-[11px] mt-1">Client leads will appear here once the vertical backend is activated.</p>
             </div>
           </Card>
         </div>
 
         <div>
-          <Card className="p-6 rounded-2xl border border-slate-200/80 bg-white shadow-[0_1px_3px_rgba(0,0,0,0.02)] space-y-4">
-            <div className="flex items-center justify-between pb-3 border-b border-slate-100">
+          <Card className="p-6 rounded-2xl border border-line bg-paper shadow-[0_1px_3px_rgba(0,0,0,0.02)] space-y-4">
+            <div className="flex items-center justify-between pb-3 border-b border-line">
               <div className="flex items-center gap-2">
-                <MessageSquare className="w-4 h-4 text-slate-400" />
-                <CardTitle className="text-base font-bold text-slate-900">Recent WhatsApp Activity</CardTitle>
+                <MessageSquare className="w-4 h-4 text-ink-subtle" />
+                <CardTitle className="text-base font-bold text-ink">Recent WhatsApp Activity</CardTitle>
               </div>
             </div>
-            <div className="py-12 text-center text-slate-400 text-xs">
-              <MessageSquare className="w-8 h-8 text-slate-300 mx-auto mb-2" />
-              <p className="font-semibold text-slate-600">No Recent Activity</p>
-              <p className="text-slate-400 text-[11px] mt-1">Inbound client messages will display here in real-time.</p>
+            <div className="py-12 text-center text-ink-subtle text-xs">
+              <MessageSquare className="w-8 h-8 text-ink-subtle mx-auto mb-2" />
+              <p className="font-semibold text-ink-muted">No Recent Activity</p>
+              <p className="text-ink-subtle text-[11px] mt-1">Inbound client messages will display here in real-time.</p>
             </div>
           </Card>
         </div>

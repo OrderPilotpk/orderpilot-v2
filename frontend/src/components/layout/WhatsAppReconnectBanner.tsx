@@ -26,7 +26,7 @@ export function WhatsAppReconnectBanner() {
         </div>
         <Link
           to="/settings?tab=whatsapp"
-          className="rounded-lg bg-red-600 px-3.5 py-2 text-xs font-bold text-white hover:bg-red-700"
+          className="rounded-lg bg-danger px-3.5 py-2 text-xs font-bold text-white hover:bg-danger"
         >
           Reconnect WhatsApp
         </Link>

@@ -89,21 +89,21 @@ export function ServicesPage() {
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <div className="flex items-center gap-2.5">
-            <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900">
+            <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-ink">
               Services & Grooming Catalog
             </h1>
-            <span className="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-emerald-50 text-[#16A34A] border border-emerald-200/60">
+            <span className="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-accent-soft text-accent border border-accent/30">
               {services.length} Services Configured
             </span>
           </div>
-          <p className="text-sm text-slate-500 mt-1">
+          <p className="text-sm text-ink-muted mt-1">
             Grooming packages, haircut pricing, and barber chair allocations.
           </p>
         </div>
 
         <Button
           onClick={handleOpenAdd}
-          className="rounded-xl bg-[#16A34A] hover:bg-[#15803D] text-white font-semibold gap-1.5 shadow-xs shrink-0"
+          className="rounded-xl bg-accent hover:bg-accent-strong text-white font-semibold gap-1.5 shadow-xs shrink-0"
         >
           <Plus className="w-4 h-4" />
           <span>Add Service</span>
@@ -120,7 +120,7 @@ export function ServicesPage() {
               className={`px-3.5 py-1.5 rounded-xl text-xs font-semibold uppercase tracking-wider transition-all border whitespace-nowrap ${
                 selectedCategory === cat.id
                   ? 'bg-slate-900 text-white border-slate-900 shadow-xs'
-                  : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50 hover:text-slate-900'
+                  : 'bg-paper text-ink-muted border-line hover:bg-counter hover:text-ink'
               }`}
             >
               {cat.label}
@@ -145,19 +145,19 @@ export function ServicesPage() {
           return (
             <div
               key={service.id}
-              className={`p-6 rounded-2xl border bg-white shadow-[0_1px_3px_rgba(0,0,0,0.02)] flex flex-col justify-between transition-all ${
+              className={`p-6 rounded-2xl border bg-paper shadow-[0_1px_3px_rgba(0,0,0,0.02)] flex flex-col justify-between transition-all ${
                 service.isActive
-                  ? 'border-slate-200/80 hover:border-slate-300'
-                  : 'border-dashed border-slate-200/70 opacity-70 bg-slate-50/50'
+                  ? 'border-line hover:border-line-strong'
+                  : 'border-dashed border-line opacity-70 bg-counter'
               }`}
             >
               <div className="space-y-3">
                 <div className="flex items-start justify-between gap-2">
                   <div>
-                    <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-md bg-slate-100 text-slate-600 border border-slate-200/60">
+                    <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-md bg-counter text-ink-muted border border-line">
                       {service.category}
                     </span>
-                    <h3 className="font-bold text-base text-slate-900 mt-2 leading-snug">
+                    <h3 className="font-bold text-base text-ink mt-2 leading-snug">
                       {service.name}
                     </h3>
                   </div>
@@ -168,35 +168,35 @@ export function ServicesPage() {
                   />
                 </div>
 
-                <p className="text-xs text-slate-500 leading-relaxed line-clamp-2">
+                <p className="text-xs text-ink-muted leading-relaxed line-clamp-2">
                   {service.description || 'Professional grooming service crafted for King’s Barber Studio.'}
                 </p>
 
-                <div className="flex items-center gap-3 text-xs text-slate-600 pt-2 border-t border-slate-100">
-                  <span className="flex items-center gap-1 font-mono text-slate-500">
-                    <Clock className="w-3.5 h-3.5 text-[#16A34A]" />
+                <div className="flex items-center gap-3 text-xs text-ink-muted pt-2 border-t border-line">
+                  <span className="flex items-center gap-1 font-mono text-ink-muted">
+                    <Clock className="w-3.5 h-3.5 text-accent" />
                     {service.durationMinutes} mins
                   </span>
-                  <span className="text-slate-300">•</span>
-                  <span className="font-bold text-sm text-slate-900">
+                  <span className="text-ink-subtle">•</span>
+                  <span className="font-bold text-sm text-ink">
                     {formatPKR(service.price)}
                   </span>
                 </div>
 
                 {/* Assigned Barbers */}
                 <div className="space-y-1.5 pt-1">
-                  <span className="text-[10px] uppercase font-bold text-slate-400 flex items-center gap-1 tracking-wider">
-                    <UserCheck className="w-3 h-3 text-[#16A34A]" />
+                  <span className="text-[10px] uppercase font-bold text-ink-subtle flex items-center gap-1 tracking-wider">
+                    <UserCheck className="w-3 h-3 text-accent" />
                     Assigned Barbers
                   </span>
                   <div className="flex flex-wrap gap-1">
                     {assignedStaff.length === 0 ? (
-                      <span className="text-[11px] text-slate-400 italic">Any staff</span>
+                      <span className="text-[11px] text-ink-subtle italic">Any staff</span>
                     ) : (
                       assignedStaff.map((st) => (
                         <span
                           key={st.id}
-                          className="text-[10px] font-semibold px-2 py-0.5 rounded-md bg-slate-100 text-slate-700"
+                          className="text-[10px] font-semibold px-2 py-0.5 rounded-md bg-counter text-ink"
                         >
                           {st.name}
                         </span>
@@ -207,8 +207,8 @@ export function ServicesPage() {
               </div>
 
               {/* Card Footer Actions */}
-              <div className="pt-4 mt-4 border-t border-slate-100 flex items-center justify-between">
-                <span className="text-[11px] font-medium text-slate-400">
+              <div className="pt-4 mt-4 border-t border-line flex items-center justify-between">
+                <span className="text-[11px] font-medium text-ink-subtle">
                   {service.isActive ? 'Active for booking' : 'Inactive / Paused'}
                 </span>
 
@@ -216,7 +216,7 @@ export function ServicesPage() {
                   <button
                     type="button"
                     onClick={() => handleOpenEdit(service)}
-                    className="p-1.5 text-slate-400 hover:text-slate-900 transition-colors rounded-lg hover:bg-slate-100"
+                    className="p-1.5 text-ink-subtle hover:text-ink transition-colors rounded-lg hover:bg-counter"
                     title="Edit Service"
                   >
                     <Edit2 className="w-3.5 h-3.5" />
@@ -224,7 +224,7 @@ export function ServicesPage() {
                   <button
                     type="button"
                     onClick={() => handleDeleteService(service)}
-                    className="p-1.5 text-slate-400 hover:text-rose-600 transition-colors rounded-lg hover:bg-rose-50"
+                    className="p-1.5 text-ink-subtle hover:text-danger transition-colors rounded-lg hover:bg-danger-soft"
                     title="Delete Service"
                   >
                     <Trash2 className="w-3.5 h-3.5" />

@@ -30,11 +30,11 @@ export function EcommerceOrdersPage() {
   // Status mapping
   const statusColors: Record<EcommerceOrderStatus, { label: string; bg: string; text: string }> = {
     new: { label: 'New', bg: 'bg-blue-50 border-blue-200', text: 'text-blue-700' },
-    confirmed: { label: 'Confirmed', bg: 'bg-emerald-50 border-emerald-200/60', text: 'text-[#16A34A]' },
-    processing: { label: 'Processing', bg: 'bg-amber-50 border-amber-200', text: 'text-amber-700' },
+    confirmed: { label: 'Confirmed', bg: 'bg-accent-soft border-accent/30', text: 'text-accent' },
+    processing: { label: 'Processing', bg: 'bg-warning-soft border-warning/30', text: 'text-warning' },
     shipped: { label: 'Shipped', bg: 'bg-indigo-50 border-indigo-200', text: 'text-indigo-700' },
-    delivered: { label: 'Delivered', bg: 'bg-slate-100 border-slate-200', text: 'text-slate-700' },
-    cancelled: { label: 'Cancelled', bg: 'bg-rose-50 border-rose-200', text: 'text-rose-700' },
+    delivered: { label: 'Delivered', bg: 'bg-counter border-line', text: 'text-ink' },
+    cancelled: { label: 'Cancelled', bg: 'bg-danger-soft border-danger/30', text: 'text-danger' },
   };
 
   const filteredOrders = orders.filter((order) => {
@@ -63,14 +63,14 @@ export function EcommerceOrdersPage() {
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <div className="flex items-center gap-2.5">
-            <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900">
+            <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-ink">
               Ecommerce Orders
             </h1>
-            <span className="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-emerald-50 text-[#16A34A] border border-emerald-200/60">
+            <span className="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-accent-soft text-accent border border-accent/30">
               {orders.length} Total Orders
             </span>
           </div>
-          <p className="text-sm text-slate-500 mt-1">
+          <p className="text-sm text-ink-muted mt-1">
             Incoming WhatsApp orders, inventory reservation, and fulfillment dispatch.
           </p>
         </div>
@@ -96,7 +96,7 @@ export function EcommerceOrdersPage() {
                 'px-3.5 py-1.5 rounded-xl text-xs font-semibold uppercase tracking-wider whitespace-nowrap transition-all border',
                 statusFilter === item.key
                   ? 'bg-slate-900 text-white border-slate-900 shadow-xs'
-                  : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50 hover:text-slate-900'
+                  : 'bg-paper text-ink-muted border-line hover:bg-counter hover:text-ink'
               )}
             >
               {item.label}
@@ -114,7 +114,7 @@ export function EcommerceOrdersPage() {
           <select
             value={paymentFilter}
             onChange={(e) => setPaymentFilter(e.target.value)}
-            className="h-11 px-3 rounded-xl border border-slate-200 text-xs bg-white text-slate-700 outline-none focus:border-[#16A34A] focus:ring-1 focus:ring-[#16A34A]"
+            className="h-11 px-3 rounded-xl border border-line text-xs bg-paper text-ink outline-none focus:border-accent focus:ring-1 focus:ring-accent"
           >
             <option value="all">All Payments</option>
             <option value="cod">COD (Cash on Delivery)</option>
@@ -134,25 +134,25 @@ export function EcommerceOrdersPage() {
       </div>
 
       {/* Orders Table */}
-      <div className="border border-slate-200/80 rounded-2xl bg-white shadow-[0_1px_3px_rgba(0,0,0,0.02)] overflow-hidden">
+      <div className="border border-line rounded-2xl bg-paper shadow-[0_1px_3px_rgba(0,0,0,0.02)] overflow-hidden">
         <Table>
           <TableHeader>
-            <TableRow className="border-b border-slate-200/80 bg-slate-50/70">
-              <TableHead className="text-[11px] font-bold uppercase tracking-wider text-slate-400">Order</TableHead>
-              <TableHead className="text-[11px] font-bold uppercase tracking-wider text-slate-400">Customer</TableHead>
-              <TableHead className="text-[11px] font-bold uppercase tracking-wider text-slate-400">Items</TableHead>
-              <TableHead className="text-[11px] font-bold uppercase tracking-wider text-slate-400">Amount</TableHead>
-              <TableHead className="text-[11px] font-bold uppercase tracking-wider text-slate-400">Payment</TableHead>
-              <TableHead className="text-[11px] font-bold uppercase tracking-wider text-slate-400">Fulfillment</TableHead>
-              <TableHead className="text-[11px] font-bold uppercase tracking-wider text-slate-400">Status</TableHead>
-              <TableHead className="text-[11px] font-bold uppercase tracking-wider text-slate-400">Date</TableHead>
-              <TableHead className="w-[120px] text-right text-[11px] font-bold uppercase tracking-wider text-slate-400">Actions</TableHead>
+            <TableRow className="border-b border-line bg-counter">
+              <TableHead className="text-[11px] font-bold uppercase tracking-wider text-ink-subtle">Order</TableHead>
+              <TableHead className="text-[11px] font-bold uppercase tracking-wider text-ink-subtle">Customer</TableHead>
+              <TableHead className="text-[11px] font-bold uppercase tracking-wider text-ink-subtle">Items</TableHead>
+              <TableHead className="text-[11px] font-bold uppercase tracking-wider text-ink-subtle">Amount</TableHead>
+              <TableHead className="text-[11px] font-bold uppercase tracking-wider text-ink-subtle">Payment</TableHead>
+              <TableHead className="text-[11px] font-bold uppercase tracking-wider text-ink-subtle">Fulfillment</TableHead>
+              <TableHead className="text-[11px] font-bold uppercase tracking-wider text-ink-subtle">Status</TableHead>
+              <TableHead className="text-[11px] font-bold uppercase tracking-wider text-ink-subtle">Date</TableHead>
+              <TableHead className="w-[120px] text-right text-[11px] font-bold uppercase tracking-wider text-ink-subtle">Actions</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
             {filteredOrders.length === 0 ? (
               <TableRow>
-                <TableCell colSpan={9} className="h-36 text-center text-slate-400 text-sm">
+                <TableCell colSpan={9} className="h-36 text-center text-ink-subtle text-sm">
                   No orders match the selected filters or search query.
                 </TableCell>
               </TableRow>
@@ -162,14 +162,14 @@ export function EcommerceOrdersPage() {
                 return (
                   <TableRow
                     key={order.id}
-                    className="hover:bg-slate-50/60 cursor-pointer border-b border-slate-100"
+                    className="hover:bg-counter cursor-pointer border-b border-line"
                     onClick={() => openOrderDetail(order.id)}
                   >
                     {/* Order ID */}
-                    <TableCell className="font-bold text-xs text-[#16A34A]">
+                    <TableCell className="font-bold text-xs text-accent">
                       <div>
                         <span>{order.orderNumber}</span>
-                        <span className="block text-[10px] text-slate-400 font-normal">
+                        <span className="block text-[10px] text-ink-subtle font-normal">
                           via {order.source}
                         </span>
                       </div>
@@ -178,11 +178,11 @@ export function EcommerceOrdersPage() {
                     {/* Customer */}
                     <TableCell>
                       <div>
-                        <p className="font-semibold text-xs text-slate-900">
+                        <p className="font-semibold text-xs text-ink">
                           {order.customerName}
                         </p>
-                        <p className="text-[11px] text-slate-400">{order.customerPhone}</p>
-                        <p className="text-[10px] text-slate-400">{order.area}</p>
+                        <p className="text-[11px] text-ink-subtle">{order.customerPhone}</p>
+                        <p className="text-[10px] text-ink-subtle">{order.area}</p>
                       </div>
                     </TableCell>
 
@@ -191,10 +191,10 @@ export function EcommerceOrdersPage() {
                       <div className="space-y-0.5 max-w-[200px]">
                         {order.items.map((i) => (
                           <div key={i.id} className="truncate">
-                            <span className="font-semibold text-slate-900">{i.quantity}×</span>{' '}
-                            <span className="text-slate-600">{i.name}</span>
+                            <span className="font-semibold text-ink">{i.quantity}×</span>{' '}
+                            <span className="text-ink-muted">{i.name}</span>
                             {i.variant && (
-                              <span className="text-[10px] text-slate-400 block ml-4 truncate">
+                              <span className="text-[10px] text-ink-subtle block ml-4 truncate">
                                 {i.variant}
                               </span>
                             )}
@@ -204,9 +204,9 @@ export function EcommerceOrdersPage() {
                     </TableCell>
 
                     {/* Amount */}
-                    <TableCell className="font-bold text-xs text-slate-900">
+                    <TableCell className="font-bold text-xs text-ink">
                       {formatPKR(order.total)}
-                      <span className="block text-[10px] text-slate-400 font-normal">
+                      <span className="block text-[10px] text-ink-subtle font-normal">
                         Fee: {order.deliveryFee ? formatPKR(order.deliveryFee) : 'Free'}
                       </span>
                     </TableCell>
@@ -214,14 +214,14 @@ export function EcommerceOrdersPage() {
                     {/* Payment */}
                     <TableCell>
                       <div>
-                        <span className="text-xs font-semibold uppercase text-slate-700 block">
+                        <span className="text-xs font-semibold uppercase text-ink block">
                           {order.paymentMethod}
                         </span>
                         <span
                           className={`text-[10px] font-semibold px-2 py-0.5 rounded-full inline-block mt-0.5 ${
                             order.paymentStatus === 'paid'
-                              ? 'bg-emerald-50 text-[#16A34A] border border-emerald-200/60'
-                              : 'bg-amber-50 text-amber-700 border border-amber-200'
+                              ? 'bg-accent-soft text-accent border border-accent/30'
+                              : 'bg-warning-soft text-warning border border-warning/30'
                           }`}
                         >
                           {order.paymentStatus === 'paid' ? 'Paid' : 'Pending'}
@@ -231,8 +231,8 @@ export function EcommerceOrdersPage() {
 
                     {/* Fulfillment */}
                     <TableCell>
-                      <div className="flex items-center gap-1 text-xs text-slate-600 capitalize">
-                        <Truck className="w-3.5 h-3.5 text-[#16A34A]" />
+                      <div className="flex items-center gap-1 text-xs text-ink-muted capitalize">
+                        <Truck className="w-3.5 h-3.5 text-accent" />
                         <span>{order.fulfillmentType}</span>
                       </div>
                     </TableCell>
@@ -247,7 +247,7 @@ export function EcommerceOrdersPage() {
                     </TableCell>
 
                     {/* Date */}
-                    <TableCell className="text-xs text-slate-400 whitespace-nowrap">
+                    <TableCell className="text-xs text-ink-subtle whitespace-nowrap">
                       {timeAgo(order.createdAt)}
                     </TableCell>
 
@@ -258,7 +258,7 @@ export function EcommerceOrdersPage() {
                           size="sm"
                           variant="outline"
                           onClick={() => openOrderDetail(order.id)}
-                          className="h-8 px-2.5 rounded-xl border-slate-200 text-slate-700 hover:bg-slate-50 text-xs gap-1"
+                          className="h-8 px-2.5 rounded-xl border-line text-ink hover:bg-counter text-xs gap-1"
                           title="View Order"
                         >
                           <Eye className="w-3.5 h-3.5" />

@@ -17,30 +17,30 @@ export function SalonAnalytics() {
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <div className="flex items-center gap-2">
-            <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900">
+            <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-ink">
               Salon & Barber Analytics
             </h1>
-            <span className="inline-flex items-center gap-1 text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-700 border border-slate-200">
-              <Sparkles className="w-3 h-3 text-slate-500" />
+            <span className="inline-flex items-center gap-1 text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-counter text-ink border border-line">
+              <Sparkles className="w-3 h-3 text-ink-muted" />
               Preview Mode
             </span>
           </div>
-          <p className="text-sm text-slate-500 mt-1">
+          <p className="text-sm text-ink-muted mt-1">
             Appointment bookings, chair utilization, and WhatsApp AI scheduling for {currentWorkspace.name}.
           </p>
         </div>
       </div>
 
       {/* Clean Analytics Unavailable State */}
-      <div className="p-8 sm:p-12 text-center bg-white rounded-2xl border border-slate-200/80 shadow-xs flex flex-col items-center justify-center gap-4">
-        <div className="p-3 rounded-2xl bg-amber-50 text-amber-700 border border-amber-200/60">
-          <AlertCircle className="w-8 h-8 text-amber-600" />
+      <div className="p-8 sm:p-12 text-center bg-paper rounded-2xl border border-line shadow-xs flex flex-col items-center justify-center gap-4">
+        <div className="p-3 rounded-2xl bg-warning-soft text-warning border border-warning/30">
+          <AlertCircle className="w-8 h-8 text-warning" />
         </div>
         <div className="max-w-md">
-          <h2 className="text-lg font-bold text-slate-900">
+          <h2 className="text-lg font-bold text-ink">
             Salon Operational Analytics Unavailable
           </h2>
-          <p className="text-sm text-slate-500 mt-1 leading-relaxed">
+          <p className="text-sm text-ink-muted mt-1 leading-relaxed">
             Automated salon appointment booking and staff chair utilization analytics are currently in preview mode. Financial and operational analytics are active for Restaurant workspaces.
           </p>
         </div>
@@ -48,7 +48,7 @@ export function SalonAnalytics() {
           <Button
             size="sm"
             onClick={() => navigate('/inbox')}
-            className="bg-emerald-600 hover:bg-emerald-700 text-white font-semibold rounded-xl h-9 px-4 gap-2"
+            className="bg-accent hover:bg-accent-strong text-white font-semibold rounded-xl h-9 px-4 gap-2"
           >
             <MessageSquare className="w-4 h-4" />
             <span>Open WhatsApp Inbox</span>
