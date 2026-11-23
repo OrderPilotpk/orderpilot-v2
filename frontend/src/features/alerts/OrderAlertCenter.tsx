@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { Bell, ChevronDown, ChevronUp, CreditCard, Loader2, MessageCircle, ShoppingBag, Volume2, VolumeX } from 'lucide-react';
 import { Button } from '../../components/ui/button';
 import { useOrders } from '../../hooks/useOrders';
 import { useInbox } from '../../hooks/useInbox';
 import { useUIStore } from '../../store/ui.store';
+import { useWorkspaceStore } from '../../store/workspace.store';
 import { soundAlertService } from '../../services/soundAlert.service';
 import { AlertItem, ChatAlert, OrderAlert, alertPhrase, deriveAlerts, loudestKind, needsStaff } from './alertState';
 
@@ -48,6 +49,11 @@ function headline(alert: AlertItem | undefined): string {
  */
 export function OrderAlertCenter() {
   const navigate = useNavigate();
+  const { pathname } = useLocation();
+  const vertical = useWorkspaceStore((s) => s.currentWorkspace?.vertical);
+  // On the restaurant Home page the "What needs your action" list already shows these items with their actions, so the strip keeps
+  // only its one-line count and the sound controls there (no second list of the same things). Alerting, sound and dismissal are unchanged.
+  const summaryOnly = pathname === '/dashboard' && vertical === 'restaurant';
   const openOrderDetail = useUIStore((s) => s.openOrderDetail);
   const { orders, confirmOrderAsync, cancelOrderAsync, verifyPaymentAsync, rejectPaymentAsync } = useOrders({ limit: 100, pollingInterval: 5000, pollInBackground: true });
   const { conversations } = useInbox({ polling: true, perPage: 50, pollInBackground: true });
@@ -191,7 +197,11 @@ export function OrderAlertCenter() {
         <Bell className="h-4 w-4 shrink-0 text-warning" aria-hidden="true" />
         <p className="min-w-[13rem] flex-1 text-sm font-semibold text-ink" role="status" aria-live="polite" data-testid="order-alert-summary">
           {alerts.length} {alerts.length === 1 ? 'thing needs' : 'things need'} your action
-          <span className="hidden font-normal text-ink-muted sm:inline"> · {headline(alerts[0])}</span>
+          {summaryOnly ? (
+            <span className="font-normal text-ink-muted"> · listed below</span>
+          ) : (
+            <span className="hidden font-normal text-ink-muted sm:inline"> · {headline(alerts[0])}</span>
+          )}
         </p>
         {soundOn && (
           <button
@@ -204,6 +214,7 @@ export function OrderAlertCenter() {
             <span className="hidden sm:inline">{muted ? 'Sound on' : 'Silence 2 min'}</span>
           </button>
         )}
+        {!summaryOnly && (
         <button
           type="button"
           onClick={() => setOpen((v) => !v)}
@@ -215,6 +226,7 @@ export function OrderAlertCenter() {
           {open ? 'Hide' : 'Review'}
           {open ? <ChevronUp className="h-4 w-4" aria-hidden="true" /> : <ChevronDown className="h-4 w-4" aria-hidden="true" />}
         </button>
+        )}
       </div>
 
       {soundBlocked && soundOn && (
@@ -234,7 +246,7 @@ export function OrderAlertCenter() {
         </button>
       )}
 
-      {open && (
+      {open && !summaryOnly && (
         <div id="order-alert-list" className="border-t border-warning/20 bg-paper">
           <ul className="divide-y divide-line">
             {shown.map((alert) => (
