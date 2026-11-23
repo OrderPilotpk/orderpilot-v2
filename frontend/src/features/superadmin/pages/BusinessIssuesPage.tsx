@@ -24,15 +24,15 @@ function IssueRow({ issue, onResolve, resolving }: { issue: BusinessIssue; onRes
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
-            <Link to={`/admin/businesses/${issue.business_id}`} className="font-semibold text-brand-navy hover:underline">
+            <Link to={`/admin/businesses/${issue.business_id}`} className="font-semibold text-ink hover:text-accent hover:underline">
               {issue.business_name}
             </Link>
             {issue.occurrences > 1 && (
-              <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-800">{issue.occurrences} times</span>
+              <span className="rounded-full border border-warning/20 bg-warning-soft px-2 py-0.5 text-xs font-semibold text-warning">{issue.occurrences} times</span>
             )}
           </div>
-          <p className="mt-0.5 text-sm text-brand-slate">{issue.title}</p>
-          <p className="mt-0.5 text-xs text-brand-muted">
+          <p className="mt-0.5 text-sm text-ink">{issue.title}</p>
+          <p className="mt-0.5 text-xs text-ink-muted">
             {issue.resolved_at ? `Fixed ${ago(issue.resolved_at)}${issue.resolved_by === 'auto' ? ' (the bot answered again)' : ''}` : `Last seen ${ago(issue.last_seen_at)}`}
             {' · '}first seen {ago(issue.first_seen_at)}
           </p>
@@ -40,14 +40,15 @@ function IssueRow({ issue, onResolve, resolving }: { issue: BusinessIssue; onRes
             <button
               type="button"
               onClick={() => setOpen((v) => !v)}
-              className="mt-1 inline-flex items-center gap-1 text-xs font-semibold text-brand-primary"
+              aria-expanded={open}
+              className="mt-1 inline-flex min-h-11 items-center gap-1 text-sm font-medium text-accent sm:min-h-0"
             >
               {open ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
               Technical detail
             </button>
           )}
           {open && issue.technical_detail && (
-            <pre className="mt-1 max-w-full overflow-x-auto whitespace-pre-wrap break-words rounded-md bg-slate-50 p-2 text-[11px] text-slate-700">
+            <pre className="mt-1 max-w-full overflow-x-auto whitespace-pre-wrap break-words rounded-md bg-counter p-2 text-xs text-ink">
               {issue.technical_detail}
             </pre>
           )}
@@ -57,7 +58,7 @@ function IssueRow({ issue, onResolve, resolving }: { issue: BusinessIssue; onRes
             type="button"
             disabled={resolving}
             onClick={() => onResolve(issue.id)}
-            className="shrink-0 rounded-md border border-brand-border px-2.5 py-1 text-xs font-semibold text-brand-slate hover:bg-brand-bg disabled:opacity-50"
+            className="inline-flex min-h-11 shrink-0 items-center rounded-lg border border-line-strong bg-paper px-3 text-sm font-medium text-ink hover:bg-counter disabled:opacity-50 sm:min-h-9"
           >
             Mark fixed
           </button>
@@ -90,37 +91,37 @@ export function BusinessIssuesPage() {
   return (
     <div className="space-y-5">
       <AdminHeader
-        title="Business Issues"
-        subtitle="Which restaurant has which problem right now. Restaurants only see a generic message; the real reason is here."
+        title="Business issues"
+        subtitle="Which business has which problem right now. Businesses only see a general message; the real reason is here."
         primaryAction={
           <button
             type="button"
             onClick={() => void query.refetch()}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-brand-border px-3 py-1.5 text-xs font-semibold text-brand-slate hover:bg-brand-bg"
+            className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-line-strong bg-paper px-4 text-sm font-medium text-ink hover:bg-counter sm:min-h-10"
           >
-            <RefreshCw className={`h-3.5 w-3.5 ${query.isRefetching ? 'animate-spin' : ''}`} /> Refresh
+            <RefreshCw className={`h-4 w-4 ${query.isRefetching ? 'animate-spin' : ''}`} aria-hidden="true" /> Refresh
           </button>
         }
       />
 
       {query.isLoading && (
-        <div className="flex items-center gap-2 text-sm text-brand-muted">
+        <div role="status" className="flex items-center gap-2 text-sm text-ink-muted">
           <Loader2 className="h-4 w-4 animate-spin" /> Loading…
         </div>
       )}
 
       {query.isError && (
-        <div className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800">Could not load the issues. Retrying every 30 seconds.</div>
+        <div role="alert" className="rounded-lg border border-danger/30 bg-danger-soft p-3 text-sm text-ink">Could not load the issues. Retrying every 30 seconds.</div>
       )}
 
       {data && (
         <>
           <div
             className={`flex items-center gap-3 rounded-xl border p-4 ${
-              data.open_count > 0 ? 'border-amber-300 bg-amber-50 text-amber-900' : 'border-emerald-200 bg-emerald-50 text-emerald-900'
+              data.open_count > 0 ? 'border-warning/30 bg-warning-soft text-ink' : 'border-line bg-paper text-ink'
             }`}
           >
-            {data.open_count > 0 ? <AlertTriangle className="h-5 w-5" /> : <CheckCircle2 className="h-5 w-5" />}
+            {data.open_count > 0 ? <AlertTriangle className="h-5 w-5 text-warning" aria-hidden="true" /> : <CheckCircle2 className="h-5 w-5 text-success" aria-hidden="true" />}
             <p className="text-sm font-semibold">
               {data.open_count > 0
                 ? `${data.open_count} open issue${data.open_count === 1 ? '' : 's'} across ${data.businesses_affected} restaurant${data.businesses_affected === 1 ? '' : 's'}`
@@ -129,9 +130,9 @@ export function BusinessIssuesPage() {
           </div>
 
           {data.open_count > 0 && (
-            <section className="rounded-xl border border-brand-border bg-white">
-              <h2 className="border-b border-brand-border px-4 py-2.5 text-sm font-bold text-brand-navy">Open</h2>
-              <ul className="divide-y divide-brand-border/60">
+            <section className="rounded-xl border border-line bg-paper">
+              <h2 className="border-b border-line px-4 py-2.5 text-sm font-semibold text-ink">Open</h2>
+              <ul className="divide-y divide-line">
                 {data.open.map((issue) => (
                   <IssueRow key={issue.id} issue={issue} onResolve={(id) => resolve.mutate(id)} resolving={resolve.isPending} />
                 ))}
@@ -140,9 +141,9 @@ export function BusinessIssuesPage() {
           )}
 
           {data.recently_resolved.length > 0 && (
-            <section className="rounded-xl border border-brand-border bg-white">
-              <h2 className="border-b border-brand-border px-4 py-2.5 text-sm font-bold text-brand-navy">Fixed in the last 7 days</h2>
-              <ul className="divide-y divide-brand-border/60">
+            <section className="rounded-xl border border-line bg-paper">
+              <h2 className="border-b border-line px-4 py-2.5 text-sm font-semibold text-ink">Fixed in the last 7 days</h2>
+              <ul className="divide-y divide-line">
                 {data.recently_resolved.map((issue) => (
                   <IssueRow key={issue.id} issue={issue} />
                 ))}

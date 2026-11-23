@@ -1,6 +1,5 @@
 import { useState, useMemo } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { Users, Eye, KeyRound, ShieldAlert, ExternalLink, RefreshCw } from 'lucide-react';
+import { Link } from 'react-router-dom';
 import { AdminHeader } from '../components/AdminHeader';
 import { FilterBar } from '../components/FilterBar';
 import { AdminDataTable } from '../components/AdminDataTable';
@@ -9,16 +8,18 @@ import { UserDetailModal } from '../modals/UserDetailModal';
 import { User, UserRole, UserStatus } from '../mock/mockAdminData';
 import { useSuperAdminUsers, useSuperAdminMutations } from '../../../hooks/useSuperAdmin';
 
-export function UsersListPage() {
-  const navigate = useNavigate();
+const PAGE_SIZE = 10;
 
+const selectClass =
+  'min-h-11 rounded-lg border border-line-strong bg-paper px-3 text-base text-ink focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/30 sm:min-h-10 sm:text-sm';
+
+export function UsersListPage() {
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedRole, setSelectedRole] = useState<UserRole | 'all'>('all');
   const [selectedStatus, setSelectedStatus] = useState<UserStatus | 'all'>('all');
   const [currentPage, setCurrentPage] = useState(1);
   const [selectedUserDetail, setSelectedUserDetail] = useState<User | null>(null);
 
-  // Real API Query & Mutations
   const { data: apiResponse, isLoading } = useSuperAdminUsers({ search: searchQuery || undefined });
   const { sendPasswordReset } = useSuperAdminMutations();
 
@@ -42,20 +43,33 @@ export function UsersListPage() {
     return [];
   }, [apiResponse]);
 
-  const filteredUsers = useMemo(() => {
-    return usersList.filter((u) => {
-      if (selectedRole !== 'all' && u.role !== selectedRole) return false;
-      if (selectedStatus !== 'all' && u.status !== selectedStatus) return false;
-      return true;
-    });
-  }, [usersList, selectedRole, selectedStatus]);
+  const filteredUsers = useMemo(
+    () =>
+      usersList.filter((u) => {
+        if (selectedRole !== 'all' && u.role !== selectedRole) return false;
+        if (selectedStatus !== 'all' && u.status !== selectedStatus) return false;
+        return true;
+      }),
+    [usersList, selectedRole, selectedStatus],
+  );
+
+  // The list is filtered here, so it is also paged here: the pager used to say "page 2" while every row stayed on screen.
+  const totalPages = Math.max(1, Math.ceil(filteredUsers.length / PAGE_SIZE));
+  const page = Math.min(currentPage, totalPages);
+  const pageUsers = filteredUsers.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
 
   const isFiltered = searchQuery !== '' || selectedRole !== 'all' || selectedStatus !== 'all';
+  const activeSummary = [
+    selectedRole !== 'all' ? selectedRole : null,
+    selectedStatus !== 'all' ? (selectedStatus === 'active' ? 'Active' : 'Disabled') : null,
+    searchQuery ? `"${searchQuery}"` : null,
+  ].filter(Boolean).join(' · ');
 
   const handleClearFilters = () => {
     setSearchQuery('');
     setSelectedRole('all');
     setSelectedStatus('all');
+    setCurrentPage(1);
   };
 
   const handleToggleUserStatus = (userId: string, newStatus: UserStatus) => {
@@ -78,110 +92,99 @@ export function UsersListPage() {
     { key: 'business', label: 'Business' },
     { key: 'role', label: 'Role' },
     { key: 'status', label: 'Status' },
-    { key: 'last_login', label: 'Last Login' },
+    { key: 'last_login', label: 'Last login' },
     { key: 'joined', label: 'Joined' },
     { key: 'actions', label: 'Actions', align: 'right' as const },
   ];
 
   return (
     <div className="space-y-6">
-      <AdminHeader
-        title="Users"
-        subtitle="Platform-wide user and staff account management."
-      />
+      <AdminHeader title="Users" subtitle="Every owner, staff and admin account on the platform." />
 
       <FilterBar
         searchQuery={searchQuery}
-        onSearchChange={setSearchQuery}
-        searchPlaceholder="Search users by name, email, phone, or business..."
+        onSearchChange={(q) => {
+          setSearchQuery(q);
+          setCurrentPage(1);
+        }}
+        searchPlaceholder="Search users by name, email, phone or business…"
         isFiltered={isFiltered}
+        activeSummary={activeSummary}
         onClearFilters={handleClearFilters}
         filters={
           <>
-            <select
-              value={selectedRole}
-              onChange={(e) => setSelectedRole(e.target.value as any)}
-              className="px-2.5 py-1 text-xs border border-brand-border rounded-lg bg-white focus:outline-none focus:ring-1 focus:ring-brand-primary text-brand-navy"
-            >
-              <option value="all">Role: All</option>
-              <option value="Owner">Owner</option>
-              <option value="Manager">Manager</option>
-              <option value="Staff">Staff</option>
-              <option value="Super Admin">Super Admin</option>
-            </select>
-
-            <select
-              value={selectedStatus}
-              onChange={(e) => setSelectedStatus(e.target.value as any)}
-              className="px-2.5 py-1 text-xs border border-brand-border rounded-lg bg-white focus:outline-none focus:ring-1 focus:ring-brand-primary text-brand-navy"
-            >
-              <option value="all">Status: All</option>
-              <option value="active">Active</option>
-              <option value="disabled">Disabled</option>
-            </select>
+            <label className="flex flex-col gap-1 text-sm font-medium text-ink">
+              Role
+              <select
+                value={selectedRole}
+                onChange={(e) => {
+                  setSelectedRole(e.target.value as any);
+                  setCurrentPage(1);
+                }}
+                className={selectClass}
+              >
+                <option value="all">All roles</option>
+                <option value="Owner">Owner</option>
+                <option value="Manager">Manager</option>
+                <option value="Staff">Staff</option>
+                <option value="Super Admin">Super admin</option>
+              </select>
+            </label>
+            <label className="flex flex-col gap-1 text-sm font-medium text-ink">
+              Status
+              <select
+                value={selectedStatus}
+                onChange={(e) => {
+                  setSelectedStatus(e.target.value as any);
+                  setCurrentPage(1);
+                }}
+                className={selectClass}
+              >
+                <option value="all">All statuses</option>
+                <option value="active">Active</option>
+                <option value="disabled">Disabled</option>
+              </select>
+            </label>
           </>
         }
       />
 
       <AdminDataTable
         columns={columns}
-        isEmpty={filteredUsers.length === 0}
+        isEmpty={!isLoading && filteredUsers.length === 0}
+        emptyMessage={isFiltered ? 'No user matches these filters.' : 'No users yet.'}
         totalItems={filteredUsers.length}
-        currentPage={currentPage}
-        totalPages={Math.ceil(filteredUsers.length / 10) || 1}
+        currentPage={page}
+        totalPages={totalPages}
         onPageChange={setCurrentPage}
       >
-        {filteredUsers.map((u) => (
-          <tr key={u.id} className="hover:bg-brand-bg/50 transition-colors">
-            <td className="px-4 py-3 font-semibold text-brand-navy">
-              <div className="flex items-center gap-2.5">
-                <div className="w-8 h-8 rounded-full bg-purple-600 flex items-center justify-center font-bold text-white text-xs shrink-0">
-                  {u.name.charAt(0)}
-                </div>
-                <div>
-                  <div className="font-bold text-brand-navy">{u.name}</div>
-                  <div className="text-[11px] text-brand-muted">{u.email}</div>
-                </div>
-              </div>
+        {pageUsers.map((u) => (
+          <tr key={u.id} className="hover:bg-counter">
+            <td className="px-4 py-3">
+              <span className="block font-semibold text-ink">{u.name}</span>
+              <span className="block text-xs text-ink-muted">{u.email}</span>
             </td>
-
-            <td className="px-4 py-3 text-brand-slate font-medium">
-              {u.businessName ? (
-                <div
-                  onClick={() => u.businessId && navigate(`/admin/businesses/${u.businessId}`)}
-                  className="hover:text-brand-primary hover:underline cursor-pointer flex items-center gap-1 font-semibold"
-                >
-                  {u.businessName} <ExternalLink className="w-3 h-3" />
-                </div>
+            <td className="px-4 py-3">
+              {u.businessId ? (
+                <Link to={`/admin/businesses/${u.businessId}`} className="font-medium text-ink hover:text-accent hover:underline">
+                  {u.businessName}
+                </Link>
               ) : (
-                <span className="text-slate-400 font-normal">Platform Global</span>
+                <span className="text-ink-muted">{u.businessName || 'Platform'}</span>
               )}
             </td>
-
-            <td className="px-4 py-3">
-              {u.role === 'Owner' ? (
-                <span className="font-bold px-2.5 py-0.5 rounded bg-amber-100 text-amber-800 border border-amber-200">
-                  Owner
-                </span>
-              ) : (
-                <span className="font-medium text-brand-slate">{u.role}</span>
-              )}
-            </td>
-
-            <td className="px-4 py-3">
-              <StatusBadge status={u.status} />
-            </td>
-
-            <td className="px-4 py-3 text-brand-muted">{u.lastLoginAt}</td>
-
-            <td className="px-4 py-3 text-brand-muted">{u.joinedAt}</td>
-
+            <td className="px-4 py-3">{u.role === 'Super Admin' ? 'Super admin' : u.role}</td>
+            <td className="px-4 py-3"><StatusBadge status={u.status} /></td>
+            <td className="px-4 py-3 text-ink-muted">{u.lastLoginAt}</td>
+            <td className="px-4 py-3 text-ink-muted">{u.joinedAt}</td>
             <td className="px-4 py-3 text-right">
               <button
+                type="button"
                 onClick={() => setSelectedUserDetail(u)}
-                className="px-2.5 py-1 text-xs font-semibold text-brand-navy bg-white hover:bg-brand-bg rounded-lg border border-brand-border shadow-xs"
+                aria-label={`View details for ${u.name}`}
+                className="inline-flex min-h-11 items-center rounded-lg border border-line-strong bg-paper px-3 text-sm font-medium text-ink hover:bg-counter sm:min-h-9"
               >
-                View Details
+                View details
               </button>
             </td>
           </tr>

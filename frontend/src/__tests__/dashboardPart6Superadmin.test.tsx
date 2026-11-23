@@ -252,6 +252,63 @@ describe('Businesses list', () => {
   });
 });
 
+import { UsersListPage } from '../features/superadmin/pages/UsersListPage';
+import { ActivityLogsPage } from '../features/superadmin/pages/ActivityLogsPage';
+
+describe('Users and activity logs', () => {
+  function users(n: number) {
+    return Array.from({ length: n }, (_, i) => ({
+      id: `u${i + 1}`, name: `User ${i + 1}`, email: `user${i + 1}@example.pk`, role: i === 0 ? 'Owner' : 'Staff', status: 'active',
+      businessId: 'b1', businessName: 'Burger Barn', joinedAt: '1 Nov 2026', lastLoginAt: 'Today',
+    }));
+  }
+
+  it('the users pager really pages: page 2 shows the next ten users', () => {
+    vi.spyOn(superadminHooks, 'useSuperAdminUsers').mockReturnValue({ data: { users: users(12) }, isLoading: false } as any);
+    vi.spyOn(superadminHooks, 'useSuperAdminMutations').mockReturnValue({ sendPasswordReset: vi.fn() } as any);
+    renderPage(<UsersListPage />);
+    expect(screen.getByText('User 10')).toBeTruthy();
+    expect(screen.queryByText('User 11')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Next page' }));
+    expect(screen.getByText('User 11')).toBeTruthy();
+    expect(screen.queryByText('User 1')).toBeNull();
+    expect(screen.getByText(/12 in total/)).toBeTruthy();
+  });
+
+  it('a role filter shows its summary and can be cleared from it', () => {
+    vi.spyOn(superadminHooks, 'useSuperAdminUsers').mockReturnValue({ data: { users: users(3) }, isLoading: false } as any);
+    vi.spyOn(superadminHooks, 'useSuperAdminMutations').mockReturnValue({ sendPasswordReset: vi.fn() } as any);
+    renderPage(<UsersListPage />);
+    fireEvent.change(screen.getByLabelText('Role'), { target: { value: 'Owner' } });
+    expect(screen.getByTestId('admin-filter-summary').textContent).toContain('Owner');
+    expect(screen.queryByText('User 2')).toBeNull();
+    fireEvent.click(within(screen.getByTestId('admin-filter-summary')).getByRole('button', { name: 'Clear filters' }));
+    expect(screen.getByText('User 2')).toBeTruthy();
+  });
+
+  it('activity logs say plainly when nothing has been recorded, and when a filter matches nothing', () => {
+    vi.spyOn(superadminHooks, 'useSuperAdminBusinesses').mockReturnValue({ data: { data: [{ id: 'b1', name: 'Burger Barn' }] } } as any);
+    vi.spyOn(superadminHooks, 'useSuperAdminActivityLogs').mockReturnValue({ data: { activities: [] }, isLoading: false, refetch: vi.fn(), isRefetching: false } as any);
+    renderPage(<ActivityLogsPage />);
+    expect(screen.getByText('No activity has been recorded yet.')).toBeTruthy();
+    fireEvent.change(screen.getByLabelText('Kind'), { target: { value: 'ai' } });
+    expect(screen.getByText('Nothing matches these filters.')).toBeTruthy();
+    expect(screen.getByTestId('admin-filter-summary').textContent).toContain('AI replies');
+  });
+
+  it('activity rows name the kind in words, without emoji', () => {
+    vi.spyOn(superadminHooks, 'useSuperAdminBusinesses').mockReturnValue({ data: { data: [{ id: 'b1', name: 'Burger Barn', type: 'restaurant' }] } } as any);
+    vi.spyOn(superadminHooks, 'useSuperAdminActivityLogs').mockReturnValue({
+      data: { activities: [{ id: 'l1', timestamp: '10:02', actionType: 'ai', actorName: 'Assistant', action: 'Replied', businessId: 'b1', businessName: 'Burger Barn', details: 'Menu sent' }] },
+      isLoading: false, refetch: vi.fn(), isRefetching: false,
+    } as any);
+    renderPage(<ActivityLogsPage />);
+    const row = screen.getByRole('row', { name: /Replied/ });
+    expect(within(row).getByText('AI reply')).toBeTruthy();
+    expect(document.body.textContent).not.toMatch(/\u{1F3EC}/u);
+  });
+});
+
 describe('SuperAdmin tokens and copy guards', () => {
   const files = [
     '../features/superadmin/pages/DashboardPage.tsx',
@@ -268,6 +325,9 @@ describe('SuperAdmin tokens and copy guards', () => {
     '../features/superadmin/components/BusinessDetailHeader.tsx',
     '../features/superadmin/components/FeatureAccessRow.tsx',
     '../features/superadmin/components/AgentBotCard.tsx',
+    '../features/superadmin/pages/UsersListPage.tsx',
+    '../features/superadmin/pages/ActivityLogsPage.tsx',
+    '../features/superadmin/pages/BusinessIssuesPage.tsx',
   ];
   it.each(files)('%s uses tokens only: no raw hex, no direct green/emerald/rose/amber classes, no uppercase eyebrows, no transition-all', (file) => {
     const src = read(file);
