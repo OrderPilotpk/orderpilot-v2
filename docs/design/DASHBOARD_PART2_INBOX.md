@@ -98,7 +98,11 @@ Full suite: tsc clean, vitest 133 files / 1,272 tests, build passes.
 
 ## Screenshots and metrics
 
-**None for this part.** The brief says to stop screenshot runs when drive C: has less than 0.15 GB free; it had 0.09 GB (then 0.07 GB).
+**Taken later, in the Part 1b pass** (`dashboard-part2-screenshots/`, mocked API, see its README). Measured at 390px: 0 controls under 44px on all five screens (list 0/36, assistant chat 0/27, staff chat 0/27, customer details 0/31, empty 0/24); text under 14px 10 to 22 per screen (12px meta: times, states); 3 radii; 2 shadows; no overflow; no page errors.
+
+What the screenshots showed and was fixed in `805c5df`: the customer details repeated the phone number (the presence fallback is "phone · area"), and below the order-in-progress card the restaurant customer context repeated the same order as an old-style block with an uppercase "DELIVERY LOCATION" eyebrow. The presence line now appears only for a real presence state; the restaurant context is restyled and skips the order when the card above shows it.
+
+Originally: none for this part, because the brief says to stop screenshot runs when drive C: has less than 0.15 GB free; it had 0.09 GB (then 0.07 GB).
 Playwright and Chrome were therefore not started, and no control-size, text-size, radius or shadow counts were measured. The Part 1
 capture script (mocked API on port 5190) can be adapted to the inbox once there is space: it needs mocks for `/conversations`,
 `/conversations/:id`, `/conversations/:id/messages`, `/active-order`, `/presence` and `/profile-picture`.

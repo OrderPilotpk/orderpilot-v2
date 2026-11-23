@@ -112,3 +112,16 @@ Updated for intentional copy and structure changes (assertions replaced, none re
 - No screen reader pass. Accessible names, roles and `aria-current`/`aria-pressed` are covered by tests only.
 - Contrast was checked by token choice (foundation tokens are AA), not measured per element.
 - `settingsIndependentSaveOptionalMinimums` #10 fails when run alone and passes in the full suite. No settings file was touched here, so it was left alone.
+
+## Part 1b: the known gaps, closed (`b84ce62`, `805c5df`)
+
+- **New order** (`QuickOrderModal`): a full-height sheet. The form scrolls; the bill and Place order stay pinned at the bottom. Delivery or pick-up and the payment method are named radio groups, targets are 44px, labels are sentence case. Pressing Place order with something missing puts the error under each field, lists the problems at the button and focuses the first one. The button is disabled only while the server's delivery quote loads or when it cannot be placed at all, and then it says why (no payment method, no delivery fee, below the minimum). No total is shown before an item is added. Payload, idempotency key, delivery quote and totals are unchanged.
+- **Alert strip on Home**: on the restaurant Home page the strip keeps its one-line count ("listed below") and the sound controls, with no Review list, because the Home action list already shows the same items with their actions. Alerting, sound, silence and dismissal are unchanged; every other page (and the dashboard of a non-restaurant business) keeps Review.
+- **The control under 44px**: the WhatsApp status link in the top bar (65x30 on phones). Now 44px on phones, 36px from `sm`, with its full state as its accessible name and no pinging dot. After the fix the capture run measured 0 controls under 44px on all 11 captured phone screens.
+- **StatusBadge**: one table onto the four badge tones (neutral, success, warning, danger), sentence case, no coloured dots or pulsing; unknown statuses read as words. Props unchanged.
+- **Table and order requests**: a ruled list, one row per request, one filled button for the next step and quieter ones for the rest, 44px buttons. The reject reason is now a proper dialog with its error tied to the field.
+- **Mock fixture fixed**: the first Part 1 order sheet showed subtotal PKR 1,550 + delivery PKR 150 = total PKR 1,550 because the fixture hard-coded the total. The UI shows server values and computes nothing; the fixture now adds up like the server.
+
+Measured (mocked data, 390px): Home 0 of 32 controls under 44px, board 0/34, order sheet 0/41, New order 0/52 to 0/54; text under 14px 10 to 19 per screen (12px meta text); 3 radii; 2 to 5 shadows (the sheet overlay adds them); no horizontal overflow; no page errors.
+
+Tests added: `dashboardPart1bNewOrder.test.tsx`, `dashboardPart1bAlertStripOnHome.test.tsx`, `dashboardPart1bStatusBadge.test.tsx`, `dashboardPart1bTopbarTarget.test.ts`, `dashboardPart1bInboxDetails.test.tsx`. Updated for copy only: `tableRequestsPanel.test.tsx` (sentence case: "Table 07", "Reject request").
