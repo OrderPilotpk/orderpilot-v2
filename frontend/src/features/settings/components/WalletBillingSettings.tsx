@@ -117,12 +117,12 @@ export function WalletBillingSettings() {
   useEffect(() => { setDialogOpen(false); }, [workspaceId]);
 
   if (overview.isLoading) {
-    return <div className="py-12 flex justify-center text-slate-400"><Loader2 className="w-5 h-5 animate-spin" aria-label="Loading wallet" /></div>;
+    return <div className="py-12 flex justify-center text-ink-subtle"><Loader2 className="w-5 h-5 animate-spin" aria-label="Loading wallet" /></div>;
   }
   if (overview.isError || !data) {
     return (
       <Card className="p-6 space-y-3" role="alert">
-        <p className="text-sm text-slate-700">Your wallet could not be loaded. Your session is still active.</p>
+        <p className="text-sm text-ink">Your wallet could not be loaded. Your session is still active.</p>
         <Button variant="outline" onClick={() => overview.refetch()}>Try again</Button>
       </Card>
     );
@@ -141,12 +141,12 @@ export function WalletBillingSettings() {
         <div className="space-y-2">
           <button
             type="button" onClick={() => goTo('overview')} data-testid="billing-back"
-            className="inline-flex items-center gap-1.5 min-h-9 text-sm font-medium text-[#16A34A] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/40 rounded"
+            className="inline-flex items-center gap-1.5 min-h-[44px] text-sm font-medium text-accent hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/30 rounded"
           >
             <ArrowLeft className="w-4 h-4" aria-hidden="true" /> Wallet &amp; Billing
           </button>
-          <h2 className="text-xl font-bold tracking-tight text-slate-900">{meta.title}</h2>
-          <p className="text-sm text-slate-500 max-w-2xl">{meta.hint}</p>
+          <h2 className="text-xl font-bold tracking-tight text-ink">{meta.title}</h2>
+          <p className="text-sm text-ink-muted max-w-2xl">{meta.hint}</p>
         </div>
         {section === 'transactions' && <BillingTransactions />}
         {section === 'whatsapp' && <BillingWhatsAppUsage />}
@@ -173,41 +173,41 @@ export function WalletBillingSettings() {
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
         {/* Wallet: the hero */}
         <Card
-          className={`lg:col-span-7 lg:row-start-1 border-0 text-white p-6 sm:p-8 flex flex-col justify-between gap-8 shadow-[0_8px_24px_-12px_rgba(21,128,61,0.55)] ${overdrawn ? 'bg-gradient-to-br from-rose-600 to-rose-800' : 'bg-gradient-to-br from-[#16A34A] to-[#15803D]'}`}
+          className={`lg:col-span-7 lg:row-start-1 border-0 text-white p-6 sm:p-8 flex flex-col justify-between gap-8 shadow-[0_8px_24px_-12px_rgba(21,128,61,0.55)] ${overdrawn ? 'bg-gradient-to-br from-rose-600 to-rose-800' : 'bg-gradient-to-br from-accent to-accent-strong'}`}
           data-testid="wallet-card" data-state={overdrawn ? 'negative' : 'ok'} aria-label="Wallet"
         >
           <div className="flex items-center justify-between gap-3">
             <h2 className="text-sm font-semibold text-white/90 flex items-center gap-2">
-              <span className="rounded-xl bg-white/15 p-2" aria-hidden="true"><Wallet className="w-4 h-4" /></span> Your wallet
+              <span className="rounded-xl bg-paper/15 p-2" aria-hidden="true"><Wallet className="w-4 h-4" /></span> Your wallet
             </h2>
             <Button
               variant="ghost" size="sm" onClick={handleRefresh} disabled={refreshing} aria-label="Refresh wallet"
-              className="text-white/90 hover:bg-white/15 hover:text-white min-h-9"
+              className="text-white/90 hover:bg-paper/15 hover:text-white min-h-[44px]"
             >
               <RefreshCw className={`w-3.5 h-3.5 mr-1.5 ${refreshing ? 'animate-spin' : ''}`} aria-hidden="true" /> Refresh
             </Button>
           </div>
 
           <div className="space-y-1">
-            <p className="text-xs uppercase tracking-wider text-white/75">Available balance</p>
+            <p className="text-sm font-medium text-white/80">Available balance</p>
             <p className="text-4xl sm:text-5xl font-bold tracking-tight tabular-nums break-words" data-testid="wallet-available">{formatPkrMinor(wallet.available_minor)}</p>
             <p className="text-sm text-white/85" data-testid="wallet-balance-caption">{caption}</p>
             {data.pending_topups > 0 && (
               <button
                 type="button" onClick={() => goTo('transactions')} data-testid="pending-claims-link"
-                className="mt-2 inline-flex items-center gap-1.5 text-left text-xs font-semibold rounded-full bg-white/20 hover:bg-white/30 px-3 py-1.5 min-h-8 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+                className="mt-2 inline-flex items-center gap-1.5 text-left text-xs font-semibold rounded-full bg-paper/20 hover:bg-paper/30 px-3 py-1.5 min-h-[44px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
               >
                 <Clock className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                 {data.pending_topups} top-up{data.pending_topups === 1 ? ' is' : 's are'} waiting for verification. Not part of your balance yet.
               </button>
             )}
             {wallet.reserved_minor > 0 && (
-              <p className="text-xs text-white/80 pt-1" data-testid="wallet-held">
+              <p className="text-sm text-white/85 pt-1" data-testid="wallet-held">
                 <strong data-testid="wallet-reserved">{formatPkrMinor(wallet.reserved_minor)}</strong> is held for open orders. It is not spent: it is paid when the order is completed and released if it is cancelled.
               </p>
             )}
             {overdrawn && (
-              <p className="text-xs text-white pt-1" data-testid="wallet-negative">
+              <p className="text-sm text-white pt-1" data-testid="wallet-negative">
                 Your balance is below zero after a reversed top-up. New verified top-ups first cover this amount; nothing is charged automatically.
               </p>
             )}
@@ -217,7 +217,7 @@ export function WalletBillingSettings() {
             {canSubmit ? (
               <Button
                 ref={heroButton} size="lg" onClick={openDialog} disabled={!canTopUp} data-testid="add-money" aria-haspopup="dialog"
-                className="w-full sm:w-auto min-h-12 px-6 bg-white text-[#15803D] hover:bg-emerald-50 font-semibold shadow-sm"
+                className="w-full sm:w-auto min-h-12 px-6 bg-paper text-accent-strong hover:bg-accent-soft font-semibold shadow-sm"
               >
                 <Plus className="w-4 h-4 mr-1.5" aria-hidden="true" /> Add Money
               </Button>
@@ -225,12 +225,12 @@ export function WalletBillingSettings() {
               <p className="text-sm text-white/90" data-testid="owner-only-note">Only the restaurant owner can add money. You can view the wallet and its activity.</p>
             )}
             {noMethodsAvailable && (
-              <p role="status" data-testid="no-payment-methods" className="text-xs rounded-xl bg-amber-50 text-amber-900 p-3">
+              <p role="status" data-testid="no-payment-methods" className="text-sm rounded-xl bg-warning-soft text-warning p-3">
                 No payment methods are currently available. Please contact OrderPilot support.
               </p>
             )}
             {accounts.isError && (
-              <div role="alert" className="flex flex-wrap items-center gap-2 text-xs rounded-xl bg-red-50 text-red-800 p-3">
+              <div role="alert" className="flex flex-wrap items-center gap-2 text-sm rounded-xl bg-danger-soft text-danger p-3">
                 <span>The payment account details could not be loaded, so a top-up cannot be submitted right now.</span>
                 <Button variant="outline" size="sm" onClick={() => accounts.refetch()}>Try again</Button>
               </div>
@@ -250,9 +250,9 @@ export function WalletBillingSettings() {
       {/* WhatsApp message usage: its own compact entry, so the report is not hidden behind a footer link */}
       <WhatsAppUsageSummary onOpen={() => goTo('whatsapp')} />
 
-      <p className="text-xs text-slate-500 flex flex-wrap items-center gap-x-4 gap-y-1" data-testid="billing-more">
+      <p className="text-sm text-ink-muted flex flex-wrap items-center gap-x-4 gap-y-1" data-testid="billing-more">
         <span>More:</span>
-        <button type="button" className="font-medium text-[#16A34A] hover:underline min-h-8" onClick={() => goTo('features')}>Your features</button>
+        <button type="button" className="font-medium text-accent hover:underline min-h-[44px]" onClick={() => goTo('features')}>Your features</button>
       </p>
 
       {canSubmit && (

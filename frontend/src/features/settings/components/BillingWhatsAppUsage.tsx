@@ -138,32 +138,32 @@ export function BillingWhatsAppUsage() {
       <Card className="p-4 sm:p-5 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <p className="text-base font-semibold text-slate-900 flex items-center gap-2">
-              <span className="rounded-xl bg-emerald-50 text-[#16A34A] border border-emerald-200/60 p-2" aria-hidden="true"><MessageSquare className="w-4 h-4" /></span>
-              {label} <span className="text-xs font-medium text-slate-500">(UTC calendar month)</span>
+            <p className="text-base font-semibold text-ink flex items-center gap-2">
+              <span className="rounded-xl bg-accent-soft text-accent border border-accent/30 p-2" aria-hidden="true"><MessageSquare className="w-4 h-4" /></span>
+              {label} <span className="text-xs font-medium text-ink-muted">(UTC calendar month)</span>
             </p>
           </div>
-          <div className="inline-flex rounded-full border border-slate-200 p-0.5 bg-slate-50" role="group" aria-label="Choose month">
+          <div className="inline-flex rounded-full border border-line p-0.5 bg-counter" role="group" aria-label="Choose month">
             <Button variant={pinned === null ? 'default' : 'ghost'} size="sm" className="rounded-full min-h-9" aria-pressed={pinned === null} onClick={() => setPinned(null)}>This month</Button>
             <Button variant={pinned !== null ? 'default' : 'ghost'} size="sm" className="rounded-full min-h-9" aria-pressed={pinned !== null} onClick={chooseLastMonth} disabled={!current.data}>Last month</Button>
           </div>
         </div>
-        <p className="text-xs leading-5 rounded-xl border border-sky-200 bg-sky-50/60 text-sky-900 p-3 flex gap-2" data-testid="usage-disclaimer">
+        <p className="text-xs leading-5 rounded-xl border border-line bg-counter/60 text-ink p-3 flex gap-2" data-testid="usage-disclaimer">
           <Info className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
           <span>
             This is a report of your WhatsApp messages, counted from Meta&apos;s delivery reports. Meta charges are estimates from Meta&apos;s published rates; Meta&apos;s own invoice is the final amount. They are separate from OrderPilot commission, and nothing here is charged to your OrderPilot wallet.
             The monthly free tier is for eligible <strong>service</strong> messages only; it is not a limit on how many messages you can send.
           </span>
         </p>
-        {usage.isLoading && <p className="text-xs text-slate-500 flex items-center gap-2"><Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" /> Loading usage…</p>}
+        {usage.isLoading && <p className="text-xs text-ink-muted flex items-center gap-2"><Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" /> Loading usage…</p>}
         {usage.isError && (
-          <div role="status" className="flex flex-wrap items-center gap-2 text-xs text-red-700" data-testid="usage-error">
+          <div role="status" className="flex flex-wrap items-center gap-2 text-xs text-danger" data-testid="usage-error">
             <span>Your WhatsApp usage could not be loaded.</span>
             <Button variant="outline" size="sm" onClick={() => usage.refetch()}>Retry usage</Button>
           </div>
         )}
         {data && mode !== 'complete' && (
-          <p className="text-xs leading-5 rounded-xl border border-amber-200 bg-amber-50 text-amber-900 p-3" role="status" data-testid="usage-coverage" data-mode={mode}>
+          <p className="text-xs leading-5 rounded-xl border border-warning/30 bg-warning-soft text-warning p-3" role="status" data-testid="usage-coverage" data-mode={mode}>
             <span data-testid={mode === 'unavailable' ? 'usage-unavailable' : mode === 'none_recorded' || (mode === 'provisional' && data.numbers.length === 0) ? 'usage-unconfirmed' : 'usage-mode-notice'}>
               {mode === 'provisional' && data.numbers.length === 0
                 ? `No delivered messages have been observed so far in ${label}. This is not a final zero: the month is still in progress. `
@@ -173,7 +173,7 @@ export function BillingWhatsAppUsage() {
           </p>
         )}
         {data && data.numbers.length === 0 && data.evidence_coverage.complete && (
-          <p className="text-sm text-slate-500 py-4 text-center" data-testid="usage-empty">No Meta WhatsApp messages were recorded for your numbers in {label}.</p>
+          <p className="text-sm text-ink-muted py-4 text-center" data-testid="usage-empty">No Meta WhatsApp messages were recorded for your numbers in {label}.</p>
         )}
       </Card>
 
@@ -182,41 +182,41 @@ export function BillingWhatsAppUsage() {
         const estimate = formatEstimate(n.estimated_meta_charges);
         const undetermined = n.unknown_pricing + n.conflicting_pricing;
         const who = numberLabel(n.phone_number_id);
-        const unavailable = <span className="text-base font-semibold text-amber-800" data-testid="metric-unavailable">Unavailable</span>;
+        const unavailable = <span className="text-base font-semibold text-warning" data-testid="metric-unavailable">Unavailable</span>;
         return (
           <Card key={n.phone_number_id} className="p-4 sm:p-5 space-y-4" data-testid="usage-number" data-number={n.phone_number_id}>
             <div className="flex flex-wrap items-start justify-between gap-2">
               <div className="min-w-0">
-                <p className="text-sm font-semibold text-slate-900 break-all" data-testid="number-label">{who.primary}</p>
-                {who.secondary && <p className="text-xs text-slate-500 font-mono break-all">{who.secondary}</p>}
+                <p className="text-sm font-semibold text-ink break-all" data-testid="number-label">{who.primary}</p>
+                {who.secondary && <p className="text-xs text-ink-muted font-mono break-all">{who.secondary}</p>}
               </div>
-              <span className="text-[11px] font-medium px-2 py-0.5 rounded-full bg-slate-100 text-slate-700" data-testid="meta-bills">{metaBillsLabel(n.meta_bills)}</span>
+              <span className="text-[11px] font-medium px-2 py-0.5 rounded-full bg-counter text-ink" data-testid="meta-bills">{metaBillsLabel(n.meta_bills)}</span>
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
-              <div className="rounded-xl bg-slate-50 p-3">
-                <p className="text-slate-500">Service messages counted</p>
-                <p className="text-lg font-bold text-slate-900 tabular-nums" data-testid="allowance">{!usable ? unavailable : allowance ? allowance.service_delivered.toLocaleString('en-PK') : '—'}</p>
-                <p className="text-slate-500" data-testid="count-caption">{mode === 'complete' ? 'Eligible for the free tier (Meta decides)' : mode === 'provisional' ? 'Counted so far this month (provisional)' : mode === 'incomplete' ? 'Observed only, not a total' : 'Not captured for this period'}</p>
+              <div className="rounded-xl bg-counter p-3">
+                <p className="text-ink-muted">Service messages counted</p>
+                <p className="text-lg font-bold text-ink tabular-nums" data-testid="allowance">{!usable ? unavailable : allowance ? allowance.service_delivered.toLocaleString('en-PK') : '—'}</p>
+                <p className="text-ink-muted" data-testid="count-caption">{mode === 'complete' ? 'Eligible for the free tier (Meta decides)' : mode === 'provisional' ? 'Counted so far this month (provisional)' : mode === 'incomplete' ? 'Observed only, not a total' : 'Not captured for this period'}</p>
               </div>
-              <div className="rounded-xl bg-slate-50 p-3">
-                <p className="text-slate-500">Delivered (all kinds){mode === 'complete' ? '' : mode === 'provisional' ? ', so far' : ', observed'}</p>
-                <p className="text-lg font-bold text-slate-900 tabular-nums" data-testid="delivered">{usable ? n.delivered.toLocaleString('en-PK') : unavailable}</p>
+              <div className="rounded-xl bg-counter p-3">
+                <p className="text-ink-muted">Delivered (all kinds){mode === 'complete' ? '' : mode === 'provisional' ? ', so far' : ', observed'}</p>
+                <p className="text-lg font-bold text-ink tabular-nums" data-testid="delivered">{usable ? n.delivered.toLocaleString('en-PK') : unavailable}</p>
               </div>
-              <div className="rounded-xl bg-slate-50 p-3">
-                <p className="text-slate-500">Estimated Meta charge</p>
-                <p className="text-lg font-bold text-slate-900" data-testid="estimate">{!usable ? 'Unavailable' : estimate ? (estimate.startsWith('<') ? estimate : `≈ ${estimate}`) : n.billable > 0 ? 'Not priced yet' : mode === 'complete' ? 'None' : 'None observed'}</p>
-                <p className="text-slate-500">{mode === 'complete' && n.estimated_complete ? 'Estimate' : 'Estimate — incomplete'}</p>
+              <div className="rounded-xl bg-counter p-3">
+                <p className="text-ink-muted">Estimated Meta charge</p>
+                <p className="text-lg font-bold text-ink" data-testid="estimate">{!usable ? 'Unavailable' : estimate ? (estimate.startsWith('<') ? estimate : `≈ ${estimate}`) : n.billable > 0 ? 'Not priced yet' : mode === 'complete' ? 'None' : 'None observed'}</p>
+                <p className="text-ink-muted">{mode === 'complete' && n.estimated_complete ? 'Estimate' : 'Estimate — incomplete'}</p>
               </div>
             </div>
-            {usable && undetermined > 0 && <p className="text-xs text-amber-800">{undetermined} delivered message{undetermined === 1 ? '' : 's'} without clear pricing from Meta (not counted as free or billable).</p>}
-            {mode === 'complete' && allowance && !allowance.evidence_complete && <p className="text-xs text-amber-800">The count for this month is based on incomplete delivery reports.</p>}
-            <details className="rounded-xl border border-slate-200 p-3 text-xs text-slate-700">
-              <summary className="cursor-pointer text-sm font-semibold text-slate-900">Details</summary>
+            {usable && undetermined > 0 && <p className="text-xs text-warning">{undetermined} delivered message{undetermined === 1 ? '' : 's'} without clear pricing from Meta (not counted as free or billable).</p>}
+            {mode === 'complete' && allowance && !allowance.evidence_complete && <p className="text-xs text-warning">The count for this month is based on incomplete delivery reports.</p>}
+            <details className="rounded-xl border border-line p-3 text-xs text-ink">
+              <summary className="cursor-pointer text-sm font-semibold text-ink">Details</summary>
               <div className="space-y-2 pt-2">
-                <p>Billable by Meta: <strong className="text-slate-900" data-testid="billable">{usable ? n.billable.toLocaleString('en-PK') : 'Unavailable'}</strong></p>
+                <p>Billable by Meta: <strong className="text-ink" data-testid="billable">{usable ? n.billable.toLocaleString('en-PK') : 'Unavailable'}</strong></p>
                 {usable && Object.keys(n.delivered_by_category ?? {}).length > 0 && (
                   <div>
-                    <p className="font-medium text-slate-800">Delivered by kind</p>
+                    <p className="font-medium text-ink">Delivered by kind</p>
                     <ul className="space-y-0.5" aria-label="Delivered messages by category" data-testid="delivered-by-category">
                       {Object.entries(n.delivered_by_category).map(([category, count]) => (
                         <li key={category}>{CATEGORY[category] ?? category}: {count.toLocaleString('en-PK')}</li>
@@ -231,7 +231,7 @@ export function BillingWhatsAppUsage() {
                     ))}
                   </ul>
                 )}
-                <p className="text-[11px] text-slate-500">
+                <p className="text-[11px] text-ink-muted">
                   {n.meta_bills === 'you_directly'
                     ? 'OrderPilot has this number recorded as billed to you by Meta. This is not verified against your Meta account. OrderPilot does not charge you for these messages.'
                     : n.meta_bills === 'orderpilot'
@@ -245,24 +245,24 @@ export function BillingWhatsAppUsage() {
       })}
 
       <Card className="p-4 sm:p-5 space-y-3" data-testid="meta-billing-card">
-        <h3 className="text-sm font-semibold text-slate-900">Paying Meta for WhatsApp messages</h3>
-        <p className="text-xs leading-5 text-slate-700">
+        <h3 className="text-sm font-semibold text-ink">Paying Meta for WhatsApp messages</h3>
+        <p className="text-xs leading-5 text-ink">
           Where they apply, WhatsApp message charges are paid to <strong>Meta</strong> with a payment method on your Meta Messaging account. They are not paid from your OrderPilot wallet, and your wallet is used only for OrderPilot commission.
         </p>
         {verifiedDirect ? (
           <div className="space-y-2" data-testid="meta-billing-verified">
             <a
               href={META_BILLING_HUB_URL} target="_blank" rel="noopener noreferrer" data-testid="open-meta-billing"
-              className="inline-flex items-center gap-2 min-h-10 rounded-lg bg-[#16A34A] hover:bg-[#15803D] text-white text-sm font-semibold px-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/40"
+              className="inline-flex items-center gap-2 min-h-10 rounded-lg bg-accent hover:bg-accent-strong text-white text-sm font-semibold px-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/30"
             >
               Open Meta Billing <ExternalLink className="w-4 h-4" aria-hidden="true" />
             </a>
-            <p className="text-xs leading-5 text-slate-600">
+            <p className="text-xs leading-5 text-ink-muted">
               This opens Meta&apos;s website. Choose the correct Messaging account there and enter payment details only on Meta. Opening the link does not add a card or change who is billed, and OrderPilot cannot see whether a payment method is set up.
             </p>
           </div>
         ) : (
-          <p className="text-xs leading-5 rounded-xl border border-slate-200 bg-slate-50 text-slate-700 p-3" data-testid="meta-billing-unverified">
+          <p className="text-xs leading-5 rounded-xl border border-line bg-counter text-ink p-3" data-testid="meta-billing-unverified">
             OrderPilot cannot yet confirm which Meta account is billed for your WhatsApp numbers, so no payment link is offered here. You can manage Messaging-account billing in your own Meta Business Suite. OrderPilot never asks for your card details and cannot see whether a payment method is set up.
           </p>
         )}

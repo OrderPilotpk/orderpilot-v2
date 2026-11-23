@@ -16,8 +16,8 @@ export function BillingModeSwitch() {
 
   if (!access) {
     return (
-      <Card className="p-6 rounded-2xl border border-slate-200 bg-white space-y-3" role="alert">
-        <p className="text-sm text-slate-700">
+      <Card className="p-6 rounded-2xl border border-line bg-paper space-y-3" role="alert">
+        <p className="text-sm text-ink">
           Your billing status is temporarily unavailable.{failed ? ' It could not be refreshed just now.' : ''}
         </p>
         <Button
@@ -43,9 +43,9 @@ export function BillingModeSwitch() {
 
   if (access.billing_mode !== 'prepaid') {
     return (
-      <Card className="p-6 rounded-2xl border border-slate-200 bg-white space-y-2" role="status" data-testid="weekly-billing-retired">
-        <p className="text-sm font-medium text-slate-900">Weekly billing has been retired.</p>
-        <p className="text-sm text-slate-600">Your restaurant is not on pay-as-you-go billing yet. Please contact OrderPilot support to be moved to the wallet.</p>
+      <Card className="p-6 rounded-2xl border border-line bg-paper space-y-2" role="status" data-testid="weekly-billing-retired">
+        <p className="text-sm font-medium text-ink">Weekly billing has been retired.</p>
+        <p className="text-sm text-ink-muted">Your restaurant is not on pay-as-you-go billing yet. Please contact OrderPilot support to be moved to the wallet.</p>
       </Card>
     );
   }

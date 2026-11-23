@@ -12,11 +12,11 @@ import {
 } from '../../../lib/billingDisplay';
 
 const TONE: Record<Tone, string> = {
-  ok: 'border-emerald-200 bg-emerald-50/50 text-emerald-900',
-  info: 'border-sky-200 bg-sky-50/60 text-sky-900',
-  warn: 'border-amber-300 bg-amber-50 text-amber-900',
-  danger: 'border-rose-300 bg-rose-50 text-rose-900',
-  neutral: 'border-slate-200 bg-white text-slate-800',
+  ok: 'border-accent/30 bg-accent-soft/50 text-accent-strong',
+  info: 'border-line bg-counter/60 text-ink',
+  warn: 'border-warning/30 bg-warning-soft text-warning',
+  danger: 'border-danger/30 bg-danger-soft text-danger',
+  neutral: 'border-line bg-paper text-ink',
 };
 
 /** The hub's secondary views. The main page has none of these; they are separate pages reached by a link, with a way back. */
@@ -86,7 +86,7 @@ export function TrialCard() {
 
   if (summary.isLoading) {
     return (
-      <Card className="p-5 sm:p-6 flex items-center gap-2 text-sm text-slate-500 h-full" data-testid="billing-overview-loading">
+      <Card className="p-5 sm:p-6 flex items-center gap-2 text-sm text-ink-muted h-full" data-testid="billing-overview-loading">
         <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" /> Loading your billing status…
       </Card>
     );
@@ -94,7 +94,7 @@ export function TrialCard() {
   if (summary.isError || !data) {
     return (
       <Card className="p-5 sm:p-6 space-y-2 h-full" role="status" data-testid="billing-overview-error">
-        <p className="text-sm text-slate-700">Your trial and ordering status could not be loaded. Your wallet is not affected.</p>
+        <p className="text-sm text-ink">Your trial and ordering status could not be loaded. Your wallet is not affected.</p>
         <Button variant="outline" size="sm" onClick={() => summary.refetch()}>Retry status</Button>
       </Card>
     );
@@ -115,54 +115,54 @@ export function TrialCard() {
   return (
     <Card className="p-5 sm:p-6 h-full flex flex-col gap-4" data-testid="trial-status" data-kind={trial.kind}>
       <div className="flex items-center justify-between gap-2">
-        <h2 className="text-sm font-semibold text-slate-600 flex items-center gap-2">
-          <span className={`rounded-xl border p-2 ${active ? 'bg-sky-50 text-sky-600 border-sky-200/70' : 'bg-emerald-50 text-[#16A34A] border-emerald-200/60'}`} aria-hidden="true">
+        <h2 className="text-sm font-semibold text-ink-muted flex items-center gap-2">
+          <span className={`rounded-xl border p-2 ${active ? 'bg-counter text-ink-muted border-line/70' : 'bg-accent-soft text-accent border-accent/30'}`} aria-hidden="true">
             {active ? <CalendarClock className="w-4 h-4" /> : <ShieldCheck className="w-4 h-4" />}
           </span>
           {active ? 'Free trial' : 'Pay-as-you-go'}
         </h2>
-        {active && <span className="text-[11px] font-semibold px-2.5 py-1 rounded-full bg-sky-100 text-sky-800">Active</span>}
+        {active && <span className="text-[11px] font-semibold px-2.5 py-1 rounded-full bg-counter text-ink">Active</span>}
       </div>
 
       {active ? (
         <>
           <div>
-            <p className="text-3xl font-bold tracking-tight text-slate-900" data-testid="trial-left">{formatRemaining(trialLeft!)} left</p>
-            <p className="text-sm text-slate-500">Ends {end}</p>
+            <p className="text-3xl font-bold tracking-tight text-ink" data-testid="trial-left">{formatRemaining(trialLeft!)} left</p>
+            <p className="text-sm text-ink-muted">Ends {end}</p>
           </div>
           {progress !== null && (
             <div className="space-y-1.5">
-              <div className="h-2 w-full rounded-full bg-slate-100 overflow-hidden" role="progressbar" aria-label="Free trial progress" aria-valuemin={0} aria-valuemax={100} aria-valuenow={progress}>
-                <div className="h-full rounded-full bg-sky-500" style={{ width: `${Math.max(progress, 2)}%` }} />
+              <div className="h-2 w-full rounded-full bg-counter overflow-hidden" role="progressbar" aria-label="Free trial progress" aria-valuemin={0} aria-valuemax={100} aria-valuenow={progress}>
+                <div className="h-full rounded-full bg-ink-muted" style={{ width: `${Math.max(progress, 2)}%` }} />
               </div>
-              <p className="flex justify-between text-[11px] text-slate-500" data-testid="trial-day">
+              <p className="flex justify-between text-[11px] text-ink-muted" data-testid="trial-day">
                 <span>Day {trialDay} of {trialDays}</span><span>{progress}% of your trial used</span>
               </p>
             </div>
           )}
-          <p className="text-sm text-sky-900 rounded-xl bg-sky-50 border border-sky-100 p-3 mt-auto" data-testid="trial-promise">No commission is charged on orders placed during your free trial.</p>
+          <p className="text-sm text-ink rounded-xl bg-counter border border-line p-3 mt-auto" data-testid="trial-promise">No commission is charged on orders placed during your free trial.</p>
         </>
       ) : (
         <>
           <div>
-            <p className="text-lg font-semibold text-slate-900">{trial.kind === 'ended' ? 'Your free trial has ended' : 'No free trial on this account'}</p>
-            <p className="text-sm text-slate-500" data-testid="trial-detail">{trial.kind === 'ended' ? `Ended ${end}` : trial.detail}</p>
+            <p className="text-lg font-semibold text-ink">{trial.kind === 'ended' ? 'Your free trial has ended' : 'No free trial on this account'}</p>
+            <p className="text-sm text-ink-muted" data-testid="trial-detail">{trial.kind === 'ended' ? `Ended ${end}` : trial.detail}</p>
           </div>
-          <ul className="divide-y divide-slate-100 text-sm mt-auto" data-testid="payg-status-rows">
-            <li className="flex items-center justify-between gap-3 py-2.5"><span className="text-slate-600">Billing</span><span className="font-medium text-slate-900">Pay-as-you-go</span></li>
-            <li className="flex items-center justify-between gap-3 py-2.5"><span className="text-slate-600">Commission</span><span className="font-medium text-slate-900">Paid from your wallet</span></li>
+          <ul className="divide-y divide-line text-sm mt-auto" data-testid="payg-status-rows">
+            <li className="flex items-center justify-between gap-3 py-2.5"><span className="text-ink-muted">Billing</span><span className="font-medium text-ink">Pay-as-you-go</span></li>
+            <li className="flex items-center justify-between gap-3 py-2.5"><span className="text-ink-muted">Commission</span><span className="font-medium text-ink">Paid from your wallet</span></li>
             <li className="flex items-center justify-between gap-3 py-2.5">
-              <span className="text-slate-600">WhatsApp AI orders</span>
+              <span className="text-ink-muted">WhatsApp AI orders</span>
               {ai.tone === 'ok' ? (
-                <span className="font-medium text-emerald-800 flex items-center gap-1.5" data-testid="ai-orders-status" data-tone="ok"><CheckCircle2 className="w-4 h-4 shrink-0" aria-hidden="true" /> {ai.title.replace('New WhatsApp AI orders are ', 'Orders are ')}</span>
+                <span className="font-medium text-accent-strong flex items-center gap-1.5" data-testid="ai-orders-status" data-tone="ok"><CheckCircle2 className="w-4 h-4 shrink-0" aria-hidden="true" /> {ai.title.replace('New WhatsApp AI orders are ', 'Orders are ')}</span>
               ) : (
-                <span className="font-medium text-amber-800">{ai.title.replace('New WhatsApp AI orders are ', 'Orders are ')}</span>
+                <span className="font-medium text-warning">{ai.title.replace('New WhatsApp AI orders are ', 'Orders are ')}</span>
               )}
             </li>
           </ul>
         </>
       )}
-      {trial.stale && <p className="text-xs text-slate-500">Updating…</p>}
+      {trial.stale && <p className="text-xs text-ink-muted">Updating…</p>}
     </Card>
   );
 }
@@ -185,15 +185,15 @@ export function AccountAlerts({ onAddFunds, canAddFunds, isOwner }: { onAddFunds
             {access.state === 'paused' ? <PauseCircle className="w-4 h-4 shrink-0" aria-hidden="true" /> : <AlertTriangle className="w-4 h-4 shrink-0" aria-hidden="true" />}
             {access.title}
           </p>
-          <p className="text-xs leading-5">{access.detail}</p>
+          <p className="text-sm leading-5">{access.detail}</p>
           {access.state === 'grace' && graceLeft !== null && (
-            <p className="text-xs font-semibold" data-testid="grace-countdown" aria-live="off">
+            <p className="text-sm font-semibold" data-testid="grace-countdown" aria-live="off">
               {graceLeft > 0 ? `Time left: ${formatRemaining(graceLeft)}` : 'The deadline has passed — checking the latest status…'}
             </p>
           )}
           <ul className="flex flex-wrap gap-2 pt-1" aria-label="Online ordering channels">
             {access.channels.map((c) => (
-              <li key={c.key} className={`text-[11px] font-medium px-2 py-0.5 rounded-full ${c.open ? 'bg-emerald-100 text-emerald-800' : 'bg-rose-100 text-rose-800'}`} data-testid={`channel-${c.key}`}>
+              <li key={c.key} className={`text-[11px] font-medium px-2 py-0.5 rounded-full ${c.open ? 'bg-accent-soft text-accent-strong' : 'bg-danger-soft text-danger'}`} data-testid={`channel-${c.key}`}>
                 {c.label}: {c.open ? 'open' : 'paused'}
               </li>
             ))}
@@ -203,12 +203,12 @@ export function AccountAlerts({ onAddFunds, canAddFunds, isOwner }: { onAddFunds
       {ai.tone !== 'ok' && (
         <Card className={`p-4 sm:p-5 border space-y-2 ${TONE[ai.tone]}`} data-testid="ai-orders-status" data-tone={ai.tone}>
           <p className="text-sm font-semibold flex items-center gap-2"><Info className="w-4 h-4 shrink-0" aria-hidden="true" /> {ai.title}</p>
-          <p className="text-xs leading-5">{ai.detail}</p>
+          <p className="text-sm leading-5">{ai.detail}</p>
           {ai.topUp && (
             isOwner ? (
               <Button size="sm" onClick={onAddFunds} disabled={!canAddFunds} data-testid="overview-add-funds">Add money</Button>
             ) : (
-              <p className="text-xs font-medium" data-testid="overview-owner-only">Only the restaurant owner can add money.</p>
+              <p className="text-sm font-medium" data-testid="overview-owner-only">Only the restaurant owner can add money.</p>
             )
           )}
         </Card>
@@ -240,55 +240,55 @@ export function ChargesSection() {
 
   return (
     <Card className="p-5 sm:p-6 flex flex-col gap-4" data-testid="commission-card" aria-label="Your charges">
-      <h2 className="text-sm font-semibold text-slate-600 flex items-center gap-2">
-        <span className="rounded-xl bg-emerald-50 text-[#16A34A] border border-emerald-200/60 p-2" aria-hidden="true"><Percent className="w-4 h-4" /></span>
+      <h2 className="text-sm font-semibold text-ink-muted flex items-center gap-2">
+        <span className="rounded-xl bg-accent-soft text-accent border border-accent/30 p-2" aria-hidden="true"><Percent className="w-4 h-4" /></span>
         Your charges
       </h2>
 
       <dl className={`grid gap-3 ${trialActive ? 'sm:grid-cols-2' : ''}`} data-testid="commission-terms">
         {trialActive && (
-          <div className="rounded-xl border border-sky-100 bg-sky-50/60 p-4">
-            <dt className="text-[11px] font-semibold uppercase tracking-wide text-sky-700">Now · free trial</dt>
-            <dd className="text-3xl font-bold text-slate-900 mt-1" data-testid="commission-trial-rate">0%</dd>
-            <dd className="text-xs text-slate-600 mt-1" data-testid="commission-trial">No commission on orders placed before {trialEnd}.</dd>
+          <div className="rounded-xl border border-line bg-counter/60 p-4">
+            <dt className="text-sm font-semibold text-ink">Now · free trial</dt>
+            <dd className="text-3xl font-bold text-ink mt-1" data-testid="commission-trial-rate">0%</dd>
+            <dd className="text-sm text-ink-muted mt-1" data-testid="commission-trial">No commission on orders placed before {trialEnd}.</dd>
           </div>
         )}
-        <div className="rounded-xl border border-slate-200 bg-slate-50/60 p-4">
-          <dt className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">{trialActive ? 'After your trial' : 'Your PAYG rate'}</dt>
+        <div className="rounded-xl border border-line bg-counter p-4">
+          <dt className="text-sm font-medium text-ink-muted">{trialActive ? 'After your trial' : 'Your PAYG rate'}</dt>
           {terms ? (
             <>
-              <dd className="text-3xl font-bold text-slate-900 mt-1" data-testid="commission-rate">{formatRate(terms.rate_basis_points)}</dd>
-              <dd className="text-xs text-slate-600 mt-1" data-testid="commission-limits">{limits}</dd>
+              <dd className="text-3xl font-bold text-ink mt-1" data-testid="commission-rate">{formatRate(terms.rate_basis_points)}</dd>
+              <dd className="text-xs text-ink-muted mt-1" data-testid="commission-limits">{limits}</dd>
             </>
           ) : (
-            <dd className="text-xs leading-5 text-amber-900 mt-1" role="status" data-testid={trialActive ? 'commission-paid-unavailable' : 'commission-terms-unavailable'}>
+            <dd className="text-sm leading-5 text-warning mt-1" role="status" data-testid={trialActive ? 'commission-paid-unavailable' : 'commission-terms-unavailable'}>
               Your commission rate could not be read right now. Please contact OrderPilot support. No rate is shown rather than a guessed one.
             </dd>
           )}
         </div>
       </dl>
 
-      <p className="text-sm text-slate-700" data-testid="commission-who">
+      <p className="text-sm text-ink" data-testid="commission-who">
         Charged on completed WhatsApp AI orders only. Table QR and web orders are free.
         {terms && <span data-testid="commission-basis"> The rate applies {commissionBasis(terms)}.</span>}
       </p>
       {terms && termsSourceNote(terms.source) && (
-        <p className="text-xs text-slate-500" data-testid="commission-source">{termsSourceNote(terms.source)}</p>
+        <p className="text-sm text-ink-muted" data-testid="commission-source">{termsSourceNote(terms.source)}</p>
       )}
 
       {month && (
-        <div className="rounded-xl border border-slate-200 p-3" data-testid="commission-month-summary">
-          <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">{monthLabel(month.period_start, month.timezone)} · commission</p>
+        <div className="rounded-xl border border-line p-3" data-testid="commission-month-summary">
+          <p className="text-sm font-medium text-ink-muted">{monthLabel(month.period_start, month.timezone)} · commission</p>
           <dl className="grid grid-cols-3 gap-2 pt-1.5 text-xs">
-            <div><dt className="text-slate-500">Charged</dt><dd className="text-base font-bold text-slate-900 tabular-nums" data-testid="month-gross-summary">{formatPkrMinor(month.gross_minor)}</dd><dd className="text-slate-500">{month.charged_orders} order{month.charged_orders === 1 ? '' : 's'}</dd></div>
-            <div><dt className="text-slate-500">Refunded</dt><dd className="text-base font-bold text-slate-900 tabular-nums" data-testid="month-refunded-summary">{formatPkrMinor(month.refunded_minor)}</dd><dd className="text-slate-500">{month.refunds} refund{month.refunds === 1 ? '' : 's'}</dd></div>
-            <div><dt className="text-slate-500">Net</dt><dd className="text-base font-bold text-slate-900 tabular-nums" data-testid="month-net-summary">{formatPkrMinor(month.net_minor)}</dd></div>
+            <div><dt className="text-ink-muted">Charged</dt><dd className="text-base font-bold text-ink tabular-nums" data-testid="month-gross-summary">{formatPkrMinor(month.gross_minor)}</dd><dd className="text-ink-muted">{month.charged_orders} order{month.charged_orders === 1 ? '' : 's'}</dd></div>
+            <div><dt className="text-ink-muted">Refunded</dt><dd className="text-base font-bold text-ink tabular-nums" data-testid="month-refunded-summary">{formatPkrMinor(month.refunded_minor)}</dd><dd className="text-ink-muted">{month.refunds} refund{month.refunds === 1 ? '' : 's'}</dd></div>
+            <div><dt className="text-ink-muted">Net</dt><dd className="text-base font-bold text-ink tabular-nums" data-testid="month-net-summary">{formatPkrMinor(month.net_minor)}</dd></div>
           </dl>
         </div>
       )}
 
-      <details className="rounded-xl border border-slate-200 p-3 text-xs text-slate-700 mt-auto" data-testid="how-charges-work">
-        <summary className="cursor-pointer font-semibold text-slate-900 text-sm">How charges work</summary>
+      <details className="rounded-xl border border-line p-3 text-sm text-ink mt-auto" data-testid="how-charges-work">
+        <summary className="cursor-pointer font-semibold text-ink text-sm">How charges work</summary>
         <div className="space-y-2 pt-2 leading-5">
           {terms && <p data-testid="commission-sentence">{commissionSentence(terms, formatPkrMinor)}</p>}
           <p>Each order keeps the rate in force when it was placed. The commission is held from your wallet while the order is open, paid when the order is completed, and released if it is cancelled.</p>

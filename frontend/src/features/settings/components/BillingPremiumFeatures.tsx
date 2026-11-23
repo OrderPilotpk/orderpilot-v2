@@ -10,8 +10,8 @@ import { useWhatsAppConnection } from '../../../hooks/useWhatsAppConnection';
 import { BILLING_SUMMARY_STALE_MS, billingSummaryKey } from './PaygBillingOverview';
 
 const PILL: Record<Tone, string> = {
-  ok: 'bg-emerald-100 text-emerald-800', info: 'bg-sky-100 text-sky-800', warn: 'bg-amber-100 text-amber-900',
-  danger: 'bg-rose-100 text-rose-800', neutral: 'bg-slate-100 text-slate-700',
+  ok: 'bg-accent-soft text-accent-strong', info: 'bg-counter text-ink', warn: 'bg-warning-soft text-warning',
+  danger: 'bg-danger-soft text-danger', neutral: 'bg-counter text-ink',
 };
 
 /** What each state means, in the words of the existing lock screens (Phase 6). */
@@ -35,12 +35,12 @@ export function BillingPremiumFeatures() {
   const summary = useQuery({ queryKey: billingSummaryKey(workspaceId), queryFn: billingSummaryApi.get, enabled: Boolean(workspaceId), staleTime: BILLING_SUMMARY_STALE_MS });
 
   if (summary.isLoading) {
-    return <Card className="p-4 rounded-2xl border border-slate-200 bg-white text-sm text-slate-500 flex items-center gap-2"><Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" /> Loading your features…</Card>;
+    return <Card className="p-4 rounded-2xl border border-line bg-paper text-sm text-ink-muted flex items-center gap-2"><Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" /> Loading your features…</Card>;
   }
   if (summary.isError || !summary.data) {
     return (
-      <Card className="p-4 rounded-2xl border border-slate-200 bg-white space-y-2" role="status" data-testid="features-error">
-        <p className="text-sm text-slate-700">Your features could not be loaded. Nothing has changed on your account.</p>
+      <Card className="p-4 rounded-2xl border border-line bg-paper space-y-2" role="status" data-testid="features-error">
+        <p className="text-sm text-ink">Your features could not be loaded. Nothing has changed on your account.</p>
         <Button variant="outline" size="sm" onClick={() => summary.refetch()}>Retry features</Button>
       </Card>
     );
@@ -68,12 +68,12 @@ export function BillingPremiumFeatures() {
   };
 
   const ListRows = ({ list, testId }: { list: typeof rows; testId?: string }) => (
-    <ul className="divide-y divide-slate-100" data-testid={testId}>
+    <ul className="divide-y divide-line" data-testid={testId}>
       {list.map((r) => (
         <li key={r.feature} className="py-2.5 flex flex-wrap items-start justify-between gap-2 text-sm" data-testid="entitlement-row" data-feature={r.feature} data-state={r.state}>
           <div className="min-w-0">
-            <p className="text-slate-800">{r.name}</p>
-            {connectionNote(r.feature) && <p className="text-xs text-slate-500" data-testid="connection-note">{connectionNote(r.feature)}</p>}
+            <p className="text-ink">{r.name}</p>
+            {connectionNote(r.feature) && <p className="text-xs text-ink-muted" data-testid="connection-note">{connectionNote(r.feature)}</p>}
           </div>
           <span className={`text-[11px] font-medium px-2 py-0.5 rounded-full ${PILL[r.tone]}`}>{r.label}</span>
         </li>
@@ -85,14 +85,14 @@ export function BillingPremiumFeatures() {
     <div className="space-y-4" data-testid="billing-premium-features">
       {included.length > 0 && (
         <Card className="p-4 sm:p-5 space-y-3" data-testid="entitlements">
-          <h3 className="text-sm font-semibold text-slate-900 flex items-center gap-2"><ShieldCheck className="w-4 h-4 text-[#16A34A]" aria-hidden="true" /> Included in your plan</h3>
+          <h3 className="text-sm font-semibold text-ink flex items-center gap-2"><ShieldCheck className="w-4 h-4 text-accent" aria-hidden="true" /> Included in your plan</h3>
           <ul className="grid grid-cols-1 sm:grid-cols-2 gap-2">
             {included.map((r) => (
-              <li key={r.feature} className="flex items-start gap-2 rounded-xl border border-emerald-100 bg-emerald-50/50 px-3 py-2 text-sm text-slate-800 min-w-0" data-testid="entitlement-row" data-feature={r.feature} data-state={r.state}>
-                <CheckCircle2 className="w-4 h-4 text-[#16A34A] shrink-0 mt-0.5" aria-hidden="true" />
+              <li key={r.feature} className="flex items-start gap-2 rounded-xl border border-accent/30 bg-accent-soft/50 px-3 py-2 text-sm text-ink min-w-0" data-testid="entitlement-row" data-feature={r.feature} data-state={r.state}>
+                <CheckCircle2 className="w-4 h-4 text-accent shrink-0 mt-0.5" aria-hidden="true" />
                 <span className="min-w-0">
                   <span className="block">{r.name}</span>
-                  {connectionNote(r.feature) && <span className="block text-xs text-slate-500" data-testid="connection-note">{connectionNote(r.feature)}</span>}
+                  {connectionNote(r.feature) && <span className="block text-xs text-ink-muted" data-testid="connection-note">{connectionNote(r.feature)}</span>}
                 </span>
                 <span className="sr-only">Included</span>
               </li>
@@ -103,18 +103,18 @@ export function BillingPremiumFeatures() {
 
       {trial.length > 0 && (
         <Card className="p-4 sm:p-5 space-y-2" data-testid="trial-features">
-          <h3 className="text-sm font-semibold text-slate-900">Included during your free trial</h3>
-          <p className="text-xs text-slate-500">Free until your trial ends, then these become paid add-ons.</p>
+          <h3 className="text-sm font-semibold text-ink">Included during your free trial</h3>
+          <p className="text-xs text-ink-muted">Free until your trial ends, then these become paid add-ons.</p>
           <ListRows list={trial} />
         </Card>
       )}
 
       {(bought.length > 0 || periods.length > 0) && (
         <Card className="p-4 sm:p-5 space-y-3" data-testid="addons">
-          <h3 className="text-sm font-semibold text-slate-900 flex items-center gap-2"><Sparkles className="w-4 h-4" aria-hidden="true" /> Add-ons you bought</h3>
+          <h3 className="text-sm font-semibold text-ink flex items-center gap-2"><Sparkles className="w-4 h-4" aria-hidden="true" /> Add-ons you bought</h3>
           {bought.length > 0 && <ListRows list={bought} testId="bought-features" />}
           {periods.length > 0 && (
-            <ul className="divide-y divide-slate-100 text-xs text-slate-700">
+            <ul className="divide-y divide-line text-xs text-ink">
               {periods.map((p) => (
                 <li key={`${p.sku}-${p.period_starts_at}`} className="py-2 flex flex-wrap justify-between gap-2" data-testid="addon-period">
                   <span>{p.sku}: paid {formatPkrMinor(p.amount_minor)}, {formatInZone(p.period_starts_at, data.timezone)} – {formatInZone(p.period_ends_at, data.timezone)}</span>
@@ -127,26 +127,26 @@ export function BillingPremiumFeatures() {
       )}
 
       {denied.length > 0 && (
-        <Card className="p-4 sm:p-5 space-y-2 border-rose-200" data-testid="denied-features">
-          <h3 className="text-sm font-semibold text-slate-900">Turned off by OrderPilot</h3>
-          <p className="text-xs text-slate-600">OrderPilot has turned these off for your restaurant. Please contact OrderPilot support.</p>
+        <Card className="p-4 sm:p-5 space-y-2 border-danger/30" data-testid="denied-features">
+          <h3 className="text-sm font-semibold text-ink">Turned off by OrderPilot</h3>
+          <p className="text-xs text-ink-muted">OrderPilot has turned these off for your restaurant. Please contact OrderPilot support.</p>
           <ListRows list={denied} />
         </Card>
       )}
 
       {(notBought.length > 0 || unavailable.length > 0) && (
-        <details className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5" data-testid="other-features">
-          <summary className="cursor-pointer text-sm font-semibold text-slate-900 flex items-center gap-2"><Circle className="w-3.5 h-3.5 text-slate-400" aria-hidden="true" /> Not part of your plan right now ({notBought.length + unavailable.length})</summary>
+        <details className="rounded-2xl border border-line bg-paper p-4 sm:p-5" data-testid="other-features">
+          <summary className="cursor-pointer text-sm font-semibold text-ink flex items-center gap-2"><Circle className="w-3.5 h-3.5 text-ink-subtle" aria-hidden="true" /> Not part of your plan right now ({notBought.length + unavailable.length})</summary>
           <div className="space-y-3 pt-3">
             {notBought.length > 0 && (
               <div data-testid="not-bought-features">
-                <p className="text-xs text-slate-500 pb-1">{data.addon_purchases_enabled ? 'Add-ons you have not bought.' : 'Add-ons. Purchases are not open yet, so nothing is charged.'}</p>
+                <p className="text-xs text-ink-muted pb-1">{data.addon_purchases_enabled ? 'Add-ons you have not bought.' : 'Add-ons. Purchases are not open yet, so nothing is charged.'}</p>
                 <ListRows list={notBought} />
               </div>
             )}
             {unavailable.length > 0 && (
               <div data-testid="unavailable-features">
-                <p className="text-xs text-slate-500 pb-1">Not available yet. Never charged.</p>
+                <p className="text-xs text-ink-muted pb-1">Not available yet. Never charged.</p>
                 <ListRows list={unavailable} />
               </div>
             )}
@@ -154,14 +154,14 @@ export function BillingPremiumFeatures() {
         </details>
       )}
 
-      {rows.length === 0 && <p className="text-xs text-slate-600" data-testid="features-none">No features are listed for your account right now.</p>}
+      {rows.length === 0 && <p className="text-xs text-ink-muted" data-testid="features-none">No features are listed for your account right now.</p>}
 
       {labels.size > 0 && (
-        <details className="rounded-xl border border-slate-200 p-3 text-xs text-slate-600" data-testid="feature-explanations">
-          <summary className="cursor-pointer font-semibold text-slate-800">What these labels mean</summary>
+        <details className="rounded-xl border border-line p-3 text-xs text-ink-muted" data-testid="feature-explanations">
+          <summary className="cursor-pointer font-semibold text-ink">What these labels mean</summary>
           <dl className="space-y-1 pt-2">
             {EXPLAIN.filter((e) => labels.has(e.label) || [...labels].some((u) => u.startsWith(e.label))).map((e) => (
-              <div key={e.label} className="flex flex-wrap gap-1"><dt className="font-medium text-slate-800">{e.label}:</dt><dd>{e.text}</dd></div>
+              <div key={e.label} className="flex flex-wrap gap-1"><dt className="font-medium text-ink">{e.label}:</dt><dd>{e.text}</dd></div>
             ))}
           </dl>
         </details>

@@ -36,11 +36,11 @@ function CopyValue({ label, value }: { label: string; value: string }) {
   return (
     <div className="flex items-center justify-between gap-3 py-2">
       <div className="min-w-0">
-        <p className="text-[11px] uppercase tracking-wide text-slate-500">{label}</p>
-        <p className="text-sm font-semibold text-slate-900 break-all select-all">{value}</p>
+        <p className="text-[11px] uppercase tracking-wide text-ink-muted">{label}</p>
+        <p className="text-sm font-semibold text-ink break-all select-all">{value}</p>
       </div>
       <Button type="button" variant="outline" size="sm" onClick={copy} aria-label={`Copy ${label}`} className="shrink-0">
-        {copied ? <Check className="w-3.5 h-3.5 mr-1.5 text-emerald-600" aria-hidden="true" /> : <Copy className="w-3.5 h-3.5 mr-1.5" aria-hidden="true" />}
+        {copied ? <Check className="w-3.5 h-3.5 mr-1.5 text-accent-strong" aria-hidden="true" /> : <Copy className="w-3.5 h-3.5 mr-1.5" aria-hidden="true" />}
         {copied ? 'Copied' : 'Copy'}
       </Button>
     </div>
@@ -183,8 +183,8 @@ export function AddMoneyDialog({ open, onOpenChange, minimumMinor, methods, acco
                   const state = n < stepNumber ? 'done' : n === stepNumber ? 'current' : 'todo';
                   return (
                     <li key={label} className="flex-1 min-w-0" aria-current={state === 'current' ? 'step' : undefined}>
-                      <div className={`h-1.5 rounded-full ${state === 'todo' ? 'bg-slate-200' : 'bg-[#16A34A]'}`} />
-                      <p className={`mt-1 text-[11px] font-medium truncate ${state === 'current' ? 'text-slate-900' : 'text-slate-500'}`}>{n}. {label}</p>
+                      <div className={`h-1.5 rounded-full ${state === 'todo' ? 'bg-line' : 'bg-accent'}`} />
+                      <p className={`mt-1 text-[11px] font-medium truncate ${state === 'current' ? 'text-ink' : 'text-ink-muted'}`}>{n}. {label}</p>
                     </li>
                   );
                 })}
@@ -195,26 +195,26 @@ export function AddMoneyDialog({ open, onOpenChange, minimumMinor, methods, acco
           <div className="px-5 sm:px-6 pb-4 space-y-4 overflow-y-auto min-h-0 min-w-0">
             {step === 1 && (
               <div className="space-y-4" data-testid="add-money-step-1">
-                <label className="block text-sm font-medium text-slate-700 space-y-1.5">
+                <label className="block text-sm font-medium text-ink space-y-1.5">
                   How much do you want to add?
                   <div className="relative">
-                    <span className="absolute left-3 top-1/2 -translate-y-1/2 text-sm font-semibold text-slate-500" aria-hidden="true">Rs.</span>
+                    <span className="absolute left-3 top-1/2 -translate-y-1/2 text-sm font-semibold text-ink-muted" aria-hidden="true">Rs.</span>
                     <Input
                       ref={amountInput} inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} aria-label="Amount in PKR"
                       placeholder={String(Math.ceil(minimumMinor / 100))} className="pl-11 h-12 text-lg font-semibold"
                     />
                   </div>
-                  <span className="block text-xs font-normal text-slate-500">Minimum top-up {formatPkrMinor(minimumMinor)}.</span>
+                  <span className="block text-xs font-normal text-ink-muted">Minimum top-up {formatPkrMinor(minimumMinor)}.</span>
                 </label>
                 <div role="radiogroup" aria-label="Payment method" className="space-y-2">
-                  <p className="text-sm font-medium text-slate-700">How will you pay?</p>
+                  <p className="text-sm font-medium text-ink">How will you pay?</p>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                     {methods.map((m) => {
                       const on = m === selectedMethod;
                       return (
                         <button
                           key={m} type="button" role="radio" aria-checked={on} onClick={() => setMethod(m)}
-                          className={`min-h-12 rounded-xl border px-3.5 py-2.5 text-left text-sm font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/40 ${on ? 'border-[#16A34A] bg-emerald-50 text-emerald-900' : 'border-slate-200 bg-white text-slate-800 hover:bg-slate-50'}`}
+                          className={`min-h-12 rounded-xl border px-3.5 py-2.5 text-left text-sm font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/30 ${on ? 'border-accent bg-accent-soft text-accent-strong' : 'border-line bg-paper text-ink hover:bg-counter'}`}
                         >
                           {METHOD_LABELS[m] ?? m}
                         </button>
@@ -227,24 +227,24 @@ export function AddMoneyDialog({ open, onOpenChange, minimumMinor, methods, acco
 
             {step === 2 && (
               <div className="space-y-4" data-testid="add-money-step-2">
-                <div className="rounded-xl bg-emerald-50 border border-emerald-200/70 p-4">
-                  <p className="text-xs text-emerald-800">Send exactly</p>
-                  <p className="text-2xl font-bold text-emerald-900 tabular-nums" data-testid="send-amount">{amountMinor !== null ? formatPkrMinor(amountMinor) : ''}</p>
-                  <p className="text-xs text-emerald-800">by {methodLabel}</p>
+                <div className="rounded-xl bg-accent-soft border border-accent/30 p-4">
+                  <p className="text-xs text-accent-strong">Send exactly</p>
+                  <p className="text-2xl font-bold text-accent-strong tabular-nums" data-testid="send-amount">{amountMinor !== null ? formatPkrMinor(amountMinor) : ''}</p>
+                  <p className="text-xs text-accent-strong">by {methodLabel}</p>
                 </div>
-                <div className="rounded-xl border border-slate-200 divide-y divide-slate-100 px-4" data-testid="receiving-accounts">
+                <div className="rounded-xl border border-line divide-y divide-line px-4" data-testid="receiving-accounts">
                   {matchingAccounts.map((a) => (
                     <div key={a.id} className="py-1">
-                      <p className="pt-2 text-sm font-semibold text-slate-900">{a.label}{a.provider_name ? ` · ${a.provider_name}` : ''}</p>
+                      <p className="pt-2 text-sm font-semibold text-ink">{a.label}{a.provider_name ? ` · ${a.provider_name}` : ''}</p>
                       <CopyValue label="Account title" value={a.account_title} />
                       {a.account_number && <CopyValue label="Account number" value={a.account_number} />}
                       {a.iban && <CopyValue label="IBAN" value={a.iban} />}
                       {a.raast_id && <CopyValue label="Raast ID" value={a.raast_id} />}
-                      {a.instructions && <p className="text-xs text-slate-500 pb-2">{a.instructions}</p>}
+                      {a.instructions && <p className="text-xs text-ink-muted pb-2">{a.instructions}</p>}
                     </div>
                   ))}
                 </div>
-                <p className="text-xs leading-5 text-slate-600 rounded-xl bg-slate-50 border border-slate-100 p-3">
+                <p className="text-xs leading-5 text-ink-muted rounded-xl bg-counter border border-line p-3">
                   This is a manual transfer you make from your own bank or wallet app. It is not an automatic card charge. Keep the receipt or a screenshot: you will upload it next.
                 </p>
               </div>
@@ -252,23 +252,23 @@ export function AddMoneyDialog({ open, onOpenChange, minimumMinor, methods, acco
 
             {step === 3 && (
               <div className="space-y-4" data-testid="add-money-step-3">
-                <dl className="grid grid-cols-2 gap-3 rounded-xl bg-slate-50 border border-slate-100 p-3 text-sm">
-                  <div><dt className="text-[11px] uppercase tracking-wide text-slate-500">Amount</dt><dd className="font-semibold text-slate-900" data-testid="summary-amount">{amountMinor !== null ? formatPkrMinor(amountMinor) : ''}</dd></div>
-                  <div className="min-w-0"><dt className="text-[11px] uppercase tracking-wide text-slate-500">Paid to</dt><dd className="font-semibold text-slate-900 truncate" data-testid="summary-account">{methodLabel}{matchingAccounts[0] ? ` · ${matchingAccounts[0].account_title}` : ''}</dd></div>
+                <dl className="grid grid-cols-2 gap-3 rounded-xl bg-counter border border-line p-3 text-sm">
+                  <div><dt className="text-[11px] uppercase tracking-wide text-ink-muted">Amount</dt><dd className="font-semibold text-ink" data-testid="summary-amount">{amountMinor !== null ? formatPkrMinor(amountMinor) : ''}</dd></div>
+                  <div className="min-w-0"><dt className="text-[11px] uppercase tracking-wide text-ink-muted">Paid to</dt><dd className="font-semibold text-ink truncate" data-testid="summary-account">{methodLabel}{matchingAccounts[0] ? ` · ${matchingAccounts[0].account_title}` : ''}</dd></div>
                 </dl>
-                <label className="block text-sm font-medium text-slate-700 space-y-1.5">
+                <label className="block text-sm font-medium text-ink space-y-1.5">
                   Transaction reference
                   <Input value={reference} onChange={(e) => setReference(e.target.value)} maxLength={160} aria-label="Transaction reference" placeholder="From your payment receipt" className="h-11" />
                 </label>
                 <div>
-                  <p className="text-sm font-medium text-slate-700 mb-1.5">Payment proof</p>
+                  <p className="text-sm font-medium text-ink mb-1.5">Payment proof</p>
                   <input ref={fileInput} type="file" accept={TOPUP_PROOF_ACCEPT} onChange={(e) => choose(e.target.files?.[0])} aria-label="Payment proof" className="sr-only" tabIndex={-1} />
                   {file ? (
-                    <div className="flex items-center gap-3 rounded-xl border border-slate-200 p-3" data-testid="proof-file">
-                      <span className="rounded-lg bg-emerald-50 text-[#16A34A] p-2" aria-hidden="true"><FileText className="w-4 h-4" /></span>
+                    <div className="flex items-center gap-3 rounded-xl border border-line p-3" data-testid="proof-file">
+                      <span className="rounded-lg bg-accent-soft text-accent p-2" aria-hidden="true"><FileText className="w-4 h-4" /></span>
                       <div className="min-w-0 flex-1">
-                        <p className="text-sm font-medium text-slate-900 truncate">{file.name}</p>
-                        <p className="text-xs text-slate-500">{fileSize(file.size)}</p>
+                        <p className="text-sm font-medium text-ink truncate">{file.name}</p>
+                        <p className="text-xs text-ink-muted">{fileSize(file.size)}</p>
                       </div>
                       <Button type="button" variant="outline" size="sm" onClick={() => fileInput.current?.click()}>Replace</Button>
                       <Button type="button" variant="ghost" size="sm" onClick={() => { setFile(null); if (fileInput.current) fileInput.current.value = ''; }} aria-label="Remove payment proof"><X className="w-4 h-4" aria-hidden="true" /></Button>
@@ -278,42 +278,42 @@ export function AddMoneyDialog({ open, onOpenChange, minimumMinor, methods, acco
                       type="button"
                       onClick={() => fileInput.current?.click()}
                       onDragOver={(e) => { e.preventDefault(); setDragging(true); }} onDragLeave={() => setDragging(false)} onDrop={onDrop}
-                      className={`w-full rounded-xl border-2 border-dashed px-4 py-6 text-center transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/40 ${dragging ? 'border-[#16A34A] bg-emerald-50' : 'border-slate-300 hover:bg-slate-50'}`}
+                      className={`w-full rounded-xl border-2 border-dashed px-4 py-6 text-center transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/30 ${dragging ? 'border-accent bg-accent-soft' : 'border-line-strong hover:bg-counter'}`}
                       data-testid="proof-dropzone"
                     >
-                      <UploadCloud className="w-6 h-6 mx-auto text-slate-400" aria-hidden="true" />
-                      <span className="block text-sm font-medium text-slate-800 mt-2">Drop your receipt here, or tap to choose</span>
-                      <span className="block text-xs text-slate-500 mt-1">JPG, PNG, WebP or PDF, up to 10 MB</span>
+                      <UploadCloud className="w-6 h-6 mx-auto text-ink-subtle" aria-hidden="true" />
+                      <span className="block text-sm font-medium text-ink mt-2">Drop your receipt here, or tap to choose</span>
+                      <span className="block text-xs text-ink-muted mt-1">JPG, PNG, WebP or PDF, up to 10 MB</span>
                     </button>
                   )}
                 </div>
                 {showNotes ? (
-                  <label className="block text-sm font-medium text-slate-700 space-y-1.5">
+                  <label className="block text-sm font-medium text-ink space-y-1.5">
                     Note (optional)
                     <Input value={notes} onChange={(e) => setNotes(e.target.value)} maxLength={500} aria-label="Notes" />
                   </label>
                 ) : (
-                  <button type="button" className="text-xs font-medium text-[#16A34A] hover:underline" onClick={() => setShowNotes(true)}>Add a note (optional)</button>
+                  <button type="button" className="text-xs font-medium text-accent hover:underline" onClick={() => setShowNotes(true)}>Add a note (optional)</button>
                 )}
               </div>
             )}
 
             {step === 'done' && (
               <div className="py-4 text-center space-y-3" data-testid="add-money-done" role="status" aria-live="polite">
-                <span className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-emerald-100 text-[#16A34A]"><CheckCircle2 className="w-6 h-6" aria-hidden="true" /></span>
-                <p className="text-base font-semibold text-slate-900">Top-up submitted for verification. Wallet funds will be added only after approval.</p>
-                <p className="text-sm text-slate-600">Your wallet balance has not changed yet. You can follow the request in your activity.</p>
+                <span className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-accent-soft text-accent"><CheckCircle2 className="w-6 h-6" aria-hidden="true" /></span>
+                <p className="text-base font-semibold text-ink">Top-up submitted for verification. Wallet funds will be added only after approval.</p>
+                <p className="text-sm text-ink-muted">Your wallet balance has not changed yet. You can follow the request in your activity.</p>
               </div>
             )}
 
             {error && (
-              <div role="alert" className="flex items-start gap-2 text-xs rounded-xl border border-red-200 bg-red-50 text-red-800 p-3">
+              <div role="alert" className="flex items-start gap-2 text-xs rounded-xl border border-danger/30 bg-danger-soft text-danger p-3">
                 <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" /><span>{error}</span>
               </div>
             )}
           </div>
 
-          <div className="flex flex-col-reverse sm:flex-row sm:items-center sm:justify-between gap-2 border-t border-slate-100 p-4 sm:px-6">
+          <div className="flex flex-col-reverse sm:flex-row sm:items-center sm:justify-between gap-2 border-t border-line p-4 sm:px-6">
             {step === 'done' ? (
               <>
                 <Button type="button" variant="outline" className="min-h-11" onClick={() => { onOpenChange(false); onViewStatus(); }}>View top-up status</Button>
