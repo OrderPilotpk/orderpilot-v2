@@ -68,7 +68,7 @@ export function AdminDataTable({
             className={cn(
               'divide-y divide-line text-sm text-ink md:text-[13px]',
               'max-md:block max-md:[&>tr]:block max-md:[&>tr]:space-y-1.5 max-md:[&>tr]:px-4 max-md:[&>tr]:py-3',
-              'max-md:[&>tr>td]:flex max-md:[&>tr>td]:items-start max-md:[&>tr>td]:justify-between max-md:[&>tr>td]:gap-3',
+              'max-md:[&>tr>td]:grid max-md:[&>tr>td]:grid-cols-[minmax(6rem,auto)_1fr] max-md:[&>tr>td]:items-start max-md:[&>tr>td]:gap-x-3 max-md:[&>tr>td>*]:col-start-2 max-md:[&>tr>td>*]:justify-self-end',
               'max-md:[&>tr>td]:p-0 max-md:[&>tr>td]:text-right max-md:[&>tr>td]:text-sm',
               'max-md:[&>tr>td]:before:shrink-0 max-md:[&>tr>td]:before:text-left max-md:[&>tr>td]:before:text-xs max-md:[&>tr>td]:before:font-medium max-md:[&>tr>td]:before:text-ink-muted max-md:[&>tr>td]:before:content-[attr(data-label)]',
             )}

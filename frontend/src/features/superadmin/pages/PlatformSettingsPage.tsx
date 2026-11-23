@@ -126,16 +126,6 @@ export function PlatformSettingsPage() {
     onError: (err: Error) => toast.error(`Managed credential verification failed: ${err.message}`),
   });
 
-  if (settingsQuery.isLoading || modelsQuery.isLoading || !form) {
-    return (
-      <div className="space-y-6">
-        <Skeleton className="h-24 rounded-2xl" />
-        <Skeleton className="h-64 rounded-2xl" />
-        <Skeleton className="h-64 rounded-2xl" />
-      </div>
-    );
-  }
-
   if (settingsQuery.isError || modelsQuery.isError) {
     return (
       <div className="rounded-2xl border border-danger/30 bg-danger-soft/60 p-8 text-center">
@@ -154,6 +144,16 @@ export function PlatformSettingsPage() {
         >
           <RefreshCw className="mr-1.5 h-3.5 w-3.5" /> Retry
         </Button>
+      </div>
+    );
+  }
+
+  if (settingsQuery.isLoading || modelsQuery.isLoading || !form) {
+    return (
+      <div className="space-y-6">
+        <Skeleton className="h-24 rounded-2xl" />
+        <Skeleton className="h-64 rounded-2xl" />
+        <Skeleton className="h-64 rounded-2xl" />
       </div>
     );
   }

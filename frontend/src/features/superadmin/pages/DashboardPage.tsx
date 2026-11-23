@@ -164,7 +164,7 @@ export function DashboardPage() {
               <li className="space-y-3 px-4 py-4" data-testid="admin-attention-trials">
                 <div className="flex flex-col gap-1 sm:flex-row sm:items-baseline sm:justify-between">
                   <p className="font-semibold text-ink">{plural(trialAlerts.length, 'trial has', 'trials have')} ended</p>
-                  <Link to="/admin/businesses?status=expired" className="min-h-11 text-sm font-medium text-accent hover:underline sm:min-h-0">
+                  <Link to="/admin/businesses?status=expired" className="inline-flex min-h-11 items-center text-sm font-medium text-accent hover:underline sm:min-h-0">
                     View all expired trials
                   </Link>
                 </div>
@@ -196,10 +196,10 @@ export function DashboardPage() {
             <dt className="text-sm text-ink-muted">Businesses</dt>
             <dd className="mt-1 text-2xl font-semibold tabular-nums text-ink">{total}</dd>
             <dd className="mt-1 flex flex-wrap gap-x-3 text-sm" data-testid="admin-business-breakdown">
-              <Link className="text-ink hover:text-accent hover:underline" to="/admin/businesses?status=active">{active} active</Link>
-              <Link className="text-ink hover:text-accent hover:underline" to="/admin/businesses?status=trial">{trial} in trial</Link>
-              <Link className="text-ink hover:text-accent hover:underline" to="/admin/businesses?status=suspended">{suspended} suspended</Link>
-              <Link className="text-ink hover:text-accent hover:underline" to="/admin/businesses?status=expired">{expired} trial expired</Link>
+              <Link className="inline-flex min-h-11 items-center text-ink hover:text-accent hover:underline sm:min-h-0" to="/admin/businesses?status=active">{active} active</Link>
+              <Link className="inline-flex min-h-11 items-center text-ink hover:text-accent hover:underline sm:min-h-0" to="/admin/businesses?status=trial">{trial} in trial</Link>
+              <Link className="inline-flex min-h-11 items-center text-ink hover:text-accent hover:underline sm:min-h-0" to="/admin/businesses?status=suspended">{suspended} suspended</Link>
+              <Link className="inline-flex min-h-11 items-center text-ink hover:text-accent hover:underline sm:min-h-0" to="/admin/businesses?status=expired">{expired} trial expired</Link>
             </dd>
           </div>
           <div className="p-4 sm:border-b sm:border-line lg:border-r">
@@ -216,7 +216,7 @@ export function DashboardPage() {
             <dt className="text-sm text-ink-muted">Commercial revenue</dt>
             <dd className="mt-1 text-2xl font-semibold tabular-nums text-ink">{commercialOverview?.net_revenue?.formatted ?? 'Not configured'}</dd>
             <dd className="mt-1 text-xs">
-              <Link className="text-accent hover:underline" to="/admin/finance?section=overview">Open Finance</Link>
+              <Link className="inline-flex min-h-11 items-center text-sm text-accent hover:underline sm:min-h-0 sm:text-xs" to="/admin/finance?section=overview">Open Finance</Link>
             </dd>
           </div>
           <div className="p-4 sm:border-r sm:border-line">
@@ -225,14 +225,14 @@ export function DashboardPage() {
               {kpis?.whatsapp_connected ?? 0} <span className="text-base font-normal text-ink-muted">of {total}</span>
             </dd>
             <dd className="mt-1 text-xs">
-              <Link className="text-accent hover:underline" to="/admin/whatsapp">Open WhatsApp</Link>
+              <Link className="inline-flex min-h-11 items-center text-sm text-accent hover:underline sm:min-h-0 sm:text-xs" to="/admin/whatsapp">Open WhatsApp</Link>
             </dd>
           </div>
           <div className="p-4">
             <dt className="text-sm text-ink-muted">AI conversations this month</dt>
             <dd className="mt-1 text-2xl font-semibold tabular-nums text-ink">{(kpis?.ai_conversations ?? 0).toLocaleString()}</dd>
             <dd className="mt-1 text-xs">
-              <Link className="text-accent hover:underline" to="/admin/ai-monitoring">Open AI Monitoring</Link>
+              <Link className="inline-flex min-h-11 items-center text-sm text-accent hover:underline sm:min-h-0 sm:text-xs" to="/admin/ai-monitoring">Open AI Monitoring</Link>
             </dd>
           </div>
         </dl>
@@ -327,7 +327,7 @@ export function DashboardPage() {
       <section aria-labelledby="recent-heading" className="space-y-3">
         <div className="flex flex-wrap items-baseline justify-between gap-2">
           <h2 id="recent-heading" className="text-base font-semibold text-ink">Recent businesses</h2>
-          <Link to="/admin/businesses" className="min-h-11 text-sm font-medium text-accent hover:underline sm:min-h-0">
+          <Link to="/admin/businesses" className="inline-flex min-h-11 items-center text-sm font-medium text-accent hover:underline sm:min-h-0">
             All businesses
           </Link>
         </div>
@@ -347,7 +347,7 @@ export function DashboardPage() {
           {recentBusinesses.map((b) => (
             <tr key={b.id} onClick={() => navigate(`/admin/businesses/${b.id}`)} className="cursor-pointer hover:bg-counter">
               <td className="px-4 py-3">
-                <Link to={`/admin/businesses/${b.id}`} onClick={(e) => e.stopPropagation()} className="font-medium text-ink hover:text-accent hover:underline">
+                <Link to={`/admin/businesses/${b.id}`} onClick={(e) => e.stopPropagation()} className="inline-flex min-h-11 items-center font-medium text-ink hover:text-accent hover:underline sm:min-h-0">
                   {b.name}
                 </Link>
               </td>

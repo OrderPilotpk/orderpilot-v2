@@ -342,6 +342,33 @@ describe('WhatsApp monitoring', () => {
   });
 });
 
+import { superAdminApi } from '../api/superadmin.api';
+import { adminAiApi } from '../features/superadmin/ai/api/adminAiApi';
+import { PlatformSettingsPage } from '../features/superadmin/pages/PlatformSettingsPage';
+
+describe('Fixes found in the screenshots', () => {
+  it('Platform settings that fail to load say so, with a retry, instead of loading for ever', async () => {
+    vi.spyOn(superAdminApi, 'getPlatformSettings').mockRejectedValue(new Error('down'));
+    vi.spyOn(adminAiApi, 'getModels').mockResolvedValue([] as any);
+    renderPage(<PlatformSettingsPage />);
+    expect(await screen.findByText('Unable to load platform settings')).toBeTruthy();
+    expect(screen.getByRole('button', { name: /Retry/ })).toBeTruthy();
+  });
+
+  it('Business 360 never prints "Invalid Date" for a last-active value that is not a date', () => {
+    const src = read('../features/superadmin/pages/Business360DetailPage.tsx');
+    expect(src).toContain('lastActiveAt: shownDate(apiDetail.lastActiveAt)');
+    expect(src).toMatch(/Number\.isNaN\(d\.getTime\(\)\) \? String\(value\)/);
+    expect(src).not.toContain('business.type.toUpperCase()');
+  });
+
+  it('table links on phones are 44px targets, not bare inline text', () => {
+    for (const f of ['UsersListPage', 'ActivityLogsPage', 'BusinessIssuesPage', 'DashboardPage']) {
+      expect(read(`../features/superadmin/pages/${f}.tsx`)).toMatch(/<Link[^>]*inline-flex min-h-11 items-center/);
+    }
+  });
+});
+
 describe('SuperAdmin tokens and copy guards', () => {
   const files = [
     '../features/superadmin/pages/DashboardPage.tsx',

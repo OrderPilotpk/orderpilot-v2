@@ -166,7 +166,7 @@ export function UsersListPage() {
             </td>
             <td className="px-4 py-3">
               {u.businessId ? (
-                <Link to={`/admin/businesses/${u.businessId}`} className="font-medium text-ink hover:text-accent hover:underline">
+                <Link to={`/admin/businesses/${u.businessId}`} className="inline-flex min-h-11 items-center sm:min-h-0 font-medium text-ink hover:text-accent hover:underline">
                   {u.businessName}
                 </Link>
               ) : (

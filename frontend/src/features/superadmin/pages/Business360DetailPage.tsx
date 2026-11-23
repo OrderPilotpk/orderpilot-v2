@@ -51,6 +51,13 @@ const CANONICAL_TABS = [
 
 type CanonicalTab = (typeof CANONICAL_TABS)[number];
 
+/** A date from the server, shown as a local date; a value that is not a date is shown as sent, never as "Invalid Date". */
+function shownDate(value?: string | null): string {
+  if (!value) return '—';
+  const d = new Date(value);
+  return Number.isNaN(d.getTime()) ? String(value) : d.toLocaleDateString();
+}
+
 export function Business360DetailPage() {
   const { businessId } = useParams();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -199,8 +206,8 @@ export function Business360DetailPage() {
       whatsappNumber: apiDetail.whatsappNumber || null,
       aiEnabled: Boolean(apiDetail.aiEnabled),
       onboardingStatus: apiDetail.onboardingStatus || 'pending',
-      joinedAt: apiDetail.joinedAt ? new Date(apiDetail.joinedAt).toLocaleDateString() : '—',
-      lastActiveAt: apiDetail.lastActiveAt ? new Date(apiDetail.lastActiveAt).toLocaleDateString() : '—',
+      joinedAt: shownDate(apiDetail.joinedAt),
+      lastActiveAt: shownDate(apiDetail.lastActiveAt),
       address: apiDetail.address || '—',
       timezone: apiDetail.timezone || 'UTC',
       currency: apiDetail.currency || 'PKR',
@@ -398,19 +405,19 @@ export function Business360DetailPage() {
           <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-3">
             <div className="bg-brand-bg/60 p-3 rounded-xl border border-brand-border/60">
               <span className="text-xs font-semibold text-brand-muted block">Total Orders</span>
-              <span className="text-lg font-bold text-brand-navy">{m.totalTransactions}</span>
+              <span className="text-lg font-bold text-brand-navy">{m.totalTransactions ?? 0}</span>
             </div>
             <div className="bg-accent-soft p-3 rounded-xl border border-accent/30">
               <span className="text-xs font-semibold text-accent-strong block">Completed Orders</span>
-              <span className="text-lg font-bold text-accent-strong">{m.completedTransactions}</span>
+              <span className="text-lg font-bold text-accent-strong">{m.completedTransactions ?? 0}</span>
             </div>
             <div className="bg-warning-soft p-3 rounded-xl border border-warning/30">
               <span className="text-xs font-semibold text-warning block">Pending Orders</span>
-              <span className="text-lg font-bold text-warning">{m.pendingTransactions}</span>
+              <span className="text-lg font-bold text-warning">{m.pendingTransactions ?? 0}</span>
             </div>
             <div className="bg-danger-soft p-3 rounded-xl border border-danger/30">
               <span className="text-xs font-semibold text-danger block">Cancelled Orders</span>
-              <span className="text-lg font-bold text-danger">{m.cancelledTransactions}</span>
+              <span className="text-lg font-bold text-danger">{m.cancelledTransactions ?? 0}</span>
             </div>
             <div className="bg-brand-bg/60 p-3 rounded-xl border border-brand-border/60">
               <span className="text-xs font-semibold text-brand-muted block">Total Revenue</span>
@@ -484,15 +491,15 @@ export function Business360DetailPage() {
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
             <div className="bg-brand-bg/60 p-3 rounded-xl border border-brand-border/60">
               <span className="text-xs font-semibold text-brand-muted block">Total Transactions</span>
-              <span className="text-lg font-bold text-brand-navy">{m.totalTransactions}</span>
+              <span className="text-lg font-bold text-brand-navy">{m.totalTransactions ?? 0}</span>
             </div>
             <div className="bg-accent-soft p-3 rounded-xl border border-accent/30">
               <span className="text-xs font-semibold text-accent-strong block">Completed</span>
-              <span className="text-lg font-bold text-accent-strong">{m.completedTransactions}</span>
+              <span className="text-lg font-bold text-accent-strong">{m.completedTransactions ?? 0}</span>
             </div>
             <div className="bg-warning-soft p-3 rounded-xl border border-warning/30">
               <span className="text-xs font-semibold text-warning block">Pending</span>
-              <span className="text-lg font-bold text-warning">{m.pendingTransactions}</span>
+              <span className="text-lg font-bold text-warning">{m.pendingTransactions ?? 0}</span>
             </div>
             <div className="bg-brand-bg/60 p-3 rounded-xl border border-brand-border/60">
               <span className="text-xs font-semibold text-brand-muted block">Customers</span>
@@ -612,7 +619,7 @@ export function Business360DetailPage() {
           <div className="bg-paper rounded-2xl border border-brand-border/80 p-5 space-y-3">
             <div className="flex items-center justify-between border-b border-brand-border/60 pb-2.5">
               <h2 className="text-sm font-bold text-brand-navy">
-                Operational Performance &bull; {business.type.toUpperCase()}
+                Operational Performance &bull; {business.type.charAt(0).toUpperCase() + business.type.slice(1)}
               </h2>
               <span className="text-xs text-brand-muted">Vertical specific metrics</span>
             </div>
@@ -653,7 +660,7 @@ export function Business360DetailPage() {
                     e.preventDefault();
                     navigate(restaurantProfilePath(business.id));
                   }}
-                  className="text-brand-primary font-semibold hover:underline shrink-0 ml-2"
+                  className="ml-2 inline-flex min-h-11 shrink-0 items-center font-semibold text-accent hover:underline sm:min-h-0"
                 >
                   Open in Finance &rarr;
                 </a>

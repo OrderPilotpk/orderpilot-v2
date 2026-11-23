@@ -169,7 +169,7 @@ export function ActivityLogsPage() {
               <td className="px-4 py-3 font-medium text-ink">{log.action}</td>
               <td className="px-4 py-3">
                 {log.businessName && log.businessName !== 'Global Platform' && log.businessId ? (
-                  <Link to={`/admin/businesses/${log.businessId}`} className="font-medium text-ink hover:text-accent hover:underline">
+                  <Link to={`/admin/businesses/${log.businessId}`} className="inline-flex min-h-11 items-center sm:min-h-0 font-medium text-ink hover:text-accent hover:underline">
                     {log.businessName}
                   </Link>
                 ) : (

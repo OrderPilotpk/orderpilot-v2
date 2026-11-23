@@ -131,7 +131,7 @@ export function WhatsAppMonitoringPage() {
                     {pc.businessName} <span className="font-normal text-ink-muted">· {pc.number}</span>
                   </p>
                   <p className="text-sm text-ink-muted">
-                    {pc.status === 'disconnected' ? 'Disconnected' : `${pc.failedCount} failed message${pc.failedCount === 1 ? '' : 's'}`} · last message in {pc.lastIncomingAt}
+                    {pc.status === 'disconnected' ? 'Disconnected' : `${pc.failedCount} failed message${pc.failedCount === 1 ? '' : 's'}`} · Last message: {pc.lastIncomingAt}
                   </p>
                 </div>
                 <button
@@ -215,7 +215,7 @@ export function WhatsAppMonitoringPage() {
           {filteredConnections.map((conn) => (
             <tr key={conn.id} className="hover:bg-counter">
               <td className="px-4 py-3">
-                <Link to={`/admin/businesses/${conn.businessId}?tab=whatsapp`} className="block font-semibold text-ink hover:text-accent hover:underline">
+                <Link to={`/admin/businesses/${conn.businessId}?tab=whatsapp`} className="flex min-h-11 items-center font-semibold text-ink hover:text-accent hover:underline sm:block sm:min-h-0">
                   {conn.businessName}
                 </Link>
                 <BusinessTypeBadge type={conn.businessType} showIcon={false} className="text-xs" />

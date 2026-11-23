@@ -136,27 +136,29 @@ export function AiBusinessUsage() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2 pt-1 border-t border-line">
-            <div className="flex items-center gap-1.5 text-xs text-ink-muted">
-              <span className="font-medium text-ink-muted">Activity Range:</span>
-              <span>From:</span>
+            <div className="flex flex-wrap items-center gap-2 text-sm text-ink-muted">
+              <span className="font-medium text-ink-muted">Activity range</span>
+              <span>From</span>
               <input
                 type="date"
+                aria-label="Activity from"
                 value={dateFrom}
                 onChange={(e) => {
                   setDateFrom(e.target.value);
                   setPage(1);
                 }}
-                className="h-8 rounded-lg border border-line bg-paper px-2 text-xs text-ink focus:border-accent focus:outline-none"
+                className="min-h-11 rounded-lg border border-line bg-paper px-2 text-base text-ink focus:border-accent focus:outline-none sm:h-8 sm:min-h-0 sm:text-xs"
               />
-              <span>To:</span>
+              <span>To</span>
               <input
                 type="date"
+                aria-label="Activity to"
                 value={dateTo}
                 onChange={(e) => {
                   setDateTo(e.target.value);
                   setPage(1);
                 }}
-                className="h-8 rounded-lg border border-line bg-paper px-2 text-xs text-ink focus:border-accent focus:outline-none"
+                className="min-h-11 rounded-lg border border-line bg-paper px-2 text-base text-ink focus:border-accent focus:outline-none sm:h-8 sm:min-h-0 sm:text-xs"
               />
             </div>
             {(dateFrom || dateTo || model || providerMode || health || aiEnabled || search) && (

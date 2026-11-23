@@ -24,7 +24,7 @@ function IssueRow({ issue, onResolve, resolving }: { issue: BusinessIssue; onRes
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
-            <Link to={`/admin/businesses/${issue.business_id}`} className="font-semibold text-ink hover:text-accent hover:underline">
+            <Link to={`/admin/businesses/${issue.business_id}`} className="inline-flex min-h-11 items-center sm:min-h-0 font-semibold text-ink hover:text-accent hover:underline">
               {issue.business_name}
             </Link>
             {issue.occurrences > 1 && (
