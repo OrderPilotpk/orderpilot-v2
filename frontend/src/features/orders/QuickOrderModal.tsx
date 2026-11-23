@@ -10,7 +10,7 @@ import { Sheet, SheetContent, SheetDescription, SheetTitle } from '../../compone
 import { Button } from '../../components/ui/button';
 import { Input } from '../../components/ui/input';
 import { formatPKR, cn } from '../../lib/utils';
-import { Minus, Loader2 } from 'lucide-react';
+import { Trash2, Loader2 } from 'lucide-react';
 
 type FieldErrors = Partial<Record<'customerName' | 'customerPhone' | 'items', string>>;
 
@@ -445,7 +445,7 @@ export function QuickOrderModal() {
                         className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-ink-muted transition-colors hover:bg-danger-soft hover:text-danger focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
                         aria-label={`Remove ${item.name}`}
                       >
-                        <Minus className="h-4 w-4" aria-hidden="true" />
+                        <Trash2 className="h-4 w-4" aria-hidden="true" />
                       </button>
                     </li>
                   );
@@ -477,7 +477,9 @@ export function QuickOrderModal() {
             </div>
             <div className="flex items-center justify-between border-t border-line pt-2 text-base font-bold text-ink">
               <dt>Total</dt>
-              <dd className="tabular-nums" data-testid="new-order-total">{total !== null ? formatPKR(total) : `${formatPKR(subtotal)} + delivery`}</dd>
+              <dd className="tabular-nums" data-testid="new-order-total">
+                {selectedItems.length === 0 ? <span className="font-normal text-ink-muted">Add items</span> : total !== null ? formatPKR(total) : `${formatPKR(subtotal)} + delivery`}
+              </dd>
             </div>
           </dl>
 

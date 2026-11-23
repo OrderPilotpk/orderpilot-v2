@@ -2318,7 +2318,10 @@ export function WhatsAppInbox() {
                 <div className="min-w-0">
                   <p className="truncate font-semibold text-ink">{activeConv?.customerName || activeCustomer?.name || 'Customer'}</p>
                   <p className="text-sm tabular-nums text-ink-muted">{customerPhone}</p>
-                  <p className="text-sm">{renderPresence()}</p>
+                  {/* Only a real presence state: the fallback repeats the phone number just above. */}
+                  {presenceQuery.data &&
+                    (['available', 'composing', 'recording'].includes(presenceQuery.data.presence) ||
+                      (presenceQuery.data.presence === 'unavailable' && presenceQuery.data.last_seen_at)) && <p className="text-sm">{renderPresence()}</p>}
                 </div>
               </div>
               {customerPhone && (
@@ -2372,7 +2375,8 @@ export function WhatsAppInbox() {
             {activeCustomer &&
               customerAdapter.renderInboxContext({
                 customer: activeCustomer,
-                conversation: activeConv || undefined,
+                // The order-in-progress card above already shows the active order: do not repeat it below.
+                conversation: activeConv ? (activeOrderQuery.data?.order ? { ...activeConv, recentOrderNumber: undefined } : activeConv) : undefined,
                 openOrderDetail,
                 openBookingDetail,
                 openAppointmentDetail,

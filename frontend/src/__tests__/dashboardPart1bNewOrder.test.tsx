@@ -99,6 +99,12 @@ describe('the New order sheet', () => {
     expect(screen.getByTestId('new-order-actions').textContent).toContain('No fee');
   });
 
+  it('shows no total before any item is added (the delivery fee alone is not a bill)', async () => {
+    render(<QuickOrderModal />);
+    await waitFor(() => expect(screen.getByTestId('new-order-actions').textContent).toContain('PKR 150'));
+    expect(screen.getByTestId('new-order-total').textContent).toBe('Add items');
+  });
+
   it('removes an item with a named 44px button', () => {
     render(<QuickOrderModal />);
     fireEvent.click(screen.getByRole('button', { name: /^Add Fries/ }));
