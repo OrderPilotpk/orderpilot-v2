@@ -49,7 +49,7 @@ describe('KitchenPage preparation workspace', () => {
   it('renders exactly the three preparation lanes and excludes New and pending tickets', async () => {
     renderKitchenPage();
     expect(await screen.findByText('#OP-confirmed')).toBeTruthy();
-    expect(screen.getByText('To Prepare')).toBeTruthy();
+    expect(screen.getByText('To prepare')).toBeTruthy();
     expect(screen.getByText('Preparing')).toBeTruthy();
     expect(screen.getByText('Ready')).toBeTruthy();
     expect(screen.queryByText('#OP-new')).toBeNull();
@@ -61,7 +61,7 @@ describe('KitchenPage preparation workspace', () => {
     renderKitchenPage();
     await screen.findByText('#OP-confirmed');
     expect(mockKitchenApi.list).toHaveBeenCalled();
-    expect(screen.getByText('Auto-refreshing (3s)')).toBeTruthy();
+    expect(screen.getByTestId('kitchen-summary').textContent).toContain('updates every 3 seconds');
   });
 
   it('preserves kitchen-safe ticket content and opens the kitchen ticket drawer', async () => {
@@ -70,17 +70,17 @@ describe('KitchenPage preparation workspace', () => {
     expect(await screen.findByText(/Kitchen Ticket #OP-confirmed/i)).toBeTruthy();
     expect(screen.getAllByText('Variant: Large').length).toBeGreaterThanOrEqual(1);
     expect(screen.getByText('Add-ons:')).toBeTruthy();
-    expect(screen.getAllByText('SPECIAL INSTRUCTION').length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText('Special instruction').length).toBeGreaterThanOrEqual(1);
     expect(screen.queryByText(/Payment Details|Customer Phone|Total Amount|Receipt Proof/i)).toBeNull();
   });
 
   it('offers only Start Preparing and Mark Ready for active preparation tickets', async () => {
     renderKitchenPage();
     fireEvent.click(await screen.findByText('#OP-confirmed'));
-    expect(await screen.findByRole('button', { name: 'Start Preparing' })).toBeTruthy();
+    expect(await screen.findByRole('button', { name: 'Start preparing' })).toBeTruthy();
     expect(screen.queryByRole('button', { name: /confirm|cancel|complete|serve|picked up|rider|dispatch/i })).toBeNull();
     fireEvent.click(screen.getByText('#OP-preparing'));
-    expect(await screen.findByRole('button', { name: 'Mark Ready' })).toBeTruthy();
+    expect(await screen.findByRole('button', { name: 'Mark ready' })).toBeTruthy();
   });
 
   it('keeps Ready passive with fulfillment-aware wording', async () => {

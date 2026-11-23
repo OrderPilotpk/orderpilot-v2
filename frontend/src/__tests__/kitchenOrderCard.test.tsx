@@ -15,7 +15,7 @@ describe('KitchenOrderCard', () => {
   afterEach(cleanup);
   it('keeps kitchen-safe item details and special instructions prominent', () => {
     render(<KitchenOrderCard order={kitchenOrder} />);
-    expect(screen.getAllByText('SPECIAL INSTRUCTION').length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText('Special instruction').length).toBeGreaterThanOrEqual(1);
     expect(screen.getByText('NO ONION — EXTRA SPICY')).toBeTruthy();
     expect(screen.getByText('Variant: Large')).toBeTruthy();
     expect(screen.getByText('+ Cheese')).toBeTruthy();

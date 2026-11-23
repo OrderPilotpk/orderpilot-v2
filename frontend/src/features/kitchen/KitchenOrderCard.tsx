@@ -1,169 +1,127 @@
+import { Loader2 } from 'lucide-react';
 import { KitchenOrder } from '../../api/kitchen.api';
-import { timeAgo, cn } from '../../lib/utils';
-import {
-  Clock,
-  Utensils,
-  Store,
-  Truck,
-  AlertTriangle,
-  GripVertical,
-} from 'lucide-react';
+import { cn } from '../../lib/utils';
 import { getKitchenReadyContext } from './kitchenOrderPolicy';
+import {
+  AGE_TONE_EDGE,
+  AGE_TONE_TEXT,
+  AGE_TONE_WORD,
+  fulfillmentLabel,
+  ticketAgeLabel,
+  ticketAgeMinutes,
+  ticketAgeTone,
+  ticketNextAction,
+} from './kitchenTicketUi';
 
 export interface KitchenOrderCardProps {
   order: KitchenOrder;
   onClick?: () => void;
+  /** The one next step (start preparing / mark ready). Omitted on the drag overlay. */
+  onAdvance?: (order: KitchenOrder) => void;
+  advancePending?: boolean;
   isOverlay?: boolean;
   isDragging?: boolean;
   isDraggable?: boolean;
+  now?: number;
 }
 
+/**
+ * A kitchen ticket in the chit style of the order board: order number and age on top, the fulfilment, the item lines
+ * with their notes, and one next action. Age turns to "Waiting long" / "Late" in words and colour, never by flashing.
+ */
 export function KitchenOrderCard({
   order,
   onClick,
+  onAdvance,
+  advancePending = false,
   isOverlay = false,
   isDragging = false,
-  isDraggable = true,
+  now,
 }: KitchenOrderCardProps) {
-  const handleClick = () => {
-    onClick?.();
-  };
-
+  const minutes = ticketAgeMinutes(order.placedAt || order.createdAt, now);
+  const tone = ticketAgeTone(minutes, order.status);
+  const next = ticketNextAction(order.status);
   const totalItemCount = order.items.reduce((sum, item) => sum + item.quantity, 0);
 
-  const getFulfillmentBadge = () => {
-    switch (order.fulfillmentType) {
-      case 'dine_in':
-        return (
-          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-700 border border-emerald-200/80 font-bold text-xs">
-            <Utensils className="w-3.5 h-3.5 shrink-0" />
-            <span>Table {order.tableNumber || 'Unassigned'}</span>
-          </span>
-        );
-      case 'pickup':
-        return (
-          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-indigo-50 text-indigo-700 border border-indigo-200/80 font-semibold text-xs">
-            <Store className="w-3.5 h-3.5 shrink-0" />
-            <span>Pickup</span>
-          </span>
-        );
-      case 'delivery':
-      default:
-        return (
-          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-50 text-amber-800 border border-amber-200/80 font-semibold text-xs">
-            <Truck className="w-3.5 h-3.5 shrink-0" />
-            <span>Delivery</span>
-          </span>
-        );
-    }
-  };
-
   return (
-    <div
-      onClick={handleClick}
-      role="button"
-      tabIndex={0}
-      onKeyDown={(e) => {
-        if (e.key === 'Enter' || e.key === ' ') {
-          e.preventDefault();
-          handleClick();
-        }
-      }}
+    <article
+      onClick={onClick}
+      aria-label={`Ticket ${order.orderNumber}`}
       className={cn(
-        'group text-left p-4 rounded-2xl bg-white border shadow-[0_1px_3px_rgba(0,0,0,0.03)]',
-        'transition-all duration-150 flex flex-col gap-3 relative select-none',
-        isOverlay
-          ? 'shadow-xl border-[#16A34A] scale-102 cursor-grabbing'
-          : isDragging
-          ? 'opacity-40 border-dashed border-slate-300'
-          : 'border-slate-200/90 hover:shadow-md hover:border-slate-300 cursor-pointer'
+        'flex flex-col gap-3 rounded-xl border-y border-r border-l-4 bg-paper p-4 text-left',
+        AGE_TONE_EDGE[tone],
+        isOverlay ? 'cursor-grabbing border-y-accent border-r-accent shadow-raised' : isDragging ? 'border-dashed border-y-line-strong border-r-line-strong opacity-40' : 'border-y-line border-r-line',
+        onClick && !isOverlay && 'cursor-pointer hover:border-line-strong',
       )}
     >
-      {/* Header: Order Number, Age & Fulfillment */}
-      <div className="flex items-start justify-between gap-2">
-        <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-1.5">
-            {isDraggable && !isOverlay && (
-              <GripVertical className="w-3.5 h-3.5 text-slate-300 group-hover:text-slate-500 shrink-0 -ml-1 transition-colors" />
-            )}
-            <span className="font-bold text-base text-slate-900 tracking-tight group-hover:text-[#16A34A] transition-colors truncate">
-              {order.orderNumber}
-            </span>
-          </div>
-          <div className="flex items-center gap-1 text-[11px] text-slate-500 mt-0.5">
-            <Clock className="w-3 h-3 text-slate-400 shrink-0" />
-            <span>{timeAgo(order.placedAt || order.createdAt)}</span>
-          </div>
+      <header className="flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <button
+            type="button"
+            onClick={(e) => { e.stopPropagation(); onClick?.(); }}
+            className="min-h-[44px] rounded text-left text-lg font-semibold tabular-nums text-ink hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent sm:min-h-0"
+            aria-label={`Open ticket ${order.orderNumber}`}
+          >
+            {order.orderNumber}
+          </button>
+          <p className="text-sm text-ink-muted">
+            {fulfillmentLabel(order.fulfillmentType, order.tableNumber)} · {totalItemCount} item{totalItemCount === 1 ? '' : 's'}
+          </p>
         </div>
-        {getFulfillmentBadge()}
-      </div>
-
-      {/* Items List */}
-      <div className="bg-slate-50/80 rounded-xl p-2.5 border border-slate-100 space-y-1.5">
-        <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400 px-0.5 flex justify-between">
-          <span>Items</span>
-          <span>Qty: {totalItemCount}</span>
-        </div>
-        <div className="space-y-1.5 divide-y divide-slate-100/80 text-xs">
-          {order.items.map((item) => (
-            <div key={item.id} className="pt-1.5 first:pt-0">
-              <div className="flex items-start justify-between gap-2">
-                <span className="font-semibold text-slate-900 leading-snug">
-                  <span className="inline-block min-w-[20px] font-bold text-[#16A34A]">
-                    {item.quantity}×
-                  </span>{' '}
-                  {item.name}
-                </span>
-              </div>
-              {item.variant && (
-                <p className="text-[11px] text-slate-500 ml-5">
-                  Variant: {item.variant}
-                </p>
-              )}
-              {item.addOns && item.addOns.length > 0 && (
-                <p className="text-[11px] text-slate-500 ml-5">
-                  +{' '}
-                  {item.addOns
-                    .map((a) => (typeof a === 'string' ? a : a.name))
-                    .filter(Boolean)
-                    .join(', ')}
-                </p>
-              )}
-              {item.dealComponents && item.dealComponents.length > 0 && (
-                <p className="text-[11px] text-slate-600 ml-5">Includes: {item.dealComponents.map((component) => `${component.quantity || 1}× ${component.name || 'Item'}`).join(', ')}</p>
-              )}
-              {item.specialInstructions && (
-                <div className="ml-5 mt-1.5 rounded-md border border-amber-300 bg-amber-50 px-2 py-1.5 text-amber-950">
-                  <div className="flex items-center gap-1 text-[10px] font-bold tracking-wide text-amber-800">
-                    <AlertTriangle className="w-3 h-3 shrink-0" />
-                    SPECIAL INSTRUCTION
-                  </div>
-                  <p className="mt-0.5 text-[11px] font-semibold leading-snug">{item.specialInstructions}</p>
-                </div>
-              )}
-            </div>
-          ))}
-        </div>
-      </div>
-
-      {/* Special Instructions / Notes */}
-      {order.orderNote && (
-        <div className="p-2.5 rounded-xl bg-amber-50/90 border border-amber-200/70 text-xs text-amber-900 flex items-start gap-1.5">
-          <AlertTriangle className="w-3.5 h-3.5 text-amber-600 shrink-0 mt-0.5" />
-          <div className="leading-tight">
-            <span className="font-bold uppercase tracking-wider text-[10px] text-amber-800 block">
-              SPECIAL INSTRUCTION
-            </span>
-            <span className="font-medium mt-0.5 block">{order.orderNote}</span>
-          </div>
-        </div>
-      )}
-
-      {order.status === 'ready' && (
-        <p className="mt-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-2 text-xs font-semibold text-emerald-800">
-          {getKitchenReadyContext(order.fulfillmentType)}
+        <p className={cn('shrink-0 text-right text-sm font-medium tabular-nums', AGE_TONE_TEXT[tone])} data-testid="ticket-age">
+          {ticketAgeLabel(minutes)}
+          {AGE_TONE_WORD[tone] && <span className="block text-xs font-semibold">{AGE_TONE_WORD[tone]}</span>}
         </p>
+      </header>
+
+      <ul className="divide-y divide-line border-y border-line">
+        {order.items.map((item) => (
+          <li key={item.id} className="py-2">
+            <p className="text-base text-ink">
+              <span className="inline-block min-w-[2rem] font-semibold tabular-nums">{item.quantity}×</span>
+              {item.name}
+            </p>
+            {item.variant && <p className="pl-8 text-sm text-ink-muted">Variant: {item.variant}</p>}
+            {item.addOns && item.addOns.length > 0 && (
+              <p className="pl-8 text-sm text-ink-muted">
+                +{' '}
+                {item.addOns.map((a) => (typeof a === 'string' ? a : a.name)).filter(Boolean).join(', ')}
+              </p>
+            )}
+            {item.dealComponents && item.dealComponents.length > 0 && (
+              <p className="pl-8 text-sm text-ink-muted">Includes: {item.dealComponents.map((component) => `${component.quantity || 1}× ${component.name || 'Item'}`).join(', ')}</p>
+            )}
+            {item.specialInstructions && (
+              <div className="ml-8 mt-1.5 rounded-lg border border-warning/40 bg-warning-soft px-2.5 py-1.5">
+                <p className="text-xs font-semibold text-warning">Special instruction</p>
+                <p className="text-sm font-medium text-ink">{item.specialInstructions}</p>
+              </div>
+            )}
+          </li>
+        ))}
+      </ul>
+
+      {order.orderNote && (
+        <div className="rounded-lg border border-warning/40 bg-warning-soft px-3 py-2">
+          <p className="text-xs font-semibold text-warning">Special instruction</p>
+          <p className="text-sm font-medium text-ink">{order.orderNote}</p>
+        </div>
       )}
-    </div>
+
+      {order.status === 'ready' ? (
+        <p className="text-sm font-medium text-success">{getKitchenReadyContext(order.fulfillmentType)}</p>
+      ) : next && onAdvance && !isOverlay ? (
+        <button
+          type="button"
+          disabled={advancePending}
+          onClick={(e) => { e.stopPropagation(); onAdvance(order); }}
+          aria-label={`${next.label} ${order.orderNumber}`}
+          className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-lg bg-accent px-4 text-sm font-semibold text-accent-on hover:bg-accent-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 disabled:opacity-60"
+        >
+          {advancePending && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}
+          {next.label}
+        </button>
+      ) : null}
+    </article>
   );
 }

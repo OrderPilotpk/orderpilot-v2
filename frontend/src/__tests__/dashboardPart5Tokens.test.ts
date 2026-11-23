@@ -14,6 +14,13 @@ export const PART5_FILES = [
   'features/auth/ForgotPasswordPage.tsx',
   'features/auth/VerifyEmailPage.tsx',
   'features/onboarding/OnboardingWizard.tsx',
+  'features/kitchen/KitchenPage.tsx',
+  'features/kitchen/KitchenOrderCard.tsx',
+  'features/kitchen/KitchenTicketDrawer.tsx',
+  'features/kitchen/kitchenTicketUi.ts',
+  'features/kitchen/kitchenOrderPolicy.ts',
+  'features/kds/KdsPage.tsx',
+  'components/shared/SearchInput.tsx',
 ];
 
 const source = (file: string) => readFileSync(new URL(`../${file}`, import.meta.url), 'utf8');

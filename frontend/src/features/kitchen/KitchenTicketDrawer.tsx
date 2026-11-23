@@ -1,9 +1,10 @@
-import { AlertTriangle, ChefHat, Clock, Utensils, Bike, ShoppingBag } from 'lucide-react';
+import { Loader2 } from 'lucide-react';
 import { KitchenOrder } from '../../api/kitchen.api';
-import { Sheet, SheetContent, SheetHeader, SheetTitle } from '../../components/ui/sheet';
+import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '../../components/ui/sheet';
 import { Button } from '../../components/ui/button';
-import { Badge } from '../../components/ui/badge';
+import { cn } from '../../lib/utils';
 import { getKitchenReadyContext } from './kitchenOrderPolicy';
+import { AGE_TONE_TEXT, AGE_TONE_WORD, fulfillmentLabel, ticketAgeLabel, ticketAgeMinutes, ticketAgeTone } from './kitchenTicketUi';
 
 interface KitchenTicketDrawerProps {
   order: KitchenOrder | null;
@@ -14,16 +15,9 @@ interface KitchenTicketDrawerProps {
   isActionPending?: boolean;
 }
 
-function formatElapsed(dateString?: string | null): string {
-  if (!dateString) return 'Just now';
-  const diffSec = Math.floor((Date.now() - new Date(dateString).getTime()) / 1000);
-  if (diffSec < 60) return `${Math.max(1, diffSec)}s ago`;
-  const diffMin = Math.floor(diffSec / 60);
-  if (diffMin < 60) return `${diffMin}m ago`;
-  const diffHours = Math.floor(diffMin / 60);
-  return `${diffHours}h ${diffMin % 60}m ago`;
-}
+const STATUS_WORD: Record<string, string> = { confirmed: 'To prepare', preparing: 'Preparing', ready: 'Ready' };
 
+/** The full kitchen ticket: items with their notes and the one next step pinned at the bottom. No prices or customer data. */
 export function KitchenTicketDrawer({
   order,
   open,
@@ -34,162 +28,82 @@ export function KitchenTicketDrawer({
 }: KitchenTicketDrawerProps) {
   if (!order) return null;
 
-  const fulfillmentIcon =
-    order.fulfillmentType === 'dine_in' ? (
-      <Utensils className="h-4 w-4 text-emerald-600" />
-    ) : order.fulfillmentType === 'delivery' ? (
-      <Bike className="h-4 w-4 text-blue-600" />
-    ) : (
-      <ShoppingBag className="h-4 w-4 text-purple-600" />
-    );
-
-  const fulfillmentLabel =
-    order.fulfillmentType === 'dine_in'
-      ? `Dine-In • Table ${order.tableNumber || '—'}`
-      : order.fulfillmentType === 'delivery'
-      ? 'Delivery'
-      : 'Pickup';
-
-  const statusBadge =
-    order.status === 'confirmed' ? (
-      <Badge variant="outline" className="border-amber-300 bg-amber-50 text-amber-700">
-        To Prepare
-      </Badge>
-    ) : order.status === 'preparing' ? (
-      <Badge variant="outline" className="border-purple-300 bg-purple-50 text-purple-700">
-        Preparing
-      </Badge>
-    ) : (
-      <Badge variant="outline" className="border-emerald-300 bg-emerald-50 text-emerald-700">
-        Ready
-      </Badge>
-    );
+  const minutes = ticketAgeMinutes(order.placedAt || order.createdAt);
+  const tone = ticketAgeTone(minutes, order.status);
+  const itemCount = order.items.reduce((sum, item) => sum + item.quantity, 0);
 
   return (
     <Sheet open={open} onOpenChange={(val) => !val && onClose()}>
-      <SheetContent side="right" className="w-full sm:max-w-md flex flex-col p-6">
-        <SheetHeader className="pb-4 border-b border-slate-200">
-          <div className="flex items-center justify-between">
-            <SheetTitle className="text-xl font-bold tracking-tight text-slate-900">
-              Kitchen Ticket {order.orderNumber}
-            </SheetTitle>
-            {statusBadge}
-          </div>
-          <div className="flex items-center justify-between text-xs text-slate-500 mt-2">
-            <div className="flex items-center gap-1.5 font-medium text-slate-700">
-              {fulfillmentIcon}
-              <span>{fulfillmentLabel}</span>
-            </div>
-            <div className="flex items-center gap-1">
-              <Clock className="h-3.5 w-3.5 text-slate-400" />
-              <span>{formatElapsed(order.placedAt || order.createdAt)}</span>
-            </div>
-          </div>
+      <SheetContent side="right" className="flex w-full flex-col gap-0 p-0 sm:max-w-md">
+        <SheetHeader className="space-y-1 border-b border-line p-5 pr-14 text-left">
+          <SheetTitle className="text-xl font-semibold text-ink">Kitchen ticket {order.orderNumber}</SheetTitle>
+          <SheetDescription className="text-base text-ink-muted">
+            {STATUS_WORD[order.status] ?? order.status} · {fulfillmentLabel(order.fulfillmentType, order.tableNumber)} ·{' '}
+            <span className={cn('font-medium tabular-nums', AGE_TONE_TEXT[tone])}>
+              {ticketAgeLabel(minutes)}{AGE_TONE_WORD[tone] ? `, ${AGE_TONE_WORD[tone].toLowerCase()}` : ''}
+            </span>
+          </SheetDescription>
         </SheetHeader>
 
-        {/* Order-level special instruction / note if present */}
-        {order.orderNote && (
-          <div className="mt-4 rounded-xl border border-amber-300 bg-amber-50 p-3 text-amber-900">
-            <div className="flex items-center gap-1.5 font-bold text-xs uppercase tracking-wider text-amber-800">
-              <AlertTriangle className="h-4 w-4 text-amber-600 shrink-0" />
-              <span>SPECIAL INSTRUCTION</span>
+        <div className="flex-1 space-y-4 overflow-y-auto p-5">
+          {order.orderNote && (
+            <div className="rounded-lg border border-warning/40 bg-warning-soft p-3">
+              <p className="text-sm font-semibold text-warning">Special instruction</p>
+              <p className="mt-0.5 whitespace-pre-wrap text-base font-medium text-ink">{order.orderNote}</p>
             </div>
-            <p className="mt-1 text-sm font-semibold whitespace-pre-wrap">{order.orderNote}</p>
-          </div>
-        )}
+          )}
 
-        {/* Items list */}
-        <div className="flex-1 overflow-y-auto py-4 space-y-3">
-          <h3 className="text-xs font-bold uppercase tracking-wider text-slate-400">
-            Food Items ({order.items.reduce((sum, item) => sum + item.quantity, 0)})
-          </h3>
-
-          <div className="space-y-3">
-            {order.items.map((item, idx) => (
-              <div
-                key={item.id || idx}
-                className="rounded-xl border border-slate-200 bg-slate-50/50 p-3.5 space-y-2"
-              >
-                <div className="flex items-start justify-between gap-2">
-                  <div className="flex items-baseline gap-2">
-                    <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg bg-slate-900 text-xs font-bold text-white">
-                      {item.quantity}×
-                    </span>
-                    <div>
-                      <p className="font-bold text-slate-900 leading-snug">{item.name}</p>
-                      {item.variant && (
-                        <p className="text-xs font-medium text-slate-600 mt-0.5">
-                          Variant: {item.variant}
-                        </p>
-                      )}
+          <section aria-labelledby="ticket-items">
+            <h3 id="ticket-items" className="mb-2 text-base font-semibold text-ink">Dishes ({itemCount})</h3>
+            <ul className="divide-y divide-line rounded-lg border border-line">
+              {order.items.map((item, idx) => (
+                <li key={item.id || idx} className="space-y-1 p-3">
+                  <p className="text-base text-ink">
+                    <span className="inline-block min-w-[2rem] font-semibold tabular-nums">{item.quantity}×</span>
+                    <span className="font-medium">{item.name}</span>
+                  </p>
+                  {item.variant && <p className="pl-8 text-sm text-ink-muted">Variant: {item.variant}</p>}
+                  {item.addOns && item.addOns.length > 0 && (
+                    <p className="pl-8 text-sm text-ink-muted">
+                      <span className="font-medium text-ink">Add-ons: </span>
+                      {item.addOns.map((addon) => (typeof addon === 'string' ? addon : addon.name)).filter(Boolean).join(', ')}
+                    </p>
+                  )}
+                  {item.dealComponents && item.dealComponents.length > 0 && (
+                    <p className="pl-8 text-sm text-ink-muted"><span className="font-medium text-ink">Deal includes: </span>{item.dealComponents.map((component) => `${component.quantity || 1}× ${component.name || 'Item'}`).join(', ')}</p>
+                  )}
+                  {item.specialInstructions && (
+                    <div className="ml-8 mt-1.5 rounded-lg border border-warning/40 bg-warning-soft px-2.5 py-1.5">
+                      <p className="text-xs font-semibold text-warning">Special instruction</p>
+                      <p className="text-sm font-medium text-ink">{item.specialInstructions}</p>
                     </div>
-                  </div>
-                </div>
-
-                {/* Add-ons */}
-                {item.addOns && item.addOns.length > 0 && (
-                  <div className="pl-8 text-xs text-slate-600">
-                    <span className="font-semibold text-slate-700">Add-ons: </span>
-                    {item.addOns
-                      .map((addon) => (typeof addon === 'string' ? addon : addon.name))
-                      .filter(Boolean)
-                      .join(', ')}
-                  </div>
-                )}
-                {item.dealComponents && item.dealComponents.length > 0 && (
-                  <div className="pl-8 text-xs text-slate-600"><span className="font-semibold text-slate-700">Deal includes: </span>{item.dealComponents.map((component) => `${component.quantity || 1}× ${component.name || 'Item'}`).join(', ')}</div>
-                )}
-
-                {/* Item-level special instruction */}
-                {item.specialInstructions && (
-                  <div className="mt-2 rounded-lg border border-amber-200 bg-amber-50/80 p-2.5 text-amber-900">
-                    <div className="flex items-center gap-1.5 font-bold text-[11px] uppercase tracking-wider text-amber-800">
-                      <AlertTriangle className="h-3.5 w-3.5 text-amber-600 shrink-0" />
-                      <span>SPECIAL INSTRUCTION</span>
-                    </div>
-                    <p className="mt-0.5 text-xs font-semibold">{item.specialInstructions}</p>
-                  </div>
-                )}
-              </div>
-            ))}
-          </div>
+                  )}
+                </li>
+              ))}
+            </ul>
+          </section>
         </div>
 
-        {/* Footer Actions */}
-        <div className="pt-4 border-t border-slate-200 flex items-center justify-end gap-2">
-          <Button variant="outline" size="sm" onClick={onClose}>
-            Close Ticket
+        <footer className="flex items-center gap-3 border-t border-line bg-paper p-4">
+          <Button variant="outline" onClick={onClose} className="h-11">
+            Close
           </Button>
-
           {order.status === 'confirmed' && onStartPreparing && (
-            <Button
-              size="sm"
-              className="bg-purple-600 hover:bg-purple-700 text-white"
-              disabled={isActionPending}
-              onClick={() => onStartPreparing(order)}
-            >
-              <ChefHat className="h-4 w-4 mr-1.5" />
-              Start Preparing
+            <Button className="h-11 flex-1 gap-2" disabled={isActionPending} onClick={() => onStartPreparing(order)}>
+              {isActionPending && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}
+              Start preparing
             </Button>
           )}
-
           {order.status === 'preparing' && onMarkReady && (
-            <Button
-              size="sm"
-              className="bg-emerald-600 hover:bg-emerald-700 text-white"
-              disabled={isActionPending}
-              onClick={() => onMarkReady(order)}
-            >
-              Mark Ready
+            <Button className="h-11 flex-1 gap-2" disabled={isActionPending} onClick={() => onMarkReady(order)}>
+              {isActionPending && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}
+              Mark ready
             </Button>
           )}
-
           {order.status === 'ready' && (
-            <span className="text-xs font-semibold text-emerald-700">
-              {getKitchenReadyContext(order.fulfillmentType)}
-            </span>
+            <p className="flex-1 text-right text-sm font-medium text-success">{getKitchenReadyContext(order.fulfillmentType)}</p>
           )}
-        </div>
+        </footer>
       </SheetContent>
     </Sheet>
   );
