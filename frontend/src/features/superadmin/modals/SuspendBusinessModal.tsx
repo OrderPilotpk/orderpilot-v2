@@ -31,10 +31,10 @@ export function SuspendBusinessModal({ business, isOpen, onClose, onConfirm }: S
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs animate-in fade-in duration-200">
-      <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-brand-border space-y-4">
+      <div className="bg-paper rounded-2xl max-w-md w-full p-6 shadow-2xl border border-brand-border space-y-4">
         <div className="flex items-center justify-between border-b border-brand-border/60 pb-3">
           <div className="flex items-center gap-2.5">
-            <div className={`p-2 rounded-xl ${isSuspending ? 'bg-rose-100 text-rose-700' : 'bg-emerald-100 text-emerald-700'}`}>
+            <div className={`p-2 rounded-xl ${isSuspending ? 'bg-danger-soft text-danger' : 'bg-accent-soft text-accent-strong'}`}>
               <AlertTriangle className="w-5 h-5" />
             </div>
             <div>
@@ -60,7 +60,7 @@ export function SuspendBusinessModal({ business, isOpen, onClose, onConfirm }: S
               <select
                 value={reason}
                 onChange={(e) => setReason(e.target.value)}
-                className="w-full px-3 py-1.5 text-xs border border-brand-border rounded-lg focus:outline-none focus:ring-2 focus:ring-rose-500/20 text-brand-navy"
+                className="w-full px-3 py-1.5 text-xs border border-brand-border rounded-lg focus:outline-none focus:ring-2 focus:ring-danger/20 text-brand-navy"
               >
                 <option value="Payment Issue">Payment Issue</option>
                 <option value="Policy Issue">Policy Issue</option>
@@ -76,7 +76,7 @@ export function SuspendBusinessModal({ business, isOpen, onClose, onConfirm }: S
                 onChange={(e) => setCustomNotes(e.target.value)}
                 placeholder="Explain the suspension rationale..."
                 rows={3}
-                className="w-full px-3 py-1.5 text-xs border border-brand-border rounded-lg focus:outline-none focus:ring-2 focus:ring-rose-500/20 text-brand-navy"
+                className="w-full px-3 py-1.5 text-xs border border-brand-border rounded-lg focus:outline-none focus:ring-2 focus:ring-danger/20 text-brand-navy"
               />
             </div>
           </div>
@@ -95,8 +95,8 @@ export function SuspendBusinessModal({ business, isOpen, onClose, onConfirm }: S
           </button>
           <button
             onClick={handleAction}
-            className={`px-4 py-2 text-xs font-semibold text-white rounded-xl shadow-xs ${
-              isSuspending ? 'bg-rose-600 hover:bg-rose-700' : 'bg-emerald-600 hover:bg-emerald-700'
+            className={`px-4 py-2 text-xs font-semibold text-white rounded-xl ${
+              isSuspending ? 'bg-danger hover:bg-danger' : 'bg-accent hover:bg-accent-strong'
             }`}
           >
             {isSuspending ? 'Confirm Suspension' : 'Reactivate Business'}

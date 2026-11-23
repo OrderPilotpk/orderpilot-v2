@@ -187,6 +187,71 @@ describe('SuperAdmin shared components', () => {
   });
 });
 
+import { BusinessesListPage } from '../features/superadmin/pages/BusinessesListPage';
+
+describe('Businesses list', () => {
+  const mutations = {
+    toggleStatus: vi.fn(), toggleAi: vi.fn(), approveBusiness: vi.fn(), rejectBusiness: vi.fn().mockResolvedValue({}), createBusiness: vi.fn(),
+    archiveBusiness: vi.fn(), restoreBusiness: vi.fn(), purgeBusiness: vi.fn(), isArchivingBusiness: false, isPurgingBusiness: false,
+  };
+  const pendingBusiness = {
+    id: 'biz-p', name: 'Karachi Grill', slug: 'karachi-grill', type: 'restaurant', is_active: true, approval_status: 'pending',
+    owner: { name: 'Sana', email: 'sana@example.pk' }, whatsapp: { status: 'disconnected' }, ai_enabled: false,
+  };
+
+  function setup(rows: any[] = [pendingBusiness]) {
+    const hook = vi.spyOn(superadminHooks, 'useSuperAdminBusinesses').mockReturnValue({
+      data: { data: rows, meta: { total: rows.length, current_page: 1, last_page: 1 } }, isLoading: false,
+    } as any);
+    vi.spyOn(superadminHooks, 'useSuperAdminMutations').mockReturnValue(mutations as any);
+    renderPage(<BusinessesListPage />);
+    return hook;
+  }
+
+  it('labels each value with its column so the row stacks on a phone', () => {
+    setup();
+    const row = screen.getByRole('row', { name: /Karachi Grill/ });
+    const labels = within(row).getAllByRole('cell').map((c) => c.getAttribute('data-label'));
+    expect(labels).toContain('Business');
+    expect(labels).toContain('Owner');
+    expect(labels).toContain('Status');
+  });
+
+  it('offers only the filters the server applies (type and status)', () => {
+    setup();
+    expect(screen.getByLabelText('Type')).toBeTruthy();
+    expect(screen.getByLabelText('Status')).toBeTruthy();
+    expect(screen.queryByText('Plan: All')).toBeNull();
+    expect(screen.queryByText('Onboarding: All')).toBeNull();
+    expect(screen.queryByText('AI: All')).toBeNull();
+  });
+
+  it('rejecting a sign-up asks first and only rejects after confirming', async () => {
+    setup();
+    fireEvent.click(screen.getByRole('button', { name: 'Actions for Karachi Grill' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: /Reject sign-up/ }));
+    expect(mutations.rejectBusiness).not.toHaveBeenCalled();
+    expect(await screen.findByText('Reject this sign-up?')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Reject sign-up' }));
+    await vi.waitFor(() => expect(mutations.rejectBusiness).toHaveBeenCalledWith('biz-p'));
+  });
+
+  it('keeps destructive actions in their own group at the end of the menu', () => {
+    setup([{ ...pendingBusiness, approval_status: 'approved' }]);
+    fireEvent.click(screen.getByRole('button', { name: 'Actions for Karachi Grill' }));
+    const items = screen.getAllByRole('menuitem').map((i) => i.textContent?.trim());
+    const careful = items.indexOf('Suspend business…');
+    expect(careful).toBeGreaterThan(items.indexOf('Open Business 360'));
+    expect(items.slice(careful)).toEqual(['Suspend business…', 'Archive…', 'Delete permanently…']);
+  });
+
+  it('the AI switch says what it does for that business', () => {
+    setup([{ ...pendingBusiness, approval_status: 'approved', ai_enabled: true }]);
+    const toggle = screen.getByRole('button', { name: 'AI assistant for Karachi Grill: on, turn off' });
+    expect(toggle.getAttribute('aria-pressed')).toBe('true');
+  });
+});
+
 describe('SuperAdmin tokens and copy guards', () => {
   const files = [
     '../features/superadmin/pages/DashboardPage.tsx',
@@ -198,6 +263,11 @@ describe('SuperAdmin tokens and copy guards', () => {
     '../features/superadmin/components/FilterBar.tsx',
     '../features/superadmin/components/StatusBadge.tsx',
     '../features/superadmin/components/BusinessTypeBadge.tsx',
+    '../features/superadmin/pages/BusinessesListPage.tsx',
+    '../features/superadmin/pages/Business360DetailPage.tsx',
+    '../features/superadmin/components/BusinessDetailHeader.tsx',
+    '../features/superadmin/components/FeatureAccessRow.tsx',
+    '../features/superadmin/components/AgentBotCard.tsx',
   ];
   it.each(files)('%s uses tokens only: no raw hex, no direct green/emerald/rose/amber classes, no uppercase eyebrows, no transition-all', (file) => {
     const src = read(file);

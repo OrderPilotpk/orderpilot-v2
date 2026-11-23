@@ -39,7 +39,7 @@ export function AddBusinessModal({ isOpen, onClose, onAdd }: AddBusinessModalPro
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs animate-in fade-in duration-200">
-      <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl border border-brand-border space-y-5">
+      <div className="bg-paper rounded-2xl max-w-lg w-full p-6 shadow-2xl border border-brand-border space-y-5">
         <div className="flex items-center justify-between border-b border-brand-border/60 pb-4">
           <div className="flex items-center gap-2.5">
             <div className="p-2 rounded-xl bg-brand-primary-light text-brand-primary-hover">
@@ -171,7 +171,7 @@ export function AddBusinessModal({ isOpen, onClose, onAdd }: AddBusinessModalPro
             </button>
             <button
               type="submit"
-              className="px-4 py-2 text-xs font-semibold text-white bg-brand-primary hover:bg-brand-primary-hover rounded-xl shadow-xs"
+              className="px-4 py-2 text-xs font-semibold text-white bg-brand-primary hover:bg-brand-primary-hover rounded-xl"
             >
               Onboard & Activate Business
             </button>

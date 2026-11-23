@@ -128,7 +128,7 @@ describe('SuperAdmin Trial Visibility & Status Precedence Tests', () => {
     );
 
     // Select dropdown has value 'expired'
-    const statusSelect = screen.getByDisplayValue('Expired') as HTMLSelectElement;
+    const statusSelect = screen.getByDisplayValue('Trial expired') as HTMLSelectElement;
     expect(statusSelect).toBeDefined();
     expect(statusSelect.value).toBe('expired');
 

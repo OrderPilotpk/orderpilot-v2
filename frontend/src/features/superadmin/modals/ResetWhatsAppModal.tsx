@@ -18,10 +18,10 @@ export function ResetWhatsAppModal({ business, isOpen, onClose, onConfirm }: Res
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs animate-in fade-in duration-200">
-      <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-brand-border space-y-4">
+      <div className="bg-paper rounded-2xl max-w-md w-full p-6 shadow-2xl border border-brand-border space-y-4">
         <div className="flex items-center justify-between border-b border-brand-border/60 pb-3">
           <div className="flex items-center gap-2.5">
-            <div className="p-2 rounded-xl bg-blue-100 text-blue-700">
+            <div className="p-2 rounded-xl bg-counter text-ink">
               <RefreshCw className="w-5 h-5" />
             </div>
             <div>
@@ -47,7 +47,7 @@ export function ResetWhatsAppModal({ business, isOpen, onClose, onConfirm }: Res
           </button>
           <button
             onClick={handleReset}
-            className="px-4 py-2 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-xl shadow-xs"
+            className="px-4 py-2 text-xs font-semibold text-white bg-accent hover:bg-accent rounded-xl"
           >
             Reset Session & Re-Generate QR
           </button>
