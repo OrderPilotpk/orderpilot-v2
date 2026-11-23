@@ -144,6 +144,20 @@ describe('who is answering: one line, one action that matches the state', () => 
     fireEvent.click(await screen.findByRole('button', { name: 'Pause assistant' }));
     await waitFor(() => expect(conversationsApi.pauseAi).toHaveBeenCalledWith('conv_a'));
   });
+
+  it('on phones moves search into the options menu so the name fits, and it still opens message search (Part 3)', async () => {
+    mockApis('ai');
+    renderInbox();
+    await screen.findByTestId('inbox-handling-line');
+    // The header button is hidden on phones (CSS); the same action is in the menu.
+    expect(screen.getByRole('button', { name: 'Search inside this conversation' }).className).toMatch(/hidden sm:inline-flex/);
+    fireEvent.click(screen.getByRole('button', { name: 'Conversation options' }));
+    const phoneTools = await screen.findByTestId('inbox-thread-menu-phone-tools');
+    expect(phoneTools.className).toMatch(/\bsm:hidden\b/);
+    fireEvent.click(within(phoneTools).getByRole('button', { name: 'Search messages' }));
+    expect(screen.getByRole('button', { name: 'Search inside this conversation' }).getAttribute('aria-pressed')).toBe('true');
+    expect(screen.queryByTestId('inbox-thread-menu')).toBeNull();
+  });
 });
 
 describe('the composer', () => {

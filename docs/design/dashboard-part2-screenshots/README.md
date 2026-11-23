@@ -11,4 +11,6 @@ Captured in the Part 1b pass with Playwright (system Chrome) against mocked API 
 
 Mock data follows the real API: `lastMessageTime` is a relative string ("6 minutes ago", `diffForHumans()` on the server) and a message `timestamp` is `h:i A`.
 
+Re-taken in the Part 3 pass for the inbox follow-ups: `inbox-list-1440` (filter chips wrap) and `conversation-staff-390` (the full name fits; search and select are in the options menu).
+
 The PNGs and `metrics.json` are kept out of git on purpose. Only this README is meant to be tracked.

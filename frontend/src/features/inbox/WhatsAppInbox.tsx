@@ -1402,7 +1402,8 @@ export function WhatsAppInbox() {
             aria-label="Search chats"
           />
 
-          <div className="flex items-center gap-2 overflow-x-auto pb-1 scrollbar-none" role="group" aria-label="Chat filters">
+          {/* All five filters stay visible: they wrap onto a second line instead of scrolling out of sight. */}
+          <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Chat filters" data-testid="inbox-filters">
             {(['all', 'unread', 'pinned', 'archived', 'blocked'] as ConversationFilter[]).map((f) => {
               const isActive = currentFilter === f;
               return (
@@ -1692,7 +1693,9 @@ export function WhatsAppInbox() {
                 </div>
               </div>
 
-              <div className="flex shrink-0 items-center gap-1">
+              {/* On phones only options and details stay in the header, so the customer name has room; search and select move into
+                  the options menu (they stay one tap away). */}
+              <div className="flex shrink-0 items-center gap-1" data-testid="inbox-thread-actions">
                 <Button
                   size="icon"
                   variant="ghost"
@@ -1700,7 +1703,7 @@ export function WhatsAppInbox() {
                   aria-pressed={isMessageSearchOpen}
                   aria-label="Search inside this conversation"
                   title="Search inside this conversation"
-                  className={cn(isMessageSearchOpen && 'bg-counter text-ink')}
+                  className={cn('hidden sm:inline-flex', isMessageSearchOpen && 'bg-counter text-ink')}
                 >
                   <Search className="h-4 w-4" aria-hidden="true" />
                 </Button>
@@ -1716,7 +1719,7 @@ export function WhatsAppInbox() {
                     aria-pressed={isSelectionMode}
                     aria-label="Select messages to delete"
                     title="Select messages to delete"
-                    className={cn(isSelectionMode && 'bg-counter text-ink')}
+                    className={cn('hidden sm:inline-flex', isSelectionMode && 'bg-counter text-ink')}
                   >
                     <CheckSquare className="h-4 w-4" aria-hidden="true" />
                   </Button>
@@ -1738,7 +1741,36 @@ export function WhatsAppInbox() {
                   </Button>
 
                   {isHeaderMenuOpen && (
-                    <div className="absolute right-0 top-12 z-40 w-60 rounded-xl border border-line bg-paper py-1 shadow-raised">
+                    <div className="absolute right-0 top-12 z-40 w-60 rounded-xl border border-line bg-paper py-1 shadow-raised" data-testid="inbox-thread-menu">
+                      {/* Phones: the two header tools that do not fit next to the name */}
+                      <div className="sm:hidden" data-testid="inbox-thread-menu-phone-tools">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setIsHeaderMenuOpen(false);
+                            setIsMessageSearchOpen((prev) => !prev);
+                          }}
+                          className={menuItemClass}
+                        >
+                          <Search className="h-4 w-4 text-ink-muted" aria-hidden="true" />
+                          <span>{isMessageSearchOpen ? 'Close message search' : 'Search messages'}</span>
+                        </button>
+                        {canManageInbox && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setIsHeaderMenuOpen(false);
+                              setIsSelectionMode((prev) => !prev);
+                              setSelectedMessageIds([]);
+                            }}
+                            className={menuItemClass}
+                          >
+                            <CheckSquare className="h-4 w-4 text-ink-muted" aria-hidden="true" />
+                            <span>{isSelectionMode ? 'Stop selecting' : 'Select messages'}</span>
+                          </button>
+                        )}
+                        <div className="my-1 border-t border-line" />
+                      </div>
                       {isAiActiveMode && !isBlocked && (
                         <button
                           type="button"
@@ -2115,7 +2147,7 @@ export function WhatsAppInbox() {
                             <button
                               type="button"
                               onClick={() => handleCopyMessage(msg)}
-                              className="rounded px-1 font-medium opacity-0 hover:text-ink focus-visible:opacity-100 group-hover/bubble:opacity-100"
+                              className="-my-3.5 inline-flex min-h-11 min-w-11 items-center justify-center rounded px-1 font-medium hover:text-ink sm:my-0 sm:min-h-0 sm:min-w-0 sm:opacity-0 sm:focus-visible:opacity-100 sm:group-hover/bubble:opacity-100"
                               title="Copy text"
                               aria-label="Copy text"
                               data-compact=""

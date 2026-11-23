@@ -13,16 +13,13 @@ import { toast as sonnerToast } from 'sonner';
 import { ManageDealGroupsModal } from './ManageDealGroupsModal';
 import { formatPKR, cn } from '../../lib/utils';
 import {
-  Flame,
   Plus,
   Edit,
   Trash2,
   Loader2,
   CheckCircle2,
   X,
-  Sparkles,
   Package,
-  ArrowLeft,
   Check,
   ChevronRight,
   Tag,
@@ -36,7 +33,8 @@ interface DealsManagementSectionProps {
   onBackToMenu: () => void;
 }
 
-export function DealsManagementSection({ onBackToMenu }: DealsManagementSectionProps) {
+// onBackToMenu is kept for callers; the Menu page's Dishes / Deals switch now does the job.
+export function DealsManagementSection(_props: DealsManagementSectionProps) {
   const {
     deals,
     groups,
@@ -87,7 +85,7 @@ export function DealsManagementSection({ onBackToMenu }: DealsManagementSectionP
   const [showItemPicker, setShowItemPicker] = useState(false);
   const itemPickerRef = useRef<HTMLDivElement>(null);
 
-  // Manage Groups Modal State
+  // Manage groups Modal State
   const [manageGroupsModalOpen, setManageGroupsModalOpen] = useState(false);
 
   // Close Item Picker when clicking outside
@@ -439,8 +437,8 @@ export function DealsManagementSection({ onBackToMenu }: DealsManagementSectionP
       {toast && (
         <div
           className={cn(
-            'fixed bottom-6 right-6 z-50 flex items-center gap-2 px-4 py-3 rounded-xl text-white text-sm font-medium shadow-2xl transition-all duration-300 animate-in fade-in slide-in-from-bottom-5',
-            toast.type === 'success' ? 'bg-brand-emerald-500' : 'bg-brand-rose-500'
+            'fixed bottom-6 right-6 z-50 flex items-center gap-2 px-4 py-3 rounded-xl text-white text-sm font-medium shadow-raised transition-colors duration-300 animate-in fade-in slide-in-from-bottom-5',
+            toast.type === 'success' ? 'bg-success' : 'bg-danger'
           )}
         >
           {toast.type === 'success' ? <CheckCircle2 className="w-5 h-5" /> : <X className="w-5 h-5" />}
@@ -448,39 +446,22 @@ export function DealsManagementSection({ onBackToMenu }: DealsManagementSectionP
         </div>
       )}
 
-      {/* Header Bar */}
-      <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 pb-4 border-b border-brand-border/40">
-        <div className="flex items-center gap-3">
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={onBackToMenu}
-            className="flex items-center gap-2 border-brand-border hover:bg-brand-bg-surface text-brand-slate"
-          >
-            <ArrowLeft className="w-4 h-4" />
-            Back to Menu
-          </Button>
-          <div>
-            <h1 className="text-xl font-bold text-brand-slate flex items-center gap-2">
-              <Flame className="w-5 h-5 text-amber-500 fill-amber-500/20" />
-              Deals & Combo Offers Management
-            </h1>
-            <p className="text-xs text-brand-muted">
-              Create bundled combo deals, set group categories, discount savings, and WhatsApp AI recognition.
-            </p>
-          </div>
-        </div>
+      {/* Header */}
+      <div className="space-y-1">
+        <h2 className="text-lg font-semibold text-ink">Deals</h2>
+        <p className="text-sm text-ink-muted">
+          Bundles of dishes sold at one price. They appear on your web menu, and the assistant offers them on WhatsApp.
+        </p>
       </div>
 
       {/* 2-COLUMN MAIN CONTENT (Option B Layout) */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
         {/* LEFT COLUMN: Add / Edit Deal Form (5 Cols) */}
-        <div className="lg:col-span-5 bg-brand-bg-card rounded-2xl border border-brand-border p-6 shadow-sm flex flex-col justify-between">
+        <div className="lg:col-span-5 bg-paper rounded-2xl border border-line p-6 shadow-sm flex flex-col justify-between">
           <form onSubmit={handleSubmitForm} className="space-y-5">
-            <div className="flex items-center justify-between border-b border-brand-border/40 pb-3">
-              <h2 className="text-sm font-semibold text-brand-slate flex items-center gap-2">
-                <Sparkles className="w-4 h-4 text-amber-500" />
-                {editingDeal ? `Edit Deal: ${editingDeal.name}` : 'Create New Deal & Combo Offer'}
+            <div className="flex items-center justify-between border-b border-line/40 pb-3">
+              <h2 className="text-sm font-semibold text-ink flex items-center gap-2">
+                {editingDeal ? `Edit ${editingDeal.name}` : 'New deal'}
               </h2>
               {editingDeal && (
                 <Button
@@ -488,32 +469,32 @@ export function DealsManagementSection({ onBackToMenu }: DealsManagementSectionP
                   variant="ghost"
                   size="sm"
                   onClick={resetForm}
-                  className="text-xs text-brand-muted hover:text-brand-slate"
+                  className="text-xs text-ink-muted hover:text-ink"
                 >
-                  <X className="w-3.5 h-3.5 mr-1" /> Reset Form
+                  <X className="w-3.5 h-3.5 mr-1" /> Start over
                 </Button>
               )}
             </div>
 
-            {/* Deal Group / Category Selection */}
+            {/* Group Selection */}
             <div>
               <div className="flex items-center justify-between mb-1.5">
-                <label className="text-xs font-medium text-brand-slate flex items-center gap-1">
-                  <Tag className="w-3.5 h-3.5 text-amber-500" /> Deal Group / Category
+                <label className="text-xs font-medium text-ink flex items-center gap-1">
+                  <Tag className="w-3.5 h-3.5 text-warning" /> Group
                 </label>
                 <button
                   type="button"
                   onClick={() => setManageGroupsModalOpen(true)}
-                  className="text-xs text-amber-600 hover:text-amber-700 font-semibold flex items-center gap-1 bg-amber-50 dark:bg-amber-900/20 px-2.5 py-1 rounded-lg border border-amber-200 dark:border-amber-800 transition-colors"
+                  className="inline-flex min-h-11 items-center gap-1 rounded-lg px-2 text-sm font-semibold text-accent hover:bg-accent-soft focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent sm:min-h-9"
                 >
-                  <FolderEdit className="w-3.5 h-3.5" /> Manage Groups
+                  <FolderEdit className="w-3.5 h-3.5" /> Manage groups
                 </button>
               </div>
 
               <select
                 value={groupName}
                 onChange={(e) => setGroupName(e.target.value)}
-                className="w-full px-3 py-2.5 rounded-xl bg-brand-bg-surface border border-brand-border text-brand-slate text-sm font-medium focus:outline-none focus:ring-2 focus:ring-amber-500/20 focus:border-amber-500"
+                className="w-full px-3 py-2.5 rounded-xl bg-paper border border-line text-ink text-sm font-medium focus:outline-none focus:ring-2 focus:ring-accent/30 focus:border-accent"
               >
                 {existingGroups.map((g) => (
                   <option key={g} value={g}>
@@ -523,33 +504,33 @@ export function DealsManagementSection({ onBackToMenu }: DealsManagementSectionP
               </select>
             </div>
 
-            {/* Deal Title */}
+            {/* Name */}
             <div>
-              <label className="block text-xs font-medium text-brand-slate mb-1">
-                Deal Title <span className="text-brand-rose-500">*</span>
+              <label className="block text-xs font-medium text-ink mb-1">
+                Name <span className="text-danger">*</span>
               </label>
               <input
                 type="text"
                 placeholder="e.g. Midnight Deal 1, Family Feast Combo"
                 value={dealName}
                 onChange={(e) => setDealName(e.target.value)}
-                className="w-full px-3.5 py-2.5 rounded-xl bg-brand-bg-surface border border-brand-border text-brand-slate text-sm focus:outline-none focus:ring-2 focus:ring-amber-500/20 focus:border-amber-500"
+                className="w-full px-3.5 py-2.5 rounded-xl bg-paper border border-line text-ink text-sm focus:outline-none focus:ring-2 focus:ring-accent/30 focus:border-accent"
                 required
               />
             </div>
 
             {/* Deal Picture */}
             <div>
-              <label className="block text-xs font-medium text-brand-slate mb-1">Picture</label>
+              <label className="block text-xs font-medium text-ink mb-1">Picture</label>
               <div className="flex items-center gap-3">
                 {shownImage ? (
                   <img
                     src={shownImage}
                     alt="Deal picture"
-                    className="w-20 h-20 rounded-xl object-cover border border-brand-border shrink-0"
+                    className="w-20 h-20 rounded-xl object-cover border border-line shrink-0"
                   />
                 ) : (
-                  <div className="w-20 h-20 rounded-xl border border-dashed border-brand-border bg-brand-bg-surface flex items-center justify-center shrink-0 text-brand-muted">
+                  <div className="w-20 h-20 rounded-xl border border-dashed border-line bg-paper flex items-center justify-center shrink-0 text-ink-muted">
                     <ImagePlus className="w-6 h-6" />
                   </div>
                 )}
@@ -576,15 +557,15 @@ export function DealsManagementSection({ onBackToMenu }: DealsManagementSectionP
                       <button
                         type="button"
                         onClick={clearImage}
-                        className="text-xs text-rose-600 hover:underline font-semibold flex items-center gap-0.5 cursor-pointer"
+                        className="text-xs text-danger hover:underline font-semibold flex items-center gap-0.5 cursor-pointer"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
                         Remove
                       </button>
                     )}
                   </div>
-                  <p className="text-[11px] text-brand-muted">JPG, PNG or WebP. It is resized automatically and shown on your web menu.</p>
-                  {imageError && <p className="text-[11px] text-rose-600" role="alert">{imageError}</p>}
+                  <p className="text-xs text-ink-muted">JPG, PNG or WebP. It is resized automatically and shown on your web menu.</p>
+                  {imageError && <p className="text-xs text-danger" role="alert">{imageError}</p>}
                 </div>
               </div>
             </div>
@@ -592,8 +573,8 @@ export function DealsManagementSection({ onBackToMenu }: DealsManagementSectionP
             {/* Included Items Picker */}
             <div>
               <div className="flex items-center justify-between mb-1.5">
-                <label className="text-xs font-medium text-brand-slate flex items-center gap-1">
-                  <Package className="w-3.5 h-3.5 text-amber-500" /> Bundled Menu Items <span className="text-brand-rose-500">*</span>
+                <label className="text-xs font-medium text-ink flex items-center gap-1">
+                  <Package className="w-3.5 h-3.5 text-warning" /> Dishes in this deal <span className="text-danger">*</span>
                 </label>
                 <div className="relative">
                   <Button
@@ -601,21 +582,21 @@ export function DealsManagementSection({ onBackToMenu }: DealsManagementSectionP
                     variant="outline"
                     size="sm"
                     onClick={() => setShowItemPicker(!showItemPicker)}
-                    className="h-7 text-xs border-amber-500/30 text-amber-600 hover:bg-amber-500/10 font-semibold"
+                    className="h-7 text-xs border-accent/30 text-warning hover:bg-accent-strong/10 font-semibold"
                   >
-                    <Plus className="w-3.5 h-3.5 mr-1" /> Add Item to Deal
+                    <Plus className="w-3.5 h-3.5 mr-1" /> Add item to deal
                   </Button>
 
                   {/* Dropdown Item Selector */}
                   {showItemPicker && (
                     <div
                       ref={itemPickerRef}
-                      className="absolute right-0 top-full mt-1.5 z-50 w-80 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-2xl p-3 space-y-2 animate-in fade-in zoom-in-95"
+                      className="absolute right-0 top-full mt-1.5 z-50 w-80 bg-paper border border-line rounded-2xl shadow-raised p-3 space-y-2 animate-in fade-in zoom-in-95"
                     >
-                      <div className="flex items-center justify-between pb-2 border-b border-slate-100 dark:border-slate-800">
-                        <span className="text-xs font-bold text-slate-800 dark:text-slate-200">Select Menu Items (Click multiple)</span>
-                        <button type="button" onClick={() => setShowItemPicker(false)} className="p-1 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg">
-                          <X className="w-4 h-4 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200" />
+                      <div className="flex items-center justify-between pb-2 border-b border-line">
+                        <span className="text-xs font-bold text-ink">Select Menu Items (Click multiple)</span>
+                        <button type="button" onClick={() => setShowItemPicker(false)} className="p-1 hover:bg-counter rounded-lg">
+                          <X className="w-4 h-4 text-ink-subtle hover:text-ink" />
                         </button>
                       </div>
                       <input
@@ -623,11 +604,11 @@ export function DealsManagementSection({ onBackToMenu }: DealsManagementSectionP
                         placeholder="Search item..."
                         value={itemPickerQuery}
                         onChange={(e) => setItemPickerQuery(e.target.value)}
-                        className="w-full px-3 py-1.5 text-xs rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100 focus:outline-none"
+                        className="w-full px-3 py-1.5 text-xs rounded-xl bg-counter border border-line text-ink focus:outline-none"
                       />
                       <div className="max-h-60 overflow-y-auto space-y-1.5 pr-0.5">
                         {availableCatalogItemsForPicker.length === 0 ? (
-                          <p className="text-xs text-slate-400 p-3 text-center">No menu items found.</p>
+                          <p className="text-xs text-ink-subtle p-3 text-center">No menu items found.</p>
                         ) : (
                           availableCatalogItemsForPicker.map((item) => {
                             const variants = item.aiDetails?.variants || (item as any).variants || [];
@@ -639,12 +620,12 @@ export function DealsManagementSection({ onBackToMenu }: DealsManagementSectionP
                             return (
                               <div
                                 key={item.id}
-                                className="w-full p-2.5 rounded-xl text-xs border border-slate-100 dark:border-slate-800/80 bg-slate-50/50 dark:bg-slate-800/40 space-y-2"
+                                className="w-full p-2.5 rounded-xl text-xs border border-line bg-counter space-y-2"
                               >
                                 <div className="flex items-center justify-between gap-2">
                                   <div className="truncate pr-1">
-                                    <p className="font-semibold text-slate-800 dark:text-slate-100 truncate">{item.name}</p>
-                                    <p className="text-[10px] text-slate-400 font-mono">Base: {formatPKR(item.price)}</p>
+                                    <p className="font-semibold text-ink truncate">{item.name}</p>
+                                    <p className="text-xs text-ink-subtle ">Base: {formatPKR(item.price)}</p>
                                   </div>
 
                                   {!hasVariants && (
@@ -652,10 +633,10 @@ export function DealsManagementSection({ onBackToMenu }: DealsManagementSectionP
                                       type="button"
                                       onClick={() => handleAddItemToDeal(item.id)}
                                       className={cn(
-                                        "px-2.5 py-1 rounded-lg font-medium text-[11px] flex items-center gap-1 transition-all cursor-pointer",
+                                        "px-2.5 py-1 rounded-lg font-medium text-xs flex items-center gap-1 transition-colors cursor-pointer",
                                         existingBase
-                                          ? "bg-amber-500 text-white font-bold shadow-sm"
-                                          : "bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-amber-500 hover:text-white"
+                                          ? "bg-accent text-white font-bold shadow-sm"
+                                          : "bg-counter text-ink hover:bg-accent-strong hover:text-white"
                                       )}
                                     >
                                       {existingBase ? (
@@ -673,8 +654,8 @@ export function DealsManagementSection({ onBackToMenu }: DealsManagementSectionP
 
                                 {/* Variation / Size Option Chips */}
                                 {hasVariants && (
-                                  <div className="pt-1.5 border-t border-slate-200/60 dark:border-slate-700/60">
-                                    <div className="text-[10px] font-semibold text-amber-600 dark:text-amber-400 mb-1 flex items-center gap-1">
+                                  <div className="pt-1.5 border-t border-line">
+                                    <div className="text-xs font-semibold text-warning mb-1 flex items-center gap-1">
                                       <Layers className="w-3 h-3" />
                                       <span>Choose Size / Variation:</span>
                                     </div>
@@ -690,18 +671,18 @@ export function DealsManagementSection({ onBackToMenu }: DealsManagementSectionP
                                             type="button"
                                             onClick={() => handleAddItemToDeal(item.id, v.name, vPrice)}
                                             className={cn(
-                                              "px-2 py-1 rounded-lg text-[10px] font-medium border flex items-center gap-1 transition-all cursor-pointer",
+                                              "px-2 py-1 rounded-lg text-xs font-medium border flex items-center gap-1 transition-colors cursor-pointer",
                                               existingVar
-                                                ? "bg-amber-500 text-white border-amber-600 font-bold shadow-sm"
-                                                : "bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:border-amber-400 hover:bg-amber-50 dark:hover:bg-amber-950/40"
+                                                ? "bg-accent text-white border-accent font-bold shadow-sm"
+                                                : "bg-paper text-ink border-line hover:border-line-strong hover:bg-warning-soft"
                                             )}
                                           >
                                             <span>{v.name}</span>
-                                            <span className="font-mono text-[9px] opacity-80">
+                                            <span className="text-xs opacity-80">
                                               ({formatPKR(vPrice)})
                                             </span>
                                             {existingVar ? (
-                                              <span className="ml-0.5 bg-black/25 rounded px-1 text-[9px] font-bold">
+                                              <span className="ml-0.5 bg-black/25 rounded px-1 text-xs font-bold">
                                                 {existingVar.quantity}x
                                               </span>
                                             ) : (
@@ -724,11 +705,11 @@ export function DealsManagementSection({ onBackToMenu }: DealsManagementSectionP
               </div>
 
               {/* Selected Items List */}
-              <div className="space-y-2 min-h-[90px] p-3 rounded-xl bg-brand-bg-surface border border-brand-border/60">
+              <div className="space-y-2 min-h-[90px] p-3 rounded-xl bg-paper border border-line/60">
                 {selectedItems.length === 0 ? (
                   <div className="text-center py-4">
-                    <p className="text-xs text-brand-muted">No items attached yet.</p>
-                    <p className="text-[11px] text-brand-muted/70 mt-0.5">Click "+ Add Item to Deal" above to build your combo bundle.</p>
+                    <p className="text-xs text-ink-muted">No items attached yet.</p>
+                    <p className="text-xs text-ink-muted/70 mt-0.5">Use "Add item to deal" to choose the dishes in this deal.</p>
                   </div>
                 ) : (
                   selectedItems.map((item, index) => {
@@ -739,11 +720,11 @@ export function DealsManagementSection({ onBackToMenu }: DealsManagementSectionP
                     return (
                       <div
                         key={`${item.menu_item_id}_${item.special_instructions || ''}_${index}`}
-                        className="flex flex-col sm:flex-row sm:items-center justify-between p-2.5 rounded-xl bg-brand-bg-card border border-brand-border/40 text-xs gap-2"
+                        className="flex flex-col sm:flex-row sm:items-center justify-between p-2.5 rounded-xl bg-paper border border-line/40 text-xs gap-2"
                       >
                         <div className="flex items-center gap-2 min-w-0 flex-wrap">
-                          <Package className="w-3.5 h-3.5 text-amber-500 shrink-0" />
-                          <span className="font-semibold text-brand-slate truncate">
+                          <Package className="w-3.5 h-3.5 text-warning shrink-0" />
+                          <span className="font-semibold text-ink truncate">
                             {catalogItem?.name || item.name?.replace(/\s*\([^)]+\)$/, '') || item.name}
                           </span>
 
@@ -752,7 +733,7 @@ export function DealsManagementSection({ onBackToMenu }: DealsManagementSectionP
                             <select
                               value={item.special_instructions || ''}
                               onChange={(e) => handleVariantChange(index, e.target.value)}
-                              className="text-[10px] py-0.5 px-2 rounded-lg bg-amber-500/10 text-amber-700 dark:text-amber-300 border border-amber-500/30 font-bold cursor-pointer focus:outline-none"
+                              className="text-xs py-0.5 px-2 rounded-lg bg-accent/10 text-warning border border-accent/30 font-bold cursor-pointer focus:outline-none"
                             >
                               <option value="">Choose Size / Variant</option>
                               {variants.map((v: any) => (
@@ -762,33 +743,33 @@ export function DealsManagementSection({ onBackToMenu }: DealsManagementSectionP
                               ))}
                             </select>
                           ) : item.special_instructions ? (
-                            <span className="px-1.5 py-0.5 rounded-md bg-amber-500/10 text-amber-700 dark:text-amber-300 border border-amber-500/20 text-[10px] font-bold">
+                            <span className="px-1.5 py-0.5 rounded-md bg-accent/10 text-warning border border-accent/30 text-xs font-bold">
                               {item.special_instructions}
                             </span>
                           ) : null}
 
-                          <span className="text-[10px] text-brand-muted font-mono shrink-0">
+                          <span className="text-xs text-ink-muted shrink-0">
                             {formatPKR(item.price || catalogItem?.price || 0)}
                           </span>
                         </div>
 
                         <div className="flex items-center gap-3 shrink-0 self-end sm:self-auto">
                           {/* Quantity Counter */}
-                          <div className="flex items-center border border-brand-border rounded-md bg-brand-bg-surface">
+                          <div className="flex items-center border border-line rounded-md bg-paper">
                             <button
                               type="button"
                               onClick={() => handleQuantityChange(index, -1)}
-                              className="px-2 py-0.5 text-brand-slate hover:bg-brand-border/40 rounded-l text-xs font-bold"
+                              className="px-2 py-0.5 text-ink hover:bg-line/40 rounded-l text-xs font-bold"
                             >
                               -
                             </button>
-                            <span className="px-2.5 py-0.5 text-xs font-bold text-brand-slate min-w-[24px] text-center">
+                            <span className="px-2.5 py-0.5 text-xs font-bold text-ink min-w-[24px] text-center">
                               {item.quantity}
                             </span>
                             <button
                               type="button"
                               onClick={() => handleQuantityChange(index, 1)}
-                              className="px-2 py-0.5 text-brand-slate hover:bg-brand-border/40 rounded-r text-xs font-bold"
+                              className="px-2 py-0.5 text-ink hover:bg-line/40 rounded-r text-xs font-bold"
                             >
                               +
                             </button>
@@ -797,7 +778,7 @@ export function DealsManagementSection({ onBackToMenu }: DealsManagementSectionP
                           <button
                             type="button"
                             onClick={() => handleRemoveItem(index)}
-                            className="p-1 text-brand-muted hover:text-brand-rose-500 hover:bg-brand-rose-500/10 rounded transition-colors"
+                            className="p-1 text-ink-muted hover:text-danger hover:bg-danger/10 rounded transition-colors"
                             title="Remove item"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
@@ -813,8 +794,8 @@ export function DealsManagementSection({ onBackToMenu }: DealsManagementSectionP
             {/* Pricing Section (Selling Price vs Struck-through Price) */}
             <div className="grid grid-cols-2 gap-4">
               <div>
-                <label className="block text-xs font-medium text-brand-slate mb-1">
-                  Deal Price (PKR) <span className="text-brand-rose-500">*</span>
+                <label className="block text-xs font-medium text-ink mb-1">
+                  Deal price (PKR) <span className="text-danger">*</span>
                 </label>
                 <input
                   type="number"
@@ -822,14 +803,14 @@ export function DealsManagementSection({ onBackToMenu }: DealsManagementSectionP
                   placeholder="699"
                   value={price}
                   onChange={(e) => setPrice(e.target.value)}
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-brand-bg-surface border border-brand-border text-brand-slate text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-amber-500/20 focus:border-amber-500"
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-paper border border-line text-ink text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-accent/30 focus:border-accent"
                   required
                 />
               </div>
 
               <div>
-                <label className="block text-xs font-medium text-brand-slate mb-1">
-                  Original Price (Optional)
+                <label className="block text-xs font-medium text-ink mb-1">
+                  Price without the deal (optional)
                 </label>
                 <input
                   type="number"
@@ -837,21 +818,21 @@ export function DealsManagementSection({ onBackToMenu }: DealsManagementSectionP
                   placeholder={calcOriginalPrice ? calcOriginalPrice.toString() : '950'}
                   value={originalPrice}
                   onChange={(e) => setOriginalPrice(e.target.value)}
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-brand-bg-surface border border-brand-border text-brand-slate text-sm focus:outline-none focus:ring-2 focus:ring-amber-500/20 focus:border-amber-500"
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-paper border border-line text-ink text-sm focus:outline-none focus:ring-2 focus:ring-accent/30 focus:border-accent"
                 />
               </div>
             </div>
 
             {/* Savings Badge Auto-Preview */}
             {numPrice > 0 && (
-              <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-between text-xs">
-                <span className="text-brand-slate">Customer Pricing Summary:</span>
-                <span className="font-semibold text-emerald-600 flex items-center gap-1">
+              <div className="p-3 rounded-xl bg-accent/10 border border-accent/30 flex items-center justify-between text-xs">
+                <span className="text-ink">Customer Pricing Summary:</span>
+                <span className="font-semibold text-accent-strong flex items-center gap-1">
                   {numOrigPrice > numPrice ? (
                     <>
-                      <span className="line-through text-brand-muted">{formatPKR(numOrigPrice)}</span>
-                      <span>👉 {formatPKR(numPrice)}</span>
-                      {savings > 0 && <span className="ml-1 bg-emerald-500 text-white text-[10px] px-1.5 py-0.5 rounded font-bold">Save {formatPKR(savings)}</span>}
+                      <span className="line-through text-ink-muted">{formatPKR(numOrigPrice)}</span>
+                      <span>{formatPKR(numPrice)}</span>
+                      {savings > 0 && <span className="ml-1 bg-accent text-white text-xs px-1.5 py-0.5 rounded font-bold">Save {formatPKR(savings)}</span>}
                     </>
                   ) : (
                     <span>{formatPKR(numPrice)}</span>
@@ -862,37 +843,37 @@ export function DealsManagementSection({ onBackToMenu }: DealsManagementSectionP
 
             {/* AI Aliases / Keywords */}
             <div>
-              <label className="block text-xs font-medium text-brand-slate mb-1">
-                WhatsApp AI Keywords (Comma separated)
+              <label className="block text-xs font-medium text-ink mb-1">
+                Words customers use for it
               </label>
               <input
                 type="text"
                 placeholder="e.g. deal 1, midnight deal, zinger combo"
                 value={aiAliases}
                 onChange={(e) => setAiAliases(e.target.value)}
-                className="w-full px-3.5 py-2 rounded-xl bg-brand-bg-surface border border-brand-border text-brand-slate text-xs focus:outline-none focus:ring-2 focus:ring-amber-500/20 focus:border-amber-500"
+                className="w-full px-3.5 py-2 rounded-xl bg-paper border border-line text-ink text-xs focus:outline-none focus:ring-2 focus:ring-accent/30 focus:border-accent"
               />
-              <p className="text-[11px] text-brand-muted mt-1">Helps WhatsApp AI recognize customer phrasing for this deal.</p>
+              <p className="text-xs text-ink-muted mt-1">Separate them with commas. The WhatsApp assistant uses them to recognise this deal.</p>
             </div>
 
             {/* Availability Switch */}
             <div className="flex items-center justify-between pt-2">
-              <span className="text-xs font-medium text-brand-slate">Deal Status (Active & Orderable)</span>
-              <Switch checked={isAvailable} onCheckedChange={setIsAvailable} />
+              <span className="text-xs font-medium text-ink">Available to order</span>
+              <Switch checked={isAvailable} onCheckedChange={setIsAvailable} aria-label="Deal available to order" className="relative before:absolute before:-inset-y-2.5 before:inset-x-0 before:content-['']" />
             </div>
 
             {/* Submit Button */}
             <Button
               type="submit"
               disabled={isCreating || isUpdating}
-              className="w-full py-2.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-white font-medium text-sm shadow-md shadow-amber-500/20 flex items-center justify-center gap-2"
+              className="w-full py-2.5 rounded-xl bg-accent hover:bg-accent-strong text-white font-medium text-sm shadow-md flex items-center justify-center gap-2"
             >
               {isCreating || isUpdating ? (
                 <Loader2 className="w-4 h-4 animate-spin" />
               ) : (
                 <>
                   <Check className="w-4 h-4" />
-                  {editingDeal ? 'Update Deal Offer' : 'Save & Publish Deal'}
+                  {editingDeal ? 'Update deal offer' : 'Save & publish deal'}
                 </>
               )}
             </Button>
@@ -900,21 +881,20 @@ export function DealsManagementSection({ onBackToMenu }: DealsManagementSectionP
         </div>
 
         {/* RIGHT COLUMN: Created Deals & Groups Panel (7 Cols) */}
-        <div className="lg:col-span-7 bg-brand-bg-card rounded-2xl border border-brand-border p-6 shadow-sm space-y-5">
+        <div className="lg:col-span-7 bg-paper rounded-2xl border border-line p-6 shadow-sm space-y-5">
           {/* Top Bar Filter & Search */}
-          <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 pb-3 border-b border-brand-border/40">
-            <div className="flex items-center gap-2 overflow-x-auto pb-1 max-w-full">
+          <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 pb-3 border-b border-line/40">
+            <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
                 onClick={() => setSelectedGroupFilter('all')}
+                aria-pressed={selectedGroupFilter === 'all'}
                 className={cn(
-                  'px-3 py-1.5 rounded-xl text-xs font-medium transition-all whitespace-nowrap',
-                  selectedGroupFilter === 'all'
-                    ? 'bg-amber-500 text-white font-semibold shadow-sm'
-                    : 'bg-brand-bg-surface text-brand-muted hover:text-brand-slate border border-brand-border/60'
+                  'inline-flex min-h-11 shrink-0 items-center whitespace-nowrap rounded-lg border px-3 text-sm font-medium transition-colors sm:min-h-9',
+                  selectedGroupFilter === 'all' ? 'border-ink bg-ink text-paper' : 'border-line bg-paper text-ink hover:bg-counter'
                 )}
               >
-                All Groups ({deals.length})
+                All ({deals.length})
               </button>
               {existingGroups.map((group) => {
                 const count = deals.filter((d) => (d.group_name || 'Special Deals') === group).length;
@@ -923,11 +903,10 @@ export function DealsManagementSection({ onBackToMenu }: DealsManagementSectionP
                     type="button"
                     key={group}
                     onClick={() => setSelectedGroupFilter(group)}
+                    aria-pressed={selectedGroupFilter === group}
                     className={cn(
-                      'px-3 py-1.5 rounded-xl text-xs font-medium transition-all whitespace-nowrap',
-                      selectedGroupFilter === group
-                        ? 'bg-amber-500 text-white font-semibold shadow-sm'
-                        : 'bg-brand-bg-surface text-brand-muted hover:text-brand-slate border border-brand-border/60'
+                      'inline-flex min-h-11 shrink-0 items-center whitespace-nowrap rounded-lg border px-3 text-sm font-medium transition-colors sm:min-h-9',
+                      selectedGroupFilter === group ? 'border-ink bg-ink text-paper' : 'border-line bg-paper text-ink hover:bg-counter'
                     )}
                   >
                     {group} ({count})
@@ -939,25 +918,25 @@ export function DealsManagementSection({ onBackToMenu }: DealsManagementSectionP
             <SearchInput
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search deals..."
+              placeholder="Search deals"
               className="w-full sm:w-48 text-xs"
             />
           </div>
 
           {/* Select All & Bulk Action Bar */}
           {filteredDeals.length > 0 && (
-            <div className="flex items-center justify-between p-3 rounded-xl bg-amber-500/10 border border-amber-500/20 text-xs">
-              <label className="flex items-center gap-2 font-medium text-brand-slate cursor-pointer select-none">
+            <div className="flex min-h-11 items-center justify-between gap-2 border-b border-line text-sm text-ink-muted">
+              <label className="flex min-h-11 cursor-pointer select-none items-center gap-3">
                 <input
                   type="checkbox"
                   checked={isAllSelected}
                   onChange={handleToggleSelectAll}
-                  className="w-4 h-4 rounded border-brand-border text-amber-600 focus:ring-amber-500/20 cursor-pointer"
+                  className="h-5 w-5 cursor-pointer rounded border-line-strong text-accent focus:ring-accent"
                 />
                 <span>
                   {selectedDealIds.length > 0
                     ? `Selected ${selectedDealIds.length} of ${filteredDeals.length} deals`
-                    : `Select All Deals (${filteredDeals.length})`}
+                    : `Select all deals (${filteredDeals.length})`}
                 </span>
               </label>
 
@@ -966,7 +945,7 @@ export function DealsManagementSection({ onBackToMenu }: DealsManagementSectionP
                   type="button"
                   onClick={handleBulkDelete}
                   disabled={isBulkDeleting}
-                  className="px-3.5 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 active:scale-95 text-white font-semibold text-xs shadow-md flex items-center gap-1.5 transition-all cursor-pointer disabled:opacity-50"
+                  className="px-3.5 py-1.5 rounded-lg bg-danger hover:bg-danger text-white font-semibold text-xs shadow-md flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
                 >
                   {isBulkDeleting ? (
                     <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -982,19 +961,19 @@ export function DealsManagementSection({ onBackToMenu }: DealsManagementSectionP
           {/* Deals Cards Grid */}
           <div className="space-y-4 max-h-[600px] overflow-y-auto pr-1">
             {isLoading ? (
-              <div className="flex items-center justify-center py-12 text-brand-muted">
-                <Loader2 className="w-6 h-6 animate-spin mr-2 text-amber-500" />
+              <div className="flex items-center justify-center py-12 text-ink-muted">
+                <Loader2 className="w-6 h-6 animate-spin mr-2 text-warning" />
                 <span>Loading active deals...</span>
               </div>
             ) : isError ? (
-              <div className="text-center py-12 border border-rose-200 bg-rose-50/50 dark:bg-rose-950/20 rounded-2xl p-8 space-y-3">
-                <AlertCircle className="w-10 h-10 text-rose-500 mx-auto" />
-                <h3 className="text-sm font-semibold text-rose-700 dark:text-rose-400">
+              <div className="text-center py-12 border border-danger/30 bg-danger-soft/50 rounded-2xl p-8 space-y-3">
+                <AlertCircle className="w-10 h-10 text-danger mx-auto" />
+                <h3 className="text-sm font-semibold text-danger">
                   {(error as any)?.status === 403
                     ? 'Unauthorized: You do not have permission to view deals.'
                     : (error as any)?.message || 'Failed to load deals.'}
                 </h3>
-                <p className="text-xs text-brand-muted">
+                <p className="text-xs text-ink-muted">
                   {(error as any)?.status === 403
                     ? 'Please contact your administrator for access.'
                     : 'There was an error communicating with the server.'}
@@ -1004,17 +983,17 @@ export function DealsManagementSection({ onBackToMenu }: DealsManagementSectionP
                   size="sm"
                   variant="outline"
                   onClick={() => refetch()}
-                  className="text-xs border-rose-300 text-rose-700 hover:bg-rose-100"
+                  className="text-xs border-danger/30 text-danger hover:bg-danger-soft"
                 >
                   Retry
                 </Button>
               </div>
             ) : filteredDeals.length === 0 ? (
-              <div className="text-center py-12 border-2 border-dashed border-brand-border/60 rounded-2xl p-8">
-                <Flame className="w-10 h-10 text-amber-500/40 mx-auto mb-2" />
-                <h3 className="text-sm font-semibold text-brand-slate">No deals found</h3>
-                <p className="text-xs text-brand-muted mt-1">
-                  Create your first combo deal offer using the form on the left.
+              <div className="text-center py-12 border-2 border-dashed border-line/60 rounded-2xl p-8">
+                <Package className="w-8 h-8 text-ink-subtle mx-auto mb-2" aria-hidden="true" />
+                <h3 className="text-sm font-semibold text-ink">No deals yet</h3>
+                <p className="text-xs text-ink-muted mt-1">
+                  Create your first deal with the form. A deal is several dishes sold together at one price.
                 </p>
               </div>
             ) : (
@@ -1024,18 +1003,20 @@ export function DealsManagementSection({ onBackToMenu }: DealsManagementSectionP
                   <div
                     key={deal.id}
                     className={cn(
-                      'p-4 rounded-2xl border transition-all duration-200 space-y-3 relative group',
+                      'p-4 rounded-2xl border transition-colors duration-200 space-y-3 relative group',
                       deal.is_available
-                        ? 'bg-brand-bg-card border-brand-border hover:border-amber-500/40 shadow-sm'
-                        : 'bg-brand-bg-surface/50 border-brand-border/40 opacity-60'
+                        ? 'bg-paper border-line hover:border-line-strong shadow-sm'
+                        : 'bg-paper/50 border-line/40 opacity-60'
                     )}
                   >
                     {/* Header Row */}
-                    <div className="flex items-start justify-between gap-3">
-                      <div className="flex items-center gap-3">
+                    <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1">
+                      <div className="flex min-w-[12rem] flex-1 items-start gap-3">
+                        <label className="-m-3 flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center">
                         <input
                           type="checkbox"
                           checked={isSelected}
+                          aria-label={`Select ${deal.name}`}
                           onChange={(e) => {
                             if (e.target.checked) {
                               setSelectedDealIds([...selectedDealIds, deal.id]);
@@ -1043,33 +1024,36 @@ export function DealsManagementSection({ onBackToMenu }: DealsManagementSectionP
                               setSelectedDealIds(selectedDealIds.filter((id) => id !== deal.id));
                             }
                           }}
-                          className="w-4 h-4 rounded border-brand-border text-amber-500 focus:ring-amber-500/20 cursor-pointer"
+                          className="h-5 w-5 shrink-0 cursor-pointer rounded border-line-strong text-accent focus:ring-accent"
                         />
-                        <div>
-                          <div className="flex items-center gap-2">
-                            <span className="text-xs font-semibold px-2 py-0.5 rounded-full bg-amber-500/10 text-amber-600 border border-amber-500/20">
+                        </label>
+                        <div className="min-w-0">
+                          <div className="flex flex-col-reverse items-start">
+                            <span className="text-sm text-ink-muted">
                               {deal.group_name || 'Special Deals'}
                             </span>
-                            <h3 className="text-sm font-bold text-brand-slate">{deal.name}</h3>
+                            <h3 className="text-sm font-bold text-ink">{deal.name}</h3>
                           </div>
                           {deal.description && (
-                            <p className="text-xs text-brand-muted mt-0.5">{deal.description}</p>
+                            <p className="text-xs text-ink-muted mt-0.5">{deal.description}</p>
                           )}
                         </div>
                       </div>
 
                       {/* Status Toggle & Actions */}
-                      <div className="flex items-center gap-2 shrink-0">
+                      <div className="ml-auto flex shrink-0 items-center gap-1">
                         <Switch
                           checked={deal.is_available}
                           onCheckedChange={() => toggleAvailability(deal.id)}
+                          aria-label={`${deal.name} available to order`}
+                          className="relative before:absolute before:-inset-y-2.5 before:inset-x-0 before:content-['']"
                         />
                         <Button
                           variant="ghost"
                           size="sm"
                           aria-label={`Edit ${deal.name}`}
                           onClick={() => handleEdit(deal)}
-                          className="h-8 w-8 p-0 text-brand-muted hover:text-amber-500 hover:bg-amber-500/10"
+                          className="h-11 w-11 p-0 text-ink-muted hover:bg-counter hover:text-ink sm:h-9 sm:w-9"
                         >
                           <Edit className="w-4 h-4" />
                         </Button>
@@ -1078,7 +1062,8 @@ export function DealsManagementSection({ onBackToMenu }: DealsManagementSectionP
                           size="sm"
                           onClick={() => handleDeleteSingle(deal)}
                           disabled={deletingDealId === deal.id}
-                          className="h-8 w-8 p-0 text-brand-muted hover:text-brand-rose-500 hover:bg-brand-rose-500/10"
+                          aria-label={`Delete ${deal.name}`}
+                          className="h-11 w-11 p-0 text-ink-muted hover:bg-danger-soft hover:text-danger sm:h-9 sm:w-9"
                         >
                           {deletingDealId === deal.id ? <Loader2 className="w-4 h-4 animate-spin" /> : <Trash2 className="w-4 h-4" />}
                         </Button>
@@ -1086,23 +1071,23 @@ export function DealsManagementSection({ onBackToMenu }: DealsManagementSectionP
                     </div>
 
                     {/* Pricing & Savings Row */}
-                    <div className="flex items-center justify-between pt-2 border-t border-brand-border/40 text-xs">
-                      <div className="flex items-center gap-2">
-                        <span className="text-base font-bold text-brand-slate">{formatPKR(deal.price)}</span>
+                    <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-t border-line pt-2 text-sm">
+                      <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                        <span className="whitespace-nowrap text-base font-bold tabular-nums text-ink">{formatPKR(deal.price)}</span>
                         {deal.original_price && deal.original_price > deal.price && (
-                          <span className="line-through text-brand-muted font-medium">
+                          <span className="whitespace-nowrap tabular-nums text-ink-muted line-through">
                             {formatPKR(deal.original_price)}
                           </span>
                         )}
                         {deal.savings && deal.savings > 0 ? (
-                          <span className="bg-emerald-500/15 text-emerald-600 font-bold px-2 py-0.5 rounded-md text-[11px]">
+                          <span className="whitespace-nowrap text-sm font-semibold text-success">
                             Save {formatPKR(deal.savings)}
                           </span>
                         ) : null}
                       </div>
 
-                      <div className="text-[11px] text-brand-muted font-medium">
-                        {deal.items.length} items bundled
+                      <div className="text-sm text-ink-muted">
+                        {deal.items.length} {deal.items.length === 1 ? 'dish' : 'dishes'}
                       </div>
                     </div>
 
@@ -1111,7 +1096,7 @@ export function DealsManagementSection({ onBackToMenu }: DealsManagementSectionP
                       {deal.items.map((i) => (
                         <span
                           key={i.id || i.menu_item_id}
-                          className="text-[11px] px-2 py-1 rounded-lg bg-brand-bg-surface text-brand-slate border border-brand-border/60 font-medium"
+                          className="text-xs px-2 py-1 rounded-lg bg-paper text-ink border border-line/60 font-medium"
                         >
                           {i.quantity}x {i.name || 'Item'}
                           {i.special_instructions && !i.name?.includes(`(${i.special_instructions})`)

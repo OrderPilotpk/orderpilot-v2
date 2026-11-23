@@ -318,26 +318,8 @@ export function Sidebar() {
                                   />
                                   <span>{item.label}</span>
                                 </div>
-                                {item.label === 'WhatsApp' && (
-                                  <div className="flex items-center gap-1.5">
-                                    <span
-                                      className={cn(
-                                        'w-1.5 h-1.5 rounded-full',
-                                        isActive ? 'bg-accent' : 'bg-accent'
-                                      )}
-                                    />
-                                    <span
-                                      className={cn(
-                                        'text-[10px] font-semibold px-2 py-0.5 rounded-full',
-                                        isActive
-                                          ? 'bg-paper/20 text-white'
-                                          : 'bg-accent-soft text-accent-strong border border-line'
-                                      )}
-                                    >
-                                      12
-                                    </span>
-                                  </div>
-                                )}
+                                {/* No unread badge here: the old one was a hard-coded "12" and a dot that never changed. The inbox
+                                    itself shows the real unread counts per chat. */}
                               </>
                             )}
                           </NavLink>

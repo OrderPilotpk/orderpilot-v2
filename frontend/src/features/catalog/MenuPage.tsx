@@ -1,5 +1,6 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo, useId } from 'react';
 import { toast } from 'sonner';
+import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
 import { useCatalog } from '../../hooks/useCatalog';
 import { MenuItemForm } from './MenuItemForm';
 import { CSVImportDialog } from './CSVImportDialog';
@@ -9,35 +10,10 @@ import { AddOnsManagementModal } from './AddOnsManagementModal';
 import { SearchInput } from '../../components/shared/SearchInput';
 import { Button } from '../../components/ui/button';
 import { Switch } from '../../components/ui/switch';
-import {
-  Table,
-  TableHeader,
-  TableBody,
-  TableRow,
-  TableHead,
-  TableCell,
-} from '../../components/ui/table';
-import { formatPKR } from '../../lib/utils';
+import { formatPKR, cn } from '../../lib/utils';
 import { DealsManagementSection } from './DealsManagementSection';
-import {
-  Plus,
-  Upload,
-  Edit,
-  Trash2,
-  Sparkles,
-  Image as ImageIcon,
-  FileText,
-  FolderPlus,
-  Loader2,
-  Flame,
-  ArrowLeft,
-  ChevronUp,
-  ChevronDown,
-  ChevronsUpDown,
-  AlertTriangle,
-} from 'lucide-react';
+import { Plus, Pencil, Trash2, Loader2, MoreHorizontal, AlertTriangle, FolderTree, ListPlus, Upload, FileText } from 'lucide-react';
 import { MenuItem } from '../../types';
-import { cn } from '../../lib/utils';
 import { ListPagination } from '../../components/shared/ListPagination';
 import { showDeleteUndoToast } from '../../components/shared/DeleteUndoToast';
 
@@ -46,6 +22,51 @@ type SortDir = 'asc' | 'desc';
 
 /** Dishes shown per page: a long menu is shown ten at a time so the page stays quick. */
 export const MENU_PAGE_SIZE = 10;
+
+/** Sort choices, in the words an owner uses. `newest` keeps the API order (created first, newest on top). */
+const SORT_OPTIONS: Array<{ value: string; label: string; key: SortKey | null; dir: SortDir }> = [
+  { value: 'newest', label: 'Newest first', key: null, dir: 'desc' },
+  { value: 'name-asc', label: 'Name A to Z', key: 'name', dir: 'asc' },
+  { value: 'name-desc', label: 'Name Z to A', key: 'name', dir: 'desc' },
+  { value: 'category-asc', label: 'Category', key: 'category', dir: 'asc' },
+  { value: 'price-asc', label: 'Price, low to high', key: 'price', dir: 'asc' },
+  { value: 'price-desc', label: 'Price, high to low', key: 'price', dir: 'desc' },
+  { value: 'stock-asc', label: 'Sold out first', key: 'stock', dir: 'asc' },
+  { value: 'stock-desc', label: 'Available first', key: 'stock', dir: 'desc' },
+];
+
+const variantPrices = (item: MenuItem): number[] =>
+  (item.aiDetails?.variants ?? [])
+    .map((v: any) => Number(v.price_override ?? v.price))
+    .filter((n) => Number.isFinite(n) && n > 0);
+
+const addOnCount = (item: MenuItem): number =>
+  (item.addOns ?? (item as any).add_ons ?? item.aiDetails?.addOns ?? []).length;
+
+/** One quiet line under the dish name: what the owner needs to know at a glance, never a row of pills. */
+export function itemMetaLine(item: MenuItem, showCategory: boolean): string {
+  const parts: string[] = [];
+  if (showCategory && item.categoryName) parts.push(item.categoryName);
+  const sizes = (item.aiDetails?.variants ?? []).length;
+  if (sizes > 0) parts.push(`${sizes} ${sizes === 1 ? 'size' : 'sizes'}`);
+  const addOns = addOnCount(item);
+  if (addOns > 0) parts.push(`${addOns} ${addOns === 1 ? 'add-on' : 'add-ons'}`);
+  if (item.aiDetails?.spiceLevel && item.aiDetails.spiceLevel !== 'none') parts.push(String(item.aiDetails.spiceLevel).replace(/^\w/, (c) => c.toUpperCase()));
+  if (item.aiDetails?.prepTimeMinutes) parts.push(`${item.aiDetails.prepTimeMinutes} min`);
+  return parts.join(' · ');
+}
+
+/** The price shown on a row: the dish price, or "From" the cheapest size when the dish is only sold by size. */
+export function itemPriceText(item: MenuItem): string {
+  const base = Number(item.price);
+  if (base > 0) return formatPKR(base);
+  const sizes = variantPrices(item);
+  if (sizes.length > 0) return `From ${formatPKR(Math.min(...sizes))}`;
+  return 'No price';
+}
+
+const menuItemClass =
+  'flex min-h-11 w-full cursor-pointer items-center gap-2 rounded-lg px-3 text-left text-sm text-ink outline-none hover:bg-counter focus:bg-counter sm:min-h-10';
 
 export function MenuPage() {
   const {
@@ -59,6 +80,7 @@ export function MenuPage() {
     deleteItemAsync,
     bulkDeleteItems,
   } = useCatalog();
+  const ids = useId();
 
   // A dish with no price (and no priced option) cannot be sold: the order would be free.
   const unpricedItems = items.filter(
@@ -75,50 +97,42 @@ export function MenuPage() {
   const [categoryModalOpen, setCategoryModalOpen] = useState(false);
   const [addOnsModalOpen, setAddOnsModalOpen] = useState(false);
 
-  // Sort State — default: newest first (null = API order, which is created_at desc)
+  // Sort state. Default: newest first (null = API order, which is created_at desc)
   const [sortKey, setSortKey] = useState<SortKey | null>(null);
   const [sortDir, setSortDir] = useState<SortDir>('desc');
-
-  const handleSort = (key: SortKey) => {
-    if (sortKey === key) {
-      setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'));
-    } else {
-      setSortKey(key);
-      setSortDir('asc');
-    }
+  const sortValue = SORT_OPTIONS.find((o) => o.key === sortKey && (o.key === null || o.dir === sortDir))?.value ?? 'newest';
+  const chooseSort = (value: string) => {
+    const option = SORT_OPTIONS.find((o) => o.value === value) ?? SORT_OPTIONS[0];
+    setSortKey(option.key);
+    setSortDir(option.dir);
   };
 
-  const SortIcon = ({ col }: { col: SortKey }) => {
-    if (sortKey !== col) return <ChevronsUpDown className="w-3 h-3 opacity-40" />;
-    return sortDir === 'asc'
-      ? <ChevronUp className="w-3 h-3 text-[#16A34A]" />
-      : <ChevronDown className="w-3 h-3 text-[#16A34A]" />;
-  };
-
-  // Deletion & Selection States
+  // Deletion and selection
   const [selectedItemIds, setSelectedItemIds] = useState<string[]>([]);
   const [hiddenItemIds, setHiddenItemIds] = useState<Set<string>>(new Set());
-  const [deletingItemId, setDeletingItemId] = useState<string | null>(null);
-  const [isBulkDeleting, setIsBulkDeleting] = useState(false);
+  const [deletingItemId] = useState<string | null>(null);
+  const [isBulkDeleting] = useState(false);
 
   const showToast = (message: string, type: 'success' | 'error' = 'success') => {
-    if (type === 'success') {
-      toast.success(message);
-    } else {
-      toast.error(message);
-    }
+    if (type === 'success') toast.success(message);
+    else toast.error(message);
   };
 
-  const filteredItems = items.filter((item) => {
-    if (item.is_addon) return false;
-    if (hiddenItemIds.has(item.id)) return false;
-    if (
-      selectedCategory !== 'cat_all' &&
-      item.categoryId !== selectedCategory &&
-      item.categoryName?.toLowerCase() !== categories.find((c) => c.id === selectedCategory)?.name?.toLowerCase()
-    ) {
-      return false;
-    }
+  const dishes = items.filter((item) => !item.is_addon && !hiddenItemIds.has(item.id));
+  const realCategories = categories.filter((c) => c.id !== 'cat_all');
+  const inCategory = (item: MenuItem, categoryId: string) =>
+    item.categoryId === categoryId ||
+    item.categoryName?.toLowerCase() === categories.find((c) => c.id === categoryId)?.name?.toLowerCase();
+  const categoryCounts = useMemo(() => {
+    const counts = new Map<string, number>();
+    realCategories.forEach((c) => counts.set(c.id, dishes.filter((d) => inCategory(d, c.id)).length));
+    return counts;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [items, categories, hiddenItemIds]);
+  const soldOutCount = dishes.filter((d) => !d.isAvailable).length;
+
+  const filteredItems = dishes.filter((item) => {
+    if (selectedCategory !== 'cat_all' && !inCategory(item, selectedCategory)) return false;
     if (!searchQuery) return true;
     const q = searchQuery.toLowerCase();
     return (
@@ -163,13 +177,11 @@ export function MenuPage() {
     setFormOpen(true);
   };
 
-  // Single Item Delete with instant optimistic UI + 10s Undo Toast
+  // Single item delete with instant optimistic UI and a 10 second undo toast
   const handleDeleteSingle = (item: MenuItem) => {
-    // 1. Optimistically hide item immediately
     setHiddenItemIds((prev) => new Set(prev).add(item.id));
     setSelectedItemIds((prev) => prev.filter((id) => id !== item.id));
 
-    // 2. Trigger 10-second countdown undo toaster
     showDeleteUndoToast({
       itemName: item.name,
       itemType: 'Menu item',
@@ -206,13 +218,12 @@ export function MenuPage() {
     setSelectedItemIds([]);
   }, [selectedCategory, searchQuery]);
 
-  // Bulk Item Delete with instant optimistic UI + 10s Undo Toast
+  // Bulk delete with instant optimistic UI and a 10 second undo toast
   const handleBulkDelete = () => {
     const idsToDelete = selectedItemIds.filter((id) => visibleItemIds.includes(id));
     if (idsToDelete.length === 0) return;
     const count = idsToDelete.length;
 
-    // 1. Optimistically hide all selected items immediately
     setHiddenItemIds((prev) => {
       const next = new Set(prev);
       idsToDelete.forEach((id) => next.add(id));
@@ -220,7 +231,6 @@ export function MenuPage() {
     });
     setSelectedItemIds([]);
 
-    // 2. Trigger 10-second countdown undo toaster
     showDeleteUndoToast({
       itemName: `${count} menu items`,
       itemType: 'Selected',
@@ -251,14 +261,11 @@ export function MenuPage() {
   };
 
   const toggleSelectItem = (id: string) => {
-    setSelectedItemIds((prev) =>
-      prev.includes(id) ? prev.filter((i) => i !== id) : [...prev, id]
-    );
+    setSelectedItemIds((prev) => (prev.includes(id) ? prev.filter((i) => i !== id) : [...prev, id]));
   };
 
   // "Select all" means the dishes on this page, so what is deleted is what the owner can see.
-  const allFilteredSelected =
-    pageItemIds.length > 0 && pageItemIds.every((id) => selectedItemIds.includes(id));
+  const allFilteredSelected = pageItemIds.length > 0 && pageItemIds.every((id) => selectedItemIds.includes(id));
 
   const toggleSelectAll = () => {
     if (allFilteredSelected) {
@@ -268,142 +275,104 @@ export function MenuPage() {
     }
   };
 
+  const selectedCategoryName = categories.find((c) => c.id === selectedCategory)?.name;
+  const emptyText =
+    dishes.length === 0
+      ? null
+      : searchQuery
+        ? `No dish matches "${searchQuery}".`
+        : selectedCategory !== 'cat_all'
+          ? `No dishes in ${selectedCategoryName ?? 'this category'} yet.`
+          : 'No dishes to show.';
+
+  const segment =
+    'flex min-h-11 items-center justify-center rounded-lg px-4 text-sm font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent sm:min-h-9';
+  const chip =
+    'inline-flex min-h-11 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border px-3 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent sm:min-h-9';
+
   return (
-    <div className="space-y-6 relative">
-
-      {/* Floating Bulk Action Bar */}
-      {selectedItemIds.length > 0 && (
-        <div className="sticky top-4 z-30 p-3 px-5 rounded-2xl bg-slate-900 text-white shadow-xl flex items-center justify-between gap-4 border border-slate-700 animate-in fade-in slide-in-from-top-3">
-          <div className="flex items-center gap-3">
-            <span className="w-6 h-6 rounded-full bg-[#16A34A]/20 text-[#16A34A] flex items-center justify-center font-bold text-xs">
-              {selectedItemIds.length}
-            </span>
-            <span className="text-xs font-semibold">
-              {selectedItemIds.length} {selectedItemIds.length === 1 ? 'item' : 'items'} selected
-            </span>
-          </div>
-
-          <div className="flex items-center gap-2">
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={() => setSelectedItemIds([])}
-              disabled={isBulkDeleting}
-              className="text-xs bg-slate-800 text-slate-200 border-slate-700 hover:bg-slate-700"
-            >
-              Deselect All
-            </Button>
-            <Button
-              size="sm"
-              onClick={handleBulkDelete}
-              disabled={isBulkDeleting}
-              className="text-xs bg-rose-600 hover:bg-rose-700 text-white font-bold gap-1.5"
-            >
-              {isBulkDeleting ? (
-                <>
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  <span>Deleting...</span>
-                </>
-              ) : (
-                <>
-                  <Trash2 className="w-3.5 h-3.5" />
-                  <span>Delete Selected ({selectedItemIds.length})</span>
-                </>
-              )}
-            </Button>
-          </div>
-        </div>
-      )}
-
-      {/* Page Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900">
-            Menu Catalog
-          </h1>
-
+    <div className="relative space-y-5">
+      {/* Header: what this page is, one primary action, everything else in one menu */}
+      <header className="flex flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0">
+          <h1 className="text-2xl font-bold text-ink sm:text-3xl">Menu</h1>
+          {activeView === 'menu' && !isLoading && dishes.length > 0 && (
+            <p className="mt-1 text-sm text-ink-muted" data-testid="menu-summary">
+              {dishes.length} {dishes.length === 1 ? 'dish' : 'dishes'} in {realCategories.length} {realCategories.length === 1 ? 'category' : 'categories'}
+              {soldOutCount > 0 ? ` · ${soldOutCount} sold out` : ''}
+            </p>
+          )}
         </div>
 
-        <div className="grid grid-cols-2 sm:flex sm:flex-wrap sm:items-center gap-2 sm:gap-2.5 shrink-0 w-full sm:w-auto mt-2 sm:mt-0">
-          {activeView === 'menu' ? (
-            <Button
-              variant="outline"
-              onClick={() => setActiveView('deals')}
-              className="gap-2 border-amber-300/80 bg-amber-50/70 text-amber-900 hover:bg-amber-100 hover:border-amber-400 font-semibold transition-all shadow-xs rounded-xl text-xs sm:text-sm py-2 sm:py-2.5 justify-center sm:justify-start"
-            >
-              <Flame className="w-4 h-4 text-amber-600 fill-amber-500 animate-pulse shrink-0" />
-              <span>Manage Deals</span>
-            </Button>
-          ) : (
-            <Button
-              variant="outline"
-              onClick={() => setActiveView('menu')}
-              className="gap-2 border-slate-200 text-slate-700 hover:bg-slate-50 font-semibold rounded-xl text-xs sm:text-sm py-2 sm:py-2.5 justify-center sm:justify-start"
-            >
-              <ArrowLeft className="w-4 h-4 shrink-0" />
-              <span>Back to Menu Catalog</span>
+        <div className="flex items-center gap-2">
+          <DropdownMenu.Root>
+            <DropdownMenu.Trigger asChild>
+              <Button variant="outline" aria-label="More menu tools" data-testid="menu-more">
+                <MoreHorizontal className="h-4 w-4" aria-hidden="true" />
+                <span className="hidden sm:inline">More</span>
+              </Button>
+            </DropdownMenu.Trigger>
+            <DropdownMenu.Portal>
+              <DropdownMenu.Content
+                align="end"
+                sideOffset={6}
+                className="z-50 w-60 rounded-xl border border-line bg-paper p-1 shadow-raised"
+                data-testid="menu-more-list"
+              >
+                <DropdownMenu.Item className={menuItemClass} onSelect={() => setCategoryModalOpen(true)}>
+                  <FolderTree className="h-4 w-4 text-ink-muted" aria-hidden="true" />
+                  Categories
+                </DropdownMenu.Item>
+                <DropdownMenu.Item className={menuItemClass} onSelect={() => setAddOnsModalOpen(true)}>
+                  <ListPlus className="h-4 w-4 text-ink-muted" aria-hidden="true" />
+                  Add-ons
+                </DropdownMenu.Item>
+                <DropdownMenu.Separator className="my-1 h-px bg-line" />
+                <DropdownMenu.Item className={menuItemClass} onSelect={() => setCsvOpen(true)}>
+                  <Upload className="h-4 w-4 text-ink-muted" aria-hidden="true" />
+                  Import from CSV
+                </DropdownMenu.Item>
+                <DropdownMenu.Item className={menuItemClass} onSelect={() => setShowFlyerSection((open) => !open)}>
+                  <FileText className="h-4 w-4 text-ink-muted" aria-hidden="true" />
+                  {showFlyerSection ? 'Hide menu flyer' : 'Upload a menu flyer'}
+                </DropdownMenu.Item>
+              </DropdownMenu.Content>
+            </DropdownMenu.Portal>
+          </DropdownMenu.Root>
+
+          {activeView === 'menu' && (
+            <Button onClick={handleNew} data-testid="menu-add-item">
+              <Plus className="h-4 w-4" aria-hidden="true" />
+              Add item
             </Button>
           )}
-
-          <Button
-            variant="outline"
-            onClick={() => setCategoryModalOpen(true)}
-            className="gap-2 border-slate-200 text-slate-700 hover:bg-slate-50 rounded-xl font-semibold text-xs sm:text-sm py-2 sm:py-2.5 justify-center sm:justify-start"
-          >
-            <FolderPlus className="w-4 h-4 text-[#16A34A] shrink-0" />
-            <span>Manage Categories</span>
-          </Button>
-
-          <Button
-            variant="outline"
-            onClick={() => setAddOnsModalOpen(true)}
-            className="gap-2 border-emerald-300/80 bg-emerald-50/70 text-emerald-900 hover:bg-emerald-100 hover:border-emerald-400 font-semibold transition-all shadow-xs rounded-xl text-xs sm:text-sm py-2 sm:py-2.5 justify-center sm:justify-start"
-          >
-            <Sparkles className="w-4 h-4 text-[#16A34A] shrink-0" />
-            <span>Manage Add-ons</span>
-          </Button>
-
-          <Button
-            variant="outline"
-            onClick={() => setCsvOpen(true)}
-            className="gap-2 border-slate-200 text-slate-700 hover:bg-slate-50 rounded-xl font-semibold text-xs sm:text-sm py-2 sm:py-2.5 justify-center sm:justify-start"
-          >
-            <Upload className="w-4 h-4 shrink-0" />
-            <span>Import CSV</span>
-          </Button>
-
-          <Button
-            variant="outline"
-            onClick={() => setShowFlyerSection(!showFlyerSection)}
-            className={cn(
-              'gap-2 transition-all rounded-xl font-semibold text-xs sm:text-sm py-2 sm:py-2.5 justify-center sm:justify-start col-span-2 sm:col-span-1',
-              showFlyerSection
-                ? 'bg-slate-900 text-white border-slate-900 hover:bg-slate-800'
-                : 'border-slate-200 text-slate-700 hover:bg-slate-50'
-            )}
-          >
-            <FileText className="w-4 h-4 shrink-0" />
-            <span>Upload Flyer</span>
-          </Button>
-
-          <Button
-            onClick={handleNew}
-            className="col-span-2 sm:col-span-1 gap-1.5 font-semibold bg-[#16A34A] hover:bg-[#15803D] text-white rounded-xl shadow-xs text-xs sm:text-sm py-2.5 justify-center sm:justify-start"
-          >
-            <Plus className="w-4 h-4 shrink-0" />
-            <span>Add Menu Item</span>
-          </Button>
         </div>
+      </header>
+
+      {/* Dishes or deals: one place, two views */}
+      <div role="tablist" aria-label="Menu views" className="inline-flex gap-1 rounded-xl border border-line bg-counter p-1">
+        {(['menu', 'deals'] as const).map((view) => (
+          <button
+            key={view}
+            type="button"
+            role="tab"
+            aria-selected={activeView === view}
+            onClick={() => setActiveView(view)}
+            className={cn(segment, activeView === view ? 'bg-paper text-ink ring-1 ring-line-strong' : 'text-ink-muted hover:text-ink')}
+          >
+            {view === 'menu' ? 'Dishes' : 'Deals'}
+          </button>
+        ))}
       </div>
 
       {unpricedItems.length > 0 && (
-        <div role="alert" className="flex items-start gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
-          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+        <div role="alert" className="flex items-start gap-3 rounded-xl border border-warning/30 bg-warning-soft px-4 py-3 text-sm text-ink">
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-warning" aria-hidden="true" />
           <div>
             <p className="font-semibold">
               {unpricedItems.length} {unpricedItems.length === 1 ? 'item has' : 'items have'} no price
             </p>
-            <p className="text-amber-800">
+            <p className="text-ink-muted">
               The assistant and the storefront will not sell {unpricedItems.length === 1 ? 'it' : 'them'} until a price is set: {unpricedItems.slice(0, 5).map((i) => i.name).join(', ')}
               {unpricedItems.length > 5 ? ` and ${unpricedItems.length - 5} more` : ''}.
             </p>
@@ -411,332 +380,259 @@ export function MenuPage() {
         </div>
       )}
 
-      {/* Menu Flyer Image & Document Uploader - Conditionally visible */}
-      {showFlyerSection && (
-        <MenuFlyerUploader onClose={() => setShowFlyerSection(false)} />
-      )}
+      {showFlyerSection && <MenuFlyerUploader onClose={() => setShowFlyerSection(false)} />}
 
-      {/* Error State Banner if API fails */}
       {isError && (
-        <div className="p-4 rounded-2xl bg-rose-50 border border-rose-200 flex items-center justify-between gap-4 text-rose-800">
-          <div className="text-xs font-semibold">
-            Failed to load menu catalog data. {error instanceof Error ? error.message : 'Please check your connection.'}
-          </div>
-          <Button
-            size="sm"
-            variant="outline"
-            onClick={() => refetch()}
-            className="bg-white border-rose-200 text-rose-700 hover:bg-rose-100 text-xs font-bold"
-          >
-            Retry
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-danger/30 bg-danger-soft px-4 py-3 text-sm text-ink" role="status">
+          <p>
+            The menu could not be loaded. {error instanceof Error ? error.message : 'Check your connection and try again.'}
+          </p>
+          <Button size="sm" variant="outline" onClick={() => refetch()}>
+            Try again
           </Button>
         </div>
       )}
 
-      {/* Pure CSS Slider Container for Menu & Deals Views */}
-      <div className="overflow-hidden w-full relative">
-        <div
-          className={cn(
-            'w-[200%] flex transition-transform duration-300 ease-in-out items-start',
-            activeView === 'deals' ? '-translate-x-1/2' : 'translate-x-0'
-          )}
-        >
-          {/* Menu Catalog View (Left) */}
-          <div className="w-1/2 pr-1 space-y-6">
-            {/* Category Pills & Search */}
-            <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-              {/* Category Pills */}
-              <div className="flex items-center gap-2 overflow-x-auto pb-1 max-w-2xl">
-                {isLoading && categories.length === 0 ? (
-                  Array.from({ length: 5 }).map((_, idx) => (
-                    <div
-                      key={idx}
-                      className="h-8 w-20 rounded-xl bg-slate-200/70 animate-pulse shrink-0"
-                    />
-                  ))
-                ) : (
-                  categories.map((cat) => (
-                    <button
-                      key={cat.id}
-                      onClick={() => setSelectedCategory(cat.id)}
-                      className={cn(
-                        'px-3.5 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap transition-all border',
-                        selectedCategory === cat.id
-                          ? 'bg-slate-900 text-white border-slate-900 shadow-xs'
-                          : 'bg-white text-slate-600 border-slate-200 hover:border-slate-300 hover:text-slate-900'
-                      )}
-                    >
-                      {cat.name}
-                    </button>
-                  ))
-                )}
-              </div>
+      {/* Only the view that is open is mounted, so a hidden editor never sits behind another one. */}
+      {activeView === 'deals' ? (
+        <DealsManagementSection onBackToMenu={() => setActiveView('menu')} />
+      ) : (
+        <section aria-label="Dishes" className="space-y-4">
+          {/* Categories and search */}
+          <div className="space-y-3">
+            <div className="flex flex-wrap gap-2" role="group" aria-label="Categories" data-testid="menu-categories">
+              {isLoading && categories.length === 0
+                ? Array.from({ length: 4 }).map((_, idx) => <div key={idx} className="h-11 w-24 shrink-0 rounded-lg bg-counter sm:h-9" />)
+                : categories.map((cat) => {
+                    const isActive = selectedCategory === cat.id;
+                    const count = cat.id === 'cat_all' ? dishes.length : categoryCounts.get(cat.id) ?? 0;
+                    return (
+                      <button
+                        key={cat.id}
+                        type="button"
+                        aria-pressed={isActive}
+                        onClick={() => setSelectedCategory(cat.id)}
+                        className={cn(chip, isActive ? 'border-ink bg-ink text-paper' : 'border-line bg-paper text-ink hover:bg-counter')}
+                      >
+                        {cat.id === 'cat_all' ? 'All' : cat.name}
+                        <span className={cn('tabular-nums', isActive ? 'text-paper/80' : 'text-ink-muted')}>{count}</span>
+                      </button>
+                    );
+                  })}
+            </div>
 
-              {/* Search */}
-              <div className="w-full md:w-72 shrink-0">
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+              <div className="min-w-0 flex-1">
                 <SearchInput
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
                   placeholder="Search items or aliases..."
+                  aria-label="Search dishes"
                 />
               </div>
+              <label className="flex items-center gap-2 text-sm text-ink-muted sm:shrink-0">
+                <span className="shrink-0">Sort</span>
+                <select
+                  value={sortValue}
+                  onChange={(e) => chooseSort(e.target.value)}
+                  className="control mt-0 min-w-0 flex-1 sm:w-52"
+                  aria-label="Sort dishes"
+                  data-testid="menu-sort"
+                >
+                  {SORT_OPTIONS.map((o) => (
+                    <option key={o.value} value={o.value}>{o.label}</option>
+                  ))}
+                </select>
+              </label>
             </div>
+          </div>
 
-            {/* Menu Items Table */}
-            <div className="border border-slate-200/80 rounded-2xl bg-white shadow-[0_1px_3px_rgba(0,0,0,0.02)] overflow-hidden">
-              <Table>
-                <TableHeader>
-                  <TableRow className="bg-slate-50/50">
-                    <TableHead className="w-[40px] pl-4">
-                      <input
-                        type="checkbox"
-                        checked={allFilteredSelected}
-                        onChange={toggleSelectAll}
-                        className="rounded border-slate-300 text-[#16A34A] focus:ring-[#16A34A]/20 cursor-pointer"
-                        title="Select All Items"
-                      />
-                    </TableHead>
-                    <TableHead className="w-[80px]">Item</TableHead>
-                    <TableHead
-                      className="cursor-pointer select-none hover:text-slate-900"
-                      onClick={() => handleSort('name')}
-                    >
-                      <span className="inline-flex items-center gap-1">Details & AI Aliases <SortIcon col="name" /></span>
-                    </TableHead>
-                    <TableHead
-                      className="cursor-pointer select-none hover:text-slate-900"
-                      onClick={() => handleSort('category')}
-                    >
-                      <span className="inline-flex items-center gap-1">Category <SortIcon col="category" /></span>
-                    </TableHead>
-                    <TableHead
-                      className="cursor-pointer select-none hover:text-slate-900"
-                      onClick={() => handleSort('price')}
-                    >
-                      <span className="inline-flex items-center gap-1">Price (PKR) <SortIcon col="price" /></span>
-                    </TableHead>
-                    <TableHead
-                      className="cursor-pointer select-none hover:text-slate-900"
-                      onClick={() => handleSort('stock')}
-                    >
-                      <span className="inline-flex items-center gap-1">In Stock <SortIcon col="stock" /></span>
-                    </TableHead>
-                    <TableHead className="w-[100px] text-right">Actions</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {isLoading ? (
-                    Array.from({ length: 5 }).map((_, idx) => (
-                      <TableRow key={idx} className="animate-pulse border-b border-slate-100">
-                        <TableCell className="pl-4">
-                          <div className="w-4 h-4 rounded bg-slate-200" />
-                        </TableCell>
-                        <TableCell>
-                          <div className="w-12 h-12 rounded-xl bg-slate-200" />
-                        </TableCell>
-                        <TableCell>
-                          <div className="space-y-2">
-                            <div className="h-4 w-36 bg-slate-200 rounded-lg" />
-                            <div className="h-3 w-48 bg-slate-200/60 rounded-lg" />
-                            <div className="flex items-center gap-1.5 mt-1">
-                              <div className="h-3 w-10 bg-slate-200 rounded-lg" />
-                              <div className="h-4 w-14 bg-slate-200/60 rounded-lg" />
-                              <div className="h-4 w-14 bg-slate-200/60 rounded-lg" />
-                            </div>
-                          </div>
-                        </TableCell>
-                        <TableCell>
-                          <div className="h-4 w-20 bg-slate-200 rounded-lg" />
-                        </TableCell>
-                        <TableCell>
-                          <div className="h-4 w-16 bg-slate-200 rounded-lg" />
-                        </TableCell>
-                        <TableCell>
-                          <div className="flex items-center gap-2">
-                            <div className="w-9 h-5 rounded-full bg-slate-200" />
-                            <div className="h-3 w-14 bg-slate-200/60 rounded-lg" />
-                          </div>
-                        </TableCell>
-                        <TableCell className="text-right">
-                          <div className="flex items-center justify-end gap-2">
-                            <div className="w-7 h-7 rounded-lg bg-slate-200" />
-                            <div className="w-7 h-7 rounded-lg bg-slate-200" />
-                          </div>
-                        </TableCell>
-                      </TableRow>
-                    ))
-                  ) : filteredItems.length === 0 ? (
-                    <TableRow>
-                      <TableCell colSpan={7} className="h-32 text-center text-slate-400 text-sm">
-                        No menu items found in this category.
-                      </TableCell>
-                    </TableRow>
-                  ) : (
-                    pageItems.map((item) => {
-                      const isSelected = selectedItemIds.includes(item.id);
-                      const isDeletingThis = deletingItemId === item.id;
-                      const hasAiStructuredData = Boolean(
-                        item.aiDetails &&
-                          (item.aiDetails.dietaryType ||
-                            item.aiDetails.spiceLevel ||
-                            item.aiDetails.prepTimeMinutes ||
-                            item.aiDetails.servingSize ||
-                            (item.aiDetails.ingredients && item.aiDetails.ingredients.length > 0))
-                      );
+          {/* Selection bar: appears only when something is selected */}
+          {selectedItemIds.length > 0 && (
+            <div className="sticky top-2 z-20 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-line-strong bg-paper px-4 py-2 shadow-raised" data-testid="menu-selection-bar">
+              <p className="text-sm font-semibold text-ink">
+                {selectedItemIds.length} {selectedItemIds.length === 1 ? 'item' : 'items'} selected
+              </p>
+              <div className="flex items-center gap-2">
+                <Button size="sm" variant="ghost" onClick={() => setSelectedItemIds([])} disabled={isBulkDeleting}>
+                  Clear selection
+                </Button>
+                <Button size="sm" variant="destructive" onClick={handleBulkDelete} disabled={isBulkDeleting}>
+                  {isBulkDeleting ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <Trash2 className="h-4 w-4" aria-hidden="true" />}
+                  Delete selected ({selectedItemIds.length})
+                </Button>
+              </div>
+            </div>
+          )}
 
-                      return (
-                        <TableRow
-                          key={item.id}
-                          className={cn(
-                            'transition-colors',
-                            isSelected ? 'bg-emerald-50/50 hover:bg-emerald-50' : 'hover:bg-slate-50/50',
-                            isDeletingThis && 'opacity-40 pointer-events-none bg-rose-50/30'
-                          )}
-                        >
-                          <TableCell className="pl-4">
-                            <input
-                              type="checkbox"
-                              checked={isSelected}
-                              onChange={() => toggleSelectItem(item.id)}
-                              disabled={isDeletingThis || isBulkDeleting}
-                              className="rounded border-slate-300 text-[#16A34A] focus:ring-[#16A34A]/20 cursor-pointer"
-                            />
-                          </TableCell>
+          {/* Dishes: one ruled list on every screen size (never a wide table) */}
+          <div className="overflow-hidden rounded-xl border border-line bg-paper" data-testid="menu-list">
+            {pageItems.length > 0 && (
+              <div className="flex min-h-11 items-center gap-3 border-b border-line bg-counter px-4 text-sm text-ink-muted">
+                <label className="flex min-h-11 cursor-pointer items-center gap-3">
+                  <input
+                    type="checkbox"
+                    checked={allFilteredSelected}
+                    onChange={toggleSelectAll}
+                    className="h-5 w-5 cursor-pointer rounded border-line-strong text-accent focus:ring-accent"
+                    aria-label="Select all dishes on this page"
+                  />
+                  <span>Select all on this page</span>
+                </label>
+              </div>
+            )}
 
-                          <TableCell>
-                            {item.imageUrl ? (
-                              <img
-                                src={item.imageUrl}
-                                alt={item.name}
-                                className="w-12 h-12 rounded-xl object-cover border border-slate-200"
-                              />
-                            ) : (
-                              <div className="w-12 h-12 rounded-xl bg-slate-100 border border-slate-200 flex items-center justify-center text-slate-400">
-                                <ImageIcon className="w-5 h-5" />
-                              </div>
-                            )}
-                          </TableCell>
-
-                          <TableCell>
-                            <div className="flex items-center gap-2">
-                              <h4 className="font-semibold text-slate-900 text-sm">
-                                {item.name}
-                              </h4>
-                              {hasAiStructuredData && (
-                                <span
-                                  className="inline-flex items-center p-0.5 text-[#16A34A]"
-                                  title="AI Ground Truth Structured"
-                                >
-                                  <Sparkles className="w-3.5 h-3.5" />
-                                </span>
-                              )}
-                            </div>
-                            
-                            {item.aiDetails && (item.aiDetails.dietaryType || item.aiDetails.spiceLevel || item.aiDetails.prepTimeMinutes || item.aiDetails.servingSize) && (
-                              <div className="flex items-center gap-1.5 mt-1 flex-wrap text-[10px]">
-                                {item.aiDetails.dietaryType && (
-                                  <span className="px-1.5 py-0.5 rounded bg-emerald-50 border border-emerald-200/60 font-medium text-emerald-700 capitalize">
-                                    {item.aiDetails.dietaryType}
-                                  </span>
-                                )}
-                                {item.aiDetails.spiceLevel && (
-                                  <span className="px-1.5 py-0.5 rounded bg-amber-50 border border-amber-200/60 font-medium text-amber-700 capitalize">
-                                    {item.aiDetails.spiceLevel}
-                                  </span>
-                                )}
-                                {item.aiDetails.servingSize && (
-                                  <span className="px-1.5 py-0.5 rounded bg-slate-100 border border-slate-200/60 font-medium text-slate-600">
-                                    {item.aiDetails.servingSize}
-                                  </span>
-                                )}
-                                {item.aiDetails.prepTimeMinutes ? (
-                                  <span className="text-slate-400">
-                                    ⏱ {item.aiDetails.prepTimeMinutes}m
-                                  </span>
-                                ) : null}
-                              </div>
-                            )}
-                          </TableCell>
-
-                          <TableCell className="text-xs font-medium text-slate-600">
-                            {item.categoryName}
-                          </TableCell>
-
-                          <TableCell className="font-bold text-sm text-slate-900">
-                            {formatPKR(item.price)}
-                          </TableCell>
-
-                          <TableCell>
-                            <div className="flex items-center gap-2">
-                              <Switch
-                                checked={item.isAvailable}
-                                onCheckedChange={(checked) => toggleAvailability(item.id, checked)}
-                              />
-                              <span className="text-xs text-slate-500 font-medium">
-                                {item.isAvailable ? 'Available' : 'Sold Out'}
-                              </span>
-                            </div>
-                          </TableCell>
-
-                          <TableCell className="text-right">
-                            <div className="flex items-center justify-end gap-1">
-                              <button
-                                onClick={() => handleEdit(item)}
-                                disabled={isDeletingThis || isBulkDeleting}
-                                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-900 hover:bg-slate-100 transition-colors disabled:opacity-40"
-                                title="Edit Item"
-                              >
-                                <Edit className="w-4 h-4" />
-                              </button>
-                              <button
-                                onClick={() => handleDeleteSingle(item)}
-                                disabled={isDeletingThis || isBulkDeleting}
-                                className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors disabled:opacity-40"
-                                title="Delete Item"
-                              >
-                                {isDeletingThis ? (
-                                  <Loader2 className="w-4 h-4 animate-spin text-rose-600" />
-                                ) : (
-                                  <Trash2 className="w-4 h-4" />
-                                )}
-                              </button>
-                            </div>
-                          </TableCell>
-                        </TableRow>
-                      );
-                    })
+            {isLoading ? (
+              <ul className="divide-y divide-line" aria-busy="true" aria-label="Loading dishes">
+                {Array.from({ length: 5 }).map((_, idx) => (
+                  <li key={idx} className="flex items-center gap-3 px-4 py-4">
+                    <div className="h-5 w-5 rounded bg-counter" />
+                    <div className="flex-1 space-y-2">
+                      <div className="h-4 w-40 rounded bg-counter" />
+                      <div className="h-3 w-56 rounded bg-counter" />
+                    </div>
+                    <div className="h-4 w-16 rounded bg-counter" />
+                  </li>
+                ))}
+              </ul>
+            ) : dishes.length === 0 && !isError ? (
+              <div className="flex flex-col items-start gap-3 px-5 py-8" data-testid="menu-empty">
+                <h2 className="text-base font-semibold text-ink">Your menu is empty</h2>
+                <p className="max-w-prose text-sm text-ink-muted">
+                  Add your first dish, or import your whole menu from a CSV file. The assistant and your web menu sell what is listed here.
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  <Button onClick={handleNew}>
+                    <Plus className="h-4 w-4" aria-hidden="true" />
+                    Add item
+                  </Button>
+                  <Button variant="outline" onClick={() => setCsvOpen(true)}>
+                    Import from CSV
+                  </Button>
+                </div>
+              </div>
+            ) : pageItems.length === 0 ? (
+              <div className="flex flex-col items-start gap-3 px-5 py-8" data-testid="menu-no-match">
+                <p className="text-sm text-ink">{emptyText}</p>
+                <div className="flex flex-wrap gap-2">
+                  {searchQuery && (
+                    <Button variant="outline" onClick={() => setSearchQuery('')}>
+                      Clear search
+                    </Button>
                   )}
-                </TableBody>
-              </Table>
-            </div>
-            <ListPagination page={currentPage} pageSize={MENU_PAGE_SIZE} total={sortedItems.length} onPageChange={setPage} />
+                  {selectedCategory !== 'cat_all' && (
+                    <Button variant="outline" onClick={() => setSelectedCategory('cat_all')}>
+                      Show all dishes
+                    </Button>
+                  )}
+                </div>
+              </div>
+            ) : (
+              <ul className="divide-y divide-line">
+                {pageItems.map((item) => {
+                  const isSelected = selectedItemIds.includes(item.id);
+                  const isDeletingThis = deletingItemId === item.id;
+                  const meta = itemMetaLine(item, selectedCategory === 'cat_all');
+                  const priceText = itemPriceText(item);
+                  const switchId = `${ids}-avail-${item.id}`;
+                  return (
+                    <li
+                      key={item.id}
+                      data-testid="menu-row"
+                      className={cn(
+                        'grid grid-cols-[auto_minmax(0,1fr)_auto] items-start gap-x-3 gap-y-1 px-4 py-3 sm:grid-cols-[auto_minmax(0,1fr)_auto_auto] sm:items-center sm:gap-x-4',
+                        isSelected && 'bg-accent-soft',
+                        isDeletingThis && 'pointer-events-none opacity-40'
+                      )}
+                    >
+                      <label className="-ml-2 -mt-2 flex h-11 w-11 cursor-pointer items-center justify-center sm:my-0">
+                        <input
+                          type="checkbox"
+                          checked={isSelected}
+                          onChange={() => toggleSelectItem(item.id)}
+                          disabled={isDeletingThis || isBulkDeleting}
+                          className="h-5 w-5 cursor-pointer rounded border-line-strong text-accent focus:ring-accent"
+                          aria-label={`Select ${item.name}`}
+                        />
+                      </label>
+
+                      <div className="flex min-w-0 items-start gap-3">
+                        {item.imageUrl && (
+                          <img src={item.imageUrl} alt="" className="h-12 w-12 shrink-0 rounded-lg border border-line object-cover" />
+                        )}
+                        <div className="min-w-0">
+                          <p className="text-base font-semibold text-ink sm:text-sm">{item.name}</p>
+                          {meta && <p className="mt-0.5 text-sm text-ink-muted">{meta}</p>}
+                        </div>
+                      </div>
+
+                      <p
+                        className={cn(
+                          'text-right text-base font-semibold tabular-nums sm:text-sm',
+                          priceText === 'No price' ? 'text-warning' : 'text-ink'
+                        )}
+                      >
+                        {priceText.startsWith('From ') ? (
+                          <>
+                            <span className="block text-xs font-normal text-ink-muted">From</span>
+                            {priceText.slice(5)}
+                          </>
+                        ) : (
+                          priceText
+                        )}
+                      </p>
+
+                      <div className="col-span-2 col-start-2 flex items-center justify-between gap-2 sm:col-span-1 sm:col-start-auto sm:justify-end sm:gap-3">
+                        <div className="flex min-h-11 items-center gap-2">
+                          <Switch
+                            id={switchId}
+                            checked={item.isAvailable}
+                            onCheckedChange={(checked) => toggleAvailability(item.id, checked)}
+                            aria-label={`${item.name} available to order`}
+                            className="relative before:absolute before:-inset-x-0 before:-inset-y-2.5 before:content-['']"
+                          />
+                          <label
+                            htmlFor={switchId}
+                            className={cn('w-16 cursor-pointer text-sm', item.isAvailable ? 'text-ink-muted' : 'font-semibold text-warning')}
+                          >
+                            {item.isAvailable ? 'Available' : 'Sold out'}
+                          </label>
+                        </div>
+                        <div className="flex items-center gap-1">
+                          <Button size="sm" variant="outline" onClick={() => handleEdit(item)} disabled={isDeletingThis || isBulkDeleting} aria-label={`Edit ${item.name}`}>
+                            <Pencil className="h-4 w-4" aria-hidden="true" />
+                            Edit
+                          </Button>
+                          <Button size="icon" variant="ghost" onClick={() => handleDeleteSingle(item)} disabled={isDeletingThis || isBulkDeleting} aria-label={`Delete ${item.name}`}>
+                            {isDeletingThis ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <Trash2 className="h-4 w-4" aria-hidden="true" />}
+                          </Button>
+                        </div>
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
           </div>
+          <ListPagination page={currentPage} pageSize={MENU_PAGE_SIZE} total={sortedItems.length} onPageChange={setPage} />
+        </section>
+      )}
 
-          {/* Deals Management View (Right) */}
-          <div className="w-1/2 pl-1">
-            <DealsManagementSection onBackToMenu={() => setActiveView('menu')} />
-          </div>
-        </div>
-      </div>
+      {/* Add / edit sheet: mounted only while it is open */}
+      {formOpen && (
+        <MenuItemForm
+          initialItem={editingItem}
+          isOpen={formOpen}
+          onClose={() => {
+            setFormOpen(false);
+            setEditingItem(null);
+          }}
+        />
+      )}
 
-      {/* Add / Edit Dialog */}
-      <MenuItemForm
-        initialItem={editingItem}
-        isOpen={formOpen}
-        onClose={() => {
-          setFormOpen(false);
-          setEditingItem(null);
-        }}
-      />
-
-      {/* CSV Import Wizard */}
-      <CSVImportDialog isOpen={csvOpen} onClose={() => setCsvOpen(false)} />
-
-      {/* Category Creation Modal */}
-      <CategoryFormModal isOpen={categoryModalOpen} onClose={() => setCategoryModalOpen(false)} />
-
-      {/* Add-ons Management Modal */}
-      <AddOnsManagementModal isOpen={addOnsModalOpen} onClose={() => setAddOnsModalOpen(false)} />
+      {csvOpen && <CSVImportDialog isOpen={csvOpen} onClose={() => setCsvOpen(false)} />}
+      {categoryModalOpen && <CategoryFormModal isOpen={categoryModalOpen} onClose={() => setCategoryModalOpen(false)} />}
+      {addOnsModalOpen && <AddOnsManagementModal isOpen={addOnsModalOpen} onClose={() => setAddOnsModalOpen(false)} />}
     </div>
   );
 }

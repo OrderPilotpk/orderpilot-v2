@@ -13,7 +13,6 @@ import { Button } from '../../components/ui/button';
 import { Input } from '../../components/ui/input';
 import { Switch } from '../../components/ui/switch';
 import {
-  Sparkles,
   Trash2,
   Search,
   Plus,
@@ -388,21 +387,18 @@ export function AddOnsManagementModal({ isOpen, onClose }: AddOnsManagementModal
   return (
     <Dialog open={isOpen} onOpenChange={(open) => !open && handleClose()}>
       <DialogContent
-        className="max-w-4xl p-0 overflow-hidden rounded-2xl border border-slate-200/80 shadow-2xl"
+        className="max-w-4xl p-0 overflow-hidden rounded-2xl border border-line shadow-raised"
         onPointerDownOutside={(e) => e.preventDefault()}
         onInteractOutside={(e) => e.preventDefault()}
       >
         {/* Header */}
-        <div className="px-6 py-4 border-b border-slate-100 bg-slate-50/50 flex items-center justify-between">
+        <div className="px-6 py-4 border-b border-line bg-counter flex items-center justify-between">
           <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-emerald-50 text-[#16A34A] border border-emerald-100 flex items-center justify-center">
-              <Sparkles className="w-5 h-5" />
-            </div>
             <div>
-              <DialogTitle className="text-lg font-bold text-slate-900">
+              <DialogTitle className="text-lg font-bold text-ink">
                 Manage Add-on Items
               </DialogTitle>
-              <p className="text-xs text-slate-500 mt-0.5">
+              <p className="text-xs text-ink-muted mt-0.5">
                 Centralized add-on management. Create, edit pricing, and attach add-ons across dishes.
               </p>
             </div>
@@ -411,9 +407,9 @@ export function AddOnsManagementModal({ isOpen, onClose }: AddOnsManagementModal
 
         {/* Partial Success / Pending Attachment Banner (Blocker 2 safe recovery) */}
         {pendingCreatedItem && (
-          <div className="bg-amber-500/10 border-b border-amber-500/30 px-6 py-2.5 text-xs text-amber-900 flex items-center justify-between">
+          <div className="bg-accent/10 border-b border-accent/30 px-6 py-2.5 text-xs text-warning flex items-center justify-between">
             <div className="flex items-center gap-2">
-              <AlertCircle className="w-4 h-4 text-amber-700 shrink-0" />
+              <AlertCircle className="w-4 h-4 text-warning shrink-0" />
               <span>
                 <strong className="font-semibold">Item Created in Catalog:</strong> "{pendingCreatedItem.name}". Attachment to dishes is pending. Retrying will only attach without creating duplicates.
               </span>
@@ -421,7 +417,7 @@ export function AddOnsManagementModal({ isOpen, onClose }: AddOnsManagementModal
             <button
               type="button"
               onClick={() => setPendingCreatedItem(null)}
-              className="text-[11px] text-amber-800 hover:text-amber-950 underline font-semibold ml-2 shrink-0"
+              className="text-xs text-warning hover:text-ink underline font-semibold ml-2 shrink-0"
             >
               Start New
             </button>
@@ -429,19 +425,19 @@ export function AddOnsManagementModal({ isOpen, onClose }: AddOnsManagementModal
         )}
 
         {/* 2-Column Management Grid */}
-        <div className="grid grid-cols-1 md:grid-cols-12 divide-y md:divide-y-0 md:divide-x divide-slate-100 bg-white min-h-[460px]">
+        <div className="grid grid-cols-1 md:grid-cols-12 divide-y md:divide-y-0 md:divide-x divide-line bg-paper min-h-[460px]">
           {/* Left Column: Create / Edit Form */}
           <div className="md:col-span-5 p-6 flex flex-col justify-between">
             <div>
               <div className="flex items-center justify-between mb-4">
-                <span className="text-[11px] font-bold uppercase tracking-wider text-slate-700">
+                <span className="text-xs font-bold text-ink">
                   {editingAddon ? 'Edit Add-on' : 'Add New Add-on'}
                 </span>
                 {editingAddon && (
                   <button
                     type="button"
                     onClick={resetForm}
-                    className="text-xs font-medium text-[#16A34A] hover:underline flex items-center gap-1"
+                    className="text-xs font-medium text-accent hover:underline flex items-center gap-1"
                   >
                     <X className="w-3.5 h-3.5" /> Cancel Edit
                   </button>
@@ -451,8 +447,8 @@ export function AddOnsManagementModal({ isOpen, onClose }: AddOnsManagementModal
               <form id="addon-form" onSubmit={handleSubmit} className="space-y-3.5">
                 {/* Name */}
                 <div className="space-y-1">
-                  <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block">
-                    Add-on Name <span className="text-rose-500">*</span>
+                  <label className="text-xs font-bold text-ink-muted block">
+                    Add-on Name <span className="text-danger">*</span>
                   </label>
                   <Input
                     value={addonName}
@@ -462,15 +458,15 @@ export function AddOnsManagementModal({ isOpen, onClose }: AddOnsManagementModal
                     }}
                     placeholder="e.g. Extra Cheese, Dip Sauce, Raita"
                     required
-                    className="w-full text-xs h-10 px-3.5 rounded-xl border-slate-200"
+                    className="w-full text-xs h-10 px-3.5 rounded-xl border-line"
                   />
                 </div>
 
                 {/* Price & Category */}
                 <div className="grid grid-cols-2 gap-2.5">
                   <div className="space-y-1">
-                    <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block">
-                      Price (PKR) <span className="text-rose-500">*</span>
+                    <label className="text-xs font-bold text-ink-muted block">
+                      Price (PKR) <span className="text-danger">*</span>
                     </label>
                     <Input
                       type="number"
@@ -483,18 +479,18 @@ export function AddOnsManagementModal({ isOpen, onClose }: AddOnsManagementModal
                       }}
                       placeholder="e.g. 100"
                       required
-                      className="w-full text-xs h-10 px-3.5 rounded-xl border-slate-200"
+                      className="w-full text-xs h-10 px-3.5 rounded-xl border-line"
                     />
                   </div>
 
                   <div className="space-y-1">
-                    <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block">
-                      Category <span className="text-rose-500">*</span>
+                    <label className="text-xs font-bold text-ink-muted block">
+                      Category <span className="text-danger">*</span>
                     </label>
                     <select
                       value={addonCategoryId || availableCategories[0]?.id || ''}
                       onChange={(e) => setAddonCategoryId(e.target.value)}
-                      className="w-full text-xs h-10 px-2.5 rounded-xl border border-slate-200 bg-white text-slate-700 outline-none focus:border-[#16A34A]"
+                      className="w-full text-xs h-10 px-2.5 rounded-xl border border-line bg-paper text-ink outline-none focus:border-accent"
                     >
                       {availableCategories.map((c) => (
                         <option key={c.id} value={c.id}>
@@ -506,10 +502,10 @@ export function AddOnsManagementModal({ isOpen, onClose }: AddOnsManagementModal
                 </div>
 
                 {/* Availability Switch */}
-                <div className="flex items-center justify-between p-2.5 rounded-xl border border-slate-200/80 bg-slate-50/50">
+                <div className="flex items-center justify-between p-2.5 rounded-xl border border-line bg-counter">
                   <div>
-                    <span className="text-xs font-semibold text-slate-800 block">Availability</span>
-                    <span className="text-[11px] text-slate-400">Available to customers</span>
+                    <span className="text-xs font-semibold text-ink block">Availability</span>
+                    <span className="text-xs text-ink-subtle">Available to customers</span>
                   </div>
                   <Switch
                     checked={addonAvailable}
@@ -518,13 +514,13 @@ export function AddOnsManagementModal({ isOpen, onClose }: AddOnsManagementModal
                 </div>
 
                 {/* Attached Dishes Selector */}
-                <div className="space-y-2 pt-1 border-t border-slate-100">
+                <div className="space-y-2 pt-1 border-t border-line">
                   <div className="flex items-center justify-between">
                     <div>
-                      <label className="text-[11px] font-bold uppercase tracking-wider text-slate-600 block">
+                      <label className="text-xs font-bold text-ink-muted block">
                         Attach to Dishes ({selectedParentDishIds.length})
                       </label>
-                      <p className="text-[10px] text-slate-400">
+                      <p className="text-xs text-ink-subtle">
                         {selectedParentDishIds.length === 0
                           ? 'No items selected — will attach to all dishes in the chosen category.'
                           : 'Only selected dishes will receive this add-on.'}
@@ -534,7 +530,7 @@ export function AddOnsManagementModal({ isOpen, onClose }: AddOnsManagementModal
                       <button
                         type="button"
                         onClick={handleSelectAllFilteredDishes}
-                        className="text-[11px] font-semibold text-[#16A34A] hover:underline"
+                        className="text-xs font-semibold text-accent hover:underline"
                       >
                         {filteredDishes.every((d) => selectedParentDishIds.includes(d.id))
                           ? 'Deselect All'
@@ -545,19 +541,19 @@ export function AddOnsManagementModal({ isOpen, onClose }: AddOnsManagementModal
 
                   {/* Dish Search */}
                   <div className="relative">
-                    <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                    <Search className="w-3.5 h-3.5 text-ink-subtle absolute left-2.5 top-1/2 -translate-y-1/2" />
                     <Input
                       value={dishSearch}
                       onChange={(e) => setDishSearch(e.target.value)}
                       placeholder="Filter dishes..."
-                      className="w-full text-[11px] h-8 pl-8 pr-2.5 rounded-lg border-slate-200"
+                      className="w-full text-xs h-8 pl-8 pr-2.5 rounded-lg border-line"
                     />
                   </div>
 
                   {/* Scrollable Dish List */}
-                  <div className="max-h-36 overflow-y-auto space-y-1 p-1 rounded-xl border border-slate-200/80 bg-slate-50/30">
+                  <div className="max-h-36 overflow-y-auto space-y-1 p-1 rounded-xl border border-line bg-counter">
                     {filteredDishes.length === 0 ? (
-                      <p className="text-[11px] text-slate-400 italic p-2 text-center">
+                      <p className="text-xs text-ink-subtle italic p-2 text-center">
                         No matching dishes found.
                       </p>
                     ) : (
@@ -570,8 +566,8 @@ export function AddOnsManagementModal({ isOpen, onClose }: AddOnsManagementModal
                             className={cn(
                               'flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs cursor-pointer transition-colors border',
                               isSelected
-                                ? 'bg-emerald-50/80 border-emerald-200 text-emerald-900 font-medium'
-                                : 'bg-white border-transparent text-slate-700 hover:bg-slate-100/80'
+                                ? 'bg-accent-soft/80 border-accent/30 text-ink font-medium'
+                                : 'bg-paper border-transparent text-ink hover:bg-counter'
                             )}
                           >
                             <div className="flex items-center gap-2 truncate pr-2">
@@ -579,11 +575,11 @@ export function AddOnsManagementModal({ isOpen, onClose }: AddOnsManagementModal
                                 type="checkbox"
                                 checked={isSelected}
                                 onChange={() => {}} // handled by parent onClick
-                                className="w-3.5 h-3.5 accent-[#16A34A] rounded"
+                                className="w-3.5 h-3.5 accent-accent rounded"
                               />
                               <span className="truncate">{dish.name}</span>
                             </div>
-                            <span className="text-[10px] text-slate-400 shrink-0 font-mono">
+                            <span className="text-xs text-ink-subtle shrink-0 ">
                               PKR {dish.price}
                             </span>
                           </div>
@@ -594,7 +590,7 @@ export function AddOnsManagementModal({ isOpen, onClose }: AddOnsManagementModal
                 </div>
 
                 {formError && (
-                  <p className="text-xs font-semibold text-rose-600 flex items-center gap-1">
+                  <p className="text-xs font-semibold text-danger flex items-center gap-1">
                     <AlertCircle className="w-3.5 h-3.5 shrink-0" />
                     <span>{formError}</span>
                   </p>
@@ -603,13 +599,13 @@ export function AddOnsManagementModal({ isOpen, onClose }: AddOnsManagementModal
             </div>
 
             {/* Bottom Actions */}
-            <div className="pt-4 mt-4 border-t border-slate-100 flex items-center justify-end gap-2.5">
+            <div className="pt-4 mt-4 border-t border-line flex items-center justify-end gap-2.5">
               <Button
                 type="button"
                 variant="outline"
                 onClick={handleClose}
                 disabled={isSubmitting}
-                className="rounded-xl border-slate-200 text-slate-700 hover:bg-slate-50 font-semibold h-9 px-3.5 text-xs"
+                className="rounded-xl border-line text-ink hover:bg-counter font-semibold h-9 px-3.5 text-xs"
               >
                 Cancel
               </Button>
@@ -617,7 +613,7 @@ export function AddOnsManagementModal({ isOpen, onClose }: AddOnsManagementModal
                 type="submit"
                 form="addon-form"
                 disabled={isSubmitting || !addonName.trim()}
-                className="font-semibold flex items-center gap-1.5 rounded-xl bg-[#16A34A] hover:bg-[#15803D] text-white h-9 px-4 text-xs shadow-xs"
+                className="font-semibold flex items-center gap-1.5 rounded-xl bg-accent hover:bg-accent-strong text-white h-9 px-4 text-xs shadow-xs"
               >
                 {isSubmitting ? (
                   <>
@@ -647,21 +643,21 @@ export function AddOnsManagementModal({ isOpen, onClose }: AddOnsManagementModal
               {/* Header & Search */}
               <div className="flex items-center justify-between gap-3 mb-4">
                 <div className="flex items-center gap-2">
-                  <span className="text-[11px] font-bold uppercase tracking-wider text-slate-700">
+                  <span className="text-xs font-bold text-ink">
                     Existing Add-ons
                   </span>
-                  <span className="text-[11px] font-mono px-2 py-0.5 rounded-md bg-slate-100 text-slate-600 font-semibold">
+                  <span className="text-xs px-2 py-0.5 rounded-md bg-counter text-ink-muted font-semibold">
                     {filteredAddOns.length}
                   </span>
                 </div>
                 <div className="w-48">
                   <div className="relative">
-                    <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                    <Search className="w-3.5 h-3.5 text-ink-subtle absolute left-2.5 top-1/2 -translate-y-1/2" />
                     <Input
                       value={searchQuery}
                       onChange={(e) => setSearchQuery(e.target.value)}
                       placeholder="Search add-ons..."
-                      className="w-full text-xs h-8 pl-8 pr-2.5 rounded-lg border-slate-200"
+                      className="w-full text-xs h-8 pl-8 pr-2.5 rounded-lg border-line"
                     />
                   </div>
                 </div>
@@ -670,10 +666,10 @@ export function AddOnsManagementModal({ isOpen, onClose }: AddOnsManagementModal
               {/* Add-ons List */}
               <div className="max-h-[380px] overflow-y-auto space-y-2.5 pr-1">
                 {filteredAddOns.length === 0 ? (
-                  <div className="p-8 text-center rounded-2xl border border-dashed border-slate-200 bg-slate-50/50">
-                    <Utensils className="w-6 h-6 text-slate-300 mx-auto mb-2" />
-                    <p className="text-xs font-semibold text-slate-600">No add-ons found</p>
-                    <p className="text-[11px] text-slate-400 mt-0.5">
+                  <div className="p-8 text-center rounded-2xl border border-dashed border-line bg-counter">
+                    <Utensils className="w-6 h-6 text-ink-subtle mx-auto mb-2" />
+                    <p className="text-xs font-semibold text-ink-muted">No add-ons found</p>
+                    <p className="text-xs text-ink-subtle mt-0.5">
                       {searchQuery
                         ? 'Try a different search query.'
                         : 'Use the form on the left to create and attach your first add-on.'}
@@ -688,39 +684,39 @@ export function AddOnsManagementModal({ isOpen, onClose }: AddOnsManagementModal
                       <div
                         key={addon.key}
                         className={cn(
-                          'p-3.5 rounded-xl border transition-all flex items-start justify-between gap-3',
+                          'p-3.5 rounded-xl border transition-colors flex items-start justify-between gap-3',
                           isCurrentlyEditing
-                            ? 'border-emerald-400 bg-emerald-50/40 shadow-xs'
-                            : 'border-slate-200/80 bg-white hover:border-slate-300 hover:shadow-xs'
+                            ? 'border-accent/30 bg-accent-soft/40 shadow-xs'
+                            : 'border-line bg-paper hover:border-line-strong hover:shadow-xs'
                         )}
                       >
                         <div className="space-y-1 min-w-0">
                           <div className="flex items-center gap-2 flex-wrap">
-                            <span className="text-xs font-bold text-slate-900 truncate">
+                            <span className="text-xs font-bold text-ink truncate">
                               {addon.name}
                             </span>
-                            <span className="text-[11px] font-mono font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-md border border-emerald-200/60">
+                            <span className="text-xs font-bold text-accent-strong bg-accent-soft px-2 py-0.5 rounded-md border border-accent/30">
                               PKR {addon.price}
                             </span>
                             <span
                               className={cn(
-                                'text-[10px] px-1.5 py-0.5 rounded font-medium',
+                                'text-xs px-1.5 py-0.5 rounded font-medium',
                                 addon.isAvailable
-                                  ? 'bg-slate-100 text-slate-700'
-                                  : 'bg-rose-50 text-rose-700 border border-rose-200'
+                                  ? 'bg-counter text-ink'
+                                  : 'bg-danger-soft text-danger border border-danger/30'
                               )}
                             >
                               {addon.isAvailable ? 'Available' : 'Sold Out'}
                             </span>
                           </div>
 
-                          <div className="text-[11px] text-slate-500">
+                          <div className="text-xs text-ink-muted">
                             {attachedCount > 0 ? (
                               <span>
-                                Attached to <strong className="text-slate-700">{attachedCount}</strong> {attachedCount === 1 ? 'dish' : 'dishes'}
+                                Attached to <strong className="text-ink">{attachedCount}</strong> {attachedCount === 1 ? 'dish' : 'dishes'}
                               </span>
                             ) : (
-                              <span className="italic text-slate-400">
+                              <span className="italic text-ink-subtle">
                                 Not attached to any dishes yet
                               </span>
                             )}
@@ -735,8 +731,8 @@ export function AddOnsManagementModal({ isOpen, onClose }: AddOnsManagementModal
                             className={cn(
                               'p-1.5 rounded-lg transition-colors',
                               isCurrentlyEditing
-                                ? 'bg-emerald-600 text-white'
-                                : 'text-slate-400 hover:text-slate-900 hover:bg-slate-100'
+                                ? 'bg-accent text-white'
+                                : 'text-ink-subtle hover:text-ink hover:bg-counter'
                             )}
                             title="Edit Add-on"
                           >
@@ -745,7 +741,7 @@ export function AddOnsManagementModal({ isOpen, onClose }: AddOnsManagementModal
                           <button
                             type="button"
                             onClick={() => handleDeleteAddOn(addon)}
-                            className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors"
+                            className="p-1.5 rounded-lg text-ink-subtle hover:text-danger hover:bg-danger-soft transition-colors"
                             title="Detach / Remove Add-on"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
@@ -759,7 +755,7 @@ export function AddOnsManagementModal({ isOpen, onClose }: AddOnsManagementModal
             </div>
 
             {/* Footer Summary */}
-            <div className="pt-3 border-t border-slate-100 text-[11px] text-slate-400 flex items-center justify-between">
+            <div className="pt-3 border-t border-line text-xs text-ink-subtle flex items-center justify-between">
               <span>Add-ons are canonical catalog-backed items</span>
               <span>{allActiveAddOns.length} total add-ons</span>
             </div>

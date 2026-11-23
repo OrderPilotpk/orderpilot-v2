@@ -8,7 +8,7 @@ import {
 } from '../../components/ui/dialog';
 import { Button } from '../../components/ui/button';
 import { Input } from '../../components/ui/input';
-import { FolderPlus, Pencil, Trash2, Search, Tag, X, Check, Loader2, AlertCircle } from 'lucide-react';
+import { Pencil, Trash2, Search, X, Check, Loader2, AlertCircle } from 'lucide-react';
 import { MenuCategory } from '../../types';
 import { toast } from 'sonner';
 import { showDeleteUndoToast } from '../../components/shared/DeleteUndoToast';
@@ -185,268 +185,188 @@ export function CategoryFormModal({ isOpen, onClose, onSuccess }: CategoryFormMo
 
   return (
     <Dialog open={isOpen} onOpenChange={(open) => !open && handleClose()}>
-      <DialogContent className="max-w-4xl p-0 overflow-hidden rounded-2xl border border-slate-200/80 shadow-2xl">
-        {/* Header */}
-        <div className="px-6 py-4 border-b border-slate-100 bg-slate-50/50 flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-emerald-50 text-[#16A34A] border border-emerald-100 flex items-center justify-center">
-              <FolderPlus className="w-5 h-5" />
-            </div>
-            <div>
-              <DialogTitle className="text-lg font-bold text-slate-900">
-                Category Management
-              </DialogTitle>
-              <p className="text-xs text-slate-500 mt-0.5">
-                Add new categories or view, edit, and bulk-delete menu categories.
-              </p>
-            </div>
-          </div>
+      <DialogContent className="max-w-3xl gap-0 overflow-hidden p-0" data-testid="category-manager">
+        <div className="border-b border-line px-5 py-4 pr-16 sm:px-6">
+          <DialogTitle className="text-xl font-bold text-ink">Categories</DialogTitle>
+          <p className="mt-1 text-sm text-ink-muted">Group your dishes the way your menu reads, such as Burgers, Karahi or Drinks.</p>
         </div>
 
         {notification && (
-          <div className="bg-emerald-50 border-b border-emerald-200/60 px-6 py-2.5 text-xs font-semibold text-[#16A34A] flex items-center gap-2">
-            <Check className="w-4 h-4 text-[#16A34A]" />
+          <div className="flex items-center gap-2 border-b border-line bg-success-soft px-5 py-2.5 text-sm text-success sm:px-6" role="status">
+            <Check className="h-4 w-4" aria-hidden="true" />
             <span>{notification}</span>
           </div>
         )}
 
-        {/* Body Grid: Left = Form, Right = Category List */}
-        <div className="grid grid-cols-1 md:grid-cols-12 divide-y md:divide-y-0 md:divide-x divide-slate-100 bg-white min-h-[420px]">
-          {/* Left Column: Add/Edit Form */}
-          <div className="md:col-span-5 p-6 flex flex-col justify-between">
-            <div>
-              <div className="flex items-center justify-between mb-4">
-                <span className="text-[11px] font-bold uppercase tracking-wider text-slate-700">
-                  {editingCategory ? 'Edit Category' : 'Add New Category'}
-                </span>
-                {editingCategory && (
-                  <button
-                    type="button"
-                    onClick={resetForm}
-                    className="text-xs font-medium text-[#16A34A] hover:underline flex items-center gap-1"
-                  >
-                    <X className="w-3.5 h-3.5" /> Cancel Edit
-                  </button>
+        <div className="grid max-h-[calc(100dvh-10rem)] grid-cols-1 overflow-y-auto md:grid-cols-[minmax(0,5fr)_minmax(0,7fr)] md:divide-x md:divide-line">
+          {/* Add or edit */}
+          <div className="space-y-4 border-b border-line p-5 sm:p-6 md:border-b-0">
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="text-base font-semibold text-ink">{editingCategory ? `Edit ${editingCategory.name}` : 'New category'}</h3>
+              {editingCategory && (
+                <Button type="button" variant="ghost" size="sm" onClick={resetForm}>
+                  <X className="h-4 w-4" aria-hidden="true" />
+                  Cancel edit
+                </Button>
+              )}
+            </div>
+
+            <form id="category-form" onSubmit={handleSubmit} className="space-y-4">
+              <div>
+                <label htmlFor="category-name" className="mb-1.5 block text-sm font-medium text-ink">Name</label>
+                <Input
+                  id="category-name"
+                  value={name}
+                  onChange={(e) => {
+                    setName(e.target.value);
+                    if (error) setError(null);
+                  }}
+                  placeholder="e.g. Charcoal BBQ, Beverages, Karahi"
+                  required
+                  autoFocus
+                  aria-invalid={Boolean(error)}
+                  aria-describedby={error ? 'category-name-error' : undefined}
+                  className={error ? 'border-danger' : undefined}
+                />
+                {error && (
+                  <p id="category-name-error" className="mt-1.5 flex items-center gap-1 text-sm text-danger">
+                    <AlertCircle className="h-4 w-4" aria-hidden="true" />
+                    {error}
+                  </p>
                 )}
               </div>
 
-              <form id="category-form" onSubmit={handleSubmit} className="space-y-4">
-                <div className="space-y-1.5">
-                  <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block">
-                    Category Name <span className="text-rose-500">*</span>
-                  </label>
-                  <Input
-                    value={name}
-                    onChange={(e) => {
-                      setName(e.target.value);
-                      if (error) setError(null);
-                    }}
-                    placeholder="e.g. Charcoal BBQ, Beverages, Karahi"
-                    required
-                    autoFocus
-                    className={`w-full text-xs h-11 px-3.5 rounded-xl border-slate-200 ${
-                      error ? 'border-rose-500 focus:ring-rose-500/20' : ''
-                    }`}
-                  />
-                  {error && (
-                    <p className="text-xs font-semibold text-rose-600 flex items-center gap-1 mt-1">
-                      <AlertCircle className="w-3.5 h-3.5" />
-                      {error}
-                    </p>
-                  )}
-                </div>
+              <div>
+                <label htmlFor="category-description" className="mb-1.5 block text-sm font-medium text-ink">
+                  Description <span className="font-normal text-ink-muted">(optional)</span>
+                </label>
+                <textarea
+                  id="category-description"
+                  rows={3}
+                  value={description}
+                  onChange={(e) => setDescription(e.target.value)}
+                  placeholder="A short line shown under the category"
+                  className="control mt-0 h-auto resize-none py-2.5"
+                />
+              </div>
+            </form>
 
-                <div className="space-y-1.5">
-                  <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block">
-                    Description (Optional)
-                  </label>
-                  <textarea
-                    rows={3}
-                    value={description}
-                    onChange={(e) => setDescription(e.target.value)}
-                    placeholder="Short description for this menu category..."
-                    className="w-full text-xs p-3.5 rounded-xl border border-slate-200 bg-white focus:border-[#16A34A] focus:ring-1 focus:ring-[#16A34A] outline-none font-sans resize-none"
-                  />
-                </div>
-              </form>
-            </div>
-
-            <div className="pt-4 mt-6 border-t border-slate-100 flex items-center justify-end gap-2.5">
-              <Button
-                type="button"
-                variant="outline"
-                onClick={handleClose}
-                disabled={isSubmitting}
-                className="rounded-xl border-slate-200 text-slate-700 hover:bg-slate-50 font-semibold h-10 px-4 text-xs"
-              >
-                Cancel
+            <div className="flex items-center justify-end gap-2 border-t border-line pt-4">
+              <Button type="button" variant="outline" onClick={handleClose} disabled={isSubmitting}>
+                Close
               </Button>
-              <Button
-                type="submit"
-                form="category-form"
-                disabled={isSubmitting || !name.trim()}
-                className="font-semibold flex items-center gap-1.5 rounded-xl bg-[#16A34A] hover:bg-[#15803D] text-white h-10 px-4 text-xs shadow-xs"
-              >
+              <Button type="submit" form="category-form" disabled={isSubmitting || !name.trim()}>
                 {isSubmitting ? (
                   <>
-                    <Loader2 className="w-4 h-4 animate-spin" />
-                    Saving...
+                    <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                    Saving
                   </>
                 ) : editingCategory ? (
-                  <>
-                    <Check className="w-4 h-4" /> Save Changes
-                  </>
+                  'Save changes'
                 ) : (
-                  <>
-                    <FolderPlus className="w-4 h-4" /> Create Category
-                  </>
+                  'Add category'
                 )}
               </Button>
             </div>
+            {!editingCategory && !name.trim() && (
+              <p className="text-right text-sm text-ink-muted">Type a name to add the category.</p>
+            )}
           </div>
 
-          {/* Right Column: Existing Categories List */}
-          <div className="md:col-span-7 p-6 bg-slate-50/50 flex flex-col">
-            <div className="flex items-center justify-between mb-3 gap-2 flex-wrap">
-              <div>
-                <h4 className="text-[11px] font-bold uppercase tracking-wider text-slate-700 flex items-center gap-1.5">
-                  <Tag className="w-3.5 h-3.5 text-[#16A34A]" />
-                  Created Categories ({customCategories.length})
-                </h4>
-              </div>
-
-              <div className="flex items-center gap-2">
-                {selectedCatIds.length > 0 && (
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    onClick={handleBulkDelete}
-                    disabled={isBulkDeleting}
-                    className="h-8 text-xs px-3 rounded-xl bg-rose-50 text-rose-700 border-rose-200 hover:bg-rose-100 font-semibold gap-1"
-                  >
-                    {isBulkDeleting ? (
-                      <Loader2 className="w-3.5 h-3.5 animate-spin text-rose-600" />
-                    ) : (
-                      <Trash2 className="w-3.5 h-3.5 text-rose-600" />
-                    )}
-                    <span>Delete ({selectedCatIds.length})</span>
-                  </Button>
-                )}
-
-                {/* Search filter input */}
-                {customCategories.length > 3 && (
-                  <div className="relative w-40">
-                    <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                    <input
-                      type="text"
-                      value={searchQuery}
-                      onChange={(e) => setSearchQuery(e.target.value)}
-                      placeholder="Search..."
-                      className="w-full pl-8 pr-3 py-1.5 text-xs rounded-xl border border-slate-200 bg-white focus:border-[#16A34A] outline-none"
-                    />
-                  </div>
-                )}
-              </div>
+          {/* The list */}
+          <div className="flex min-h-0 flex-col p-5 sm:p-6">
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-base font-semibold text-ink">
+                Your categories <span className="font-normal tabular-nums text-ink-muted">{customCategories.length}</span>
+              </h3>
+              {customCategories.length > 3 && (
+                <div className="relative w-full sm:w-48">
+                  <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-subtle" aria-hidden="true" />
+                  <input
+                    type="text"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    placeholder="Search"
+                    aria-label="Search categories"
+                    className="control mt-0 pl-9"
+                  />
+                </div>
+              )}
             </div>
 
             {filteredCategories.length > 0 && (
-              <div className="flex items-center justify-between py-2 px-1 mb-2 text-xs text-slate-500 font-medium border-b border-slate-200/60">
-                <label className="flex items-center gap-2 cursor-pointer">
+              <div className="flex min-h-11 items-center justify-between gap-2 border-b border-line text-sm text-ink-muted">
+                <label className="flex min-h-11 cursor-pointer items-center gap-3">
                   <input
                     type="checkbox"
                     checked={selectedCatIds.length === filteredCategories.length && filteredCategories.length > 0}
                     onChange={toggleSelectAll}
-                    className="rounded border-slate-300 text-[#16A34A] focus:ring-[#16A34A]"
+                    className="h-5 w-5 rounded border-line-strong text-accent focus:ring-accent"
+                    aria-label="Select all categories"
                   />
-                  <span>Select All</span>
+                  <span>Select all</span>
                 </label>
                 {selectedCatIds.length > 0 && (
-                  <span className="font-semibold text-slate-700">{selectedCatIds.length} selected</span>
+                  <Button size="sm" variant="destructive" onClick={handleBulkDelete} disabled={isBulkDeleting}>
+                    {isBulkDeleting ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <Trash2 className="h-4 w-4" aria-hidden="true" />}
+                    Delete {selectedCatIds.length}
+                  </Button>
                 )}
               </div>
             )}
 
-            {/* Categories List */}
-            <div className="flex-1 overflow-y-auto max-h-[340px] pr-1 space-y-2.5">
-              {filteredCategories.length === 0 ? (
-                <div className="h-full min-h-[220px] flex flex-col items-center justify-center text-center p-6 border-2 border-dashed border-slate-200 rounded-2xl bg-white">
-                  <div className="w-10 h-10 rounded-2xl bg-slate-100 flex items-center justify-center text-slate-400 mb-2">
-                    <Tag className="w-5 h-5" />
-                  </div>
-                  <p className="text-xs font-semibold text-slate-900">
-                    {searchQuery ? 'No matching categories' : 'No Categories Created Yet'}
-                  </p>
-                  <p className="text-xs text-slate-400 mt-1 max-w-[220px]">
-                    {searchQuery
-                      ? 'Try adjusting your search query.'
-                      : 'Use the form on the left to add your first menu category.'}
-                  </p>
-                </div>
-              ) : (
-                filteredCategories.map((cat) => {
+            {filteredCategories.length === 0 ? (
+              <div className="flex flex-col items-start gap-1 py-6" data-testid="category-empty">
+                <p className="text-sm font-semibold text-ink">{searchQuery ? 'No category matches your search' : 'No categories yet'}</p>
+                <p className="text-sm text-ink-muted">
+                  {searchQuery ? 'Check the spelling, or clear the search.' : 'Add your first category with the form. Dishes are grouped under it on your menu.'}
+                </p>
+              </div>
+            ) : (
+              <ul className="divide-y divide-line" data-testid="category-list">
+                {filteredCategories.map((cat) => {
                   const isEditing = editingCategory?.id === cat.id;
                   const isDeleting = deletingId === cat.id;
                   const isChecked = selectedCatIds.includes(cat.id);
-
                   return (
-                    <div
+                    <li
                       key={cat.id}
-                      className={`p-3.5 rounded-2xl border transition-all duration-150 flex items-center justify-between gap-3 bg-white ${
-                        isDeleting ? 'opacity-40 pointer-events-none bg-rose-50/50' : ''
-                      } ${
-                        isEditing
-                          ? 'border-[#16A34A] shadow-xs ring-1 ring-[#16A34A]/20'
-                          : 'border-slate-200/80 hover:border-slate-300 shadow-[0_1px_3px_rgba(0,0,0,0.02)]'
-                      }`}
+                      className={`flex items-center gap-3 py-1.5 ${isDeleting ? 'pointer-events-none opacity-40' : ''} ${isEditing ? 'bg-accent-soft' : ''}`}
                     >
-                      <div className="flex items-center gap-3 min-w-0 flex-1">
+                      <label className="flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center">
                         <input
                           type="checkbox"
                           checked={isChecked}
                           onChange={() => toggleSelectCat(cat.id)}
-                          className="rounded border-slate-300 text-[#16A34A] focus:ring-[#16A34A] shrink-0"
+                          className="h-5 w-5 rounded border-line-strong text-accent focus:ring-accent"
+                          aria-label={`Select ${cat.name}`}
                         />
-                        <div className="min-w-0 flex-1">
-                          <div className="flex items-center gap-2">
-                            <span className="font-semibold text-xs text-slate-900 truncate">
-                              {cat.name}
-                            </span>
-                            <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 shrink-0">
-                              {cat.itemCount} {cat.itemCount === 1 ? 'item' : 'items'}
-                            </span>
-                          </div>
-                        </div>
+                      </label>
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate text-sm font-semibold text-ink">{cat.name}</p>
+                        <p className="text-sm text-ink-muted">
+                          {cat.itemCount} {cat.itemCount === 1 ? 'dish' : 'dishes'}
+                        </p>
                       </div>
-
-                      {/* Actions: Edit & Delete */}
-                      <div className="flex items-center gap-1 shrink-0">
-                        <button
-                          type="button"
-                          onClick={() => handleEditClick(cat)}
-                          title="Edit category"
-                          className="p-1.5 rounded-lg text-slate-400 hover:text-slate-900 hover:bg-slate-100 transition-colors"
-                        >
-                          <Pencil className="w-3.5 h-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleDeleteClick(cat.id, cat.name)}
-                          disabled={isDeleting || isBulkDeleting}
-                          title="Delete category"
-                          className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors disabled:opacity-50"
-                        >
-                          {isDeleting ? (
-                            <Loader2 className="w-3.5 h-3.5 animate-spin text-rose-600" />
-                          ) : (
-                            <Trash2 className="w-3.5 h-3.5" />
-                          )}
-                        </button>
-                      </div>
-                    </div>
+                      <Button type="button" size="icon" variant="ghost" onClick={() => handleEditClick(cat)} aria-label={`Edit ${cat.name}`}>
+                        <Pencil className="h-4 w-4" aria-hidden="true" />
+                      </Button>
+                      <Button
+                        type="button"
+                        size="icon"
+                        variant="ghost"
+                        onClick={() => handleDeleteClick(cat.id, cat.name)}
+                        disabled={isDeleting || isBulkDeleting}
+                        aria-label={`Delete ${cat.name}`}
+                        className="hover:text-danger"
+                      >
+                        {isDeleting ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <Trash2 className="h-4 w-4" aria-hidden="true" />}
+                      </Button>
+                    </li>
                   );
-                })
-              )}
-            </div>
+                })}
+              </ul>
+            )}
           </div>
         </div>
       </DialogContent>

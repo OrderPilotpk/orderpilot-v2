@@ -27,15 +27,15 @@ export function ListPagination({ page, pageSize, total, onPageChange }: ListPagi
   const from = (page - 1) * pageSize + 1;
   const to = Math.min(total, page * pageSize);
   const button =
-    'inline-flex items-center gap-1 px-3 py-1.5 rounded-xl border border-slate-200 bg-white font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed shadow-xs transition-colors';
+    'inline-flex min-h-11 items-center gap-1 rounded-lg border border-line bg-paper px-3 text-sm font-semibold text-ink transition-colors hover:bg-counter disabled:cursor-not-allowed disabled:opacity-40 sm:min-h-9';
 
   return (
     <nav
       aria-label="Pagination"
-      className="px-4 sm:px-6 py-3.5 border-t border-slate-100 bg-slate-50/50 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-slate-500"
+      className="flex flex-col justify-between gap-3 border-t border-line bg-counter px-4 py-3 text-sm text-ink-muted sm:flex-row sm:items-center sm:px-6"
     >
       <span>
-        Showing <strong className="text-slate-900">{from}–{to}</strong> of <strong className="text-slate-900">{total}</strong>
+        Showing <strong className="tabular-nums text-ink">{from}–{to}</strong> of <strong className="tabular-nums text-ink">{total}</strong>
       </span>
       <div className="flex items-center gap-1.5 flex-wrap">
         <button type="button" className={button} disabled={page <= 1} onClick={() => onPageChange(page - 1)}>
@@ -44,7 +44,7 @@ export function ListPagination({ page, pageSize, total, onPageChange }: ListPagi
         </button>
         {pageNumbers(page, lastPage).map((n, i) =>
           n === 'gap' ? (
-            <span key={`gap-${i}`} className="px-1 text-slate-400">…</span>
+            <span key={`gap-${i}`} className="px-1 text-ink-subtle">…</span>
           ) : (
             <button
               key={n}
@@ -54,8 +54,8 @@ export function ListPagination({ page, pageSize, total, onPageChange }: ListPagi
               onClick={() => onPageChange(n)}
               className={
                 n === page
-                  ? 'min-w-8 px-2 py-1.5 rounded-xl bg-slate-900 text-white font-semibold'
-                  : 'min-w-8 px-2 py-1.5 rounded-xl border border-slate-200 bg-white text-slate-700 font-semibold hover:bg-slate-50'
+                  ? 'inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg bg-ink px-2 text-sm font-semibold tabular-nums text-paper sm:min-h-9 sm:min-w-9'
+                  : 'inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg border border-line bg-paper px-2 text-sm font-semibold tabular-nums text-ink hover:bg-counter sm:min-h-9 sm:min-w-9'
               }
             >
               {n}
