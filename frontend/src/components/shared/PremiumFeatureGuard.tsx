@@ -1,7 +1,6 @@
 import { useState } from 'react';
 import { Lock } from 'lucide-react';
 import { Button } from '../ui/button';
-import { Card } from '../ui/card';
 import { workspaceApi } from '../../api/workspace.api';
 import { useWorkspaceStore } from '../../store/workspace.store';
 import { PREMIUM_FEATURE_LABELS, premiumLockFor, type PremiumFeature, type PremiumLock } from '../../lib/premiumAccess';
@@ -42,19 +41,26 @@ export function PremiumLockedScreen({ feature, lock }: { feature: PremiumFeature
   };
 
   return (
-    <Card className="max-w-xl mx-auto p-6 rounded-2xl border border-slate-200 bg-white text-center space-y-3" data-testid="premium-locked" data-lock={lock}>
-      <div className="w-10 h-10 mx-auto rounded-full bg-slate-100 text-slate-500 flex items-center justify-center"><Lock className="w-5 h-5" /></div>
-      <h2 className="text-base font-bold text-slate-900">{lock === 'unavailable' ? `${label} is coming soon` : `${label} is locked`}</h2>
-      <p className="text-sm text-slate-600">{COPY[lock]}</p>
-      {(lock === 'not_entitled' || lock === 'administratively_denied') && <p className="text-xs text-slate-500">To ask about this, contact OrderPilot support.</p>}
-      {lock === 'not_purchased' && <p className="text-xs text-slate-500">Add-on purchases are not open yet. Nothing is charged to your wallet.</p>}
+    <section
+      className="mx-auto max-w-xl space-y-3 rounded-xl border border-line bg-paper p-6"
+      data-testid="premium-locked"
+      data-lock={lock}
+      aria-labelledby="premium-locked-title"
+    >
+      <h2 id="premium-locked-title" className="flex items-center gap-2 text-lg font-semibold text-ink">
+        <Lock className="h-4 w-4 shrink-0 text-ink-muted" aria-hidden="true" />
+        {lock === 'unavailable' ? `${label} is coming soon` : `${label} is locked`}
+      </h2>
+      <p className="text-base text-ink">{COPY[lock]}</p>
+      {(lock === 'not_entitled' || lock === 'administratively_denied') && <p className="text-sm text-ink-muted">To ask about this, contact OrderPilot support.</p>}
+      {lock === 'not_purchased' && <p className="text-sm text-ink-muted">Add-on purchases are not open yet. Nothing is charged to your wallet.</p>}
       {lock === 'unknown' && (
-        <Button variant="outline" disabled={retrying} onClick={retry}>
+        <Button variant="outline" disabled={retrying} onClick={retry} className="h-11">
           Try again
         </Button>
       )}
-      <p className="text-xs text-slate-500">Your orders, inbox and QR/Web ordering are not affected.</p>
-    </Card>
+      <p className="border-t border-line pt-3 text-sm text-ink-muted">Your orders, inbox and QR/Web ordering are not affected.</p>
+    </section>
   );
 }
 

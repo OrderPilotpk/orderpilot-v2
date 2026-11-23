@@ -23,6 +23,9 @@ export const PART5_FILES = [
   'components/shared/SearchInput.tsx',
   'features/customers/CustomersPage.tsx',
   'features/customers/CustomerDetailDrawer.tsx',
+  'features/broadcast/BroadcastPage.tsx',
+  'features/knowledge/KnowledgePage.tsx',
+  'components/shared/PremiumFeatureGuard.tsx',
 ];
 
 const source = (file: string) => readFileSync(new URL(`../${file}`, import.meta.url), 'utf8');
