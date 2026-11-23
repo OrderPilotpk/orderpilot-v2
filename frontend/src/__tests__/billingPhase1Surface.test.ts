@@ -24,7 +24,7 @@ describe('billing refactor phase 1 product surface', () => {
     expect(settingsSource).not.toContain('Usage & API');
     expect(settingsSource).not.toContain('Business API');
     expect(settingsSource).not.toContain('Gemini API Key');
-    expect(settingsSource).toContain('AI Preferences');
+    expect(settingsSource).toContain('AI preferences');
   });
 
   it('keeps plans read-only while exposing SuperAdmin-only BYOK and runtime controls', () => {

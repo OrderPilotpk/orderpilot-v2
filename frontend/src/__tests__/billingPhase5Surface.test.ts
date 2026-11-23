@@ -9,7 +9,7 @@ const dashboardSource = read('../features/dashboard/RestaurantDashboard.tsx');
 
 describe('billing refactor phase 5 product surface', () => {
   it('exposes OrderPilot Billing and removes the old restaurant billing surface', () => {
-    expect(settingsSource).toContain('OrderPilot Billing');
+    expect(settingsSource).toContain('OrderPilot billing');
     expect(settingsSource).not.toContain('Subscription & Billing');
     expect(settingsSource).not.toContain('useSubscription');
     expect(settingsSource).not.toContain('UsageApiSettings');

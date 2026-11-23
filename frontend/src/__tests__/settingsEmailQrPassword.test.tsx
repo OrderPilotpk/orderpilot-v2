@@ -111,7 +111,7 @@ describe('WhatsApp connection: official Meta only on staging and production', ()
 
     expect(await screen.findByRole('heading', { name: 'Official Meta Business' })).toBeTruthy();
     expect(screen.getByRole('button', { name: /Connect Meta Account/i })).toBeTruthy();
-    expect(screen.queryByText('Direct QR Scan Pairing')).toBeNull();
+    expect(screen.queryByText('Direct QR scan pairing')).toBeNull();
     expect(screen.queryByText(/Connect via QR Code Scan/i)).toBeNull();
     expect(screen.queryByText(/Connection Methods Available/i)).toBeNull();
     expect(screen.queryByText(/Instant QR Scan/i)).toBeNull();
@@ -122,7 +122,7 @@ describe('WhatsApp connection: official Meta only on staging and production', ()
     renderSettings();
     await openTab('WhatsApp');
 
-    expect(await screen.findByText('Direct QR Scan Pairing')).toBeTruthy();
+    expect(await screen.findByText('Direct QR scan pairing')).toBeTruthy();
     expect(screen.getByRole('button', { name: /Connect Meta Account/i })).toBeTruthy();
     expect(screen.queryByText(/Connection Methods Available/i)).toBeNull();
   });
@@ -133,7 +133,7 @@ describe('WhatsApp connection: official Meta only on staging and production', ()
     renderSettings();
     await openTab('WhatsApp');
 
-    expect(await screen.findByText('Direct QR Scan Pairing')).toBeTruthy();
+    expect(await screen.findByText('Direct QR scan pairing')).toBeTruthy();
   });
 
   it('a restaurant already connected through QR still sees it, so it can be managed or disconnected', async () => {
@@ -142,7 +142,7 @@ describe('WhatsApp connection: official Meta only on staging and production', ()
     renderSettings();
     await openTab('WhatsApp');
 
-    expect(await screen.findByText('Direct QR Scan Pairing')).toBeTruthy();
+    expect(await screen.findByText('Direct QR scan pairing')).toBeTruthy();
   });
 
   it('a restaurant whose QR link is idle (disconnected) does not see it', async () => {
@@ -152,7 +152,7 @@ describe('WhatsApp connection: official Meta only on staging and production', ()
     await openTab('WhatsApp');
 
     expect(await screen.findByRole('heading', { name: 'Official Meta Business' })).toBeTruthy();
-    expect(screen.queryByText('Direct QR Scan Pairing')).toBeNull();
+    expect(screen.queryByText('Direct QR scan pairing')).toBeNull();
   });
 
   it('the admin can still switch the gateway off, with a clear notice', async () => {
@@ -161,7 +161,7 @@ describe('WhatsApp connection: official Meta only on staging and production', ()
     renderSettings();
     await openTab('WhatsApp');
 
-    expect((await screen.findAllByText('Gateway Disabled by Admin')).length).toBeGreaterThan(0);
+    expect((await screen.findAllByText('Gateway disabled by admin')).length).toBeGreaterThan(0);
     expect(screen.getByText(/WhatsApp connection has been disabled for this workspace/)).toBeTruthy();
   });
 });
@@ -195,7 +195,7 @@ describe('password boxes can be shown or hidden', () => {
     renderSettings();
     await openTab('Account');
 
-    const heading = await screen.findByText('Change Password');
+    const heading = await screen.findByText('Change password');
     const section = heading.closest('div.pt-4') as HTMLElement;
     const boxes = within(section).getAllByPlaceholderText('••••••••') as HTMLInputElement[];
     expect(boxes).toHaveLength(3);

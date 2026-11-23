@@ -40,23 +40,23 @@ export function WeeklyHoursEditor({ value, onChange }: WeeklyHoursEditorProps) {
     onChange(weekWithSameTimes(value, patch.open_time ?? sameOpen, patch.close_time ?? sameClose));
 
   const timeBox =
-    'h-9 rounded-lg border border-slate-200 bg-white px-2 text-xs text-slate-900 focus:border-[#16A34A] focus:outline-none focus:ring-1 focus:ring-[#16A34A]';
+    'h-11 rounded-lg border border-line bg-paper px-2 text-base text-ink sm:h-9 sm:text-sm focus:border-accent focus:outline-none focus:ring-1 focus:ring-accent';
 
   return (
     <div className="space-y-2" data-testid="weekly-hours-editor">
-      <label className="flex cursor-pointer items-center gap-2 text-xs font-semibold text-slate-800">
+      <label className="flex min-h-11 cursor-pointer items-center gap-3 text-sm font-medium text-ink">
         <input
           type="checkbox"
           checked={differentDays}
           onChange={(e) => toggleDifferentDays(e.target.checked)}
-          className="size-4 rounded border-slate-300 text-[#16A34A] focus:ring-[#16A34A]"
+          className="size-5 rounded border-line-strong text-accent focus:ring-accent"
         />
         My timings are different on different days
       </label>
 
       {!differentDays && (
-        <div className="flex flex-wrap items-center gap-2 rounded-xl border border-slate-200/80 bg-white px-3 py-3" data-testid="same-hours-row">
-          <span className="text-xs font-semibold text-slate-800">Every day</span>
+        <div className="flex flex-wrap items-center gap-2 rounded-xl border border-line bg-paper px-3 py-3" data-testid="same-hours-row">
+          <span className="text-sm font-medium text-ink">Every day</span>
           <input
             type="time"
             aria-label="Opening time for every day"
@@ -64,7 +64,7 @@ export function WeeklyHoursEditor({ value, onChange }: WeeklyHoursEditorProps) {
             onChange={(e) => updateAll({ open_time: toServerTime(e.target.value) })}
             className={timeBox}
           />
-          <span className="text-xs text-slate-400">to</span>
+          <span className="text-sm text-ink-muted">to</span>
           <input
             type="time"
             aria-label="Closing time for every day"
@@ -75,7 +75,7 @@ export function WeeklyHoursEditor({ value, onChange }: WeeklyHoursEditorProps) {
         </div>
       )}
 
-      {differentDays && <ul className="divide-y divide-slate-200/80 rounded-xl border border-slate-200/80 bg-white">
+      {differentDays && <ul className="divide-y divide-line rounded-xl border border-line bg-paper">
         {WEEK_DAYS.map((day) => {
           const row = value.find((r) => Number(r.day_of_week) === day.key);
           if (!row) return null;
@@ -88,11 +88,11 @@ export function WeeklyHoursEditor({ value, onChange }: WeeklyHoursEditorProps) {
                   onCheckedChange={(open) => update(day.key, { is_closed: !open })}
                   aria-label={`Open on ${day.label}`}
                 />
-                <span className="text-xs font-semibold text-slate-800">{day.label}</span>
+                <span className="text-sm font-medium text-ink">{day.label}</span>
               </div>
 
               {row.is_closed ? (
-                <span className="text-xs font-medium text-slate-400">Closed</span>
+                <span className="text-sm text-ink-muted">Closed</span>
               ) : (
                 <div className="flex items-center gap-2">
                   <input
@@ -100,15 +100,15 @@ export function WeeklyHoursEditor({ value, onChange }: WeeklyHoursEditorProps) {
                     aria-label={`${day.label} opening time`}
                     value={toInputTime(row.open_time)}
                     onChange={(e) => update(day.key, { open_time: toServerTime(e.target.value) })}
-                    className="h-9 rounded-lg border border-slate-200 bg-white px-2 text-xs text-slate-900 focus:border-[#16A34A] focus:outline-none focus:ring-1 focus:ring-[#16A34A]"
+                    className="h-11 rounded-lg border border-line bg-paper px-2 text-base text-ink sm:h-9 sm:text-sm focus:border-accent focus:outline-none focus:ring-1 focus:ring-accent"
                   />
-                  <span className="text-xs text-slate-400">to</span>
+                  <span className="text-sm text-ink-muted">to</span>
                   <input
                     type="time"
                     aria-label={`${day.label} closing time`}
                     value={toInputTime(row.close_time)}
                     onChange={(e) => update(day.key, { close_time: toServerTime(e.target.value) })}
-                    className="h-9 rounded-lg border border-slate-200 bg-white px-2 text-xs text-slate-900 focus:border-[#16A34A] focus:outline-none focus:ring-1 focus:ring-[#16A34A]"
+                    className="h-11 rounded-lg border border-line bg-paper px-2 text-base text-ink sm:h-9 sm:text-sm focus:border-accent focus:outline-none focus:ring-1 focus:ring-accent"
                   />
                 </div>
               )}
@@ -118,7 +118,7 @@ export function WeeklyHoursEditor({ value, onChange }: WeeklyHoursEditorProps) {
       </ul>}
 
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <p className="text-[11px] leading-snug text-slate-500">
+        <p className="text-[11px] leading-snug text-ink-muted">
           Closing earlier than opening means you close after midnight (for example 12:00 PM to 2:00 AM).
         </p>
         {differentDays && (
@@ -126,7 +126,7 @@ export function WeeklyHoursEditor({ value, onChange }: WeeklyHoursEditorProps) {
             type="button"
             onClick={copyToAll}
             disabled={!firstOpen}
-            className="text-[11px] font-semibold text-emerald-700 hover:text-emerald-800 disabled:text-slate-300"
+            className="text-[11px] font-semibold text-accent-strong hover:text-accent-strong disabled:text-ink-subtle"
           >
             Use the first open day&apos;s times for every open day
           </button>
@@ -134,7 +134,7 @@ export function WeeklyHoursEditor({ value, onChange }: WeeklyHoursEditorProps) {
       </div>
 
       {problem && (
-        <p role="alert" className="text-xs font-medium text-red-600">
+        <p role="alert" className="text-xs font-medium text-danger">
           {problem}
         </p>
       )}

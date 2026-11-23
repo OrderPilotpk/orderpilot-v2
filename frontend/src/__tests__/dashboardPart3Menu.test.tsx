@@ -204,13 +204,18 @@ describe('only one editor is mounted at a time', () => {
     expect(screen.queryByPlaceholderText('e.g. Midnight Deal 1, Family Feast Combo')).toBeNull();
   });
 
-  it('the deals view mounts the deal editor and unmounts the dish list', () => {
+  it('the deals view mounts the deal list (its editor opens on demand) and unmounts the dish list', () => {
     mockCatalog();
     renderPage();
     fireEvent.click(screen.getByRole('tab', { name: 'Deals' }));
-    expect(screen.getByPlaceholderText('e.g. Midnight Deal 1, Family Feast Combo')).toBeTruthy();
+    expect(screen.getByTestId('deals-page')).toBeTruthy();
     expect(screen.queryByTestId('menu-list')).toBeNull();
     expect(screen.queryByTestId('menu-add-item')).toBeNull();
+    // The deal editor is not mounted until the owner asks for it, and then only it.
+    expect(screen.queryByPlaceholderText('e.g. Midnight Deal 1, Family Feast Combo')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'New deal' }));
+    expect(screen.getByPlaceholderText('e.g. Midnight Deal 1, Family Feast Combo')).toBeTruthy();
+    expect(screen.queryByTestId('menu-item-sheet')).toBeNull();
   });
 });
 
