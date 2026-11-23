@@ -3,16 +3,9 @@ import { useNavigate } from 'react-router-dom';
 import { useCustomers } from '../../hooks/useCustomers';
 import { useUIStore } from '../../store/ui.store';
 import { SearchInput } from '../../components/shared/SearchInput';
-import {
-  Table,
-  TableHeader,
-  TableBody,
-  TableRow,
-  TableHead,
-  TableCell,
-} from '../../components/ui/table';
+import { Button } from '../../components/ui/button';
 import { formatPKR } from '../../lib/utils';
-import { Star, MessageSquare, Eye, ChevronLeft, ChevronRight, AlertCircle, RefreshCw } from 'lucide-react';
+import { MessageSquare, ChevronLeft, ChevronRight, AlertCircle, RefreshCw } from 'lucide-react';
 import { cn } from '../../lib/utils';
 import { useWorkspaceStore } from '../../store/workspace.store';
 import { getVerticalConfig } from '../../verticals/registry';
@@ -59,232 +52,183 @@ export function CustomersPage() {
     setPage(1);
   };
 
-  return (
-    <div className="space-y-6">
-      {/* Page Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <div className="flex items-center gap-2.5">
-            <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900">
-              Customers Directory
-            </h1>
-            <span className="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200/60">
-              {total} Profiles Saved
-            </span>
-          </div>
-          <p className="text-sm text-slate-500 mt-1">
-            Automated customer records captured from incoming WhatsApp conversations and {config.terminology.operationsLabel.toLowerCase()}.
-          </p>
-        </div>
-      </div>
+  const opsLabel = config.terminology.operationsLabel.toLowerCase();
+  const filterLabel: Record<'all' | 'vip' | 'frequent', string> = {
+    all: 'All',
+    vip: 'VIP',
+    frequent: `Repeat (2+ ${opsLabel})`,
+  };
+  const openChat = (cust: (typeof customers)[number]) => {
+    const url = cust.conversationId
+      ? `/inbox?customer=${cust.id}&conversation=${cust.conversationId}`
+      : `/inbox?customer=${cust.id}`;
+    navigate(url);
+  };
 
-      {/* Filter Ribbon & Search */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div className="flex items-center gap-2 overflow-x-auto pb-1">
+  return (
+    <div className="space-y-5">
+      <header>
+        <h1 className="text-2xl font-semibold text-ink">Customers</h1>
+        <p className="mt-1 text-base text-ink-muted" data-testid="customers-summary">
+          {isLoading
+            ? 'Loading customers…'
+            : debouncedSearch || filterTag !== 'all'
+              ? `${total} customer${total === 1 ? '' : 's'} shown.`
+              : `${total} customer${total === 1 ? '' : 's'}, saved from WhatsApp chats and ${opsLabel}.`}
+        </p>
+      </header>
+
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div role="group" aria-label="Show customers" className="flex flex-wrap gap-2">
           {(['all', 'vip', 'frequent'] as const).map((tag) => (
             <button
               key={tag}
+              type="button"
+              aria-pressed={filterTag === tag}
               onClick={() => handleFilterChange(tag)}
               className={cn(
-                'px-3.5 py-1.5 rounded-xl text-xs font-semibold transition-all border whitespace-nowrap',
-                filterTag === tag
-                  ? 'bg-slate-900 text-white border-slate-900 shadow-xs'
-                  : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+                'inline-flex h-11 items-center rounded-lg border px-3.5 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent sm:h-10',
+                filterTag === tag ? 'border-ink bg-ink text-paper' : 'border-line-strong bg-paper text-ink hover:bg-counter',
               )}
             >
-              {tag === 'all' && 'All Customers'}
-              {tag === 'vip' && '⭐ VIP Buyers'}
-              {tag === 'frequent' && `Repeat (2+ ${config.terminology.operationsLabel})`}
+              {filterLabel[tag]}
             </button>
           ))}
         </div>
-
-        <div className="w-full sm:w-72 shrink-0">
+        <div className="w-full shrink-0 sm:w-72">
           <SearchInput
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Search by name, phone or area..."
+            placeholder="Name, phone or area"
+            aria-label="Search customers"
           />
         </div>
       </div>
 
-      {/* Error Banner */}
       {isError && (
-        <div className="rounded-2xl border border-red-200 bg-red-50/70 p-4 text-red-800 flex items-center justify-between">
-          <div className="flex items-center gap-2.5">
-            <AlertCircle className="w-5 h-5 text-red-600 shrink-0" />
+        <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-danger/30 bg-danger-soft p-4">
+          <div className="flex items-start gap-2.5">
+            <AlertCircle className="mt-0.5 h-5 w-5 shrink-0 text-danger" aria-hidden="true" />
             <div>
-              <p className="text-sm font-semibold">Failed to load customers</p>
-              <p className="text-xs text-red-600 mt-0.5">
-                {(error as Error)?.message || 'An unexpected network error occurred while loading customer profiles.'}
-              </p>
+              <p className="font-semibold text-ink">The customer list could not be loaded</p>
+              <p className="text-sm text-ink-muted">{(error as Error)?.message || 'Check the connection and try again.'}</p>
             </div>
           </div>
-          <button
-            onClick={() => refetch()}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white border border-red-200 text-xs font-semibold text-red-700 hover:bg-red-50 transition-colors shadow-xs shrink-0"
-          >
-            <RefreshCw className="w-3.5 h-3.5" />
-            Retry
-          </button>
+          <Button variant="outline" onClick={() => refetch()} className="h-11 shrink-0 gap-2 sm:h-10">
+            <RefreshCw className="h-4 w-4" aria-hidden="true" />
+            Try again
+          </Button>
         </div>
       )}
 
-      {/* Customers Table */}
-      <div className="border border-slate-200/80 rounded-2xl bg-white shadow-[0_1px_3px_rgba(0,0,0,0.02)] overflow-hidden">
-        <Table>
-          <TableHeader>
-            <TableRow>
-              <TableHead>Customer</TableHead>
-              <TableHead>WhatsApp Phone</TableHead>
-              <TableHead>Location Area</TableHead>
-              <TableHead>{config.terminology.operationsLabel} Count</TableHead>
-              <TableHead>Total Spent (LTV)</TableHead>
-              <TableHead>Last Active</TableHead>
-              <TableHead className="w-[100px] text-right">Actions</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {isLoading ? (
-              Array.from({ length: 5 }).map((_, idx) => (
-                <TableRow key={idx} className="animate-pulse">
-                  <TableCell colSpan={7} className="h-16 text-center text-slate-300">
-                    <div className="h-4 bg-slate-100 rounded-md w-3/4 mx-auto" />
-                  </TableCell>
-                </TableRow>
-              ))
-            ) : customers.length === 0 ? (
-              <TableRow>
-                <TableCell colSpan={7} className="h-32 text-center text-slate-400 text-sm">
-                  {debouncedSearch
-                    ? `No customers found matching "${debouncedSearch}".`
-                    : 'No customer profiles found.'}
-                </TableCell>
-              </TableRow>
-            ) : (
-              customers.map((cust) => (
-                <TableRow
-                  key={cust.id}
+      <section className="overflow-hidden rounded-xl border border-line bg-paper" aria-label="Customer list">
+        <div className="hidden gap-2 border-b border-line bg-counter text-sm font-medium text-ink-muted md:flex" aria-hidden="true">
+          <div className="grid flex-1 grid-cols-[minmax(0,2fr)_minmax(0,1.2fr)_5rem_9rem_8rem] gap-x-4 px-4 py-2.5">
+            <span>Customer</span>
+            <span>Area</span>
+            <span className="text-right">{config.terminology.operationsLabel}</span>
+            <span className="text-right">Total spent</span>
+            <span className="pl-2">Last order</span>
+          </div>
+          <span className="w-12 shrink-0" />
+        </div>
+
+        {isLoading ? (
+          <ul aria-busy="true" className="divide-y divide-line">
+            {Array.from({ length: 5 }).map((_, idx) => (
+              <li key={idx} className="px-4 py-4"><div className="h-4 w-2/3 rounded bg-counter" /></li>
+            ))}
+          </ul>
+        ) : customers.length === 0 ? (
+          <div className="px-6 py-12 text-center" data-testid="customers-empty">
+            <p className="text-base font-medium text-ink">
+              {debouncedSearch ? `No customer matches "${debouncedSearch}".` : filterTag !== 'all' ? 'No customers in this group yet.' : 'No customers yet.'}
+            </p>
+            <p className="mt-1 text-sm text-ink-muted">
+              {debouncedSearch
+                ? 'Check the spelling, or search by phone number instead.'
+                : 'A customer is saved the first time they message you on WhatsApp or place an order.'}
+            </p>
+          </div>
+        ) : (
+          <ul className="divide-y divide-line" data-testid="customers-list">
+            {customers.map((cust) => (
+              <li key={cust.id} className="flex items-stretch gap-2 px-2 md:px-0">
+                <button
+                  type="button"
                   onClick={() => openCustomerDetail(cust.id)}
-                  className="cursor-pointer hover:bg-slate-50/60 transition-colors"
+                  aria-label={`Open ${cust.name}`}
+                  className="grid min-h-[56px] min-w-0 flex-1 grid-cols-1 gap-x-4 gap-y-0.5 rounded-lg px-2 py-3 text-left hover:bg-counter focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent md:grid-cols-[minmax(0,2fr)_minmax(0,1.2fr)_5rem_9rem_8rem] md:items-center md:rounded-none md:px-4"
                 >
-                  <TableCell>
-                    <div className="flex items-center gap-2.5">
-                      <div className="w-8 h-8 rounded-full bg-slate-900 flex items-center justify-center text-white font-bold text-xs">
-                        {(cust.name || 'C')
-                          .split(' ')
-                          .map((n) => n[0])
-                          .join('')}
-                      </div>
-                      <div>
-                        <div className="flex items-center gap-1.5">
-                          <span className="font-semibold text-slate-900 text-sm">
-                            {cust.name}
-                          </span>
-                          {cust.isVip && (
-                            <Star className="w-3 h-3 fill-amber-500 text-amber-500" />
-                          )}
-                        </div>
-                        {cust.tags && cust.tags.length > 0 && (
-                          <span className="text-[10px] text-slate-400">
-                            {cust.tags[0]}
-                          </span>
-                        )}
-                      </div>
-                    </div>
-                  </TableCell>
+                  <span className="min-w-0">
+                    <span className="flex items-center gap-2">
+                      <span className="truncate text-base font-medium text-ink">{cust.name}</span>
+                      {cust.isVip && <span className="rounded-full bg-warning-soft px-2 py-0.5 text-xs font-medium text-warning">VIP</span>}
+                    </span>
+                    <span className="block text-sm tabular-nums text-ink-muted">{cust.phone || 'No phone'}</span>
+                  </span>
+                  <span className="text-sm text-ink-muted md:text-base md:text-ink">
+                    <span className="md:hidden">{cust.area ? `${cust.area} · ` : ''}</span>
+                    <span className="hidden md:inline">{cust.area || <span className="text-ink-subtle">Not given</span>}</span>
+                    {isRestaurant && (
+                      <span className="tabular-nums md:hidden">
+                        {cust.totalOrders} {cust.totalOrders === 1 ? config.terminology.operationsSingular.toLowerCase() : opsLabel} · {formatPKR(cust.totalSpent)}
+                      </span>
+                    )}
+                    <span className="block md:hidden">Last {isRestaurant ? 'order' : 'visit'}: {cust.lastOrderDate}</span>
+                  </span>
+                  <span className="hidden text-right text-base tabular-nums text-ink md:block">{isRestaurant ? cust.totalOrders : '—'}</span>
+                  <span className="hidden text-right text-base font-medium tabular-nums text-ink md:block">{isRestaurant ? formatPKR(cust.totalSpent) : '—'}</span>
+                  <span className="hidden pl-2 text-sm text-ink-muted md:block">{cust.lastOrderDate}</span>
+                </button>
+                <div className="flex shrink-0 items-center md:w-12 md:justify-center">
+                  {cust.hasConversation ? (
+                    <button
+                      type="button"
+                      onClick={() => openChat(cust)}
+                      className="inline-flex h-11 w-11 items-center justify-center rounded-lg text-ink-muted hover:bg-counter hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                      aria-label={`Open WhatsApp chat with ${cust.name}`}
+                      title="Open WhatsApp chat"
+                    >
+                      <MessageSquare className="h-5 w-5" aria-hidden="true" />
+                    </button>
+                  ) : (
+                    <span className="inline-flex h-11 w-11 items-center justify-center text-ink-subtle" title="No WhatsApp chat yet" aria-label={`No WhatsApp chat with ${cust.name} yet`} role="img">
+                      <MessageSquare className="h-5 w-5 opacity-40" aria-hidden="true" />
+                    </span>
+                  )}
+                </div>
+              </li>
+            ))}
+          </ul>
+        )}
 
-                  <TableCell className="font-mono text-xs text-slate-700">
-                    {cust.phone || <span className="text-slate-400 italic">No phone</span>}
-                  </TableCell>
-
-                  <TableCell className="text-xs text-slate-700">
-                    {cust.area || <span className="text-slate-400 italic">Not provided</span>}
-                  </TableCell>
-
-                  <TableCell className="font-bold text-xs text-slate-900">
-                    {isRestaurant ? `${cust.totalOrders} ${config.terminology.operationsLabel}` : '—'}
-                  </TableCell>
-
-                  <TableCell className="font-bold text-xs text-[#16A34A]">
-                    {isRestaurant ? formatPKR(cust.totalSpent) : '—'}
-                  </TableCell>
-
-                  <TableCell className="text-xs text-slate-400">
-                    {cust.lastOrderDate}
-                  </TableCell>
-
-                  <TableCell className="text-right">
-                    <div className="flex items-center justify-end gap-1">
-                      {cust.hasConversation ? (
-                        <button
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            const url = cust.conversationId
-                              ? `/inbox?customer=${cust.id}&conversation=${cust.conversationId}`
-                              : `/inbox?customer=${cust.id}`;
-                            navigate(url);
-                          }}
-                          className="p-1.5 rounded-lg text-slate-400 hover:text-[#16A34A] hover:bg-slate-100 transition-colors"
-                          title="Open WhatsApp Chat in Inbox"
-                        >
-                          <MessageSquare className="w-4 h-4" />
-                        </button>
-                      ) : (
-                        <button
-                          disabled
-                          onClick={(e) => e.stopPropagation()}
-                          className="p-1.5 rounded-lg text-slate-300 cursor-not-allowed opacity-50"
-                          title="No WhatsApp conversation exists"
-                        >
-                          <MessageSquare className="w-4 h-4" />
-                        </button>
-                      )}
-                      <button
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          openCustomerDetail(cust.id);
-                        }}
-                        className="p-1.5 rounded-lg text-slate-400 hover:text-slate-900 hover:bg-slate-100 transition-colors"
-                        title="View Profile Drawer"
-                      >
-                        <Eye className="w-4 h-4" />
-                      </button>
-                    </div>
-                  </TableCell>
-                </TableRow>
-              ))
-            )}
-          </TableBody>
-        </Table>
-
-        {/* Server Pagination Footer */}
         {lastPage > 1 && (
-          <div className="px-6 py-3.5 border-t border-slate-100 bg-slate-50/50 flex items-center justify-between text-xs text-slate-500">
-            <span>
-              Showing Page <strong className="text-slate-900">{currentPage}</strong> of <strong className="text-slate-900">{lastPage}</strong> ({total} total)
-            </span>
+          <nav aria-label="Customer pages" className="flex flex-wrap items-center justify-between gap-3 border-t border-line px-4 py-3 text-sm text-ink-muted">
+            <span>Page {currentPage} of {lastPage} · {total} customers</span>
             <div className="flex items-center gap-2">
-              <button
+              <Button
+                variant="outline"
                 disabled={currentPage <= 1 || isLoading}
                 onClick={() => setPage((p) => Math.max(1, p - 1))}
-                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl border border-slate-200 bg-white font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed shadow-xs transition-colors"
+                className="h-11 gap-1 sm:h-10"
               >
-                <ChevronLeft className="w-3.5 h-3.5" />
+                <ChevronLeft className="h-4 w-4" aria-hidden="true" />
                 Previous
-              </button>
-              <button
+              </Button>
+              <Button
+                variant="outline"
                 disabled={currentPage >= lastPage || isLoading}
                 onClick={() => setPage((p) => Math.min(lastPage, p + 1))}
-                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl border border-slate-200 bg-white font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed shadow-xs transition-colors"
+                className="h-11 gap-1 sm:h-10"
               >
                 Next
-                <ChevronRight className="w-3.5 h-3.5" />
-              </button>
+                <ChevronRight className="h-4 w-4" aria-hidden="true" />
+              </Button>
             </div>
-          </div>
+          </nav>
         )}
-      </div>
+      </section>
     </div>
   );
 }

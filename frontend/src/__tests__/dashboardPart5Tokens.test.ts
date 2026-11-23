@@ -21,6 +21,8 @@ export const PART5_FILES = [
   'features/kitchen/kitchenOrderPolicy.ts',
   'features/kds/KdsPage.tsx',
   'components/shared/SearchInput.tsx',
+  'features/customers/CustomersPage.tsx',
+  'features/customers/CustomerDetailDrawer.tsx',
 ];
 
 const source = (file: string) => readFileSync(new URL(`../${file}`, import.meta.url), 'utf8');

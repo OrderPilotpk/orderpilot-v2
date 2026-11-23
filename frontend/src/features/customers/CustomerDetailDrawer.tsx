@@ -2,28 +2,17 @@ import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useUIStore } from '../../store/ui.store';
 import { useCustomerDetail } from '../../hooks/useCustomers';
-import {
-  Sheet,
-  SheetContent,
-} from '../../components/ui/sheet';
+import { Sheet, SheetContent, SheetDescription, SheetTitle } from '../../components/ui/sheet';
 import { Button } from '../../components/ui/button';
 import { StatusBadge } from '../../components/shared/StatusBadge';
-import { formatPKR } from '../../lib/utils';
-import {
-  MapPin,
-  Star,
-  MessageSquare,
-  FileText,
-  Check,
-  Edit2,
-  X,
-  AlertCircle,
-  Loader2,
-  Info,
-} from 'lucide-react';
+import { cn, formatPKR } from '../../lib/utils';
+import { MessageSquare, Check, Copy, Edit2, AlertCircle, Loader2, Phone } from 'lucide-react';
 import { useWorkspaceStore } from '../../store/workspace.store';
 import { getVerticalConfig } from '../../verticals/registry';
 import { getCustomerContextAdapter } from '../../verticals/adapters/customerContextAdapter';
+
+/** Vertical labels are stored in title case; the drawer shows them in sentence case. */
+const sentenceCase = (label: string) => (label ? label.charAt(0) + label.slice(1).toLowerCase() : label);
 
 export function CustomerDetailDrawer() {
   const navigate = useNavigate();
@@ -47,6 +36,7 @@ export function CustomerDetailDrawer() {
 
   const [notes, setNotes] = useState('');
   const [savedNotes, setSavedNotes] = useState(false);
+  const [copied, setCopied] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
 
   // Profile editing state
@@ -108,7 +98,7 @@ export function CustomerDetailDrawer() {
       setSavedNotes(true);
       setTimeout(() => setSavedNotes(false), 2000);
     } catch (err: any) {
-      setSaveError(err?.message || 'Failed to save customer notes.');
+      setSaveError(err?.message || 'The notes were not saved. Try again.');
     }
   };
 
@@ -134,327 +124,248 @@ export function CustomerDetailDrawer() {
       setSavedNotes(true);
       setTimeout(() => setSavedNotes(false), 2000);
     } catch (err: any) {
-      setSaveError(err?.message || 'Failed to save customer profile.');
+      setSaveError(err?.message || 'The changes were not saved. Try again.');
     }
   };
 
+  const handleCopyPhone = async () => {
+    if (!customer?.phone) return;
+    try {
+      await navigator.clipboard.writeText(customer.phone);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch {
+      setSaveError('The phone number could not be copied. Select it and copy it by hand.');
+    }
+  };
+
+  const inputClass =
+    'h-11 w-full rounded-lg border border-line-strong bg-paper px-3 text-base text-ink placeholder:text-ink-subtle focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/30';
+  const actionClass =
+    'inline-flex h-11 items-center justify-center gap-2 rounded-lg border border-line-strong bg-paper px-3.5 text-sm font-medium text-ink hover:bg-counter focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:cursor-not-allowed disabled:opacity-50';
+
   return (
     <Sheet open={customerDetailOpen} onOpenChange={(open) => !open && closeCustomerDetail()}>
-      <SheetContent side="right" className="overflow-y-auto w-full sm:max-w-lg p-0">
+      <SheetContent side="right" className="w-full overflow-y-auto p-0 sm:max-w-lg">
         {isLoading && !customer ? (
-          <div className="p-12 flex flex-col items-center justify-center space-y-3">
-            <Loader2 className="w-8 h-8 text-[#16A34A] animate-spin" />
-            <p className="text-xs text-slate-500 font-medium">Loading customer profile...</p>
+          <div className="flex flex-col items-center justify-center gap-3 p-12" role="status">
+            <SheetTitle className="sr-only">Customer</SheetTitle>
+            <Loader2 className="h-6 w-6 animate-spin text-ink-muted" aria-hidden="true" />
+            <p className="text-sm text-ink-muted">Loading customer…</p>
           </div>
         ) : isError && !customer ? (
-          <div className="p-8 text-center space-y-4">
-            <AlertCircle className="w-10 h-10 text-red-500 mx-auto" />
+          <div className="space-y-4 p-8 text-center" role="alert">
             <div>
-              <p className="text-sm font-semibold text-slate-900">Customer profile unavailable</p>
-              <p className="text-xs text-slate-500 mt-1">
-                {(error as Error)?.message || 'Could not load customer detail.'}
-              </p>
+              <SheetTitle className="text-base font-semibold text-ink">This customer could not be loaded</SheetTitle>
+              <p className="mt-1 text-sm text-ink-muted">{(error as Error)?.message || 'Check the connection and try again.'}</p>
             </div>
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={closeCustomerDetail}
-              className="rounded-xl border-slate-200"
-            >
+            <Button variant="outline" onClick={closeCustomerDetail} className="h-11">
               Close
             </Button>
           </div>
         ) : customer ? (
           <>
-            {/* Header */}
-            <div className="p-6 border-b border-slate-100 bg-slate-50/50">
-              <div className="flex items-center justify-between mb-2">
-                <div className="flex items-center gap-3">
-                  <div className="w-11 h-11 rounded-2xl bg-slate-900 flex items-center justify-center text-white font-bold text-base shadow-xs">
-                    {(customer.name || 'C')
-                      .split(' ')
-                      .map((n) => n[0])
-                      .join('')}
-                  </div>
-                  <div>
-                    <div className="flex items-center gap-2">
-                      <h3 className="font-bold text-lg text-slate-900">
-                        {customer.name}
-                      </h3>
-                      {customer.isVip && (
-                        <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200/80">
-                          <Star className="w-3 h-3 fill-amber-500 text-amber-500" />
-                          VIP
-                        </span>
-                      )}
-                    </div>
-                    <p className="text-xs text-slate-500 mt-0.5 font-mono">
-                      {customer.phone || <span className="italic">No phone attached</span>}
-                    </p>
-                  </div>
-                </div>
-
-                <div className="flex items-center gap-2">
-                  <button
-                    onClick={() => {
-                      if (isEditingProfile) {
-                        resetProfileDraft();
-                      } else {
-                        setIsEditingProfile(true);
-                      }
-                    }}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-200 bg-white text-slate-700 text-xs font-semibold hover:bg-slate-50 transition-colors shadow-xs"
-                    title="Edit Profile Fields"
-                  >
-                    <Edit2 className="w-3.5 h-3.5" />
-                    {isEditingProfile ? 'Cancel' : 'Edit'}
-                  </button>
-
-                  {customer.hasConversation ? (
-                    <button
-                      onClick={() => {
-                        closeCustomerDetail();
-                        const url = customer.conversationId
-                          ? `/inbox?customer=${customer.id}&conversation=${customer.conversationId}`
-                          : `/inbox?customer=${customer.id}`;
-                        navigate(url);
-                      }}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-50 text-[#16A34A] border border-emerald-200/60 text-xs font-semibold hover:bg-emerald-100 transition-colors"
-                      title="Open WhatsApp Chat in Inbox"
-                    >
-                      <MessageSquare className="w-3.5 h-3.5" />
-                      Chat
-                    </button>
-                  ) : (
-                    <button
-                      disabled
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-100 text-slate-400 border border-slate-200 text-xs font-semibold cursor-not-allowed opacity-60"
-                      title="No WhatsApp conversation exists"
-                    >
-                      <MessageSquare className="w-3.5 h-3.5" />
-                      No Chat
-                    </button>
-                  )}
-                </div>
+            <header className="border-b border-line px-5 pb-5 pt-6 pr-14">
+              <div className="flex items-center gap-2">
+                <SheetTitle className="text-xl font-semibold text-ink">{customer.name}</SheetTitle>
+                {customer.isVip && <span className="rounded-full bg-warning-soft px-2 py-0.5 text-xs font-medium text-warning">VIP</span>}
               </div>
-            </div>
+              <SheetDescription className="mt-0.5 text-base tabular-nums text-ink-muted">
+                {customer.phone || 'No phone number saved'}
+              </SheetDescription>
 
-            <div className="p-6 space-y-6">
-              {/* Feedback Error / Success */}
+              <div className="mt-4 flex flex-wrap gap-2">
+                {customer.phone && (
+                  <a href={`tel:${customer.phone}`} className={actionClass} aria-label={`Call ${customer.name}`}>
+                    <Phone className="h-4 w-4" aria-hidden="true" />
+                    Call
+                  </a>
+                )}
+                {customer.phone && (
+                  <button type="button" onClick={handleCopyPhone} className={actionClass} aria-label={copied ? `Copied number for ${customer.name}` : `Copy number for ${customer.name}`}>
+                    {copied ? <Check className="h-4 w-4 text-success" aria-hidden="true" /> : <Copy className="h-4 w-4" aria-hidden="true" />}
+                    {copied ? 'Copied' : 'Copy number'}
+                  </button>
+                )}
+                {customer.hasConversation ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      closeCustomerDetail();
+                      const url = customer.conversationId
+                        ? `/inbox?customer=${customer.id}&conversation=${customer.conversationId}`
+                        : `/inbox?customer=${customer.id}`;
+                      navigate(url);
+                    }}
+                    className={actionClass}
+                  >
+                    <MessageSquare className="h-4 w-4" aria-hidden="true" />
+                    Open chat
+                  </button>
+                ) : (
+                  <span className="inline-flex h-11 items-center px-1 text-sm text-ink-muted">No WhatsApp chat yet</span>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (isEditingProfile) {
+                      resetProfileDraft();
+                    } else {
+                      setIsEditingProfile(true);
+                    }
+                  }}
+                  aria-expanded={isEditingProfile}
+                  className={actionClass}
+                >
+                  <Edit2 className="h-4 w-4" aria-hidden="true" />
+                  {isEditingProfile ? 'Cancel' : 'Edit details'}
+                </button>
+              </div>
+              <p className="sr-only" role="status" aria-live="polite">{copied ? 'Phone number copied.' : ''}</p>
+            </header>
+
+            <div className="space-y-6 p-5">
               {saveError && (
-                <div className="p-3.5 rounded-xl border border-red-200 bg-red-50 text-red-700 text-xs flex items-center gap-2">
-                  <AlertCircle className="w-4 h-4 shrink-0" />
+                <div role="alert" className="flex items-start gap-2 rounded-lg border border-danger/30 bg-danger-soft p-3 text-sm text-danger">
+                  <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
                   <span>{saveError}</span>
                 </div>
               )}
 
-              {/* Profile Editor Form */}
               {isEditingProfile && (
-                <div className="p-5 rounded-2xl border border-emerald-200/80 bg-emerald-50/30 space-y-3.5">
-                  <div className="flex items-center justify-between">
-                    <span className="text-[11px] font-bold uppercase tracking-wider text-slate-700">
-                      Edit Customer Profile
-                    </span>
-                    <button
-                      onClick={resetProfileDraft}
-                      className="text-slate-400 hover:text-slate-600"
-                    >
-                      <X className="w-4 h-4" />
-                    </button>
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                <form
+                  className="space-y-4 rounded-xl border border-line-strong bg-paper p-4"
+                  aria-labelledby="customer-edit-title"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    void handleSaveProfile();
+                  }}
+                >
+                  <h3 id="customer-edit-title" className="text-base font-semibold text-ink">Edit customer details</h3>
+                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                     <div>
-                      <label className="text-[11px] font-bold text-slate-500 block mb-1">Name</label>
-                      <input
-                        type="text"
-                        value={editName}
-                        onChange={(e) => setEditName(e.target.value)}
-                        className="w-full p-2.5 rounded-xl border border-slate-200 bg-white text-slate-900 focus:border-[#16A34A] focus:ring-1 focus:ring-[#16A34A] outline-none"
-                      />
+                      <label htmlFor="customer-edit-name" className="mb-1.5 block text-sm font-medium text-ink">Name (required)</label>
+                      <input id="customer-edit-name" type="text" value={editName} onChange={(e) => setEditName(e.target.value)} className={inputClass} />
                     </div>
                     <div>
-                      <label className="text-[11px] font-bold text-slate-500 block mb-1">Phone</label>
-                      <input
-                        type="text"
-                        value={editPhone}
-                        onChange={(e) => setEditPhone(e.target.value)}
-                        placeholder="e.g. +923001234567"
-                        className="w-full p-2.5 rounded-xl border border-slate-200 bg-white text-slate-900 focus:border-[#16A34A] focus:ring-1 focus:ring-[#16A34A] outline-none font-mono"
-                      />
+                      <label htmlFor="customer-edit-phone" className="mb-1.5 block text-sm font-medium text-ink">Phone</label>
+                      <input id="customer-edit-phone" type="tel" value={editPhone} onChange={(e) => setEditPhone(e.target.value)} placeholder="+923001234567" className={cn(inputClass, 'tabular-nums')} />
                     </div>
                     <div>
-                      <label className="text-[11px] font-bold text-slate-500 block mb-1">Email</label>
-                      <input
-                        type="email"
-                        value={editEmail}
-                        onChange={(e) => setEditEmail(e.target.value)}
-                        placeholder="name@example.com"
-                        className="w-full p-2.5 rounded-xl border border-slate-200 bg-white text-slate-900 focus:border-[#16A34A] focus:ring-1 focus:ring-[#16A34A] outline-none"
-                      />
+                      <label htmlFor="customer-edit-email" className="mb-1.5 block text-sm font-medium text-ink">Email</label>
+                      <input id="customer-edit-email" type="email" value={editEmail} onChange={(e) => setEditEmail(e.target.value)} placeholder="name@example.com" className={inputClass} />
                     </div>
                     <div>
-                      <label className="text-[11px] font-bold text-slate-500 block mb-1">Area / Locality</label>
-                      <input
-                        type="text"
-                        value={editArea}
-                        onChange={(e) => setEditArea(e.target.value)}
-                        placeholder="e.g. Clifton Block 4"
-                        className="w-full p-2.5 rounded-xl border border-slate-200 bg-white text-slate-900 focus:border-[#16A34A] focus:ring-1 focus:ring-[#16A34A] outline-none"
-                      />
+                      <label htmlFor="customer-edit-area" className="mb-1.5 block text-sm font-medium text-ink">Area</label>
+                      <input id="customer-edit-area" type="text" value={editArea} onChange={(e) => setEditArea(e.target.value)} placeholder="Clifton Block 4" className={inputClass} />
                     </div>
                     <div className="sm:col-span-2">
-                      <label className="text-[11px] font-bold text-slate-500 block mb-1">Delivery Address</label>
+                      <label htmlFor="customer-edit-address" className="mb-1.5 block text-sm font-medium text-ink">Delivery address</label>
                       <textarea
+                        id="customer-edit-address"
                         rows={2}
                         value={editAddress}
                         onChange={(e) => setEditAddress(e.target.value)}
-                        placeholder="Street, building, apartment, landmark..."
-                        className="w-full p-2.5 rounded-xl border border-slate-200 bg-white text-slate-900 focus:border-[#16A34A] focus:ring-1 focus:ring-[#16A34A] outline-none resize-none"
+                        placeholder="Street, building, flat, landmark"
+                        className={cn(inputClass, 'h-auto resize-none py-2.5')}
                       />
                     </div>
                   </div>
-
-                  <div className="flex justify-end gap-2 pt-1">
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      disabled={isUpdating}
-                      onClick={resetProfileDraft}
-                      className="text-xs rounded-xl border-slate-200"
-                    >
+                  <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+                    <Button type="button" variant="outline" disabled={isUpdating} onClick={resetProfileDraft} className="h-11">
                       Cancel
                     </Button>
-                    <Button
-                      size="sm"
-                      disabled={isUpdating || !editName.trim()}
-                      onClick={handleSaveProfile}
-                      className="text-xs rounded-xl bg-[#16A34A] hover:bg-[#15803D] text-white font-semibold"
-                    >
-                      {isUpdating ? 'Saving...' : 'Save Changes'}
+                    <Button type="submit" disabled={isUpdating || !editName.trim()} className="h-11">
+                      {isUpdating ? 'Saving…' : 'Save changes'}
                     </Button>
                   </div>
-                </div>
+                </form>
               )}
 
-              {/* Lifetime Value Metrics */}
               {isRestaurant ? (
-                <div className="grid grid-cols-2 gap-3.5">
-                  <div className="p-4 rounded-2xl border border-slate-200/80 bg-white shadow-[0_1px_3px_rgba(0,0,0,0.02)]">
-                    <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400 block">
-                      Total Spent (LTV)
-                    </span>
-                    <span className="text-lg font-bold text-slate-900 mt-1 block">
-                      {formatPKR(customer.totalSpent)}
-                    </span>
+                <dl className="grid grid-cols-2 divide-x divide-line rounded-xl border border-line">
+                  <div className="p-4">
+                    <dt className="text-sm text-ink-muted">Total spent</dt>
+                    <dd className="mt-0.5 text-lg font-semibold tabular-nums text-ink">{formatPKR(customer.totalSpent)}</dd>
                   </div>
-                  <div className="p-4 rounded-2xl border border-slate-200/80 bg-white shadow-[0_1px_3px_rgba(0,0,0,0.02)]">
-                    <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400 block">
-                      Completed {config.terminology.operationsLabel}
-                    </span>
-                    <span className="text-lg font-bold text-slate-900 mt-1 block">
-                      {customer.totalOrders} {config.terminology.operationsLabel}
-                    </span>
+                  <div className="p-4">
+                    <dt className="text-sm text-ink-muted">Completed {config.terminology.operationsLabel.toLowerCase()}</dt>
+                    <dd className="mt-0.5 text-lg font-semibold tabular-nums text-ink">{customer.totalOrders}</dd>
                   </div>
-                </div>
+                </dl>
               ) : null}
 
-              {/* Vertical Specific Drawer Details via Adapter */}
               {adapter.renderDrawerContext?.(customer)}
 
-              {/* Location Details */}
-              <div className="p-5 rounded-2xl border border-slate-200/80 bg-white shadow-[0_1px_3px_rgba(0,0,0,0.02)] space-y-2">
-                <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
-                  <MapPin className="w-3.5 h-3.5 text-[#16A34A]" />
-                  {adapter.locationLabel}
-                </span>
-                <p className="text-sm font-semibold text-slate-900">
-                  {customer.area || <span className="text-slate-400 italic">Area not provided</span>}
-                </p>
-                <p className="text-xs text-slate-500 leading-relaxed">
-                  {customer.address || <span className="text-slate-400 italic">Address not provided</span>}
-                </p>
-              </div>
+              <section aria-labelledby="customer-location-title">
+                <h3 id="customer-location-title" className="text-base font-semibold text-ink">{sentenceCase(adapter.locationLabel)}</h3>
+                <p className="mt-1 text-base text-ink">{customer.area || <span className="text-ink-muted">No area saved</span>}</p>
+                <p className="text-sm text-ink-muted">{customer.address || 'No address saved'}</p>
+              </section>
 
-              {/* Internal Notes */}
-              <div className="p-5 rounded-2xl border border-slate-200/80 bg-white shadow-[0_1px_3px_rgba(0,0,0,0.02)] space-y-2.5">
-                <div className="flex items-center justify-between">
-                  <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
-                    <FileText className="w-3.5 h-3.5 text-[#16A34A]" />
-                    Staff Notes & Preferences
-                  </span>
-                  {savedNotes && (
-                    <span className="text-[11px] text-[#16A34A] font-semibold flex items-center gap-1">
-                      <Check className="w-3.5 h-3.5" />
-                      Saved
-                    </span>
-                  )}
+              <section aria-labelledby="customer-notes-title" className="space-y-2">
+                <div className="flex items-center justify-between gap-3">
+                  <h3 id="customer-notes-title" className="text-base font-semibold text-ink">Staff notes</h3>
+                  <span role="status" className="text-sm font-medium text-success">{savedNotes ? 'Saved' : ''}</span>
                 </div>
+                <p id="customer-notes-help" className="text-sm text-ink-muted">Only your team sees these. The assistant does not send them to the customer.</p>
                 <textarea
+                  id="customer-notes"
+                  aria-labelledby="customer-notes-title"
+                  aria-describedby="customer-notes-help"
                   rows={3}
                   value={notes}
                   onChange={(e) => setNotes(e.target.value)}
                   placeholder={adapter.notesPlaceholder}
-                  className="w-full text-xs p-3.5 rounded-xl border border-slate-200 bg-white focus:border-[#16A34A] focus:ring-1 focus:ring-[#16A34A] outline-none resize-none"
+                  className={cn(inputClass, 'h-auto resize-none py-2.5')}
                 />
                 <div className="flex justify-end">
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    disabled={isUpdating}
-                    onClick={handleSaveNotes}
-                    className="text-xs rounded-xl border-slate-200 text-slate-700 hover:bg-slate-50 font-semibold h-9 px-3.5"
-                  >
-                    {isUpdating ? 'Saving...' : 'Save Notes'}
+                  <Button variant="outline" disabled={isUpdating} onClick={handleSaveNotes} className="h-11">
+                    {isUpdating ? 'Saving…' : 'Save notes'}
                   </Button>
                 </div>
-              </div>
+              </section>
 
-              {/* History Timeline */}
               {isRestaurant ? (
-                <div>
-                  <h4 className="text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-2.5 flex items-center justify-between">
-                    <span>{config.terminology.operationsSingular} History ({customer.recentOrders?.length || 0})</span>
-                  </h4>
-                  <div className="border border-slate-200/80 rounded-2xl divide-y divide-slate-100 bg-white overflow-hidden shadow-[0_1px_3px_rgba(0,0,0,0.02)]">
-                    {!customer.recentOrders || customer.recentOrders.length === 0 ? (
-                      <div className="p-6 text-center text-xs text-slate-400">
-                        No orders recorded yet.
-                      </div>
-                    ) : (
-                      customer.recentOrders.map((ord) => (
-                        <div
-                          key={ord.id}
-                          onClick={() => {
-                            closeCustomerDetail();
-                            openOrderDetail(ord.id);
-                          }}
-                          className="p-4 hover:bg-slate-50/70 transition-colors cursor-pointer flex items-center justify-between text-xs"
-                        >
-                          <div>
-                            <div className="flex items-center gap-2">
-                              <span className="font-bold text-slate-900">
-                                {ord.orderNumber}
+                <section aria-labelledby="customer-orders-title">
+                  <h3 id="customer-orders-title" className="text-base font-semibold text-ink">
+                    Recent {config.terminology.operationsLabel.toLowerCase()} <span className="font-normal text-ink-muted">({customer.recentOrders?.length || 0})</span>
+                  </h3>
+                  {!customer.recentOrders || customer.recentOrders.length === 0 ? (
+                    <p className="mt-2 rounded-xl border border-line p-4 text-sm text-ink-muted">No orders from this customer yet.</p>
+                  ) : (
+                    <ul className="mt-2 space-y-2" data-testid="customer-recent-orders">
+                      {customer.recentOrders.map((ord) => (
+                        <li key={ord.id}>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              closeCustomerDetail();
+                              openOrderDetail(ord.id);
+                            }}
+                            aria-label={`Open order ${ord.orderNumber}`}
+                            className="block w-full rounded-xl border border-line bg-paper p-3.5 text-left hover:border-line-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                          >
+                            <span className="flex items-center justify-between gap-3">
+                              <span className="flex items-center gap-2">
+                                <span className="text-base font-semibold tabular-nums text-ink">{ord.orderNumber}</span>
+                                <StatusBadge status={ord.status} />
                               </span>
-                              <StatusBadge status={ord.status} />
-                            </div>
-                            <p className="text-[11px] text-slate-400 mt-1">
+                              <span className="text-base font-semibold tabular-nums text-ink">{formatPKR(ord.total)}</span>
+                            </span>
+                            <span className="mt-1 block text-sm text-ink-muted">
                               {ord.items.map((i) => `${i.quantity}× ${i.name}`).join(', ')}
-                            </p>
-                          </div>
-                          <span className="font-bold text-slate-900">
-                            {formatPKR(ord.total)}
-                          </span>
-                        </div>
-                      ))
-                    )}
-                  </div>
-                </div>
+                            </span>
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </section>
               ) : (
-                <div className="p-4 rounded-2xl border border-dashed border-slate-200 bg-slate-50 text-center text-xs text-slate-500 flex items-center justify-center gap-2">
-                  <Info className="w-4 h-4 text-slate-400 shrink-0" />
-                  <span>Operational history is not available for this business type yet.</span>
-                </div>
+                <p className="rounded-xl border border-line p-4 text-sm text-ink-muted">
+                  Operational history is not available for this business type yet.
+                </p>
               )}
             </div>
           </>
