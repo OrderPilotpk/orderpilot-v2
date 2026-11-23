@@ -127,8 +127,8 @@ export const SecureAudioPlayer: React.FC<SecureAudioPlayerProps> = ({ mediaUrl, 
 
   if (isLoading) {
     return (
-      <div className="w-full h-8 rounded-lg bg-slate-200/70 animate-pulse flex items-center justify-center text-xs text-slate-500 gap-1.5">
-        <Loader2 className="w-3.5 h-3.5 animate-spin text-slate-400" />
+      <div className="w-full h-8 rounded-lg bg-counter flex items-center justify-center text-xs text-ink-muted gap-1.5" aria-busy="true">
+        <Loader2 className="w-3.5 h-3.5 animate-spin text-ink-subtle" />
         <span>Loading audio...</span>
       </div>
     );
@@ -136,8 +136,8 @@ export const SecureAudioPlayer: React.FC<SecureAudioPlayerProps> = ({ mediaUrl, 
 
   if (isError || !mediaSrc) {
     return (
-      <span className="text-[11px] text-slate-500 block italic">
-        🎤 Voice note unavailable
+      <span className="text-xs text-ink-muted block">
+        Voice note unavailable
       </span>
     );
   }
@@ -171,16 +171,16 @@ export const SecureImagePreview: React.FC<SecureImagePreviewProps> = ({
 
   if (isLoading) {
     return (
-      <div className="w-full h-44 bg-slate-100 flex items-center justify-center animate-pulse">
-        <Loader2 className="w-5 h-5 text-slate-400 animate-spin" />
+      <div className="w-full h-44 bg-counter flex items-center justify-center" aria-busy="true">
+        <Loader2 className="w-5 h-5 text-ink-subtle animate-spin" />
       </div>
     );
   }
 
   if (isError || !mediaSrc) {
     return (
-      <div className="w-full py-6 bg-slate-100/90 text-slate-500 text-xs flex flex-col items-center justify-center gap-1.5 p-4">
-        <ImageOff className="w-5 h-5 text-slate-400" />
+      <div className="w-full py-6 bg-counter text-ink-muted text-xs flex flex-col items-center justify-center gap-1.5 p-4">
+        <ImageOff className="w-5 h-5 text-ink-subtle" />
         <span>Attachment unavailable</span>
       </div>
     );
@@ -190,7 +190,7 @@ export const SecureImagePreview: React.FC<SecureImagePreviewProps> = ({
     <img
       src={mediaSrc}
       alt={alt}
-      className="w-full h-auto max-h-64 object-contain rounded-xl hover:scale-[1.02] transition-transform cursor-pointer"
+      className="w-full h-auto max-h-64 object-contain rounded-xl cursor-pointer"
       onClick={() => (onClick ? onClick() : window.open(mediaSrc, '_blank'))}
     />
   );
@@ -211,7 +211,7 @@ export const SecureDocumentLink: React.FC<SecureDocumentLinkProps> = ({
 
   if (isLoading) {
     return (
-      <span className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-400 bg-slate-100 rounded-lg w-full justify-center">
+      <span className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-ink-subtle bg-counter rounded-lg w-full justify-center">
         <Loader2 className="w-3.5 h-3.5 animate-spin" />
         <span>Loading file...</span>
       </span>
@@ -220,7 +220,7 @@ export const SecureDocumentLink: React.FC<SecureDocumentLinkProps> = ({
 
   if (isError || !mediaSrc) {
     return (
-      <span className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-500 bg-slate-100 rounded-lg w-full justify-center italic">
+      <span className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-ink-muted bg-counter rounded-lg w-full justify-center">
         Document unavailable
       </span>
     );
@@ -232,10 +232,10 @@ export const SecureDocumentLink: React.FC<SecureDocumentLinkProps> = ({
       download={fileName || 'document'}
       target="_blank"
       rel="noopener noreferrer"
-      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 rounded-lg transition-colors w-full justify-center"
+      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold min-h-11 text-ink border border-line-strong bg-paper hover:bg-counter rounded-lg transition-colors w-full justify-center sm:min-h-9"
     >
       <Download className="w-3.5 h-3.5" />
-      <span>View / Download File</span>
+      <span>Open file</span>
     </a>
   );
 };

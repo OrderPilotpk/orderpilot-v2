@@ -109,7 +109,7 @@ describe('INB-07: Duplicate Message Send Protection', () => {
 
     const elementsA = await screen.findAllByText('Customer A');
     expect(elementsA.length).toBeGreaterThan(0);
-    const input = (await screen.findByPlaceholderText('Type your message...')) as HTMLInputElement;
+    const input = (await screen.findByPlaceholderText('Type a reply')) as HTMLInputElement;
 
     fireEvent.change(input, { target: { value: 'Double click message' } });
     const sendButton = screen.getByRole('button', { name: /send/i });
@@ -140,7 +140,7 @@ describe('INB-07: Duplicate Message Send Protection', () => {
     renderInbox('conv_a');
 
     await screen.findAllByText('Customer A');
-    const input = (await screen.findByPlaceholderText('Type your message...')) as HTMLInputElement;
+    const input = (await screen.findByPlaceholderText('Type a reply')) as HTMLInputElement;
     const form = input.closest('form')!;
     expect(form).toBeTruthy();
 
@@ -172,7 +172,7 @@ describe('INB-07: Duplicate Message Send Protection', () => {
     renderInbox('conv_a');
 
     await screen.findAllByText('Customer A');
-    const input = (await screen.findByPlaceholderText('Type your message...')) as HTMLInputElement;
+    const input = (await screen.findByPlaceholderText('Type a reply')) as HTMLInputElement;
     const sendButton = screen.getByRole('button', { name: /send/i }) as HTMLButtonElement;
 
     fireEvent.change(input, { target: { value: 'Testing disabled state' } });
@@ -208,7 +208,7 @@ describe('INB-07: Duplicate Message Send Protection', () => {
     renderInbox('conv_a');
 
     await screen.findAllByText('Customer A');
-    const input = (await screen.findByPlaceholderText('Type your message...')) as HTMLInputElement;
+    const input = (await screen.findByPlaceholderText('Type a reply')) as HTMLInputElement;
 
     // Type and send in Customer A
     fireEvent.change(input, { target: { value: 'Customer A confidential note' } });
@@ -255,7 +255,7 @@ describe('INB-07: Duplicate Message Send Protection', () => {
     renderInbox('conv_a');
 
     await screen.findAllByText('Customer A');
-    const input = (await screen.findByPlaceholderText('Type your message...')) as HTMLInputElement;
+    const input = (await screen.findByPlaceholderText('Type a reply')) as HTMLInputElement;
 
     fireEvent.change(input, { target: { value: 'Message to be retried' } });
     const sendButton = screen.getByRole('button', { name: /send/i });
@@ -313,7 +313,7 @@ describe('INB-07: Duplicate Message Send Protection', () => {
     renderInbox('conv_a');
 
     await screen.findAllByText('Customer A');
-    const input = (await screen.findByPlaceholderText('Type your message...')) as HTMLInputElement;
+    const input = (await screen.findByPlaceholderText('Type a reply')) as HTMLInputElement;
     const sendButton = screen.getByRole('button', { name: /send/i });
 
     // Send 1st message
@@ -359,7 +359,7 @@ describe('INB-07: Duplicate Message Send Protection', () => {
     renderInbox('conv_a');
 
     await screen.findAllByText('Customer A');
-    const input = (await screen.findByPlaceholderText('Type your message...')) as HTMLInputElement;
+    const input = (await screen.findByPlaceholderText('Type a reply')) as HTMLInputElement;
 
     // Type message in Customer A
     fireEvent.change(input, { target: { value: 'Draft for Customer A recovery' } });
