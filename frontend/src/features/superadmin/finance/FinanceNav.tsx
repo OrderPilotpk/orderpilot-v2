@@ -17,17 +17,17 @@ export function FinanceNav({ active, badges = {} }: { active: FinanceSection; ba
         title={hint}
         aria-current={on ? 'page' : undefined}
         data-testid={`finance-nav-${id}`}
-        className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-2 text-sm font-medium transition ${
-          on ? 'bg-slate-900 text-white shadow-sm' : 'text-slate-700 hover:bg-slate-100'
+        className={`inline-flex min-h-11 items-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-2 text-sm sm:min-h-0 font-medium transition ${
+          on ? 'bg-slate-900 text-white shadow-sm' : 'text-ink hover:bg-counter'
         }`}
       >
         {label}
-        {badge ? <span className={`rounded-full px-1.5 text-[11px] font-semibold ${on ? 'bg-white/20 text-white' : 'bg-amber-100 text-amber-800'}`}>{badge > 99 ? '99+' : badge}</span> : null}
+        {badge ? <span className={`rounded-full px-1.5 text-xs font-semibold ${on ? 'bg-paper/20 text-white' : 'bg-warning-soft text-warning'}`}>{badge > 99 ? '99+' : badge}</span> : null}
       </Link>
     );
   };
   return (
-    <nav aria-label="Finance" className="flex items-center gap-1 overflow-x-auto border-b border-slate-200 pb-2 md:flex-wrap md:overflow-visible" data-testid="finance-nav">
+    <nav aria-label="Finance" className="flex items-center gap-1 overflow-x-auto border-b border-line pb-2 md:flex-wrap md:overflow-visible" data-testid="finance-nav">
       <div className="flex items-center gap-1 md:flex-wrap">{PRIMARY_DESTINATIONS.map((d) => item(d.id, d.label, d.hint))}</div>
     </nav>
   );

@@ -170,16 +170,16 @@ function FinanceWalletTopUpsContent({
         title="Wallets & Top-ups"
         purpose="Restaurants ask to add money to their wallet. Check the money arrived in OrderPilot's account, then verify. A top-up is the restaurant's money, never OrderPilot revenue."
         actions={(
-          <div role="group" aria-label="Top-up view" className="inline-flex rounded-lg border border-slate-200 p-0.5">
+          <div role="group" aria-label="Top-up view" className="inline-flex rounded-lg border border-line p-0.5">
             <button type="button" aria-pressed={status === 'pending_verification'} onClick={() => setStatus('pending_verification')} data-testid="topups-view-pending"
-              className={`rounded-md px-3 py-1.5 text-sm font-medium ${status === 'pending_verification' ? 'bg-slate-900 text-white' : 'text-slate-600 hover:bg-slate-100'}`}>Needs review</button>
+              className={`rounded-md px-3 py-1.5 text-sm font-medium ${status === 'pending_verification' ? 'bg-slate-900 text-white' : 'text-ink-muted hover:bg-counter'}`}>Needs review</button>
             <button type="button" aria-pressed={status !== 'pending_verification'} onClick={() => setStatus('')} data-testid="topups-view-history"
-              className={`rounded-md px-3 py-1.5 text-sm font-medium ${status !== 'pending_verification' ? 'bg-slate-900 text-white' : 'text-slate-600 hover:bg-slate-100'}`}>History</button>
+              className={`rounded-md px-3 py-1.5 text-sm font-medium ${status !== 'pending_verification' ? 'bg-slate-900 text-white' : 'text-ink-muted hover:bg-counter'}`}>History</button>
           </div>
         )}
       />
       <WalletPositionStrip />
-      <p className="flex gap-2 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
+      <p className="flex gap-2 rounded-xl border border-warning/30 bg-warning-soft p-3 text-xs text-warning">
         <ShieldCheck className="h-4 w-4 shrink-0" />Submitted proof is evidence only. Verify only after confirming the money in OrderPilot&apos;s receiving account.
       </p>
 
@@ -192,16 +192,16 @@ function FinanceWalletTopUpsContent({
             <span className="text-blue-800">This list shows claims, not wallet totals. The live balance is on the restaurant&apos;s Wallet tab.</span>
           </div>
           {clearBusinessFilter && (
-            <Button type="button" size="sm" variant="ghost" onClick={clearBusinessFilter} className="h-6 shrink-0 text-xs text-blue-700 hover:bg-blue-100">
+            <Button type="button" size="sm" variant="ghost" onClick={clearBusinessFilter} className="min-h-11 sm:min-h-0 sm:h-6 shrink-0 text-xs text-blue-700 hover:bg-blue-100">
               Clear filter
             </Button>
           )}
         </div>
       )}
 
-      <div className="flex flex-wrap gap-2 rounded-2xl border bg-white p-3">
+      <div className="flex flex-wrap gap-2 rounded-2xl border bg-paper p-3">
         <div className="relative min-w-52 flex-1">
-          <Search className="absolute left-3 top-3 h-4 w-4 text-slate-400" />
+          <Search className="absolute left-3 top-3 h-4 w-4 text-ink-subtle" />
           <Input aria-label="Search top-ups" value={search} onChange={(event) => setSearch(event.target.value)} className="pl-9" placeholder="Transaction reference" />
         </div>
         <select aria-label="Filter top-up status" value={status} onChange={(event) => setStatus(event.target.value as WalletTopUpStatus | '')} className="rounded-xl border px-3 text-sm">
@@ -219,9 +219,9 @@ function FinanceWalletTopUpsContent({
         )}
       </div>
 
-      <section className="overflow-x-auto rounded-2xl border bg-white">
+      <section className="overflow-x-auto rounded-2xl border bg-paper">
         <table className="w-full text-sm">
-          <thead className="bg-slate-50 text-left text-xs text-slate-500">
+          <thead className="bg-counter text-left text-xs text-ink-muted">
             <tr>{['Restaurant', 'Amount', 'Method', 'Reference', 'Submitted', 'Status', 'Action'].map((header) => <th className={`p-2 font-semibold sm:p-4 ${header === 'Method' || header === 'Reference' || header === 'Submitted' ? 'max-xl:hidden' : ''}`} key={header}>{header}</th>)}</tr>
           </thead>
           <tbody>
@@ -230,7 +230,7 @@ function FinanceWalletTopUpsContent({
             ) : list.isError ? (
               <tr><td colSpan={7} className="p-8 text-center">Wallet top-ups could not be loaded. <button className="underline" onClick={() => list.refetch()}>Try again</button></td></tr>
             ) : rows.length ? rows.map((row) => (
-              <tr key={row.id} className="border-t hover:bg-slate-50 max-xl:cursor-pointer" data-testid="topup-claim-row" onClick={(event) => { if (!(event.target as HTMLElement).closest('button')) select(row.id); }}>
+              <tr key={row.id} className="border-t hover:bg-counter max-xl:cursor-pointer" data-testid="topup-claim-row" onClick={(event) => { if (!(event.target as HTMLElement).closest('button')) select(row.id); }}>
                 <td className="p-2 font-medium sm:p-4">{row.business_name || 'Restaurant'}</td>
                 <td className="p-2 sm:p-4">{amount(row)}</td>
                 <td className="p-4 capitalize max-xl:hidden">{method(row.payment_method)}</td>
@@ -240,7 +240,7 @@ function FinanceWalletTopUpsContent({
                 <td className="p-2 sm:p-4"><Button size="sm" variant="outline" onClick={() => select(row.id)}>Review</Button></td>
               </tr>
             )) : (
-              <tr><td colSpan={7} className="p-8 text-center text-slate-500">{emptyMessage}</td></tr>
+              <tr><td colSpan={7} className="p-8 text-center text-ink-muted">{emptyMessage}</td></tr>
             )}
           </tbody>
         </table>
@@ -259,7 +259,7 @@ function FinanceWalletTopUpsContent({
             <SheetDescription>{claim?.business_name || 'Loading top-up details'}</SheetDescription>
           </SheetHeader>
           {selected.isLoading ? <Loader2 className="mt-8 animate-spin" aria-label="Loading top-up" /> : selected.isError ? (
-            <p className="mt-6 text-sm text-rose-600">This top-up could not be loaded.</p>
+            <p className="mt-6 text-sm text-danger">This top-up could not be loaded.</p>
           ) : claim && (
             <div className="space-y-5 pt-5">
               <div className="grid grid-cols-2 gap-3 text-sm">
@@ -279,7 +279,7 @@ function FinanceWalletTopUpsContent({
                     <Button size="sm" variant="outline" onClick={viewProof} disabled={proofLoading}>
                       <Eye className="mr-1 h-4 w-4" />{proofLoading ? 'Loading proof…' : 'View Proof'}
                     </Button>
-                    {proofError && <p className="mt-2 text-xs text-rose-600" role="alert">{proofError}</p>}
+                    {proofError && <p className="mt-2 text-xs text-danger" role="alert">{proofError}</p>}
                     {proof?.id === claim.id && (
                       <div className="mt-3 h-72 overflow-hidden rounded border">
                         {claim.proof_mime_type === 'application/pdf'
@@ -287,9 +287,9 @@ function FinanceWalletTopUpsContent({
                           : <img src={proof.url} alt="Payment proof" className="h-full w-full object-contain" />}
                       </div>
                     )}
-                    <p className="mt-2 text-xs text-amber-700">Evidence only — confirm against the receiving account.</p>
+                    <p className="mt-2 text-xs text-warning">Evidence only — confirm against the receiving account.</p>
                   </div>
-                ) : <p className="text-sm text-slate-500">No proof attached.</p>}
+                ) : <p className="text-sm text-ink-muted">No proof attached.</p>}
               </section>
               {claim.status === 'pending_verification' && (
                 <div className="flex gap-2">
@@ -311,7 +311,7 @@ function FinanceWalletTopUpsContent({
               {claim ? `${claim.business_name} · ${amount(claim)} · ${method(claim.payment_method)}${claim.reference ? ` · Ref ${claim.reference}` : ''}` : ''}
             </DialogDescription>
           </DialogHeader>
-          <p className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
+          <p className="rounded-xl border border-warning/30 bg-warning-soft p-3 text-xs text-warning">
             The uploaded proof alone is not confirmation of payment. Verifying credits the restaurant&apos;s wallet and cannot be repeated for this claim.
           </p>
           <label className="flex items-start gap-2 text-sm">
@@ -377,12 +377,12 @@ function StatusBadge({ value }: { value: WalletTopUpStatus }) {
 }
 
 function Info({ label, value }: { label: string; value: string }) {
-  return <div><p className="text-xs text-slate-500">{label}</p><p className="font-medium capitalize">{value}</p></div>;
+  return <div><p className="text-xs text-ink-muted">{label}</p><p className="font-medium capitalize">{value}</p></div>;
 }
 
 function History({ claim }: { claim: WalletTopUpClaim }) {
   if (claim.status === 'verified') return <section className="text-sm"><h3 className="font-semibold">Verification history</h3><p>Verified at {date(claim.verified_at)}</p></section>;
-  if (claim.status === 'rejected') return <section className="text-sm"><h3 className="font-semibold">Rejection history</h3><p>Rejected at {date(claim.rejected_at)}</p><p className="text-slate-500">{claim.rejection_reason || 'No reason recorded.'}</p></section>;
-  if (claim.status === 'reversed') return <section className="text-sm"><h3 className="font-semibold">Reversal history</h3><p>Verified at {date(claim.verified_at)}</p><p>Reversed at {date(claim.reversed_at)}</p><p className="text-slate-500">{claim.reversal_reason || 'No reason recorded.'}</p></section>;
+  if (claim.status === 'rejected') return <section className="text-sm"><h3 className="font-semibold">Rejection history</h3><p>Rejected at {date(claim.rejected_at)}</p><p className="text-ink-muted">{claim.rejection_reason || 'No reason recorded.'}</p></section>;
+  if (claim.status === 'reversed') return <section className="text-sm"><h3 className="font-semibold">Reversal history</h3><p>Verified at {date(claim.verified_at)}</p><p>Reversed at {date(claim.reversed_at)}</p><p className="text-ink-muted">{claim.reversal_reason || 'No reason recorded.'}</p></section>;
   return null;
 }

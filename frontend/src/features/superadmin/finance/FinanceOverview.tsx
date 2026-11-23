@@ -13,26 +13,26 @@ import { FinanceSectionHeader } from './FinanceSectionHeader';
 
 /** What a figure covers. Every number on this page says whether it is for the chosen period, right now, or all time. */
 function Scope({ children }: { children: ReactNode }) {
-  return <span className="rounded-full border border-slate-200 bg-slate-50 px-2 py-0.5 text-[10px] font-medium text-slate-600">{children}</span>;
+  return <span className="rounded-full border border-line bg-counter px-2 py-0.5 text-xs font-medium text-ink-muted">{children}</span>;
 }
 
 function Metric({ label, scope, value, valueTestId, sub, subTestId, action, tone = 'neutral' }: {
   label: string; scope: string; value: ReactNode; valueTestId?: string; sub: ReactNode; subTestId?: string; action?: ReactNode; tone?: 'neutral' | 'warn';
 }) {
   return (
-    <div className={`flex h-full flex-col rounded-xl border p-4 shadow-sm ${tone === 'warn' ? 'border-amber-200 bg-amber-50/50' : 'border-slate-200 bg-white'}`}>
+    <div className={`flex h-full flex-col rounded-xl border p-4 shadow-sm ${tone === 'warn' ? 'border-warning/30 bg-warning-soft/50' : 'border-line bg-paper'}`}>
       <div className="flex items-center justify-between gap-2">
-        <span className="text-xs font-semibold uppercase tracking-wider text-slate-500">{label}</span>
+        <span className="text-xs font-semibold uppercase tracking-wider text-ink-muted">{label}</span>
         <Scope>{scope}</Scope>
       </div>
-      <div className="mt-2 text-2xl font-bold tracking-tight text-slate-900" data-testid={valueTestId}>{value}</div>
-      <p className="mt-1 text-xs text-slate-500" data-testid={subTestId}>{sub}</p>
+      <div className="mt-2 text-2xl font-bold tracking-tight text-ink" data-testid={valueTestId}>{value}</div>
+      <p className="mt-1 text-xs text-ink-muted" data-testid={subTestId}>{sub}</p>
       {action ? <div className="mt-auto pt-3">{action}</div> : null}
     </div>
   );
 }
 
-const linkClass = 'inline-flex items-center gap-1 text-sm font-medium text-emerald-700 hover:underline';
+const linkClass = 'inline-flex items-center gap-1 text-sm font-medium text-accent-strong hover:underline';
 const Go = ({ to, children }: { to: string; children: ReactNode }) => <Link to={to} className={linkClass}>{children}<ArrowRight className="h-3.5 w-3.5" aria-hidden="true" /></Link>;
 
 interface AttentionItem { id: string; label: string; detail: string; to: string; cta: string; tone: 'danger' | 'warn' }
@@ -99,10 +99,10 @@ export function FinanceOverview() {
   }
   if (overviewQuery.isError) {
     return (
-      <div className="flex items-center justify-between gap-3 rounded-xl border border-rose-200 bg-rose-50/60 p-5" role="alert">
-        <div className="flex items-center gap-3 text-rose-700">
+      <div className="flex items-center justify-between gap-3 rounded-xl border border-danger/30 bg-danger-soft/60 p-5" role="alert">
+        <div className="flex items-center gap-3 text-danger">
           <AlertCircle className="h-5 w-5" aria-hidden="true" />
-          <div><p className="font-semibold">The finance overview could not be loaded</p><p className="text-sm text-rose-600">Nothing is shown rather than a wrong number. Try again.</p></div>
+          <div><p className="font-semibold">The finance overview could not be loaded</p><p className="text-sm text-danger">Nothing is shown rather than a wrong number. Try again.</p></div>
         </div>
         <Button variant="outline" size="sm" onClick={() => overviewQuery.refetch()}><RefreshCw className="mr-2 h-4 w-4" /> Retry</Button>
       </div>
@@ -116,25 +116,25 @@ export function FinanceOverview() {
         purpose="What OrderPilot has earned, what restaurants hold in their wallets, and what needs your attention."
         actions={(
           <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Reporting period">
-            <Calendar className="h-4 w-4 text-slate-500" aria-hidden="true" />
-            <span className="mr-1 text-sm font-semibold text-slate-900" data-testid="period-label">{range.label}</span>
+            <Calendar className="h-4 w-4 text-ink-muted" aria-hidden="true" />
+            <span className="mr-1 text-sm font-semibold text-ink" data-testid="period-label">{range.label}</span>
             {([['current', 'This month'], ['previous', 'Last month']] as const).map(([id, label]) => (
-              <Button key={id} type="button" size="sm" variant={period === id ? 'default' : 'outline'} onClick={() => updatePeriod(id)} className="h-8 text-xs">{label}</Button>
+              <Button key={id} type="button" size="sm" variant={period === id ? 'default' : 'outline'} onClick={() => updatePeriod(id)} className="min-h-11 sm:min-h-0 sm:h-8 text-xs">{label}</Button>
             ))}
-            <Button type="button" size="sm" variant={period === 'custom' ? 'default' : 'outline'} onClick={() => updatePeriod('custom', customStart, customEnd)} className="h-8 text-xs">Custom</Button>
-            {period === 'custom' && <Button type="button" size="sm" variant="ghost" onClick={resetPeriod} className="h-8 text-xs text-slate-500">Reset</Button>}
+            <Button type="button" size="sm" variant={period === 'custom' ? 'default' : 'outline'} onClick={() => updatePeriod('custom', customStart, customEnd)} className="min-h-11 sm:min-h-0 sm:h-8 text-xs">Custom</Button>
+            {period === 'custom' && <Button type="button" size="sm" variant="ghost" onClick={resetPeriod} className="min-h-11 sm:min-h-0 sm:h-8 text-xs text-ink-muted">Reset</Button>}
           </div>
         )}
       />
 
       {period === 'custom' && (
-        <div className="flex flex-wrap items-center gap-3 rounded-lg border border-slate-200 bg-slate-50/80 p-3 text-xs">
-          <span className="font-medium text-slate-600">Select range:</span>
-          <Input type="date" aria-label="Range start" value={customStart} onChange={(e) => setCustomStart(e.target.value)} className="h-8 w-36 bg-white text-xs" />
-          <span className="text-slate-400">to</span>
-          <Input type="date" aria-label="Range end" value={customEnd} onChange={(e) => setCustomEnd(e.target.value)} className="h-8 w-36 bg-white text-xs" />
-          <Button type="button" size="sm" onClick={applyCustom} className="h-8 text-xs">Apply range</Button>
-          {customError && <span className="text-rose-600">{customError}</span>}
+        <div className="flex flex-wrap items-center gap-3 rounded-lg border border-line bg-counter p-3 text-xs">
+          <span className="font-medium text-ink-muted">Select range:</span>
+          <Input type="date" aria-label="Range start" value={customStart} onChange={(e) => setCustomStart(e.target.value)} className="min-h-11 sm:min-h-0 sm:h-8 w-36 bg-paper text-xs" />
+          <span className="text-ink-subtle">to</span>
+          <Input type="date" aria-label="Range end" value={customEnd} onChange={(e) => setCustomEnd(e.target.value)} className="min-h-11 sm:min-h-0 sm:h-8 w-36 bg-paper text-xs" />
+          <Button type="button" size="sm" onClick={applyCustom} className="min-h-11 sm:min-h-0 sm:h-8 text-xs">Apply range</Button>
+          {customError && <span className="text-danger">{customError}</span>}
         </div>
       )}
 
@@ -164,20 +164,20 @@ export function FinanceOverview() {
       </section>
 
       {/* Attention queue: only real exceptions. */}
-      <section id="attention" aria-label="Needs attention" className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm" data-testid="attention-queue">
-        <h3 className="text-sm font-semibold text-slate-900">Needs attention</h3>
+      <section id="attention" aria-label="Needs attention" className="rounded-xl border border-line bg-paper p-5 shadow-sm" data-testid="attention-queue">
+        <h3 className="text-sm font-semibold text-ink">Needs attention</h3>
         {paygQuery.isError && (
-          <p className="mt-2 text-xs text-amber-800" role="status">Wallet exceptions could not be loaded, so this list may be incomplete. <button type="button" className="font-medium underline" onClick={() => paygQuery.refetch()}>Retry</button></p>
+          <p className="mt-2 text-xs text-warning" role="status">Wallet exceptions could not be loaded, so this list may be incomplete. <button type="button" className="font-medium underline" onClick={() => paygQuery.refetch()}>Retry</button></p>
         )}
         {attention.length === 0 && !paygQuery.isError ? (
-          <p className="mt-3 flex items-center gap-2 text-sm text-slate-600" data-testid="attention-empty"><CheckCircle2 className="h-4 w-4 text-emerald-600" aria-hidden="true" /> Nothing needs attention right now.</p>
+          <p className="mt-3 flex items-center gap-2 text-sm text-ink-muted" data-testid="attention-empty"><CheckCircle2 className="h-4 w-4 text-accent-strong" aria-hidden="true" /> Nothing needs attention right now.</p>
         ) : (
-          <ul className="mt-3 divide-y divide-slate-100">
+          <ul className="mt-3 divide-y divide-line">
             {attention.map((item) => (
               <li key={item.id} className="flex flex-wrap items-center justify-between gap-2 py-3" data-testid={`attention-${item.id}`}>
                 <div className="min-w-0">
-                  <div className="flex items-center gap-2 text-sm font-semibold text-slate-900"><span className={`h-2 w-2 rounded-full ${item.tone === 'danger' ? 'bg-rose-500' : 'bg-amber-500'}`} aria-hidden="true" />{item.label}</div>
-                  <p className="ml-4 text-xs text-slate-500">{item.detail}</p>
+                  <div className="flex items-center gap-2 text-sm font-semibold text-ink"><span className={`h-2 w-2 rounded-full ${item.tone === 'danger' ? 'bg-danger' : 'bg-amber-500'}`} aria-hidden="true" />{item.label}</div>
+                  <p className="ml-4 text-xs text-ink-muted">{item.detail}</p>
                 </div>
                 <Go to={item.to}>{item.cta}</Go>
               </li>
@@ -187,25 +187,25 @@ export function FinanceOverview() {
       </section>
 
       {/* Supporting detail: collapsed by default so the page stays readable. */}
-      <details className="rounded-xl border border-slate-200 bg-white shadow-sm" data-testid="prepaid-wallet-section">
-        <summary className="cursor-pointer select-none p-4 text-sm font-semibold text-slate-900">Wallet movement this period <span className="ml-2 font-normal text-slate-500">top-ups, commissions and held funds</span></summary>
-        <div className="space-y-3 border-t border-slate-100 p-4">
-          <p className="text-xs text-slate-500">Restaurant funds are separate from earned fees: top-ups are never revenue, and wallet commissions are already part of &quot;Fees earned&quot;, so never add them to it.</p>
+      <details className="rounded-xl border border-line bg-paper shadow-sm" data-testid="prepaid-wallet-section">
+        <summary className="cursor-pointer select-none p-4 text-sm font-semibold text-ink">Wallet movement this period <span className="ml-2 font-normal text-ink-muted">top-ups, commissions and held funds</span></summary>
+        <div className="space-y-3 border-t border-line p-4">
+          <p className="text-xs text-ink-muted">Restaurant funds are separate from earned fees: top-ups are never revenue, and wallet commissions are already part of &quot;Fees earned&quot;, so never add them to it.</p>
           <dl className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-            <div className="rounded-lg border border-slate-200 p-3"><dt className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-slate-500">Top-ups received (net) <Scope>This period</Scope></dt><dd className="mt-1 text-lg font-bold text-slate-900" data-testid="kpi-wallet-topups">{prepaid?.net_topups_received?.formatted || 'Rs. 0.00'}</dd><p className="text-xs text-slate-500">Verified top-ups minus reversals. Restaurant funds, not OrderPilot revenue.</p></div>
-            <div className="rounded-lg border border-slate-200 p-3"><dt className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-slate-500">Wallet commissions (net) <Scope>This period</Scope></dt><dd className="mt-1 text-lg font-bold text-slate-900" data-testid="kpi-wallet-commissions">{prepaid?.net_commissions_collected?.formatted || 'Rs. 0.00'}</dd><p className="text-xs text-slate-500" data-testid="kpi-wallet-commissions-scope">Charged for completed orders minus reversals. Held funds are not counted. Already included in Fees earned, not extra revenue.</p></div>
-            <div className="rounded-lg border border-slate-200 p-3" data-testid="wallet-current-balances"><dt className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-slate-500">Wallet balances <Scope>Right now</Scope></dt>
-              <dd className="mt-1 text-sm text-slate-700">Total <strong data-testid="kpi-wallet-balance-detail">{prepaid?.current_balance?.formatted || 'Rs. 0.00'}</strong><br />Held <strong data-testid="kpi-wallet-reserved">{prepaid?.current_reserved?.formatted || 'Rs. 0.00'}</strong> · Available <strong data-testid="kpi-wallet-available">{prepaid?.current_available?.formatted || 'Rs. 0.00'}</strong></dd>
-              <p className="mt-1 text-xs text-slate-500">As of now, not affected by the period. Held funds are reserved, not spent.</p></div>
+            <div className="rounded-lg border border-line p-3"><dt className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-ink-muted">Top-ups received (net) <Scope>This period</Scope></dt><dd className="mt-1 text-lg font-bold text-ink" data-testid="kpi-wallet-topups">{prepaid?.net_topups_received?.formatted || 'Rs. 0.00'}</dd><p className="text-xs text-ink-muted">Verified top-ups minus reversals. Restaurant funds, not OrderPilot revenue.</p></div>
+            <div className="rounded-lg border border-line p-3"><dt className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-ink-muted">Wallet commissions (net) <Scope>This period</Scope></dt><dd className="mt-1 text-lg font-bold text-ink" data-testid="kpi-wallet-commissions">{prepaid?.net_commissions_collected?.formatted || 'Rs. 0.00'}</dd><p className="text-xs text-ink-muted" data-testid="kpi-wallet-commissions-scope">Charged for completed orders minus reversals. Held funds are not counted. Already included in Fees earned, not extra revenue.</p></div>
+            <div className="rounded-lg border border-line p-3" data-testid="wallet-current-balances"><dt className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-ink-muted">Wallet balances <Scope>Right now</Scope></dt>
+              <dd className="mt-1 text-sm text-ink">Total <strong data-testid="kpi-wallet-balance-detail">{prepaid?.current_balance?.formatted || 'Rs. 0.00'}</strong><br />Held <strong data-testid="kpi-wallet-reserved">{prepaid?.current_reserved?.formatted || 'Rs. 0.00'}</strong> · Available <strong data-testid="kpi-wallet-available">{prepaid?.current_available?.formatted || 'Rs. 0.00'}</strong></dd>
+              <p className="mt-1 text-xs text-ink-muted">As of now, not affected by the period. Held funds are reserved, not spent.</p></div>
           </dl>
         </div>
       </details>
 
       {payg && (
-        <p className="text-xs text-slate-500" data-testid="overview-mix">
+        <p className="text-xs text-ink-muted" data-testid="overview-mix">
           {payg.cohorts.payg_total} restaurant{payg.cohorts.payg_total === 1 ? '' : 's'} on pay-as-you-go ({payg.cohorts.trial_active} in free trial) ·{' '}
-          <Link to="/admin/finance?section=settings&s=pricing" className="font-medium text-emerald-700 hover:underline">Review pricing</Link> ·{' '}
-          <Link to="/admin/finance?section=transactions" className="font-medium text-emerald-700 hover:underline">Open transactions</Link>
+          <Link to="/admin/finance?section=settings&s=pricing" className="font-medium text-accent-strong hover:underline">Review pricing</Link> ·{' '}
+          <Link to="/admin/finance?section=transactions" className="font-medium text-accent-strong hover:underline">Open transactions</Link>
         </p>
       )}
     </div>

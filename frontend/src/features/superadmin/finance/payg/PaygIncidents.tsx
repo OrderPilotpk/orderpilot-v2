@@ -102,20 +102,20 @@ export function PaygIncidents() {
       <FinanceSectionHeader
         title="Finance incidents"
         purpose="A wallet that went below zero opens an incident. Acknowledge it when staff know, resolve it with a reason once the wallet is back at zero or above."
-        actions={<Link to="/admin/finance?section=restaurants" className="text-sm font-medium text-emerald-700 hover:underline">Back to restaurants</Link>}
+        actions={<Link to="/admin/finance?section=restaurants" className="text-sm font-medium text-accent-strong hover:underline">Back to restaurants</Link>}
       />
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div role="group" aria-label="Incident status filter" className="flex flex-wrap gap-1">
           {FILTERS.map((f) => (
             <button key={f.value} type="button" aria-pressed={status === f.value} onClick={() => set({ istatus: f.value === 'unresolved' ? null : f.value, ipage: null })}
-              className={`rounded-full border px-3 py-1 text-xs font-medium ${status === f.value ? 'border-emerald-600 bg-emerald-50 text-emerald-800' : 'border-slate-200 text-slate-600'}`}>
+              className={`rounded-full border px-3 py-1 text-xs font-medium ${status === f.value ? 'border-emerald-600 bg-accent-soft text-accent-strong' : 'border-line text-ink-muted'}`}>
               {f.label}
             </button>
           ))}
         </div>
-        {queue.data && <p className="text-xs text-slate-600" data-testid="outstanding-total">{queue.data.outstanding_total} outstanding (wallet still negative)</p>}
+        {queue.data && <p className="text-xs text-ink-muted" data-testid="outstanding-total">{queue.data.outstanding_total} outstanding (wallet still negative)</p>}
       </div>
-      {notice && <p ref={noticeRef} tabIndex={-1} role="status" className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-800" data-testid="incident-notice">{notice}</p>}
+      {notice && <p ref={noticeRef} tabIndex={-1} role="status" className="rounded-lg border border-accent/30 bg-accent-soft px-3 py-2 text-xs text-accent-strong" data-testid="incident-notice">{notice}</p>}
 
       {queue.isLoading ? <LoadingBlock label="Loading incidents…" />
         : queue.isError ? <ErrorBox message="The incident queue could not be loaded." onRetry={() => queue.refetch()} />
@@ -125,12 +125,12 @@ export function PaygIncidents() {
                 {rows.map((i) => {
                   const info = incidentStatusInfo(i.status);
                   return (
-                    <li key={i.id} className="rounded-xl border border-slate-200 bg-white p-4" data-testid="incident-row" data-status={i.status}>
+                    <li key={i.id} className="rounded-xl border border-line bg-paper p-4" data-testid="incident-row" data-status={i.status}>
                       <div className="flex flex-wrap items-start justify-between gap-2">
                         <div>
-                          <Link to={restaurantProfilePath(i.business_id, 'controls')} className="text-sm font-semibold text-emerald-700 hover:underline" aria-label={`Open ${i.business_name ?? 'restaurant'}`}>{i.business_name ?? 'Restaurant'}</Link>
+                          <Link to={restaurantProfilePath(i.business_id, 'controls')} className="text-sm font-semibold text-accent-strong hover:underline" aria-label={`Open ${i.business_name ?? 'restaurant'}`}>{i.business_name ?? 'Restaurant'}</Link>
                           <div className="mt-1 flex flex-wrap items-center gap-2"><Pill tone={info.tone}>{info.label}</Pill>{i.outstanding && <Pill tone="danger">Wallet still negative</Pill>}</div>
-                          <p className="mt-1 text-xs text-slate-500">{info.explain}</p>
+                          <p className="mt-1 text-xs text-ink-muted">{info.explain}</p>
                         </div>
                         <div className="flex gap-2">
                           {i.status === 'open' && <Button size="sm" variant="outline" onClick={() => start(i, 'acknowledge')}>Acknowledge</Button>}
@@ -138,14 +138,14 @@ export function PaygIncidents() {
                           {i.status === 'cleared' && <Button size="sm" onClick={() => start(i, 'resolve')}>Resolve…</Button>}
                         </div>
                       </div>
-                      <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-1 text-xs text-slate-700 md:grid-cols-4">
-                        <div><dt className="text-slate-500">Opened</dt><dd>{formatInZone(i.opened_at, 'UTC')}</dd></div>
-                        <div><dt className="text-slate-500">Balance when opened</dt><dd className="tabular-nums">{formatPkrMinor(i.opening_balance_minor)}</dd></div>
-                        <div><dt className="text-slate-500">Balance now</dt><dd className="tabular-nums" data-testid="incident-current">{i.current_balance_minor === null || i.current_balance_minor === undefined ? '—' : formatPkrMinor(i.current_balance_minor)}</dd></div>
-                        <div><dt className="text-slate-500">Caused by</dt><dd>{causeLabel(i.opening_cause, i.opening_wallet_transaction_id)}</dd></div>
-                        {i.acknowledged_at && <div className="col-span-2"><dt className="text-slate-500">Acknowledged {formatInZone(i.acknowledged_at, 'UTC')}</dt><dd>{i.acknowledgement_note}</dd></div>}
-                        {i.cleared_at && <div><dt className="text-slate-500">Cleared</dt><dd>{formatInZone(i.cleared_at, 'UTC')} · {causeLabel(i.clearing_cause, i.clearing_wallet_transaction_id)}</dd></div>}
-                        {i.resolved_at && <div className="col-span-2"><dt className="text-slate-500">Resolved {formatInZone(i.resolved_at, 'UTC')}</dt><dd>{i.resolution_reason}</dd></div>}
+                      <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-1 text-xs text-ink md:grid-cols-4">
+                        <div><dt className="text-ink-muted">Opened</dt><dd>{formatInZone(i.opened_at, 'UTC')}</dd></div>
+                        <div><dt className="text-ink-muted">Balance when opened</dt><dd className="tabular-nums">{formatPkrMinor(i.opening_balance_minor)}</dd></div>
+                        <div><dt className="text-ink-muted">Balance now</dt><dd className="tabular-nums" data-testid="incident-current">{i.current_balance_minor === null || i.current_balance_minor === undefined ? '—' : formatPkrMinor(i.current_balance_minor)}</dd></div>
+                        <div><dt className="text-ink-muted">Caused by</dt><dd>{causeLabel(i.opening_cause, i.opening_wallet_transaction_id)}</dd></div>
+                        {i.acknowledged_at && <div className="col-span-2"><dt className="text-ink-muted">Acknowledged {formatInZone(i.acknowledged_at, 'UTC')}</dt><dd>{i.acknowledgement_note}</dd></div>}
+                        {i.cleared_at && <div><dt className="text-ink-muted">Cleared</dt><dd>{formatInZone(i.cleared_at, 'UTC')} · {causeLabel(i.clearing_cause, i.clearing_wallet_transaction_id)}</dd></div>}
+                        {i.resolved_at && <div className="col-span-2"><dt className="text-ink-muted">Resolved {formatInZone(i.resolved_at, 'UTC')}</dt><dd>{i.resolution_reason}</dd></div>}
                       </dl>
                     </li>
                   );
@@ -170,9 +170,9 @@ export function PaygIncidents() {
                 : `Record that staff know about the negative wallet of ${pending?.incident.business_name ?? 'this restaurant'}. This moves no money and does not clear the incident; it is recorded in the audit history with your name.`}
             </DialogDescription>
           </DialogHeader>
-          <label className="block text-xs font-medium text-slate-700" htmlFor="incident-reason">{pending?.mode === 'resolve' ? 'Reason for resolving' : 'Note'} (3–500 characters)</label>
-          <textarea id="incident-reason" value={text} onChange={(e) => setText(e.target.value)} maxLength={500} rows={3} className="w-full rounded-lg border border-slate-200 p-2 text-sm" data-testid="incident-reason" />
-          {error && <p role="alert" className="text-xs text-rose-700" data-testid="incident-error">{error}</p>}
+          <label className="block text-xs font-medium text-ink" htmlFor="incident-reason">{pending?.mode === 'resolve' ? 'Reason for resolving' : 'Note'} (3–500 characters)</label>
+          <textarea id="incident-reason" value={text} onChange={(e) => setText(e.target.value)} maxLength={500} rows={3} className="w-full rounded-lg border border-line p-2 text-sm" data-testid="incident-reason" />
+          {error && <p role="alert" className="text-xs text-danger" data-testid="incident-error">{error}</p>}
           <DialogFooter>
             <Button variant="outline" onClick={() => { setPending(null); setError(null); }} disabled={mutation.isPending}>Cancel</Button>
             <Button onClick={submit} disabled={!valid || mutation.isPending} data-testid="incident-confirm">{mutation.isPending ? 'Saving…' : pending?.mode === 'resolve' ? 'Resolve incident' : 'Acknowledge incident'}</Button>
