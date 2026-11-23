@@ -124,11 +124,11 @@ export function TableRequestsPanel() {
   };
 
   return (
-    <section className="rounded-2xl border border-amber-200 bg-amber-50/50 p-4 sm:p-5">
+    <section className="rounded-2xl border border-warning/30 bg-warning-soft/50 p-4 sm:p-5">
       <div className="mb-3 flex items-center gap-2">
-        <BellRing className="h-5 w-5 text-amber-700" />
-        <h2 className="font-bold text-slate-900">Table & Order Requests</h2>
-        <span className="rounded-full bg-amber-100 px-2 py-0.5 text-xs font-bold text-amber-800">
+        <BellRing className="h-5 w-5 text-warning" />
+        <h2 className="font-bold text-ink">Table & Order Requests</h2>
+        <span className="rounded-full bg-warning-soft px-2 py-0.5 text-xs font-bold text-warning">
           {totalCount}
         </span>
       </div>
@@ -138,23 +138,23 @@ export function TableRequestsPanel() {
         {tableRequests.map((request) => (
           <article
             key={request.id}
-            className="rounded-xl border border-amber-200 bg-white p-3.5 shadow-sm"
+            className="rounded-xl border border-warning/30 bg-paper p-3.5 shadow-sm"
           >
             <div className="flex items-start justify-between gap-3">
               <div>
-                <p className="text-xs font-bold tracking-wide text-slate-500">
+                <p className="text-sm font-semibold text-ink">
                   TABLE {request.tableNumber}
                 </p>
-                <p className="mt-1 font-semibold text-slate-900">{tableServiceLabel(request)}</p>
+                <p className="mt-1 font-semibold text-ink">{tableServiceLabel(request)}</p>
                 {formatReason(request.reason) && (
-                  <p className="mt-1 text-sm text-slate-600">{formatReason(request.reason)}</p>
+                  <p className="mt-1 text-sm text-ink-muted">{formatReason(request.reason)}</p>
                 )}
-                <p className="mt-1 text-xs text-slate-500">{formatTimeAgo(request.requestedAt)}</p>
+                <p className="mt-1 text-xs text-ink-muted">{formatTimeAgo(request.requestedAt)}</p>
               </div>
               {request.type === 'request_bill' ? (
-                <ReceiptText className="h-5 w-5 text-amber-700 shrink-0" />
+                <ReceiptText className="h-5 w-5 text-warning shrink-0" />
               ) : (
-                <BellRing className="h-5 w-5 text-amber-700 shrink-0" />
+                <BellRing className="h-5 w-5 text-warning shrink-0" />
               )}
             </div>
             <div className="mt-3 flex gap-2">
@@ -188,39 +188,39 @@ export function TableRequestsPanel() {
         {orderRequests.map((request) => (
           <article
             key={request.id}
-            className="rounded-xl border border-amber-200 bg-white p-3.5 shadow-sm flex flex-col justify-between"
+            className="rounded-xl border border-warning/30 bg-paper p-3.5 shadow-sm flex flex-col justify-between"
           >
             <div>
               <div className="flex items-start justify-between gap-3">
                 <div>
-                  <p className="text-xs font-bold tracking-wide text-slate-500">
+                  <p className="text-sm font-semibold text-ink">
                     TABLE {request.tableNumber || '—'} • {request.orderNumber || 'OP-ORDER'}
                   </p>
-                  <p className="mt-1 font-semibold text-slate-900">
+                  <p className="mt-1 font-semibold text-ink">
                     {request.type === 'change_order' ? 'Customer change request' : 'Cancellation requested'}
                   </p>
                   {request.type === 'change_order' ? (
                     request.customerNote && (
-                      <p className="mt-1 text-sm italic text-slate-700 bg-slate-50 rounded-lg p-2 border border-slate-100">
+                      <p className="mt-1 text-sm italic text-ink bg-counter rounded-lg p-2 border border-line">
                         &ldquo;{request.customerNote}&rdquo;
                       </p>
                     )
                   ) : (
-                    <div className="mt-1 text-sm text-slate-700">
-                      <span className="font-medium text-slate-800">
+                    <div className="mt-1 text-sm text-ink">
+                      <span className="font-medium text-ink">
                         {formatCancelReason(request.reasonCode)}
                       </span>
                       {request.customerNote && (
-                        <p className="mt-1 text-xs italic text-slate-600">
+                        <p className="mt-1 text-xs italic text-ink-muted">
                           &ldquo;{request.customerNote}&rdquo;
                         </p>
                       )}
                     </div>
                   )}
-                  <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-500">
+                  <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-ink-muted">
                     <span>
                       Order status:{' '}
-                      <strong className="font-semibold text-slate-700 capitalize">
+                      <strong className="font-semibold text-ink capitalize">
                         {formatOrderStatus(request.orderStatus)}
                       </strong>
                     </span>
@@ -229,14 +229,14 @@ export function TableRequestsPanel() {
                   </div>
                 </div>
                 {request.type === 'change_order' ? (
-                  <FileText className="h-5 w-5 text-amber-700 shrink-0" />
+                  <FileText className="h-5 w-5 text-warning shrink-0" />
                 ) : (
-                  <XCircle className="h-5 w-5 text-rose-600 shrink-0" />
+                  <XCircle className="h-5 w-5 text-danger shrink-0" />
                 )}
               </div>
             </div>
 
-            <div className="mt-3.5 flex flex-wrap items-center gap-2 border-t border-slate-100 pt-2.5">
+            <div className="mt-3.5 flex flex-wrap items-center gap-2 border-t border-line pt-2.5">
               {request.status === 'requested' && (
                 <Button
                   size="sm"
@@ -251,7 +251,7 @@ export function TableRequestsPanel() {
                   <Button
                     size="sm"
                     variant="outline"
-                    className="border-rose-300 text-rose-700 hover:bg-rose-50"
+                    className="border-danger/30 text-danger hover:bg-danger-soft"
                     disabled={rejectOrder.isPending}
                     onClick={() => handleOpenRejectModal(request)}
                   >
@@ -270,7 +270,7 @@ export function TableRequestsPanel() {
               <Button
                 size="sm"
                 variant="ghost"
-                className="text-slate-700 hover:text-slate-900 gap-1 ml-auto"
+                className="text-ink hover:text-ink gap-1 ml-auto"
                 onClick={() => openOrderDetail(request.orderId)}
               >
                 <ExternalLink className="h-3.5 w-3.5" />
@@ -286,17 +286,17 @@ export function TableRequestsPanel() {
       {/* Reject Reason Modal */}
       {rejectModalRequest && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
-          <div className="w-full max-w-md rounded-2xl bg-white p-5 shadow-xl space-y-4">
+          <div className="w-full max-w-md rounded-2xl bg-paper p-5 shadow-xl space-y-4">
             <div className="flex items-start justify-between">
               <div>
-                <h3 className="text-lg font-bold text-slate-900">Reject customer request</h3>
-                <p className="text-xs text-slate-500 mt-0.5">
+                <h3 className="text-lg font-bold text-ink">Reject customer request</h3>
+                <p className="text-xs text-ink-muted mt-0.5">
                   TABLE {rejectModalRequest.tableNumber || '—'} • {rejectModalRequest.orderNumber || 'Order'}
                 </p>
               </div>
               <button
                 type="button"
-                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600"
+                className="rounded-lg p-1 text-ink-subtle hover:bg-counter hover:text-ink-muted"
                 onClick={() => setRejectModalRequest(null)}
               >
                 <X className="h-5 w-5" />
@@ -307,9 +307,9 @@ export function TableRequestsPanel() {
               <div>
                 <label
                   htmlFor="reject-reason-textarea"
-                  className="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1"
+                  className="mb-1 block text-sm font-medium text-ink"
                 >
-                  Reason for rejection <span className="text-rose-500">*</span>
+                  Reason for rejection <span className="text-danger" aria-hidden="true">*</span>
                 </label>
                 <textarea
                   id="reject-reason-textarea"
@@ -318,21 +318,21 @@ export function TableRequestsPanel() {
                   placeholder="e.g. Order is already being prepared."
                   rows={3}
                   maxLength={300}
-                  className="w-full rounded-xl border border-slate-300 p-3 text-xs focus:outline-none focus:ring-2 focus:ring-amber-500 resize-none"
+                  className="w-full rounded-xl border border-line-strong p-3 text-xs focus:outline-none focus:ring-2 focus:ring-accent/30 resize-none"
                   autoFocus
                 />
-                <p className="mt-1 text-[11px] text-slate-500">
+                <p className="mt-1 text-xs text-ink-muted">
                   This reason will be visible to the customer at the table.
                 </p>
               </div>
 
               {rejectError && (
-                <div className="rounded-lg bg-rose-50 p-2.5 text-xs font-semibold text-rose-700 border border-rose-200">
+                <div className="rounded-lg bg-danger-soft p-2.5 text-xs font-semibold text-danger border border-danger/30">
                   {rejectError}
                 </div>
               )}
 
-              <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
+              <div className="flex justify-end gap-2 pt-2 border-t border-line">
                 <Button
                   type="button"
                   variant="ghost"
