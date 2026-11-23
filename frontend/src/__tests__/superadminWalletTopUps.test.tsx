@@ -315,10 +315,10 @@ describe('notifications', () => {
 
     const { unmount } = wrap(<DashboardPage />);
     const panel = await screen.findByTestId('pending-wallet-topups-panel');
-    expect(panel.textContent).toContain('Wallet Top-ups to verify');
+    expect(panel.textContent).toContain('Wallet top-ups to verify');
     expect(panel.textContent).toContain('Turkish Hub sent Rs. 1,250');
     expect(panel.textContent).toContain('4 waiting');
-    expect(panel.textContent).toContain('and 3 more in Wallet Top-ups');
+    expect(panel.textContent).toContain('and 3 more waiting');
     unmount();
 
     spy.mockResolvedValue(data([], 0));

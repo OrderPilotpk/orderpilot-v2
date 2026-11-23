@@ -1,0 +1,219 @@
+// @vitest-environment jsdom
+import React from 'react';
+import { readFileSync } from 'node:fs';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+
+vi.mock('recharts', () => ({
+  ResponsiveContainer: ({ children }: any) => <div>{children}</div>,
+  LineChart: () => <div data-testid="line-chart" />, Line: () => null, XAxis: () => null, YAxis: () => null, CartesianGrid: () => null,
+  Tooltip: () => null, PieChart: () => <div data-testid="pie-chart" />, Pie: () => null, Cell: () => null,
+  BarChart: () => <div data-testid="bar-chart" />, Bar: () => null, Legend: () => null,
+}));
+vi.mock('../features/superadmin/api/commercialBillingAdminApi', () => ({
+  commercialBillingAdminApi: { overview: vi.fn().mockResolvedValue({ net_revenue: { formatted: 'Rs. 0' } }) },
+}));
+
+const notifications = vi.hoisted(() => ({ state: { pendingWalletTopUpCount: 0, pendingWalletTopUps: [] as any[], openIssueCount: 0 } }));
+vi.mock('../hooks/useAdminNotifications', () => ({ useAdminNotifications: () => notifications.state }));
+
+import * as superadminHooks from '../hooks/useSuperAdmin';
+import { DashboardPage } from '../features/superadmin/pages/DashboardPage';
+import { AdminDataTable } from '../features/superadmin/components/AdminDataTable';
+import { FilterBar } from '../features/superadmin/components/FilterBar';
+import { AdminStatCard } from '../features/superadmin/components/AdminStatCard';
+import { AdminSidebar } from '../features/superadmin/components/AdminSidebar';
+import { StatusBadge } from '../features/superadmin/components/StatusBadge';
+
+const read = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf8');
+
+function renderPage(ui: React.ReactElement) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(
+    <QueryClientProvider client={client}>
+      <MemoryRouter>{ui}</MemoryRouter>
+    </QueryClientProvider>,
+  );
+}
+
+function mockOverview(data: Record<string, unknown>) {
+  vi.spyOn(superadminHooks, 'useSuperAdminOverview').mockReturnValue({ data: { kpis: {}, recent_businesses: [], ...data }, isLoading: false } as any);
+  vi.spyOn(superadminHooks, 'useSuperAdminHealth').mockReturnValue({ data: null } as any);
+}
+
+beforeEach(() => {
+  notifications.state = { pendingWalletTopUpCount: 0, pendingWalletTopUps: [], openIssueCount: 0 };
+});
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
+
+describe('SuperAdmin dashboard: needs attention', () => {
+  it('says nothing needs attention when nothing real is waiting, with no invented items', () => {
+    mockOverview({ kpis: { total_businesses: 3, active_businesses: 3 } });
+    renderPage(<DashboardPage />);
+    expect(screen.getByTestId('admin-attention-empty').textContent).toMatch(/Nothing needs your attention/);
+    expect(screen.queryByTestId('admin-attention-list')).toBeNull();
+  });
+
+  it('lists only the real items, each with one action', () => {
+    notifications.state = {
+      pendingWalletTopUpCount: 1,
+      pendingWalletTopUps: [{ id: 't1', business_name: 'Burger Barn', amount_formatted: 'Rs. 2,000', payment_method: 'bank_transfer', reference: 'R1', submitted_at: null }],
+      openIssueCount: 2,
+    };
+    mockOverview({
+      kpis: { total_businesses: 5, pending_businesses: 1 },
+      trial_alerts: [{ business_id: 'b9', business_name: 'Karachi Grill', owner_name: 'Sana', trial_ends_at: '2026-11-01T00:00:00Z' }],
+    });
+    renderPage(<DashboardPage />);
+    const list = screen.getByTestId('admin-attention-list');
+    expect(within(list).getByText('Burger Barn sent Rs. 2,000')).toBeTruthy();
+    expect(within(list).getByText('1 business is waiting for approval')).toBeTruthy();
+    expect(within(list).getByText('2 open business issues')).toBeTruthy();
+    expect(within(list).getByText('Karachi Grill')).toBeTruthy();
+    expect(within(list).getByRole('button', { name: 'Review top-ups' })).toBeTruthy();
+    expect(within(list).getByRole('button', { name: 'Review sign-ups' })).toBeTruthy();
+    expect(within(list).getByRole('button', { name: 'Open issues' })).toBeTruthy();
+    expect(within(list).getByRole('button', { name: 'View business' })).toBeTruthy();
+  });
+
+  it('never shows invented platform activity or a made-up type split when the server sent none', () => {
+    mockOverview({ kpis: { total_businesses: 2 } });
+    renderPage(<DashboardPage />);
+    expect(screen.queryByText('This week on the platform')).toBeNull();
+    expect(screen.getByText('No breakdown by type was sent.')).toBeTruthy();
+    expect(screen.getByText('No sign-up history was sent for this period.')).toBeTruthy();
+    // The numbers the old fallback invented (54 restaurants, 1,820 AI conversations) must never appear.
+    expect(document.body.textContent).not.toMatch(/1,?820|\b54\b/);
+    expect(screen.queryByTestId('pie-chart')).toBeNull();
+    expect(screen.queryByTestId('bar-chart')).toBeNull();
+  });
+
+  it('shows the type split and the week only from server data, as plain numbers', () => {
+    mockOverview({
+      kpis: { total_businesses: 7 },
+      businesses_by_type: { restaurant: 5, salon: 2 },
+      platform_activity: [{ day: 'Mon', aiConversations: 40, whatsappMessages: 120, transactions: 9 }],
+    });
+    renderPage(<DashboardPage />);
+    const types = screen.getByRole('heading', { name: 'Businesses by type' }).closest('section')!;
+    expect(within(types).getByText('Restaurant')).toBeTruthy();
+    expect(within(types).getByText('5')).toBeTruthy();
+    expect(screen.getByText('This week on the platform')).toBeTruthy();
+    expect(screen.getByRole('row', { name: /Mon/ })).toBeTruthy();
+  });
+
+  it('has no fake period or type selector on the dashboard', () => {
+    mockOverview({});
+    renderPage(<DashboardPage />);
+    expect(screen.queryByLabelText('Period')).toBeNull();
+    expect(screen.queryByLabelText('Business type')).toBeNull();
+  });
+});
+
+describe('SuperAdmin shared components', () => {
+  it('a table labels every cell with its column so a phone can stack rows', () => {
+    render(
+      <AdminDataTable columns={[{ key: 'a', label: 'Business' }, { key: 'b', label: 'Owner' }]}>
+        <tr><td>Burger Barn</td><td>Sana</td></tr>
+      </AdminDataTable>,
+    );
+    const cells = screen.getAllByRole('cell');
+    expect(cells[0].getAttribute('data-label')).toBe('Business');
+    expect(cells[1].getAttribute('data-label')).toBe('Owner');
+    expect(screen.getByRole('table').className).toContain('max-md:block');
+  });
+
+  it('a table pager has named 44px buttons', () => {
+    render(
+      <AdminDataTable columns={[{ key: 'a', label: 'A' }]} totalPages={3} currentPage={2} totalItems={42} onPageChange={() => {}}>
+        <tr><td>x</td></tr>
+      </AdminDataTable>,
+    );
+    expect(screen.getByRole('button', { name: 'Previous page' }).className).toContain('h-11');
+    expect(screen.getByRole('button', { name: 'Next page' }).className).toContain('h-11');
+    expect(screen.getByText(/42 in total/)).toBeTruthy();
+  });
+
+  it('filters sit behind one Filters control and a one-line summary shows what is on', () => {
+    const clear = vi.fn();
+    render(
+      <FilterBar
+        searchQuery=""
+        onSearchChange={() => {}}
+        searchPlaceholder="Search businesses…"
+        isFiltered
+        activeSummary="Restaurant · Suspended"
+        onClearFilters={clear}
+        filters={<select aria-label="Status filter"><option>All</option></select>}
+      />,
+    );
+    const toggle = screen.getByRole('button', { name: 'Filters' });
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    expect(screen.getByTestId('admin-filter-summary').textContent).toContain('Restaurant · Suspended');
+    // Closed filters stay mounted (their values survive) but hidden.
+    expect(screen.getByLabelText('Status filter').closest('[hidden]')).not.toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }));
+    expect(clear).toHaveBeenCalled();
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute('aria-expanded')).toBe('true');
+    expect(screen.getByLabelText('Status filter').closest('[hidden]')).toBeNull();
+    expect(screen.queryByTestId('admin-filter-summary')).toBeNull();
+  });
+
+  it('a platform figure is a plain number without an icon chip or uppercase label', () => {
+    const { container } = render(<AdminStatCard title="Total users" value={12} subtitle="Accounts" onClick={() => {}} />);
+    expect(container.querySelector('svg')).toBeNull();
+    expect(container.innerHTML).not.toMatch(/uppercase/);
+    expect(screen.getByRole('button').textContent).toContain('12');
+  });
+
+  it('status labels are sentence case and unknown codes are written as words', () => {
+    render(<><StatusBadge status="trial_expired" /><StatusBadge status="pending_approval" /><StatusBadge status="needs_review" /></>);
+    expect(screen.getByText('Trial expired')).toBeTruthy();
+    expect(screen.getByText('Pending approval')).toBeTruthy();
+    expect(screen.getByText('Needs review')).toBeTruthy();
+  });
+
+  it('the sidebar uses sentence-case group names and 44px rows', () => {
+    renderPage(<AdminSidebar />);
+    expect(screen.getByText('Management')).toBeTruthy();
+    expect(screen.queryByText('MANAGEMENT')).toBeNull();
+    expect(screen.getByRole('link', { name: 'Businesses' }).className).toContain('min-h-11');
+  });
+});
+
+describe('SuperAdmin tokens and copy guards', () => {
+  const files = [
+    '../features/superadmin/pages/DashboardPage.tsx',
+    '../features/superadmin/pages/SuperAdminLayoutPage.tsx',
+    '../features/superadmin/components/AdminSidebar.tsx',
+    '../features/superadmin/components/AdminHeader.tsx',
+    '../features/superadmin/components/AdminStatCard.tsx',
+    '../features/superadmin/components/AdminDataTable.tsx',
+    '../features/superadmin/components/FilterBar.tsx',
+    '../features/superadmin/components/StatusBadge.tsx',
+    '../features/superadmin/components/BusinessTypeBadge.tsx',
+  ];
+  it.each(files)('%s uses tokens only: no raw hex, no direct green/emerald/rose/amber classes, no uppercase eyebrows, no transition-all', (file) => {
+    const src = read(file);
+    expect(src).not.toMatch(/#[0-9a-fA-F]{6}\b/);
+    expect(src).not.toMatch(/\b(?:bg|text|border|ring)-(?:green|emerald|rose|amber|slate|gray|purple|indigo|teal|blue|orange|pink)-\d/);
+    expect(src).not.toMatch(/\buppercase\b/);
+    expect(src).not.toMatch(/transition-all/);
+    expect(src).not.toMatch(/animate-pulse/);
+  });
+});
+
+describe('App-wide small fixes', () => {
+  it('native checkboxes and radios use the accent, not the browser blue', () => {
+    expect(read('../index.css')).toMatch(/input\[type="checkbox"\][\s\S]*?accent-color: var\(--accent\)/);
+  });
+  it('the sign-in logo is large enough to read', () => {
+    expect(read('../features/auth/AuthShell.tsx')).toMatch(/logo\.png" alt="OrderPilot" className="h-14/);
+  });
+});

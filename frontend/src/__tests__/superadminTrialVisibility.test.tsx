@@ -77,7 +77,7 @@ describe('SuperAdmin Trial Visibility & Status Precedence Tests', () => {
     expect(computedStatus).toBe('trial_expired');
 
     render(<StatusBadge status={computedStatus} />);
-    expect(screen.getByText('Trial Expired')).toBeDefined();
+    expect(screen.getByText('Trial expired')).toBeDefined();
     expect(screen.queryByText('Active')).toBeNull();
   });
 
@@ -96,7 +96,7 @@ describe('SuperAdmin Trial Visibility & Status Precedence Tests', () => {
     expect(computedStatus).toBe('trial_active');
 
     render(<StatusBadge status={computedStatus} />);
-    expect(screen.getByText('Trial Active')).toBeDefined();
+    expect(screen.getByText('Trial active')).toBeDefined();
   });
 
   it('3 & 4. BusinessesListPage: URL ?status=expired initializes dropdown and requests status=expired', () => {
@@ -133,12 +133,12 @@ describe('SuperAdmin Trial Visibility & Status Precedence Tests', () => {
     expect(statusSelect.value).toBe('expired');
 
     // Table displays "Trial Expired" for the business, NOT "Active"
-    const trialBadges = screen.getAllByText('Trial Expired');
+    const trialBadges = screen.getAllByText('Trial expired');
     expect(trialBadges.length).toBeGreaterThan(0);
 
     const tableRow = screen.getByRole('row', { name: /Test Restaurant1/i });
     expect(tableRow).toBeDefined();
-    expect(tableRow.textContent).toContain('Trial Expired');
+    expect(tableRow.textContent).toContain('Trial expired');
     expect(tableRow.textContent).not.toContain('Active');
   });
 
@@ -170,9 +170,9 @@ describe('SuperAdmin Trial Visibility & Status Precedence Tests', () => {
     renderWithProviders(<DashboardPage />);
 
     // Must display real trial counts
-    expect(screen.getByText('3 Trial')).toBeDefined();
-    expect(screen.getByText('2 Expired')).toBeDefined();
-    expect(screen.getByText('5 Active')).toBeDefined();
+    expect(screen.getByText('3 in trial')).toBeDefined();
+    expect(screen.getByText('2 trial expired')).toBeDefined();
+    expect(screen.getByText('5 active')).toBeDefined();
   });
 
   it('6 & 7. DashboardPage: real expired trial alert rendered and no fake subscription alerts exist', () => {
@@ -211,7 +211,7 @@ describe('SuperAdmin Trial Visibility & Status Precedence Tests', () => {
     const matchingElements = screen.getAllByText('Test Restaurant1');
     expect(matchingElements.length).toBeGreaterThan(0);
     expect(screen.getByText(/Owner: Abdul Wajid Khan/)).toBeDefined();
-    expect(screen.getByText('View Business')).toBeDefined();
+    expect(screen.getByText('View business')).toBeDefined();
     expect(screen.getByText('View all expired trials')).toBeDefined();
 
     // Fake operational alerts must NOT appear
@@ -253,7 +253,7 @@ describe('SuperAdmin Trial Visibility & Status Precedence Tests', () => {
     );
 
     // Warning banner is visible
-    expect(screen.getAllByText('Trial Expired').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('Trial expired').length).toBeGreaterThan(0);
     expect(screen.getByText(/Workspace login is currently blocked/)).toBeDefined();
     // Action button is "Suspend Business" because is_active is true
     expect(screen.getByRole('button', { name: /Suspend Business/i })).toBeDefined();
@@ -408,23 +408,17 @@ describe('SuperAdmin Trial Visibility & Status Precedence Tests', () => {
     expect(screen.queryByText('Confirm Suspension')).toBeNull();
   });
 
-  it('10. StatusBadge Dot Colors: Active=green, Trial Active=amber, Trial Expired=rose, Suspended=rose, Pending=amber', () => {
-    const { container: cActive } = render(<StatusBadge status="active" />);
-    expect(cActive.querySelector('.bg-emerald-500')).not.toBeNull();
-
-    const { container: cTrialActive } = render(<StatusBadge status="trial_active" />);
-    expect(cTrialActive.querySelector('.bg-amber-500')).not.toBeNull();
-    expect(cTrialActive.querySelector('.bg-emerald-500')).toBeNull();
-
-    const { container: cTrialExpired } = render(<StatusBadge status="trial_expired" />);
-    expect(cTrialExpired.querySelector('.bg-rose-500')).not.toBeNull();
-    expect(cTrialExpired.querySelector('.bg-amber-500')).toBeNull();
-
-    const { container: cSuspended } = render(<StatusBadge status="suspended" />);
-    expect(cSuspended.querySelector('.bg-rose-500')).not.toBeNull();
-
-    const { container: cPending } = render(<StatusBadge status="pending" />);
-    expect(cPending.querySelector('.bg-amber-500')).not.toBeNull();
+  it('10. StatusBadge tones: Active=success, Trial Active=warning, Trial Expired=danger, Suspended=danger, Pending=warning', () => {
+    const tone = (status: string) => {
+      const { container } = render(<StatusBadge status={status} />);
+      const el = container.firstElementChild as HTMLElement;
+      return ['success', 'warning', 'danger'].find((t) => el.className.includes(`bg-${t}-soft`)) ?? 'neutral';
+    };
+    expect(tone('active')).toBe('success');
+    expect(tone('trial_active')).toBe('warning');
+    expect(tone('trial_expired')).toBe('danger');
+    expect(tone('suspended')).toBe('danger');
+    expect(tone('pending')).toBe('warning');
   });
 
   it('11. Suspended + expired historical date precedence: is_active=false renders Suspended, NOT Trial Expired', () => {
@@ -442,7 +436,7 @@ describe('SuperAdmin Trial Visibility & Status Precedence Tests', () => {
 
     render(<StatusBadge status={computed} />);
     expect(screen.getByText('Suspended')).toBeDefined();
-    expect(screen.queryByText('Trial Expired')).toBeNull();
+    expect(screen.queryByText('Trial expired')).toBeNull();
   });
 
   it('12. Regression: paid/non-trial account retaining future trial_ends_at does NOT display Trial Active', () => {
@@ -462,7 +456,7 @@ describe('SuperAdmin Trial Visibility & Status Precedence Tests', () => {
 
     render(<StatusBadge status={computed} />);
     expect(screen.getByText('Active')).toBeDefined();
-    expect(screen.queryByText('Trial Active')).toBeNull();
+    expect(screen.queryByText('Trial active')).toBeNull();
   });
 
   it('13. Dashboard Recent Businesses: renders authoritative lifecycle status from backend', () => {
@@ -545,15 +539,15 @@ describe('SuperAdmin Trial Visibility & Status Precedence Tests', () => {
 
     renderWithProviders(<DashboardPage />);
 
-    expect(screen.getByText('Recent Businesses')).toBeDefined();
+    expect(screen.getByText('Recent businesses')).toBeDefined();
     expect(screen.getByText('Recent Expired Cafe')).toBeDefined();
     expect(screen.getByText('Recent Active Trial Salon')).toBeDefined();
     expect(screen.getByText('Recent Active Store')).toBeDefined();
     expect(screen.getByText('Recent Suspended Clinic')).toBeDefined();
 
     // Verify status badges are rendered correctly
-    expect(screen.getByText('Trial Expired')).toBeDefined();
-    expect(screen.getByText('Trial Active')).toBeDefined();
+    expect(screen.getByText('Trial expired')).toBeDefined();
+    expect(screen.getByText('Trial active')).toBeDefined();
     expect(screen.getAllByText('Active').length).toBeGreaterThan(0);
     expect(screen.getByText('Suspended')).toBeDefined();
   });
