@@ -58,16 +58,16 @@ export function AiModelCatalogPanel() {
 
   if (modelsQuery.isError || !modelsQuery.data) {
     return (
-      <div className="rounded-2xl border border-rose-200 bg-rose-50/60 p-8 text-center">
-        <AlertCircle className="mx-auto h-7 w-7 text-rose-600" />
-        <h3 className="mt-2 text-sm font-bold text-rose-800">Unable to load AI model catalog</h3>
-        <p className="mt-1 text-xs text-rose-600">Please check your connection and retry.</p>
+      <div className="rounded-2xl border border-danger/30 bg-danger-soft/60 p-8 text-center">
+        <AlertCircle className="mx-auto h-7 w-7 text-danger" />
+        <h3 className="mt-2 text-sm font-bold text-danger">Unable to load AI model catalog</h3>
+        <p className="mt-1 text-xs text-danger">Please check your connection and retry.</p>
         <Button
           type="button"
           variant="outline"
           size="sm"
           onClick={() => modelsQuery.refetch()}
-          className="mt-3 rounded-xl border-rose-300 text-rose-700 hover:bg-rose-100 text-xs"
+          className="mt-3 rounded-xl border-danger/30 text-danger hover:bg-danger-soft text-xs"
         >
           <RefreshCw className="mr-1.5 h-3.5 w-3.5" /> Retry
         </Button>
@@ -91,7 +91,7 @@ export function AiModelCatalogPanel() {
 
   return (
     <div className="space-y-6">
-      <section className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-xs">
+      <section className="rounded-2xl border border-line bg-paper p-5">
         <AiSectionHeading
           icon={SlidersHorizontal}
           title="AI Models & Catalog"
@@ -101,7 +101,7 @@ export function AiModelCatalogPanel() {
               type="button"
               onClick={() => syncMutation.mutate()}
               disabled={syncMutation.isPending}
-              className="bg-[#16A34A] hover:bg-[#15803D] text-white text-xs font-semibold rounded-xl h-9 px-4"
+              className="bg-accent hover:bg-accent-strong text-white text-xs font-semibold rounded-xl h-9 px-4"
             >
               <RefreshCw
                 className={`mr-1.5 h-3.5 w-3.5 ${syncMutation.isPending ? 'animate-spin' : ''}`}
@@ -112,15 +112,15 @@ export function AiModelCatalogPanel() {
         />
       </section>
 
-      <section className="overflow-hidden rounded-2xl border border-slate-200/80 bg-white shadow-xs">
-        <div className="border-b border-slate-100 p-5 flex items-center justify-between">
+      <section className="overflow-hidden rounded-2xl border border-line bg-paper">
+        <div className="border-b border-line p-5 flex items-center justify-between">
           <div className="flex items-center gap-2.5">
-            <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-emerald-50 text-[#16A34A]">
+            <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-accent-soft text-accent">
               <Star className="h-4 w-4" />
             </div>
             <div>
-              <h3 className="text-sm font-bold text-slate-900">Registered Models</h3>
-              <p className="text-xs text-slate-500">
+              <h3 className="text-sm font-bold text-ink">Registered Models</h3>
+              <p className="text-xs text-ink-muted">
                 Models available in the platform catalog and their runtime eligibility.
               </p>
             </div>
@@ -132,7 +132,7 @@ export function AiModelCatalogPanel() {
 
         <div className="overflow-x-auto">
           <table className="w-full min-w-[1000px] text-left text-xs">
-            <thead className="border-b border-slate-100 bg-slate-50/75 text-[10px] uppercase font-bold text-slate-500 tracking-wider">
+            <thead className="border-b border-line bg-counter text-xs font-bold text-ink-muted">
               <tr>
                 <th className="px-4 py-3">Model</th>
                 <th className="px-4 py-3">Provider ID</th>
@@ -143,7 +143,7 @@ export function AiModelCatalogPanel() {
                 <th className="px-4 py-3 text-center">Pricing</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-100">
+            <tbody className="divide-y divide-line">
               {models.map((model) => {
                 const eligible = isModelEligibleForPrimary(model);
                 const isDefault = model.is_default;
@@ -151,25 +151,25 @@ export function AiModelCatalogPanel() {
                 return (
                   <tr
                     key={model.id}
-                    className={`hover:bg-slate-50/80 transition-colors ${
-                      isDefault ? 'bg-emerald-50/25' : ''
+                    className={`hover:bg-counter transition-colors ${
+                      isDefault ? 'bg-accent-soft/25' : ''
                     }`}
                   >
                     <td className="px-4 py-3">
                       <div className="flex items-center gap-2">
-                        <span className="font-bold text-slate-900">{model.display_name}</span>
+                        <span className="font-bold text-ink">{model.display_name}</span>
                         {isDefault && (
-                          <Badge className="bg-[#16A34A] hover:bg-[#15803D] text-white text-[9px] font-bold uppercase tracking-wider py-0 px-2">
+                          <Badge className="bg-accent hover:bg-accent-strong text-white text-xs font-bold py-0 px-2">
                             Global Default
                           </Badge>
                         )}
                       </div>
                       {model.tier && (
-                        <div className="text-[11px] text-slate-400 capitalize">{model.tier} tier</div>
+                        <div className="text-xs text-ink-subtle capitalize">{model.tier} tier</div>
                       )}
                     </td>
 
-                    <td className="px-4 py-3 font-mono text-[11px] text-slate-600">
+                    <td className="px-4 py-3 font-mono text-xs text-ink-muted">
                       {model.provider_model_id}
                     </td>
 
@@ -179,37 +179,37 @@ export function AiModelCatalogPanel() {
 
                     <td className="px-4 py-3">
                       {model.approval_status === 'approved' ? (
-                        <span className="inline-flex items-center gap-1 text-emerald-700 font-medium">
-                          <CheckCircle2 className="h-3 w-3 text-emerald-600" /> Approved
+                        <span className="inline-flex items-center gap-1 text-accent-strong font-medium">
+                          <CheckCircle2 className="h-3 w-3 text-accent-strong" /> Approved
                         </span>
                       ) : (
-                        <span className="inline-flex items-center gap-1 text-amber-700 font-medium">
-                          <AlertCircle className="h-3 w-3 text-amber-600" /> Discovered / Pending
+                        <span className="inline-flex items-center gap-1 text-warning font-medium">
+                          <AlertCircle className="h-3 w-3 text-warning" /> Discovered / Pending
                         </span>
                       )}
                     </td>
 
                     <td className="px-4 py-3">
                       {model.enabled_for_businesses ? (
-                        <span className="text-emerald-700 font-medium">Enabled</span>
+                        <span className="text-accent-strong font-medium">Enabled</span>
                       ) : (
-                        <span className="text-slate-400">Unavailable</span>
+                        <span className="text-ink-subtle">Unavailable</span>
                       )}
                     </td>
 
-                    <td className="px-4 py-3 text-[11px]">
+                    <td className="px-4 py-3 text-xs">
                       {model.fallback_only ? (
-                        <span className="rounded bg-amber-50 px-1.5 py-0.5 text-amber-700 font-semibold border border-amber-200">
+                        <span className="rounded bg-warning-soft px-1.5 py-0.5 text-warning font-semibold border border-warning/30">
                           Fallback Only
                         </span>
                       ) : model.is_internal ? (
-                        <span className="rounded bg-slate-100 px-1.5 py-0.5 text-slate-600 font-semibold">
+                        <span className="rounded bg-counter px-1.5 py-0.5 text-ink-muted font-semibold">
                           Internal Only
                         </span>
                       ) : eligible ? (
-                        <span className="text-slate-600">Primary Runtime Compatible</span>
+                        <span className="text-ink-muted">Primary Runtime Compatible</span>
                       ) : (
-                        <span className="text-slate-400">Incompatible</span>
+                        <span className="text-ink-subtle">Incompatible</span>
                       )}
                     </td>
 
@@ -219,7 +219,7 @@ export function AiModelCatalogPanel() {
                         variant="ghost"
                         size="sm"
                         onClick={() => setViewingPricingModel(model)}
-                        className="text-xs h-7 px-2 text-slate-600 hover:text-[#16A34A] hover:bg-slate-100"
+                        className="text-xs h-7 px-2 text-ink-muted hover:text-accent hover:bg-counter"
                       >
                         <Layers className="mr-1 h-3 w-3" />
                         {model.pricing_versions?.length || 0} versions
@@ -237,10 +237,10 @@ export function AiModelCatalogPanel() {
         <Dialog open={true} onOpenChange={(open) => !open && setViewingPricingModel(null)}>
           <DialogContent className="max-w-xl max-h-[85vh] overflow-y-auto">
             <DialogHeader>
-              <DialogTitle className="text-base font-bold text-slate-900">
+              <DialogTitle className="text-base font-bold text-ink">
                 {viewingPricingModel.display_name} — Internal Token Pricing
               </DialogTitle>
-              <DialogDescription className="text-xs text-slate-500">
+              <DialogDescription className="text-xs text-ink-muted">
                 Provider catalog pricing history for <code>{viewingPricingModel.provider_model_id}</code>.
               </DialogDescription>
             </DialogHeader>
@@ -248,19 +248,19 @@ export function AiModelCatalogPanel() {
             <div className="space-y-4 py-2">
               {(!viewingPricingModel.pricing_versions ||
                 viewingPricingModel.pricing_versions.length === 0) ? (
-                <div className="rounded-xl border border-dashed border-slate-200 p-6 text-center text-xs text-slate-400">
+                <div className="rounded-xl border border-dashed border-line p-6 text-center text-xs text-ink-subtle">
                   No pricing version records available for this model.
                 </div>
               ) : (
                 viewingPricingModel.pricing_versions.map((version: PricingVersion) => (
                   <div
                     key={version.id}
-                    className="rounded-xl border border-slate-200 bg-slate-50/50 p-4 text-xs space-y-3"
+                    className="rounded-xl border border-line bg-counter p-4 text-xs space-y-3"
                   >
                     <div className="flex items-center justify-between">
                       <div>
-                        <span className="font-bold text-slate-900">Version {version.version}</span>
-                        <div className="text-[11px] text-slate-500 flex items-center gap-1 mt-0.5">
+                        <span className="font-bold text-ink">Version {version.version}</span>
+                        <div className="text-xs text-ink-muted flex items-center gap-1 mt-0.5">
                           <Clock className="h-3 w-3" />
                           {formatDate(version.effective_from)} →{' '}
                           {version.effective_until ? formatDate(version.effective_until) : 'Present'}
@@ -271,23 +271,23 @@ export function AiModelCatalogPanel() {
 
                     <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
                       {pricingRows(version.pricing_data).map((row) => (
-                        <div key={row.label} className="rounded-lg bg-white border border-slate-200/80 p-2">
-                          <div className="text-[10px] text-slate-400 uppercase font-semibold">
+                        <div key={row.label} className="rounded-lg bg-paper border border-line p-2">
+                          <div className="text-xs text-ink-subtle font-semibold">
                             {row.label}
                           </div>
-                          <div className="mt-0.5 font-bold text-slate-900">{row.value}</div>
+                          <div className="mt-0.5 font-bold text-ink">{row.value}</div>
                         </div>
                       ))}
                     </div>
 
                     {version.source_url && (
-                      <div className="pt-2 border-t border-slate-200/60 flex items-center justify-between">
-                        <span className="text-[11px] text-slate-400">Official Provider Reference</span>
+                      <div className="pt-2 border-t border-line flex items-center justify-between">
+                        <span className="text-xs text-ink-subtle">Official Provider Reference</span>
                         <a
                           href={version.source_url}
                           target="_blank"
                           rel="noreferrer"
-                          className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#16A34A] hover:underline"
+                          className="inline-flex items-center gap-1 text-xs font-semibold text-accent hover:underline"
                         >
                           View source <ExternalLink className="h-3 w-3" />
                         </a>

@@ -309,6 +309,39 @@ describe('Users and activity logs', () => {
   });
 });
 
+import { WhatsAppMonitoringPage } from '../features/superadmin/pages/WhatsAppMonitoringPage';
+
+describe('WhatsApp monitoring', () => {
+  const sessions = [
+    { id: 's1', businessId: 'b1', businessName: 'Burger Barn', businessType: 'restaurant', number: '+92 300 1112233', status: 'connected', connectionMethod: 'Meta Cloud API', lastIncomingAt: '2 min ago', lastSyncAt: '1 min ago', failedCount: 0 },
+    { id: 's2', businessId: 'b2', businessName: 'Karachi Grill', businessType: 'restaurant', number: '+92 301 4445566', status: 'disconnected', lastIncomingAt: 'Yesterday', lastSyncAt: 'Yesterday', failedCount: 0 },
+  ];
+
+  it('lists only the connections with a real problem, each with one action', () => {
+    vi.spyOn(superadminHooks, 'useSuperAdminGatewaySessions').mockReturnValue({ data: { sessions, connected_count: 1, disconnected_count: 1 }, isLoading: false, refetch: vi.fn(), isRefetching: false } as any);
+    renderPage(<WhatsAppMonitoringPage />);
+    const list = screen.getByTestId('wa-attention-list');
+    expect(within(list).getByText(/Karachi Grill/)).toBeTruthy();
+    expect(within(list).queryByText(/Burger Barn/)).toBeNull();
+    expect(within(list).getAllByRole('button', { name: 'Open connection' })).toHaveLength(1);
+  });
+
+  it('never invents a connection method the server did not send', () => {
+    vi.spyOn(superadminHooks, 'useSuperAdminGatewaySessions').mockReturnValue({ data: { sessions }, isLoading: false, refetch: vi.fn(), isRefetching: false } as any);
+    renderPage(<WhatsAppMonitoringPage />);
+    const row = screen.getByRole('row', { name: /Karachi Grill/ });
+    expect(within(row).getByText('Not recorded')).toBeTruthy();
+    expect(document.body.textContent).not.toContain('QR Code');
+  });
+
+  it('says plainly when no business has connected yet', () => {
+    vi.spyOn(superadminHooks, 'useSuperAdminGatewaySessions').mockReturnValue({ data: { sessions: [] }, isLoading: false, refetch: vi.fn(), isRefetching: false } as any);
+    renderPage(<WhatsAppMonitoringPage />);
+    expect(screen.getByText('No business has connected WhatsApp yet.')).toBeTruthy();
+    expect(screen.queryByTestId('wa-attention-list')).toBeNull();
+  });
+});
+
 describe('SuperAdmin tokens and copy guards', () => {
   const files = [
     '../features/superadmin/pages/DashboardPage.tsx',
@@ -328,6 +361,15 @@ describe('SuperAdmin tokens and copy guards', () => {
     '../features/superadmin/pages/UsersListPage.tsx',
     '../features/superadmin/pages/ActivityLogsPage.tsx',
     '../features/superadmin/pages/BusinessIssuesPage.tsx',
+    '../features/superadmin/pages/WhatsAppMonitoringPage.tsx',
+    '../features/superadmin/pages/AiUsageMonitoringPage.tsx',
+    '../features/superadmin/pages/PlatformSettingsPage.tsx',
+    '../features/superadmin/pages/PlansBillingPage.tsx',
+    '../features/superadmin/ai/AiBusinessUsage.tsx',
+    '../features/superadmin/ai/AiDiagnostics.tsx',
+    '../features/superadmin/ai/AiModelCatalogPanel.tsx',
+    '../features/superadmin/ai/AiUsageUi.tsx',
+    '../features/superadmin/ai/business/BusinessUsageApiPanel.tsx',
   ];
   it.each(files)('%s uses tokens only: no raw hex, no direct green/emerald/rose/amber classes, no uppercase eyebrows, no transition-all', (file) => {
     const src = read(file);

@@ -74,7 +74,7 @@ describe('Commercial Billing & AI Hardening UI integration', () => {
   describe('SuperAdmin → AI & Platform Costs', () => {
     it('renders operational sections and explicit internal badge', () => {
       expect(aiPage).toContain('AI Monitoring');
-      expect(aiPage).toContain('Internal Only');
+      expect(aiPage).toContain('Internal only');
       expect(aiPage).toContain('businesses');
       expect(aiPage).toContain('diagnostics');
       expect(aiPage).not.toContain('overview');
