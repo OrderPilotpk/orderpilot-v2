@@ -1,42 +1,32 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import {
-  CheckCircle2,
-  ArrowRight,
-  ArrowLeft,
-} from 'lucide-react';
+import { ArrowLeft, Loader2 } from 'lucide-react';
 import { Button } from '../../components/ui/button';
 import { Input } from '../../components/ui/input';
-import { Card } from '../../components/ui/card';
 import { useWorkspaceStore } from '../../store/workspace.store';
 import { workspaceApi } from '../../api/workspace.api';
-import { cn } from '../../lib/utils';
+import { AuthField, AuthNotice, AuthShell } from '../auth/AuthShell';
 
 // Business type is fixed as 'restaurant' until other verticals are ready.
 const BUSINESS_TYPE = 'restaurant' as const;
 
-const hyderabadAreas = [
-  'Latifabad Unit 7',
-  'Latifabad Unit 8',
-  'Latifabad (Units 1-6, 9-12)',
-  'Qasimabad Phase 1 & 2',
-  'Autobahn Road',
-  'Saddar & Cantt',
-  'Citizen Colony',
-  'Wadhu Wah Road',
-];
+type Step = 1 | 2;
 
-const STEP_LABELS: Record<1 | 2 | 3, string> = {
-  1: 'Business Details',
-  2: 'Operational Setup',
-  3: 'Workspace Confirmation',
+const STEP_TITLES: Record<Step, string> = {
+  1: 'Your restaurant details',
+  2: 'Check and finish',
 };
 
+/**
+ * First run after sign-up: two real steps. Step 1 collects what is saved (name, city, area, WhatsApp number); step 2 shows
+ * it back before saving. Delivery, pick-up, dine-in, hours and preparation time are set later in Settings, so they are not
+ * asked here (earlier versions asked for them and never saved them).
+ */
 export function OnboardingWizard() {
   const navigate = useNavigate();
   const { currentWorkspace, currentUser, setWorkspace, setVertical } = useWorkspaceStore();
 
-  const [step, setStep] = useState<1 | 2 | 3>(1);
+  const [step, setStep] = useState<Step>(1);
   const [businessName, setBusinessName] = useState(
     currentWorkspace.name || (currentUser.name ? `${currentUser.name}'s Business` : '')
   );
@@ -49,15 +39,21 @@ export function OnboardingWizard() {
       ? currentUser.phone.replace(/^\+92\s?/, '')
       : ''
   );
-
-  // Restaurant Specifics
-  const [cuisine, setCuisine] = useState('');
-  const [prepTime, setPrepTime] = useState(20);
-  const [delivery, setDelivery] = useState(true);
-  const [takeaway, setTakeaway] = useState(true);
-  const [dineIn, setDineIn] = useState(true);
+  const [fieldErrors, setFieldErrors] = useState<Partial<Record<'businessName' | 'city' | 'area' | 'phone', string>>>({});
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+
+  const validateDetails = () => {
+    const next: typeof fieldErrors = {};
+    if (!businessName.trim()) next.businessName = 'Add your restaurant name.';
+    if (!city.trim()) next.city = 'Add your city.';
+    if (!area.trim()) next.area = 'Add your area or neighbourhood.';
+    if (!phone.trim()) next.phone = 'Add the WhatsApp number customers order on.';
+    setFieldErrors(next);
+    const first = Object.keys(next)[0];
+    if (first) document.getElementById(`onboarding-${first}`)?.focus();
+    return !first;
+  };
 
   const handleFinish = async () => {
     setIsSubmitting(true);
@@ -66,7 +62,6 @@ export function OnboardingWizard() {
     const formattedPhone = phone ? `+92 ${phone}` : '';
 
     try {
-      // Persist to backend first (P0-4)
       const updated = await workspaceApi.updateWorkspace({
         name: businessName,
         city,
@@ -76,16 +71,12 @@ export function OnboardingWizard() {
         vertical: BUSINESS_TYPE,
       });
 
-      // Hydrate state from backend response (P0-4, P0-5)
       setVertical(BUSINESS_TYPE);
-      setWorkspace({
-        ...updated,
-        prepTimeMinutes: prepTime,
-      });
+      setWorkspace({ ...updated });
 
       navigate('/dashboard');
     } catch (err: any) {
-      setErrorMessage(err.message || 'Failed to persist workspace onboarding. Please try again.');
+      setErrorMessage(err.message || 'We could not save your details. Check your connection and try again.');
     } finally {
       setIsSubmitting(false);
     }
@@ -103,164 +94,90 @@ export function OnboardingWizard() {
   };
 
   return (
-    <div className="min-h-screen bg-brand-bg text-brand-slate py-8 px-4 sm:px-6">
-      <div className="max-w-2xl mx-auto">
-
-        {/* Brand Header & Stepper */}
-        <div className="text-center mb-8">
-          <img src="/brand/logo.png" alt="OrderPilot" className="h-10 w-auto object-contain mx-auto mb-3" />
-          <h1 className="text-2xl font-bold tracking-tight text-brand-navy">Setup your OrderPilot Workspace</h1>
-          <p className="text-sm text-brand-muted mt-1">Step {step} of 3: {STEP_LABELS[step]}</p>
-          <div className="flex items-center justify-center gap-2 mt-4">
-            {([1, 2, 3] as const).map((s) => (
-              <div key={s} className={cn('h-2 rounded-full transition-all duration-200', s === step ? 'w-8 bg-brand-primary' : s < step ? 'w-2 bg-brand-primary/60' : 'w-2 bg-slate-200')} />
-            ))}
+    <AuthShell
+      title={STEP_TITLES[step]}
+      description={(
+        <span>
+          <span className="font-medium text-ink" data-testid="onboarding-progress">Step {step} of 2</span>
+          {step === 1 ? '. Your assistant uses these to answer customers.' : '. Saving takes you to your dashboard.'}
+        </span>
+      )}
+      width="wide"
+    >
+      {step === 1 && (
+        <form
+          className="space-y-5"
+          noValidate
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (validateDetails()) setStep(2);
+          }}
+        >
+          <AuthField id="onboarding-businessName" label="Restaurant name" required error={fieldErrors.businessName}>
+            {(describedBy, invalid) => (
+              <Input id="onboarding-businessName" value={businessName} onChange={(e) => setBusinessName(e.target.value)} placeholder="Burger House Hyderabad" aria-describedby={describedBy} aria-invalid={invalid || undefined} />
+            )}
+          </AuthField>
+          <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
+            <AuthField id="onboarding-city" label="City" required error={fieldErrors.city}>
+              {(describedBy, invalid) => (
+                <Input id="onboarding-city" value={city} onChange={(e) => setCity(e.target.value)} placeholder="Hyderabad" autoComplete="address-level2" aria-describedby={describedBy} aria-invalid={invalid || undefined} />
+              )}
+            </AuthField>
+            <AuthField id="onboarding-area" label="Area" required error={fieldErrors.area}>
+              {(describedBy, invalid) => (
+                <Input id="onboarding-area" value={area} onChange={(e) => setArea(e.target.value)} placeholder="Latifabad Unit 7" aria-describedby={describedBy} aria-invalid={invalid || undefined} />
+              )}
+            </AuthField>
           </div>
-        </div>
-
-        {/* STEP 1: BUSINESS INFORMATION */}
-        {step === 1 && (
-          <Card className="p-6 sm:p-8">
-            <div className="mb-6">
-              <h2 className="text-lg font-bold text-brand-navy">Enter your business contact details</h2>
-              <p className="text-xs text-brand-muted mt-1">This information helps the AI answer customer questions regarding your location and hours.</p>
-            </div>
-            <div className="space-y-4">
-              <div className="space-y-1.5">
-                <label className="block text-xs font-semibold uppercase tracking-wider text-brand-slate">Business / Brand Name</label>
-                <Input value={businessName} onChange={(e) => setBusinessName(e.target.value)} placeholder="e.g. Burger House Hyd" required />
-              </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div className="space-y-1.5">
-                  <label className="block text-xs font-semibold uppercase tracking-wider text-brand-slate">City</label>
-                  <Input value={city} onChange={(e) => setCity(e.target.value)} placeholder="Hyderabad" required />
-                </div>
-                <div className="space-y-1.5">
-                  <label className="block text-xs font-semibold uppercase tracking-wider text-brand-slate">Area / Neighborhood</label>
-                  <Input value={area} onChange={(e) => setArea(e.target.value)} placeholder="e.g. Latifabad Unit 7" required />
-                </div>
-              </div>
-              <div className="space-y-1.5">
-                <label className="block text-xs font-semibold uppercase tracking-wider text-brand-slate">WhatsApp Business Number</label>
-                <div className="relative flex items-center">
-                  <span className="absolute left-3.5 text-sm font-semibold text-brand-muted pointer-events-none">+92</span>
-                  <Input type="tel" value={phone} onChange={(e) => setPhone(e.target.value)} className="pl-14" placeholder="300 1234567" required />
-                </div>
-                <p className="text-[11px] text-brand-muted">The primary WhatsApp line your AI assistant will respond on.</p>
-              </div>
-            </div>
-            <div className="mt-8 flex justify-between">
-              <Button variant="outline" onClick={handleBackToSignup} className="gap-2">
-                <ArrowLeft className="w-4 h-4" /><span>Back to Signup</span>
-              </Button>
-              <Button variant="navy" onClick={() => setStep(2)} className="gap-2 px-6">
-                <span>Next Step</span><ArrowRight className="w-4 h-4" />
-              </Button>
-            </div>
-          </Card>
-        )}
-
-        {/* STEP 2: OPERATIONAL SETUP */}
-        {step === 2 && (
-          <Card className="p-6 sm:p-8">
-            <div className="mb-6">
-              <h2 className="text-lg font-bold text-brand-navy">Restaurant Operations Setup</h2>
-              <p className="text-xs text-brand-muted mt-1">Configure your order fulfillment settings and sample inventory.</p>
-            </div>
-            <div className="space-y-5">
-              <div className="space-y-1.5">
-                <label className="block text-xs font-semibold uppercase tracking-wider text-brand-slate">Cuisine / Category Focus</label>
-                <Input value={cuisine} onChange={(e) => setCuisine(e.target.value)} placeholder="e.g. Burgers, Steaks & Fast Food" />
-              </div>
-              <div className="space-y-1.5">
-                <label className="block text-xs font-semibold uppercase tracking-wider text-brand-slate">Average Preparation Time (Minutes)</label>
-                <div className="flex items-center gap-3">
-                  {[15, 20, 30, 45].map((mins) => (
-                    <button key={mins} type="button" onClick={() => setPrepTime(mins)} className={cn('px-4 py-2 rounded-lg border text-sm font-semibold transition-colors', prepTime === mins ? 'bg-brand-primary text-white border-brand-primary' : 'bg-white border-brand-border text-brand-slate hover:bg-brand-bg')}>
-                      {mins} mins
-                    </button>
-                  ))}
-                </div>
-              </div>
-              <div className="pt-2">
-                <label className="block text-xs font-semibold uppercase tracking-wider text-brand-slate mb-2">Enabled Service Channels</label>
-                <div className="grid grid-cols-3 gap-3">
-                  <label className="flex items-center gap-2 p-3 rounded-xl border border-brand-border bg-white cursor-pointer select-none">
-                    <input type="checkbox" checked={delivery} onChange={(e) => setDelivery(e.target.checked)} className="rounded border-brand-border text-brand-primary focus:ring-brand-primary/20" />
-                    <span className="text-xs font-semibold text-brand-slate">Delivery</span>
-                  </label>
-                  <label className="flex items-center gap-2 p-3 rounded-xl border border-brand-border bg-white cursor-pointer select-none">
-                    <input type="checkbox" checked={takeaway} onChange={(e) => setTakeaway(e.target.checked)} className="rounded border-brand-border text-brand-primary focus:ring-brand-primary/20" />
-                    <span className="text-xs font-semibold text-brand-slate">Takeaway</span>
-                  </label>
-                  <label className="flex items-center gap-2 p-3 rounded-xl border border-brand-border bg-white cursor-pointer select-none">
-                    <input type="checkbox" checked={dineIn} onChange={(e) => setDineIn(e.target.checked)} className="rounded border-brand-border text-brand-primary focus:ring-brand-primary/20" />
-                    <span className="text-xs font-semibold text-brand-slate">Dine-in</span>
-                  </label>
-                </div>
-              </div>
-            </div>
-            <div className="mt-8 flex justify-between">
-              <Button variant="outline" onClick={() => setStep(1)} className="gap-2">
-                <ArrowLeft className="w-4 h-4" /><span>Back</span>
-              </Button>
-              <Button variant="navy" onClick={() => setStep(3)} className="gap-2 px-6">
-                <span>Finalize Workspace</span><ArrowRight className="w-4 h-4" />
-              </Button>
-            </div>
-          </Card>
-        )}
-
-        {/* STEP 3: WORKSPACE READY */}
-        {step === 3 && (
-          <Card className="p-8 sm:p-10 text-center">
-            <div className="w-16 h-16 rounded-full bg-status-success-bg text-status-success flex items-center justify-center mx-auto mb-5">
-              <CheckCircle2 className="w-9 h-9" />
-            </div>
-            <h2 className="text-2xl font-bold text-brand-navy tracking-tight mb-2">Your OrderPilot Workspace is Ready!</h2>
-            <p className="text-sm text-brand-muted max-w-md mx-auto mb-6">
-              We have initialized your operating environment for{' '}
-              <span className="font-semibold text-brand-slate">{businessName}</span> in{' '}
-              <span className="font-semibold text-brand-slate">{area}, {city}</span>.
-            </p>
-            <div className="p-4 rounded-xl border border-brand-border bg-brand-bg/50 max-w-md mx-auto text-left mb-8 space-y-2.5">
-              <div className="flex items-center justify-between text-xs">
-                <span className="text-brand-muted">Business Type:</span>
-                <span className="font-semibold text-brand-navy">Restaurant & Cafe</span>
-              </div>
-              <div className="flex items-center justify-between text-xs">
-                <span className="text-brand-muted">Location:</span>
-                <span className="font-semibold text-brand-navy">{area}, {city}</span>
-              </div>
-              <div className="flex items-center justify-between text-xs">
-                <span className="text-brand-muted">WhatsApp Line:</span>
-                <span className="font-semibold text-brand-navy">+92 {phone}</span>
-              </div>
-              <div className="flex items-center justify-between text-xs">
-                <span className="text-brand-muted">AI Status:</span>
-                <span className="font-semibold text-brand-primary flex items-center gap-1">
-                  <span className="w-2 h-2 rounded-full bg-brand-primary" />
-                  Ready to assist
-                </span>
-              </div>
-            </div>
-            {errorMessage && (
-              <div className="mb-4 p-3 rounded-lg bg-red-50 text-red-700 text-xs font-medium border border-red-200">
-                {errorMessage}
+          <AuthField id="onboarding-phone" label="WhatsApp number" required help="The number customers message to order." error={fieldErrors.phone}>
+            {(describedBy, invalid) => (
+              <div className="relative flex items-center">
+                <span className="pointer-events-none absolute left-3.5 text-base text-ink-muted" aria-hidden="true">+92</span>
+                <Input id="onboarding-phone" type="tel" inputMode="tel" value={phone} onChange={(e) => setPhone(e.target.value)} className="pl-14" placeholder="300 1234567" aria-describedby={describedBy} aria-invalid={invalid || undefined} />
               </div>
             )}
-            <div className="flex flex-col gap-3 max-w-md mx-auto">
-              <Button variant="default" size="lg" onClick={handleFinish} disabled={isSubmitting} className="w-full h-12 text-base font-bold shadow-md hover:shadow-lg">
-                {isSubmitting ? 'Saving Workspace...' : 'Launch OrderPilot Workspace'}
-              </Button>
-              <Button variant="outline" onClick={() => setStep(2)} disabled={isSubmitting} className="w-full gap-2">
-                <ArrowLeft className="w-4 h-4" /><span>Back</span>
-              </Button>
-            </div>
-          </Card>
-        )}
+          </AuthField>
+          <div className="flex flex-col-reverse gap-3 pt-1 sm:flex-row sm:justify-between">
+            <Button type="button" variant="outline" onClick={handleBackToSignup} className="h-11 gap-2">
+              <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+              Back to sign-up
+            </Button>
+            <Button type="submit" className="h-11 px-6">Continue</Button>
+          </div>
+        </form>
+      )}
 
-      </div>
-    </div>
+      {step === 2 && (
+        <div className="space-y-5">
+          <dl className="divide-y divide-line rounded-lg border border-line text-base" data-testid="onboarding-review">
+            {[
+              ['Restaurant', businessName],
+              ['Location', [area, city].filter(Boolean).join(', ')],
+              ['WhatsApp number', `+92 ${phone}`],
+            ].map(([label, value]) => (
+              <div key={label} className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-0.5 px-4 py-3">
+                <dt className="text-ink-muted">{label}</dt>
+                <dd className="font-medium text-ink">{value}</dd>
+              </div>
+            ))}
+          </dl>
+          <p className="text-sm text-ink-muted">
+            Opening hours, delivery areas and fees, pick-up and dine-in are set in Settings once you are in.
+          </p>
+          {errorMessage && <AuthNotice tone="danger" testId="onboarding-error">{errorMessage}</AuthNotice>}
+          <div className="flex flex-col-reverse gap-3 sm:flex-row sm:justify-between">
+            <Button type="button" variant="outline" onClick={() => setStep(1)} disabled={isSubmitting} className="h-11 gap-2">
+              <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+              Edit details
+            </Button>
+            <Button onClick={handleFinish} disabled={isSubmitting} className="h-11 gap-2 px-6">
+              {isSubmitting && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}
+              {isSubmitting ? 'Saving…' : 'Save and open dashboard'}
+            </Button>
+          </div>
+        </div>
+      )}
+    </AuthShell>
   );
 }
