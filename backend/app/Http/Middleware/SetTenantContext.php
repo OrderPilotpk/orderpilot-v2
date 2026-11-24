@@ -6,6 +6,7 @@ use App\Domain\MultiTenancy\CurrentBusinessResolver;
 use App\Models\Business;
 use Closure;
 use Illuminate\Http\Request;
+use Illuminate\Support\Str;
 use Symfony\Component\HttpFoundation\Response;
 
 class SetTenantContext
@@ -22,7 +23,9 @@ class SetTenantContext
         $business = null;
 
         if ($businessId) {
-            $business = Business::find($businessId);
+            // An id that is not even shaped like a uuid names no business. PostgreSQL would raise an error for it
+            // (an HTTP 500); asking for it is the same as asking for a business that does not exist.
+            $business = Str::isUuid((string) $businessId) ? Business::find($businessId) : null;
         } elseif ($user = $request->user()) {
             // Default to the first active business the user belongs to
             $business = $user->businesses()

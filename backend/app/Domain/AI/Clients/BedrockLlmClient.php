@@ -222,7 +222,7 @@ class BedrockLlmClient implements AiLlmClient
                     continue;
                 }
 
-                Log::error("Bedrock API error on {$activeModel}: {$errorMessage}");
+                Log::error("Bedrock API error on {$activeModel}: ".SensitiveDataRedactor::forLog((string) $errorMessage));
                 throw new \RuntimeException("Bedrock API request failed: {$errorMessage}", 0, $e);
             }
         }

@@ -432,24 +432,37 @@ class TenantIsolationRouteAuditTest extends TestCase
     /**
      * Malformed ids are a normal thing for an attacker to send; they must be refused cleanly (4xx), never crash (5xx).
      *
-     * KNOWN GAP (not a data leak): green on the SQLite CI run, but RED on PostgreSQL (scripts/disposable-pg-test.sh), where a
-     * non-uuid id reaches the database as an invalid uuid and answers HTTP 500 instead of 404 (X-Business-Id: not-a-uuid is
-     * SetTenantContext's Business::find(); /customers/not-a-uuid is CustomerService::getCustomer(); the same for orders, menu
-     * items, conversations and top-ups). Left failing on PostgreSQL on purpose so the owner decides on the fix.
+     * On PostgreSQL a non-uuid id used to reach the database as an invalid uuid and answer HTTP 500 instead of 404
+     * (X-Business-Id: not-a-uuid in SetTenantContext, /customers/not-a-uuid and the same for orders, menu items and
+     * conversations). Fixed: SetTenantContext checks the shape of the id, and a PostgreSQL "invalid uuid" error (SQLSTATE
+     * 22P02) is answered as 404 (bootstrap/app.php).
+     *
+     * Each request runs inside its own savepoint. Tests run inside one outer transaction and PostgreSQL refuses every later
+     * statement in a transaction after a failed one (SQLSTATE 25P02); a real request is not inside an outer transaction.
      */
     public function test_malformed_workspace_and_record_ids_are_refused_cleanly(): void
     {
+        $alone = function (callable $request): int {
+            DB::beginTransaction();
+            try {
+                return $request()->getStatusCode();
+            } finally {
+                DB::rollBack();
+            }
+        };
+
         $statuses = [];
         foreach (['not-a-uuid', "'; DROP TABLE businesses; --", '%00', str_repeat('9', 80)] as $bad) {
-            $statuses["header {$bad}"] = $this->actingAs($this->a['owner'])->withHeaders(['X-Business-Id' => $bad, 'Accept' => 'application/json'])->getJson('/api/v1/customers')->getStatusCode();
-            $statuses["query {$bad}"] = $this->actingAs($this->a['owner'])->withHeaders(['Accept' => 'application/json'])->getJson('/api/v1/customers?business_id='.urlencode($bad))->getStatusCode();
+            $statuses["header {$bad}"] = $alone(fn () => $this->actingAs($this->a['owner'])->withHeaders(['X-Business-Id' => $bad, 'Accept' => 'application/json'])->getJson('/api/v1/customers'));
+            $statuses["query {$bad}"] = $alone(fn () => $this->actingAs($this->a['owner'])->withHeaders(['Accept' => 'application/json'])->getJson('/api/v1/customers?business_id='.urlencode($bad)));
             foreach (['customers/', 'restaurant/orders/', 'restaurant/menu/', 'billing/wallet/topups/', 'conversations/'] as $prefix) {
-                $statuses["{$prefix}{$bad}"] = $this->asMember($this->a['owner'], $this->a['business'])->getJson('/api/v1/'.$prefix.urlencode($bad))->getStatusCode();
+                $statuses["{$prefix}{$bad}"] = $alone(fn () => $this->asMember($this->a['owner'], $this->a['business'])->getJson('/api/v1/'.$prefix.urlencode($bad)));
             }
         }
 
-        $serverErrors = array_filter($statuses, fn ($status) => $status >= 500);
-        $this->assertSame([], $serverErrors, 'Malformed ids caused server errors: '.json_encode($serverErrors));
+        // A malformed id must be a clean "not found" (or a refusal), never a success and never an error.
+        $notClean = array_filter($statuses, fn ($status) => $status < 400 || $status >= 500);
+        $this->assertSame([], $notClean, 'Malformed ids were not refused cleanly: '.json_encode($notClean));
         $this->assertSame(1, Business::withoutGlobalScopes()->where('id', $this->a['business']->id)->count());
     }
 

@@ -119,7 +119,7 @@ class AuthService
         } catch (\Throwable $e) {
             Log::warning('Failed to dispatch signup email verification', [
                 'user_id' => $result['user']->id,
-                'error' => $e->getMessage(),
+                'error' => get_class($e),
             ]);
         }
 
@@ -348,7 +348,7 @@ class AuthService
         try {
             Mail::to($user->email)->send(new ResetPasswordMail($resetCode, $user->name, $user->email));
         } catch (\Throwable $e) {
-            Log::error("Failed to send password reset email to {$user->email}: ".$e->getMessage());
+            Log::error('Failed to send password reset email', ['user_id' => $user->id, 'error' => get_class($e)]);
         }
 
         return [

@@ -11,6 +11,7 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
+use App\Services\SensitiveDataRedactor;
 use Illuminate\Support\Facades\Log;
 
 class MetaConnectController extends Controller
@@ -75,12 +76,12 @@ class MetaConnectController extends Controller
                     $codeExchangeFailed = true;
                     Log::error('Meta OAuth code exchange failed', [
                         'status' => $tokenResponse->status(),
-                        'response' => $tokenResponse->json(),
+                        'response' => SensitiveDataRedactor::metaBody($tokenResponse->json()),
                     ]);
                 }
             } catch (\Throwable $e) {
                 $codeExchangeFailed = true;
-                Log::error('Meta OAuth code exchange exception', ['error' => $e->getMessage()]);
+                Log::error('Meta OAuth code exchange exception', ['error' => SensitiveDataRedactor::forLog($e->getMessage())]);
             }
         }
 
@@ -185,11 +186,11 @@ class MetaConnectController extends Controller
                     Log::warning('Meta WABA phone numbers query failed or returned empty', [
                         'waba_id' => $validated['waba_id'],
                         'status' => $wabaPhoneRes->status(),
-                        'response' => $wabaPhoneRes->json(),
+                        'response' => SensitiveDataRedactor::metaBody($wabaPhoneRes->json()),
                     ]);
                 }
             } catch (\Throwable $e) {
-                Log::error('Meta WABA phone numbers query exception', ['error' => $e->getMessage()]);
+                Log::error('Meta WABA phone numbers query exception', ['error' => SensitiveDataRedactor::forLog($e->getMessage())]);
             }
         }
 
@@ -215,7 +216,7 @@ class MetaConnectController extends Controller
                     Log::error('Meta Cloud API phone number validation failed', [
                         'phone_number_id' => $phoneNumberId,
                         'status' => $phoneRes->status(),
-                        'error' => $phoneRes->json(),
+                        'error' => SensitiveDataRedactor::metaBody($phoneRes->json()),
                     ]);
 
                     return ApiResponse::error(
@@ -225,7 +226,7 @@ class MetaConnectController extends Controller
                     );
                 }
             } catch (\Throwable $e) {
-                Log::error('Meta phone number validation exception', ['error' => $e->getMessage()]);
+                Log::error('Meta phone number validation exception', ['error' => SensitiveDataRedactor::forLog($e->getMessage())]);
 
                 return ApiResponse::error(
                     'META_API_ERROR',
@@ -332,10 +333,10 @@ class MetaConnectController extends Controller
             Log::info('Meta subscribed_apps response', [
                 'waba_id' => $validated['waba_id'],
                 'status' => $subRes->status(),
-                'response' => $subRes->json(),
+                'response' => SensitiveDataRedactor::metaBody($subRes->json()),
             ]);
         } catch (\Throwable $e) {
-            Log::warning('Meta subscribed_apps call exception', ['error' => $e->getMessage()]);
+            Log::warning('Meta subscribed_apps call exception', ['error' => SensitiveDataRedactor::forLog($e->getMessage())]);
         }
 
         event(new WhatsAppConnectionUpdated($connection));
@@ -370,7 +371,7 @@ class MetaConnectController extends Controller
                 'access_token' => "{$appId}|{$appSecret}",
             ]);
             if (! $res->successful()) {
-                Log::warning('Meta debug_token failed', ['status' => $res->status(), 'response' => $res->json()]);
+                Log::warning('Meta debug_token failed', ['status' => $res->status(), 'response' => SensitiveDataRedactor::metaBody($res->json())]);
 
                 return null;
             }
@@ -385,7 +386,7 @@ class MetaConnectController extends Controller
                 }
             }
         } catch (\Throwable $e) {
-            Log::warning('Meta debug_token exception', ['error' => $e->getMessage()]);
+            Log::warning('Meta debug_token exception', ['error' => SensitiveDataRedactor::forLog($e->getMessage())]);
         }
 
         return null;
