@@ -24,7 +24,7 @@ The free trial lasts 14 days from the approval of the restaurant account. There 
 
 - A commission is held from the wallet when a paid order is created and charged when the order is completed.
 - If an order is cancelled before completion, the held amount is released back to the available balance. If a completed order is later reversed, OrderPilot can reverse the commission. [Code fact: the wallet lifecycle has release and reverse-settlement operations.] [OWNER TO CONFIRM: who may request a reversal, the time limit, and how a restaurant asks for it, for example through support within [OWNER TO CONFIRM: days].]
-- Disputes about a charge: the restaurant contacts [OWNER TO CONFIRM: support contact]; we reply within [OWNER TO CONFIRM: days].
+- Disputes about a charge: the restaurant contacts contact@orderpilot.pk; we reply within [OWNER TO CONFIRM: days].
 
 ## 5. Cancelling the service
 
@@ -46,4 +46,4 @@ If the service was down or wrong because of OrderPilot, the restaurant may ask f
 
 ## 8. Contact
 
-[OWNER TO CONFIRM: support email, WhatsApp number, hours, company details]
+Support email: contact@orderpilot.pk. Company: 100xlift. [OWNER TO CONFIRM: support WhatsApp number, hours.]

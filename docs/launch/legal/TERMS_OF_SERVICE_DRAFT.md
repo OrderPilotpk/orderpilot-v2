@@ -3,7 +3,7 @@
 > DRAFT. This text must be reviewed and corrected by a qualified Pakistani lawyer before it is published. It is not legal advice. Every item marked `[OWNER TO CONFIRM: ...]` could not be proven from the code or documents in this repository.
 
 Effective date: [OWNER TO CONFIRM]
-Provider: [OWNER TO CONFIRM: registered company name, registration number, address, email]
+Provider: 100xlift, operating the OrderPilot product. Email: contact@orderpilot.pk. [OWNER TO CONFIRM: registration number and registered address.]
 
 ## 1. What these terms cover
 
@@ -33,7 +33,7 @@ A new restaurant receives a 14 day free trial, counted from the date OrderPilot 
 
 ## 6. Commission and charges
 
-- Each completed order that is billed through the wallet is charged a commission. The launch terms in the code are 3 percent of the items subtotal. A newer set of terms (5 percent of the discounted items subtotal, with no maximum per order, excluding delivery, taxes and tips) is built but switched off. [OWNER TO CONFIRM: the rate that applies on 28 Nov 2026, whether it includes taxes, what is the base, and whether orders paid in cash are charged.]
+- Each completed order that is billed through the wallet is charged a commission. The launch rate (owner decision, 24 Nov 2026) is 5 percent of the order value (items and delivery, after any discount), at most Rs. 100 per order. The commission is not charged during the free trial. [OWNER TO CONFIRM: whether it includes taxes and tips, and whether orders paid in cash are charged. Restaurants priced under an agreed special rate keep that rate.]
 - The commission for an order is held when the order is created and settled when the order is completed; it is released if the order is cancelled, and reversed if a settlement is reversed. [Code fact: `WalletOrderLifecycle`.]
 - Charges for WhatsApp messages (Meta) and for AI use. [OWNER TO CONFIRM: whether these are included in the commission, passed on, or billed separately. The code records Meta and AI costs; the customer-facing rule is not defined here.]
 - Taxes. [OWNER TO CONFIRM: sales tax or withholding tax treatment and invoices.]
@@ -75,4 +75,4 @@ The service is provided "as is". To the extent the law allows, OrderPilot is not
 
 ## 14. Changes, law and disputes
 
-We may update these terms and will tell you by email or in the dashboard [OWNER TO CONFIRM: notice period]. Governing law: Pakistan. Courts or arbitration: [OWNER TO CONFIRM WITH LAWYER: city and forum]. Contact: [OWNER TO CONFIRM].
+We may update these terms and will tell you by email or in the dashboard [OWNER TO CONFIRM: notice period]. Governing law: Pakistan. Courts or arbitration: [OWNER TO CONFIRM WITH LAWYER: city and forum]. Contact: contact@orderpilot.pk.

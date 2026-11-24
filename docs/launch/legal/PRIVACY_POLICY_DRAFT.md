@@ -9,7 +9,7 @@ Last updated: [OWNER TO CONFIRM]
 
 OrderPilot ("OrderPilot", "we", "us") provides software that lets restaurants take orders from their customers through WhatsApp and through a web menu (a storefront page), and manage those orders in a dashboard.
 
-Legal entity: [OWNER TO CONFIRM: registered company name, registration number, registered address, contact email, contact phone]. Privacy contact: [OWNER TO CONFIRM: email address, for example privacy@orderpilot.pk].
+Legal entity: 100xlift (the company that operates the OrderPilot product). [OWNER TO CONFIRM: registration number, registered address, contact phone.] Contact and privacy email: contact@orderpilot.pk.
 
 There are two roles:
 
@@ -88,7 +88,7 @@ Facts from the code defaults (the production settings may differ):
 
 ## 8. Your rights
 
-Depending on the law that applies, people may have the right to ask what data is held about them, to correct it, to delete it, and to object. Customers should contact the restaurant. Restaurants and staff can contact us at [OWNER TO CONFIRM: privacy email]. We will answer within [OWNER TO CONFIRM: days].
+Depending on the law that applies, people may have the right to ask what data is held about them, to correct it, to delete it, and to object. Customers should contact the restaurant. Restaurants and staff can contact us at contact@orderpilot.pk. We will answer within [OWNER TO CONFIRM: days].
 
 ## 9. Children
 
@@ -100,7 +100,7 @@ Data may be processed outside Pakistan by the providers in section 4. [OWNER TO 
 
 ## 11. Changes and contact
 
-We will post changes on this page and update the date. Contact: [OWNER TO CONFIRM: company name, address, email, phone].
+We will post changes on this page and update the date. Contact: 100xlift, contact@orderpilot.pk. [OWNER TO CONFIRM: address, phone.]
 
 ---
 
