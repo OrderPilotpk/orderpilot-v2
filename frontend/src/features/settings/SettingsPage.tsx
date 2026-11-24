@@ -901,7 +901,7 @@ export function SettingsPage() {
               value={settingsQuery}
               onChange={(event) => setSettingsQuery(event.target.value)}
               placeholder="Search settings, for example password"
-              className="pl-9"
+              className="pl-9 [&::-webkit-search-cancel-button]:appearance-none"
               autoComplete="off"
               data-testid="settings-search"
             />

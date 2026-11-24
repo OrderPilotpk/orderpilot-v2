@@ -120,7 +120,7 @@ export function OrdersTable({ searchQuery = '', statusFilter = 'all', sourceFilt
   if (!isDesktop) return <><OrderChitList orders={filteredOrders} onOpen={openOrderDetail} onAdvance={advance} busyOrderId={busyOrderId} />{dialogs}</>;
 
   return (
-    <div className="overflow-hidden rounded-xl border border-line bg-paper">
+    <div className="overflow-x-auto rounded-xl border border-line bg-paper">
       {dialogs}
       <Table>
         <TableHeader>
@@ -132,7 +132,7 @@ export function OrdersTable({ searchQuery = '', statusFilter = 'all', sourceFilt
             <TableHead className="text-right">Total</TableHead>
             <TableHead>Payment</TableHead>
             <TableHead>Stage</TableHead>
-            <TableHead className="w-[170px] text-right">Next step</TableHead>
+            <TableHead className="w-[180px] whitespace-nowrap text-right">Next step</TableHead>
           </TableRow>
         </TableHeader>
         <TableBody>
@@ -160,7 +160,7 @@ export function OrdersTable({ searchQuery = '', statusFilter = 'all', sourceFilt
                 <p className="whitespace-nowrap text-ink-muted">{orderTypeContext(order)}</p>
               </TableCell>
 
-              <TableCell className="max-w-xs truncate text-sm text-ink-muted">{(order.items ?? []).map((i) => `${i.quantity}× ${i.name}`).join(', ')}</TableCell>
+              <TableCell className="max-w-[12rem] truncate text-sm text-ink-muted">{(order.items ?? []).map((i) => `${i.quantity}× ${i.name}`).join(', ')}</TableCell>
 
               <TableCell className="text-right text-sm font-bold tabular-nums text-ink">{formatPKR(order.total)}</TableCell>
 
@@ -171,7 +171,7 @@ export function OrdersTable({ searchQuery = '', statusFilter = 'all', sourceFilt
 
               <TableCell><StatusLabel status={order.status} fulfillmentType={order.fulfillmentType} /></TableCell>
 
-              <TableCell className="text-right">
+              <TableCell className="whitespace-nowrap text-right">
                 {(() => {
                   const step = listAdvanceLabel(order);
                   if (!step) return <span className="text-sm text-ink-muted">Done</span>;
