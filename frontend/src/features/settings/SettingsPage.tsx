@@ -44,8 +44,10 @@ import {
   Globe2,
   Unlink,
   ArrowLeft,
+  Search,
 } from 'lucide-react';
 import { ConfirmModal } from '../../components/ui/confirm-modal';
+import { filterSettingsSections } from './settingsSearch';
 import { cn } from '../../lib/utils';
 import { authApi } from '../../api/auth.api';
 import { useWhatsAppConnection } from '../../hooks/useWhatsAppConnection';
@@ -850,16 +852,19 @@ export function SettingsPage() {
 
   // On phones Settings is a list, then one section with a Back button. A link with ?tab= opens that section directly.
   const sectionChosen = searchParams.has('tab');
-  const sections: Array<{ value: string; label: string; hint: string; show: boolean }> = [
-    { value: 'profile', label: 'Business profile', hint: 'Name, address, hours, delivery and order types', show: true },
-    { value: 'table_ordering', label: 'Table QR ordering', hint: 'Dine-in tables and their QR codes', show: true },
-    { value: 'kitchen_displays', label: 'Kitchen displays', hint: 'Screens in the kitchen that show orders', show: canManageKitchenDisplays },
-    { value: 'whatsapp', label: 'WhatsApp', hint: 'The number customers message and order on', show: true },
-    { value: 'payments', label: 'Payments', hint: 'How customers can pay you', show: true },
-    { value: 'ai', label: 'AI preferences', hint: 'How the assistant replies, and when', show: true },
-    { value: 'account', label: 'Account', hint: 'Your name, email and password', show: true },
-    { value: 'billing_usage', label: 'OrderPilot billing', hint: 'Your OrderPilot plan and usage', show: canViewCommercialBilling && !billingHasOwnPage },
+  const [settingsQuery, setSettingsQuery] = useState('');
+  const sections: Array<{ value: string; label: string; hint: string; keywords: string; show: boolean }> = [
+    { value: 'profile', label: 'Business profile', hint: 'Name, address, hours, delivery and order types', keywords: 'logo opening hours phone city fee minimum order takeaway pickup dine-in', show: true },
+    { value: 'table_ordering', label: 'Table QR ordering', hint: 'Dine-in tables and their QR codes', keywords: 'qr scan table number download print', show: true },
+    { value: 'kitchen_displays', label: 'Kitchen displays', hint: 'Screens in the kitchen that show orders', keywords: 'kds screen tv tablet pair', show: canManageKitchenDisplays },
+    { value: 'whatsapp', label: 'WhatsApp', hint: 'The number customers message and order on', keywords: 'connect reconnect meta facebook business number disconnect', show: true },
+    { value: 'payments', label: 'Payments', hint: 'How customers can pay you', keywords: 'cash easypaisa jazzcash bank transfer receipt account title', show: true },
+    { value: 'ai', label: 'AI preferences', hint: 'How the assistant replies, and when', keywords: 'assistant bot language urdu english tone style voice note fallback message', show: true },
+    { value: 'account', label: 'Account', hint: 'Your name, email and password', keywords: 'login sign out profile change password', show: true },
+    { value: 'billing_usage', label: 'OrderPilot billing', hint: 'Your OrderPilot plan and usage', keywords: 'wallet plan invoice commission top up usage', show: canViewCommercialBilling && !billingHasOwnPage },
   ];
+  const visibleSections = sections.filter((section) => section.show);
+  const matchingSections = filterSettingsSections(visibleSections, settingsQuery);
   const showSectionList = () => {
     const next = new URLSearchParams(searchParams);
     next.delete('tab');
@@ -886,26 +891,47 @@ export function SettingsPage() {
         }}
         className="w-full lg:grid lg:grid-cols-[15rem_minmax(0,1fr)] lg:items-start lg:gap-8"
       >
-        <TabsList
-          aria-label="Settings sections"
-          data-testid="settings-sections"
-          className={cn(
-            'flex h-auto w-full flex-col items-stretch gap-0 divide-y divide-line overflow-hidden rounded-xl border border-line bg-paper p-0 lg:sticky lg:top-4 lg:gap-1 lg:divide-y-0 lg:border-0 lg:bg-transparent',
-            sectionChosen && 'max-lg:hidden',
+        <div className={cn('space-y-3 lg:sticky lg:top-4', sectionChosen && 'max-lg:hidden')}>
+          <div className="relative">
+            <label htmlFor="settings-search" className="sr-only">Search settings</label>
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-subtle" aria-hidden="true" />
+            <Input
+              id="settings-search"
+              type="search"
+              value={settingsQuery}
+              onChange={(event) => setSettingsQuery(event.target.value)}
+              placeholder="Search settings, for example password"
+              className="pl-9"
+              autoComplete="off"
+              data-testid="settings-search"
+            />
+          </div>
+          {matchingSections.length === 0 && (
+            <p className="rounded-xl border border-line bg-paper p-4 text-sm text-ink-muted" role="status" data-testid="settings-search-empty">
+              No setting matches “{settingsQuery.trim()}”. Try a shorter word, like “hours” or “password”.
+            </p>
           )}
-        >
-          {sections.filter((section) => section.show).map((section) => (
-            <TabsTrigger
-              key={section.value}
-              value={section.value}
-              aria-label={section.label}
-              className="flex min-h-14 w-full flex-col items-start justify-center gap-0.5 whitespace-normal rounded-none px-4 py-3 text-left text-ink data-[state=active]:bg-counter data-[state=active]:shadow-none lg:min-h-11 lg:rounded-lg lg:px-3 lg:py-2 lg:data-[state=active]:bg-accent-soft lg:data-[state=active]:text-accent-strong"
-            >
-              <span className="text-base font-medium lg:text-sm">{section.label}</span>
-              <span className="text-sm font-normal text-ink-muted lg:hidden">{section.hint}</span>
-            </TabsTrigger>
-          ))}
-        </TabsList>
+          <TabsList
+            aria-label="Settings sections"
+            data-testid="settings-sections"
+            className={cn(
+              'flex h-auto w-full flex-col items-stretch gap-0 divide-y divide-line overflow-hidden rounded-xl border border-line bg-paper p-0 lg:gap-1 lg:divide-y-0 lg:border-0 lg:bg-transparent',
+              matchingSections.length === 0 && 'hidden',
+            )}
+          >
+            {matchingSections.map((section) => (
+              <TabsTrigger
+                key={section.value}
+                value={section.value}
+                aria-label={section.label}
+                className="flex min-h-14 w-full flex-col items-start justify-center gap-0.5 whitespace-normal rounded-none px-4 py-3 text-left text-ink data-[state=active]:bg-counter data-[state=active]:shadow-none lg:min-h-11 lg:rounded-lg lg:px-3 lg:py-2 lg:data-[state=active]:bg-accent-soft lg:data-[state=active]:text-accent-strong"
+              >
+                <span className="text-base font-medium lg:text-sm">{section.label}</span>
+                <span className="text-sm font-normal text-ink-muted lg:hidden">{section.hint}</span>
+              </TabsTrigger>
+            ))}
+          </TabsList>
+        </div>
 
         <div className={cn('min-w-0', !sectionChosen && 'max-lg:hidden')} data-testid="settings-detail">
           <button
