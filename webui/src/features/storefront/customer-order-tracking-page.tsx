@@ -4,6 +4,7 @@ import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { buttonClasses } from "@/components/ui/button-classes"
 import { cn } from "@/lib/utils"
+import { nextStepLine, trackingHeading, trackingMessage, trackingStepsFor } from "./trackingCopy"
 
 type OrderTrackingStatus =
   | "pending_confirmation"
@@ -62,46 +63,10 @@ type CustomerOrderTrackingPageProps = {
   className?: string
 }
 
-const DEFAULT_TRACKING_STEPS: OrderTrackingStep[] = [
-  { id: "pending_confirmation", label: "Pending Confirmation", description: "Order received by restaurant" },
-  { id: "confirmed", label: "Confirmed", description: "Restaurant confirmed your order" },
-  { id: "preparing", label: "Preparing", description: "Kitchen is crafting your order" },
-  { id: "ready", label: "Ready", description: "Order is ready and being served" },
-  { id: "completed", label: "Completed", description: "Order completed successfully" },
-]
-
-const DINE_IN_TRACKING_STEPS: OrderTrackingStep[] = [
-  { id: "pending_confirmation", label: "Order Received", description: "Order received by restaurant" },
-  { id: "confirmed", label: "Confirmed", description: "Restaurant accepted your order." },
-  { id: "preparing", label: "Preparing", description: "Kitchen is preparing your food." },
-  { id: "ready", label: "Ready", description: "Your order is ready to be served." },
-  { id: "completed", label: "Completed", description: "Order completed." },
-]
-
 const STATUS_ORDER: OrderTrackingStatus[] = ["pending_confirmation", "confirmed", "preparing", "ready", "completed"]
 
 function formatMoney(amount: number, currencyLabel: string) {
   return `${currencyLabel} ${Math.round(amount).toLocaleString("en-PK")}`
-}
-
-/** The one thing the customer wants to know: what is happening to my order right now, and what do I do next. */
-function nextStepLine(status: OrderTrackingStatus, mode: "delivery" | "pickup" | "dine_in" | undefined): string | null {
-  switch (status) {
-    case "pending_confirmation":
-      return "We have sent your order to the restaurant. You will see it confirmed here."
-    case "confirmed":
-      return "The restaurant has accepted your order and will start on it soon."
-    case "preparing":
-      return "Your order is being prepared."
-    case "ready":
-      return mode === "pickup" ? "Your order is ready. Collect it at the counter." : "Your order is ready and on its way to you."
-    case "completed":
-      return "Your order is complete. Enjoy your meal."
-    case "cancelled":
-      return "This order was cancelled. Call the restaurant if you have any questions."
-    default:
-      return null
-  }
 }
 
 export function CustomerOrderTrackingPage({
@@ -118,7 +83,7 @@ export function CustomerOrderTrackingPage({
   riderEtaValue = "",
   mapImageUrl,
   deliveryAddress = "",
-  trackingSteps = DEFAULT_TRACKING_STEPS,
+  trackingSteps,
   items = [],
   deliveryFee = 0,
   discountAmount = 0,
@@ -134,61 +99,46 @@ export function CustomerOrderTrackingPage({
 }: CustomerOrderTrackingPageProps) {
   const isCancelled = status === "cancelled"
   const isUnknown = status === "unknown"
+  const modeSteps = trackingStepsFor(isDineIn ? "dine_in" : fulfillmentMode)
   const baseSteps = isDineIn
     ? status === "pending_confirmation"
-      ? DINE_IN_TRACKING_STEPS
-      : DINE_IN_TRACKING_STEPS.filter((s) => s.id !== "pending_confirmation")
-    : trackingSteps
+      ? modeSteps
+      : modeSteps.filter((s) => s.id !== "pending_confirmation")
+    : (trackingSteps ?? modeSteps)
   const visibleTrackingSteps = isCancelled
-    ? [{ id: "cancelled" as const, label: "Order Cancelled", description: "This order will not be prepared" }]
+    ? [{ id: "cancelled" as const, label: "Order cancelled", description: "This order will not be prepared" }]
     : isUnknown
-      ? [{ id: "unknown" as const, label: "Order Status Unavailable", description: "Please contact the restaurant" }]
+      ? [{ id: "unknown" as const, label: "Order status unavailable", description: "Please contact the restaurant" }]
       : baseSteps
   const currentStatusIndex = STATUS_ORDER.indexOf(status)
+  const effectiveMode = isDineIn ? "dine_in" : fulfillmentMode
   const dineInTitle = isCancelled
-    ? "Order Cancelled"
+    ? "Order cancelled"
     : status === "completed"
-      ? "Order Completed"
+      ? "Order served"
       : status === "ready"
-        ? "Order Ready"
+        ? "Your order is ready"
         : status === "preparing"
-          ? "Preparing Food"
+          ? "Preparing your food"
           : status === "confirmed"
-            ? "Order Confirmed"
-            : "Order Received"
+            ? "Order confirmed"
+            : "Order received"
 
   const dineInMessage = isCancelled
     ? "This order was cancelled by the restaurant."
     : status === "completed"
-      ? "Order completed."
+      ? "This order has been served."
       : status === "ready"
-        ? "Your order is ready to be served."
+        ? "Your order is coming to your table."
         : status === "preparing"
-          ? "Kitchen is preparing your food."
+          ? "The kitchen is preparing your food."
           : status === "confirmed"
-            ? "Restaurant accepted your order."
+            ? "The restaurant accepted your order."
             : "Your order has been sent to the restaurant."
 
-  const displayTitle = isDineIn
-    ? dineInTitle
-    : isCancelled
-      ? "Order Cancelled"
-      : status === "completed"
-        ? "Order Completed"
-        : status === "preparing"
-          ? "Preparing Your Order"
-          : status === "ready"
-            ? "Order Ready"
-            : successTitle
-
-  const displayMessage = isDineIn
-    ? dineInMessage
-    : isCancelled
-      ? "This order was cancelled by the restaurant."
-      : status === "completed"
-        ? "This order has been completed."
-        : successMessage
-  const nextStep = isDineIn ? null : nextStepLine(status, fulfillmentMode)
+  const displayTitle = isDineIn ? dineInTitle : trackingHeading(status, effectiveMode, successTitle)
+  const displayMessage = isDineIn ? dineInMessage : trackingMessage(status, effectiveMode, successMessage)
+  const nextStep = isDineIn ? null : nextStepLine(status, effectiveMode)
   const subtotal = items.reduce((total, item) => total + item.unitPrice * item.quantity, 0)
   const appliedDiscount = Math.min(Math.max(discountAmount, 0), subtotal)
   const total = Math.max(subtotal - appliedDiscount + deliveryFee + tax, 0)

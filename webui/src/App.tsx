@@ -363,7 +363,6 @@ function LiveOrderTrackingRoute({
   }))
 
   const isDineIn = orderData.fulfillmentType === "dine_in"
-  const isPickup = orderData.fulfillmentType === "pickup"
   const displayTable = orderData.tableNumber || tableNumber
 
   return (
@@ -388,13 +387,6 @@ function LiveOrderTrackingRoute({
       paymentMethod={orderData.paymentMethod}
       paymentStatus={orderData.paymentStatus}
       riderEtaValue={isDineIn ? "" : ""}
-      trackingSteps={isPickup ? [
-        { id: "pending_confirmation", label: "Order Received", description: "Order received by restaurant" },
-        { id: "confirmed", label: "Order Confirmed", description: "Restaurant confirmed your order" },
-        { id: "preparing", label: "Preparing", description: "Kitchen is preparing your order" },
-        { id: "ready", label: "Ready for Pickup", description: "Your order is ready at the counter" },
-        { id: "completed", label: "Picked Up / Completed", description: "Order completed" },
-      ] : undefined}
       status={trackingStatus.status}
       successMessage={
         isDineIn

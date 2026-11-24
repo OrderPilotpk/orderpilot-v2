@@ -171,7 +171,7 @@ describe("Tracking", () => {
       />,
     )
     expect(screen.getByTestId("next-step").textContent).toMatch(/ready\. Collect it at the counter/i)
-    expect(screen.getByRole("heading", { name: "Order Ready" })).toBeTruthy()
+    expect(screen.getByRole("heading", { name: "Ready to collect" })).toBeTruthy()
     const call = screen.getByRole("link", { name: /Call Burger Barn/ }) as HTMLAnchorElement
     expect(call.getAttribute("href")).toBe("tel:+923001234567")
     expect(screen.getByRole("list", { name: "Order status" }).querySelector('[aria-current="step"]')).not.toBeNull()
