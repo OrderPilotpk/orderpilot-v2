@@ -12,6 +12,9 @@ import { Button } from '../../components/ui/button';
 import { cn, formatPKR, timeAgo } from '../../lib/utils';
 import { StatusLabel } from '../orders/orderStatusUi';
 import { buildHomeActions, changeNote } from './homeModel';
+import { GoLiveChecklist } from './GoLiveChecklist';
+import { StoreLinkCard } from './StoreLinkCard';
+import { useGoLive } from './useGoLive';
 
 function Section({ title, aside, children, testId }: { title: string; aside?: ReactNode; children: ReactNode; testId?: string }) {
   return (
@@ -75,6 +78,14 @@ export function RestaurantDashboard() {
     staleTime: 30000,
   });
 
+  const goLive = useGoLive({
+    businessId: currentWorkspace?.id,
+    enabled: isOwnerOrManager,
+    whatsappConnected: Boolean(currentWorkspace?.whatsappConnected),
+    dineInEnabled: currentWorkspace?.dineInEnabled === true,
+    orderCount: ordersLoading || ordersError ? null : orders.length,
+  });
+
   const firstName = currentUser?.name ? currentUser.name.split(' ')[0] : '';
   const today = new Date().toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' });
 
@@ -120,6 +131,9 @@ export function RestaurantDashboard() {
         <p className="mt-1 text-sm text-ink-muted">{currentWorkspace?.name ? `${currentWorkspace.name} · ` : ''}{today}</p>
       </header>
 
+      {/* 0. A new restaurant's set-up steps, until they are done or the owner hides them. */}
+      {goLive.visible && <GoLiveChecklist summary={goLive.summary} onHide={goLive.hide} />}
+
       {/* 1. What needs doing now: only real items, each with the one button that deals with it. */}
       <section aria-label="What needs your action" data-testid="home-actions">
         <h2 className="mb-2 text-lg font-semibold text-ink">What needs your action</h2>
@@ -144,6 +158,9 @@ export function RestaurantDashboard() {
           </ul>
         )}
       </section>
+
+      {/* The public store link, to copy or send. Shown only when the server has one. */}
+      {isOwnerOrManager && <StoreLinkCard businessId={currentWorkspace?.id} storeName={currentWorkspace?.name ?? ''} />}
 
       {/* 2. Today, in one calm group. A comparison appears only when the server sent a real, non-zero percentage. */}
       <Section title="Today" testId="home-today">

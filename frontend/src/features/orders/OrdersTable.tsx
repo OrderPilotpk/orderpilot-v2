@@ -8,6 +8,9 @@ import type { Order } from '../../types';
 import { matchesOrderFilters, matchesOrderSearch, orderSourceLabel, orderTypeContext, paymentMethodLabel, type FulfillmentFilter, type OrderSourceFilter } from './orderPresentation';
 import { paymentBadgeFor } from './OrderBoardCard';
 import { StatusLabel } from './orderStatusUi';
+import { listAdvanceLabel, useOrderAdvance } from './OrderAdvance';
+import { Button } from '../../components/ui/button';
+import { useWorkspaceStore } from '../../store/workspace.store';
 
 interface OrdersTableProps {
   searchQuery?: string;
@@ -40,12 +43,13 @@ function Message({ children, tone = 'muted' }: { children: ReactNode; tone?: 'mu
 }
 
 /** On a phone a seven-column table cannot be read, so each order is its own chit in a list: number and age, who, what, payment and total. */
-function OrderChitList({ orders, onOpen }: { orders: Order[]; onOpen: (id: string) => void }) {
+function OrderChitList({ orders, onOpen, onAdvance, busyOrderId }: { orders: Order[]; onOpen: (id: string) => void; onAdvance: (order: Order) => void; busyOrderId: string | null }) {
   return (
     <ul className="space-y-3" data-testid="orders-chit-list">
       {orders.map((order) => {
         const payment = paymentBadgeFor(order);
         const items = order.items ?? [];
+        const step = listAdvanceLabel(order);
 
         return (
           <li key={order.id}>
@@ -65,6 +69,19 @@ function OrderChitList({ orders, onOpen }: { orders: Order[]; onOpen: (id: strin
               </span>
               <span className="mt-1 block text-sm text-ink-muted">{payment.label}</span>
             </button>
+            {step && (
+              <Button
+                type="button"
+                variant={step.kind === 'advance' ? 'default' : 'outline'}
+                className="mt-2 w-full"
+                disabled={busyOrderId === order.id}
+                onClick={() => (step.kind === 'advance' ? onAdvance(order) : onOpen(order.id))}
+                aria-label={`${step.label}, order ${order.orderNumber}`}
+                data-testid={`order-advance-${order.id}`}
+              >
+                {step.label}
+              </Button>
+            )}
           </li>
         );
       })}
@@ -79,6 +96,8 @@ export function OrdersTable({ searchQuery = '', statusFilter = 'all', sourceFilt
   const { openOrderDetail } = useUIStore();
   const { isDateInFilter } = useDateFilterStore();
   const isDesktop = useIsDesktop();
+  const role = useWorkspaceStore((state) => state.currentUser?.role) || 'owner';
+  const { advance, busyOrderId, dialogs } = useOrderAdvance(ordersData, role);
 
   const filteredOrders = orders.filter((o) => {
     if (!isDateInFilter(o.createdAt)) return false;
@@ -98,10 +117,11 @@ export function OrdersTable({ searchQuery = '', statusFilter = 'all', sourceFilt
           : null;
 
   if (state) return <div className="rounded-xl border border-line bg-paper">{state}</div>;
-  if (!isDesktop) return <OrderChitList orders={filteredOrders} onOpen={openOrderDetail} />;
+  if (!isDesktop) return <><OrderChitList orders={filteredOrders} onOpen={openOrderDetail} onAdvance={advance} busyOrderId={busyOrderId} />{dialogs}</>;
 
   return (
-    <div className="overflow-hidden rounded-xl border border-line bg-paper">
+    <div className="overflow-x-auto rounded-xl border border-line bg-paper">
+      {dialogs}
       <Table>
         <TableHeader>
           <TableRow>
@@ -112,6 +132,7 @@ export function OrdersTable({ searchQuery = '', statusFilter = 'all', sourceFilt
             <TableHead className="text-right">Total</TableHead>
             <TableHead>Payment</TableHead>
             <TableHead>Stage</TableHead>
+            <TableHead className="w-[180px] whitespace-nowrap text-right">Next step</TableHead>
           </TableRow>
         </TableHeader>
         <TableBody>
@@ -139,7 +160,7 @@ export function OrdersTable({ searchQuery = '', statusFilter = 'all', sourceFilt
                 <p className="whitespace-nowrap text-ink-muted">{orderTypeContext(order)}</p>
               </TableCell>
 
-              <TableCell className="max-w-xs truncate text-sm text-ink-muted">{(order.items ?? []).map((i) => `${i.quantity}× ${i.name}`).join(', ')}</TableCell>
+              <TableCell className="max-w-[12rem] truncate text-sm text-ink-muted">{(order.items ?? []).map((i) => `${i.quantity}× ${i.name}`).join(', ')}</TableCell>
 
               <TableCell className="text-right text-sm font-bold tabular-nums text-ink">{formatPKR(order.total)}</TableCell>
 
@@ -149,6 +170,27 @@ export function OrdersTable({ searchQuery = '', statusFilter = 'all', sourceFilt
               </TableCell>
 
               <TableCell><StatusLabel status={order.status} fulfillmentType={order.fulfillmentType} /></TableCell>
+
+              <TableCell className="whitespace-nowrap text-right">
+                {(() => {
+                  const step = listAdvanceLabel(order);
+                  if (!step) return <span className="text-sm text-ink-muted">Done</span>;
+
+                  return (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant={step.kind === 'advance' ? 'default' : 'outline'}
+                      disabled={busyOrderId === order.id}
+                      onClick={(e) => { e.stopPropagation(); if (step.kind === 'advance') advance(order); else openOrderDetail(order.id); }}
+                      aria-label={`${step.label}, order ${order.orderNumber}`}
+                      data-testid={`order-advance-${order.id}`}
+                    >
+                      {step.label}
+                    </Button>
+                  );
+                })()}
+              </TableCell>
             </TableRow>
           ))}
         </TableBody>
