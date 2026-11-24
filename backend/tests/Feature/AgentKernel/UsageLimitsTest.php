@@ -141,9 +141,10 @@ class UsageLimitsTest extends TestCase
         }
     }
 
-    public function test_the_daily_budget_is_off_by_default(): void
+    public function test_the_daily_budget_has_a_generous_default_and_zero_switches_it_off(): void
     {
-        $this->assertSame(0, (int) Config::get('agent.limits.business_daily_turns'));
+        $this->assertSame(2000, (int) Config::get('agent.limits.business_daily_turns'), 'A safety net is on by default.');
+        Config::set('agent.limits.business_daily_turns', 0);
         Config::set('agent.limits.conversation_messages', 0);
         foreach (range(1, 8) as $i) {
             [$reply] = $this->turn("question {$i}");
