@@ -56,7 +56,7 @@ class PostgresLaunchOrderIdempotencyTest extends TestCase
         $this->assertGreaterThanOrEqual(1, $successes->count(), json_encode($results));
         $this->assertCount(1, $successes->pluck('result.order_id')->unique(), 'every successful answer must point at the same order: '.json_encode($results));
         $summary = app(WalletService::class)->summary((string) $business->id);
-        $this->assertSame([50_000, 3_000], [$summary['balance_minor'], $summary['reserved_minor']], json_encode($results));
+        $this->assertSame([50_000, 5_000], [$summary['balance_minor'], $summary['reserved_minor']], json_encode($results));
         $this->assertTrue(app(WalletService::class)->verifyIntegrity((string) $business->id)['ok']);
     }
 

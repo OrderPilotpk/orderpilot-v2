@@ -344,7 +344,7 @@ class PrepaidAccessPolicyTest extends TestCase
         $this->fund($capped, 1);
         $this->assertTrue($capped->fresh()->isAiEnabled());
 
-        // The standard capped launch terms (switch off, PKR 75 cap, no minimum): any positive balance admits the bot.
+        // The standard capped launch terms (switch off, PKR 100 cap, no minimum): any positive balance admits the bot.
         [, $standard] = $this->restaurant(prepaid: true);
         $this->assertSame(1, $this->exposure($standard));
     }

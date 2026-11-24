@@ -93,10 +93,12 @@ return [
         'minimum_topup_minor' => (int) env('WALLET_MINIMUM_TOPUP_MINOR', 50000),
     ],
 
-    // The original launch terms (in force while payg_commission_v2 is off). Prices built from them are kept forever.
+    // The built-in launch terms (in force while payg_commission_v2 is off): 5%, at most PKR 100 per order, items + delivery.
+    // Owner decision of 24 Nov 2026 (they were 3% and PKR 75). A version a SuperAdmin saves in Finance > Setup overrides them.
+    // Restaurants already priced keep the price they have: only restaurants priced from now on use these.
     'payg_launch_defaults' => [
-        'commission_basis_points' => 300,
-        'max_fee_minor' => 7500,
+        'commission_basis_points' => 500,
+        'max_fee_minor' => 10000,
         'eligible_value_components' => ['items', 'delivery'],
         'minimum_topup_minor' => (int) env('WALLET_MINIMUM_TOPUP_MINOR', 50000),
     ],

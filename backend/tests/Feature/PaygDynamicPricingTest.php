@@ -70,14 +70,14 @@ class PaygDynamicPricingTest extends TestCase
         $terms = $this->settings->effectiveAt();
 
         $this->assertNull($terms->id);
-        $this->assertSame(300, $terms->commissionBasisPoints);
-        $this->assertSame(7_500, $terms->maxFeeMinor);
+        $this->assertSame(500, $terms->commissionBasisPoints);
+        $this->assertSame(10_000, $terms->maxFeeMinor);
         $this->assertSame(50_000, $terms->minimumTopupMinor);
         $this->assertSame(50_000, app(WalletTopUpPolicy::class)->minimumMinor('any-business'));
 
         $view = $this->actingAs($this->admin)->getJson(self::ENDPOINT)->assertOk()->json('data');
         $this->assertSame('built_in_default', $view['current']['source']);
-        $this->assertSame('3', $view['current']['commission_percent']);
+        $this->assertSame('5', $view['current']['commission_percent']);
         $this->assertSame(['whatsapp_ai'], $view['fixed_rules']['billable_sources']);
         $this->assertSame(0, $view['fixed_rules']['qr_web_commission_basis_points']);
         $this->assertTrue($view['prepaid_billing_enabled']);
@@ -110,7 +110,7 @@ class PaygDynamicPricingTest extends TestCase
         // Fractions are not whole paisa or basis points.
         $this->assertThrowsInvalid('PAYG_PRICING_VALUE_INVALID', fn () => $this->settings->update($this->values(['commission_basis_points' => 3.5]), 'Fractions', (string) $this->admin->id));
         // Re-saving the terms already in force is not a change.
-        $this->assertThrowsInvalid('PAYG_PRICING_UNCHANGED', fn () => $this->settings->update($this->values(['commission_basis_points' => 300, 'max_fee_minor' => 7_500, 'minimum_topup_minor' => 50_000]), 'Same again', (string) $this->admin->id));
+        $this->assertThrowsInvalid('PAYG_PRICING_UNCHANGED', fn () => $this->settings->update($this->values(['commission_basis_points' => 500, 'max_fee_minor' => 10_000, 'minimum_topup_minor' => 50_000]), 'Same again', (string) $this->admin->id));
 
         $this->assertSame(0, PaygPricingSetting::query()->count());
         $this->assertSame(0, DB::table('commercial_platform_policy_audits')->where('action', 'payg_pricing_changed')->count());
@@ -132,7 +132,7 @@ class PaygDynamicPricingTest extends TestCase
 
         $audits = DB::table('commercial_platform_policy_audits')->where('action', 'payg_pricing_changed')->orderBy('created_at')->get();
         $this->assertCount(2, $audits);
-        $this->assertSame(300, json_decode($audits[0]->old_values, true)['commission_basis_points']);
+        $this->assertSame(500, json_decode($audits[0]->old_values, true)['commission_basis_points']);
         $this->assertSame(400, json_decode($audits[0]->new_values, true)['commission_basis_points']);
         $this->assertSame('Promotion', $audits[1]->reason);
 
@@ -145,10 +145,10 @@ class PaygDynamicPricingTest extends TestCase
     {
         Carbon::setTestNow('2026-12-01 10:00:00');
         $later = Carbon::parse('2026-12-10 00:00:00');
-        $this->settings->update($this->values(['commission_basis_points' => 500]), 'From the 10th', (string) $this->admin->id, $later);
+        $this->settings->update($this->values(['commission_basis_points' => 600]), 'From the 10th', (string) $this->admin->id, $later);
 
-        $this->assertSame(300, $this->settings->effectiveAt()->commissionBasisPoints);
-        $this->assertSame(500, $this->settings->effectiveAt($later)->commissionBasisPoints);
+        $this->assertSame(500, $this->settings->effectiveAt()->commissionBasisPoints);
+        $this->assertSame(600, $this->settings->effectiveAt($later)->commissionBasisPoints);
         $view = $this->settings->view();
         $this->assertSame(1, $view['scheduled']['version']);
         $this->assertSame('scheduled', $view['history'][0]['status']);
@@ -171,7 +171,7 @@ class PaygDynamicPricingTest extends TestCase
     public function test_new_restaurants_get_a_free_trial_then_the_paygterms_and_qr_web_orders_are_free(): void
     {
         Carbon::setTestNow('2026-12-01 09:00:00');
-        $this->settings->update($this->values(['commission_basis_points' => 500, 'max_fee_minor' => 10_000]), 'Launch terms', (string) $this->admin->id);
+        $this->settings->update($this->values(['commission_basis_points' => 600, 'max_fee_minor' => 12_000]), 'Higher terms', (string) $this->admin->id);
         $business = $this->makeBusiness();
 
         $result = app(CommercialPricingProvisioner::class)->applyPlatformTemplate($business, now(), now()->addDays(14), (string) $this->admin->id);
@@ -179,7 +179,7 @@ class PaygDynamicPricingTest extends TestCase
         $this->assertSame(CommercialPricingProvisioner::APPLIED, $result);
         [$trial, $paid] = BusinessBillingPricingVersion::withoutGlobalScopes()->where('business_id', $business->id)->orderBy('version')->get()->all();
         $this->assertSame([0, 'payg_trial', null], [$trial->rate_basis_points, $trial->pricing_source, $trial->maximum_fee_minor]);
-        $this->assertSame([500, 'payg_global', 10_000], [$paid->rate_basis_points, $paid->pricing_source, $paid->maximum_fee_minor]);
+        $this->assertSame([600, 'payg_global', 12_000], [$paid->rate_basis_points, $paid->pricing_source, $paid->maximum_fee_minor]);
         $this->assertSame(['whatsapp_ai'], $paid->billable_sources);
         $this->assertTrue($paid->effective_from->equalTo(now()->addDays(14)));
         $this->assertSame(PaygPricingSetting::query()->value('id'), $paid->payg_settings_version_id);
@@ -202,7 +202,7 @@ class PaygDynamicPricingTest extends TestCase
 
         $first = $this->order($business, 5_000, 'confirmed');
         $firstHold = $lifecycle->reserveForOrder($first);
-        $this->assertSame(7_500, $firstHold['reservation']->amount_minor); // 3% of 5,000 = 150, capped at 75
+        $this->assertSame(10_000, $firstHold['reservation']->amount_minor); // 5% of 5,000 = 250, capped at 100
         $oldVersionId = (string) $firstHold['reservation']->pricing_version_id;
 
         Carbon::setTestNow('2026-12-02 09:00:00');
@@ -212,8 +212,8 @@ class PaygDynamicPricingTest extends TestCase
         $first->update(['status' => 'completed', 'completed_at' => now()]);
         $entry = app(CommercialOrderBillingService::class)->process($first->id);
         $this->assertSame($oldVersionId, (string) $entry->pricing_version_id);
-        $this->assertSame(7_500, $entry->fee_amount_minor);
-        $this->assertSame(7_500, $lifecycle->settleForOrder($first->fresh(), $entry)['transaction']->amount_minor);
+        $this->assertSame(10_000, $entry->fee_amount_minor);
+        $this->assertSame(10_000, $lifecycle->settleForOrder($first->fresh(), $entry)['transaction']->amount_minor);
 
         // Order 2 is accepted after the effective time: the restaurant's pricing is refreshed and used.
         $second = $this->order($business, 5_000, 'confirmed');
@@ -225,9 +225,9 @@ class PaygDynamicPricingTest extends TestCase
 
         // The old version is closed, not edited; the first order's record is untouched.
         $old = BusinessBillingPricingVersion::withoutGlobalScopes()->findOrFail($oldVersionId);
-        $this->assertSame([300, 7_500], [$old->rate_basis_points, $old->maximum_fee_minor]);
+        $this->assertSame([500, 10_000], [$old->rate_basis_points, $old->maximum_fee_minor]);
         $this->assertNotNull($old->effective_until);
-        $this->assertSame(7_500, $entry->fresh()->fee_amount_minor);
+        $this->assertSame(10_000, $entry->fresh()->fee_amount_minor);
 
         // Asking again does not create another version: the launch version and the refreshed one, nothing more.
         $third = $this->order($business, 1_000, 'confirmed');
@@ -378,7 +378,7 @@ class PaygDynamicPricingTest extends TestCase
     /** @return array<string, mixed> */
     private function values(array $overrides = []): array
     {
-        return array_merge(['commission_basis_points' => 300, 'max_fee_minor' => 7_500, 'minimum_topup_minor' => 50_000], $overrides);
+        return array_merge(['commission_basis_points' => 500, 'max_fee_minor' => 10_000, 'minimum_topup_minor' => 50_000], $overrides);
     }
 
     /** @return array<string, mixed> */

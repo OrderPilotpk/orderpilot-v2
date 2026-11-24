@@ -208,7 +208,7 @@ class BillingBaselineCharacterizationTest extends TestCase
 
     /**
      * INVARIANT: a funded restaurant on the capped launch terms is admitted after its trial. Since the Phase 3 review the bot's
-     * floor is the smallest fee an order can cost (1 paisa here), not the PKR 75 cap; the cap still bounds each fee.
+     * floor is the smallest fee an order can cost (1 paisa here), not the PKR 100 cap; the cap still bounds each fee.
      */
     public function test_a_capped_global_payg_restaurant_with_funds_is_admitted_after_the_trial(): void
     {
@@ -243,14 +243,14 @@ class BillingBaselineCharacterizationTest extends TestCase
 
     /**
      * INVARIANT (until the Phase 3 terms are activated): while COMMERCIAL_PAYG_COMMISSION_V2 is off, the built-in terms are still
-     * the launch terms — 3%, PKR 75 cap, items + delivery, PKR 500 minimum top-up. Deploying Phase 3 activates nothing.
+     * the launch terms — 5%, PKR 100 cap (owner decision, 24 Nov 2026; they were 3% and PKR 75), items + delivery, PKR 500 minimum top-up. Deploying Phase 3 activates nothing.
      */
     public function test_while_the_commission_v2_switch_is_off_the_built_in_terms_are_the_launch_terms(): void
     {
         config(['commercial_billing.payg_commission_v2' => false]);
         $terms = app(PaygPricingSettingsService::class)->defaults();
-        $this->assertSame(300, $terms->commissionBasisPoints);
-        $this->assertSame(7_500, $terms->maxFeeMinor);
+        $this->assertSame(500, $terms->commissionBasisPoints);
+        $this->assertSame(10_000, $terms->maxFeeMinor);
         $this->assertSame(50_000, $terms->minimumTopupMinor);
         $this->assertSame(['whatsapp_ai'], PaygPricingSettingsService::BILLABLE_SOURCES);
         $this->assertSame(['items', 'delivery'], $terms->eligibleComponents);

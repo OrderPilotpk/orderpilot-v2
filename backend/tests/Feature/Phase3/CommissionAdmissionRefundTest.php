@@ -185,7 +185,7 @@ class CommissionAdmissionRefundTest extends TestCase
         config(['commercial_billing.payg_commission_v2' => false]);
         $legacy = $this->prepaidRestaurant();
         $legacyPaid = $this->paidVersion($legacy);
-        $this->assertSame([300, 7_500, ['items', 'delivery']], [(int) $legacyPaid->rate_basis_points, (int) $legacyPaid->maximum_fee_minor, $legacyPaid->eligible_value_components]);
+        $this->assertSame([500, 10_000, ['items', 'delivery']], [(int) $legacyPaid->rate_basis_points, (int) $legacyPaid->maximum_fee_minor, $legacyPaid->eligible_value_components]);
         $versionsBefore = BusinessBillingPricingVersion::withoutGlobalScopes()->where('business_id', $legacy->id)->count();
 
         config(['commercial_billing.payg_commission_v2' => true]); // activation
@@ -194,7 +194,7 @@ class CommissionAdmissionRefundTest extends TestCase
         app(WalletOrderLifecycle::class)->reserveForOrder($order);
         $this->complete($order);
 
-        $this->assertSame(7_500, (int) OrderBillingEntry::withoutGlobalScopes()->where('restaurant_order_id', $order->id)->value('fee_amount_minor'), 'still 3%, capped at PKR 75');
+        $this->assertSame(10_000, (int) OrderBillingEntry::withoutGlobalScopes()->where('restaurant_order_id', $order->id)->value('fee_amount_minor'), 'still 5% of items + delivery (PKR 260), capped at PKR 100; the new terms would be PKR 250 on items only');
         $this->assertSame($versionsBefore, BusinessBillingPricingVersion::withoutGlobalScopes()->where('business_id', $legacy->id)->count(), 'no new version was written');
         $this->assertSame((string) $legacyPaid->id, (string) app(PaygPricingResolver::class)->versionForNewOrder($legacy->fresh(), now())->id);
 
@@ -366,7 +366,7 @@ class CommissionAdmissionRefundTest extends TestCase
         $row($a, CommissionRefundService::AUDIT_ACTION, 'k-1');
     }
 
-    /** Review P1: a restaurant on the capped launch terms with PKR 30 takes an order whose exact commission is PKR 9.99. */
+    /** Review P1: a restaurant on the capped launch terms with PKR 30 takes an order whose exact commission is PKR 16.65. */
     public function test_a_capped_restaurant_with_pkr_30_takes_an_order_whose_exact_fee_fits(): void
     {
         config(['commercial_billing.payg_commission_v2' => false]);
@@ -375,19 +375,19 @@ class CommissionAdmissionRefundTest extends TestCase
         $this->fund($business, 3_000);
         $policy = app(BusinessAccessPolicy::class);
 
-        $this->assertSame(1, $policy->admissionFloorMinor($business->fresh()), 'the floor is the smallest fee, not the PKR 75 cap');
+        $this->assertSame(1, $policy->admissionFloorMinor($business->fresh()), 'the floor is the smallest fee, not the PKR 100 cap');
         $this->assertTrue($business->fresh()->isAiEnabled());
         $this->assertSame('PREPAID_FUNDED', $policy->status($business->fresh())['reason_code']);
 
-        $fits = $this->orderFrom($this->placeOrder($business, 'Fits', 333)); // 3% of PKR 333 = 999 paisa
-        $this->assertSame(999, $this->holdOf($fits));
+        $fits = $this->orderFrom($this->placeOrder($business, 'Fits', 333)); // 5% of PKR 333 = PKR 16.65 = 1,665 paisa
+        $this->assertSame(1_665, $this->holdOf($fits));
         try {
-            $this->placeOrder($business, 'Too Big', 2_000); // 3% of PKR 2,000 = PKR 60 > PKR 20.01 left
+            $this->placeOrder($business, 'Too Big', 2_000); // 5% of PKR 2,000 = PKR 100 (the cap) > PKR 13.35 left
             $this->fail('An order whose exact fee exceeds what is left must be refused.');
         } catch (CommercialOrderRestrictedException) {
         }
-        $this->assertSame(['balance_minor' => 3_000, 'reserved_minor' => 999], $this->pick($business));
-        $this->assertSame(7_500, (int) $this->paidVersion($business)->maximum_fee_minor, 'the cap itself is unchanged');
+        $this->assertSame(['balance_minor' => 3_000, 'reserved_minor' => 1_665], $this->pick($business));
+        $this->assertSame(10_000, (int) $this->paidVersion($business)->maximum_fee_minor, 'the cap itself is the PKR 100 launch cap');
     }
 
     /** Review P1: a refund never edits the immutable billing entry; finance reads derive and show it next to the gross. */
@@ -442,7 +442,7 @@ class CommissionAdmissionRefundTest extends TestCase
     public function test_a_global_change_moving_restaurants_to_the_new_basis_or_no_cap_needs_exact_confirmation(): void
     {
         config(['commercial_billing.payg_commission_v2' => false]);
-        $onGlobal = $this->prepaidRestaurant();                    // launch terms: 3%, PKR 75, items + delivery
+        $onGlobal = $this->prepaidRestaurant();                    // launch terms: 5%, PKR 100, items + delivery
         $inTrial = $this->prepaidRestaurant(approvedDaysAgo: 2);    // its paid global price starts after the trial: counted too
         $override = $this->business();
         app(BillingModeService::class)->assignToNewBusiness($override);

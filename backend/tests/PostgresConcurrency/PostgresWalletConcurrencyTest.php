@@ -290,7 +290,7 @@ class PostgresWalletConcurrencyTest extends TestCase
         $initial = DB::table('business_billing_pricing_versions')->where('business_id', $business->id)->where('pricing_source', 'payg_global')->get();
         $this->assertCount(1, $initial, 'Exactly one initial global PAYG version must exist before the race.');
         $this->assertNull($initial[0]->payg_settings_version_id, 'The initial version must come from the launch-default terms.');
-        $this->assertSame([300, 7500], [(int) $initial[0]->rate_basis_points, (int) $initial[0]->maximum_fee_minor]);
+        $this->assertSame([500, 10000], [(int) $initial[0]->rate_basis_points, (int) $initial[0]->maximum_fee_minor]);
 
         // Change the global terms so the restaurant's version is out of date, and check the new terms are in force before the workers start.
         $settings->update(['commission_basis_points' => 640, 'max_fee_minor' => 7500, 'minimum_topup_minor' => 50000], 'Make it stale', (string) $admin->id);
@@ -307,7 +307,7 @@ class PostgresWalletConcurrencyTest extends TestCase
 
     public function test_parallel_orders_never_hold_more_commission_than_the_wallet_has(): void
     {
-        [$business] = $this->fundedBusiness(25_000); // three holds of 7,500 fit
+        [$business] = $this->fundedBusiness(30_000); // three holds of 10,000 fit
         $orders = collect(range(1, 8))->map(fn () => $this->walletOrder($business, 'confirmed'));
 
         $results = $this->workers($orders->map(fn ($order) => ['action' => 'reserve_order', 'order_id' => (string) $order->id])->all());
@@ -315,7 +315,7 @@ class PostgresWalletConcurrencyTest extends TestCase
         $this->assertCount(3, collect($results)->where('ok', true), json_encode($results));
         $this->assertTrue(collect($results)->where('ok', false)->every(fn (array $r) => str_contains((string) $r['error'], 'WALLET_INSUFFICIENT_FUNDS')), json_encode($results));
         $summary = app(WalletService::class)->summary($business->id);
-        $this->assertSame([25_000, 22_500], [$summary['balance_minor'], $summary['reserved_minor']]);
+        $this->assertSame([30_000, 30_000], [$summary['balance_minor'], $summary['reserved_minor']]);
         $this->assertTrue(app(WalletService::class)->verifyIntegrity($business->id)['ok']);
     }
 
@@ -332,7 +332,7 @@ class PostgresWalletConcurrencyTest extends TestCase
         $this->assertSame(1, WalletTransaction::withoutGlobalScopes()->where('business_id', $business->id)->where('type', 'debit')->count());
         $this->assertSame(1, DB::table('order_billing_entries')->where('restaurant_order_id', $order->id)->where('billing_status', 'charged')->count());
         $summary = app(WalletService::class)->summary($business->id);
-        $this->assertSame([42_500, 0], [$summary['balance_minor'], $summary['reserved_minor']]);
+        $this->assertSame([40_000, 0], [$summary['balance_minor'], $summary['reserved_minor']]);
         $this->assertTrue(app(WalletService::class)->verifyIntegrity($business->id)['ok']);
     }
 

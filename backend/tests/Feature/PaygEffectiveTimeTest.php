@@ -66,8 +66,8 @@ class PaygEffectiveTimeTest extends TestCase
         foreach ([
             ['-5 seconds', -5, 0, 'payg_trial'],
             ['-1 second', -1, 0, 'payg_trial'],
-            ['the exact expiry', 0, 7_500, 'payg_global'],
-            ['+1 second', 1, 7_500, 'payg_global'],
+            ['the exact expiry', 0, 10_000, 'payg_global'],
+            ['+1 second', 1, 10_000, 'payg_global'],
         ] as [$label, $offset, $expectedHold, $expectedSource]) {
             Carbon::setTestNow($trialEnd->copy()->addSeconds($offset));
             $hold = app(WalletOrderLifecycle::class)->reserveForOrder($this->order($business, 5_000, 'confirmed'));
@@ -84,7 +84,7 @@ class PaygEffectiveTimeTest extends TestCase
         $business = $this->prepaidRestaurant();
         $this->fund($business, 500_000);
         $trialEnd = $this->start->copy()->addDays(14);
-        $this->settings->update(['commission_basis_points' => 500, 'max_fee_minor' => 10_000, 'minimum_topup_minor' => 50_000], 'Raise before the trial ends', (string) $this->admin->id);
+        $this->settings->update(['commission_basis_points' => 600, 'max_fee_minor' => 12_000, 'minimum_topup_minor' => 50_000], 'Raise before the trial ends', (string) $this->admin->id);
         $lifecycle = app(WalletOrderLifecycle::class);
 
         // Still in the trial one second before it ends: free, with no pricing work done.
@@ -101,7 +101,7 @@ class PaygEffectiveTimeTest extends TestCase
         // One second later it is refreshed, effective at once.
         Carbon::setTestNow($trialEnd->copy()->addSecond());
         $hold = $lifecycle->reserveForOrder($this->order($business, 5_000, 'confirmed'));
-        $this->assertSame(10_000, $hold['reservation']->amount_minor);
+        $this->assertSame(12_000, $hold['reservation']->amount_minor); // 6% of 5,000 = 300, capped at 120
         $this->assertTrue(BusinessBillingPricingVersion::withoutGlobalScopes()->findOrFail($hold['reservation']->pricing_version_id)->effective_from->lessThanOrEqualTo(now()));
     }
 
@@ -116,8 +116,8 @@ class PaygEffectiveTimeTest extends TestCase
         $lifecycle = app(WalletOrderLifecycle::class);
 
         foreach ([
-            ['5 seconds before', -5, 7_500, 'payg_global'],
-            ['1 second before', -1, 7_500, 'payg_global'],
+            ['5 seconds before', -5, 10_000, 'payg_global'],
+            ['1 second before', -1, 10_000, 'payg_global'],
             ['the exact start', 0, 2_000, 'payg_override'],
             ['1 second after', 1, 2_000, 'payg_override'],
         ] as [$label, $offset, $expectedHold, $expectedSource]) {
@@ -146,16 +146,16 @@ class PaygEffectiveTimeTest extends TestCase
         $first->update(['status' => 'completed', 'completed_at' => now()]);
         $entry = app(CommercialOrderBillingService::class)->process($first->id);
         $lifecycle->settleForOrder($first->fresh(), $entry);
-        $this->settings->update(['commission_basis_points' => 500, 'max_fee_minor' => 10_000, 'minimum_topup_minor' => 50_000], 'Raise now', (string) $this->admin->id);
+        $this->settings->update(['commission_basis_points' => 600, 'max_fee_minor' => 12_000, 'minimum_topup_minor' => 50_000], 'Raise now', (string) $this->admin->id);
 
         $second = $lifecycle->reserveForOrder($this->order($business, 5_000, 'confirmed'));
 
         $new = BusinessBillingPricingVersion::withoutGlobalScopes()->findOrFail($second['reservation']->pricing_version_id);
-        $this->assertSame([500, 10_000], [$new->rate_basis_points, $second['reservation']->amount_minor === 10_000 ? 10_000 : 0]);
+        $this->assertSame([600, 12_000], [$new->rate_basis_points, $second['reservation']->amount_minor === 12_000 ? 12_000 : 0]);
         $this->assertTrue($new->effective_from->lessThanOrEqualTo(now()));
         // The first order keeps its version and its charge; the old version simply ended when the new one began.
         $this->assertSame($oldVersionId, (string) $entry->fresh()->pricing_version_id);
-        $this->assertSame(7_500, $entry->fresh()->fee_amount_minor);
+        $this->assertSame(10_000, $entry->fresh()->fee_amount_minor);
         $old = BusinessBillingPricingVersion::withoutGlobalScopes()->findOrFail($oldVersionId);
         $this->assertTrue($old->effective_until->equalTo($new->effective_from));
     }
@@ -178,8 +178,8 @@ class PaygEffectiveTimeTest extends TestCase
 
         $old = BusinessBillingPricingVersion::withoutGlobalScopes()->findOrFail($oldVersionId);
         $this->assertTrue($old->effective_until->lessThan($accepted->fresh()->completed_at));
-        $this->assertSame([$oldVersionId, 7_500], [(string) $entry->pricing_version_id, $entry->fee_amount_minor]);
-        $this->assertSame(7_500, $lifecycle->settleForOrder($accepted->fresh(), $entry)['transaction']->amount_minor);
+        $this->assertSame([$oldVersionId, 10_000], [(string) $entry->pricing_version_id, $entry->fee_amount_minor]);
+        $this->assertSame(10_000, $lifecycle->settleForOrder($accepted->fresh(), $entry)['transaction']->amount_minor);
     }
 
     // ---- converting a weekly restaurant ---------------------------------------------------------------------------
@@ -208,7 +208,7 @@ class PaygEffectiveTimeTest extends TestCase
         $modes->switchToPrepaid($business->id, (string) $this->admin->id, 'Now', BillingModeService::PRICING_PAYG_TERMS);
         $this->fund($business, 100_000);
         $hold = app(WalletOrderLifecycle::class)->reserveForOrder($this->order($business, 5_000, 'confirmed', 'whatsapp_ai'));
-        $this->assertSame(7_500, $hold['reservation']->amount_minor); // 3% capped at PKR 75, not the old 10%
+        $this->assertSame(10_000, $hold['reservation']->amount_minor); // 5% of 5,000 = 250 capped at PKR 100, not the old 10%
         $version = BusinessBillingPricingVersion::withoutGlobalScopes()->findOrFail($hold['reservation']->pricing_version_id);
         $this->assertSame('payg_global', $version->pricing_source);
         $this->assertTrue($version->effective_from->lessThanOrEqualTo(now()));

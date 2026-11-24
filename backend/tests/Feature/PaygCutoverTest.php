@@ -413,8 +413,8 @@ class PaygCutoverTest extends TestCase
         $this->assertStringNotContainsString('WARNING', json_encode($response->json()));
         $this->assertTrue($this->modes->isPrepaid($first->id));
         $versions = DB::table('business_billing_pricing_versions')->where('business_id', $first->id)->orderBy('version')->get();
-        $this->assertSame([0, 300], $versions->pluck('rate_basis_points')->map(fn ($v) => (int) $v)->all());
-        $this->assertSame([null, 7500], $versions->pluck('maximum_fee_minor')->map(fn ($v) => $v === null ? null : (int) $v)->all());
+        $this->assertSame([0, 500], $versions->pluck('rate_basis_points')->map(fn ($v) => (int) $v)->all());
+        $this->assertSame([null, 10000], $versions->pluck('maximum_fee_minor')->map(fn ($v) => $v === null ? null : (int) $v)->all());
 
         // A weekly template does not change that: a prepaid restaurant is priced from the PAYG terms only.
         $this->configureTemplate();
