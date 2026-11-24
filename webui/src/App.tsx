@@ -162,23 +162,23 @@ function trialExpiredInfoFrom(error: unknown): TrialExpiredInfo | null {
 function StoreTrialExpired({ restaurantName, supportWhatsapp, supportEmail }: TrialExpiredInfo) {
   const message = `Hello OrderPilot, the free trial of ${restaurantName} has ended. I would like to activate my plan.`
   return (
-    <div className="flex min-h-svh items-center justify-center bg-[#f1fcf1] px-4" data-testid="trial-expired-page">
-      <Card className="w-full max-w-xl border-[#d9e4d6]">
+    <div className="flex min-h-svh items-center justify-center bg-counter px-4" data-testid="trial-expired-page">
+      <Card className="w-full max-w-xl border-line">
         <CardHeader>
-          <CardTitle className="text-2xl text-[#141e17]">Online ordering is paused</CardTitle>
+          <CardTitle className="text-2xl text-ink">Online ordering is paused</CardTitle>
         </CardHeader>
-        <CardContent className="space-y-4 text-[#59635a]">
+        <CardContent className="space-y-4 text-ink-muted">
           <p>
-            The free trial of <strong className="text-[#141e17]">{restaurantName}</strong> has ended, so the web menu and
+            The free trial of <strong className="text-ink">{restaurantName}</strong> has ended, so the web menu and
             table QR ordering are switched off for now.
           </p>
           <p>Customers: please contact the restaurant directly to place your order.</p>
-          <div className="rounded-xl border border-[#d9e4d6] bg-[#f4f7f4] p-4 space-y-3">
-            <p className="text-sm font-medium text-[#141e17]">Are you the restaurant owner?</p>
+          <div className="rounded-surface border border-line bg-counter p-4 space-y-3">
+            <p className="text-sm font-medium text-ink">Are you the restaurant owner?</p>
             <p className="text-sm">Talk to OrderPilot to activate your plan and bring online ordering back.</p>
             {supportWhatsapp ? (
               <a
-                className="inline-flex h-11 items-center justify-center rounded-lg bg-[#25D366] px-5 text-sm font-semibold text-white transition hover:bg-[#1ebe5b]"
+                className="inline-flex h-11 items-center justify-center rounded-control bg-accent px-5 text-sm font-semibold text-on-accent transition hover:bg-accent-strong"
                 href={`https://wa.me/${supportWhatsapp}?text=${encodeURIComponent(message)}`}
                 rel="noopener noreferrer"
                 target="_blank"
@@ -186,7 +186,7 @@ function StoreTrialExpired({ restaurantName, supportWhatsapp, supportEmail }: Tr
                 Contact us on WhatsApp
               </a>
             ) : supportEmail ? (
-              <a className="text-sm font-semibold text-[#196E19] underline" href={`mailto:${supportEmail}`}>
+              <a className="text-sm font-semibold text-accent underline" href={`mailto:${supportEmail}`}>
                 Email {supportEmail}
               </a>
             ) : null}
@@ -221,10 +221,10 @@ function StoreLoadError({ onRetry }: { onRetry: () => void }) {
 
 function TableQrValidationLoading() {
   return (
-    <div className="flex min-h-svh items-center justify-center px-4 bg-[#f1fcf1]">
-      <Card className="w-full max-w-md border-[#d9e4d6] bg-white">
-        <CardContent className="flex items-center justify-center gap-3 py-12 text-sm text-slate-700">
-          <div className="w-5 h-5 border-2 border-[#16A34A] border-t-transparent rounded-full animate-spin" />
+    <div className="flex min-h-svh items-center justify-center px-4 bg-counter">
+      <Card className="w-full max-w-md border-line bg-paper">
+        <CardContent className="flex items-center justify-center gap-3 py-12 text-sm text-ink">
+          <div className="w-5 h-5 border-2 border-accent border-t-transparent rounded-full animate-spin" />
           <span>Verifying table...</span>
         </CardContent>
       </Card>
@@ -244,21 +244,21 @@ function invalidTableQrMessage(code?: string) {
 
 function InvalidTableQr({ temporary, onRetry, code }: { temporary: boolean; onRetry: () => void; code?: string }) {
   return (
-    <div className="flex min-h-svh items-center justify-center px-4 bg-[#f1fcf1]">
-      <Card className="w-full max-w-md border-rose-200 bg-white">
+    <div className="flex min-h-svh items-center justify-center px-4 bg-counter">
+      <Card className="w-full max-w-md border-danger/30 bg-paper">
         <CardHeader>
-          <CardTitle className="text-xl text-rose-700">
+          <CardTitle className="text-xl text-danger">
             {temporary ? "Unable to verify table QR" : "Invalid table QR"}
           </CardTitle>
         </CardHeader>
-        <CardContent className="space-y-4 text-sm text-slate-600">
+        <CardContent className="space-y-4 text-sm text-ink-muted">
           <p>
             {temporary
               ? "We couldn't verify this table right now. Please try again."
               : invalidTableQrMessage(code)}
           </p>
           {temporary && (
-            <Button onClick={onRetry} className="w-full bg-[#16A34A] hover:bg-[#15803D] text-white rounded-xl">
+            <Button onClick={onRetry} className="w-full">
               Try Again
             </Button>
           )}
@@ -271,11 +271,13 @@ function InvalidTableQr({ temporary, onRetry, code }: { temporary: boolean; onRe
 function LiveOrderTrackingRoute({
   currencyLabel,
   restaurantName,
+  restaurantPhone,
   tableNumber,
   searchParams,
 }: {
   currencyLabel: string
   restaurantName?: string
+  restaurantPhone?: string
   tableNumber?: string | null
   isDineInMode: boolean
   searchParams: URLSearchParams
@@ -331,34 +333,23 @@ function LiveOrderTrackingRoute({
   }, [activeOrderId, trackingToken])
 
   if (loading) {
-    return (
-      <div className="flex min-h-svh items-center justify-center px-4 bg-[#f1fcf1]">
-        <div className="flex items-center gap-2 text-sm text-slate-700">
-          <div className="w-5 h-5 border-2 border-[#16A34A] border-t-transparent rounded-full animate-spin" />
-          <span>Fetching real-time order status...</span>
-        </div>
-      </div>
-    )
+    return <StorefrontLoading restaurantName={restaurantName} />
   }
 
   if (error || !orderData) {
     return (
-      <div className="flex min-h-svh items-center justify-center px-4 bg-[#f1fcf1]">
-        <Card className="w-full max-w-md border-rose-200 bg-white">
-          <CardHeader>
-            <CardTitle className="text-xl text-rose-700">Order Not Found</CardTitle>
-          </CardHeader>
-          <CardContent className="space-y-4 text-slate-600 text-sm">
-            <p>Order could not be found or tracking link is invalid.</p>
-            <Button
-              onClick={() => navigate(withTenantQuery("/", searchParams))}
-              className="w-full bg-[#16A34A] hover:bg-[#15803D] text-white rounded-xl"
-            >
-              Return to Store Menu
-            </Button>
-          </CardContent>
-        </Card>
-      </div>
+      <StoreMessage
+        actions={
+          <Button onClick={() => navigate(withTenantQuery("/", searchParams))} type="button">
+            Return to Store Menu
+          </Button>
+        }
+        restaurant={{ name: restaurantName, phone: restaurantPhone }}
+        testId="order-not-found"
+        title="We could not find this order"
+      >
+        <p>The tracking link may be incomplete or out of date. Go back to the menu, or call the restaurant with your order number.</p>
+      </StoreMessage>
     )
   }
 
@@ -391,8 +382,9 @@ function LiveOrderTrackingRoute({
       onMobileTabChange={(tab) => {
         if (tab === "menu") navigate(withTenantQuery("/", searchParams))
       }}
-      onWhatsAppConfirmation={() => undefined}
       orderId={`#${orderData.orderNumber}`}
+      restaurantName={restaurantName}
+      restaurantPhone={restaurantPhone}
       paymentMethod={orderData.paymentMethod}
       paymentStatus={orderData.paymentStatus}
       riderEtaValue={isDineIn ? "" : ""}
@@ -1035,8 +1027,8 @@ function StoreApp() {
   if (trialExpired) return <StoreTrialExpired {...trialExpired} />
   if (isResolvingHost || (isSanitizedTableVisit && tableVisitState === "idle") || tableVisitState === "resolving") return <TableQrValidationLoading />
   if (tableVisitState === "hub" && tableHubData) return <CustomerTableHubPage data={tableHubData} onAddMore={handleAddMoreItems} onCreateRequest={handleCreateTableServiceRequest} onCreateOrderRequest={handleCreateOrderChangeRequest} />
-  if (tableVisitState === "ended") return <div className="flex min-h-svh items-center justify-center px-4"><Card className="w-full max-w-md"><CardHeader><CardTitle>Table visit ended</CardTitle></CardHeader><CardContent className="space-y-3 text-[#59635a]"><p>Thanks for dining with us.</p><p>Scan the table QR again to start a new visit.</p></CardContent></Card></div>
-  if (tableVisitState === "recovery") return <div className="flex min-h-svh items-center justify-center px-4"><Card className="w-full max-w-md"><CardHeader><CardTitle>Table {tableNumber} visit unavailable</CardTitle></CardHeader><CardContent className="space-y-4 text-[#59635a]">{isSanitizedTableVisit ? <p>This table visit needs to be reopened from the table QR. Scan the QR code on your table again, or ask restaurant staff for help.</p> : <><p>An active table session already exists. To protect the current guest&apos;s order, this QR alone cannot open the visit.</p><Button onClick={() => setTableQrRetry((count) => count + 1)}>Try Again</Button><p className="text-sm">Ask restaurant staff for help.</p></>}</CardContent></Card></div>
+  if (tableVisitState === "ended") return <div className="flex min-h-svh items-center justify-center px-4"><Card className="w-full max-w-md"><CardHeader><CardTitle>Table visit ended</CardTitle></CardHeader><CardContent className="space-y-3 text-ink-muted"><p>Thanks for dining with us.</p><p>Scan the table QR again to start a new visit.</p></CardContent></Card></div>
+  if (tableVisitState === "recovery") return <div className="flex min-h-svh items-center justify-center px-4"><Card className="w-full max-w-md"><CardHeader><CardTitle>Table {tableNumber} visit unavailable</CardTitle></CardHeader><CardContent className="space-y-4 text-ink-muted">{isSanitizedTableVisit ? <p>This table visit needs to be reopened from the table QR. Scan the QR code on your table again, or ask restaurant staff for help.</p> : <><p>An active table session already exists. To protect the current guest&apos;s order, this QR alone cannot open the visit.</p><Button onClick={() => setTableQrRetry((count) => count + 1)}>Try Again</Button><p className="text-sm">Ask restaurant staff for help.</p></>}</CardContent></Card></div>
   if (!isSanitizedTableVisit && hasTableQrParams && tableQrState === "validating") return <TableQrValidationLoading />
   if (!isSanitizedTableVisit && hasTableQrParams && tableQrState === "invalid") return <InvalidTableQr temporary={false} onRetry={() => undefined} code={tableQrValidation?.code} />
   if (!isSanitizedTableVisit && hasTableQrParams && tableQrState === "error") {
@@ -1066,7 +1058,7 @@ function StoreApp() {
           element={
             <>
               {cartReviewRequired && (
-                <div className="mx-auto flex max-w-3xl items-center justify-between gap-3 border-b border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+                <div className="mx-auto flex max-w-3xl items-center justify-between gap-3 border-b border-warning/30 bg-warning-soft px-4 py-3 text-sm text-ink">
                   <span>One or more items changed since you opened the menu. Please review your cart.</span>
                   <span className="flex shrink-0 gap-2">
                     <Button type="button" variant="outline" onClick={() => navigate(withTenantQuery("/checkout", searchParams))}>
@@ -1080,12 +1072,12 @@ function StoreApp() {
               )}
               {/* Dine-in table banner */}
               {isDineInMode && (
-                <div className="sticky top-0 z-50 flex items-center justify-center gap-2 bg-[#16A34A] px-4 py-2.5 text-white text-sm font-semibold shadow-md tracking-wide">
+                <div className="sticky top-0 z-50 flex items-center justify-center gap-2 bg-accent px-4 py-2.5 text-on-accent text-sm font-semibold">
                   <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16m14 0h2m-2 0h-5m-9 0H3m2 0h5M9 7h1m-1 4h1m4-4h1m-1 4h1m-5 10v-5a1 1 0 011-1h2a1 1 0 011 1v5m-4 0h4" /></svg>
                   <span>{`DINE-IN • TABLE ${tableNumber}`}</span>
                   {isSessionOrdering && (
                     <Button
-                      className="ml-2 h-8 border-white/60 bg-transparent px-3 text-white hover:bg-white/15 hover:text-white"
+                      className="ml-2 h-8 border-paper/60 bg-transparent px-3 text-white hover:bg-paper/15 hover:text-white"
                       onClick={() => { setCartItems([]); setTableVisitState("hub"); navigate(`/?table=${encodeURIComponent(tableNumber || "")}&visit=1`, { replace: true }) }}
                       type="button"
                       variant="outline"
@@ -1096,7 +1088,7 @@ function StoreApp() {
                 </div>
               )}
               {cartLimitMessage && (
-                <div className="mx-auto max-w-7xl px-4 pt-3 text-center text-sm font-medium text-amber-700">
+                <div className="mx-auto max-w-7xl px-4 pt-3 text-center text-sm font-medium text-warning">
                   {cartLimitMessage}
                 </div>
               )}
@@ -1289,6 +1281,7 @@ function StoreApp() {
               currencyLabel={storeCatalog?.restaurant.currencyLabel || "Rs."}
               isDineInMode={isDineInMode}
               restaurantName={storeCatalog?.restaurant.name}
+              restaurantPhone={storeCatalog?.restaurant.phone}
               searchParams={searchParams}
               tableNumber={tableNumber}
             />
@@ -1301,6 +1294,7 @@ function StoreApp() {
               currencyLabel={storeCatalog?.restaurant.currencyLabel || "Rs."}
               isDineInMode={isDineInMode}
               restaurantName={storeCatalog?.restaurant.name}
+              restaurantPhone={storeCatalog?.restaurant.phone}
               searchParams={searchParams}
               tableNumber={tableNumber}
             />
@@ -1318,7 +1312,7 @@ function StoreApp() {
                 </CardHeader>
                 <CardContent className="flex flex-wrap gap-3">
                   <Link
-                    className="inline-flex h-10 items-center justify-center rounded-lg bg-[#196E19] px-4 py-2 text-sm font-medium text-white transition hover:bg-[#145c14]"
+                    className="inline-flex h-10 items-center justify-center rounded-control bg-accent px-4 py-2 text-sm font-medium text-on-accent transition hover:bg-accent-strong"
                     to="/"
                   >
                     Menu

@@ -35,7 +35,7 @@ export function DishImage({ src, alt, className }: DishImageProps) {
     <div
       aria-label={alt}
       className={cn(
-        "flex items-center justify-center bg-[#f4f7f4] text-[#9bb09b]",
+        "flex items-center justify-center bg-counter text-ink-subtle",
         className,
       )}
       role="img"
@@ -72,7 +72,7 @@ export function RestaurantLogo({ src, name, className }: RestaurantLogoProps) {
     <div
       aria-label={name}
       className={cn(
-        "flex items-center justify-center bg-[#196E19] font-bold text-white",
+        "flex items-center justify-center bg-accent font-bold text-on-accent",
         className,
       )}
       role="img"
