@@ -4,6 +4,12 @@ on:
   # Run by hand, after the production backend release: a new frontend must never reach production by itself
   # (it would meet an older backend). The deploy role only trusts runs from the main branch.
   workflow_dispatch:
+    inputs:
+      ref:
+        description: 'Optional, for a rollback: the commit SHA, tag or branch to build and deploy. Empty = the commit this run was started from'
+        type: string
+        required: false
+        default: ''
 
 permissions:
   id-token: write
@@ -28,6 +34,9 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          # Empty means the commit this run was started from (the old behaviour).
+          ref: ${{ inputs.ref || github.sha }}
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
