@@ -122,6 +122,23 @@ return Application::configure(basePath: dirname(__DIR__))
             }
         });
 
+        // An id in the address that is not shaped like a uuid (for example /customers/not-a-uuid) makes PostgreSQL refuse the
+        // query (SQLSTATE 22P02). It names nothing, so the answer is "not found", not a server error. Only that one case
+        // is turned into a 404; every other database error still fails loudly.
+        $exceptions->render(function (\Illuminate\Database\QueryException $e, $request) {
+            if (($request->is('api/*') || $request->expectsJson())
+                && (string) $e->getCode() === '22P02'
+                && str_contains($e->getMessage(), 'uuid')) {
+                \Illuminate\Support\Facades\Log::info('Refused a malformed id', ['route' => $request->route()?->uri() ?? $request->path()]);
+
+                return \App\Support\ApiResponse::error(
+                    'NOT_FOUND',
+                    'The requested resource was not found.',
+                    404
+                );
+            }
+        });
+
         $exceptions->render(function (\Symfony\Component\HttpKernel\Exception\NotFoundHttpException $e, $request) {
             if ($request->is('api/*') || $request->expectsJson()) {
                 return \App\Support\ApiResponse::error(
