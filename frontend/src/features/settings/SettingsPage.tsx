@@ -917,6 +917,7 @@ export function SettingsPage() {
             className={cn(
               'flex h-auto w-full flex-col items-stretch gap-0 divide-y divide-line overflow-hidden rounded-xl border border-line bg-paper p-0 lg:gap-1 lg:divide-y-0 lg:border-0 lg:bg-transparent',
               matchingSections.length === 0 && 'hidden',
+              sectionChosen && 'max-lg:hidden',
             )}
           >
             {matchingSections.map((section) => (
