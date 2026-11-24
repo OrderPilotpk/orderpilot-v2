@@ -2,8 +2,8 @@ import { useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { Button } from '../../components/ui/button';
 import { Input } from '../../components/ui/input';
-import { Card } from '../../components/ui/card';
-import { ArrowLeft, CheckCircle2, AlertCircle, Loader2, KeyRound, Eye, EyeOff } from 'lucide-react';
+import { AuthField, AuthNotice, AuthShell, authLinkClass } from './AuthShell';
+import { ArrowLeft, Loader2, Eye, EyeOff } from 'lucide-react';
 import { authApi } from '../../api/auth.api';
 import { validatePassword } from '../../lib/validations';
 
@@ -30,7 +30,7 @@ export function ForgotPasswordPage() {
       await authApi.forgotPassword(email.trim());
       setStep(2);
     } catch (err: any) {
-      setErrorMsg(err.message || 'Failed to send reset link. Please check your email.');
+      setErrorMsg(err.message || 'We could not send the code. Check the email address and try again.');
     } finally {
       setLoading(false);
     }
@@ -41,7 +41,7 @@ export function ForgotPasswordPage() {
     e.preventDefault();
     setErrorMsg(null);
     if (!resetCode.trim()) {
-      setErrorMsg('Please enter the 6-digit reset code.');
+      setErrorMsg('Enter the 6-digit code from the email.');
       return;
     }
     const passError = validatePassword(newPassword);
@@ -59,178 +59,117 @@ export function ForgotPasswordPage() {
       });
       setStep(3);
     } catch (err: any) {
-      setErrorMsg(err.message || 'Invalid or expired reset code. Please try again.');
+      setErrorMsg(err.message || 'That code is wrong or has expired. Ask for a new one and try again.');
     } finally {
       setLoading(false);
     }
   };
 
   return (
-    <div className="min-h-screen bg-grid-pattern flex items-center justify-center p-4 sm:p-6 text-brand-slate">
-      <main className="w-full max-w-[440px] flex flex-col items-center">
-        <Card className="w-full p-7 sm:p-9 relative overflow-hidden border-brand-border shadow-modal rounded-2xl">
-          <div className="absolute top-0 left-0 right-0 h-1 bg-gradient-to-r from-emerald-500 via-brand-primary to-teal-500" />
+    <AuthShell
+      title={step === 1 ? 'Reset your password' : step === 2 ? 'Choose a new password' : 'Password changed'}
+      description={step === 1
+        ? 'Enter the email you log in with. We will send you a 6-digit code.'
+        : step === 2
+          ? <>We sent a 6-digit code to <strong className="font-semibold text-ink">{email}</strong>.</>
+          : <>The password for <strong className="font-semibold text-ink">{email}</strong> is updated.</>}
+      footer={step === 3 ? undefined : (
+        <Link to="/login" className={authLinkClass}>
+          <ArrowLeft className="mr-1.5 h-4 w-4" aria-hidden="true" />
+          Back to log in
+        </Link>
+      )}
+    >
+      {errorMsg && <AuthNotice tone="danger" testId="reset-notice">{errorMsg}</AuthNotice>}
 
-          <header className="flex flex-col items-center text-center mb-6">
-            <Link to="/" className="inline-block mb-3 hover:opacity-90 transition-opacity">
-              <img
-                src="/brand/logo.png"
-                alt="OrderPilot"
-                className="h-12 w-auto object-contain"
+      {step === 1 && (
+        <form onSubmit={handleRequestCode} className="space-y-5" noValidate>
+          <AuthField id="email" label="Email">
+            {(describedBy) => (
+              <Input
+                id="email"
+                type="email"
+                autoComplete="email"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder="you@business.pk"
+                aria-describedby={describedBy}
+                required
               />
-            </Link>
-            <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-brand-navy mb-1.5">
-              {step === 1 ? 'Forgot Password' : step === 2 ? 'Reset Password' : 'Password Reset Complete'}
-            </h1>
-            <p className="text-sm text-brand-muted">
-              {step === 1
-                ? 'Enter your business email to receive a password reset code'
-                : step === 2
-                ? `Enter the reset code sent to ${email}`
-                : 'Your password has been updated successfully'}
-            </p>
-          </header>
+            )}
+          </AuthField>
+          <Button type="submit" disabled={loading} className="h-11 w-full gap-2">
+            {loading && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}
+            <span>{loading ? 'Sending the code…' : 'Send reset code'}</span>
+          </Button>
+        </form>
+      )}
 
-          {errorMsg && (
-            <div className="p-3 mb-4 rounded-xl bg-red-50 border border-red-200 text-xs text-red-700 font-medium flex items-center gap-2">
-              <AlertCircle className="w-4 h-4 text-red-600 shrink-0" />
-              <span>{errorMsg}</span>
-            </div>
-          )}
+      {step === 2 && (
+        <form onSubmit={handleResetPassword} className="space-y-5" noValidate>
+          <AuthField id="resetCode" label="6-digit code" help="Check your inbox and spam folder. The code is in the email we just sent.">
+            {(describedBy) => (
+              <Input
+                id="resetCode"
+                type="text"
+                inputMode="numeric"
+                autoComplete="one-time-code"
+                value={resetCode}
+                onChange={(e) => setResetCode(e.target.value)}
+                placeholder="123456"
+                className="text-center text-lg tracking-[0.3em] tabular-nums"
+                maxLength={6}
+                aria-describedby={describedBy}
+                required
+              />
+            )}
+          </AuthField>
 
-          {/* STEP 1: Email Request */}
-          {step === 1 && (
-            <form onSubmit={handleRequestCode} className="space-y-4">
-              <div className="space-y-1.5 text-left">
-                <label className="block text-xs font-semibold uppercase tracking-wider text-brand-slate" htmlFor="email">
-                  Business Email
-                </label>
+          <AuthField id="newPassword" label="New password" help="At least 8 characters, with a capital letter, a number and a symbol.">
+            {(describedBy) => (
+              <div className="relative">
                 <Input
-                  id="email"
-                  type="email"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  placeholder="you@business.pk"
+                  id="newPassword"
+                  type={showPassword ? 'text' : 'password'}
+                  autoComplete="new-password"
+                  value={newPassword}
+                  onChange={(e) => setNewPassword(e.target.value)}
+                  placeholder="At least 8 characters"
+                  className="pr-11"
+                  aria-describedby={describedBy}
                   required
                 />
-              </div>
-
-              <div className="pt-2">
-                <Button
-                  type="submit"
-                  variant="navy"
-                  disabled={loading}
-                  className="w-full h-11 text-sm font-semibold flex items-center justify-center gap-2"
-                >
-                  {loading && <Loader2 className="w-4 h-4 animate-spin" />}
-                  <span>{loading ? 'Sending Code...' : 'Send Reset Code'}</span>
-                </Button>
-              </div>
-
-              <div className="pt-2 text-center">
-                <Link
-                  to="/login"
-                  className="inline-flex items-center text-xs font-semibold text-brand-muted hover:text-brand-navy transition-colors"
-                >
-                  <ArrowLeft className="w-3.5 h-3.5 mr-1" />
-                  Back to Log in
-                </Link>
-              </div>
-            </form>
-          )}
-
-          {/* STEP 2: Code & New Password */}
-          {step === 2 && (
-            <form onSubmit={handleResetPassword} className="space-y-4">
-
-              <div className="space-y-1.5 text-left">
-                <label className="block text-xs font-semibold uppercase tracking-wider text-brand-slate" htmlFor="resetCode">
-                  6-Digit Reset Code
-                </label>
-                <Input
-                  id="resetCode"
-                  type="text"
-                  value={resetCode}
-                  onChange={(e) => setResetCode(e.target.value)}
-                  placeholder="e.g. 123456"
-                  className="font-mono tracking-widest text-center text-base"
-                  maxLength={6}
-                  required
-                />
-              </div>
-
-              <div className="space-y-1.5 text-left">
-                <label className="block text-xs font-semibold uppercase tracking-wider text-brand-slate" htmlFor="newPassword">
-                  New Password
-                </label>
-                <div className="relative flex items-center">
-                  <Input
-                    id="newPassword"
-                    type={showPassword ? 'text' : 'password'}
-                    value={newPassword}
-                    onChange={(e) => setNewPassword(e.target.value)}
-                    placeholder="At least 8 characters"
-                    className="pr-10"
-                    required
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowPassword(!showPassword)}
-                    className="absolute right-3 text-brand-muted hover:text-brand-navy transition-colors"
-                  >
-                    {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                  </button>
-                </div>
-              </div>
-
-              <div className="pt-2">
-                <Button
-                  type="submit"
-                  variant="navy"
-                  disabled={loading}
-                  className="w-full h-11 text-sm font-semibold flex items-center justify-center gap-2"
-                >
-                  {loading && <Loader2 className="w-4 h-4 animate-spin" />}
-                  <span>{loading ? 'Resetting Password...' : 'Update Password & Log In'}</span>
-                </Button>
-              </div>
-
-              <div className="pt-2 text-center">
                 <button
                   type="button"
-                  onClick={() => setStep(1)}
-                  className="inline-flex items-center text-xs font-semibold text-brand-muted hover:text-brand-navy transition-colors"
+                  onClick={() => setShowPassword(!showPassword)}
+                  className="absolute inset-y-0 right-0 flex w-11 items-center justify-center rounded-r-lg text-ink-subtle hover:text-ink focus-visible:outline-none focus-visible:text-accent"
+                  aria-label={showPassword ? 'Hide password' : 'Show password'}
+                  aria-pressed={showPassword}
                 >
-                  <ArrowLeft className="w-3.5 h-3.5 mr-1" />
-                  Use a different email
+                  {showPassword ? <EyeOff className="h-4 w-4" aria-hidden="true" /> : <Eye className="h-4 w-4" aria-hidden="true" />}
                 </button>
               </div>
-            </form>
-          )}
+            )}
+          </AuthField>
 
-          {/* STEP 3: Success Screen */}
-          {step === 3 && (
-            <div className="text-center py-4 space-y-4">
-              <div className="w-14 h-14 rounded-full bg-status-success-bg text-status-success flex items-center justify-center mx-auto shadow-sm">
-                <CheckCircle2 className="w-8 h-8 text-status-success-text" />
-              </div>
-              <div>
-                <h3 className="text-base font-bold text-brand-navy">All Set!</h3>
-                <p className="text-xs text-brand-muted mt-1">
-                  Your password for <strong className="text-brand-slate">{email}</strong> has been updated securely.
-                </p>
-              </div>
-              <Button
-                variant="navy"
-                onClick={() => navigate('/login')}
-                className="w-full h-11 text-sm font-semibold mt-4"
-              >
-                Log In to Workspace
-              </Button>
-            </div>
-          )}
-        </Card>
-      </main>
-    </div>
+          <Button type="submit" disabled={loading} className="h-11 w-full gap-2">
+            {loading && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}
+            <span>{loading ? 'Saving…' : 'Save new password'}</span>
+          </Button>
+          <Button type="button" variant="ghost" onClick={() => setStep(1)} className="h-11 w-full">
+            Use a different email
+          </Button>
+        </form>
+      )}
+
+      {step === 3 && (
+        <div className="space-y-5">
+          <AuthNotice tone="success" testId="reset-done">You can now log in with your new password.</AuthNotice>
+          <Button onClick={() => navigate('/login')} className="h-11 w-full">
+            Go to log in
+          </Button>
+        </div>
+      )}
+    </AuthShell>
   );
 }

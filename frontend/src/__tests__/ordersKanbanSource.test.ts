@@ -17,8 +17,8 @@ describe('OrdersKanban lifecycle lanes', () => {
     expect(KANBAN_COLUMNS.map((column) => column.title)).toEqual([
       'New', 'Confirmed', 'Preparing', 'Ready', 'Completed',
     ]);
-    expect(KANBAN_COLUMNS.map((column) => column.title)).not.toContain('Awaiting Receipt');
-    expect(KANBAN_COLUMNS.map((column) => column.title)).not.toContain('Payment Verification');
+    expect(KANBAN_COLUMNS.map((column) => column.title)).not.toContain('Awaiting receipt');
+    expect(KANBAN_COLUMNS.map((column) => column.title)).not.toContain('Payment verification');
     expect(KANBAN_COLUMNS.map((column) => column.title)).not.toContain('Cancelled');
   });
 });
@@ -26,7 +26,7 @@ describe('OrdersKanban lifecycle lanes', () => {
 describe('OrdersKanban payment lanes', () => {
   it('puts awaiting receipt and payment verification on the board, in front of the kitchen stages', () => {
     expect(PAYMENT_LANES.map((lane) => lane.id)).toEqual(['awaiting_receipt', 'verification_pending']);
-    expect(PAYMENT_LANES.map((lane) => lane.title)).toEqual(['Awaiting Receipt', 'Payment Verification']);
+    expect(PAYMENT_LANES.map((lane) => lane.title)).toEqual(['Awaiting receipt', 'Payment verification']);
     expect(KANBAN_COLUMNS.map((column) => column.id)).not.toContain('awaiting_receipt');
   });
 });
@@ -56,10 +56,10 @@ describe('OrdersKanban attention lanes', () => {
 
   it('uses separate, standard-width attention lane configs', () => {
     expect(Object.keys(ATTENTION_COLUMNS)).toEqual(['awaiting_receipt', 'verification_pending', 'rejected', 'failed']);
-    expect(ATTENTION_COLUMNS.awaiting_receipt.title).toBe('Awaiting Receipt');
-    expect(ATTENTION_COLUMNS.verification_pending.title).toBe('Payment Verification');
-    expect(KANBAN_COLUMNS.map((column) => column.title)).not.toContain('Awaiting Receipt');
-    expect(KANBAN_COLUMNS.map((column) => column.title)).not.toContain('Payment Verification');
+    expect(ATTENTION_COLUMNS.awaiting_receipt.title).toBe('Awaiting receipt');
+    expect(ATTENTION_COLUMNS.verification_pending.title).toBe('Payment verification');
+    expect(KANBAN_COLUMNS.map((column) => column.title)).not.toContain('Awaiting receipt');
+    expect(KANBAN_COLUMNS.map((column) => column.title)).not.toContain('Payment verification');
   });
 
   it('keeps payment quick-view counts and rendered membership aligned with cancelled orders excluded', () => {

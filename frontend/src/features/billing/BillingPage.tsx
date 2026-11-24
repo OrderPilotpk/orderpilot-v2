@@ -14,8 +14,8 @@ export function BillingPage() {
   return (
     <div className="w-full space-y-6" data-testid="billing-page">
       <header className="space-y-1">
-        <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900">Wallet &amp; Billing</h1>
-        <p className="text-sm text-slate-500">Manage your wallet and understand your charges.</p>
+        <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-ink">Wallet &amp; Billing</h1>
+        <p className="text-sm text-ink-muted">Manage your wallet and understand your charges.</p>
       </header>
       <BillingModeSwitch />
     </div>

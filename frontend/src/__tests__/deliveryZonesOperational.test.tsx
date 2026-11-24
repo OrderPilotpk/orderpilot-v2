@@ -88,7 +88,7 @@ describe('delivery zones from Settings, whatever the plan or wallet', () => {
     open('owner', base, STARTER);
     wrap(<SettingsPage />);
 
-    expect(await screen.findByText(/Delivery Zones & Area Rates \(2\)/)).toBeTruthy();
+    expect(await screen.findByText(/Delivery zones and area rates \(2\)/)).toBeTruthy();
     expect(screen.getByText('Qasimabad')).toBeTruthy();
 
     // add
@@ -189,7 +189,7 @@ describe('Knowledge stays premium', () => {
     open('owner', base, ALL, funded);
     wrap(<PremiumFeatureGuard feature="knowledge_faqs"><KnowledgePage /></PremiumFeatureGuard>);
 
-    expect(await screen.findByText(/Delivery Zones & Area Rates \(2\)/)).toBeTruthy();
+    expect(await screen.findByText(/Delivery zones and area rates \(2\)/)).toBeTruthy();
     expect(knowledgeHook).toHaveBeenCalled();
   });
 });
@@ -210,7 +210,7 @@ describe('restaurant switching', () => {
     expect(screen.getByText('Gulshan')).toBeTruthy();
     expect(screen.queryByText('Qasimabad')).toBeNull();
     expect(screen.queryByDisplayValue('Qasimabad')).toBeNull(); // the form for A is gone
-    expect(screen.getByText(/Delivery Zones & Area Rates \(1\)/)).toBeTruthy();
+    expect(screen.getByText(/Delivery zones and area rates \(1\)/)).toBeTruthy();
   });
 
   it('a save that finishes after switching never overwrites the other restaurant\'s workspace', async () => {

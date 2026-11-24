@@ -7,28 +7,21 @@ import { useCatalog } from '../../hooks/useCatalog';
 import { MenuDeal, MenuDealItem } from '../../types';
 import { Button } from '../../components/ui/button';
 import { Switch } from '../../components/ui/switch';
+import { Sheet, SheetContent, SheetDescription, SheetTitle } from '../../components/ui/sheet';
 import { SearchInput } from '../../components/shared/SearchInput';
 import { showDeleteUndoToast } from '../../components/shared/DeleteUndoToast';
 import { toast as sonnerToast } from 'sonner';
 import { ManageDealGroupsModal } from './ManageDealGroupsModal';
 import { formatPKR, cn } from '../../lib/utils';
 import {
-  Flame,
   Plus,
   Edit,
   Trash2,
   Loader2,
   CheckCircle2,
   X,
-  Sparkles,
-  Package,
-  ArrowLeft,
   Check,
-  ChevronRight,
-  Tag,
   FolderEdit,
-  Layers,
-  AlertCircle,
   ImagePlus,
 } from 'lucide-react';
 
@@ -36,7 +29,8 @@ interface DealsManagementSectionProps {
   onBackToMenu: () => void;
 }
 
-export function DealsManagementSection({ onBackToMenu }: DealsManagementSectionProps) {
+// onBackToMenu is kept for callers; the Menu page's Dishes / Deals switch now does the job.
+export function DealsManagementSection(_props: DealsManagementSectionProps) {
   const {
     deals,
     groups,
@@ -87,8 +81,12 @@ export function DealsManagementSection({ onBackToMenu }: DealsManagementSectionP
   const [showItemPicker, setShowItemPicker] = useState(false);
   const itemPickerRef = useRef<HTMLDivElement>(null);
 
-  // Manage Groups Modal State
+  // Manage groups Modal State
   const [manageGroupsModalOpen, setManageGroupsModalOpen] = useState(false);
+
+  // The editor is a sheet over the list: the list is the page, the form opens only when the owner adds or edits a deal.
+  const [editorOpen, setEditorOpen] = useState(false);
+  const [fieldErrors, setFieldErrors] = useState<{ name?: string; price?: string; items?: string }>({});
 
   // Close Item Picker when clicking outside
   useEffect(() => {
@@ -184,9 +182,20 @@ export function DealsManagementSection({ onBackToMenu }: DealsManagementSectionP
     setAiAliases('');
     setSelectedItems([]);
     setGroupName('Special Deals');
+    setFieldErrors({});
+    setShowItemPicker(false);
+    setItemPickerQuery('');
+    setEditorOpen(false);
+  };
+
+  const openNewDeal = () => {
+    resetForm();
+    setEditorOpen(true);
   };
 
   const handleEdit = (deal: MenuDeal) => {
+    setFieldErrors({});
+    setEditorOpen(true);
     setEditingDeal(deal);
     setDealName(deal.name);
     setDescription(deal.description || '');
@@ -282,20 +291,18 @@ export function DealsManagementSection({ onBackToMenu }: DealsManagementSectionP
   const handleSubmitForm = async (e: React.FormEvent) => {
     e.preventDefault();
 
-    if (!dealName.trim()) {
-      showToast('Please enter a Deal Name.', 'error');
+    // Every missing field is named next to the field and again at Save; nothing is silently refused.
+    const problems: { name?: string; price?: string; items?: string } = {};
+    if (!dealName.trim()) problems.name = 'Add a name for the deal.';
+    if (numPrice <= 0) problems.price = 'Add a deal price above zero.';
+    if (selectedItems.length === 0) problems.items = 'Add at least one dish to the deal.';
+    if (problems.name || problems.price || problems.items) {
+      setFieldErrors(problems);
+      const firstId = problems.name ? 'deal-name' : problems.items ? 'deal-add-dish' : 'deal-price';
+      requestAnimationFrame(() => document.getElementById(firstId)?.focus());
       return;
     }
-
-    if (numPrice <= 0) {
-      showToast('Deal price must be greater than zero.', 'error');
-      return;
-    }
-
-    if (selectedItems.length === 0) {
-      showToast('Please add at least one item to this deal.', 'error');
-      return;
-    }
+    setFieldErrors({});
 
     const payload = {
       name: dealName.trim(),
@@ -433,328 +440,421 @@ export function DealsManagementSection({ onBackToMenu }: DealsManagementSectionP
     return item.name.toLowerCase().includes(q) || item.categoryName?.toLowerCase().includes(q);
   });
 
+  const isSavingDeal = isCreating || isUpdating;
+  const dealProblems = [fieldErrors.name, fieldErrors.items, fieldErrors.price].filter(Boolean) as string[];
+  const label = 'mb-1.5 block text-sm font-medium text-ink';
+  const help = 'mt-1.5 text-sm text-ink-muted';
+  const errorText = 'mt-1.5 text-sm text-danger';
+  const chip = (active: boolean) =>
+    cn(
+      'inline-flex min-h-11 shrink-0 items-center whitespace-nowrap rounded-lg border px-3 text-sm font-medium transition-colors sm:min-h-9',
+      active ? 'border-ink bg-ink text-paper' : 'border-line bg-paper text-ink hover:bg-counter'
+    );
+
   return (
-    <div className="space-y-6">
-      {/* Toast Notification */}
+    <div className="space-y-5" data-testid="deals-page">
+      {/* Short-lived confirmation of a server result (field problems are shown next to the fields instead) */}
       {toast && (
         <div
+          role={toast.type === 'error' ? 'alert' : 'status'}
           className={cn(
-            'fixed bottom-6 right-6 z-50 flex items-center gap-2 px-4 py-3 rounded-xl text-white text-sm font-medium shadow-2xl transition-all duration-300 animate-in fade-in slide-in-from-bottom-5',
-            toast.type === 'success' ? 'bg-brand-emerald-500' : 'bg-brand-rose-500'
+            'fixed bottom-6 right-6 z-[60] flex max-w-sm items-center gap-2 rounded-lg px-4 py-3 text-sm font-medium text-paper shadow-raised',
+            toast.type === 'success' ? 'bg-success' : 'bg-danger'
           )}
         >
-          {toast.type === 'success' ? <CheckCircle2 className="w-5 h-5" /> : <X className="w-5 h-5" />}
+          {toast.type === 'success' ? <CheckCircle2 className="h-5 w-5 shrink-0" aria-hidden="true" /> : <X className="h-5 w-5 shrink-0" aria-hidden="true" />}
           <span>{toast.message}</span>
         </div>
       )}
 
-      {/* Header Bar */}
-      <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 pb-4 border-b border-brand-border/40">
-        <div className="flex items-center gap-3">
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={onBackToMenu}
-            className="flex items-center gap-2 border-brand-border hover:bg-brand-bg-surface text-brand-slate"
-          >
-            <ArrowLeft className="w-4 h-4" />
-            Back to Menu
-          </Button>
-          <div>
-            <h1 className="text-xl font-bold text-brand-slate flex items-center gap-2">
-              <Flame className="w-5 h-5 text-amber-500 fill-amber-500/20" />
-              Deals & Combo Offers Management
-            </h1>
-            <p className="text-xs text-brand-muted">
-              Create bundled combo deals, set group categories, discount savings, and WhatsApp AI recognition.
-            </p>
-          </div>
+      {/* Header: what deals are, and the one action */}
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0 space-y-1">
+          <h2 className="text-lg font-semibold text-ink">Deals</h2>
+          <p className="text-sm text-ink-muted">
+            Bundles of dishes sold at one price. They appear on your web menu, and the assistant offers them on WhatsApp.
+          </p>
         </div>
+        <Button type="button" onClick={openNewDeal} data-testid="deal-new">
+          <Plus className="h-4 w-4" aria-hidden="true" />
+          New deal
+        </Button>
       </div>
 
-      {/* 2-COLUMN MAIN CONTENT (Option B Layout) */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        {/* LEFT COLUMN: Add / Edit Deal Form (5 Cols) */}
-        <div className="lg:col-span-5 bg-brand-bg-card rounded-2xl border border-brand-border p-6 shadow-sm flex flex-col justify-between">
-          <form onSubmit={handleSubmitForm} className="space-y-5">
-            <div className="flex items-center justify-between border-b border-brand-border/40 pb-3">
-              <h2 className="text-sm font-semibold text-brand-slate flex items-center gap-2">
-                <Sparkles className="w-4 h-4 text-amber-500" />
-                {editingDeal ? `Edit Deal: ${editingDeal.name}` : 'Create New Deal & Combo Offer'}
-              </h2>
-              {editingDeal && (
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  onClick={resetForm}
-                  className="text-xs text-brand-muted hover:text-brand-slate"
-                >
-                  <X className="w-3.5 h-3.5 mr-1" /> Reset Form
-                </Button>
-              )}
-            </div>
-
-            {/* Deal Group / Category Selection */}
-            <div>
-              <div className="flex items-center justify-between mb-1.5">
-                <label className="text-xs font-medium text-brand-slate flex items-center gap-1">
-                  <Tag className="w-3.5 h-3.5 text-amber-500" /> Deal Group / Category
-                </label>
-                <button
-                  type="button"
-                  onClick={() => setManageGroupsModalOpen(true)}
-                  className="text-xs text-amber-600 hover:text-amber-700 font-semibold flex items-center gap-1 bg-amber-50 dark:bg-amber-900/20 px-2.5 py-1 rounded-lg border border-amber-200 dark:border-amber-800 transition-colors"
-                >
-                  <FolderEdit className="w-3.5 h-3.5" /> Manage Groups
+      {/* The list is the page */}
+      <section aria-label="Your deals" className="space-y-4 rounded-xl border border-line bg-paper p-4 sm:p-5" data-testid="deals-list">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Filter by group">
+            <button type="button" onClick={() => setSelectedGroupFilter('all')} aria-pressed={selectedGroupFilter === 'all'} className={chip(selectedGroupFilter === 'all')}>
+              All ({deals.length})
+            </button>
+            {existingGroups.map((group) => {
+              const count = deals.filter((d) => (d.group_name || 'Special Deals') === group).length;
+              return (
+                <button type="button" key={group} onClick={() => setSelectedGroupFilter(group)} aria-pressed={selectedGroupFilter === group} className={chip(selectedGroupFilter === group)}>
+                  {group} ({count})
                 </button>
-              </div>
+              );
+            })}
+            <button
+              type="button"
+              onClick={() => setManageGroupsModalOpen(true)}
+              className="inline-flex min-h-11 items-center gap-1.5 rounded-lg px-2 text-sm font-semibold text-accent hover:bg-accent-soft focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent sm:min-h-9"
+            >
+              <FolderEdit className="h-4 w-4" aria-hidden="true" /> Manage groups
+            </button>
+          </div>
 
-              <select
-                value={groupName}
-                onChange={(e) => setGroupName(e.target.value)}
-                className="w-full px-3 py-2.5 rounded-xl bg-brand-bg-surface border border-brand-border text-brand-slate text-sm font-medium focus:outline-none focus:ring-2 focus:ring-amber-500/20 focus:border-amber-500"
-              >
-                {existingGroups.map((g) => (
-                  <option key={g} value={g}>
-                    {g}
-                  </option>
-                ))}
-              </select>
-            </div>
+          <SearchInput value={searchQuery} onChange={(e) => setSearchQuery(e.target.value)} placeholder="Search deals" className="w-full sm:w-56" />
+        </div>
 
-            {/* Deal Title */}
-            <div>
-              <label className="block text-xs font-medium text-brand-slate mb-1">
-                Deal Title <span className="text-brand-rose-500">*</span>
-              </label>
+        {filteredDeals.length > 0 && (
+          <div className="flex min-h-11 items-center justify-between gap-2 border-y border-line text-sm text-ink-muted">
+            <label className="flex min-h-11 cursor-pointer select-none items-center gap-3">
               <input
-                type="text"
-                placeholder="e.g. Midnight Deal 1, Family Feast Combo"
-                value={dealName}
-                onChange={(e) => setDealName(e.target.value)}
-                className="w-full px-3.5 py-2.5 rounded-xl bg-brand-bg-surface border border-brand-border text-brand-slate text-sm focus:outline-none focus:ring-2 focus:ring-amber-500/20 focus:border-amber-500"
-                required
+                type="checkbox"
+                checked={isAllSelected}
+                onChange={handleToggleSelectAll}
+                className="h-5 w-5 cursor-pointer rounded border-line-strong text-accent focus:ring-accent"
               />
-            </div>
+              <span>
+                {selectedDealIds.length > 0
+                  ? `Selected ${selectedDealIds.length} of ${filteredDeals.length} deals`
+                  : `Select all deals (${filteredDeals.length})`}
+              </span>
+            </label>
 
-            {/* Deal Picture */}
-            <div>
-              <label className="block text-xs font-medium text-brand-slate mb-1">Picture</label>
-              <div className="flex items-center gap-3">
-                {shownImage ? (
-                  <img
-                    src={shownImage}
-                    alt="Deal picture"
-                    className="w-20 h-20 rounded-xl object-cover border border-brand-border shrink-0"
-                  />
-                ) : (
-                  <div className="w-20 h-20 rounded-xl border border-dashed border-brand-border bg-brand-bg-surface flex items-center justify-center shrink-0 text-brand-muted">
-                    <ImagePlus className="w-6 h-6" />
-                  </div>
-                )}
-                <div className="space-y-1.5">
-                  <div className="flex items-center gap-2">
+            {selectedDealIds.length > 0 && (
+              <Button type="button" variant="destructive" onClick={handleBulkDelete} disabled={isBulkDeleting}>
+                {isBulkDeleting ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <Trash2 className="h-4 w-4" aria-hidden="true" />}
+                Delete selected ({selectedDealIds.length})
+              </Button>
+            )}
+          </div>
+        )}
+
+        {isLoading ? (
+          <div className="flex items-center justify-center gap-2 py-12 text-sm text-ink-muted" role="status">
+            <Loader2 className="h-5 w-5 animate-spin" aria-hidden="true" />
+            Loading deals
+          </div>
+        ) : isError ? (
+          <div className="space-y-3 rounded-lg border border-danger/30 bg-danger-soft p-6 text-center" role="alert">
+            <h3 className="text-base font-semibold text-danger">
+              {(error as any)?.status === 403 ? 'You do not have permission to view deals.' : 'Deals could not be loaded.'}
+            </h3>
+            <p className="text-sm text-ink-muted">
+              {(error as any)?.status === 403 ? 'Ask the restaurant owner for access.' : 'Check your connection, then try again.'}
+            </p>
+            <Button type="button" variant="outline" onClick={() => refetch()}>
+              Try again
+            </Button>
+          </div>
+        ) : filteredDeals.length === 0 ? (
+          <div className="space-y-3 rounded-lg border border-dashed border-line-strong p-8 text-center" data-testid="deals-empty">
+            {deals.length === 0 ? (
+              <>
+                <h3 className="text-base font-semibold text-ink">No deals yet</h3>
+                <p className="text-sm text-ink-muted">A deal is several dishes sold together at one price.</p>
+                <Button type="button" onClick={openNewDeal}>
+                  <Plus className="h-4 w-4" aria-hidden="true" />
+                  Create your first deal
+                </Button>
+              </>
+            ) : (
+              <>
+                <h3 className="text-base font-semibold text-ink">No deal matches</h3>
+                <p className="text-sm text-ink-muted">Try another search or group.</p>
+                <Button type="button" variant="outline" onClick={() => { setSearchQuery(''); setSelectedGroupFilter('all'); }}>
+                  Show all deals
+                </Button>
+              </>
+            )}
+          </div>
+        ) : (
+          <ul className="divide-y divide-line" data-testid="deal-rows">
+            {filteredDeals.map((deal) => {
+              const isSelected = selectedDealIds.includes(deal.id);
+              const dishes = deal.items
+                .map((i) => `${i.quantity}× ${i.name || 'Item'}${i.special_instructions && !i.name?.includes(`(${i.special_instructions})`) ? ` (${i.special_instructions})` : ''}`)
+                .join(', ');
+              return (
+                <li key={deal.id} className="flex items-start gap-3 py-3" data-testid="deal-row">
+                  <label className="-m-1 flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center">
                     <input
-                      ref={imageInput}
-                      type="file"
-                      accept={MENU_IMAGE_TYPES.join(',')}
-                      onChange={chooseImage}
-                      className="hidden"
-                      data-testid="deal-image-input"
+                      type="checkbox"
+                      checked={isSelected}
+                      aria-label={`Select ${deal.name}`}
+                      onChange={(e) => {
+                        if (e.target.checked) setSelectedDealIds([...selectedDealIds, deal.id]);
+                        else setSelectedDealIds(selectedDealIds.filter((id) => id !== deal.id));
+                      }}
+                      className="h-5 w-5 cursor-pointer rounded border-line-strong text-accent focus:ring-accent"
                     />
-                    <Button
-                      type="button"
-                      variant="outline"
-                      disabled={isPreparingImage}
-                      onClick={() => imageInput.current?.click()}
-                      className="h-9 px-3 text-xs rounded-xl font-semibold"
-                    >
-                      {isPreparingImage ? 'Preparing...' : shownImage ? 'Replace picture' : 'Upload picture'}
-                    </Button>
-                    {shownImage && (
-                      <button
-                        type="button"
-                        onClick={clearImage}
-                        className="text-xs text-rose-600 hover:underline font-semibold flex items-center gap-0.5 cursor-pointer"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                        Remove
-                      </button>
-                    )}
-                  </div>
-                  <p className="text-[11px] text-brand-muted">JPG, PNG or WebP. It is resized automatically and shown on your web menu.</p>
-                  {imageError && <p className="text-[11px] text-rose-600" role="alert">{imageError}</p>}
-                </div>
-              </div>
-            </div>
+                  </label>
 
-            {/* Included Items Picker */}
-            <div>
-              <div className="flex items-center justify-between mb-1.5">
-                <label className="text-xs font-medium text-brand-slate flex items-center gap-1">
-                  <Package className="w-3.5 h-3.5 text-amber-500" /> Bundled Menu Items <span className="text-brand-rose-500">*</span>
-                </label>
-                <div className="relative">
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={() => setShowItemPicker(!showItemPicker)}
-                    className="h-7 text-xs border-amber-500/30 text-amber-600 hover:bg-amber-500/10 font-semibold"
-                  >
-                    <Plus className="w-3.5 h-3.5 mr-1" /> Add Item to Deal
-                  </Button>
-
-                  {/* Dropdown Item Selector */}
-                  {showItemPicker && (
-                    <div
-                      ref={itemPickerRef}
-                      className="absolute right-0 top-full mt-1.5 z-50 w-80 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-2xl p-3 space-y-2 animate-in fade-in zoom-in-95"
-                    >
-                      <div className="flex items-center justify-between pb-2 border-b border-slate-100 dark:border-slate-800">
-                        <span className="text-xs font-bold text-slate-800 dark:text-slate-200">Select Menu Items (Click multiple)</span>
-                        <button type="button" onClick={() => setShowItemPicker(false)} className="p-1 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg">
-                          <X className="w-4 h-4 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200" />
-                        </button>
-                      </div>
-                      <input
-                        type="text"
-                        placeholder="Search item..."
-                        value={itemPickerQuery}
-                        onChange={(e) => setItemPickerQuery(e.target.value)}
-                        className="w-full px-3 py-1.5 text-xs rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100 focus:outline-none"
-                      />
-                      <div className="max-h-60 overflow-y-auto space-y-1.5 pr-0.5">
-                        {availableCatalogItemsForPicker.length === 0 ? (
-                          <p className="text-xs text-slate-400 p-3 text-center">No menu items found.</p>
-                        ) : (
-                          availableCatalogItemsForPicker.map((item) => {
-                            const variants = item.aiDetails?.variants || (item as any).variants || [];
-                            const hasVariants = variants.length > 0;
-                            const existingBase = selectedItems.find(
-                              (i) => i.menu_item_id === item.id && !i.special_instructions
-                            );
-
-                            return (
-                              <div
-                                key={item.id}
-                                className="w-full p-2.5 rounded-xl text-xs border border-slate-100 dark:border-slate-800/80 bg-slate-50/50 dark:bg-slate-800/40 space-y-2"
-                              >
-                                <div className="flex items-center justify-between gap-2">
-                                  <div className="truncate pr-1">
-                                    <p className="font-semibold text-slate-800 dark:text-slate-100 truncate">{item.name}</p>
-                                    <p className="text-[10px] text-slate-400 font-mono">Base: {formatPKR(item.price)}</p>
-                                  </div>
-
-                                  {!hasVariants && (
-                                    <button
-                                      type="button"
-                                      onClick={() => handleAddItemToDeal(item.id)}
-                                      className={cn(
-                                        "px-2.5 py-1 rounded-lg font-medium text-[11px] flex items-center gap-1 transition-all cursor-pointer",
-                                        existingBase
-                                          ? "bg-amber-500 text-white font-bold shadow-sm"
-                                          : "bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-amber-500 hover:text-white"
-                                      )}
-                                    >
-                                      {existingBase ? (
-                                        <>
-                                          <Check className="w-3 h-3" /> {existingBase.quantity}x
-                                        </>
-                                      ) : (
-                                        <>
-                                          <Plus className="w-3 h-3" /> Add
-                                        </>
-                                      )}
-                                    </button>
-                                  )}
-                                </div>
-
-                                {/* Variation / Size Option Chips */}
-                                {hasVariants && (
-                                  <div className="pt-1.5 border-t border-slate-200/60 dark:border-slate-700/60">
-                                    <div className="text-[10px] font-semibold text-amber-600 dark:text-amber-400 mb-1 flex items-center gap-1">
-                                      <Layers className="w-3 h-3" />
-                                      <span>Choose Size / Variation:</span>
-                                    </div>
-                                    <div className="flex flex-wrap gap-1.5">
-                                      {variants.map((v: any) => {
-                                        const existingVar = selectedItems.find(
-                                          (i) => i.menu_item_id === item.id && i.special_instructions === v.name
-                                        );
-                                        const vPrice = v.price_override ?? v.price ?? item.price;
-                                        return (
-                                          <button
-                                            key={v.id || v.name}
-                                            type="button"
-                                            onClick={() => handleAddItemToDeal(item.id, v.name, vPrice)}
-                                            className={cn(
-                                              "px-2 py-1 rounded-lg text-[10px] font-medium border flex items-center gap-1 transition-all cursor-pointer",
-                                              existingVar
-                                                ? "bg-amber-500 text-white border-amber-600 font-bold shadow-sm"
-                                                : "bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:border-amber-400 hover:bg-amber-50 dark:hover:bg-amber-950/40"
-                                            )}
-                                          >
-                                            <span>{v.name}</span>
-                                            <span className="font-mono text-[9px] opacity-80">
-                                              ({formatPKR(vPrice)})
-                                            </span>
-                                            {existingVar ? (
-                                              <span className="ml-0.5 bg-black/25 rounded px-1 text-[9px] font-bold">
-                                                {existingVar.quantity}x
-                                              </span>
-                                            ) : (
-                                              <Plus className="w-2.5 h-2.5 ml-0.5 opacity-70" />
-                                            )}
-                                          </button>
-                                        );
-                                      })}
-                                    </div>
-                                  </div>
-                                )}
-                              </div>
-                            );
-                          })
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
+                      <h3 className={cn('text-base font-semibold', deal.is_available ? 'text-ink' : 'text-ink-muted')}>{deal.name}</h3>
+                      <p className="whitespace-nowrap text-base font-bold tabular-nums text-ink">
+                        {formatPKR(deal.price)}
+                        {deal.original_price && deal.original_price > deal.price && (
+                          <span className="ml-2 text-sm font-normal text-ink-muted line-through">{formatPKR(deal.original_price)}</span>
                         )}
+                      </p>
+                    </div>
+                    <p className="text-sm text-ink-muted">
+                      {deal.group_name || 'Special Deals'} · {deal.items.length} {deal.items.length === 1 ? 'dish' : 'dishes'}
+                      {deal.savings && deal.savings > 0 ? <span className="text-success"> · Saves {formatPKR(deal.savings)}</span> : null}
+                    </p>
+                    {dishes && <p className="mt-0.5 text-sm text-ink">{dishes}</p>}
+                    {deal.description && <p className="mt-0.5 text-sm text-ink-muted">{deal.description}</p>}
+
+                    <div className="mt-2 flex items-center justify-between gap-2">
+                      <label className="inline-flex min-h-11 items-center gap-2 text-sm text-ink sm:min-h-9">
+                        <Switch
+                          checked={deal.is_available}
+                          onCheckedChange={() => toggleAvailability(deal.id)}
+                          aria-label={`${deal.name} available to order`}
+                          className="relative before:absolute before:-inset-y-3 before:inset-x-0 before:content-['']"
+                        />
+                        <span className={deal.is_available ? 'text-ink' : 'text-warning'}>{deal.is_available ? 'Available' : 'Not available'}</span>
+                      </label>
+                      <div className="flex shrink-0 items-center gap-1">
+                      <Button type="button" variant="outline" aria-label={`Edit ${deal.name}`} onClick={() => handleEdit(deal)}>
+                        <Edit className="h-4 w-4" aria-hidden="true" />
+                        Edit
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        onClick={() => handleDeleteSingle(deal)}
+                        disabled={deletingDealId === deal.id}
+                        aria-label={`Delete ${deal.name}`}
+                        className="w-11 px-0 text-ink-muted hover:bg-danger-soft hover:text-danger sm:w-9"
+                      >
+                        {deletingDealId === deal.id ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <Trash2 className="h-4 w-4" aria-hidden="true" />}
+                      </Button>
                       </div>
                     </div>
-                  )}
-                </div>
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </section>
+
+      {/* The editor: a full-height sheet on phones, a side panel on desktop, Save always visible */}
+      <Sheet open={editorOpen} onOpenChange={(open) => { if (!open) resetForm(); }}>
+        <SheetContent side="right" className="flex w-full flex-col gap-0 overflow-hidden p-0 sm:max-w-xl" data-testid="deal-editor-sheet">
+          <div className="shrink-0 border-b border-line bg-paper px-4 pb-4 pt-4 pr-16 sm:px-6">
+            <SheetTitle className="text-xl font-bold text-ink">{editingDeal ? 'Edit deal' : 'New deal'}</SheetTitle>
+            <SheetDescription className="mt-1 text-sm text-ink-muted">
+              {editingDeal ? editingDeal.name : 'Choose the dishes and one price for them together.'}
+            </SheetDescription>
+          </div>
+
+          <form id="deal-form" onSubmit={handleSubmitForm} noValidate className="min-h-0 flex-1 space-y-6 overflow-y-auto overscroll-contain px-4 py-5 sm:px-6">
+            <section aria-labelledby="deal-basics" className="space-y-4">
+              <h3 id="deal-basics" className="text-base font-semibold text-ink">Basics</h3>
+
+              <div>
+                <label htmlFor="deal-name" className={label}>Name</label>
+                <input
+                  id="deal-name"
+                  type="text"
+                  placeholder="e.g. Midnight Deal 1, Family Feast Combo"
+                  value={dealName}
+                  onChange={(e) => { setDealName(e.target.value); if (fieldErrors.name) setFieldErrors((p) => ({ ...p, name: undefined })); }}
+                  aria-invalid={Boolean(fieldErrors.name)}
+                  aria-describedby={fieldErrors.name ? 'deal-name-error' : undefined}
+                  className={cn('control mt-0', fieldErrors.name && 'border-danger')}
+                />
+                {fieldErrors.name && <p id="deal-name-error" className={errorText}>{fieldErrors.name}</p>}
               </div>
 
-              {/* Selected Items List */}
-              <div className="space-y-2 min-h-[90px] p-3 rounded-xl bg-brand-bg-surface border border-brand-border/60">
-                {selectedItems.length === 0 ? (
-                  <div className="text-center py-4">
-                    <p className="text-xs text-brand-muted">No items attached yet.</p>
-                    <p className="text-[11px] text-brand-muted/70 mt-0.5">Click "+ Add Item to Deal" above to build your combo bundle.</p>
+              <div>
+                <div className="mb-1.5 flex items-center justify-between gap-2">
+                  <label htmlFor="deal-group" className="block text-sm font-medium text-ink">Group</label>
+                  <button
+                    type="button"
+                    onClick={() => setManageGroupsModalOpen(true)}
+                    className="inline-flex min-h-11 items-center gap-1.5 rounded-lg px-2 text-sm font-semibold text-accent hover:bg-accent-soft focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent sm:min-h-9"
+                  >
+                    <FolderEdit className="h-4 w-4" aria-hidden="true" /> Manage groups
+                  </button>
+                </div>
+                <select id="deal-group" value={groupName} onChange={(e) => setGroupName(e.target.value)} className="control mt-0">
+                  {existingGroups.map((g) => (
+                    <option key={g} value={g}>{g}</option>
+                  ))}
+                </select>
+                <p className={help}>Groups organise deals on your web menu.</p>
+              </div>
+
+              <div>
+                <span className={label}>Picture</span>
+                <div className="flex items-center gap-3">
+                  {shownImage ? (
+                    <img src={shownImage} alt="Deal picture" className="h-20 w-20 shrink-0 rounded-lg border border-line object-cover" />
+                  ) : (
+                    <div className="flex h-20 w-20 shrink-0 items-center justify-center rounded-lg border border-dashed border-line-strong text-ink-subtle">
+                      <ImagePlus className="h-6 w-6" aria-hidden="true" />
+                    </div>
+                  )}
+                  <div className="space-y-1.5">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <input
+                        ref={imageInput}
+                        type="file"
+                        accept={MENU_IMAGE_TYPES.join(',')}
+                        onChange={chooseImage}
+                        className="hidden"
+                        data-testid="deal-image-input"
+                      />
+                      <Button type="button" variant="outline" disabled={isPreparingImage} onClick={() => imageInput.current?.click()}>
+                        {isPreparingImage ? 'Preparing...' : shownImage ? 'Replace picture' : 'Upload picture'}
+                      </Button>
+                      {shownImage && (
+                        <Button type="button" variant="ghost" onClick={clearImage} className="text-danger hover:bg-danger-soft hover:text-danger">
+                          <Trash2 className="h-4 w-4" aria-hidden="true" />
+                          Remove
+                        </Button>
+                      )}
+                    </div>
+                    <p className="text-sm text-ink-muted">JPG, PNG or WebP. It is resized automatically and shown on your web menu.</p>
+                    {imageError && <p className="text-sm text-danger" role="alert">{imageError}</p>}
                   </div>
-                ) : (
-                  selectedItems.map((item, index) => {
+                </div>
+              </div>
+            </section>
+
+            <section aria-labelledby="deal-dishes" className="space-y-3 border-t border-line pt-5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 id="deal-dishes" className="text-base font-semibold text-ink">Dishes in this deal</h3>
+                <Button
+                  id="deal-add-dish"
+                  type="button"
+                  variant="outline"
+                  onClick={() => setShowItemPicker(!showItemPicker)}
+                  aria-expanded={showItemPicker}
+                  aria-describedby={fieldErrors.items ? 'deal-items-error' : undefined}
+                >
+                  <Plus className="h-4 w-4" aria-hidden="true" /> Add item to deal
+                </Button>
+              </div>
+
+              {showItemPicker && (
+                <div ref={itemPickerRef} className="space-y-2 rounded-lg border border-line bg-counter p-3" data-testid="deal-item-picker">
+                  <div className="flex items-center justify-between">
+                    <span className="text-sm font-semibold text-ink">Choose dishes (tap as many as you need)</span>
+                    <Button type="button" variant="ghost" onClick={() => setShowItemPicker(false)} aria-label="Close dish picker" className="w-11 px-0 sm:w-9">
+                      <X className="h-4 w-4" aria-hidden="true" />
+                    </Button>
+                  </div>
+                  <input
+                    type="text"
+                    placeholder="Search dishes"
+                    aria-label="Search dishes"
+                    value={itemPickerQuery}
+                    onChange={(e) => setItemPickerQuery(e.target.value)}
+                    className="control mt-0"
+                  />
+                  <ul className="max-h-72 space-y-2 overflow-y-auto">
+                    {availableCatalogItemsForPicker.length === 0 ? (
+                      <li className="p-3 text-center text-sm text-ink-muted">No dishes found.</li>
+                    ) : (
+                      availableCatalogItemsForPicker.map((item) => {
+                        const variants = item.aiDetails?.variants || (item as any).variants || [];
+                        const hasVariants = variants.length > 0;
+                        const existingBase = selectedItems.find((i) => i.menu_item_id === item.id && !i.special_instructions);
+
+                        return (
+                          <li key={item.id} className="space-y-2 rounded-lg border border-line bg-paper p-3">
+                            <div className="flex items-center justify-between gap-2">
+                              <div className="min-w-0">
+                                <p className="truncate text-sm font-semibold text-ink">{item.name}</p>
+                                <p className="text-sm tabular-nums text-ink-muted">{formatPKR(item.price)}</p>
+                              </div>
+                              {!hasVariants && (
+                                <Button
+                                  type="button"
+                                  variant={existingBase ? 'default' : 'outline'}
+                                  onClick={() => handleAddItemToDeal(item.id)}
+                                  aria-label={existingBase ? `Add another ${item.name} (${existingBase.quantity} in deal)` : undefined}
+                                >
+                                  {existingBase ? (
+                                    <>
+                                      <Check className="h-4 w-4" aria-hidden="true" /> {existingBase.quantity}×
+                                    </>
+                                  ) : (
+                                    <>
+                                      <Plus className="h-4 w-4" aria-hidden="true" /> Add
+                                    </>
+                                  )}
+                                </Button>
+                              )}
+                            </div>
+
+                            {hasVariants && (
+                              <div className="border-t border-line pt-2">
+                                <p className="mb-1.5 text-sm text-ink-muted">Choose a size</p>
+                                <div className="flex flex-wrap gap-2">
+                                  {variants.map((v: any) => {
+                                    const existingVar = selectedItems.find((i) => i.menu_item_id === item.id && i.special_instructions === v.name);
+                                    const vPrice = v.price_override ?? v.price ?? item.price;
+                                    return (
+                                      <Button
+                                        key={v.id || v.name}
+                                        type="button"
+                                        variant={existingVar ? 'default' : 'outline'}
+                                        onClick={() => handleAddItemToDeal(item.id, v.name, vPrice)}
+                                      >
+                                        <span>{v.name}</span>
+                                        <span className="tabular-nums opacity-80">{formatPKR(vPrice)}</span>
+                                        {existingVar ? <span className="tabular-nums">· {existingVar.quantity}×</span> : <Plus className="h-4 w-4" aria-hidden="true" />}
+                                      </Button>
+                                    );
+                                  })}
+                                </div>
+                              </div>
+                            )}
+                          </li>
+                        );
+                      })
+                    )}
+                  </ul>
+                </div>
+              )}
+
+              {selectedItems.length === 0 ? (
+                <p className={cn('rounded-lg border border-dashed p-4 text-center text-sm', fieldErrors.items ? 'border-danger text-danger' : 'border-line-strong text-ink-muted')}>
+                  No dishes yet. Use Add item to deal to choose them.
+                </p>
+              ) : (
+                <ul className="divide-y divide-line rounded-lg border border-line" data-testid="deal-selected-items">
+                  {selectedItems.map((item, index) => {
                     const catalogItem = catalogItems.find((c) => c.id === item.menu_item_id);
                     const variants = catalogItem?.aiDetails?.variants || (catalogItem as any)?.variants || [];
                     const hasVariants = variants.length > 0;
+                    const baseName = catalogItem?.name || item.name?.replace(/\s*\([^)]+\)$/, '') || item.name;
 
                     return (
-                      <div
-                        key={`${item.menu_item_id}_${item.special_instructions || ''}_${index}`}
-                        className="flex flex-col sm:flex-row sm:items-center justify-between p-2.5 rounded-xl bg-brand-bg-card border border-brand-border/40 text-xs gap-2"
-                      >
-                        <div className="flex items-center gap-2 min-w-0 flex-wrap">
-                          <Package className="w-3.5 h-3.5 text-amber-500 shrink-0" />
-                          <span className="font-semibold text-brand-slate truncate">
-                            {catalogItem?.name || item.name?.replace(/\s*\([^)]+\)$/, '') || item.name}
-                          </span>
-
-                          {/* Variation / Size Dropdown or Badge */}
+                      <li key={`${item.menu_item_id}_${item.special_instructions || ''}_${index}`} className="space-y-2 p-3">
+                        <div className="flex items-baseline justify-between gap-2">
+                          <span className="min-w-0 truncate text-sm font-semibold text-ink">{baseName}</span>
+                          <span className="whitespace-nowrap text-sm tabular-nums text-ink-muted">{formatPKR(item.price || catalogItem?.price || 0)}</span>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-2">
                           {hasVariants ? (
                             <select
                               value={item.special_instructions || ''}
                               onChange={(e) => handleVariantChange(index, e.target.value)}
-                              className="text-[10px] py-0.5 px-2 rounded-lg bg-amber-500/10 text-amber-700 dark:text-amber-300 border border-amber-500/30 font-bold cursor-pointer focus:outline-none"
+                              aria-label={`Size of ${baseName}`}
+                              className="control mt-0 w-auto min-w-40 flex-1"
                             >
-                              <option value="">Choose Size / Variant</option>
+                              <option value="">Choose a size</option>
                               {variants.map((v: any) => (
                                 <option key={v.id || v.name} value={v.name}>
                                   {v.name} ({formatPKR(v.price_override ?? v.price ?? catalogItem?.price ?? 0)})
@@ -762,371 +862,149 @@ export function DealsManagementSection({ onBackToMenu }: DealsManagementSectionP
                               ))}
                             </select>
                           ) : item.special_instructions ? (
-                            <span className="px-1.5 py-0.5 rounded-md bg-amber-500/10 text-amber-700 dark:text-amber-300 border border-amber-500/20 text-[10px] font-bold">
-                              {item.special_instructions}
-                            </span>
+                            <span className="text-sm text-ink-muted">{item.special_instructions}</span>
                           ) : null}
 
-                          <span className="text-[10px] text-brand-muted font-mono shrink-0">
-                            {formatPKR(item.price || catalogItem?.price || 0)}
-                          </span>
-                        </div>
-
-                        <div className="flex items-center gap-3 shrink-0 self-end sm:self-auto">
-                          {/* Quantity Counter */}
-                          <div className="flex items-center border border-brand-border rounded-md bg-brand-bg-surface">
+                          <div className="ml-auto flex items-center rounded-lg border border-line" role="group" aria-label={`Quantity of ${baseName}`}>
                             <button
                               type="button"
                               onClick={() => handleQuantityChange(index, -1)}
-                              className="px-2 py-0.5 text-brand-slate hover:bg-brand-border/40 rounded-l text-xs font-bold"
+                              aria-label={`One fewer ${baseName}`}
+                              className="flex h-11 w-11 items-center justify-center text-base font-semibold text-ink hover:bg-counter sm:h-9 sm:w-9"
                             >
-                              -
+                              −
                             </button>
-                            <span className="px-2.5 py-0.5 text-xs font-bold text-brand-slate min-w-[24px] text-center">
-                              {item.quantity}
-                            </span>
+                            <span className="min-w-8 text-center text-sm font-semibold tabular-nums text-ink" aria-live="polite">{item.quantity}</span>
                             <button
                               type="button"
                               onClick={() => handleQuantityChange(index, 1)}
-                              className="px-2 py-0.5 text-brand-slate hover:bg-brand-border/40 rounded-r text-xs font-bold"
+                              aria-label={`One more ${baseName}`}
+                              className="flex h-11 w-11 items-center justify-center text-base font-semibold text-ink hover:bg-counter sm:h-9 sm:w-9"
                             >
                               +
                             </button>
                           </div>
-
-                          <button
+                          <Button
                             type="button"
+                            variant="ghost"
                             onClick={() => handleRemoveItem(index)}
-                            className="p-1 text-brand-muted hover:text-brand-rose-500 hover:bg-brand-rose-500/10 rounded transition-colors"
+                            aria-label={`Remove ${baseName} from the deal`}
                             title="Remove item"
+                            className="w-11 px-0 text-ink-muted hover:bg-danger-soft hover:text-danger sm:w-9"
                           >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
+                            <Trash2 className="h-4 w-4" aria-hidden="true" />
+                          </Button>
                         </div>
-                      </div>
+                      </li>
                     );
-                  })
-                )}
-              </div>
-            </div>
-
-            {/* Pricing Section (Selling Price vs Struck-through Price) */}
-            <div className="grid grid-cols-2 gap-4">
-              <div>
-                <label className="block text-xs font-medium text-brand-slate mb-1">
-                  Deal Price (PKR) <span className="text-brand-rose-500">*</span>
-                </label>
-                <input
-                  type="number"
-                  step="1"
-                  placeholder="699"
-                  value={price}
-                  onChange={(e) => setPrice(e.target.value)}
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-brand-bg-surface border border-brand-border text-brand-slate text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-amber-500/20 focus:border-amber-500"
-                  required
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-medium text-brand-slate mb-1">
-                  Original Price (Optional)
-                </label>
-                <input
-                  type="number"
-                  step="1"
-                  placeholder={calcOriginalPrice ? calcOriginalPrice.toString() : '950'}
-                  value={originalPrice}
-                  onChange={(e) => setOriginalPrice(e.target.value)}
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-brand-bg-surface border border-brand-border text-brand-slate text-sm focus:outline-none focus:ring-2 focus:ring-amber-500/20 focus:border-amber-500"
-                />
-              </div>
-            </div>
-
-            {/* Savings Badge Auto-Preview */}
-            {numPrice > 0 && (
-              <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-between text-xs">
-                <span className="text-brand-slate">Customer Pricing Summary:</span>
-                <span className="font-semibold text-emerald-600 flex items-center gap-1">
-                  {numOrigPrice > numPrice ? (
-                    <>
-                      <span className="line-through text-brand-muted">{formatPKR(numOrigPrice)}</span>
-                      <span>👉 {formatPKR(numPrice)}</span>
-                      {savings > 0 && <span className="ml-1 bg-emerald-500 text-white text-[10px] px-1.5 py-0.5 rounded font-bold">Save {formatPKR(savings)}</span>}
-                    </>
-                  ) : (
-                    <span>{formatPKR(numPrice)}</span>
-                  )}
-                </span>
-              </div>
-            )}
-
-            {/* AI Aliases / Keywords */}
-            <div>
-              <label className="block text-xs font-medium text-brand-slate mb-1">
-                WhatsApp AI Keywords (Comma separated)
-              </label>
-              <input
-                type="text"
-                placeholder="e.g. deal 1, midnight deal, zinger combo"
-                value={aiAliases}
-                onChange={(e) => setAiAliases(e.target.value)}
-                className="w-full px-3.5 py-2 rounded-xl bg-brand-bg-surface border border-brand-border text-brand-slate text-xs focus:outline-none focus:ring-2 focus:ring-amber-500/20 focus:border-amber-500"
-              />
-              <p className="text-[11px] text-brand-muted mt-1">Helps WhatsApp AI recognize customer phrasing for this deal.</p>
-            </div>
-
-            {/* Availability Switch */}
-            <div className="flex items-center justify-between pt-2">
-              <span className="text-xs font-medium text-brand-slate">Deal Status (Active & Orderable)</span>
-              <Switch checked={isAvailable} onCheckedChange={setIsAvailable} />
-            </div>
-
-            {/* Submit Button */}
-            <Button
-              type="submit"
-              disabled={isCreating || isUpdating}
-              className="w-full py-2.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-white font-medium text-sm shadow-md shadow-amber-500/20 flex items-center justify-center gap-2"
-            >
-              {isCreating || isUpdating ? (
-                <Loader2 className="w-4 h-4 animate-spin" />
-              ) : (
-                <>
-                  <Check className="w-4 h-4" />
-                  {editingDeal ? 'Update Deal Offer' : 'Save & Publish Deal'}
-                </>
+                  })}
+                </ul>
               )}
-            </Button>
+              {fieldErrors.items && <p id="deal-items-error" className={errorText}>{fieldErrors.items}</p>}
+            </section>
+
+            <section aria-labelledby="deal-price-title" className="space-y-4 border-t border-line pt-5">
+              <h3 id="deal-price-title" className="text-base font-semibold text-ink">Price</h3>
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <div>
+                  <label htmlFor="deal-price" className={label}>Deal price (PKR)</label>
+                  <input
+                    id="deal-price"
+                    type="number"
+                    inputMode="numeric"
+                    step="1"
+                    placeholder="699"
+                    value={price}
+                    onChange={(e) => { setPrice(e.target.value); if (fieldErrors.price) setFieldErrors((p) => ({ ...p, price: undefined })); }}
+                    aria-invalid={Boolean(fieldErrors.price)}
+                    aria-describedby={fieldErrors.price ? 'deal-price-error' : undefined}
+                    className={cn('control mt-0 tabular-nums', fieldErrors.price && 'border-danger')}
+                  />
+                  {fieldErrors.price && <p id="deal-price-error" className={errorText}>{fieldErrors.price}</p>}
+                </div>
+                <div>
+                  <label htmlFor="deal-original-price" className={label}>Price without the deal (optional)</label>
+                  <input
+                    id="deal-original-price"
+                    type="number"
+                    inputMode="numeric"
+                    step="1"
+                    placeholder={calcOriginalPrice ? calcOriginalPrice.toString() : '950'}
+                    value={originalPrice}
+                    onChange={(e) => setOriginalPrice(e.target.value)}
+                    aria-describedby="deal-original-help"
+                    className="control mt-0 tabular-nums"
+                  />
+                  <p id="deal-original-help" className={help}>Leave empty to use the dishes&apos; own prices added up.</p>
+                </div>
+              </div>
+
+              {numPrice > 0 && (
+                <p className="flex flex-wrap items-baseline justify-between gap-2 rounded-lg border border-line bg-counter px-3 py-2 text-sm" data-testid="deal-price-preview">
+                  <span className="text-ink-muted">Customers see</span>
+                  <span className="tabular-nums text-ink">
+                    {numOrigPrice > numPrice && <span className="mr-2 text-ink-muted line-through">{formatPKR(numOrigPrice)}</span>}
+                    <span className="font-semibold">{formatPKR(numPrice)}</span>
+                    {savings > 0 && <span className="ml-2 font-semibold text-success">Saves {formatPKR(savings)}</span>}
+                  </span>
+                </p>
+              )}
+            </section>
+
+            <section aria-labelledby="deal-more" className="space-y-4 border-t border-line pt-5">
+              <h3 id="deal-more" className="text-base font-semibold text-ink">On WhatsApp</h3>
+              <div>
+                <label htmlFor="deal-aliases" className={label}>Words customers use for it</label>
+                <input
+                  id="deal-aliases"
+                  type="text"
+                  placeholder="e.g. deal 1, midnight deal, zinger combo"
+                  value={aiAliases}
+                  onChange={(e) => setAiAliases(e.target.value)}
+                  aria-describedby="deal-aliases-help"
+                  className="control mt-0"
+                />
+                <p id="deal-aliases-help" className={help}>Separate them with commas. The WhatsApp assistant uses them to recognise this deal.</p>
+              </div>
+              <label className="flex min-h-11 items-center justify-between gap-3">
+                <span className="text-sm font-medium text-ink">Available to order</span>
+                <Switch
+                  checked={isAvailable}
+                  onCheckedChange={setIsAvailable}
+                  aria-label="Deal available to order"
+                  className="relative before:absolute before:-inset-y-3 before:inset-x-0 before:content-['']"
+                />
+              </label>
+            </section>
           </form>
-        </div>
 
-        {/* RIGHT COLUMN: Created Deals & Groups Panel (7 Cols) */}
-        <div className="lg:col-span-7 bg-brand-bg-card rounded-2xl border border-brand-border p-6 shadow-sm space-y-5">
-          {/* Top Bar Filter & Search */}
-          <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 pb-3 border-b border-brand-border/40">
-            <div className="flex items-center gap-2 overflow-x-auto pb-1 max-w-full">
-              <button
-                type="button"
-                onClick={() => setSelectedGroupFilter('all')}
-                className={cn(
-                  'px-3 py-1.5 rounded-xl text-xs font-medium transition-all whitespace-nowrap',
-                  selectedGroupFilter === 'all'
-                    ? 'bg-amber-500 text-white font-semibold shadow-sm'
-                    : 'bg-brand-bg-surface text-brand-muted hover:text-brand-slate border border-brand-border/60'
-                )}
-              >
-                All Groups ({deals.length})
-              </button>
-              {existingGroups.map((group) => {
-                const count = deals.filter((d) => (d.group_name || 'Special Deals') === group).length;
-                return (
-                  <button
-                    type="button"
-                    key={group}
-                    onClick={() => setSelectedGroupFilter(group)}
-                    className={cn(
-                      'px-3 py-1.5 rounded-xl text-xs font-medium transition-all whitespace-nowrap',
-                      selectedGroupFilter === group
-                        ? 'bg-amber-500 text-white font-semibold shadow-sm'
-                        : 'bg-brand-bg-surface text-brand-muted hover:text-brand-slate border border-brand-border/60'
-                    )}
-                  >
-                    {group} ({count})
-                  </button>
-                );
-              })}
-            </div>
-
-            <SearchInput
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search deals..."
-              className="w-full sm:w-48 text-xs"
-            />
-          </div>
-
-          {/* Select All & Bulk Action Bar */}
-          {filteredDeals.length > 0 && (
-            <div className="flex items-center justify-between p-3 rounded-xl bg-amber-500/10 border border-amber-500/20 text-xs">
-              <label className="flex items-center gap-2 font-medium text-brand-slate cursor-pointer select-none">
-                <input
-                  type="checkbox"
-                  checked={isAllSelected}
-                  onChange={handleToggleSelectAll}
-                  className="w-4 h-4 rounded border-brand-border text-amber-600 focus:ring-amber-500/20 cursor-pointer"
-                />
-                <span>
-                  {selectedDealIds.length > 0
-                    ? `Selected ${selectedDealIds.length} of ${filteredDeals.length} deals`
-                    : `Select All Deals (${filteredDeals.length})`}
-                </span>
-              </label>
-
-              {selectedDealIds.length > 0 && (
-                <button
-                  type="button"
-                  onClick={handleBulkDelete}
-                  disabled={isBulkDeleting}
-                  className="px-3.5 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 active:scale-95 text-white font-semibold text-xs shadow-md flex items-center gap-1.5 transition-all cursor-pointer disabled:opacity-50"
-                >
-                  {isBulkDeleting ? (
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  ) : (
-                    <Trash2 className="w-3.5 h-3.5" />
-                  )}
-                  <span>Delete Selected ({selectedDealIds.length})</span>
-                </button>
-              )}
-            </div>
-          )}
-
-          {/* Deals Cards Grid */}
-          <div className="space-y-4 max-h-[600px] overflow-y-auto pr-1">
-            {isLoading ? (
-              <div className="flex items-center justify-center py-12 text-brand-muted">
-                <Loader2 className="w-6 h-6 animate-spin mr-2 text-amber-500" />
-                <span>Loading active deals...</span>
+          {/* Pinned at the bottom: what is missing, and the one action */}
+          <div className="shrink-0 space-y-3 border-t border-line bg-paper px-4 py-3 sm:px-6" data-testid="deal-editor-actions">
+            {dealProblems.length > 0 && (
+              <div role="alert" className="rounded-lg border border-danger/30 bg-danger-soft px-3 py-2 text-sm text-danger" data-testid="deal-problems">
+                <ul className="space-y-0.5">{dealProblems.map((msg) => <li key={msg}>{msg}</li>)}</ul>
               </div>
-            ) : isError ? (
-              <div className="text-center py-12 border border-rose-200 bg-rose-50/50 dark:bg-rose-950/20 rounded-2xl p-8 space-y-3">
-                <AlertCircle className="w-10 h-10 text-rose-500 mx-auto" />
-                <h3 className="text-sm font-semibold text-rose-700 dark:text-rose-400">
-                  {(error as any)?.status === 403
-                    ? 'Unauthorized: You do not have permission to view deals.'
-                    : (error as any)?.message || 'Failed to load deals.'}
-                </h3>
-                <p className="text-xs text-brand-muted">
-                  {(error as any)?.status === 403
-                    ? 'Please contact your administrator for access.'
-                    : 'There was an error communicating with the server.'}
-                </p>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  onClick={() => refetch()}
-                  className="text-xs border-rose-300 text-rose-700 hover:bg-rose-100"
-                >
-                  Retry
-                </Button>
-              </div>
-            ) : filteredDeals.length === 0 ? (
-              <div className="text-center py-12 border-2 border-dashed border-brand-border/60 rounded-2xl p-8">
-                <Flame className="w-10 h-10 text-amber-500/40 mx-auto mb-2" />
-                <h3 className="text-sm font-semibold text-brand-slate">No deals found</h3>
-                <p className="text-xs text-brand-muted mt-1">
-                  Create your first combo deal offer using the form on the left.
-                </p>
-              </div>
-            ) : (
-              filteredDeals.map((deal) => {
-                const isSelected = selectedDealIds.includes(deal.id);
-                return (
-                  <div
-                    key={deal.id}
-                    className={cn(
-                      'p-4 rounded-2xl border transition-all duration-200 space-y-3 relative group',
-                      deal.is_available
-                        ? 'bg-brand-bg-card border-brand-border hover:border-amber-500/40 shadow-sm'
-                        : 'bg-brand-bg-surface/50 border-brand-border/40 opacity-60'
-                    )}
-                  >
-                    {/* Header Row */}
-                    <div className="flex items-start justify-between gap-3">
-                      <div className="flex items-center gap-3">
-                        <input
-                          type="checkbox"
-                          checked={isSelected}
-                          onChange={(e) => {
-                            if (e.target.checked) {
-                              setSelectedDealIds([...selectedDealIds, deal.id]);
-                            } else {
-                              setSelectedDealIds(selectedDealIds.filter((id) => id !== deal.id));
-                            }
-                          }}
-                          className="w-4 h-4 rounded border-brand-border text-amber-500 focus:ring-amber-500/20 cursor-pointer"
-                        />
-                        <div>
-                          <div className="flex items-center gap-2">
-                            <span className="text-xs font-semibold px-2 py-0.5 rounded-full bg-amber-500/10 text-amber-600 border border-amber-500/20">
-                              {deal.group_name || 'Special Deals'}
-                            </span>
-                            <h3 className="text-sm font-bold text-brand-slate">{deal.name}</h3>
-                          </div>
-                          {deal.description && (
-                            <p className="text-xs text-brand-muted mt-0.5">{deal.description}</p>
-                          )}
-                        </div>
-                      </div>
-
-                      {/* Status Toggle & Actions */}
-                      <div className="flex items-center gap-2 shrink-0">
-                        <Switch
-                          checked={deal.is_available}
-                          onCheckedChange={() => toggleAvailability(deal.id)}
-                        />
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          aria-label={`Edit ${deal.name}`}
-                          onClick={() => handleEdit(deal)}
-                          className="h-8 w-8 p-0 text-brand-muted hover:text-amber-500 hover:bg-amber-500/10"
-                        >
-                          <Edit className="w-4 h-4" />
-                        </Button>
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          onClick={() => handleDeleteSingle(deal)}
-                          disabled={deletingDealId === deal.id}
-                          className="h-8 w-8 p-0 text-brand-muted hover:text-brand-rose-500 hover:bg-brand-rose-500/10"
-                        >
-                          {deletingDealId === deal.id ? <Loader2 className="w-4 h-4 animate-spin" /> : <Trash2 className="w-4 h-4" />}
-                        </Button>
-                      </div>
-                    </div>
-
-                    {/* Pricing & Savings Row */}
-                    <div className="flex items-center justify-between pt-2 border-t border-brand-border/40 text-xs">
-                      <div className="flex items-center gap-2">
-                        <span className="text-base font-bold text-brand-slate">{formatPKR(deal.price)}</span>
-                        {deal.original_price && deal.original_price > deal.price && (
-                          <span className="line-through text-brand-muted font-medium">
-                            {formatPKR(deal.original_price)}
-                          </span>
-                        )}
-                        {deal.savings && deal.savings > 0 ? (
-                          <span className="bg-emerald-500/15 text-emerald-600 font-bold px-2 py-0.5 rounded-md text-[11px]">
-                            Save {formatPKR(deal.savings)}
-                          </span>
-                        ) : null}
-                      </div>
-
-                      <div className="text-[11px] text-brand-muted font-medium">
-                        {deal.items.length} items bundled
-                      </div>
-                    </div>
-
-                    {/* Bundled Items Tags */}
-                    <div className="flex flex-wrap gap-1.5 pt-1">
-                      {deal.items.map((i) => (
-                        <span
-                          key={i.id || i.menu_item_id}
-                          className="text-[11px] px-2 py-1 rounded-lg bg-brand-bg-surface text-brand-slate border border-brand-border/60 font-medium"
-                        >
-                          {i.quantity}x {i.name || 'Item'}
-                          {i.special_instructions && !i.name?.includes(`(${i.special_instructions})`)
-                            ? ` (${i.special_instructions})`
-                            : ''}
-                        </span>
-                      ))}
-                    </div>
-                  </div>
-                );
-              })
             )}
+            <div className="flex gap-2">
+              <Button type="button" variant="outline" disabled={isSavingDeal} onClick={resetForm}>
+                Cancel
+              </Button>
+              <Button type="submit" form="deal-form" disabled={isSavingDeal} className="flex-1" data-testid="deal-save">
+                {isSavingDeal ? (
+                  <>
+                    <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                    Saving
+                  </>
+                ) : editingDeal ? (
+                  'Update deal offer'
+                ) : (
+                  'Save & publish deal'
+                )}
+              </Button>
+            </div>
           </div>
-        </div>
-      </div>
+        </SheetContent>
+      </Sheet>
 
       {/* Manage Deal Groups Modal */}
       <ManageDealGroupsModal

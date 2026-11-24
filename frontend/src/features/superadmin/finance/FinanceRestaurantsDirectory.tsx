@@ -18,9 +18,9 @@ export function FinanceRestaurantsDirectory() {
       <FinanceSectionHeader
         title="Restaurants"
         purpose="Find a restaurant and open its financial profile: trial, wallet, pricing and what needs attention."
-        actions={<Link to="/admin/finance?section=incidents" className="text-sm font-medium text-emerald-700 hover:underline" data-testid="incident-history-link">Incident history</Link>}
+        actions={<Link to="/admin/finance?section=incidents" className="text-sm font-medium text-accent-strong hover:underline" data-testid="incident-history-link">Incident history</Link>}
       />
-      <p className="text-xs text-slate-500" data-testid="model-note">Wallet-backed restaurants: a free trial, then commission taken from their wallet per completed order.</p>
+      <p className="text-xs text-ink-muted" data-testid="model-note">Wallet-backed restaurants: a free trial, then commission taken from their wallet per completed order.</p>
       <PaygRestaurants />
     </div>
   );

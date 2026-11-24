@@ -128,14 +128,14 @@ describe('INB-05: Historical Message Search Isolation', () => {
     // Customer A is active
     const elementsA = await screen.findAllByText('Customer A');
     expect(elementsA.length).toBeGreaterThan(0);
-    const input = await screen.findByPlaceholderText('Type your message...');
+    const input = await screen.findByPlaceholderText('Type a reply');
     expect(input).toBeTruthy();
 
     // Open message search in Customer A
     const searchButton = screen.getByTitle('Search inside this conversation');
     fireEvent.click(searchButton);
 
-    const searchInput = await screen.findByPlaceholderText('Search in this chat...');
+    const searchInput = await screen.findByPlaceholderText('Search this chat');
     fireEvent.change(searchInput, { target: { value: 'secret' } });
 
     // Wait for search result dropdown to appear
@@ -143,7 +143,7 @@ describe('INB-05: Historical Message Search Isolation', () => {
     expect(searchResultItem).toBeTruthy();
 
     // Click "Load & Jump" for message in A (triggers getMessageContext for conv_a)
-    const loadAndJumpBtn = await screen.findByText('Load & Jump');
+    const loadAndJumpBtn = await screen.findByText('Load and jump');
     fireEvent.click(loadAndJumpBtn);
 
     // Operator immediately switches to Customer B before context resolves
@@ -212,11 +212,11 @@ describe('INB-05: Historical Message Search Isolation', () => {
     const searchButton = screen.getByTitle('Search inside this conversation');
     fireEvent.click(searchButton);
 
-    const searchInput = await screen.findByPlaceholderText('Search in this chat...');
+    const searchInput = await screen.findByPlaceholderText('Search this chat');
     fireEvent.change(searchInput, { target: { value: 'order' } });
 
     // Click "Load & Jump"
-    const loadAndJumpBtn = await screen.findByText('Load & Jump');
+    const loadAndJumpBtn = await screen.findByText('Load and jump');
     fireEvent.click(loadAndJumpBtn);
 
     // Message is loaded into Customer B's thread
@@ -267,7 +267,7 @@ describe('INB-05: Historical Message Search Isolation', () => {
     const searchButton = screen.getByTitle('Search inside this conversation');
     fireEvent.click(searchButton);
 
-    const searchInput = await screen.findByPlaceholderText('Search in this chat...');
+    const searchInput = await screen.findByPlaceholderText('Search this chat');
     fireEvent.change(searchInput, { target: { value: 'search' } });
 
     // Search results dropdown shows both items
@@ -341,7 +341,7 @@ describe('INB-05: Historical Message Search Isolation', () => {
     const searchButton = screen.getByTitle('Search inside this conversation');
     fireEvent.click(searchButton);
 
-    const searchInput = await screen.findByPlaceholderText('Search in this chat...');
+    const searchInput = await screen.findByPlaceholderText('Search this chat');
     fireEvent.change(searchInput, { target: { value: 'pending' } });
 
     const searchItem = await screen.findByText('Message pending clear');
@@ -352,7 +352,7 @@ describe('INB-05: Historical Message Search Isolation', () => {
     const moreMenuBtn = screen.getByTitle('Conversation options');
     fireEvent.click(moreMenuBtn);
 
-    const clearChatBtn = await screen.findByText('Clear Chat History');
+    const clearChatBtn = await screen.findByText('Clear chat history');
     fireEvent.click(clearChatBtn);
 
     // Confirm Clear Chat Modal
@@ -400,7 +400,7 @@ describe('INB-05: Historical Message Search Isolation', () => {
     const searchBtn = screen.getByTitle('Search inside this conversation');
     fireEvent.click(searchBtn);
 
-    const searchInput = await screen.findByPlaceholderText('Search in this chat...');
+    const searchInput = await screen.findByPlaceholderText('Search this chat');
     fireEvent.change(searchInput, { target: { value: 'match' } });
 
     await waitFor(() => {
@@ -424,7 +424,7 @@ describe('INB-05: Historical Message Search Isolation', () => {
     const searchBtnB = screen.getByTitle('Search inside this conversation');
     fireEvent.click(searchBtnB);
 
-    const searchInputB = await screen.findByPlaceholderText('Search in this chat...');
+    const searchInputB = await screen.findByPlaceholderText('Search this chat');
     fireEvent.change(searchInputB, { target: { value: 'match' } });
 
     await waitFor(() => {

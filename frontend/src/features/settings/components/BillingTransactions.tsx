@@ -34,7 +34,7 @@ const STATUS: Record<string, { label: string; variant: 'warning' | 'success' | '
 function Pager({ page, lastPage, onPage, label }: { page: number; lastPage: number; onPage: (p: number) => void; label: string }) {
   if (lastPage <= 1) return null;
   return (
-    <nav className="flex items-center justify-between gap-2 pt-3 text-xs text-slate-600" aria-label={label}>
+    <nav className="flex items-center justify-between gap-2 pt-3 text-xs text-ink-muted" aria-label={label}>
       <Button variant="outline" size="sm" onClick={() => onPage(page - 1)} disabled={page <= 1}>Previous</Button>
       <span>Page {page} of {lastPage}</span>
       <Button variant="outline" size="sm" onClick={() => onPage(page + 1)} disabled={page >= lastPage}>Next</Button>
@@ -102,7 +102,7 @@ export function BillingTransactions() {
       </Button>
     ) : null
   );
-  const proofMissing = (t: WalletTopUp) => (proofState[t.id] === 'error' ? <p className="text-xs text-red-700" role="status" data-testid="proof-unavailable">The proof file is not available.</p> : null);
+  const proofMissing = (t: WalletTopUp) => (proofState[t.id] === 'error' ? <p className="text-xs text-danger" role="status" data-testid="proof-unavailable">The proof file is not available.</p> : null);
 
   const rows = ledger.data?.data ?? [];
   const history = claims.data?.data ?? [];
@@ -126,7 +126,7 @@ export function BillingTransactions() {
               type="button"
               aria-pressed={view === k.key}
               onClick={() => { setView(k.key); setPage(1); }}
-              className={`text-sm px-3.5 py-2 min-h-10 rounded-full border font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/40 ${view === k.key ? 'bg-slate-900 text-white border-slate-900' : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'}`}
+              className={`text-sm px-3.5 py-2 min-h-10 rounded-full border font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/30 ${view === k.key ? 'bg-ink text-white border-ink' : 'bg-paper text-ink border-line hover:bg-counter'}`}
             >
               {k.label}
             </button>
@@ -135,19 +135,19 @@ export function BillingTransactions() {
 
         {view !== 'requests' && (
           <>
-            {ledger.isLoading && <p className="text-xs text-slate-500 flex items-center gap-2" data-testid="ledger-loading"><Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" /> Loading wallet activity…</p>}
+            {ledger.isLoading && <p className="text-xs text-ink-muted flex items-center gap-2" data-testid="ledger-loading"><Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" /> Loading wallet activity…</p>}
             {ledger.isError && (
-              <div role="status" className="flex flex-wrap items-center gap-2 text-xs text-red-700" data-testid="ledger-error">
+              <div role="status" className="flex flex-wrap items-center gap-2 text-xs text-danger" data-testid="ledger-error">
                 <span>Your wallet activity could not be loaded.</span>
                 <Button variant="outline" size="sm" onClick={() => ledger.refetch()}>Retry activity</Button>
               </div>
             )}
             {latestClaims.isError && (
-              <p role="status" className="text-xs text-amber-900" data-testid="requests-error">Your top-up requests could not be loaded, so pending top-ups may be missing from this list.</p>
+              <p role="status" className="text-xs text-warning" data-testid="requests-error">Your top-up requests could not be loaded, so pending top-ups may be missing from this list.</p>
             )}
-            {ledger.isSuccess && feed.length === 0 && <p className="text-sm text-slate-500 py-6 text-center" data-testid="ledger-empty">No wallet activity of this kind yet.</p>}
+            {ledger.isSuccess && feed.length === 0 && <p className="text-sm text-ink-muted py-6 text-center" data-testid="ledger-empty">No wallet activity of this kind yet.</p>}
             {feed.length > 0 && (
-              <ul className="divide-y divide-slate-100" aria-label="Wallet activity">
+              <ul className="divide-y divide-line" aria-label="Wallet activity">
                 {feed.map((item) => {
                   if (item.source === 'claim') {
                     const status = STATUS[item.claim.status];
@@ -157,7 +157,7 @@ export function BillingTransactions() {
                         extra={(
                           <div className="flex flex-wrap items-center gap-2 pt-1.5" data-testid="topup-row" data-status={item.claim.status}>
                             <Badge variant={status.variant} className="whitespace-nowrap">{status.label}</Badge>
-                            <span className="text-xs text-slate-500">via {METHOD_LABELS[item.claim.payment_method] ?? item.claim.payment_method}</span>
+                            <span className="text-xs text-ink-muted">via {METHOD_LABELS[item.claim.payment_method] ?? item.claim.payment_method}</span>
                             {proofButton(item.claim)}
                             {proofMissing(item.claim)}
                           </div>
@@ -184,7 +184,7 @@ export function BillingTransactions() {
               </ul>
             )}
             {olderHidden > 0 && (
-              <p className="text-xs text-slate-500" data-testid="older-requests-hint">
+              <p className="text-xs text-ink-muted" data-testid="older-requests-hint">
                 {olderHidden} older top-up request{olderHidden === 1 ? ' is' : 's are'} not shown here. See them under Top-up requests.
               </p>
             )}
@@ -194,20 +194,20 @@ export function BillingTransactions() {
 
         {view === 'requests' && (
           <>
-            {claims.isError && <p className="text-xs text-red-700" role="status">The top-up requests could not be loaded. Use Refresh on the previous page to try again.</p>}
-            {!claims.isError && claims.isSuccess && history.length === 0 && <p className="text-sm text-slate-500 py-6 text-center">No top-ups yet.</p>}
-            <ul className="divide-y divide-slate-100" aria-label="Top-up requests">
+            {claims.isError && <p className="text-xs text-danger" role="status">The top-up requests could not be loaded. Use Refresh on the previous page to try again.</p>}
+            {!claims.isError && claims.isSuccess && history.length === 0 && <p className="text-sm text-ink-muted py-6 text-center">No top-ups yet.</p>}
+            <ul className="divide-y divide-line" aria-label="Top-up requests">
               {history.map((t) => {
                 const status = STATUS[t.status] ?? { label: t.status, variant: 'secondary' as const };
                 return (
                   <li key={t.id} className="py-3 flex flex-wrap items-center justify-between gap-2 text-sm" data-testid="topup-row" data-status={t.status}>
                     <div className="min-w-0 break-words">
-                      <p className="font-medium text-slate-900" data-testid="claim-amount">{claimAmountText(t)} <span className="text-xs text-slate-500">via {METHOD_LABELS[t.payment_method] ?? t.payment_method} · {t.reference}</span></p>
-                      <p className="text-xs text-slate-500">{formatInZone(t.submitted_at, timezone)}</p>
-                      {t.status === 'rejected' && t.rejection_reason && <p className="text-xs text-red-700">{t.rejection_reason}</p>}
-                      {t.status === 'reversed' && t.reversal_reason && <p className="text-xs text-slate-600">{t.reversal_reason}</p>}
-                      {t.status === 'pending_verification' && <p className="text-xs text-slate-500">Not yet added to your wallet.</p>}
-                      {t.status === 'rejected' && <p className="text-xs text-slate-500">Not added to wallet.</p>}
+                      <p className="font-medium text-ink" data-testid="claim-amount">{claimAmountText(t)} <span className="text-xs text-ink-muted">via {METHOD_LABELS[t.payment_method] ?? t.payment_method} · {t.reference}</span></p>
+                      <p className="text-xs text-ink-muted">{formatInZone(t.submitted_at, timezone)}</p>
+                      {t.status === 'rejected' && t.rejection_reason && <p className="text-xs text-danger">{t.rejection_reason}</p>}
+                      {t.status === 'reversed' && t.reversal_reason && <p className="text-xs text-ink-muted">{t.reversal_reason}</p>}
+                      {t.status === 'pending_verification' && <p className="text-xs text-ink-muted">Not yet added to your wallet.</p>}
+                      {t.status === 'rejected' && <p className="text-xs text-ink-muted">Not added to wallet.</p>}
                       {proofMissing(t)}
                     </div>
                     <div className="flex items-center gap-2">

@@ -27,6 +27,7 @@ import { SuspendBusinessModal } from '../modals/SuspendBusinessModal';
 import { ChangePlanModal } from '../modals/ChangePlanModal';
 import { ResetWhatsAppModal } from '../modals/ResetWhatsAppModal';
 import { DeleteBusinessModal } from '../modals/DeleteBusinessModal';
+import { ConfirmModal } from '../../../components/ui/confirm-modal';
 import {
   Business,
   BusinessType,
@@ -90,10 +91,6 @@ export function BusinessesListPage() {
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedType, setSelectedType] = useState<BusinessType | 'all'>('all');
   const [selectedStatus, setSelectedStatus] = useState<string>(initialStatus);
-  const [selectedPlan, setSelectedPlan] = useState<PlanType | 'all'>('all');
-  const [selectedWhatsapp, setSelectedWhatsapp] = useState<WhatsAppStatus | 'all'>('all');
-  const [selectedAi, setSelectedAi] = useState<'all' | 'enabled' | 'disabled'>('all');
-  const [selectedOnboarding, setSelectedOnboarding] = useState<'all' | 'complete' | 'incomplete'>('all');
   const [currentPage, setCurrentPage] = useState(1);
 
   // Sync state when URL status changes (e.g. back/forward or external deep link)
@@ -128,6 +125,7 @@ export function BusinessesListPage() {
 
   // Active Action Menu Dropdown State
   const [activeMenuId, setActiveMenuId] = useState<string | null>(null);
+  const [rejectTarget, setRejectTarget] = useState<{ id: string; name: string } | null>(null);
 
   // Modal States
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
@@ -184,14 +182,7 @@ export function BusinessesListPage() {
     return [];
   }, [apiResponse]);
 
-  const isFiltered =
-    searchQuery !== '' ||
-    selectedType !== 'all' ||
-    selectedStatus !== 'all' ||
-    selectedPlan !== 'all' ||
-    selectedWhatsapp !== 'all' ||
-    selectedAi !== 'all' ||
-    selectedOnboarding !== 'all';
+  const isFiltered = searchQuery !== '' || selectedType !== 'all' || selectedStatus !== 'all';
 
   const handleStatusFilterChange = (newStatus: string) => {
     setSelectedStatus(newStatus);
@@ -219,10 +210,6 @@ export function BusinessesListPage() {
     setSearchQuery('');
     setSelectedType('all');
     setSelectedStatus('all');
-    setSelectedPlan('all');
-    setSelectedWhatsapp('all');
-    setSelectedAi('all');
-    setSelectedOnboarding('all');
     setCurrentPage(1);
     const newParams = new URLSearchParams(searchParams);
     newParams.delete('status');
@@ -310,334 +297,279 @@ export function BusinessesListPage() {
     // Updated via gateway session reset
   };
 
+  const typeLabel: Record<string, string> = { restaurant: 'Restaurant', salon: 'Salon', clinic: 'Clinic', ecommerce: 'Ecommerce', agency: 'Agency', other: 'Other' };
+  const statusLabel: Record<string, string> = {
+    pending: 'Waiting for approval', active: 'Active', trial: 'In trial', suspended: 'Suspended', expired: 'Trial expired', archived: 'Archived',
+  };
+  const activeSummary = [
+    selectedType !== 'all' ? typeLabel[selectedType] : null,
+    selectedStatus !== 'all' ? statusLabel[selectedStatus] ?? selectedStatus : null,
+    searchQuery ? `"${searchQuery}"` : null,
+  ].filter(Boolean).join(' · ');
+
   const tableColumns = [
     { key: 'business', label: 'Business' },
     { key: 'type', label: 'Type' },
     { key: 'owner', label: 'Owner' },
     { key: 'plan', label: 'Plan' },
     { key: 'whatsapp', label: 'WhatsApp' },
-    { key: 'ai', label: 'AI Bot' },
-    { key: 'last_activity', label: 'Last Activity' },
+    { key: 'ai', label: 'AI assistant' },
     { key: 'status', label: 'Status' },
-    { key: 'joined', label: 'Joined' },
+    { key: 'last_activity', label: 'Last active' },
     { key: 'actions', label: 'Actions', align: 'right' as const },
   ];
 
+  const selectClass =
+    'min-h-11 rounded-lg border border-line-strong bg-paper px-3 text-base text-ink focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/30 sm:min-h-10 sm:text-sm';
+  const menuItem = 'flex min-h-11 w-full items-center gap-2.5 rounded-lg px-3 text-left text-sm text-ink hover:bg-counter sm:min-h-10';
+  const menuDanger = 'flex min-h-11 w-full items-center gap-2.5 rounded-lg px-3 text-left text-sm text-danger hover:bg-danger-soft sm:min-h-10';
+
   return (
     <div className="space-y-6">
-      {/* Page Header */}
       <AdminHeader
         title="Businesses"
-        subtitle="Manage all businesses using OrderPilot."
+        subtitle="Every business on OrderPilot. Open one to see everything about it."
         primaryAction={
           <button
+            type="button"
             onClick={() => setIsAddModalOpen(true)}
-            className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-brand-primary hover:bg-brand-primary-hover rounded-xl shadow-xs transition-all"
+            className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-accent px-4 text-sm font-semibold text-accent-on hover:bg-accent-strong sm:min-h-10"
           >
-            <Plus className="w-4 h-4" />
-            Add Business
+            <Plus className="h-4 w-4" aria-hidden="true" />
+            Add business
           </button>
         }
       />
 
-      {/* Search & Multi-Filter Bar */}
+      {/* Only the filters the server applies: business type and status. */}
       <FilterBar
         searchQuery={searchQuery}
         onSearchChange={handleSearchChange}
-        searchPlaceholder="Search by business, owner, email, phone, ID, or WhatsApp number..."
+        searchPlaceholder="Search businesses, owners, email or phone…"
         isFiltered={isFiltered}
+        activeSummary={activeSummary}
         onClearFilters={handleClearFilters}
         filters={
           <>
-            {/* Business Type */}
-            <select
-              value={selectedType}
-              onChange={(e) => handleTypeChange(e.target.value as BusinessType | 'all')}
-              className="px-2.5 py-1 text-xs border border-brand-border rounded-lg bg-white focus:outline-none focus:ring-1 focus:ring-brand-primary font-medium text-brand-navy capitalize"
-            >
-              <option value="all">Type: All</option>
-              <option value="restaurant">Restaurant</option>
-              <option value="salon">Salon</option>
-              <option value="clinic">Clinic</option>
-              <option value="ecommerce">Ecommerce</option>
-              <option value="agency">Agency</option>
-              <option value="other">Other</option>
-            </select>
-
-            {/* Status */}
-            <select
-              value={selectedStatus}
-              onChange={(e) => handleStatusFilterChange(e.target.value)}
-              className="px-2.5 py-1 text-xs border border-brand-border rounded-lg bg-white focus:outline-none focus:ring-1 focus:ring-brand-primary font-medium text-brand-navy capitalize"
-            >
-              <option value="all">Status: All</option>
-              <option value="pending">Pending Approvals</option>
-              <option value="active">Active</option>
-              <option value="trial">Trial</option>
-              <option value="suspended">Suspended</option>
-              <option value="expired">Expired</option>
-              <option value="archived">Archived / Soft-Deleted</option>
-            </select>
-
-            {/* Plan */}
-            <select
-              value={selectedPlan}
-              onChange={(e) => setSelectedPlan(e.target.value as PlanType | 'all')}
-              className="px-2.5 py-1 text-xs border border-brand-border rounded-lg bg-white focus:outline-none focus:ring-1 focus:ring-brand-primary font-medium text-brand-navy"
-            >
-              <option value="all">Plan: All</option>
-              <option value="Starter">Starter</option>
-              <option value="Pro">Pro</option>
-              <option value="Business">Business</option>
-            </select>
-
-            {/* WhatsApp */}
-            <select
-              value={selectedWhatsapp}
-              onChange={(e) => setSelectedWhatsapp(e.target.value as WhatsAppStatus | 'all')}
-              className="px-2.5 py-1 text-xs border border-brand-border rounded-lg bg-white focus:outline-none focus:ring-1 focus:ring-brand-primary font-medium text-brand-navy capitalize"
-            >
-              <option value="all">WhatsApp: All</option>
-              <option value="connected">Connected</option>
-              <option value="disconnected">Disconnected</option>
-              <option value="setup_pending">Setup Pending</option>
-            </select>
-
-            {/* AI */}
-            <select
-              value={selectedAi}
-              onChange={(e) => setSelectedAi(e.target.value as any)}
-              className="px-2.5 py-1 text-xs border border-brand-border rounded-lg bg-white focus:outline-none focus:ring-1 focus:ring-brand-primary font-medium text-brand-navy"
-            >
-              <option value="all">AI: All</option>
-              <option value="enabled">Enabled</option>
-              <option value="disabled">Disabled</option>
-            </select>
-
-            {/* Onboarding */}
-            <select
-              value={selectedOnboarding}
-              onChange={(e) => setSelectedOnboarding(e.target.value as any)}
-              className="px-2.5 py-1 text-xs border border-brand-border rounded-lg bg-white focus:outline-none focus:ring-1 focus:ring-brand-primary font-medium text-brand-navy"
-            >
-              <option value="all">Onboarding: All</option>
-              <option value="complete">Complete</option>
-              <option value="incomplete">Incomplete</option>
-            </select>
+            <label className="flex flex-col gap-1 text-sm font-medium text-ink">
+              Type
+              <select value={selectedType} onChange={(e) => handleTypeChange(e.target.value as BusinessType | 'all')} className={selectClass}>
+                <option value="all">All types</option>
+                <option value="restaurant">Restaurant</option>
+                <option value="salon">Salon</option>
+                <option value="clinic">Clinic</option>
+                <option value="ecommerce">Ecommerce</option>
+                <option value="agency">Agency</option>
+                <option value="other">Other</option>
+              </select>
+            </label>
+            <label className="flex flex-col gap-1 text-sm font-medium text-ink">
+              Status
+              <select value={selectedStatus} onChange={(e) => handleStatusFilterChange(e.target.value)} className={selectClass}>
+                <option value="all">All statuses</option>
+                <option value="pending">Waiting for approval</option>
+                <option value="active">Active</option>
+                <option value="trial">In trial</option>
+                <option value="suspended">Suspended</option>
+                <option value="expired">Trial expired</option>
+                <option value="archived">Archived</option>
+              </select>
+            </label>
           </>
         }
       />
 
-      {/* Business Table */}
       <AdminDataTable
         columns={tableColumns}
-        isEmpty={displayBusinesses.length === 0}
+        isEmpty={!isApiLoading && displayBusinesses.length === 0}
+        emptyMessage={isFiltered ? 'No business matches these filters.' : 'No business has signed up yet.'}
         totalItems={totalItemsCount}
         currentPage={currentPage}
         totalPages={totalPages}
         onPageChange={setCurrentPage}
       >
         {displayBusinesses.map((b) => (
-          <tr key={b.id} className="hover:bg-brand-bg/50 transition-colors">
-            {/* Business Cell */}
-            <td className="px-4 py-3 font-semibold text-brand-navy">
-              <div className="flex items-center gap-3">
-                <div className="w-8 h-8 rounded-lg bg-brand-primary-light text-brand-primary-hover font-bold flex items-center justify-center text-xs shrink-0 border border-brand-primary/20">
-                  <Building className="w-4 h-4" />
-                </div>
-                <div>
-                  <div
-                    onClick={() => navigate(`/admin/businesses/${b.id}`)}
-                    className="hover:text-brand-primary hover:underline cursor-pointer font-bold"
-                  >
-                    {b.name}
-                  </div>
-                  <span className="text-[10px] font-mono text-brand-muted block font-normal">{b.id}</span>
-                </div>
-              </div>
-            </td>
-
-            {/* Type */}
-            <td className="px-4 py-3">
-              <BusinessTypeBadge type={b.type} />
-            </td>
-
-            {/* Owner */}
-            <td className="px-4 py-3 font-medium text-brand-slate">
-              <div>
-                <div>{b.ownerName}</div>
-                <div className="text-[11px] text-brand-muted font-normal">{b.email}</div>
-              </div>
-            </td>
-
-            {/* Plan */}
-            <td className="px-4 py-3 font-bold text-purple-700">{b.plan}</td>
-
-            {/* WhatsApp */}
-            <td className="px-4 py-3">
-              <StatusBadge status={b.whatsappStatus} />
-            </td>
-
-            {/* AI Bot Toggle Badge */}
+          <tr key={b.id} className="hover:bg-counter">
             <td className="px-4 py-3">
               <button
+                type="button"
+                onClick={() => navigate(`/admin/businesses/${b.id}`)}
+                className="text-left font-semibold text-ink hover:text-accent hover:underline"
+              >
+                {b.name}
+              </button>
+              <span className="block text-xs text-ink-muted">{b.slug}</span>
+            </td>
+            <td className="px-4 py-3"><BusinessTypeBadge type={b.type} /></td>
+            <td className="px-4 py-3">
+              <span className="block">{b.ownerName}</span>
+              <span className="block text-xs text-ink-muted">{b.email}</span>
+            </td>
+            <td className="px-4 py-3">{b.plan}</td>
+            <td className="px-4 py-3"><StatusBadge status={b.whatsappStatus} /></td>
+            <td className="px-4 py-3">
+              <button
+                type="button"
                 onClick={() => handleToggleAi(b.id)}
-                title="Click to toggle AI bot status"
-                className={`inline-flex px-2 py-0.5 rounded text-[11px] font-semibold border transition-all cursor-pointer hover:opacity-80 ${
-                  b.aiEnabled
-                    ? 'bg-brand-primary-light text-brand-primary-hover border-brand-primary/30'
-                    : 'bg-slate-100 text-slate-500 border-slate-200'
+                aria-pressed={b.aiEnabled}
+                aria-label={`AI assistant for ${b.name}: ${b.aiEnabled ? 'on, turn off' : 'off, turn on'}`}
+                className={`inline-flex min-h-11 items-center rounded-lg border px-3 text-sm font-medium sm:min-h-8 ${
+                  b.aiEnabled ? 'border-success/30 bg-success-soft text-success' : 'border-line bg-counter text-ink-muted'
                 }`}
               >
-                {b.aiEnabled ? 'Enabled' : 'Disabled'}
+                {b.aiEnabled ? 'On' : 'Off'}
               </button>
             </td>
-
-            {/* Last Activity */}
-            <td className="px-4 py-3 text-brand-muted">{b.lastActiveAt}</td>
-
-            {/* Status */}
             <td className="px-4 py-3">
-              <div className="flex flex-col gap-0.5 items-start">
+              <span className="inline-flex flex-col items-end gap-0.5 md:items-start">
                 <StatusBadge status={b.status} />
                 {b.trialEndsAt && (b.status === 'trial_expired' || b.status === 'trial_active') && (
-                  <span className="text-[10px] text-brand-muted font-medium">
+                  <span className="text-xs text-ink-muted">
                     {b.status === 'trial_expired' ? 'Ended ' : 'Ends '}
                     {new Date(b.trialEndsAt).toLocaleDateString()}
                   </span>
                 )}
-              </div>
+              </span>
             </td>
-
-            {/* Joined */}
-            <td className="px-4 py-3 text-brand-muted">{b.joinedAt}</td>
-
-            {/* Actions 3-dot Dropdown */}
-            <td className="px-4 py-3 text-right relative">
+            <td className="px-4 py-3 text-ink-muted">{b.lastActiveAt}</td>
+            <td className="relative px-4 py-3 text-right">
               <button
+                type="button"
                 onClick={() => setActiveMenuId(activeMenuId === b.id ? null : b.id)}
-                className="p-1.5 rounded-lg text-brand-muted hover:text-brand-navy hover:bg-brand-bg transition-colors"
+                aria-haspopup="menu"
+                aria-expanded={activeMenuId === b.id}
+                aria-label={`Actions for ${b.name}`}
+                className="inline-flex h-11 w-11 items-center justify-center rounded-lg text-ink-muted hover:bg-counter hover:text-ink sm:h-9 sm:w-9"
               >
-                <MoreVertical className="w-4 h-4" />
+                <MoreVertical className="h-4 w-4" />
               </button>
 
               {activeMenuId === b.id && (
                 <>
-                  <div className="fixed inset-0 z-10" onClick={() => setActiveMenuId(null)} />
-                  <div className="absolute right-4 top-10 z-20 bg-white border border-brand-border rounded-xl shadow-lg p-1.5 w-56 text-left space-y-1 animate-in fade-in duration-100">
+                  <div className="fixed inset-0 z-10" onClick={() => setActiveMenuId(null)} aria-hidden="true" />
+                  <div role="menu" className="absolute right-4 top-12 z-20 w-64 space-y-1 rounded-xl border border-line bg-paper p-1.5 text-left shadow-raised">
                     {b.approvalStatus === 'archived' ? (
                       <>
-                        <button
-                          onClick={() => handleRestoreBusiness(b.id)}
-                          className="w-full flex items-center gap-2 px-3 py-1.5 text-xs font-bold text-emerald-700 hover:bg-emerald-50 rounded-lg"
-                        >
-                          <RotateCcw className="w-3.5 h-3.5 text-emerald-600" />
-                          Restore Business (1-Click)
+                        <button type="button" role="menuitem" onClick={() => handleRestoreBusiness(b.id)} className={menuItem}>
+                          <RotateCcw className="h-4 w-4 text-ink-subtle" aria-hidden="true" />
+                          Restore business
                         </button>
+                        <div className="my-1 h-px bg-line" />
                         <button
+                          type="button"
+                          role="menuitem"
                           onClick={() => {
                             setActiveMenuId(null);
                             setDeleteModalTarget({ business: { id: b.id, name: b.name }, mode: 'purge' });
                           }}
-                          className="w-full flex items-center gap-2 px-3 py-1.5 text-xs font-bold text-rose-700 hover:bg-rose-50 rounded-lg"
+                          className={menuDanger}
                         >
-                          <Trash2 className="w-3.5 h-3.5 text-rose-600" />
-                          Purge Permanently
+                          <Trash2 className="h-4 w-4" aria-hidden="true" />
+                          Delete permanently…
                         </button>
                       </>
                     ) : (
                       <>
-                        {b.approvalStatus === 'pending' ? (
+                        {b.approvalStatus === 'pending' && (
                           <>
-                            <button
-                              onClick={() => handleApproveBusiness(b.id, b.requestedPlan || 'business')}
-                              className="w-full flex items-center gap-2 px-3 py-1.5 text-xs font-bold text-emerald-700 hover:bg-emerald-50 rounded-lg"
-                            >
-                              <Check className="w-3.5 h-3.5 text-emerald-600" />
-                              Approve (Free Trial)
+                            <button type="button" role="menuitem" onClick={() => handleApproveBusiness(b.id, b.requestedPlan || 'business')} className={menuItem}>
+                              <Check className="h-4 w-4 text-success" aria-hidden="true" />
+                              Approve with a free trial
                             </button>
                             <button
-                              onClick={() => handleRejectBusiness(b.id)}
-                              className="w-full flex items-center gap-2 px-3 py-1.5 text-xs font-semibold text-rose-600 hover:bg-rose-50 rounded-lg"
+                              type="button"
+                              role="menuitem"
+                              onClick={() => {
+                                setActiveMenuId(null);
+                                setRejectTarget({ id: b.id, name: b.name });
+                              }}
+                              className={menuItem}
                             >
-                              <X className="w-3.5 h-3.5 text-rose-600" />
-                              Reject Request
+                              <X className="h-4 w-4 text-ink-subtle" aria-hidden="true" />
+                              Reject sign-up…
                             </button>
-                            <div className="h-px bg-brand-border my-1" />
+                            <div className="my-1 h-px bg-line" />
                           </>
-                        ) : null}
+                        )}
 
                         <button
+                          type="button"
+                          role="menuitem"
                           onClick={() => {
                             setActiveMenuId(null);
                             navigate(`/admin/businesses/${b.id}`);
                           }}
-                          className="w-full flex items-center gap-2 px-3 py-1.5 text-xs font-semibold text-brand-navy hover:bg-brand-bg rounded-lg"
+                          className={menuItem}
                         >
-                          <Eye className="w-3.5 h-3.5 text-brand-primary" />
-                          View Business 360
+                          <Eye className="h-4 w-4 text-ink-subtle" aria-hidden="true" />
+                          Open Business 360
                         </button>
-
                         <button
-                          onClick={() => {
-                            setActiveMenuId(null);
-                            setSuspendModalTarget(b);
-                          }}
-                          className="w-full flex items-center gap-2 px-3 py-1.5 text-xs font-semibold text-brand-navy hover:bg-brand-bg rounded-lg"
-                        >
-                          <ShieldAlert className="w-3.5 h-3.5 text-rose-600" />
-                          {b.isActive ? 'Suspend Business' : 'Activate Business'}
-                        </button>
-
-                        <button type="button" disabled className="w-full flex items-center gap-2 px-3 py-1.5 text-xs font-semibold text-slate-400 rounded-lg cursor-not-allowed">
-                          <CreditCard className="w-3.5 h-3.5 text-slate-400" />
-                          Change Plan (Disabled)
-                        </button>
-
-                        <button
+                          type="button"
+                          role="menuitem"
                           onClick={() => {
                             setActiveMenuId(null);
                             navigate(`/admin/businesses/${b.id}?tab=features`);
                           }}
-                          className="w-full flex items-center gap-2 px-3 py-1.5 text-xs font-semibold text-brand-navy hover:bg-brand-bg rounded-lg"
+                          className={menuItem}
                         >
-                          <Sliders className="w-3.5 h-3.5 text-amber-600" />
-                          Feature Access Matrix
+                          <Sliders className="h-4 w-4 text-ink-subtle" aria-hidden="true" />
+                          Feature access
                         </button>
-
                         <button
+                          type="button"
+                          role="menuitem"
                           onClick={() => {
                             setActiveMenuId(null);
                             setResetWaModalTarget(b);
                           }}
-                          className="w-full flex items-center gap-2 px-3 py-1.5 text-xs font-semibold text-brand-navy hover:bg-brand-bg rounded-lg"
+                          className={menuItem}
                         >
-                          <RefreshCw className="w-3.5 h-3.5 text-blue-600" />
-                          Reset WhatsApp Connection
+                          <RefreshCw className="h-4 w-4 text-ink-subtle" aria-hidden="true" />
+                          Reset WhatsApp connection…
+                        </button>
+                        <button type="button" role="menuitem" disabled className={`${menuItem} cursor-not-allowed text-ink-subtle hover:bg-transparent`}>
+                          <CreditCard className="h-4 w-4" aria-hidden="true" />
+                          Change plan (not available)
                         </button>
 
-                        <div className="h-px bg-brand-border my-1" />
-
+                        <div className="my-1 h-px bg-line" />
+                        <p className="px-3 pt-1 text-xs font-medium text-ink-muted">Careful</p>
                         <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            setActiveMenuId(null);
+                            setSuspendModalTarget(b);
+                          }}
+                          className={b.isActive ? menuDanger : menuItem}
+                        >
+                          <ShieldAlert className="h-4 w-4" aria-hidden="true" />
+                          {b.isActive ? 'Suspend business…' : 'Activate business…'}
+                        </button>
+                        <button
+                          type="button"
+                          role="menuitem"
                           onClick={() => {
                             setActiveMenuId(null);
                             setDeleteModalTarget({ business: { id: b.id, name: b.name }, mode: 'archive' });
                           }}
-                          className="w-full flex items-center gap-2 px-3 py-1.5 text-xs font-semibold text-amber-700 hover:bg-amber-50 rounded-lg"
+                          className={menuDanger}
                         >
-                          <Archive className="w-3.5 h-3.5 text-amber-600" />
-                          Archive Entry
+                          <Archive className="h-4 w-4" aria-hidden="true" />
+                          Archive…
                         </button>
-
                         <button
+                          type="button"
+                          role="menuitem"
                           onClick={() => {
                             setActiveMenuId(null);
                             setDeleteModalTarget({ business: { id: b.id, name: b.name }, mode: 'purge' });
                           }}
-                          className="w-full flex items-center gap-2 px-3 py-1.5 text-xs font-semibold text-rose-700 hover:bg-rose-50 rounded-lg"
+                          className={menuDanger}
                         >
-                          <Trash2 className="w-3.5 h-3.5 text-rose-600" />
-                          Delete Permanently
+                          <Trash2 className="h-4 w-4" aria-hidden="true" />
+                          Delete permanently…
                         </button>
                       </>
                     )}
@@ -648,6 +580,22 @@ export function BusinessesListPage() {
           </tr>
         ))}
       </AdminDataTable>
+
+      {/* Rejecting a sign-up asks first. */}
+      <ConfirmModal
+        isOpen={!!rejectTarget}
+        onClose={() => setRejectTarget(null)}
+        onConfirm={async () => {
+          if (!rejectTarget) return;
+          const id = rejectTarget.id;
+          setRejectTarget(null);
+          await handleRejectBusiness(id);
+        }}
+        title="Reject this sign-up?"
+        description={rejectTarget ? `${rejectTarget.name} will not be able to use OrderPilot.` : ''}
+        confirmText="Reject sign-up"
+        variant="danger"
+      />
 
       {/* Add Business Modal */}
       <AddBusinessModal

@@ -7,12 +7,12 @@ import type { ActivityItem } from './activityModel';
 type Tone = 'credit' | 'debit' | 'neutral' | 'pending' | 'rejected' | 'danger';
 
 const ICON_BOX: Record<Tone, string> = {
-  credit: 'bg-emerald-50 text-[#16A34A] border-emerald-200/60',
-  debit: 'bg-slate-50 text-slate-600 border-slate-200/70',
-  neutral: 'bg-slate-50 text-slate-500 border-slate-200/70',
-  pending: 'bg-amber-50 text-amber-600 border-amber-200/70',
-  rejected: 'bg-rose-50 text-rose-500 border-rose-200/70',
-  danger: 'bg-rose-50 text-rose-600 border-rose-200/70',
+  credit: 'bg-accent-soft text-accent border-accent/30',
+  debit: 'bg-counter text-ink-muted border-line',
+  neutral: 'bg-counter text-ink-muted border-line',
+  pending: 'bg-warning-soft text-warning border-warning/30',
+  rejected: 'bg-danger-soft text-danger border-danger/30',
+  danger: 'bg-danger-soft text-danger border-danger/30',
 };
 
 /** A hold changes what is available, not the balance, so it never shows a "balance after": it says what the hold is. */
@@ -73,13 +73,13 @@ export function ActivityRow({ item, timezone, extra }: { item: ActivityItem; tim
       <li className="py-3 flex flex-wrap items-start gap-x-3 gap-y-1" data-testid="activity-topup-request" data-status={c.status}>
         <span className={`mt-0.5 shrink-0 rounded-xl border p-2 ${ICON_BOX[tone]}`} aria-hidden="true"><Icon className="w-4 h-4" /></span>
         <div className="min-w-[11rem] flex-1 break-words">
-          <p className="text-sm font-medium text-slate-900">{view.label}</p>
-          <p className="text-xs text-slate-500">{[formatInZone(item.at ? new Date(item.at).toISOString() : null, timezone), view.detail].filter(Boolean).join(' · ')}</p>
+          <p className="text-sm font-medium text-ink">{view.label}</p>
+          <p className="text-xs text-ink-muted">{[formatInZone(item.at ? new Date(item.at).toISOString() : null, timezone), view.detail].filter(Boolean).join(' · ')}</p>
           {extra}
         </div>
         <div className="text-right shrink-0 ml-auto">
-          <p className="text-sm font-semibold text-slate-500" data-testid="claim-amount">{formatPkrMinor(c.amount_minor)}</p>
-          <p className={`text-[11px] ${pending ? 'text-amber-700' : 'text-rose-600'}`} data-testid="claim-caption">{claimCaption(c)}</p>
+          <p className="text-sm font-semibold text-ink-muted" data-testid="claim-amount">{formatPkrMinor(c.amount_minor)}</p>
+          <p className={`text-[11px] ${pending ? 'text-warning' : 'text-danger'}`} data-testid="claim-caption">{claimCaption(c)}</p>
         </div>
       </li>
     );
@@ -95,13 +95,13 @@ export function ActivityRow({ item, timezone, extra }: { item: ActivityItem; tim
     <li className="py-3 flex flex-wrap items-start gap-x-3 gap-y-1" data-testid="ledger-row" data-type={row.type}>
       <span className={`mt-0.5 shrink-0 rounded-xl border p-2 ${ICON_BOX[tone]}`} aria-hidden="true"><Icon className="w-4 h-4" /></span>
       <div className="min-w-[11rem] flex-1 break-words">
-        <p className="text-sm font-medium text-slate-900">{view.label}</p>
-        <p className="text-xs text-slate-500">{[formatInZone(row.created_at, timezone), view.detail].filter(Boolean).join(' · ')}</p>
+        <p className="text-sm font-medium text-ink">{view.label}</p>
+        <p className="text-xs text-ink-muted">{[formatInZone(row.created_at, timezone), view.detail].filter(Boolean).join(' · ')}</p>
         {extra}
       </div>
       <div className="text-right shrink-0 ml-auto">
-        <p className={`text-sm font-semibold tabular-nums ${view.balanceDelta > 0 ? 'text-emerald-700' : view.balanceDelta < 0 ? 'text-slate-900' : 'text-slate-500'}`} data-testid="ledger-amount">{amount}</p>
-        <p className="text-[11px] text-slate-400" data-testid="ledger-caption">{rowCaption(row)}</p>
+        <p className={`text-sm font-semibold tabular-nums ${view.balanceDelta > 0 ? 'text-accent-strong' : view.balanceDelta < 0 ? 'text-ink' : 'text-ink-muted'}`} data-testid="ledger-amount">{amount}</p>
+        <p className="text-[11px] text-ink-subtle" data-testid="ledger-caption">{rowCaption(row)}</p>
       </div>
     </li>
   );

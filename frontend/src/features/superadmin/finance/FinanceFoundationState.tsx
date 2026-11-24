@@ -12,17 +12,17 @@ interface FinanceFoundationStateProps {
 
 export function FinanceFoundationState({ title, description, actions, children }: FinanceFoundationStateProps) {
   return (
-    <Card className="border-slate-200/80 shadow-none">
+    <Card className="border-line shadow-none">
       <CardHeader className="space-y-1.5 pb-3">
-        <CardTitle className="text-base text-slate-900">{title}</CardTitle>
-        <CardDescription className="max-w-2xl text-sm leading-6 text-slate-600">{description}</CardDescription>
+        <CardTitle className="text-base text-ink">{title}</CardTitle>
+        <CardDescription className="max-w-2xl text-sm leading-6 text-ink-muted">{description}</CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        {children && <div className="text-xs text-slate-500">{children}</div>}
+        {children && <div className="text-xs text-ink-muted">{children}</div>}
         {actions && (
           <div className="flex flex-wrap gap-2">
             {actions.map((action) => (
-              <Button key={action.label} type="button" variant="outline" size="sm" onClick={action.onClick} className="border-slate-200 text-slate-700">
+              <Button key={action.label} type="button" variant="outline" size="sm" onClick={action.onClick} className="border-line text-ink">
                 {action.label} <ArrowUpRight className="ml-1.5 h-3.5 w-3.5" />
               </Button>
             ))}

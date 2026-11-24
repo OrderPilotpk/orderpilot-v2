@@ -123,7 +123,7 @@ describe('INB-04: Prevent Wrong-Customer Message Draft Restoration', () => {
     // Verify Customer A is active
     const elementsA = await screen.findAllByText('Customer A');
     expect(elementsA.length).toBeGreaterThan(0);
-    const input = (await screen.findByPlaceholderText('Type your message...')) as HTMLInputElement;
+    const input = (await screen.findByPlaceholderText('Type a reply')) as HTMLInputElement;
 
     // Type message for Customer A
     fireEvent.change(input, { target: { value: 'Important quote Rs 1500 for A' } });
@@ -159,7 +159,7 @@ describe('INB-04: Prevent Wrong-Customer Message Draft Restoration', () => {
     // Verify Customer A is active
     const elementsA = await screen.findAllByText('Customer A');
     expect(elementsA.length).toBeGreaterThan(0);
-    const input = (await screen.findByPlaceholderText('Type your message...')) as HTMLInputElement;
+    const input = (await screen.findByPlaceholderText('Type a reply')) as HTMLInputElement;
 
     // Type message in Customer A
     fireEvent.change(input, { target: { value: 'Confidential deal for Customer A' } });
@@ -244,7 +244,7 @@ describe('INB-04: Prevent Wrong-Customer Message Draft Restoration', () => {
 
     const elementsA = await screen.findAllByText('Customer A');
     expect(elementsA.length).toBeGreaterThan(0);
-    const input = (await screen.findByPlaceholderText('Type your message...')) as HTMLInputElement;
+    const input = (await screen.findByPlaceholderText('Type a reply')) as HTMLInputElement;
 
     // Type and send in Customer A
     fireEvent.change(input, { target: { value: 'Old message for A' } });
@@ -285,7 +285,7 @@ describe('INB-04: Prevent Wrong-Customer Message Draft Restoration', () => {
 
     const elementsA = await screen.findAllByText('Customer A');
     expect(elementsA.length).toBeGreaterThan(0);
-    const input = (await screen.findByPlaceholderText('Type your message...')) as HTMLInputElement;
+    const input = (await screen.findByPlaceholderText('Type a reply')) as HTMLInputElement;
 
     // Type and send in Customer A
     fireEvent.change(input, { target: { value: 'Successful message for A' } });
@@ -324,7 +324,7 @@ describe('INB-04: Prevent Wrong-Customer Message Draft Restoration', () => {
 
     const elementsA = await screen.findAllByText('Customer A');
     expect(elementsA.length).toBeGreaterThan(0);
-    const input = (await screen.findByPlaceholderText('Type your message...')) as HTMLInputElement;
+    const input = (await screen.findByPlaceholderText('Type a reply')) as HTMLInputElement;
 
     // Type and send in Customer A
     fireEvent.change(input, { target: { value: 'Retryable order update for Customer A' } });
@@ -399,7 +399,7 @@ describe('INB-04: Prevent Wrong-Customer Message Draft Restoration', () => {
 
     const elementsA = await screen.findAllByText('Customer A');
     expect(elementsA.length).toBeGreaterThan(0);
-    const input = (await screen.findByPlaceholderText('Type your message...')) as HTMLInputElement;
+    const input = (await screen.findByPlaceholderText('Type a reply')) as HTMLInputElement;
 
     // Send first message
     fireEvent.change(input, { target: { value: 'Older failed message for A' } });
@@ -450,7 +450,7 @@ describe('INB-04: Prevent Wrong-Customer Message Draft Restoration', () => {
 
     const elementsA = await screen.findAllByText('Customer A');
     expect(elementsA.length).toBeGreaterThan(0);
-    const input = (await screen.findByPlaceholderText('Type your message...')) as HTMLInputElement;
+    const input = (await screen.findByPlaceholderText('Type a reply')) as HTMLInputElement;
 
     // Send message that will fail
     fireEvent.change(input, { target: { value: 'Original important message for A' } });
@@ -535,7 +535,7 @@ describe('INB-04: Prevent Wrong-Customer Message Draft Restoration', () => {
 
     const elementsA = await screen.findAllByText('Customer A');
     expect(elementsA.length).toBeGreaterThan(0);
-    const input = (await screen.findByPlaceholderText('Type your message...')) as HTMLInputElement;
+    const input = (await screen.findByPlaceholderText('Type a reply')) as HTMLInputElement;
 
     // Send in Customer A and type newer draft
     fireEvent.change(input, { target: { value: 'Secret quote for Customer A' } });
@@ -576,7 +576,7 @@ describe('INB-04: Prevent Wrong-Customer Message Draft Restoration', () => {
 
     const elementsA = await screen.findAllByText('Customer A');
     expect(elementsA.length).toBeGreaterThan(0);
-    const input = (await screen.findByPlaceholderText('Type your message...')) as HTMLInputElement;
+    const input = (await screen.findByPlaceholderText('Type a reply')) as HTMLInputElement;
 
     // Send single message
     fireEvent.change(input, { target: { value: 'Single failed message' } });
@@ -618,7 +618,7 @@ describe('INB-04: Prevent Wrong-Customer Message Draft Restoration', () => {
 
     const elementsA = await screen.findAllByText('Customer A');
     expect(elementsA.length).toBeGreaterThan(0);
-    const input = (await screen.findByPlaceholderText('Type your message...')) as HTMLInputElement;
+    const input = (await screen.findByPlaceholderText('Type a reply')) as HTMLInputElement;
 
     // Send message 1 in A
     fireEvent.change(input, { target: { value: 'M1 failed for A' } });
@@ -686,7 +686,7 @@ describe('INB-04: Prevent Wrong-Customer Message Draft Restoration', () => {
 
     const elementsA = await screen.findAllByText('Customer A');
     expect(elementsA.length).toBeGreaterThan(0);
-    const input = (await screen.findByPlaceholderText('Type your message...')) as HTMLInputElement;
+    const input = (await screen.findByPlaceholderText('Type a reply')) as HTMLInputElement;
 
     fireEvent.change(input, { target: { value: 'Old message to dismiss' } });
     fireEvent.click(screen.getByRole('button', { name: /send/i }));

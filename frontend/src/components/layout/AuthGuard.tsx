@@ -147,8 +147,8 @@ export function AuthGuard({ children }: AuthGuardProps) {
   if (workspaceStatus === 'error') {
     return (
       <div className="min-h-screen flex items-center justify-center bg-brand-bg p-4">
-        <div className="max-w-md w-full bg-white rounded-2xl border border-red-200 p-6 shadow-sm text-center space-y-4">
-          <div className="w-12 h-12 bg-red-50 text-red-600 rounded-full flex items-center justify-center mx-auto text-xl font-bold">
+        <div className="max-w-md w-full bg-paper rounded-2xl border border-danger/30 p-6 shadow-sm text-center space-y-4">
+          <div className="w-12 h-12 bg-danger-soft text-danger rounded-full flex items-center justify-center mx-auto text-xl font-bold">
             !
           </div>
           <div>

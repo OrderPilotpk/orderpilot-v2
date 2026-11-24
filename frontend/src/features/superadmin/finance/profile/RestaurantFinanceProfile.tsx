@@ -30,8 +30,8 @@ function ProfileSection({ id, title, purpose, children }: { id: ProfileAnchor; t
   return (
     <section id={id} aria-labelledby={`profile-${id}`} className="scroll-mt-24 space-y-3" data-testid={`profile-${id}`}>
       <div>
-        <h3 id={`profile-${id}`} className="text-lg font-bold text-slate-900">{title}</h3>
-        <p className="text-sm text-slate-500">{purpose}</p>
+        <h3 id={`profile-${id}`} className="text-lg font-bold text-ink">{title}</h3>
+        <p className="text-sm text-ink-muted">{purpose}</p>
       </div>
       {children}
     </section>
@@ -42,12 +42,12 @@ function ProfileSection({ id, title, purpose, children }: { id: ProfileAnchor; t
 function Disclosure({ title, hint, defaultOpen = false, testId, children }: { title: string; hint?: string; defaultOpen?: boolean; testId: string; children: ReactNode }) {
   const [open, setOpen] = useState(defaultOpen);
   return (
-    <div className="rounded-xl border border-slate-200 bg-white" data-testid={testId}>
+    <div className="rounded-xl border border-line bg-paper" data-testid={testId}>
       <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="flex w-full items-center justify-between gap-3 px-4 py-3 text-left">
-        <span><span className="text-sm font-semibold text-slate-900">{title}</span>{hint && <span className="ml-2 text-xs text-slate-500">{hint}</span>}</span>
-        <span className="text-xs font-medium text-emerald-700">{open ? 'Hide' : 'Show'}</span>
+        <span><span className="text-sm font-semibold text-ink">{title}</span>{hint && <span className="ml-2 text-xs text-ink-muted">{hint}</span>}</span>
+        <span className="text-xs font-medium text-accent-strong">{open ? 'Hide' : 'Show'}</span>
       </button>
-      {open && <div className="border-t border-slate-100 p-4">{children}</div>}
+      {open && <div className="border-t border-line p-4">{children}</div>}
     </div>
   );
 }
@@ -59,30 +59,30 @@ const capText = (v: PricingVersion) => (v.maximum_fee_minor === null ? 'No cap' 
 function PricingHistory({ versions, currentId }: { versions: PricingVersion[]; currentId: string | null }) {
   const sorted = useMemo(() => [...versions].sort((a, b) => b.version - a.version), [versions]);
   return (
-    <div className="rounded-xl border border-slate-200 bg-white p-4" data-testid="pricing-history">
-      <h4 className="text-sm font-semibold text-slate-900">Pricing versions for this restaurant</h4>
-      <p className="mb-3 text-xs text-slate-500">Earlier orders keep the terms they were created under. Changing a rate only affects orders created after its start.</p>
+    <div className="rounded-xl border border-line bg-paper p-4" data-testid="pricing-history">
+      <h4 className="text-sm font-semibold text-ink">Pricing versions for this restaurant</h4>
+      <p className="mb-3 text-xs text-ink-muted">Earlier orders keep the terms they were created under. Changing a rate only affects orders created after its start.</p>
       {sorted.length === 0 ? (
-        <p className="text-sm text-slate-500" data-testid="pricing-history-empty">No restaurant-specific version is stored. The platform terms apply and are stored at the restaurant's first order.</p>
+        <p className="text-sm text-ink-muted" data-testid="pricing-history-empty">No restaurant-specific version is stored. The platform terms apply and are stored at the restaurant's first order.</p>
       ) : (
         <div className="overflow-x-auto">
           <table className="w-full min-w-[34rem] text-left text-xs">
-            <thead className="border-b border-slate-200 text-slate-500">
+            <thead className="border-b border-line text-ink-muted">
               <tr><th className="py-2 pr-3">Version</th><th className="pr-3">Rate</th><th className="pr-3">Maximum per order</th><th className="pr-3">Charged on</th><th className="pr-3">Starts</th><th className="pr-3">Ends</th><th>Status</th></tr>
             </thead>
-            <tbody className="divide-y divide-slate-100">
+            <tbody className="divide-y divide-line">
               {sorted.map((v) => {
                 const isCurrent = currentId === v.id;
                 const scheduled = !isCurrent && new Date(v.effective_from).getTime() > Date.now();
                 return (
                   <tr key={v.id} data-testid="pricing-version-row">
-                    <td className="py-2 pr-3 font-bold text-slate-900">v{v.version}</td>
-                    <td className="pr-3 font-semibold text-emerald-700">{v.percent}</td>
-                    <td className="pr-3 text-slate-700">{capText(v)}</td>
-                    <td className="pr-3 text-slate-600">{[...v.eligible_value_components].sort().join(' + ') || '—'}</td>
-                    <td className="pr-3 text-slate-600">{when(v.effective_from)}</td>
-                    <td className="pr-3 text-slate-600">{v.effective_until ? when(v.effective_until) : isCurrent ? 'No end date' : '—'}</td>
-                    <td>{isCurrent ? <Badge variant="outline" className="border-emerald-300 bg-emerald-50 text-[10px] text-emerald-700">In force</Badge> : scheduled ? <Badge variant="outline" className="border-sky-300 bg-sky-50 text-[10px] text-sky-700">Scheduled</Badge> : <Badge variant="outline" className="text-[10px] text-slate-500">Replaced</Badge>}</td>
+                    <td className="py-2 pr-3 font-bold text-ink">v{v.version}</td>
+                    <td className="pr-3 font-semibold text-accent-strong">{v.percent}</td>
+                    <td className="pr-3 text-ink">{capText(v)}</td>
+                    <td className="pr-3 text-ink-muted">{[...v.eligible_value_components].sort().join(' + ') || '—'}</td>
+                    <td className="pr-3 text-ink-muted">{when(v.effective_from)}</td>
+                    <td className="pr-3 text-ink-muted">{v.effective_until ? when(v.effective_until) : isCurrent ? 'No end date' : '—'}</td>
+                    <td>{isCurrent ? <Badge variant="outline" className="border-accent/30 bg-accent-soft text-xs text-accent-strong">In force</Badge> : scheduled ? <Badge variant="outline" className="border-sky-300 bg-sky-50 text-xs text-sky-700">Scheduled</Badge> : <Badge variant="outline" className="text-xs text-ink-muted">Replaced</Badge>}</td>
                   </tr>
                 );
               })}
@@ -120,22 +120,22 @@ function PeriodBar({ label }: { label: string }) {
   return (
     <div className="space-y-2" role="group" aria-label="Activity period">
       <div className="flex flex-wrap items-center gap-2 text-xs">
-        <span className="font-semibold text-slate-700">Period:</span>
-        <span className="font-medium text-slate-900" data-testid="restaurant-billing-period-label">{label}</span>
+        <span className="font-semibold text-ink">Period:</span>
+        <span className="font-medium text-ink" data-testid="restaurant-billing-period-label">{label}</span>
         {(['current', 'previous', 'custom'] as const).map((p) => (
-          <Button key={p} type="button" size="sm" variant={period === p ? 'default' : 'outline'} onClick={() => (p === 'custom' ? apply('custom', start, end) : apply(p))} className="h-7 text-xs">
+          <Button key={p} type="button" size="sm" variant={period === p ? 'default' : 'outline'} onClick={() => (p === 'custom' ? apply('custom', start, end) : apply(p))} className="min-h-11 sm:min-h-0 sm:h-7 text-xs">
             {p === 'current' ? 'Current Month' : p === 'previous' ? 'Previous Month' : 'Custom Range'}
           </Button>
         ))}
       </div>
       {period === 'custom' && (
         <div className="flex flex-wrap items-center gap-2 text-xs" data-testid="restaurant-billing-custom-range">
-          <input type="date" aria-label="Period start date" value={start} onChange={(e) => setStart(e.target.value)} className="h-8 rounded-md border border-slate-200 px-2" />
-          <span className="text-slate-400">to</span>
-          <input type="date" aria-label="Period end date" value={end} onChange={(e) => setEnd(e.target.value)} className="h-8 rounded-md border border-slate-200 px-2" />
-          <Button type="button" size="sm" onClick={applyCustom} className="h-8 text-xs">Apply Range</Button>
-          <Button type="button" size="sm" variant="ghost" onClick={() => { setStart(''); setEnd(''); apply('current'); }} className="h-8 text-xs text-slate-500">Reset</Button>
-          {error && <span className="text-rose-600" role="alert">{error}</span>}
+          <input type="date" aria-label="Period start date" value={start} onChange={(e) => setStart(e.target.value)} className="min-h-11 sm:min-h-0 sm:h-8 rounded-md border border-line px-2" />
+          <span className="text-ink-subtle">to</span>
+          <input type="date" aria-label="Period end date" value={end} onChange={(e) => setEnd(e.target.value)} className="min-h-11 sm:min-h-0 sm:h-8 rounded-md border border-line px-2" />
+          <Button type="button" size="sm" onClick={applyCustom} className="min-h-11 sm:min-h-0 sm:h-8 text-xs">Apply Range</Button>
+          <Button type="button" size="sm" variant="ghost" onClick={() => { setStart(''); setEnd(''); apply('current'); }} className="min-h-11 sm:min-h-0 sm:h-8 text-xs text-ink-muted">Reset</Button>
+          {error && <span className="text-danger" role="alert">{error}</span>}
         </div>
       )}
     </div>
@@ -179,7 +179,7 @@ export function RestaurantFinanceProfile({ businessId }: { businessId: string })
   }
   if (businessQuery.isError || !data) {
     return (
-      <div className="rounded-xl border border-rose-200 bg-rose-50 p-6 text-center text-rose-700" data-testid="profile-error">
+      <div className="rounded-xl border border-danger/30 bg-danger-soft p-6 text-center text-danger" data-testid="profile-error">
         <AlertCircle className="mx-auto mb-2 h-8 w-8" />
         <p className="font-semibold">This restaurant's billing profile could not be loaded.</p>
         <Button variant="outline" size="sm" onClick={() => businessQuery.refetch()} className="mt-3"><RefreshCw className="mr-2 h-4 w-4" /> Retry</Button>
@@ -189,13 +189,13 @@ export function RestaurantFinanceProfile({ businessId }: { businessId: string })
 
   const identity = (
     <header className="space-y-3">
-      <Link to="/admin/finance?section=restaurants" className="inline-flex items-center gap-1 text-sm font-medium text-emerald-700 hover:underline" data-testid="back-to-restaurants">
+      <Link to="/admin/finance?section=restaurants" className="inline-flex items-center gap-1 text-sm font-medium text-accent-strong hover:underline" data-testid="back-to-restaurants">
         <ArrowLeft className="h-4 w-4" aria-hidden="true" /> All restaurants
       </Link>
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
-          <h2 className="text-2xl font-bold text-slate-900" data-testid="profile-name">{data.business.name}</h2>
-          <p className="font-mono text-xs text-slate-500">{data.business.slug}</p>
+          <h2 className="text-2xl font-bold text-ink" data-testid="profile-name">{data.business.name}</h2>
+          <p className="font-mono text-xs text-ink-muted">{data.business.slug}</p>
         </div>
         {wallet && <BillingModeBadge mode={wallet.billing_mode} />}
       </div>
@@ -215,7 +215,7 @@ export function RestaurantFinanceProfile({ businessId }: { businessId: string })
     return (
       <div className="space-y-4" data-testid="restaurant-profile">
         {identity}
-        <p className="rounded-xl border border-slate-200 bg-white p-4 text-sm text-slate-700" data-testid="weekly-billing-retired">
+        <p className="rounded-xl border border-line bg-paper p-4 text-sm text-ink" data-testid="weekly-billing-retired">
           Weekly billing has been retired. This restaurant is not on pay-as-you-go, so there is no wallet, pricing or billing control to show here.
         </p>
       </div>
@@ -234,13 +234,13 @@ export function RestaurantFinanceProfile({ businessId }: { businessId: string })
   return (
     <div className="space-y-8" data-testid="restaurant-profile">
       <header className="space-y-3">
-        <Link to="/admin/finance?section=restaurants" className="inline-flex items-center gap-1 text-sm font-medium text-emerald-700 hover:underline" data-testid="back-to-restaurants">
+        <Link to="/admin/finance?section=restaurants" className="inline-flex items-center gap-1 text-sm font-medium text-accent-strong hover:underline" data-testid="back-to-restaurants">
           <ArrowLeft className="h-4 w-4" aria-hidden="true" /> All restaurants
         </Link>
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0">
-            <h2 className="text-2xl font-bold text-slate-900" data-testid="profile-name">{data.business.name}</h2>
-            <p className="font-mono text-xs text-slate-500">{data.business.slug}</p>
+            <h2 className="text-2xl font-bold text-ink" data-testid="profile-name">{data.business.name}</h2>
+            <p className="font-mono text-xs text-ink-muted">{data.business.slug}</p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <BillingModeBadge mode={wallet.billing_mode} />
@@ -249,14 +249,14 @@ export function RestaurantFinanceProfile({ businessId }: { businessId: string })
                 Free Trial · {freeTrial.days_remaining ?? 0} {freeTrial.days_remaining === 1 ? 'day' : 'days'} left
               </Badge>
             )}
-            <Badge variant="outline" className={data.billing_status === 'active' ? 'border-emerald-300 bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-600'}>
+            <Badge variant="outline" className={data.billing_status === 'active' ? 'border-accent/30 bg-accent-soft text-accent-strong' : 'bg-counter text-ink-muted'}>
               {data.billing_status === 'active' ? 'Billing active' : 'Billing paused'}
             </Badge>
           </div>
         </div>
-        <nav aria-label="On this page" className="sticky top-0 z-10 -mx-1 flex gap-1 overflow-x-auto bg-slate-50/95 px-1 py-2 backdrop-blur" data-testid="profile-anchors">
+        <nav aria-label="On this page" className="sticky top-0 z-10 -mx-1 flex gap-1 overflow-x-auto bg-counter px-1 py-2 backdrop-blur" data-testid="profile-anchors">
           {ANCHORS.map((a) => (
-            <a key={a.id} href={`#${a.id}`} className="whitespace-nowrap rounded-md px-3 py-1.5 text-sm font-medium text-slate-600 hover:bg-slate-100 hover:text-slate-900">{a.label}</a>
+            <a key={a.id} href={`#${a.id}`} className="whitespace-nowrap rounded-md px-3 py-1.5 text-sm font-medium text-ink-muted hover:bg-counter hover:text-ink">{a.label}</a>
           ))}
         </nav>
       </header>

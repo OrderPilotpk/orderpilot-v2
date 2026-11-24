@@ -82,23 +82,24 @@ describe('TableRequestsPanel', () => {
 
     // Heading and badge
     await waitFor(() => {
-      expect(screen.getByText('Table & Order Requests')).toBeTruthy();
+      expect(screen.getByText('Table and order requests')).toBeTruthy();
     });
     expect(screen.getByText('3')).toBeTruthy();
 
     // Table service item
-    expect(screen.getByText('TABLE 07')).toBeTruthy();
+    expect(screen.getAllByText('Table 07').length).toBe(3);
     expect(screen.getByText('Waiter requested')).toBeTruthy();
     expect(screen.getByText('water cutlery')).toBeTruthy();
 
     // Change request item
-    expect(screen.getByText(/TABLE 07 • OP-1042/)).toBeTruthy();
+    const rows = screen.getAllByTestId('order-request-row');
+    expect(rows[0].textContent).toContain('Table 07 · OP-1042');
     expect(screen.getByText('Customer change request')).toBeTruthy();
     expect(screen.getByText('“Please remove the Coke if possible.”')).toBeTruthy();
     expect(screen.getByText('Preparing')).toBeTruthy();
 
     // Cancel request item
-    expect(screen.getByText(/TABLE 07 • OP-1048/)).toBeTruthy();
+    expect(rows[1].textContent).toContain('Table 07 · OP-1048');
     expect(screen.getByText('Cancellation requested')).toBeTruthy();
     expect(screen.getByText('Ordered by mistake')).toBeTruthy();
     expect(screen.getByText('New')).toBeTruthy();
@@ -163,7 +164,7 @@ describe('TableRequestsPanel', () => {
     expect(screen.getByRole('heading', { name: 'Reject customer request' })).toBeTruthy();
 
     // Submit without reason -> validation blocked
-    const modalRejectBtn = screen.getByRole('button', { name: 'Reject Request' });
+    const modalRejectBtn = screen.getByRole('button', { name: 'Reject request' });
     fireEvent.click(modalRejectBtn);
     expect(mockOrderApi.reject).not.toHaveBeenCalled();
     expect(screen.getByText(/Please provide a rejection reason/i)).toBeTruthy();
@@ -171,7 +172,7 @@ describe('TableRequestsPanel', () => {
     // Enter valid rejection reason and submit
     const textarea = screen.getByPlaceholderText(/Order is already being prepared/i);
     fireEvent.change(textarea, { target: { value: 'Order is already in preparation.' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Reject Request' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Reject request' }));
 
     await waitFor(() => {
       expect(mockOrderApi.reject).toHaveBeenCalledWith(

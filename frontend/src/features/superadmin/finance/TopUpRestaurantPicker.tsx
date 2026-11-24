@@ -24,9 +24,9 @@ export function TopUpRestaurantPicker({ selectedId, selectedName, onPick }: { se
 
   if (selectedId) {
     return (
-      <div className="flex items-center gap-1 rounded-xl border bg-slate-50 px-3 py-1.5 text-sm" data-testid="topups-picked-restaurant">
+      <div className="flex items-center gap-1 rounded-xl border bg-counter px-3 py-1.5 text-sm" data-testid="topups-picked-restaurant">
         <span className="max-w-48 truncate" title={selectedId}>{selectedName ?? pickedName ?? 'Selected restaurant'}</span>
-        <button type="button" aria-label="Clear restaurant filter" onClick={() => onPick(undefined)} className="rounded p-0.5 text-slate-500 hover:bg-slate-200"><X className="h-3.5 w-3.5" /></button>
+        <button type="button" aria-label="Clear restaurant filter" onClick={() => onPick(undefined)} className="rounded p-0.5 text-ink-muted hover:bg-slate-200"><X className="h-3.5 w-3.5" /></button>
       </div>
     );
   }
@@ -35,13 +35,13 @@ export function TopUpRestaurantPicker({ selectedId, selectedName, onPick }: { se
     <div className="relative min-w-44">
       <Input aria-label="Filter by restaurant" value={text} onChange={(event) => setText(event.target.value)} placeholder="Restaurant…" autoComplete="off" />
       {enabled && (
-        <ul className="absolute z-20 mt-1 max-h-60 w-64 max-w-[85vw] overflow-auto rounded-xl border bg-white p-1 text-sm shadow-lg" role="listbox" aria-label="Matching restaurants" data-testid="topups-restaurant-results">
-          {q.isLoading || debounced !== text.trim() ? <li className="flex items-center gap-2 p-2 text-slate-500"><Loader2 className="h-4 w-4 animate-spin" /> Searching…</li>
-            : q.isError ? <li className="p-2 text-rose-700">Restaurants could not be searched.</li>
-              : results.length === 0 ? <li className="p-2 text-slate-500">No restaurant matches.</li>
+        <ul className="absolute z-20 mt-1 max-h-60 w-64 max-w-[85vw] overflow-auto rounded-xl border bg-paper p-1 text-sm shadow-lg" role="listbox" aria-label="Matching restaurants" data-testid="topups-restaurant-results">
+          {q.isLoading || debounced !== text.trim() ? <li className="flex items-center gap-2 p-2 text-ink-muted"><Loader2 className="h-4 w-4 animate-spin" /> Searching…</li>
+            : q.isError ? <li className="p-2 text-danger">Restaurants could not be searched.</li>
+              : results.length === 0 ? <li className="p-2 text-ink-muted">No restaurant matches.</li>
                 : results.map((b) => (
                   <li key={b.id} role="option" aria-selected={false}>
-                    <button type="button" className="w-full rounded-lg px-2 py-1.5 text-left hover:bg-slate-100" onClick={() => { setPickedName(b.name); onPick(b.id); setText(''); setDebounced(''); }}>{b.name}</button>
+                    <button type="button" className="w-full rounded-lg px-2 py-1.5 text-left hover:bg-counter" onClick={() => { setPickedName(b.name); onPick(b.id); setText(''); setDebounced(''); }}>{b.name}</button>
                   </li>
                 ))}
         </ul>

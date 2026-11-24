@@ -3,7 +3,6 @@ import { useNavigate } from 'react-router-dom';
 import { toast } from 'sonner';
 import { useKnowledge } from '../../hooks/useKnowledge';
 import { Button } from '../../components/ui/button';
-import { Card, CardTitle } from '../../components/ui/card';
 import { ConfirmModal } from '../../components/ui/confirm-modal';
 import { Input } from '../../components/ui/input';
 import {
@@ -12,29 +11,23 @@ import {
   DialogHeader,
   DialogTitle,
 } from '../../components/ui/dialog';
-import {
-  Plus,
-  HelpCircle,
-  Trash2,
-  Globe,
-  RefreshCw,
-  Store,
-  Clock,
-  MapPin,
-  DollarSign,
-  CreditCard,
-  Check,
-  Edit2,
-  Phone,
-  Mail,
-  Info,
-} from 'lucide-react';
+import { Plus, Trash2, RefreshCw, Edit2 } from 'lucide-react';
 
 import { useWorkspaceStore } from '../../store/workspace.store';
 import { workspaceApi } from '../../api/workspace.api';
 import { FAQItem } from '../../types';
 import { format12HourTime } from '../../lib/utils';
 import { DeliveryZonesManager } from '../settings/components/DeliveryZonesManager';
+
+const sectionClass = 'space-y-4 rounded-xl border border-line bg-paper p-5';
+const sectionHeadClass = 'flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between';
+const labelClass = 'mb-1.5 block text-sm font-medium text-ink';
+const fieldClass =
+  'w-full rounded-lg border border-line-strong bg-paper px-3 text-base text-ink placeholder:text-ink-subtle focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/30 disabled:cursor-not-allowed disabled:bg-counter';
+const iconButtonClass =
+  'inline-flex h-11 w-11 items-center justify-center rounded-lg text-ink-muted hover:bg-counter hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent';
+const linkButtonClass =
+  'inline-flex min-h-[44px] items-center rounded text-sm font-medium text-accent hover:text-accent-strong hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent';
 
 export function KnowledgePage() {
   const navigate = useNavigate();
@@ -122,14 +115,14 @@ export function KnowledgePage() {
     setBizError(null);
 
     if (editDeliveryFee === '' || editDeliveryFee === null || editDeliveryFee === undefined) {
-      setBizError('Default delivery fee is required.');
-      toast.error('Default delivery fee is required.');
+      setBizError('Enter a delivery fee. Use 0 for free delivery.');
+      toast.error('Enter a delivery fee. Use 0 for free delivery.');
       return;
     }
     const parsedDeliveryFee = Number(editDeliveryFee);
     if (isNaN(parsedDeliveryFee) || parsedDeliveryFee < 0) {
-      setBizError('Default delivery fee must be a valid non-negative number.');
-      toast.error('Default delivery fee must be a valid non-negative number.');
+      setBizError('Enter a delivery fee of 0 or more.');
+      toast.error('Enter a delivery fee of 0 or more.');
       return;
     }
 
@@ -137,8 +130,8 @@ export function KnowledgePage() {
     if (editMinOrder !== '' && editMinOrder !== null && editMinOrder !== undefined) {
       const numMin = Number(editMinOrder);
       if (isNaN(numMin) || numMin < 0) {
-        setBizError('Default minimum order must be a valid non-negative number.');
-        toast.error('Default minimum order must be a valid non-negative number.');
+        setBizError('Enter a minimum order of 0 or more, or leave it empty.');
+        toast.error('Enter a minimum order of 0 or more, or leave it empty.');
         return;
       }
       parsedMinOrder = numMin;
@@ -159,10 +152,10 @@ export function KnowledgePage() {
     try {
       const updated = await workspaceApi.updateWorkspace(payload);
       setWorkspace(updated);
-      toast.success('Business information updated successfully.');
+      toast.success('Business details saved.');
       setBizModalOpen(false);
     } catch (err: any) {
-      const errMessage = err?.message || 'Failed to update business information. Please try again.';
+      const errMessage = err?.message || 'The business details were not saved. Try again.';
       setBizError(errMessage);
       toast.error(errMessage);
     } finally {
@@ -225,49 +218,34 @@ export function KnowledgePage() {
   };
 
   const renderStatusBadge = (status?: string) => {
+    const base = 'inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium';
     switch (status) {
       case 'processing':
       case 'indexing':
         return (
-          <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-blue-600 px-2 py-0.5 rounded-full bg-blue-50 border border-blue-200">
-            <RefreshCw className="w-3 h-3 animate-spin" />
-            Processing
+          <span className={`${base} bg-counter text-ink`}>
+            <RefreshCw className="h-3 w-3 animate-spin motion-reduce:animate-none" aria-hidden="true" />
+            Reading the page
           </span>
         );
       case 'completed':
       case 'ready':
-        return (
-          <span className="text-[11px] font-semibold text-status-success-text px-2 py-0.5 rounded-full bg-status-success-bg">
-            Completed
-          </span>
-        );
+        return <span className={`${base} bg-success-soft text-success`}>Ready</span>;
       case 'failed':
-        return (
-          <span className="text-[11px] font-semibold text-status-danger px-2 py-0.5 rounded-full bg-red-50 border border-red-200">
-            Failed
-          </span>
-        );
+        return <span className={`${base} bg-danger-soft text-danger`}>Failed</span>;
       case 'idle':
-        return (
-          <span className="text-[11px] font-semibold text-slate-600 px-2 py-0.5 rounded-full bg-slate-100 border border-slate-200">
-            Idle
-          </span>
-        );
+        return <span className={`${base} bg-counter text-ink-muted`}>Idle</span>;
       case 'pending':
       default:
-        return (
-          <span className="text-[11px] font-semibold text-amber-700 px-2 py-0.5 rounded-full bg-amber-50 border border-amber-200">
-            Pending
-          </span>
-        );
+        return <span className={`${base} bg-warning-soft text-warning`}>Waiting</span>;
     }
   };
 
   const requestErrorMessage = (error: unknown, resource: string) => {
     const status = (error as { status?: number } | null)?.status;
     if (status === 403) return `You do not have access to ${resource} in this workspace.`;
-    if (status && status >= 500) return `${resource} could not be loaded because the server returned an error. Please retry.`;
-    return `${resource} could not be loaded because of a network or service error. Please retry.`;
+    if (status && status >= 500) return `${resource} could not be loaded because of a server error. Try again in a moment.`;
+    return `${resource} could not be loaded. Check the connection and try again.`;
   };
 
   const [instructionsError, setInstructionsError] = useState<string | null>(null);
@@ -282,509 +260,347 @@ export function KnowledgePage() {
       setSavedInstructions(true);
       setTimeout(() => setSavedInstructions(false), 2500);
     } catch (err: any) {
-      setInstructionsError(err?.message || 'Failed to save instructions. Please try again.');
+      setInstructionsError(err?.message || 'The instructions were not saved. Try again.');
     }
   };
 
+  const currency = currentWorkspace.currency || 'PKR';
+  const paymentMethods = (() => {
+    const ps = currentWorkspace.paymentSettings;
+    if (!ps) return '';
+    const methods: string[] = [];
+    if (ps.cod_enabled) methods.push('Cash on delivery');
+    if (ps.jazzcash?.enabled) methods.push('JazzCash');
+    if (ps.easypaisa?.enabled) methods.push('EasyPaisa');
+    if (ps.bank_transfer?.enabled) methods.push('Bank transfer');
+    return methods.join(', ');
+  })();
+  const notSet = <span className="text-ink-muted">Not set</span>;
+  const businessRows: Array<{ label: string; value: React.ReactNode; action?: React.ReactNode }> = [
+    {
+      label: 'Opening hours',
+      value:
+        currentWorkspace.openingTime && currentWorkspace.closingTime
+          ? `${format12HourTime(currentWorkspace.openingTime)} – ${format12HourTime(currentWorkspace.closingTime)}`
+          : notSet,
+      action: (
+        <button type="button" onClick={() => navigate('/settings?tab=profile')} className={linkButtonClass}>
+          Change in Settings
+        </button>
+      ),
+    },
+    { label: 'WhatsApp or phone', value: currentWorkspace.whatsappPhone || currentWorkspace.phone || notSet },
+    { label: 'Email', value: currentWorkspace.email || notSet },
+    { label: 'Address', value: currentWorkspace.address || notSet },
+    {
+      label: 'City and area',
+      value: currentWorkspace.city ? `${currentWorkspace.city}${currentWorkspace.area ? `, ${currentWorkspace.area}` : ''}` : notSet,
+    },
+    {
+      label: 'Delivery fee',
+      value:
+        currentWorkspace.deliveryFee != null
+          ? `${currency} ${currentWorkspace.deliveryFee}${currentWorkspace.minOrder != null ? ` · minimum order ${currency} ${currentWorkspace.minOrder}` : ''}`
+          : notSet,
+    },
+    { label: 'Payment methods', value: paymentMethods || notSet },
+    { label: 'Description', value: currentWorkspace.description || notSet },
+  ];
+  const formatWhen = (value?: string | null) => (value ? new Date(value).toLocaleString() : 'Never');
+
   return (
-    <div className="space-y-6 max-w-5xl">
-      {/* Header */}
-      <div>
-        <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900">
-          Knowledge Foundation
-        </h1>
-        <p className="text-sm text-slate-500 mt-1">
-          Teach OrderPilot what it should know through FAQs, Web Page Knowledge, and custom AI behavior.
+    <div className="max-w-5xl space-y-6">
+      <header>
+        <h1 className="text-2xl font-semibold text-ink">Knowledge</h1>
+        <p className="mt-1 text-base text-ink-muted">
+          What the WhatsApp assistant knows when it answers customers: your business details, delivery areas, one web page and your FAQs.
         </p>
-      </div>
+      </header>
 
-      {/* 1. Business Information */}
-      {isRestaurant && <Card className="p-6 sm:p-8 space-y-6 rounded-2xl border border-slate-200/80 shadow-[0_1px_3px_rgba(0,0,0,0.02)] bg-white">
-        <div className="flex flex-col gap-3 pb-3 border-b border-slate-100 sm:flex-row sm:items-center sm:justify-between">
-          <div className="flex items-center gap-3">
-            <div className="w-8 h-8 rounded-lg bg-emerald-50 border border-emerald-200/70 flex items-center justify-center text-[#16A34A] shrink-0">
-              <Store className="w-4.5 h-4.5 stroke-[2]" />
+      {isRestaurant && (
+        <section className={sectionClass} aria-labelledby="knowledge-business-title">
+          <div className={sectionHeadClass}>
+            <div>
+              <h2 id="knowledge-business-title" className="text-lg font-semibold text-ink">Business details</h2>
+              <p className="text-sm text-ink-muted">The assistant quotes these exactly.</p>
             </div>
-            <CardTitle className="text-base font-bold text-slate-900">Business Information</CardTitle>
+            {canMutate && (
+              <Button type="button" variant="outline" onClick={handleOpenBizModal} className="h-11 w-full gap-2 sm:w-auto">
+                <Edit2 className="h-4 w-4" aria-hidden="true" />
+                Edit details
+              </Button>
+            )}
           </div>
-          {canMutate && <Button type="button" variant="outline" onClick={handleOpenBizModal} className="h-11 w-full min-w-[170px] px-5 text-sm font-semibold gap-2 border-slate-200 text-slate-700 hover:bg-slate-50 rounded-xl sm:w-auto">
-            <Edit2 className="w-4 h-4 text-[#16A34A]" />
-            <span>Edit Information</span>
-          </Button>}
-        </div>
+          <dl className="divide-y divide-line">
+            {businessRows.map((row) => (
+              <div key={row.label} className="grid grid-cols-1 gap-x-6 gap-y-0.5 py-3 sm:grid-cols-[12rem_minmax(0,1fr)_auto] sm:items-center">
+                <dt className="text-sm text-ink-muted">{row.label}</dt>
+                <dd className="break-words text-base text-ink">{row.value}</dd>
+                {row.action ? <dd>{row.action}</dd> : <dd className="hidden sm:block" />}
+              </div>
+            ))}
+          </dl>
+        </section>
+      )}
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3.5 text-xs">
-          <div className="p-3.5 rounded-xl bg-slate-50/80 border border-slate-200/70 space-y-1">
-            <div className="flex items-center justify-between">
-              <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400 flex items-center gap-1">
-                <Clock className="w-3.5 h-3.5 text-[#16A34A]" />
-                Operating Hours
-              </span>
-              <button
-                type="button"
-                onClick={() => navigate('/settings?tab=profile')}
-                className="text-slate-400 hover:text-[#16A34A] transition-colors p-0.5 rounded-md hover:bg-slate-100"
-                title="Edit Operating Hours in Settings"
-              >
-                <Edit2 className="w-3 h-3 text-[#16A34A]" />
-              </button>
-            </div>
-            <p className="font-semibold text-slate-900 text-xs sm:text-sm">
-              {currentWorkspace.openingTime && currentWorkspace.closingTime
-                ? `${format12HourTime(currentWorkspace.openingTime)} – ${format12HourTime(currentWorkspace.closingTime)}`
-                : 'Not configured'}
-            </p>
-            <span className="text-[10px] text-slate-400 block">Managed from Business Settings</span>
-          </div>
-
-          <div className="p-3.5 rounded-xl bg-slate-50/80 border border-slate-200/70 space-y-1">
-            <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400 flex items-center gap-1">
-              <Phone className="w-3.5 h-3.5 text-[#16A34A]" />
-              WhatsApp / Phone
-            </span>
-            <p className="font-semibold text-slate-900 text-xs sm:text-sm truncate">
-              {currentWorkspace.whatsappPhone || currentWorkspace.phone || 'Not configured'}
-            </p>
-          </div>
-
-          <div className="p-3.5 rounded-xl bg-slate-50/80 border border-slate-200/70 space-y-1">
-            <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400 flex items-center gap-1">
-              <Mail className="w-3.5 h-3.5 text-[#16A34A]" />
-              Email Address
-            </span>
-            <p className="font-semibold text-slate-900 text-xs sm:text-sm truncate">
-              {currentWorkspace.email || 'Not configured'}
-            </p>
-          </div>
-
-          <div className="p-3.5 rounded-xl bg-slate-50/80 border border-slate-200/70 space-y-1">
-            <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400 flex items-center gap-1">
-              <MapPin className="w-3.5 h-3.5 text-[#16A34A]" />
-              Store Address
-            </span>
-            <p className="font-semibold text-slate-900 text-xs sm:text-sm truncate">
-              {currentWorkspace.address || 'Not configured'}
-            </p>
-          </div>
-
-          <div className="p-3.5 rounded-xl bg-slate-50/80 border border-slate-200/70 space-y-1">
-            <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400 flex items-center gap-1">
-              <DollarSign className="w-3.5 h-3.5 text-[#16A34A]" />
-              Default Delivery & Min. Order
-            </span>
-            <p className="font-semibold text-slate-900 text-xs sm:text-sm">
-              {currentWorkspace.deliveryFee != null
-                ? `${currentWorkspace.currency || 'PKR'} ${currentWorkspace.deliveryFee}`
-                : 'Not configured'}
-              {currentWorkspace.minOrder != null
-                ? ` (Min. Order ${currentWorkspace.currency || 'PKR'} ${currentWorkspace.minOrder})`
-                : ''}
-            </p>
-          </div>
-
-          <div className="p-3.5 rounded-xl bg-slate-50/80 border border-slate-200/70 space-y-1">
-            <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400 flex items-center gap-1">
-              <MapPin className="w-3.5 h-3.5 text-[#16A34A]" />
-              Primary Coverage Area
-            </span>
-            <p className="font-semibold text-slate-900 text-xs sm:text-sm">
-              {currentWorkspace.city
-                ? `${currentWorkspace.city}${currentWorkspace.area ? ` (${currentWorkspace.area})` : ''}`
-                : 'Not configured'}
-            </p>
-          </div>
-
-          <div className="p-3.5 rounded-xl bg-slate-50/80 border border-slate-200/70 space-y-1 sm:col-span-2">
-            <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400 flex items-center gap-1">
-              <Info className="w-3.5 h-3.5 text-[#16A34A]" />
-              Business Description / Bio
-            </span>
-            <p className="font-semibold text-slate-900 text-xs sm:text-sm">
-              {currentWorkspace.description || 'Not configured'}
-            </p>
-          </div>
-
-          <div className="p-3.5 rounded-xl bg-slate-50/80 border border-slate-200/70 space-y-1">
-            <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400 flex items-center gap-1">
-              <CreditCard className="w-3.5 h-3.5 text-[#16A34A]" />
-              Payment Methods (Settings)
-            </span>
-            <p className="font-semibold text-slate-900 text-xs sm:text-sm">
-              {(() => {
-                const ps = currentWorkspace.paymentSettings;
-                if (!ps) return 'None configured';
-                const methods: string[] = [];
-                if (ps.cod_enabled) methods.push('Cash on Delivery (COD)');
-                if (ps.jazzcash?.enabled) methods.push('JazzCash');
-                if (ps.easypaisa?.enabled) methods.push('EasyPaisa');
-                if (ps.bank_transfer?.enabled) methods.push('Bank Transfer');
-                return methods.length > 0 ? methods.join(', ') : 'None configured';
-              })()}
-            </p>
-          </div>
-        </div>
-      </Card>}
-
-      {/* 2. Delivery Zones (shared with Settings; works without any Knowledge entitlement) */}
       <DeliveryZonesManager />
 
-      {/* 4. Website Sync */}
-      <Card className="p-6 sm:p-8 space-y-6 rounded-2xl border border-slate-200/80 shadow-[0_1px_3px_rgba(0,0,0,0.02)] bg-white">
-        <div className="flex items-center justify-between pb-3 border-b border-slate-100">
-          <div className="flex items-center gap-3">
-            <div className="w-8 h-8 rounded-lg bg-emerald-50 border border-emerald-200/70 flex items-center justify-center text-[#16A34A] shrink-0">
-              <Globe className="w-4.5 h-4.5 stroke-[2]" />
-            </div>
-            <CardTitle className="text-base font-bold text-slate-900">Web Page Knowledge</CardTitle>
+      <section className={sectionClass} aria-labelledby="knowledge-web-title">
+        <div className={sectionHeadClass}>
+          <div>
+            <h2 id="knowledge-web-title" className="text-lg font-semibold text-ink">Web page</h2>
+            <p className="text-sm text-ink-muted">One public page, such as your menu or about page, that the assistant may read from.</p>
           </div>
-            {websiteSource && renderStatusBadge(websiteSource.indexing_status)}
         </div>
 
         {sourcesError && (
-          <div className="text-sm text-red-700 bg-red-50 border border-red-200 rounded-xl p-3">
+          <p role="alert" className="rounded-lg border border-danger/30 bg-danger-soft p-3 text-sm text-danger">
             {requestErrorMessage(sourcesError, 'Knowledge sources')}
-          </div>
+          </p>
         )}
-        {isLoadingSources && <p className="text-sm text-slate-500">Loading Knowledge sources…</p>}
+        {isLoadingSources && <p className="text-sm text-ink-muted">Loading sources…</p>}
         {!sourcesError && !isLoadingSources && sources.length === 0 && (
-          <p className="text-sm text-slate-500">No Knowledge sources added.</p>
+          <p className="text-sm text-ink-muted" data-testid="knowledge-sources-empty">No web page added yet.</p>
         )}
-        {sources.map((source) => (
-          <div key={source.id} className="rounded-xl border border-slate-200 bg-slate-50 p-4 space-y-2">
-            <div className="flex items-center justify-between gap-3">
-              <div>
-                <p className="font-semibold text-sm text-slate-900">{source.title || source.name}</p>
-                <p className="text-xs text-slate-500 capitalize">{source.type === 'website' ? 'Web Page Knowledge' : source.type} · {source.url || 'Manual source'}</p>
-              </div>
-              <div className="flex items-center gap-2">{renderStatusBadge(source.indexing_status || source.status)}
-                {canMutate && <button onClick={() => resyncSource(source.id)} className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-400 hover:border-blue-200 hover:bg-blue-50 hover:text-blue-600" title="Resync source"><RefreshCw className="w-4 h-4" /></button>}
-                {canMutate && <button onClick={() => setSourceToDelete(source)} className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-400 hover:border-red-200 hover:bg-red-50 hover:text-red-600" title="Delete Knowledge source"><Trash2 className="w-4 h-4" /></button>}
-              </div>
-            </div>
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs text-slate-600">
-              <span>Serving: <strong>{source.serving_status || 'unavailable'}</strong></span>
-              <span>Active chunks: <strong>{source.active_chunk_count ?? 0}</strong></span>
-              <span>Searchable chunks: <strong>{source.compatible_searchable_chunk_count ?? 0}</strong></span>
-              <span>Last success: <strong>{source.last_successful_index_at ? new Date(source.last_successful_index_at).toLocaleString() : 'Never'}</strong></span>
-              <span>Last attempt: <strong>{source.last_attempt_at ? new Date(source.last_attempt_at).toLocaleString() : 'Never'}</strong></span>
-            </div>
-            {source.last_error && <p className="text-xs text-red-700">Last failed attempt: {source.last_error}</p>}
-          </div>
-        ))}
 
-        <p className="text-sm text-slate-500">Add one public webpage for OrderPilot AI to reference.</p>
-        <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-center">
-          <div className="sm:col-span-8">
-            <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block mb-1.5">
-              Public webpage URL
-            </label>
+        {sources.length > 0 && (
+          <ul className="divide-y divide-line rounded-lg border border-line">
+            {sources.map((source) => (
+              <li key={source.id} className="space-y-2 p-4">
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <p className="text-base font-medium text-ink">{source.title || source.name}</p>
+                    <p className="break-all text-sm text-ink-muted">{source.url || 'Added by hand'}</p>
+                  </div>
+                  <div className="flex items-center gap-1">
+                    {renderStatusBadge(source.indexing_status || source.status)}
+                    {canMutate && (
+                      <button type="button" onClick={() => resyncSource(source.id)} className={iconButtonClass} aria-label={`Read ${source.title || source.name || 'this page'} again`}>
+                        <RefreshCw className="h-4 w-4" aria-hidden="true" />
+                      </button>
+                    )}
+                    {canMutate && (
+                      <button type="button" onClick={() => setSourceToDelete(source)} className={iconButtonClass} aria-label={`Delete ${source.title || source.name || 'this source'}`}>
+                        <Trash2 className="h-4 w-4" aria-hidden="true" />
+                      </button>
+                    )}
+                  </div>
+                </div>
+                <dl className="grid grid-cols-2 gap-x-4 gap-y-1 text-sm sm:grid-cols-4">
+                  <div><dt className="text-ink-muted">Used in replies</dt><dd className="text-ink">{source.serving_status || 'unavailable'}</dd></div>
+                  <div><dt className="text-ink-muted">Sections read</dt><dd className="tabular-nums text-ink">{source.active_chunk_count ?? 0}</dd></div>
+                  <div><dt className="text-ink-muted">Searchable sections</dt><dd className="tabular-nums text-ink">{source.compatible_searchable_chunk_count ?? 0}</dd></div>
+                  <div><dt className="text-ink-muted">Last read</dt><dd className="text-ink">{formatWhen(source.last_successful_index_at)}</dd></div>
+                  <div><dt className="text-ink-muted">Last attempt</dt><dd className="text-ink">{formatWhen(source.last_attempt_at)}</dd></div>
+                </dl>
+                {source.last_error && <p className="text-sm text-danger">Last attempt failed: {source.last_error}</p>}
+              </li>
+            ))}
+          </ul>
+        )}
+
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
+          <div className="flex-1">
+            <label htmlFor="knowledge-web-url" className={labelClass}>Public web page address</label>
             <Input
+              id="knowledge-web-url"
               value={websiteUrl}
               onChange={(e) => setWebsiteUrl(e.target.value)}
-              placeholder="https://example.com/page"
+              placeholder="https://example.com/menu"
+              className="h-11 text-base"
             />
           </div>
-          <div className="sm:col-span-4 flex sm:items-end pt-5 sm:pt-0 gap-2">
-            <Button
-              onClick={handleSyncWebsite}
-              disabled={!canMutate || isSyncingWebsite || websiteSource?.indexing_status === 'processing'}
-              className="h-11 w-full min-w-[175px] px-5 text-sm font-semibold gap-2 bg-[#16A34A] hover:bg-[#15803D] text-white rounded-xl shadow-sm sm:w-auto"
-            >
-              <RefreshCw className={`w-3.5 h-3.5 ${isSyncingWebsite || websiteSource?.status === 'processing' ? 'animate-spin' : ''}`} />
-              <span>{isSyncingWebsite || websiteSource?.indexing_status === 'processing' ? 'Indexing...' : (websiteSource ? 'Resync Web Page' : 'Add Web Page')}</span>
-            </Button>
-          </div>
-        </div>
-
-        <div className="flex items-center justify-between p-3.5 rounded-xl bg-slate-50 border border-slate-200/80 text-xs">
-          <span className="text-slate-500">
-            Serving: <strong className="font-semibold text-slate-900 capitalize">{websiteSource?.serving_status || 'unavailable'}</strong>
-            {websiteSource?.active_chunk_count !== undefined && (
-              <span className="ml-2 text-slate-400">({websiteSource.active_chunk_count} active chunks)</span>
+          <Button
+            onClick={handleSyncWebsite}
+            disabled={!canMutate || isSyncingWebsite || websiteSource?.indexing_status === 'processing'}
+            className="h-11 w-full gap-2 sm:w-auto"
+          >
+            {(isSyncingWebsite || websiteSource?.indexing_status === 'processing') && (
+              <RefreshCw className="h-4 w-4 animate-spin motion-reduce:animate-none" aria-hidden="true" />
             )}
-          </span>
-          <span className="text-slate-500">
-            Last successful index: <strong className="text-slate-900 font-semibold">
-              {websiteSource?.last_successful_index_at ? new Date(websiteSource.last_successful_index_at).toLocaleString() : 'Never'}
-            </strong>
-          </span>
+            {isSyncingWebsite || websiteSource?.indexing_status === 'processing' ? 'Reading the page…' : websiteSource ? 'Read the page again' : 'Add web page'}
+          </Button>
         </div>
-        {websiteSource?.last_error && <p className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-lg p-2">{websiteSource.last_error}</p>}
-      </Card>
+        {websiteSource?.last_error && <p role="alert" className="rounded-lg border border-danger/30 bg-danger-soft p-3 text-sm text-danger">{websiteSource.last_error}</p>}
+      </section>
 
-      {/* 5. FAQs */}
-      <Card className="p-6 sm:p-8 space-y-6 rounded-2xl border border-slate-200/80 shadow-[0_1px_3px_rgba(0,0,0,0.02)] bg-white">
-        <div className="flex flex-col gap-3 pb-3 border-b border-slate-100 sm:flex-row sm:items-center sm:justify-between">
-          <div className="flex items-center gap-3">
-            <div className="w-8 h-8 rounded-lg bg-emerald-50 border border-emerald-200/70 flex items-center justify-center text-[#16A34A] shrink-0">
-              <HelpCircle className="w-4.5 h-4.5 stroke-[2]" />
-            </div>
-            <CardTitle className="text-base font-bold text-slate-900">FAQs ({faqs.length})</CardTitle>
+      <section className={sectionClass} aria-labelledby="knowledge-faq-title">
+        <div className={sectionHeadClass}>
+          <div>
+            <h2 id="knowledge-faq-title" className="text-lg font-semibold text-ink">
+              FAQs <span className="font-normal text-ink-muted">({faqs.length})</span>
+            </h2>
+            <p className="text-sm text-ink-muted">Questions customers ask often, with the answer you want given.</p>
           </div>
-          {canMutate && <Button type="button" onClick={handleOpenAddFAQ} className="h-11 w-full min-w-[130px] px-5 text-sm font-semibold gap-2 bg-[#16A34A] hover:bg-[#15803D] text-white rounded-xl shadow-sm sm:w-auto">
-            <Plus className="w-4 h-4" />
-            <span>Add FAQ</span>
-          </Button>}
-        </div>
-
-        {faqsError && <div className="text-sm text-red-700 bg-red-50 border border-red-200 rounded-xl p-3">{requestErrorMessage(faqsError, 'FAQs')}</div>}
-        {isLoadingFaqs && <p className="text-sm text-slate-500">Loading FAQs…</p>}
-
-        <div className="border border-slate-200/80 rounded-2xl divide-y divide-slate-100 bg-white shadow-[0_1px_3px_rgba(0,0,0,0.02)] overflow-hidden">
-          {faqs.map((faq) => (
-            <div key={faq.id} className="p-4 hover:bg-slate-50/60 transition-colors flex items-start justify-between gap-4">
-              <div className="space-y-1 max-w-3xl">
-                <div className="flex items-center gap-2">
-                  <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded-md bg-slate-100 border border-slate-200 text-slate-700">
-                    {faq.category}
-                  </span>
-                  <h4 className="font-bold text-sm text-slate-900">
-                    {faq.question}
-                  </h4>
-                </div>
-                <p className="text-xs text-slate-600 whitespace-pre-line leading-relaxed pl-1">
-                  {faq.answer}
-                </p>
-              </div>
-
-              <div className="flex items-center gap-2 shrink-0">
-                <span
-                  className={`text-[11px] font-semibold px-2 py-0.5 rounded-md ${
-                    faq.isActive
-                      ? 'text-emerald-700 bg-emerald-50 border border-emerald-200/60'
-                      : 'text-slate-500 bg-slate-100 border border-slate-200'
-                  }`}
-                >
-                  {faq.isActive ? 'Active' : 'Inactive'}
-                </span>
-                <button
-                  onClick={() => canMutate && handleOpenEditFAQ(faq)}
-                  disabled={!canMutate}
-                  className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-400 hover:border-emerald-200 hover:bg-emerald-50 hover:text-[#16A34A] transition-colors"
-                  title="Edit FAQ"
-                >
-                  <Edit2 className="w-4 h-4" />
-                </button>
-                <button
-                  onClick={() => canMutate && setFaqToDelete(faq)}
-                  disabled={!canMutate}
-                  className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-400 hover:border-red-200 hover:bg-red-50 hover:text-red-600 transition-colors"
-                  title="Delete FAQ"
-                >
-                  <Trash2 className="w-4 h-4" />
-                </button>
-              </div>
-            </div>
-          ))}
-        </div>
-      </Card>
-
-      {/* 6. Additional Instructions */}
-      <Card className="p-6 sm:p-8 space-y-6 rounded-2xl border border-slate-200/80 shadow-[0_1px_3px_rgba(0,0,0,0.02)] bg-white">
-        <div className="flex items-center justify-between pb-2 border-b border-slate-100">
-          <CardTitle className="text-base font-bold text-slate-900">Custom AI System Instructions</CardTitle>
-          {savedInstructions && (
-            <span className="inline-flex items-center gap-1 text-xs font-semibold text-[#16A34A]">
-              <Check className="w-3.5 h-3.5" />
-              Saved to Database
-            </span>
+          {canMutate && (
+            <Button type="button" onClick={handleOpenAddFAQ} className="h-11 w-full gap-2 sm:w-auto">
+              <Plus className="h-4 w-4" aria-hidden="true" />
+              Add FAQ
+            </Button>
           )}
         </div>
 
-        <p className="text-sm text-slate-500">
-          Short, specific rules for OrderPilot AI personality and behavior. Changes are saved to the backend database and enforced in real time.
-        </p>
+        {faqsError && <p role="alert" className="rounded-lg border border-danger/30 bg-danger-soft p-3 text-sm text-danger">{requestErrorMessage(faqsError, 'FAQs')}</p>}
+        {isLoadingFaqs && <p className="text-sm text-ink-muted">Loading FAQs…</p>}
+        {!faqsError && !isLoadingFaqs && faqs.length === 0 && (
+          <p className="rounded-lg border border-line p-4 text-sm text-ink-muted" data-testid="knowledge-faqs-empty">
+            No FAQs yet. Start with the questions you answer every day, such as delivery areas, timings or payment.
+          </p>
+        )}
 
+        {faqs.length > 0 && (
+          <ul className="divide-y divide-line rounded-lg border border-line">
+            {faqs.map((faq) => (
+              <li key={faq.id} className="flex items-start justify-between gap-3 p-4">
+                <div className="min-w-0 space-y-1">
+                  <p className="text-sm text-ink-muted">
+                    {faq.category}
+                    {' · '}
+                    <span className={faq.isActive ? 'text-success' : 'text-ink-muted'}>{faq.isActive ? 'Active' : 'Hidden from the assistant'}</span>
+                  </p>
+                  <h3 className="text-base font-medium text-ink">{faq.question}</h3>
+                  <p className="whitespace-pre-line text-sm text-ink-muted">{faq.answer}</p>
+                </div>
+                {canMutate && (
+                  <div className="flex shrink-0 items-center">
+                    <button type="button" onClick={() => handleOpenEditFAQ(faq)} className={iconButtonClass} aria-label={`Edit FAQ: ${faq.question}`}>
+                      <Edit2 className="h-4 w-4" aria-hidden="true" />
+                    </button>
+                    <button type="button" onClick={() => setFaqToDelete(faq)} className={iconButtonClass} aria-label={`Delete FAQ: ${faq.question}`}>
+                      <Trash2 className="h-4 w-4" aria-hidden="true" />
+                    </button>
+                  </div>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+
+      <section className={sectionClass} aria-labelledby="knowledge-instructions-title">
+        <div className={sectionHeadClass}>
+          <div>
+            <h2 id="knowledge-instructions-title" className="text-lg font-semibold text-ink">Instructions for the assistant</h2>
+            <p id="knowledge-instructions-help" className="text-sm text-ink-muted">Short rules it follows in every reply, such as tone and language.</p>
+          </div>
+          <span role="status" className="text-sm font-medium text-success">{savedInstructions ? 'Saved' : ''}</span>
+        </div>
         <textarea
           rows={4}
           value={instructions}
           disabled={!canMutate}
           onChange={(e) => setInstructions(e.target.value)}
+          aria-labelledby="knowledge-instructions-title"
+          aria-describedby="knowledge-instructions-help"
           placeholder={`Keep replies short and friendly.\nUse Roman Urdu when the customer writes in Roman Urdu.\nNever promise an unavailable item.`}
-          className="w-full text-sm p-3.5 rounded-xl border border-slate-200 outline-none focus:border-[#16A34A] focus:ring-1 focus:ring-[#16A34A] font-mono text-slate-900 leading-relaxed shadow-xs"
+          className={`${fieldClass} resize-y py-2.5`}
         />
-
-        {savedInstructions && (
-          <div className="text-xs text-emerald-700 font-semibold bg-emerald-50 border border-emerald-200 px-3 py-1.5 rounded-lg">
-            AI instructions saved successfully.
-          </div>
-        )}
-        {instructionsError && (
-          <div className="text-xs text-red-600 font-semibold bg-red-50 border border-red-200 px-3 py-1.5 rounded-lg">
-            {instructionsError}
-          </div>
-        )}
-
-        <div className="flex justify-end pt-1">
-          <Button type="button" onClick={handleSaveInstructions} disabled={!canMutate} className="h-11 min-w-[170px] px-5 text-sm font-semibold bg-[#16A34A] hover:bg-[#15803D] text-white rounded-xl shadow-sm">
-            Save Instructions
+        {instructionsError && <p role="alert" className="rounded-lg border border-danger/30 bg-danger-soft p-3 text-sm text-danger">{instructionsError}</p>}
+        <div className="flex justify-end">
+          <Button type="button" onClick={handleSaveInstructions} disabled={!canMutate} className="h-11 w-full sm:w-auto">
+            Save instructions
           </Button>
         </div>
-      </Card>
+      </section>
 
-      {/* Edit Business Info Modal */}
       <Dialog open={bizModalOpen} onOpenChange={setBizModalOpen}>
-        <DialogContent className="max-w-md max-h-[90vh] overflow-y-auto">
+        <DialogContent className="max-h-[90vh] max-w-md overflow-y-auto">
           <DialogHeader>
-            <DialogTitle>Edit Business Ground Truth</DialogTitle>
+            <DialogTitle>Edit business details</DialogTitle>
           </DialogHeader>
 
-          <form onSubmit={handleSaveBizInfo} className="space-y-3">
-            {bizError && (
-              <div className="text-xs text-red-600 font-semibold bg-red-50 border border-red-200 px-3 py-1.5 rounded-lg">
-                {bizError}
+          <form onSubmit={handleSaveBizInfo} className="space-y-4">
+            {bizError && <p role="alert" className="rounded-lg border border-danger/30 bg-danger-soft p-3 text-sm text-danger">{bizError}</p>}
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <div>
+                <label htmlFor="biz-whatsapp" className={labelClass}>WhatsApp number</label>
+                <Input id="biz-whatsapp" value={editWhatsappPhone} onChange={(e) => setEditWhatsappPhone(e.target.value)} placeholder="+92 312 3456789" className="h-11 text-base" />
               </div>
-            )}
-            <div className="grid grid-cols-2 gap-3">
-              <div className="space-y-1">
-                <label className="text-xs font-semibold uppercase text-brand-slate">
-                  WhatsApp Number
-                </label>
-                <Input
-                  value={editWhatsappPhone}
-                  onChange={(e) => setEditWhatsappPhone(e.target.value)}
-                  placeholder="+92 312 3456789"
-                />
-              </div>
-
-              <div className="space-y-1">
-                <label className="text-xs font-semibold uppercase text-brand-slate">
-                  Contact Phone
-                </label>
-                <Input
-                  value={editPhone}
-                  onChange={(e) => setEditPhone(e.target.value)}
-                  placeholder="+92 312 3456789"
-                />
+              <div>
+                <label htmlFor="biz-phone" className={labelClass}>Contact phone</label>
+                <Input id="biz-phone" value={editPhone} onChange={(e) => setEditPhone(e.target.value)} placeholder="+92 312 3456789" className="h-11 text-base" />
               </div>
             </div>
 
-            <div className="space-y-1">
-              <label className="text-xs font-semibold uppercase text-brand-slate">
-                Email Address
-              </label>
-              <Input
-                type="email"
-                value={editEmail}
-                disabled
-                readOnly
-                className="bg-brand-bg text-brand-slate cursor-not-allowed select-none"
-              />
-              <span className="text-[11px] text-brand-muted block">
-                Account email is fixed and cannot be changed.
-              </span>
+            <div>
+              <label htmlFor="biz-email" className={labelClass}>Email</label>
+              <Input id="biz-email" type="email" value={editEmail} disabled readOnly aria-describedby="biz-email-help" className="h-11 cursor-not-allowed bg-counter text-base text-ink-muted" />
+              <p id="biz-email-help" className="mt-1 text-sm text-ink-muted">This is your login email and cannot be changed here.</p>
             </div>
 
-            {/* Read-Only Operating Hours notice */}
-            <div className="p-3 rounded-xl bg-slate-50 border border-slate-200/80 flex items-center justify-between text-xs text-slate-600">
-              <div className="flex items-center gap-2">
-                <Clock className="w-4 h-4 text-[#16A34A] shrink-0" />
-                <span>Operating hours are managed from <strong>Settings → Business Profile</strong>.</span>
-              </div>
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-line bg-counter p-3 text-sm text-ink">
+              <span>Opening hours are set in Settings, Business profile.</span>
               <button
                 type="button"
                 onClick={() => {
                   setBizModalOpen(false);
                   navigate('/settings?tab=profile');
                 }}
-                className="text-[#16A34A] font-semibold hover:underline flex items-center gap-1 text-xs shrink-0 ml-2"
+                className={linkButtonClass}
               >
-                <span>Edit</span>
-                <Edit2 className="w-3 h-3" />
+                Open Settings
               </button>
             </div>
 
-            <div className="space-y-1">
-              <label className="text-xs font-semibold uppercase text-brand-slate">
-                Business Description
-              </label>
+            <div>
+              <label htmlFor="biz-description" className={labelClass}>Description</label>
               <textarea
+                id="biz-description"
                 rows={2}
                 value={editDescription}
                 onChange={(e) => setEditDescription(e.target.value)}
-                placeholder="Brief summary of your business..."
-                className="w-full text-xs p-2 rounded-lg border border-brand-border outline-none focus:border-brand-primary"
+                placeholder="What you serve, in one or two lines"
+                className={`${fieldClass} resize-y py-2.5`}
               />
             </div>
 
-            <div className="space-y-1">
-              <label className="text-xs font-semibold uppercase text-brand-slate">
-                Store Address
-              </label>
-              <Input
-                value={editAddress}
-                onChange={(e) => setEditAddress(e.target.value)}
-                placeholder="e.g. Latifabad Unit 7, Main Commercial Road"
-                required
-              />
+            <div>
+              <label htmlFor="biz-address" className={labelClass}>Address (required)</label>
+              <Input id="biz-address" value={editAddress} onChange={(e) => setEditAddress(e.target.value)} placeholder="Latifabad Unit 7, Main Commercial Road" required className="h-11 text-base" />
             </div>
 
-            <div className="grid grid-cols-2 gap-3">
-              <div className="space-y-1">
-                <label className="text-xs font-semibold uppercase text-brand-slate">
-                  City
-                </label>
-                <Input
-                  value={editCity}
-                  onChange={(e) => setEditCity(e.target.value)}
-                  placeholder="Hyderabad"
-                  required
-                />
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <div>
+                <label htmlFor="biz-city" className={labelClass}>City (required)</label>
+                <Input id="biz-city" value={editCity} onChange={(e) => setEditCity(e.target.value)} placeholder="Hyderabad" required className="h-11 text-base" />
               </div>
-
-              <div className="space-y-1">
-                <label className="text-xs font-semibold uppercase text-brand-slate">
-                  Primary Area
-                </label>
-                <Input
-                  value={editArea}
-                  onChange={(e) => setEditArea(e.target.value)}
-                  placeholder="Latifabad"
-                  required
-                />
+              <div>
+                <label htmlFor="biz-area" className={labelClass}>Main area (required)</label>
+                <Input id="biz-area" value={editArea} onChange={(e) => setEditArea(e.target.value)} placeholder="Latifabad" required className="h-11 text-base" />
               </div>
             </div>
 
-            <div className="grid grid-cols-2 gap-3">
-              <div className="space-y-1">
-                <label className="text-xs font-semibold uppercase text-brand-slate">
-                  Default Delivery Fee (PKR)
-                </label>
-                <Input
-                  type="number"
-                  value={editDeliveryFee}
-                  onChange={(e) => setEditDeliveryFee(Number(e.target.value))}
-                  placeholder="150"
-                  required
-                />
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <div>
+                <label htmlFor="biz-delivery-fee" className={labelClass}>Delivery fee, {currency} (required)</label>
+                <Input id="biz-delivery-fee" type="number" inputMode="numeric" value={editDeliveryFee} onChange={(e) => setEditDeliveryFee(Number(e.target.value))} placeholder="150" required className="h-11 text-base tabular-nums" />
               </div>
-
-              <div className="space-y-1">
-                <label className="text-xs font-semibold uppercase text-brand-slate">
-                  Default Min. Order (PKR)
-                </label>
+              <div>
+                <label htmlFor="biz-min-order" className={labelClass}>Minimum order, {currency}</label>
                 <Input
+                  id="biz-min-order"
                   type="number"
+                  inputMode="numeric"
                   value={editMinOrder}
                   onChange={(e) => setEditMinOrder(e.target.value === '' ? '' : Number(e.target.value))}
                   placeholder="500 (Optional)"
+                  className="h-11 text-base tabular-nums"
                 />
               </div>
             </div>
 
-            <div className="pt-2 flex justify-end gap-2">
-              <Button type="button" variant="outline" onClick={() => setBizModalOpen(false)}>
+            <div className="flex flex-col-reverse gap-2 pt-1 sm:flex-row sm:justify-end">
+              <Button type="button" variant="outline" onClick={() => setBizModalOpen(false)} className="h-11">
                 Cancel
               </Button>
-              <Button type="submit" disabled={isSavingBiz} className="font-bold">
-                {isSavingBiz ? 'Saving...' : 'Save Changes'}
+              <Button type="submit" disabled={isSavingBiz} className="h-11">
+                {isSavingBiz ? 'Saving…' : 'Save details'}
               </Button>
             </div>
           </form>
         </DialogContent>
       </Dialog>
 
-      {/* Add / Edit Custom FAQ Modal */}
       <Dialog open={faqModalOpen} onOpenChange={setFaqModalOpen}>
         <DialogContent className="max-w-md">
           <DialogHeader>
@@ -792,68 +608,52 @@ export function KnowledgePage() {
           </DialogHeader>
 
           <form onSubmit={handleSaveFAQ} className="space-y-4">
-            <div className="space-y-1">
-              <label className="text-xs font-semibold uppercase text-brand-slate">
-                Topic Category
-              </label>
-              <select
-                value={newCategory}
-                onChange={(e) => setNewCategory(e.target.value)}
-                className="w-full text-xs h-9 rounded-lg border border-brand-border bg-white px-2.5 outline-none"
-              >
-                <option value="Delivery">Delivery & Areas</option>
-                <option value="Timing">Opening & Closing Timing</option>
-                <option value="Payment">Payment Methods (COD/JazzCash)</option>
-                <option value="Food & Taste">Food Ingredients & Taste</option>
+            <div>
+              <label htmlFor="faq-category" className={labelClass}>Topic</label>
+              <select id="faq-category" value={newCategory} onChange={(e) => setNewCategory(e.target.value)} className={`${fieldClass} h-11`}>
+                <option value="Delivery">Delivery and areas</option>
+                <option value="Timing">Opening and closing times</option>
+                <option value="Payment">Payment (COD, JazzCash)</option>
+                <option value="Food & Taste">Food and taste</option>
                 <option value="General">General</option>
               </select>
             </div>
 
-            <div className="space-y-1">
-              <label className="text-xs font-semibold uppercase text-brand-slate">
-                Question
-              </label>
-              <Input
-                value={newQuestion}
-                onChange={(e) => setNewQuestion(e.target.value)}
-                placeholder="e.g. Do you deliver in Latifabad Unit 7?"
-                required
-              />
+            <div>
+              <label htmlFor="faq-question" className={labelClass}>Question (required)</label>
+              <Input id="faq-question" value={newQuestion} onChange={(e) => setNewQuestion(e.target.value)} placeholder="Do you deliver in Latifabad Unit 7?" required className="h-11 text-base" />
             </div>
 
-            <div className="space-y-1">
-              <label className="text-xs font-semibold uppercase text-brand-slate">
-                Answer
-              </label>
+            <div>
+              <label htmlFor="faq-answer" className={labelClass}>Answer (required)</label>
               <textarea
+                id="faq-answer"
                 rows={3}
                 value={newAnswer}
                 onChange={(e) => setNewAnswer(e.target.value)}
-                placeholder="e.g. Yes. Delivery charge for Latifabad is PKR 100."
-                className="w-full text-xs p-2.5 rounded-lg border border-brand-border outline-none focus:border-brand-primary"
+                placeholder="Yes. Delivery to Latifabad is PKR 100."
+                className={`${fieldClass} resize-y py-2.5`}
                 required
               />
             </div>
 
-            <div className="flex items-center gap-2 pt-1">
+            <label htmlFor="faq-is-active" className="flex min-h-[44px] cursor-pointer items-center gap-3 text-base text-ink">
               <input
                 type="checkbox"
                 id="faq-is-active"
                 checked={newIsActive}
                 onChange={(e) => setNewIsActive(e.target.checked)}
-                className="rounded border-brand-border text-brand-primary focus:ring-brand-primary cursor-pointer"
+                className="h-5 w-5 cursor-pointer accent-accent"
               />
-              <label htmlFor="faq-is-active" className="text-xs text-brand-slate select-none cursor-pointer">
-                Active (OrderPilot AI will reference this FAQ)
-              </label>
-            </div>
+              The assistant may use this answer
+            </label>
 
-            <div className="pt-2 flex justify-end gap-2">
-              <Button type="button" variant="outline" onClick={() => setFaqModalOpen(false)}>
+            <div className="flex flex-col-reverse gap-2 pt-1 sm:flex-row sm:justify-end">
+              <Button type="button" variant="outline" onClick={() => setFaqModalOpen(false)} className="h-11">
                 Cancel
               </Button>
-              <Button type="submit" className="font-bold">
-                {editingFaqId ? 'Update FAQ' : 'Save FAQ'}
+              <Button type="submit" className="h-11">
+                {editingFaqId ? 'Save FAQ' : 'Add FAQ'}
               </Button>
             </div>
           </form>
@@ -868,7 +668,7 @@ export function KnowledgePage() {
           setFaqToDelete(null);
         }}
         title="Delete FAQ?"
-        description="This removes the FAQ from this workspace's Knowledge base."
+        description="The assistant stops using this answer. This cannot be undone."
         confirmText="Delete FAQ"
       />
 
@@ -879,11 +679,10 @@ export function KnowledgePage() {
           if (sourceToDelete) await deleteSource(sourceToDelete.id);
           setSourceToDelete(null);
         }}
-        title="Delete Knowledge source?"
-        description="This deletes the source and its linked indexed chunks and FAQs from this workspace."
-        confirmText="Delete source"
+        title="Delete this web page?"
+        description="This removes the page and everything read from it, including FAQs that came from it."
+        confirmText="Delete page"
       />
-
     </div>
   );
 }

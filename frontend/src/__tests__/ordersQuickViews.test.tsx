@@ -39,19 +39,41 @@ describe('Orders quick views', () => {
     expect(screen.getByTestId('kanban-view').textContent).toBe('all');
   });
 
-  it('lists Cancelled and the payment problems in the View menu, with counts, and selects them', () => {
+  it('keeps filters behind one Filters button, lists Cancelled and the payment problems with counts, and says what is active', () => {
     render(<OrdersPage />);
 
-    fireEvent.click(screen.getByRole('button', { name: /View: All/i }));
-    expect(screen.getByRole('option', { name: 'Cancelled (1)' })).toBeTruthy();
-    expect(screen.getByRole('option', { name: 'Payment rejected (0)' })).toBeTruthy();
-    expect(screen.getByRole('option', { name: 'Payment failed (0)' })).toBeTruthy();
+    // Closed by default: nothing narrows the board and no filter control is on screen.
+    expect(screen.queryByRole('group', { name: 'Order filters' })).toBeNull();
+    expect(screen.queryByTestId('orders-active-filters')).toBeNull();
 
-    fireEvent.click(screen.getByRole('option', { name: 'Cancelled (1)' }));
+    fireEvent.click(screen.getByRole('button', { name: /^Filters/ }));
+    const show = screen.getByLabelText('Show') as HTMLSelectElement;
+    expect(Array.from(show.options).map((option) => option.textContent)).toEqual(['Active board', 'Cancelled (1)', 'Payment rejected (0)', 'Payment failed (0)']);
+
+    fireEvent.change(show, { target: { value: 'cancelled' } });
     expect(screen.getByTestId('kanban-view').textContent).toBe('cancelled');
+    // The closed panel must not hide an active filter: it is summarised in words and counted on the button.
+    expect(screen.getByTestId('orders-active-filters').textContent).toContain('Cancelled');
+    expect(screen.getByRole('button', { name: 'Filters (1)' })).toBeTruthy();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Clear Filters' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }));
     expect(screen.getByTestId('kanban-view').textContent).toBe('all');
+    expect(screen.queryByTestId('orders-active-filters')).toBeNull();
+  });
+
+  it('counts source and type filters together and clears them in one press', () => {
+    render(<OrdersPage />);
+
+    fireEvent.click(screen.getByRole('button', { name: /^Filters/ }));
+    fireEvent.change(screen.getByLabelText('Source'), { target: { value: 'web' } });
+    fireEvent.change(screen.getByLabelText('Type'), { target: { value: 'delivery' } });
+
+    expect(screen.getByRole('button', { name: 'Filters (2)' })).toBeTruthy();
+    expect(screen.getByTestId('orders-active-filters').textContent).toContain('Web store · Delivery');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }));
+    expect((screen.getByLabelText('Source') as HTMLSelectElement).value).toBe('all');
+    expect((screen.getByLabelText('Type') as HTMLSelectElement).value).toBe('all');
   });
 
   it('passes the selected Orders date range to the canonical list query', () => {

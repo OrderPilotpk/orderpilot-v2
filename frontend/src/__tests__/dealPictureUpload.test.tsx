@@ -82,6 +82,9 @@ describe('the picture of a deal', () => {
   it('can be chosen while creating a deal', () => {
     mockHooks([]);
     renderSection();
+    // The list is the page; the editor opens from New deal.
+    expect(screen.queryByRole('button', { name: 'Upload picture' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'New deal' }));
     expect(screen.getByRole('button', { name: 'Upload picture' })).toBeTruthy();
   });
 
@@ -89,6 +92,7 @@ describe('the picture of a deal', () => {
     mockHooks([]);
     const upload = vi.spyOn(dealsApi, 'uploadDealImage').mockResolvedValue('https://x/y');
     renderSection();
+    fireEvent.click(screen.getByRole('button', { name: 'New deal' }));
 
     fireEvent.change(screen.getByPlaceholderText('e.g. Midnight Deal 1, Family Feast Combo'), { target: { value: 'Lunch Box' } });
     fireEvent.change(screen.getByPlaceholderText('699'), { target: { value: '699' } });
@@ -108,10 +112,11 @@ describe('the picture of a deal', () => {
   it('shows the current picture when editing, and can replace it', async () => {
     mockHooks([existingDeal]);
     const upload = vi.spyOn(dealsApi, 'uploadDealImage').mockResolvedValue('https://x/y');
-    const { container } = renderSection();
+    renderSection();
 
     fireEvent.click(screen.getByRole('button', { name: 'Edit Family Combo' }));
-    await waitFor(() => expect(container.querySelector(`img[src="${existingDeal.image_url}"]`)).not.toBeNull());
+    // The editor is a sheet (rendered in a portal), so look in the whole document.
+    await waitFor(() => expect(document.querySelector(`img[src="${existingDeal.image_url}"]`)).not.toBeNull());
 
     fireEvent.change(screen.getByTestId('deal-image-input'), { target: { files: [new File(['x'], 'new.png', { type: 'image/png' })] } });
     await waitFor(() => expect(screen.getByRole('button', { name: 'Replace picture' })).toBeTruthy());
@@ -151,6 +156,7 @@ describe('the picture of a deal', () => {
     mockHooks([]);
     vi.spyOn(dealsApi, 'uploadDealImage').mockRejectedValue(new Error('The picture is larger than 5 MB.'));
     renderSection();
+    fireEvent.click(screen.getByRole('button', { name: 'New deal' }));
 
     fireEvent.change(screen.getByPlaceholderText('e.g. Midnight Deal 1, Family Feast Combo'), { target: { value: 'Lunch Box' } });
     fireEvent.change(screen.getByPlaceholderText('699'), { target: { value: '699' } });

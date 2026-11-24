@@ -22,7 +22,7 @@ export function BillingModeBadge({ mode }: { mode: RestaurantWallet['billing_mod
     <Badge
       variant="outline"
       data-testid="billing-mode-badge"
-      className={prepaid ? 'border-violet-300 bg-violet-50 text-violet-700' : 'border-slate-300 bg-slate-100 text-slate-700'}
+      className={prepaid ? 'border-violet-300 bg-violet-50 text-violet-700' : 'border-line-strong bg-counter text-ink'}
     >
       {MODE_LABEL[mode]}
     </Badge>
@@ -32,12 +32,12 @@ export function BillingModeBadge({ mode }: { mode: RestaurantWallet['billing_mod
 /** Live wallet position (balance, reserved, available). Prepaid restaurants only. */
 export function WalletPositionCards({ wallet }: { wallet: RestaurantWallet['wallet'] }) {
   const cell = (label: string, minor: number, testId: string, hint: string) => (
-    <div className="rounded-xl border border-slate-200 bg-slate-50/60 p-4">
-      <div className="text-xs font-semibold uppercase tracking-wider text-slate-500">{label}</div>
-      <div className="mt-2 text-2xl font-bold text-slate-900" data-testid={testId}>
+    <div className="rounded-xl border border-line bg-counter p-4">
+      <div className="text-xs font-semibold uppercase tracking-wider text-ink-muted">{label}</div>
+      <div className="mt-2 text-2xl font-bold text-ink" data-testid={testId}>
         {formatAccountLimitMoney(minor, wallet.currency)}
       </div>
-      <p className="mt-1 text-xs text-slate-500">{hint}</p>
+      <p className="mt-1 text-xs text-ink-muted">{hint}</p>
     </div>
   );
   return (
@@ -59,20 +59,20 @@ const TYPE_LABEL: Record<WalletTransactionType, string> = {
 };
 
 const TOPUP_STATUS: Record<WalletTopUpClaim['status'], { label: string; className: string }> = {
-  verified: { label: 'Verified', className: 'border-emerald-300 bg-emerald-50 text-emerald-700' },
-  pending_verification: { label: 'Pending review', className: 'border-amber-300 bg-amber-50 text-amber-700' },
-  rejected: { label: 'Rejected', className: 'border-rose-300 bg-rose-50 text-rose-700' },
-  reversed: { label: 'Reversed', className: 'border-slate-300 bg-slate-100 text-slate-600' },
+  verified: { label: 'Verified', className: 'border-accent/30 bg-accent-soft text-accent-strong' },
+  pending_verification: { label: 'Pending review', className: 'border-warning/30 bg-warning-soft text-warning' },
+  rejected: { label: 'Rejected', className: 'border-danger/30 bg-danger-soft text-danger' },
+  reversed: { label: 'Reversed', className: 'border-line-strong bg-counter text-ink-muted' },
 };
 
 function Pager({ page, last, onChange }: { page: number; last: number; onChange: (p: number) => void }) {
   if (last <= 1) return null;
   return (
-    <div className="flex items-center justify-between pt-2 text-xs text-slate-500">
+    <div className="flex items-center justify-between pt-2 text-xs text-ink-muted">
       <span>Page {page} of {last}</span>
       <div className="flex gap-1">
-        <Button type="button" size="sm" variant="outline" disabled={page <= 1} onClick={() => onChange(page - 1)} className="h-7 text-xs">Previous</Button>
-        <Button type="button" size="sm" variant="outline" disabled={page >= last} onClick={() => onChange(page + 1)} className="h-7 text-xs">Next</Button>
+        <Button type="button" size="sm" variant="outline" disabled={page <= 1} onClick={() => onChange(page - 1)} className="min-h-11 sm:min-h-0 sm:h-7 text-xs">Previous</Button>
+        <Button type="button" size="sm" variant="outline" disabled={page >= last} onClick={() => onChange(page + 1)} className="min-h-11 sm:min-h-0 sm:h-7 text-xs">Next</Button>
       </div>
     </div>
   );
@@ -80,7 +80,7 @@ function Pager({ page, last, onChange }: { page: number; last: number; onChange:
 
 function ErrorBox({ message, onRetry }: { message: string; onRetry: () => void }) {
   return (
-    <div className="rounded-xl border border-rose-200 bg-rose-50 p-4 text-center text-sm text-rose-700">
+    <div className="rounded-xl border border-danger/30 bg-danger-soft p-4 text-center text-sm text-danger">
       <AlertCircle className="mx-auto mb-1 h-5 w-5" />
       <p className="font-semibold">{message}</p>
       <Button variant="outline" size="sm" onClick={onRetry} className="mt-2"><RefreshCw className="mr-2 h-4 w-4" /> Retry</Button>
@@ -105,22 +105,22 @@ function WalletPeriodTotals({ businessId, period }: { businessId: string; period
   const empty = summary && summary.net_topups_received.minor === 0 && summary.net_commissions_collected.minor === 0;
 
   const cell = (label: string, value: string, testId: string, hint: string) => (
-    <div className="rounded-xl border border-slate-200 bg-white p-4">
-      <div className="text-xs font-semibold uppercase tracking-wider text-slate-500">{label}</div>
-      <div className="mt-2 text-xl font-bold text-slate-900" data-testid={testId}>{value}</div>
-      <p className="mt-1 text-xs text-slate-500">{hint}</p>
+    <div className="rounded-xl border border-line bg-paper p-4">
+      <div className="text-xs font-semibold uppercase tracking-wider text-ink-muted">{label}</div>
+      <div className="mt-2 text-xl font-bold text-ink" data-testid={testId}>{value}</div>
+      <p className="mt-1 text-xs text-ink-muted">{hint}</p>
     </div>
   );
 
   return (
     <section data-testid="wallet-period-totals">
       <div className="mb-2 flex flex-wrap items-center gap-2">
-        <h4 className="text-sm font-semibold text-slate-900">Selected period</h4>
-        <Badge variant="outline" className="border-slate-200 bg-slate-50 text-[10px] font-medium text-slate-600" data-testid="wallet-period-label">{period.label}</Badge>
-        <span className="text-[11px] text-slate-500">UTC, by ledger posting date</span>
+        <h4 className="text-sm font-semibold text-ink">Selected period</h4>
+        <Badge variant="outline" className="border-line bg-counter text-xs font-medium text-ink-muted" data-testid="wallet-period-label">{period.label}</Badge>
+        <span className="text-xs text-ink-muted">UTC, by ledger posting date</span>
       </div>
       {summaryQuery.isLoading ? (
-        <div className="flex justify-center p-6"><Loader2 className="h-5 w-5 animate-spin text-slate-400" aria-label="Loading period totals" /></div>
+        <div className="flex justify-center p-6"><Loader2 className="h-5 w-5 animate-spin text-ink-subtle" aria-label="Loading period totals" /></div>
       ) : summaryQuery.isError || !summary ? (
         <ErrorBox message="Failed to load period totals" onRetry={() => summaryQuery.refetch()} />
       ) : (
@@ -131,7 +131,7 @@ function WalletPeriodTotals({ businessId, period }: { businessId: string; period
             {cell('PAYG Commissions Collected (net)', summary.net_commissions_collected.formatted, 'wallet-period-commissions',
               'Order fees charged to the wallet minus reversals. Already part of accrued fees, not extra revenue.')}
           </div>
-          {empty && <p className="mt-2 text-xs text-slate-500" data-testid="wallet-period-empty">No wallet top-ups or commissions were posted in this period.</p>}
+          {empty && <p className="mt-2 text-xs text-ink-muted" data-testid="wallet-period-empty">No wallet top-ups or commissions were posted in this period.</p>}
         </>
       )}
     </section>
@@ -174,7 +174,7 @@ export function RestaurantWalletTab({ businessId, period, hidePosition = false }
   return (
     <div className="space-y-6" data-testid="restaurant-wallet-tab">
       {hidePosition ? null : walletQuery.isLoading ? (
-        <div className="flex justify-center p-6"><Loader2 className="h-5 w-5 animate-spin text-slate-400" /></div>
+        <div className="flex justify-center p-6"><Loader2 className="h-5 w-5 animate-spin text-ink-subtle" /></div>
       ) : walletQuery.isError || !walletQuery.data ? (
         <ErrorBox message="Failed to load wallet" onRetry={() => walletQuery.refetch()} />
       ) : (
@@ -190,10 +190,10 @@ export function RestaurantWalletTab({ businessId, period, hidePosition = false }
 
       <section>
         <div className="mb-2 flex items-center justify-between gap-2">
-          <h4 className="text-sm font-semibold text-slate-900">Top-up history</h4>
+          <h4 className="text-sm font-semibold text-ink">Top-up history</h4>
           <Link
             to={`/admin/finance?section=wallets&business_id=${encodeURIComponent(businessId)}`}
-            className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700 hover:underline"
+            className="inline-flex items-center gap-1 text-xs font-semibold text-accent-strong hover:underline"
             data-testid="view-in-wallet-topups"
           >
             View in Wallets & Top-ups <ExternalLink className="h-3 w-3" />
@@ -202,9 +202,9 @@ export function RestaurantWalletTab({ businessId, period, hidePosition = false }
         {topUpsQuery.isError ? (
           <ErrorBox message="Failed to load top-ups" onRetry={() => topUpsQuery.refetch()} />
         ) : (
-          <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
+          <div className="overflow-x-auto rounded-xl border border-line bg-paper">
             <table className="w-full text-left text-xs" data-testid="wallet-topups-table">
-              <thead className="border-b border-slate-200 bg-slate-50 font-semibold text-slate-500">
+              <thead className="border-b border-line bg-counter font-semibold text-ink-muted">
                 <tr>
                   <th className="p-3">Submitted</th>
                   <th className="p-3">Amount</th>
@@ -213,20 +213,20 @@ export function RestaurantWalletTab({ businessId, period, hidePosition = false }
                   <th className="p-3">Status</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100">
+              <tbody className="divide-y divide-line">
                 {topUpsQuery.isLoading ? (
-                  <tr><td colSpan={5} className="p-6 text-center"><Loader2 className="mx-auto h-5 w-5 animate-spin text-slate-400" /></td></tr>
+                  <tr><td colSpan={5} className="p-6 text-center"><Loader2 className="mx-auto h-5 w-5 animate-spin text-ink-subtle" /></td></tr>
                 ) : topUps.length === 0 ? (
-                  <tr><td colSpan={5} className="p-6 text-center text-slate-500">No top-ups yet for this restaurant.</td></tr>
+                  <tr><td colSpan={5} className="p-6 text-center text-ink-muted">No top-ups yet for this restaurant.</td></tr>
                 ) : (
                   topUps.map((t) => {
                     const status = TOPUP_STATUS[t.status];
                     return (
                       <tr key={t.id}>
-                        <td className="p-3 text-slate-600">{when(t.submitted_at)}</td>
-                        <td className="p-3 font-semibold text-slate-900">{formatAccountLimitMoney(t.amount_minor, t.currency)}</td>
-                        <td className="p-3 capitalize text-slate-700">{t.payment_method.replace(/_/g, ' ')}</td>
-                        <td className="p-3 font-mono text-slate-600">{t.reference || '—'}</td>
+                        <td className="p-3 text-ink-muted">{when(t.submitted_at)}</td>
+                        <td className="p-3 font-semibold text-ink">{formatAccountLimitMoney(t.amount_minor, t.currency)}</td>
+                        <td className="p-3 capitalize text-ink">{t.payment_method.replace(/_/g, ' ')}</td>
+                        <td className="p-3 font-mono text-ink-muted">{t.reference || '—'}</td>
                         <td className="p-3"><Badge variant="outline" className={status.className}>{status.label}</Badge></td>
                       </tr>
                     );
@@ -237,17 +237,17 @@ export function RestaurantWalletTab({ businessId, period, hidePosition = false }
           </div>
         )}
         {topUpMeta && <Pager page={topUpMeta.current_page} last={topUpMeta.last_page} onChange={setTopUpPage} />}
-        <p className="mt-2 text-[11px] text-slate-500">Verification and rejection happen in Finance → Wallets & Top-ups.</p>
+        <p className="mt-2 text-xs text-ink-muted">Verification and rejection happen in Finance → Wallets & Top-ups.</p>
       </section>
 
       <section>
-        <h4 className="mb-2 text-sm font-semibold text-slate-900">Wallet transactions</h4>
+        <h4 className="mb-2 text-sm font-semibold text-ink">Wallet transactions</h4>
         {txQuery.isError ? (
           <ErrorBox message="Failed to load wallet transactions" onRetry={() => txQuery.refetch()} />
         ) : (
-          <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
+          <div className="overflow-x-auto rounded-xl border border-line bg-paper">
             <table className="w-full text-left text-xs" data-testid="wallet-transactions-table">
-              <thead className="border-b border-slate-200 bg-slate-50 font-semibold text-slate-500">
+              <thead className="border-b border-line bg-counter font-semibold text-ink-muted">
                 <tr>
                   <th className="p-3">Date</th>
                   <th className="p-3">Type</th>
@@ -256,11 +256,11 @@ export function RestaurantWalletTab({ businessId, period, hidePosition = false }
                   <th className="p-3 text-right">Balance after</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100">
+              <tbody className="divide-y divide-line">
                 {txQuery.isLoading ? (
-                  <tr><td colSpan={5} className="p-6 text-center"><Loader2 className="mx-auto h-5 w-5 animate-spin text-slate-400" /></td></tr>
+                  <tr><td colSpan={5} className="p-6 text-center"><Loader2 className="mx-auto h-5 w-5 animate-spin text-ink-subtle" /></td></tr>
                 ) : rows.length === 0 ? (
-                  <tr><td colSpan={5} className="p-6 text-center text-slate-500">No wallet transactions yet.</td></tr>
+                  <tr><td colSpan={5} className="p-6 text-center text-ink-muted">No wallet transactions yet.</td></tr>
                 ) : (
                   rows.map((row) => {
                     // The balance change is what matters for money; reservations move held funds only.
@@ -268,16 +268,16 @@ export function RestaurantWalletTab({ businessId, period, hidePosition = false }
                     const signed = heldOnly ? row.reserved_delta_minor : row.balance_delta_minor;
                     return (
                       <tr key={row.id}>
-                        <td className="p-3 text-slate-600">{when(row.created_at)}</td>
-                        <td className="p-3 text-slate-800">
+                        <td className="p-3 text-ink-muted">{when(row.created_at)}</td>
+                        <td className="p-3 text-ink">
                           {TYPE_LABEL[row.type] ?? row.type}
-                          {heldOnly && <span className="ml-1 text-[10px] text-slate-400">(held funds)</span>}
+                          {heldOnly && <span className="ml-1 text-xs text-ink-subtle">(held funds)</span>}
                         </td>
-                        <td className="p-3 font-mono text-slate-600">{reference(row)}</td>
-                        <td className={`p-3 text-right font-semibold ${signed < 0 ? 'text-rose-700' : 'text-slate-900'}`}>
+                        <td className="p-3 font-mono text-ink-muted">{reference(row)}</td>
+                        <td className={`p-3 text-right font-semibold ${signed < 0 ? 'text-danger' : 'text-ink'}`}>
                           {signed > 0 ? '+' : ''}{formatAccountLimitMoney(signed, row.currency)}
                         </td>
-                        <td className="p-3 text-right text-slate-700">{formatAccountLimitMoney(row.balance_after_minor, row.currency)}</td>
+                        <td className="p-3 text-right text-ink">{formatAccountLimitMoney(row.balance_after_minor, row.currency)}</td>
                       </tr>
                     );
                   })

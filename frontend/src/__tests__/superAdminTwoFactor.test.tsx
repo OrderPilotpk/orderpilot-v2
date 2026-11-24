@@ -33,7 +33,7 @@ describe('sign in with an authenticator code', () => {
 
     fireEvent.change(screen.getByPlaceholderText('you@business.pk'), { target: { value: 'root@x.pk' } });
     fireEvent.change(screen.getByPlaceholderText('••••••••••••'), { target: { value: 'Str0ng!Pass' } });
-    fireEvent.click(screen.getByRole('button', { name: /log in to workspace/i }));
+    fireEvent.click(screen.getByRole('button', { name: /^log in$/i }));
 
     const codeBox = await screen.findByLabelText('Authenticator code');
     fireEvent.change(codeBox, { target: { value: '123456' } });
@@ -50,7 +50,7 @@ describe('sign in with an authenticator code', () => {
 
     fireEvent.change(screen.getByPlaceholderText('you@business.pk'), { target: { value: 'root@x.pk' } });
     fireEvent.change(screen.getByPlaceholderText('••••••••••••'), { target: { value: 'Str0ng!Pass' } });
-    fireEvent.click(screen.getByRole('button', { name: /log in to workspace/i }));
+    fireEvent.click(screen.getByRole('button', { name: /^log in$/i }));
     const codeBox = (await screen.findByLabelText('Authenticator code')) as HTMLInputElement;
     fireEvent.change(codeBox, { target: { value: '000000' } });
     fireEvent.click(screen.getByRole('button', { name: 'Verify and sign in' }));

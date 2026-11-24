@@ -133,7 +133,7 @@ export function PaygPricingSection() {
   if (query.isError || !query.data || !current) {
     return (
       <Card>
-        <CardContent className="flex items-center justify-between gap-3 py-6 text-sm text-red-700">
+        <CardContent className="flex items-center justify-between gap-3 py-6 text-sm text-danger">
           <span>Could not load the PAYG pricing. Try again shortly.</span>
           <Button type="button" variant="outline" size="sm" onClick={() => query.refetch()}>Retry</Button>
         </CardContent>
@@ -151,14 +151,14 @@ export function PaygPricingSection() {
 
   return (
     <div className="space-y-5" data-testid="payg-pricing-section">
-    <Card className="border-slate-200/80" data-testid="payg-terms-now">
+    <Card className="border-line" data-testid="payg-terms-now">
       <CardHeader>
         <div className="flex items-center justify-between gap-3">
           <div className="flex items-center gap-2">
             <Wallet className="h-4 w-4 text-brand-primary" />
             <CardTitle className="text-base">Commission terms in force now</CardTitle>
           </div>
-          <Badge variant="outline" className={view.prepaid_billing_enabled ? 'border-emerald-300 text-emerald-700' : 'border-amber-300 text-amber-700'}>
+          <Badge variant="outline" className={view.prepaid_billing_enabled ? 'border-accent/30 text-accent-strong' : 'border-warning/30 text-warning'}>
             {view.prepaid_billing_enabled ? 'Prepaid billing is ON' : 'Prepaid billing is OFF'}
           </Badge>
         </div>
@@ -168,20 +168,20 @@ export function PaygPricingSection() {
       </CardHeader>
       <CardContent className="space-y-5">
         <div className="grid gap-3 sm:grid-cols-3">
-          <div className="rounded-lg border border-slate-200 p-3">
-            <div className="flex items-center gap-1.5 text-xs text-slate-500"><Percent className="h-3.5 w-3.5" /> Commission now</div>
+          <div className="rounded-lg border border-line p-3">
+            <div className="flex items-center gap-1.5 text-xs text-ink-muted"><Percent className="h-3.5 w-3.5" /> Commission now</div>
             <div className="mt-1 text-lg font-semibold" data-testid="payg-current-commission">{current.commission_percent}%</div>
           </div>
-          <div className="rounded-lg border border-slate-200 p-3">
-            <div className="text-xs text-slate-500">Most one order can cost</div>
+          <div className="rounded-lg border border-line p-3">
+            <div className="text-xs text-ink-muted">Most one order can cost</div>
             <div className="mt-1 text-lg font-semibold" data-testid="payg-current-cap">{capLabel(current.max_fee_minor)}</div>
           </div>
-          <div className="rounded-lg border border-slate-200 p-3">
-            <div className="text-xs text-slate-500">Smallest wallet top-up</div>
+          <div className="rounded-lg border border-line p-3">
+            <div className="text-xs text-ink-muted">Smallest wallet top-up</div>
             <div className="mt-1 text-lg font-semibold" data-testid="payg-current-minimum">{pkr(current.minimum_topup_minor)}</div>
           </div>
         </div>
-        <p className="text-xs text-slate-500">
+        <p className="text-xs text-ink-muted">
           In force since {formatWhen(current.effective_from)} (version {current.version === 0 ? 'launch default' : current.version}).{' '}
           <span data-testid="payg-current-basis">{basisLabel(current.eligible_value_components)}.</span>
         </p>
@@ -195,14 +195,14 @@ export function PaygPricingSection() {
           </div>
         )}
 
-        <p className="rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs text-slate-600" data-testid="payg-override-note">
+        <p className="rounded-lg border border-line bg-counter p-3 text-xs text-ink-muted" data-testid="payg-override-note">
           Terms agreed for one restaurant (for example a special rate or per-order maximum) are managed on that restaurant&apos;s profile under Restaurants.
           Changing the platform terms here never overwrites them.
         </p>
       </CardContent>
     </Card>
 
-    <Card className="border-slate-200/80" data-testid="payg-terms-change">
+    <Card className="border-line" data-testid="payg-terms-change">
       <CardHeader>
         <CardTitle className="text-base">Set new terms</CardTitle>
         <CardDescription>
@@ -211,20 +211,20 @@ export function PaygPricingSection() {
       </CardHeader>
       <CardContent className="space-y-5">
         <div className="grid gap-3 sm:grid-cols-3">
-          <label className="space-y-1 text-xs font-medium text-slate-700">
+          <label className="space-y-1 text-xs font-medium text-ink">
             New commission (%)
             <Input aria-label="New commission percent" inputMode="decimal" placeholder={current.commission_percent} value={commission} onChange={(e) => setCommission(e.target.value)} />
           </label>
-          <label className="space-y-1 text-xs font-medium text-slate-700">
+          <label className="space-y-1 text-xs font-medium text-ink">
             New maximum per order (PKR)
             <Input aria-label="New maximum per order" inputMode="decimal" placeholder={current.max_fee_minor === null ? 'No maximum' : `${current.max_fee_minor / 100}`} value={cap} onChange={(e) => setCap(e.target.value)} />
           </label>
-          <label className="space-y-1 text-xs font-medium text-slate-700">
+          <label className="space-y-1 text-xs font-medium text-ink">
             New minimum top-up (PKR)
             <Input aria-label="New minimum top-up" inputMode="decimal" placeholder={`${current.minimum_topup_minor / 100}`} value={minimum} onChange={(e) => setMinimum(e.target.value)} />
           </label>
         </div>
-        <label className="block space-y-1 text-xs font-medium text-slate-700">
+        <label className="block space-y-1 text-xs font-medium text-ink">
           Takes effect (leave empty for now)
           <Input aria-label="Effective time" type="datetime-local" value={effective} onChange={(e) => setEffective(e.target.value)} />
         </label>
@@ -248,7 +248,7 @@ export function PaygPricingSection() {
           </TableBody>
         </Table>
 
-        <div className="flex items-start gap-2 rounded-lg bg-slate-50 p-3 text-xs text-slate-600">
+        <div className="flex items-start gap-2 rounded-lg bg-counter p-3 text-xs text-ink-muted">
           <Info className="mt-0.5 h-4 w-4 shrink-0" />
           <ul className="list-disc space-y-1 pl-4">
             <li>The free trial stays at 0%. Only completed WhatsApp AI orders are charged; QR and web ordering stay free.</li>
@@ -259,7 +259,7 @@ export function PaygPricingSection() {
         </div>
 
         {errors.map((message) => (
-          <p key={message} role="alert" className="text-xs text-red-700">{message}</p>
+          <p key={message} role="alert" className="text-xs text-danger">{message}</p>
         ))}
 
         <div className="space-y-2">
@@ -270,7 +270,7 @@ export function PaygPricingSection() {
         </div>
 
         {impact && (
-          <div role="alert" className="space-y-2 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900" data-testid="payg-impact">
+          <div role="alert" className="space-y-2 rounded-lg border border-warning/30 bg-warning-soft p-3 text-sm text-warning" data-testid="payg-impact">
             <p className="font-semibold">This change affects restaurants that already have a price.</p>
             <p>
               At their next order, {impact.affected_restaurants} restaurant(s) would move:
@@ -291,7 +291,7 @@ export function PaygPricingSection() {
       </CardContent>
     </Card>
 
-    <Card className="border-slate-200/80" data-testid="payg-terms-history">
+    <Card className="border-line" data-testid="payg-terms-history">
       <CardHeader>
         <CardTitle className="text-base">Version history</CardTitle>
         <CardDescription>Newest first. Orders keep the terms they were accepted under.</CardDescription>

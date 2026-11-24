@@ -8,72 +8,48 @@ import { useOrders } from '../../hooks/useOrders';
 import { useDateFilterStore } from '../../store/dateFilter.store';
 import { SearchInput } from '../../components/shared/SearchInput';
 import { Button } from '../../components/ui/button';
-import {
-  Kanban,
-  Table as TableIcon,
-  Plus,
-  CheckCircle2,
-  AlertTriangle,
-  RotateCw,
-  ChevronDown,
-} from 'lucide-react';
+import { SlidersHorizontal } from 'lucide-react';
 import { cn } from '../../lib/utils';
 import { TableRequestsPanel } from './TableRequestsPanel';
 import { getQuickViewOrders, matchesOrderFilters, matchesOrderSearch, type FulfillmentFilter, type OrderSourceFilter, type QuickView } from './orderPresentation';
 
-function CompactFilter({
-  label,
-  value,
-  options,
-  onChange,
-}: {
-  label: string;
-  value: string;
-  options: Array<{ value: string; label: string }>;
-  onChange: (value: string) => void;
-}) {
-  const [isOpen, setIsOpen] = useState(false);
-  const selectedLabel = value === 'all'
-    ? `${label}: All`
-    : options.find((option) => option.value === value)?.label ?? 'All';
+const SOURCE_OPTIONS = [
+  { value: 'all', label: 'All sources' },
+  { value: 'web', label: 'Web store' },
+  { value: 'qr_menu', label: 'QR menu' },
+  { value: 'whatsapp', label: 'WhatsApp' },
+  { value: 'manual', label: 'Manual' },
+];
 
+const TYPE_OPTIONS = [
+  { value: 'all', label: 'All types' },
+  { value: 'delivery', label: 'Delivery' },
+  { value: 'pickup', label: 'Pickup' },
+  { value: 'dine_in', label: 'Dine-in' },
+];
+
+const STATUS_OPTIONS = [
+  { value: 'all', label: 'All stages' },
+  { value: 'new', label: 'New' },
+  { value: 'confirmed', label: 'Confirmed' },
+  { value: 'preparing', label: 'In the kitchen' },
+  { value: 'ready', label: 'Ready' },
+  { value: 'completed', label: 'Completed' },
+  { value: 'cancelled', label: 'Cancelled' },
+];
+
+function FilterSelect({ id, label, value, options, onChange }: { id: string; label: string; value: string; options: Array<{ value: string; label: string }>; onChange: (value: string) => void }) {
   return (
-    <div className="relative shrink-0">
-      <button
-        type="button"
-        aria-haspopup="listbox"
-        aria-expanded={isOpen}
-        onClick={() => setIsOpen((open) => !open)}
-        className="flex h-11 items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 text-sm font-semibold text-slate-700 shadow-xs transition-colors hover:bg-slate-50 focus:outline-none focus:ring-1 focus:ring-[#16A34A]"
-      >
-        <span>{selectedLabel}</span>
-        <ChevronDown className="h-3.5 w-3.5 text-slate-400" />
-      </button>
-      {isOpen && (
-        <div role="listbox" className="absolute left-0 z-30 mt-1 min-w-full whitespace-nowrap rounded-xl border border-slate-200 bg-white p-1 shadow-lg">
-          {options.map((option) => (
-            <button
-              key={option.value}
-              type="button"
-              role="option"
-              aria-selected={value === option.value}
-              onClick={() => {
-                onChange(option.value);
-                setIsOpen(false);
-              }}
-              className={cn(
-                'flex min-h-10 w-full items-center rounded-lg px-3 text-left text-sm font-medium transition-colors',
-                value === option.value ? 'bg-slate-100 text-slate-900' : 'text-slate-600 hover:bg-slate-50'
-              )}
-            >
-              {option.label}
-            </button>
-          ))}
-        </div>
-      )}
+    <div>
+      <label htmlFor={id} className="text-sm font-medium text-ink">{label}</label>
+      <select id={id} value={value} onChange={(event) => onChange(event.target.value)} className="control mt-1">
+        {options.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+      </select>
     </div>
   );
 }
+
+const optionLabel = (options: Array<{ value: string; label: string }>, value: string) => options.find((option) => option.value === value)?.label ?? value;
 
 export function OrdersPage() {
   const [viewMode, setViewMode] = useState<'board' | 'table'>('board');
@@ -82,11 +58,12 @@ export function OrdersPage() {
   const [sourceFilter, setSourceFilter] = useState<OrderSourceFilter>('all');
   const [fulfillmentFilter, setFulfillmentFilter] = useState<FulfillmentFilter>('all');
   const [quickView, setQuickView] = useState<QuickView>('all');
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const { setQuickOrderModalOpen } = useUIStore();
   const { currentWorkspace } = useWorkspaceStore();
   const { isDateInFilter, getFilter } = useDateFilterStore();
   const ordersDateFilter = getFilter('orders');
-  const { orders, isLoading, error, refetch } = useOrders({
+  const { orders, error, refetch } = useOrders({
     // Always refresh (the hook pauses it while the tab is hidden): a new order must appear without a reload.
     pollingInterval: ordersDateFilter.startDate || ordersDateFilter.endDate ? 3000 : 5000,
     startDate: ordersDateFilter.startDate ?? undefined,
@@ -100,208 +77,112 @@ export function OrdersPage() {
     matchesOrderFilters(o, sourceFilter, fulfillmentFilter) && matchesOrderSearch(o, searchQuery)
   );
 
-  const activeOrdersCount = filteredByDate.filter(
-    (o) => o.status !== 'completed' && o.status !== 'cancelled'
-  ).length;
-
-  const completedCount = filteredByDate.filter(
-    (o) => o.status === 'completed'
-  ).length;
+  const activeOrdersCount = filteredByDate.filter((o) => o.status !== 'completed' && o.status !== 'cancelled').length;
+  const completedCount = filteredByDate.filter((o) => o.status === 'completed').length;
 
   const quickViewCount = (view: Exclude<QuickView, 'all'>) => getQuickViewOrders(filteredByContext, view).length;
+  const viewOptions = [
+    { value: 'all', label: 'Active board' },
+    { value: 'cancelled', label: `Cancelled (${quickViewCount('cancelled')})` },
+    { value: 'rejected', label: `Payment rejected (${quickViewCount('rejected')})` },
+    { value: 'failed', label: `Payment failed (${quickViewCount('failed')})` },
+  ];
+
+  // What is narrowing the list, said in words, so a filter is never forgotten behind a closed panel.
+  const activeFilters: string[] = [];
+  if (sourceFilter !== 'all') activeFilters.push(optionLabel(SOURCE_OPTIONS, sourceFilter));
+  if (fulfillmentFilter !== 'all') activeFilters.push(optionLabel(TYPE_OPTIONS, fulfillmentFilter));
+  if (viewMode === 'board' && quickView !== 'all') activeFilters.push(optionLabel(viewOptions, quickView).replace(/ \(\d+\)$/, ''));
+  if (viewMode === 'table' && statusFilter !== 'all') activeFilters.push(optionLabel(STATUS_OPTIONS, statusFilter));
+
+  const clearFilters = () => {
+    setSourceFilter('all');
+    setFulfillmentFilter('all');
+    setStatusFilter('all');
+    setQuickView('all');
+  };
+
+  const segment = (active: boolean) =>
+    cn('inline-flex min-h-11 items-center justify-center rounded-lg px-4 text-sm font-semibold transition-colors sm:min-h-9', active ? 'bg-ink text-paper' : 'text-ink-muted hover:bg-counter hover:text-ink');
 
   return (
-    <div className="space-y-6">
-      {/* Top Header & Operational Live Indicator */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <div className="flex items-center gap-2.5">
-            <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900">
-              Orders Management
-            </h1>
-            {isWhatsAppConnected ? (
-              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200/60 text-xs font-semibold">
-                <span className="w-1.5 h-1.5 rounded-full bg-[#16A34A] animate-ping" />
-                Auto-syncing WhatsApp
-              </span>
-            ) : (
-              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-600 border border-slate-200 text-xs font-medium">
-                <span className="w-1.5 h-1.5 rounded-full bg-slate-400" />
-                WhatsApp Offline
-              </span>
-            )}
-          </div>
-          <p className="text-sm text-slate-500 mt-1">
-            Move an order to its next stage with the arrow on its card (or drag it). Click a card for the full order.
+    <div className="space-y-4">
+      <header className="flex flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0">
+          <h1 className="text-2xl font-bold text-ink sm:text-3xl">Orders</h1>
+          <p className="mt-1 flex items-center gap-1.5 text-sm text-ink-muted" data-testid="orders-connection">
+            <span className={cn('h-2 w-2 rounded-full', isWhatsAppConnected ? 'bg-success' : 'bg-danger')} aria-hidden="true" />
+            {isWhatsAppConnected ? 'WhatsApp orders arrive here automatically.' : 'WhatsApp is offline: WhatsApp orders will not arrive until it is reconnected.'}
           </p>
         </div>
 
-        {/* View Switcher & New Order CTA */}
-        <div className="flex items-center gap-2.5 shrink-0 flex-wrap">
-          {/* Board / Table Pill */}
-          <div className="flex items-center p-1 rounded-xl bg-slate-100/90 border border-slate-200/60">
-            <button
-              onClick={() => setViewMode('board')}
-              className={cn(
-                'flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-semibold transition-all',
-                viewMode === 'board'
-                  ? 'bg-white text-slate-900 shadow-xs'
-                  : 'text-slate-500 hover:text-slate-900'
-              )}
-            >
-              <Kanban className="w-3.5 h-3.5 text-[#16A34A]" />
-              <span>Board</span>
-            </button>
-            <button
-              onClick={() => setViewMode('table')}
-              className={cn(
-                'flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-semibold transition-all',
-                viewMode === 'table'
-                  ? 'bg-white text-slate-900 shadow-xs'
-                  : 'text-slate-500 hover:text-slate-900'
-              )}
-            >
-              <TableIcon className="w-3.5 h-3.5" />
-              <span>Table</span>
-            </button>
+        <div className="flex w-full items-center gap-2 sm:w-auto">
+          <div role="group" aria-label="Orders view" className="flex rounded-xl border border-line bg-paper p-1">
+            <button type="button" aria-pressed={viewMode === 'board'} onClick={() => setViewMode('board')} className={segment(viewMode === 'board')}>Board</button>
+            <button type="button" aria-pressed={viewMode === 'table'} onClick={() => setViewMode('table')} className={segment(viewMode === 'table')}>List</button>
           </div>
-
-          <Button
-            onClick={() => setQuickOrderModalOpen(true)}
-            className="font-semibold gap-1.5 bg-[#16A34A] hover:bg-[#15803D] text-white rounded-xl shadow-xs"
-          >
-            <Plus className="w-4 h-4" />
-            <span>New Order</span>
-          </Button>
+          <Button onClick={() => setQuickOrderModalOpen(true)} className="ml-auto sm:ml-0">New order</Button>
         </div>
-      </div>
+      </header>
 
       <TableRequestsPanel />
 
-      {/* Search, filters, and board stats */}
-      <div className="flex flex-wrap items-center gap-2.5">
-        <div className="w-full sm:w-[420px] sm:max-w-[450px] lg:w-[390px]">
-          <SearchInput
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Search orders by #ORD-, customer name, or phone..."
-          />
+      {/* Search is always in reach; everything else that narrows the list sits behind one Filters button. */}
+      <div className="flex items-center gap-2">
+        <div className="min-w-0 flex-1 sm:max-w-md">
+          <SearchInput value={searchQuery} onChange={(e) => setSearchQuery(e.target.value)} placeholder="Search orders" />
         </div>
-
-        <CompactFilter
-          label="Source"
-          value={sourceFilter}
-          onChange={(value) => setSourceFilter(value as OrderSourceFilter)}
-          options={[
-            { value: 'all', label: 'All Sources' },
-            { value: 'web', label: 'Web Store' },
-            { value: 'qr_menu', label: 'QR Menu' },
-            { value: 'whatsapp', label: 'WhatsApp' },
-            { value: 'manual', label: 'Manual' },
-          ]}
-        />
-        <CompactFilter
-          label="Type"
-          value={fulfillmentFilter}
-          onChange={(value) => setFulfillmentFilter(value as FulfillmentFilter)}
-          options={[
-            { value: 'all', label: 'All Types' },
-            { value: 'delivery', label: 'Delivery' },
-            { value: 'pickup', label: 'Pickup' },
-            { value: 'dine_in', label: 'Dine-In' },
-          ]}
-        />
+        <Button
+          variant="outline"
+          aria-expanded={filtersOpen}
+          aria-controls="orders-filters"
+          onClick={() => setFiltersOpen((open) => !open)}
+          className="shrink-0 gap-2"
+        >
+          <SlidersHorizontal className="h-4 w-4" aria-hidden="true" />
+          Filters{activeFilters.length > 0 ? ` (${activeFilters.length})` : ''}
+        </Button>
         {viewMode === 'board' && (
-          <CompactFilter
-            label="View"
-            value={quickView}
-            onChange={(value) => setQuickView(value as QuickView)}
-            options={[
-              { value: 'all', label: 'Active board' },
-              { value: 'cancelled', label: `Cancelled (${quickViewCount('cancelled')})` },
-              { value: 'rejected', label: `Payment rejected (${quickViewCount('rejected')})` },
-              { value: 'failed', label: `Payment failed (${quickViewCount('failed')})` },
-            ]}
-          />
+          <p className="ml-auto hidden text-sm text-ink-muted sm:block" data-testid="orders-counts">
+            <span className="font-semibold tabular-nums text-ink">{activeOrdersCount}</span> active · <span className="font-semibold tabular-nums text-ink">{completedCount}</span> completed
+          </p>
         )}
-        {viewMode === 'table' && (
-          <CompactFilter
-            label="Status"
-            value={statusFilter}
-            onChange={setStatusFilter}
-            options={[
-              { value: 'all', label: 'All' },
-              { value: 'new', label: 'New' },
-              { value: 'confirmed', label: 'Confirmed' },
-              { value: 'preparing', label: 'Preparing' },
-              { value: 'ready', label: 'Ready' },
-              { value: 'completed', label: 'Completed' },
-              { value: 'cancelled', label: 'Cancelled' },
-            ]}
-          />
-        )}
-        {(sourceFilter !== 'all' || fulfillmentFilter !== 'all' || quickView !== 'all' || (viewMode === 'table' && statusFilter !== 'all')) && (
-          <button
-            type="button"
-            onClick={() => {
-              setSourceFilter('all');
-              setFulfillmentFilter('all');
-              setStatusFilter('all');
-              setQuickView('all');
-            }}
-            className="h-11 shrink-0 rounded-xl px-3 text-sm font-semibold text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-900"
-          >
-            Clear Filters
-          </button>
-        )}
-
-        {viewMode === 'board' && (
-          <div className="flex items-center gap-2.5 text-xs sm:ml-auto">
-            <div className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-slate-50/80 border border-slate-200/80 shadow-2xs">
-              <span className="w-2 h-2 rounded-full bg-[#16A34A]" />
-              <span className="text-slate-500 font-medium">Active Orders:</span>
-              <span className="font-bold text-slate-900">{activeOrdersCount}</span>
-            </div>
-            <div className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-slate-50/80 border border-slate-200/80 shadow-2xs">
-              <CheckCircle2 className="w-3.5 h-3.5 text-teal-600" />
-              <span className="text-slate-500 font-medium">Completed:</span>
-              <span className="font-bold text-slate-900">{completedCount}</span>
-            </div>
-          </div>
-        )}
-
       </div>
 
-      {/* Error state if backend retrieval failed */}
-      {error && (
-        <div className="p-4 rounded-2xl bg-rose-50 border border-rose-200 text-rose-800 text-sm flex items-center justify-between gap-4">
-          <div className="flex items-center gap-2.5">
-            <AlertTriangle className="w-5 h-5 text-rose-600 shrink-0" />
-            <div>
-              <p className="font-semibold text-rose-900">Failed to load orders</p>
-              <p className="text-xs text-rose-700">{(error as any)?.message || 'An unexpected error occurred while communicating with the server.'}</p>
-            </div>
-          </div>
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => refetch()}
-            className="rounded-xl border-rose-200 text-rose-700 hover:bg-rose-100 font-semibold h-9 px-3 text-xs bg-white shrink-0"
-          >
-            <RotateCw className="w-3.5 h-3.5 mr-1" />
-            Retry
-          </Button>
+      {filtersOpen && (
+        <div id="orders-filters" role="group" aria-label="Order filters" className="grid gap-3 rounded-xl border border-line bg-paper p-3 sm:grid-cols-3">
+          <FilterSelect id="orders-filter-source" label="Source" value={sourceFilter} options={SOURCE_OPTIONS} onChange={(value) => setSourceFilter(value as OrderSourceFilter)} />
+          <FilterSelect id="orders-filter-type" label="Type" value={fulfillmentFilter} options={TYPE_OPTIONS} onChange={(value) => setFulfillmentFilter(value as FulfillmentFilter)} />
+          {viewMode === 'board'
+            ? <FilterSelect id="orders-filter-view" label="Show" value={quickView} options={viewOptions} onChange={(value) => setQuickView(value as QuickView)} />
+            : <FilterSelect id="orders-filter-status" label="Stage" value={statusFilter} options={STATUS_OPTIONS} onChange={setStatusFilter} />}
         </div>
       )}
 
-      {/* Active View: Kanban vs Table */}
+      {activeFilters.length > 0 && (
+        <p className="flex flex-wrap items-center gap-x-3 text-sm text-ink-muted" data-testid="orders-active-filters">
+          <span>Showing: <span className="font-medium text-ink">{activeFilters.join(' · ')}</span></span>
+          <button type="button" onClick={clearFilters} className="inline-flex min-h-11 items-center font-semibold text-accent-strong underline-offset-4 hover:underline sm:min-h-9">Clear filters</button>
+        </p>
+      )}
+
+      {/* Error state if backend retrieval failed */}
+      {error && (
+        <div className="flex items-center justify-between gap-4 rounded-xl border border-danger/30 bg-danger-soft p-4 text-sm" role="alert">
+          <div>
+            <p className="font-semibold text-danger">Orders could not be loaded</p>
+            <p className="text-ink-muted">{(error as any)?.message || 'The server did not answer. Check your connection and try again.'}</p>
+          </div>
+          <Button variant="outline" onClick={() => refetch()} className="shrink-0">Try again</Button>
+        </div>
+      )}
+
       {viewMode === 'board' ? (
         <OrdersKanban searchQuery={searchQuery} sourceFilter={sourceFilter} fulfillmentFilter={fulfillmentFilter} quickView={quickView} ordersOverride={orders} />
       ) : (
         <OrdersTable searchQuery={searchQuery} statusFilter={statusFilter} sourceFilter={sourceFilter} fulfillmentFilter={fulfillmentFilter} ordersOverride={orders} />
       )}
 
-      {/* Manual Quick Order Modal */}
       <QuickOrderModal />
     </div>
   );

@@ -29,19 +29,15 @@ import { KitchenOrderCard } from './KitchenOrderCard';
 import { KitchenTicketDrawer } from './KitchenTicketDrawer';
 import { SearchInput } from '../../components/shared/SearchInput';
 import { Button } from '../../components/ui/button';
-import {
-  ChefHat,
-  RotateCw,
-  AlertTriangle,
-  Clock,
-  Sparkles,
-} from 'lucide-react';
+import { RotateCw, AlertTriangle } from 'lucide-react';
+import { ticketNextAction } from './kitchenTicketUi';
 import { cn } from '../../lib/utils';
 
 export function KitchenPage() {
   const [searchQuery, setSearchQuery] = useState('');
   const [activeOrder, setActiveOrder] = useState<KitchenOrder | null>(null);
   const [selectedTicket, setSelectedTicket] = useState<KitchenOrder | null>(null);
+  const [advancingId, setAdvancingId] = useState<string | null>(null);
 
   const queryClient = useQueryClient();
   const { currentWorkspace, currentUser } = useWorkspaceStore();
@@ -177,100 +173,98 @@ export function KitchenPage() {
     }
   };
 
+  // The one next step on a ticket uses the same rules as dragging it (role and forward-only checks) and the same calls.
+  const advanceTicket = async (order: KitchenOrder) => {
+    const next = ticketNextAction(order.status);
+    if (!next) return;
+    const targetLane: KitchenLaneKey = next.target === 'preparing' ? 'preparing' : 'ready';
+    const validation = validateKitchenTransition(order, targetLane, userRole);
+    if (!validation.allowed) {
+      if (validation.reason) toast.error(validation.reason);
+      return;
+    }
+    setAdvancingId(order.id);
+    try {
+      if (targetLane === 'preparing') {
+        await startPreparingMutation.mutateAsync(order.id);
+        toast.success(`Order ${order.orderNumber} is preparing`);
+      } else {
+        await markReadyMutation.mutateAsync(order.id);
+        toast.success(`Order ${order.orderNumber} marked ready`);
+      }
+    } catch (err: any) {
+      toast.error(err.message || (targetLane === 'preparing' ? 'Failed to start preparation' : 'Failed to mark order ready'));
+    } finally {
+      setAdvancingId(null);
+    }
+  };
+
   return (
     <div className="space-y-5 pb-12">
-      {/* Header Banner */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white p-5 rounded-3xl border border-slate-200/80 shadow-sm">
-        <div className="flex items-center gap-3">
-          <div className="w-12 h-12 rounded-2xl bg-slate-900 text-white flex items-center justify-center shadow-md shadow-slate-900/10">
-            <ChefHat className="w-6 h-6" />
-          </div>
-          <div>
-            <div className="flex items-center gap-2">
-              <h1 className="text-xl font-bold text-slate-900 tracking-tight">Kitchen Screen</h1>
-              <span className="flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
-                Auto-refreshing (3s)
-              </span>
-            </div>
-            <p className="text-xs text-slate-500 mt-0.5">
-              Dedicated food-preparation queue • {totalActiveKitchenOrders} active ticket{totalActiveKitchenOrders === 1 ? '' : 's'}
-            </p>
-          </div>
+      <header className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+        <div className="min-w-0">
+          <h1 className="text-2xl font-semibold text-ink">Kitchen</h1>
+          <p className="mt-1 text-base text-ink-muted" data-testid="kitchen-summary">
+            {totalActiveKitchenOrders} ticket{totalActiveKitchenOrders === 1 ? '' : 's'} in the kitchen · updates every 3 seconds
+          </p>
         </div>
-
-        <div className="flex items-center gap-2.5">
-          <div className="w-full sm:w-64">
+        <div className="flex items-center gap-2">
+          <div className="min-w-0 flex-1 sm:w-72 sm:flex-none">
             <SearchInput
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Filter by #, table, item..."
+              placeholder="Order number, table or dish"
+              aria-label="Search kitchen tickets"
             />
           </div>
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => refetch()}
-            disabled={isLoading}
-            className="rounded-2xl border-slate-200 text-slate-700 hover:bg-slate-50 font-semibold h-10 px-3.5 text-xs shrink-0"
-          >
-            <RotateCw className={cn('w-3.5 h-3.5 mr-1.5', isLoading && 'animate-spin')} />
+          <Button variant="outline" onClick={() => refetch()} disabled={isLoading} className="h-11 shrink-0 gap-2 sm:h-10">
+            <RotateCw className={cn('h-4 w-4', isLoading && 'animate-spin')} aria-hidden="true" />
             Refresh
           </Button>
         </div>
-      </div>
+      </header>
 
-      {/* Error state if query fails */}
       {error && (
-        <div className="rounded-2xl bg-rose-50 border border-rose-200 p-4 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5">
-            <AlertTriangle className="w-5 h-5 text-rose-600 shrink-0" />
+        <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-danger/30 bg-danger-soft p-4">
+          <div className="flex items-start gap-2.5">
+            <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-danger" aria-hidden="true" />
             <div>
-              <p className="font-semibold text-rose-900">Failed to load kitchen tickets</p>
-              <p className="text-xs text-rose-700">
-                {(error as any)?.message || 'Could not communicate with the kitchen service.'}
+              <p className="font-semibold text-ink">The kitchen tickets could not be loaded</p>
+              <p className="text-sm text-ink-muted">
+                {(error as any)?.message || 'Check the connection. The board tries again every 3 seconds.'}
               </p>
             </div>
           </div>
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => refetch()}
-            className="rounded-xl border-rose-200 text-rose-700 hover:bg-rose-100 font-semibold h-9 px-3 text-xs bg-white shrink-0"
-          >
-            <RotateCw className="w-3.5 h-3.5 mr-1" />
-            Retry
+          <Button variant="outline" onClick={() => refetch()} className="h-11 shrink-0 gap-2 sm:h-10">
+            <RotateCw className="h-4 w-4" aria-hidden="true" />
+            Try again
           </Button>
         </div>
       )}
 
-      {/* Three-lane food preparation board */}
       <DndContext sensors={sensors} onDragStart={handleDragStart} onDragEnd={handleDragEnd}>
-        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4 items-start">
-          {KITCHEN_LANES.map((lane) => {
-            const laneOrders = lanes[lane.key] || [];
-
-            return (
-              <DroppableKitchenLane
-                key={lane.key}
-                column={lane}
-                orders={laneOrders}
-                onCardClick={(order) => setSelectedTicket(order)}
-              />
-            );
-          })}
+        <div className="grid grid-cols-1 items-start gap-4 md:grid-cols-2 xl:grid-cols-3">
+          {KITCHEN_LANES.map((lane) => (
+            <DroppableKitchenLane
+              key={lane.key}
+              column={lane}
+              orders={lanes[lane.key] || []}
+              onCardClick={(order) => setSelectedTicket(order)}
+              onAdvance={advanceTicket}
+              advancingId={advancingId}
+            />
+          ))}
         </div>
 
         <DragOverlay>
           {activeOrder ? (
-            <div className="rotate-1 scale-102 opacity-95 pointer-events-none">
+            <div className="pointer-events-none opacity-95">
               <KitchenOrderCard order={activeOrder} isOverlay />
             </div>
           ) : null}
         </DragOverlay>
       </DndContext>
 
-      {/* Dedicated Kitchen Ticket Drawer */}
       <KitchenTicketDrawer
         order={selectedTicket}
         open={Boolean(selectedTicket)}
@@ -298,84 +292,82 @@ export function KitchenPage() {
           markReadyMutation.isPending
         }
       />
-
     </div>
   );
 }
+
+const LANE_EMPTY: Record<KitchenLaneKey, string> = {
+  to_prepare: 'Confirmed orders appear here.',
+  preparing: 'Tickets you start preparing appear here.',
+  ready: 'Finished tickets wait here for service, pick-up or the rider.',
+};
 
 function DroppableKitchenLane({
   column,
   orders,
   onCardClick,
+  onAdvance,
+  advancingId,
 }: {
   column: KitchenLaneConfig;
   orders: KitchenOrder[];
   onCardClick: (order: KitchenOrder) => void;
+  onAdvance: (order: KitchenOrder) => void;
+  advancingId: string | null;
 }) {
   const { setNodeRef, isOver } = useDroppable({
     id: column.key,
   });
 
   return (
-    <div
+    <section
       ref={setNodeRef}
+      aria-label={`${column.label}, ${orders.length} ticket${orders.length === 1 ? '' : 's'}`}
       className={cn(
-        'flex flex-col rounded-2xl border p-3.5 min-h-[520px] transition-colors',
-        'bg-slate-100/70 border-slate-200/80',
-        isOver && 'bg-emerald-50/40 border-[#16A34A]/50 ring-2 ring-[#16A34A]/20'
+        'flex flex-col rounded-xl border bg-counter p-3',
+        isOver ? 'border-accent ring-2 ring-accent/20' : 'border-line',
       )}
     >
-      {/* Column Header */}
-      <div className="flex items-center justify-between pb-3 mb-3 border-b border-slate-200/60">
-        <div className="flex items-center gap-2 min-w-0">
-          <span className={cn('w-2.5 h-2.5 rounded-full border shrink-0', column.badgeBg, column.color)} />
-          <h3 className="font-bold text-sm text-slate-800 tracking-tight truncate">
-            {column.label}
-          </h3>
-        </div>
-        <span
-          className={cn(
-            'text-xs font-bold px-2 py-0.5 rounded-full border shrink-0',
-            column.badgeBg,
-            column.badgeText
-          )}
-        >
-          {orders.length}
-        </span>
-      </div>
+      <header className="mb-3 flex items-baseline justify-between gap-2 border-b border-line px-1 pb-2">
+        <h2 className="text-base font-semibold text-ink">{column.label}</h2>
+        <span className="text-base font-semibold tabular-nums text-ink-muted">{orders.length}</span>
+      </header>
 
-      {/* Order Cards Container */}
-      <div className="space-y-3 flex-1 overflow-y-auto max-h-[calc(100vh-280px)] pr-0.5">
+      <div className="flex-1 space-y-3">
         {orders.length === 0 ? (
-          <div className="h-40 flex flex-col items-center justify-center text-center p-4 border border-dashed border-slate-300/80 rounded-xl bg-white/40 text-slate-400">
-            <Clock className="w-6 h-6 stroke-[1.5] mb-1 text-slate-300" />
-            <p className="text-xs font-medium">No tickets in this stage</p>
-          </div>
+          <p className="rounded-lg border border-dashed border-line-strong px-4 py-8 text-center text-sm text-ink-muted">
+            {LANE_EMPTY[column.key]}
+          </p>
         ) : (
           orders.map((order) => (
             <DraggableKitchenOrderCard
               key={order.id}
               order={order}
               onClick={() => onCardClick(order)}
+              onAdvance={onAdvance}
+              advancePending={advancingId === order.id}
             />
           ))
         )}
       </div>
-    </div>
+    </section>
   );
 }
 
 function DraggableKitchenOrderCard({
   order,
   onClick,
+  onAdvance,
+  advancePending,
 }: {
   order: KitchenOrder;
   onClick: () => void;
+  onAdvance: (order: KitchenOrder) => void;
+  advancePending: boolean;
 }) {
   const isDraggable = isKitchenDraggable(order);
 
   const {
-    attributes,
     listeners,
     setNodeRef,
     transform,
@@ -391,17 +383,14 @@ function DraggableKitchenOrderCard({
       }
     : undefined;
 
+  // Only pointer listeners are spread: the card is not one big focusable button. Keyboard users use the next-step button.
   return (
-    <div
-      ref={setNodeRef}
-      style={style}
-      {...attributes}
-      {...listeners}
-      className="touch-none"
-    >
+    <div ref={setNodeRef} style={style} {...listeners} className="touch-pan-y">
       <KitchenOrderCard
         order={order}
         onClick={onClick}
+        onAdvance={onAdvance}
+        advancePending={advancePending}
         isDragging={isDragging}
         isDraggable={isDraggable}
       />

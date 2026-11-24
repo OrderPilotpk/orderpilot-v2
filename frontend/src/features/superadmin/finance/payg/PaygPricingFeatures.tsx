@@ -18,12 +18,12 @@ function ConfigRow({ item, showKey, testId }: { item: BillingConfigItem; showKey
   return (
     <li className="flex flex-wrap items-start justify-between gap-2 py-2 text-sm" data-testid={testId} data-key={showKey ? item.key : undefined} data-state={item.state}>
       <div className="min-w-0">
-        <div className="font-medium text-slate-900">{item.label}</div>
-        {showKey && <div className="font-mono text-[11px] text-slate-500">{item.key}</div>}
-        {item.note && <p className="mt-0.5 text-xs text-slate-500">{item.note}</p>}
+        <div className="font-medium text-ink">{item.label}</div>
+        {showKey && <div className="font-mono text-xs text-ink-muted">{item.key}</div>}
+        {item.note && <p className="mt-0.5 text-xs text-ink-muted">{item.note}</p>}
       </div>
       <div className="flex items-center gap-2">
-        {item.kind === 'setting' && item.state === 'value' && <span className="text-xs text-slate-700">{String(item.value)}</span>}
+        {item.kind === 'setting' && item.state === 'value' && <span className="text-xs text-ink">{String(item.value)}</span>}
         <Pill tone={STATE_TONE[item.state]}>{STATE_LABEL[item.state]}</Pill>
       </div>
     </li>
@@ -39,7 +39,7 @@ export function AccessPolicySection() {
       {config.isLoading ? <LoadingBlock label="Loading policy…" />
         : config.isError || !config.data ? <ErrorBox message="The access policy could not be loaded." onRetry={() => config.refetch()} />
           : items.length === 0 ? <Empty testId="access-policy-empty">No access policy values reported.</Empty> : (
-            <ul className="divide-y divide-slate-100">
+            <ul className="divide-y divide-line">
               {items.map((item) => <ConfigRow key={item.key} item={item} showKey={false} testId="access-policy-item" />)}
             </ul>
           )}
@@ -57,18 +57,18 @@ export function TechnicalFlagsSection() {
           : (
             <>
               <details data-testid="technical-details">
-                <summary className="cursor-pointer text-sm font-medium text-slate-700">Show {config.data.items.length} flags and settings</summary>
-                <ul className="mt-2 divide-y divide-slate-100">
+                <summary className="cursor-pointer text-sm font-medium text-ink">Show {config.data.items.length} flags and settings</summary>
+                <ul className="mt-2 divide-y divide-line">
                   {config.data.items.map((item) => <ConfigRow key={item.key} item={item} showKey testId="config-item" />)}
                 </ul>
               </details>
               <dl className="mt-3 grid grid-cols-2 gap-3 text-xs md:grid-cols-4" data-testid="config-facts">
-                <div><dt className="text-slate-500">Catalog versions</dt><dd className="font-semibold">{config.data.facts.addon_catalog_versions} ({config.data.facts.addon_catalog_versions_approved} approved)</dd></div>
-                <div><dt className="text-slate-500">Add-ons sellable now</dt><dd className="font-semibold">{config.data.facts.addon_skus_sellable_now}</dd></div>
-                <div><dt className="text-slate-500">Meta pass-through</dt><dd className="font-semibold">{config.data.facts.meta_pass_through === 'not_implemented' ? 'Not implemented' : config.data.facts.meta_pass_through}</dd></div>
-                <div><dt className="text-slate-500">Automatic add-on renewal</dt><dd className="font-semibold">{config.data.facts.automatic_addon_renewal === 'not_implemented' ? 'Not implemented' : config.data.facts.automatic_addon_renewal}</dd></div>
+                <div><dt className="text-ink-muted">Catalog versions</dt><dd className="font-semibold">{config.data.facts.addon_catalog_versions} ({config.data.facts.addon_catalog_versions_approved} approved)</dd></div>
+                <div><dt className="text-ink-muted">Add-ons sellable now</dt><dd className="font-semibold">{config.data.facts.addon_skus_sellable_now}</dd></div>
+                <div><dt className="text-ink-muted">Meta pass-through</dt><dd className="font-semibold">{config.data.facts.meta_pass_through === 'not_implemented' ? 'Not implemented' : config.data.facts.meta_pass_through}</dd></div>
+                <div><dt className="text-ink-muted">Automatic add-on renewal</dt><dd className="font-semibold">{config.data.facts.automatic_addon_renewal === 'not_implemented' ? 'Not implemented' : config.data.facts.automatic_addon_renewal}</dd></div>
               </dl>
-              {config.data.notes.length > 0 && <ul className="mt-3 list-disc space-y-1 pl-5 text-xs text-slate-600">{config.data.notes.map((n) => <li key={n}>{n}</li>)}</ul>}
+              {config.data.notes.length > 0 && <ul className="mt-3 list-disc space-y-1 pl-5 text-xs text-ink-muted">{config.data.notes.map((n) => <li key={n}>{n}</li>)}</ul>}
             </>
           )}
     </SectionCard>
@@ -84,13 +84,13 @@ export function AddOnCatalogSection() {
         : catalog.isError || !catalog.data ? <ErrorBox message="The catalog could not be loaded." onRetry={() => catalog.refetch()} />
           : (
             <>
-              <p className="mb-2 text-xs text-slate-600" data-testid="addon-switch">Add-on purchases are {catalog.data.addon_purchases_enabled ? 'enabled' : 'switched off'}.</p>
+              <p className="mb-2 text-xs text-ink-muted" data-testid="addon-switch">Add-on purchases are {catalog.data.addon_purchases_enabled ? 'enabled' : 'switched off'}.</p>
               {catalog.data.versions.length === 0 ? <Empty testId="catalog-empty">No add-on price has been approved. Nothing is for sale.</Empty> : (
                 <div className="overflow-x-auto">
                   <table className="w-full min-w-[34rem] text-left text-xs" data-testid="catalog-table">
                     <caption className="sr-only">Add-on catalog versions</caption>
-                    <thead className="text-slate-500"><tr>{['SKU', 'Version', 'Price', 'Period', 'Effective from', 'Status', 'Approval'].map((h) => <th key={h} scope="col" className="px-2 py-1.5 font-semibold">{h}</th>)}</tr></thead>
-                    <tbody className="divide-y divide-slate-100">
+                    <thead className="text-ink-muted"><tr>{['SKU', 'Version', 'Price', 'Period', 'Effective from', 'Status', 'Approval'].map((h) => <th key={h} scope="col" className="px-2 py-1.5 font-semibold">{h}</th>)}</tr></thead>
+                    <tbody className="divide-y divide-line">
                       {catalog.data.versions.map((v) => (
                         <tr key={`${v.sku}-${v.version}`}>
                           <td className="px-2 py-1.5 font-mono">{v.sku}</td>
@@ -99,16 +99,16 @@ export function AddOnCatalogSection() {
                           <td className="px-2 py-1.5">{v.period_days === null ? '—' : `${v.period_days} days`}</td>
                           <td className="px-2 py-1.5">{v.effective_from ? formatInZone(v.effective_from, 'UTC') : '—'}</td>
                           <td className="px-2 py-1.5"><Pill tone={v.status === 'approved' ? 'ok' : 'neutral'}>{v.status}</Pill></td>
-                          <td className="px-2 py-1.5 text-slate-500">{v.approval_reference ?? 'None recorded'}</td>
+                          <td className="px-2 py-1.5 text-ink-muted">{v.approval_reference ?? 'None recorded'}</td>
                         </tr>
                       ))}
                     </tbody>
                   </table>
                 </div>
               )}
-              <h4 className="mb-1 mt-4 text-xs font-semibold text-slate-700">Features</h4>
-              <ul className="grid grid-cols-1 gap-1 text-xs text-slate-700 md:grid-cols-2">
-                {catalog.data.features.map((f) => <li key={f.feature} className="flex justify-between rounded border border-slate-100 px-2 py-1"><span>{f.name}</span><span className="text-slate-500">{f.tier}</span></li>)}
+              <h4 className="mb-1 mt-4 text-xs font-semibold text-ink">Features</h4>
+              <ul className="grid grid-cols-1 gap-1 text-xs text-ink md:grid-cols-2">
+                {catalog.data.features.map((f) => <li key={f.feature} className="flex justify-between rounded border border-line px-2 py-1"><span>{f.name}</span><span className="text-ink-muted">{f.tier}</span></li>)}
               </ul>
             </>
           )}
@@ -127,10 +127,10 @@ export function WhatsAppRateCardSection() {
             <div className="overflow-x-auto">
               <table className="w-full min-w-[30rem] text-left text-xs" data-testid="rates-table">
                 <caption className="sr-only">WhatsApp rates</caption>
-                <thead className="text-slate-500"><tr>{['Market', 'Category', 'Rate', 'Effective from', 'Source'].map((h) => <th key={h} scope="col" className="px-2 py-1.5 font-semibold">{h}</th>)}</tr></thead>
-                <tbody className="divide-y divide-slate-100">
+                <thead className="text-ink-muted"><tr>{['Market', 'Category', 'Rate', 'Effective from', 'Source'].map((h) => <th key={h} scope="col" className="px-2 py-1.5 font-semibold">{h}</th>)}</tr></thead>
+                <tbody className="divide-y divide-line">
                   {rates.data.map((r) => (
-                    <tr key={r.id}><td className="px-2 py-1.5">{r.market}</td><td className="px-2 py-1.5">{r.category}</td><td className="px-2 py-1.5">{r.rate} {r.currency}</td><td className="px-2 py-1.5">{formatInZone(r.effective_from, 'UTC')}</td><td className="px-2 py-1.5 text-slate-500">{r.source_reference}</td></tr>
+                    <tr key={r.id}><td className="px-2 py-1.5">{r.market}</td><td className="px-2 py-1.5">{r.category}</td><td className="px-2 py-1.5">{r.rate} {r.currency}</td><td className="px-2 py-1.5">{formatInZone(r.effective_from, 'UTC')}</td><td className="px-2 py-1.5 text-ink-muted">{r.source_reference}</td></tr>
                   ))}
                 </tbody>
               </table>

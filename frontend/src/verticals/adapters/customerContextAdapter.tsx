@@ -51,39 +51,27 @@ export const restaurantCustomerAdapter: CustomerContextAdapter = {
   renderDrawerContext: () => null,
   renderInboxContext: ({ customer, conversation, openOrderDetail }) => (
     <>
-      {/* Location info */}
-      <div className="p-3 rounded-xl border border-brand-border space-y-1 text-xs bg-white">
-        <span className="font-bold text-brand-muted uppercase text-[10px] flex items-center gap-1">
-          <MapPin className="w-3 h-3 text-brand-primary" />
-          Delivery Location
-        </span>
-        <p className="font-semibold text-brand-navy">{customer.area || 'Not provided'}</p>
-        {customer.address && (
-          <p className="text-brand-muted leading-relaxed">{customer.address}</p>
-        )}
-      </div>
+      {/* The customer's saved delivery place (the order in progress shows its own address above). */}
+      <section aria-label="Saved delivery location" className="space-y-1 rounded-xl border border-line bg-paper p-3 text-sm" data-testid="inbox-customer-location">
+        <h4 className="flex items-center gap-1.5 text-sm font-medium text-ink-muted">
+          <MapPin className="h-4 w-4" aria-hidden="true" />
+          Saved delivery location
+        </h4>
+        <p className="font-semibold text-ink">{customer.area || 'Not provided'}</p>
+        {customer.address && <p className="text-ink-muted">{customer.address}</p>}
+      </section>
 
-      {/* Active Order Card */}
+      {/* Only when no order in progress is shown above: a link to the customer's most recent order. */}
       {conversation?.recentOrderNumber && (
-        <div className="p-3 rounded-xl border border-brand-primary/40 bg-brand-primary-light/20 space-y-2 text-xs">
-          <div className="flex items-center justify-between">
-            <span className="font-bold text-brand-navy flex items-center gap-1">
-              <ShoppingBag className="w-3.5 h-3.5 text-brand-primary" />
-              Order {conversation.recentOrderNumber}
-            </span>
-            <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-status-success-bg text-status-success-text">
-              Active Order
-            </span>
-          </div>
-          <Button
-            size="sm"
-            variant="outline"
-            onClick={() => openOrderDetail(conversation.recentOrderNumber || '')}
-            className="w-full text-xs h-8 bg-white"
-          >
-            View Order Details
+        <section aria-label="Most recent order" className="flex items-center justify-between gap-3 rounded-xl border border-line bg-paper p-3 text-sm" data-testid="inbox-recent-order">
+          <span className="flex items-center gap-1.5 font-semibold tabular-nums text-ink">
+            <ShoppingBag className="h-4 w-4 text-ink-muted" aria-hidden="true" />
+            Order {conversation.recentOrderNumber}
+          </span>
+          <Button size="sm" variant="outline" onClick={() => openOrderDetail(conversation.recentOrderNumber || '')} className="min-h-11 sm:min-h-9">
+            Open order
           </Button>
-        </div>
+        </section>
       )}
     </>
   ),

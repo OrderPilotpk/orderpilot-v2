@@ -143,7 +143,7 @@ describe('Settings & Delivery Zone Independent Save Component Tests', () => {
       renderWithProviders(<KnowledgePage />);
 
       await waitFor(() => {
-        expect(screen.getByText('Delivery Zones & Area Rates (0)')).toBeDefined();
+        expect(screen.getByText('Delivery zones and area rates (0)')).toBeDefined();
       });
 
       fireEvent.click(screen.getByRole('button', { name: /Add Delivery Zone/i }));
@@ -177,7 +177,7 @@ describe('Settings & Delivery Zone Independent Save Component Tests', () => {
       renderWithProviders(<KnowledgePage />);
 
       await waitFor(() => {
-        expect(screen.getByText('Delivery Zones & Area Rates (0)')).toBeDefined();
+        expect(screen.getByText('Delivery zones and area rates (0)')).toBeDefined();
       });
 
       fireEvent.click(screen.getByRole('button', { name: /Add Delivery Zone/i }));
@@ -219,7 +219,7 @@ describe('Settings & Delivery Zone Independent Save Component Tests', () => {
       renderWithProviders(<KnowledgePage />);
 
       await waitFor(() => {
-        expect(screen.getByText('Delivery Zones & Area Rates (0)')).toBeDefined();
+        expect(screen.getByText('Delivery zones and area rates (0)')).toBeDefined();
       });
 
       fireEvent.click(screen.getByRole('button', { name: /Add Delivery Zone/i }));
@@ -262,7 +262,7 @@ describe('Settings & Delivery Zone Independent Save Component Tests', () => {
       renderWithProviders(<SettingsPage />, ['/?tab=payments']);
 
       await waitFor(() => {
-        expect(screen.getByText('Cash on Delivery (COD)')).toBeDefined();
+        expect(screen.getByText('Cash on delivery (COD)')).toBeDefined();
       });
 
       const saveButton = screen.getByRole('button', { name: /Save Payment Settings/i });
@@ -290,7 +290,7 @@ describe('Settings & Delivery Zone Independent Save Component Tests', () => {
       renderWithProviders(<SettingsPage />, ['/?tab=payments']);
 
       await waitFor(() => {
-        expect(screen.getByText('Cash on Delivery (COD)')).toBeDefined();
+        expect(screen.getByText('Cash on delivery (COD)')).toBeDefined();
       });
       expect(screen.queryByText(/Require Payment Receipt/i)).toBeNull();
 
@@ -338,7 +338,7 @@ describe('Settings & Delivery Zone Independent Save Component Tests', () => {
       renderWithProviders(<SettingsPage />, ['/?tab=payments']);
 
       await waitFor(() => {
-        expect(screen.getByText('Cash on Delivery (COD)')).toBeDefined();
+        expect(screen.getByText('Cash on delivery (COD)')).toBeDefined();
       });
 
       const saveButton = screen.getByRole('button', { name: /Save Payment Settings/i });
@@ -362,7 +362,7 @@ describe('Settings & Delivery Zone Independent Save Component Tests', () => {
       renderWithProviders(<SettingsPage />, ['/?tab=payments']);
 
       await waitFor(() => {
-        expect(screen.getByText('Cash on Delivery (COD)')).toBeDefined();
+        expect(screen.getByText('Cash on delivery (COD)')).toBeDefined();
       });
 
       const saveButton = screen.getByRole('button', { name: /Save Payment Settings/i });
@@ -386,7 +386,7 @@ describe('Settings & Delivery Zone Independent Save Component Tests', () => {
       renderWithProviders(<SettingsPage />, ['/?tab=payments']);
 
       await waitFor(() => {
-        expect(screen.getByText('Cash on Delivery (COD)')).toBeDefined();
+        expect(screen.getByText('Cash on delivery (COD)')).toBeDefined();
       });
 
       const saveButton = screen.getByRole('button', { name: /Save Payment Settings/i });

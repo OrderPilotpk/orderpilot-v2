@@ -9,7 +9,7 @@ import { Empty, ErrorBox, LoadingBlock, Pager, Pill, SectionCard } from './paygU
 import { useState } from 'react';
 
 const Row = ({ label, value, testId, strong }: { label: string; value: string; testId?: string; strong?: boolean }) => (
-  <div className="flex items-baseline justify-between gap-3 border-b border-slate-100 py-1.5 text-sm"><dt className="text-slate-600">{label}</dt><dd className={`tabular-nums ${strong ? 'font-bold' : 'font-medium'} text-slate-900`} data-testid={testId}>{value}</dd></div>
+  <div className="flex items-baseline justify-between gap-3 border-b border-line py-1.5 text-sm"><dt className="text-ink-muted">{label}</dt><dd className={`tabular-nums ${strong ? 'font-bold' : 'font-medium'} text-ink`} data-testid={testId}>{value}</dd></div>
 );
 
 /** A PAYG restaurant's wallet, how the balance is made up from the ledger, and its top-up claims. Reads only; a restaurant that is not on pay-as-you-go gets nothing here. */
@@ -24,7 +24,7 @@ export function WalletPositionSection({ businessId }: { businessId: string }) {
   return (
     <div className="space-y-4" data-testid="ledger-section">
       {!d.ledger.matches_wallet && (
-        <div role="alert" className="rounded-lg border border-rose-300 bg-rose-50 p-3 text-sm text-rose-800" data-testid="mismatch-alert">
+        <div role="alert" className="rounded-lg border border-danger/30 bg-danger-soft p-3 text-sm text-danger" data-testid="mismatch-alert">
           <strong>The wallet disagrees with its ledger.</strong> Stored balance {formatPkrMinor(d.wallet.balance_minor)}, ledger {formatPkrMinor(d.ledger.derived_balance_minor)}; held {formatPkrMinor(d.wallet.reserved_minor)}, ledger {formatPkrMinor(d.ledger.derived_reserved_minor)}.
           The ledger is the record. Do not correct the wallet by hand; investigate first.
           {issues.length > 0 && <ul className="mt-1 list-disc pl-5 text-xs">{issues.map((i) => <li key={i}>{i}</li>)}</ul>}
@@ -56,7 +56,7 @@ export function WalletPositionSection({ businessId }: { businessId: string }) {
           <Row label="Rejected" value={`${d.topups.rejected.count} (${formatPkrMinor(d.topups.rejected.total_minor)})`} />
           <Row label="Reversed" value={`${d.topups.reversed.count} (${formatPkrMinor(d.topups.reversed.total_minor)})`} />
         </dl>
-        <p className="mt-2 text-xs text-slate-500">Approve, reject or reverse a claim in Finance → Wallets & Top-ups. Nothing is changed from this page.</p>
+        <p className="mt-2 text-xs text-ink-muted">Approve, reject or reverse a claim in Finance → Wallets & Top-ups. Nothing is changed from this page.</p>
       </SectionCard>
     </div>
   );
@@ -77,7 +77,7 @@ export function CommissionTermsCard({ businessId }: { businessId: string }) {
           {d.trial.state === 'active' && <Row label="After the trial" value={termsText(d.commission.after_trial)} testId="terms-after" />}
           {d.trial.state === 'active' && d.commission.after_trial && <Row label="After: source" value={`${termsSourceLabel(d.commission.after_trial.source)}, ${termsWindow(d.commission.after_trial)}`} testId="terms-after-source" />}
         </dl>
-        <p className="mt-2 text-xs text-slate-600" data-testid="pricing-state">
+        <p className="mt-2 text-xs text-ink-muted" data-testid="pricing-state">
           {!d.pricing.effective ? 'The price for new orders cannot be determined: the platform terms cannot be resolved.'
             : d.pricing.stored_version_in_force ? 'A pricing version is stored and in force.'
               : `No pricing version is stored yet. The platform terms (${(d.pricing.effective.rate_basis_points / 100).toFixed(2)}%) will be stored at the first order; nothing is missing.`}
@@ -96,23 +96,23 @@ export function AccessSection({ businessId }: { businessId: string }) {
   return (
     <div className="space-y-4" data-testid="access-section">
       <SectionCard title="Commercial access" testId="access-card">
-        <div className="flex flex-wrap items-center gap-2"><Pill tone={access.tone}>{access.label}</Pill><span className="text-xs text-slate-600">Policy: {v.policy.mode}{v.policy.enforcing ? ' (enforced)' : ''}</span></div>
-        {access.note && <p className="mt-1 text-xs text-slate-600">{access.note}</p>}
-        <p className="mt-1 text-xs text-slate-600" data-testid="grace-config">{v.policy.grace_hours === null ? 'No grace length is configured.' : `Grace length: ${v.policy.grace_hours} hours.`}</p>
-        {v.commercial_access.grace_ends_at && <p className="text-xs text-slate-600">Grace ends {formatInZone(v.commercial_access.grace_ends_at, 'UTC')}.</p>}
+        <div className="flex flex-wrap items-center gap-2"><Pill tone={access.tone}>{access.label}</Pill><span className="text-xs text-ink-muted">Policy: {v.policy.mode}{v.policy.enforcing ? ' (enforced)' : ''}</span></div>
+        {access.note && <p className="mt-1 text-xs text-ink-muted">{access.note}</p>}
+        <p className="mt-1 text-xs text-ink-muted" data-testid="grace-config">{v.policy.grace_hours === null ? 'No grace length is configured.' : `Grace length: ${v.policy.grace_hours} hours.`}</p>
+        {v.commercial_access.grace_ends_at && <p className="text-xs text-ink-muted">Grace ends {formatInZone(v.commercial_access.grace_ends_at, 'UTC')}.</p>}
       </SectionCard>
       <SectionCard title="Finance incidents" testId="incidents-card">
         {v.finance_incidents.length === 0 ? <Empty testId="no-incidents">No finance incident for this restaurant.</Empty> : (
           <ul className="space-y-2">{v.finance_incidents.map((i) => (
-            <li key={i.id} className="rounded-lg border border-slate-100 p-2 text-xs" data-testid="restaurant-incident">
+            <li key={i.id} className="rounded-lg border border-line p-2 text-xs" data-testid="restaurant-incident">
               <Pill tone={incidentStatusInfo(i.status).tone}>{incidentStatusInfo(i.status).label}</Pill>{' '}
               Opened {formatInZone(i.opened_at, 'UTC')} at {formatPkrMinor(i.opening_balance_minor)} · {causeLabel(i.opening_cause, i.opening_wallet_transaction_id)}
-              {i.acknowledgement_note && <div className="text-slate-600">Acknowledged: {i.acknowledgement_note}</div>}
-              {i.resolution_reason && <div className="text-slate-600">Resolved: {i.resolution_reason}</div>}
+              {i.acknowledgement_note && <div className="text-ink-muted">Acknowledged: {i.acknowledgement_note}</div>}
+              {i.resolution_reason && <div className="text-ink-muted">Resolved: {i.resolution_reason}</div>}
             </li>
           ))}</ul>
         )}
-        <p className="mt-2 text-xs text-slate-500">Acknowledge or resolve in Finance → Restaurants → Incident history.</p>
+        <p className="mt-2 text-xs text-ink-muted">Acknowledge or resolve in Finance → Restaurants → Incident history.</p>
       </SectionCard>
       <SectionCard title="State changes" description="Every recorded transition, oldest first." testId="transitions-card">
         {v.transitions.length === 0 ? <Empty testId="no-transitions">No state change has been recorded.</Empty> : (
@@ -133,11 +133,11 @@ export function FeaturesSection({ businessId }: { businessId: string }) {
   return (
     <div className="space-y-4" data-testid="features-section">
       <SectionCard title="Feature access" description="Why each feature is or is not available." testId="entitlements-card">
-        <ul className="divide-y divide-slate-100">{v.features.map((f) => {
+        <ul className="divide-y divide-line">{v.features.map((f) => {
           const label = ENTITLEMENT_LABEL[f.state] ?? { label: f.state, tone: 'neutral' as const };
           return (
             <li key={f.feature} className="flex items-center justify-between py-1.5 text-sm" data-testid="entitlement" data-state={f.state}>
-              <span>{f.name}</span><span className="flex items-center gap-2">{f.ends_at && <span className="text-xs text-slate-500">until {formatInZone(f.ends_at, 'UTC')}</span>}<Pill tone={label.tone}>{label.label}</Pill></span>
+              <span>{f.name}</span><span className="flex items-center gap-2">{f.ends_at && <span className="text-xs text-ink-muted">until {formatInZone(f.ends_at, 'UTC')}</span>}<Pill tone={label.tone}>{label.label}</Pill></span>
             </li>
           );
         })}</ul>
@@ -160,10 +160,10 @@ export function WhatsAppSection({ businessId }: { businessId: string }) {
   const unknownOwner = u.unknown_owner_billable_messages + u.unknown_owner_undetermined_messages;
   return (
     <div className="space-y-4" data-testid="whatsapp-section">
-      <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900" role="note" data-testid="estimate-note">
+      <p className="rounded-lg border border-warning/30 bg-warning-soft px-3 py-2 text-xs text-warning" role="note" data-testid="estimate-note">
         Estimate only, from OrderPilot's rate card. Not verified against any Meta invoice. Period {formatInZone(v.period.start, 'UTC')} → {formatInZone(v.period.end, 'UTC')} (server calendar month).
       </p>
-      {unknownOwner > 0 && <p role="alert" className="rounded-lg border border-rose-300 bg-rose-50 px-3 py-2 text-xs text-rose-800" data-testid="unknown-owner">{unknownOwner} message(s) have no confirmed Meta billing owner, so their cost is not attributed to anyone.</p>}
+      {unknownOwner > 0 && <p role="alert" className="rounded-lg border border-danger/30 bg-danger-soft px-3 py-2 text-xs text-danger" data-testid="unknown-owner">{unknownOwner} message(s) have no confirmed Meta billing owner, so their cost is not attributed to anyone.</p>}
       <SectionCard title="Estimated cost borne by OrderPilot" testId="wa-cost-card">
         <dl>
           <Row label="Estimated (PKR)" value={`${shownDecimal(u.orderpilot_borne.estimated_pkr)} · estimate`} testId="wa-estimate" strong />
@@ -171,16 +171,16 @@ export function WhatsAppSection({ businessId }: { businessId: string }) {
           <Row label="Priced / unpriced" value={`${u.orderpilot_borne.priced_messages} / ${u.orderpilot_borne.unpriced_messages}`} />
           <Row label="Evidence" value={u.orderpilot_borne.complete ? 'Complete' : 'Incomplete: the estimate may be low'} testId="wa-complete" />
         </dl>
-        <p className="mt-2 text-xs text-slate-500" data-testid="invoice-state">Invoice: not verified.</p>
+        <p className="mt-2 text-xs text-ink-muted" data-testid="invoice-state">Invoice: not verified.</p>
       </SectionCard>
       <SectionCard title="Numbers" testId="wa-numbers-card">
         {u.numbers.length === 0 ? <Empty testId="wa-none">No WhatsApp number recorded usage this month.</Empty> : (
           <ul className="space-y-2 text-xs">{u.numbers.map((n) => (
-            <li key={n.phone_number_id} className="rounded-lg border border-slate-100 p-2" data-testid="wa-number">
+            <li key={n.phone_number_id} className="rounded-lg border border-line p-2" data-testid="wa-number">
               <div className="font-mono">{n.phone_number_id}</div>
               <div>Delivered {n.delivered} · free {n.free} · billable {n.billable} · unknown pricing {n.unknown_pricing}</div>
               <div>Recorded billing owner: {n.owners_seen.length === 0 ? 'none seen' : n.owners_seen.map(ownerLabel).join(', ')}</div>
-              <div className="text-slate-500">Recorded by a SuperAdmin; not independently verified with Meta.</div>
+              <div className="text-ink-muted">Recorded by a SuperAdmin; not independently verified with Meta.</div>
             </li>
           ))}</ul>
         )}
@@ -221,10 +221,10 @@ export function HistorySection({ businessId }: { businessId: string }) {
     <div className="space-y-3" data-testid="history-section">
       {rows.length === 0 ? <Empty testId="no-history">No audited billing action yet.</Empty> : (
         <ul className="space-y-2">{rows.map((a) => (
-          <li key={a.id} className="rounded-lg border border-slate-100 p-2 text-xs" data-testid="audit-row">
-            <div className="font-semibold text-slate-900">{a.action.replace(/[._]/g, ' ')}</div>
-            <div className="text-slate-500">{formatInZone(a.created_at, 'UTC')} · {a.actor?.name ?? 'System'}</div>
-            {a.reason && <div className="text-slate-700">{a.reason}</div>}
+          <li key={a.id} className="rounded-lg border border-line p-2 text-xs" data-testid="audit-row">
+            <div className="font-semibold text-ink">{a.action.replace(/[._]/g, ' ')}</div>
+            <div className="text-ink-muted">{formatInZone(a.created_at, 'UTC')} · {a.actor?.name ?? 'System'}</div>
+            {a.reason && <div className="text-ink">{a.reason}</div>}
           </li>
         ))}</ul>
       )}

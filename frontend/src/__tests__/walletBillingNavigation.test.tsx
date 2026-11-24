@@ -177,14 +177,14 @@ describe('Settings tabs', () => {
     vi.mocked(workspaceApi.getWorkspace).mockResolvedValue({} as any);
     openAs('owner');
     settings();
-    expect(screen.queryByRole('tab', { name: 'OrderPilot Billing' })).toBeNull();
+    expect(screen.queryByRole('tab', { name: 'OrderPilot billing' })).toBeNull();
   });
 
   it('keeps it for other business types (their navigation is not changed)', () => {
     vi.mocked(workspaceApi.getWorkspace).mockResolvedValue({} as any);
     openAs('owner', 'salon');
     settings();
-    expect(screen.getByRole('tab', { name: 'OrderPilot Billing' })).toBeTruthy();
+    expect(screen.getByRole('tab', { name: 'OrderPilot billing' })).toBeTruthy();
   });
 });
 

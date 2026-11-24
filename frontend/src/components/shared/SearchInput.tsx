@@ -6,24 +6,29 @@ interface SearchInputProps extends React.InputHTMLAttributes<HTMLInputElement> {
   shortcut?: string;
 }
 
+/**
+ * The shared search box: a magnifier, a 44px field on the design tokens, and an optional keyboard shortcut hint.
+ * When there is no visible label it is named by `aria-label`, falling back to its placeholder.
+ */
 export const SearchInput = React.forwardRef<HTMLInputElement, SearchInputProps>(
   ({ className, shortcut, ...props }, ref) => {
     return (
-      <div className="relative flex items-center w-full">
-        <Search className="absolute left-3.5 w-4 h-4 text-slate-400 pointer-events-none" />
+      <div className="relative flex w-full items-center">
+        <Search className="pointer-events-none absolute left-3.5 h-4 w-4 text-ink-subtle" aria-hidden="true" />
         <input
           ref={ref}
           type="text"
+          aria-label={props['aria-label'] ?? (typeof props.placeholder === 'string' ? props.placeholder : 'Search')}
           className={cn(
-            'w-full h-11 pl-10 pr-12 rounded-xl border border-slate-200 bg-white text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#16A34A] focus:ring-1 focus:ring-[#16A34A] focus:outline-none transition-all shadow-xs',
+            'h-11 w-full rounded-lg border border-line-strong bg-paper pl-10 pr-12 text-base text-ink transition-colors placeholder:text-ink-subtle hover:border-ink-subtle focus-visible:border-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/25 sm:text-sm',
             className
           )}
           {...props}
         />
         {shortcut && (
-          <span className="absolute right-3 px-1.5 py-0.5 rounded-md border border-slate-200 bg-slate-100 text-[10px] font-mono text-slate-500 hidden sm:inline-block pointer-events-none">
+          <kbd className="pointer-events-none absolute right-3 hidden rounded border border-line bg-counter px-1.5 py-0.5 font-sans text-xs text-ink-muted sm:inline-block">
             {shortcut}
-          </span>
+          </kbd>
         )}
       </div>
     );

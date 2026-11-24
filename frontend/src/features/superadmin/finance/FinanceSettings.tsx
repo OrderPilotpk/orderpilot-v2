@@ -18,9 +18,9 @@ const settingsHref = (id: SettingsSectionId) => `/admin/finance?section=settings
 /** Per-restaurant exposure limits and ordering restrictions live on the restaurant's profile, not in platform settings. */
 function AccountLimitsPointer() {
   return (
-    <p className="rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs text-slate-600" data-testid="settings-account-limits-pointer">
+    <p className="rounded-lg border border-line bg-counter p-3 text-xs text-ink-muted" data-testid="settings-account-limits-pointer">
       Account limits and collection protection are set per restaurant, from the restaurant&apos;s profile under{' '}
-      <Link className="font-medium text-emerald-700 hover:underline" to="/admin/finance?section=restaurants">Restaurants</Link>.
+      <Link className="font-medium text-accent-strong hover:underline" to="/admin/finance?section=restaurants">Restaurants</Link>.
     </p>
   );
 }
@@ -48,7 +48,7 @@ export function FinanceSettings() {
               data-testid="settings-select"
               value={active}
               onChange={(event) => navigate(settingsHref(event.target.value as SettingsSectionId))}
-              className="w-full rounded-xl border bg-white px-3 py-2 text-sm font-medium"
+              className="w-full rounded-xl border bg-paper px-3 py-2 text-sm font-medium"
             >
               {SETTINGS_SECTIONS.map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}
             </select>
@@ -60,10 +60,10 @@ export function FinanceSettings() {
                   to={settingsHref(s.id)}
                   aria-current={s.id === active ? 'page' : undefined}
                   data-testid={`settings-nav-${s.id}`}
-                  className={`block rounded-lg px-3 py-2 text-sm ${s.id === active ? 'bg-slate-900 font-semibold text-white' : 'text-slate-700 hover:bg-slate-100'}`}
+                  className={`block rounded-lg px-3 py-2 text-sm ${s.id === active ? 'bg-slate-900 font-semibold text-white' : 'text-ink hover:bg-counter'}`}
                 >
                   {s.label}
-                  <span className={`block text-[11px] font-normal ${s.id === active ? 'text-slate-300' : 'text-slate-500'}`}>{s.hint}</span>
+                  <span className={`block text-xs font-normal ${s.id === active ? 'text-ink-subtle' : 'text-ink-muted'}`}>{s.hint}</span>
                 </Link>
               </li>
             ))}

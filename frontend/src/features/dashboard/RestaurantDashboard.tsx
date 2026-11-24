@@ -1,588 +1,220 @@
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
+import { useMemo, type ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useWorkspaceStore } from '../../store/workspace.store';
 import { useOrders } from '../../hooks/useOrders';
+import { useInbox } from '../../hooks/useInbox';
 import { useAnalytics } from '../../hooks/useAnalytics';
 import { ordersApi } from '../../api/orders.api';
 import { conversationsApi } from '../../api/conversations.api';
 import { useUIStore } from '../../store/ui.store';
 import { Button } from '../../components/ui/button';
-import { Card, CardHeader, CardTitle, CardContent } from '../../components/ui/card';
-import { timeAgo } from '../../lib/utils';
-import {
-  Banknote,
-  ShoppingBag,
-  Users,
-  Bell,
-  Sparkles,
-  ArrowRight,
-  MessageSquare,
-  Bot,
-  UserCheck,
-  ChevronRight,
-  AlertCircle,
-  RefreshCw,
-  Lock,
-} from 'lucide-react';
+import { cn, formatPKR, timeAgo } from '../../lib/utils';
+import { StatusLabel } from '../orders/orderStatusUi';
+import { buildHomeActions, changeNote } from './homeModel';
 
-function MetricChangeBadge({ changePct, state }: { changePct?: number | null; state?: string }) {
-  if (state === 'new_activity' || (changePct === null && state && state !== 'neutral')) {
-    return (
-      <div className="flex flex-wrap items-center gap-1.5 mt-2">
-        <span className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-md text-[11px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200/50 whitespace-nowrap">
-          <span>New activity</span>
-        </span>
-        <span className="text-[11px] text-slate-400 font-medium whitespace-nowrap">vs yesterday</span>
-      </div>
-    );
-  }
-
-  if (changePct === undefined || changePct === null) {
-    return (
-      <div className="flex flex-wrap items-center gap-1.5 mt-2">
-        <span className="text-[11px] text-slate-400 font-medium whitespace-nowrap">vs yesterday</span>
-      </div>
-    );
-  }
-
-  if (changePct > 0) {
-    return (
-      <div className="flex flex-wrap items-center gap-1.5 mt-2">
-        <span className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-md text-[11px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200/50 whitespace-nowrap">
-          <span>↑</span>
-          <span>+{changePct}%</span>
-        </span>
-        <span className="text-[11px] text-slate-400 font-medium whitespace-nowrap">vs yesterday</span>
-      </div>
-    );
-  }
-
-  if (changePct < 0) {
-    return (
-      <div className="flex flex-wrap items-center gap-1.5 mt-2">
-        <span className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-md text-[11px] font-bold bg-rose-50 text-rose-700 border border-rose-200/50 whitespace-nowrap">
-          <span>↓</span>
-          <span>{changePct}%</span>
-        </span>
-        <span className="text-[11px] text-slate-400 font-medium whitespace-nowrap">vs yesterday</span>
-      </div>
-    );
-  }
-
+function Section({ title, aside, children, testId }: { title: string; aside?: ReactNode; children: ReactNode; testId?: string }) {
   return (
-    <div className="flex flex-wrap items-center gap-1.5 mt-2">
-      <span className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-md text-[11px] font-bold bg-slate-100 text-slate-600 border border-slate-200/50 whitespace-nowrap">
-        <span>0%</span>
-      </span>
-      <span className="text-[11px] text-slate-400 font-medium whitespace-nowrap">vs yesterday</span>
-    </div>
+    <section className="border-t border-line pt-5" data-testid={testId} aria-label={title}>
+      <div className="mb-3 flex items-baseline justify-between gap-3">
+        <h2 className="text-lg font-semibold text-ink">{title}</h2>
+        {aside}
+      </div>
+      {children}
+    </section>
   );
 }
 
-function RecentOrderStatusBadge({ status }: { status: string }) {
-  const normalized = status.toLowerCase();
-  switch (normalized) {
-    case 'new':
-      return (
-        <span className="bg-blue-50 text-blue-700 border border-blue-200/60 font-semibold px-2.5 py-0.5 rounded-md text-xs whitespace-nowrap">
-          New
-        </span>
-      );
-    case 'confirmed':
-      return (
-        <span className="bg-emerald-50 text-emerald-700 border border-emerald-200/60 font-semibold px-2.5 py-0.5 rounded-md text-xs whitespace-nowrap">
-          Confirmed
-        </span>
-      );
-    case 'preparing':
-      return (
-        <span className="bg-amber-50 text-amber-700 border border-amber-200/60 font-semibold px-2.5 py-0.5 rounded-md text-xs whitespace-nowrap">
-          Preparing
-        </span>
-      );
-    case 'ready':
-      return (
-        <span className="bg-emerald-100 text-emerald-800 border border-emerald-200 font-semibold px-2.5 py-0.5 rounded-md text-xs whitespace-nowrap">
-          Ready
-        </span>
-      );
-    case 'completed':
-    case 'delivered':
-      return (
-        <span className="bg-indigo-50 text-indigo-700 border border-indigo-200/60 font-semibold px-2.5 py-0.5 rounded-md text-xs whitespace-nowrap">
-          Completed
-        </span>
-      );
-    case 'cancelled':
-      return (
-        <span className="bg-rose-50 text-rose-700 border border-rose-200/60 font-semibold px-2.5 py-0.5 rounded-md text-xs whitespace-nowrap">
-          Cancelled
-        </span>
-      );
-    default:
-      return (
-        <span className="bg-slate-100 text-slate-700 border border-slate-200 font-semibold px-2.5 py-0.5 rounded-md text-xs whitespace-nowrap capitalize">
-          {status}
-        </span>
-      );
-  }
+const MoreLink = ({ to, children }: { to: string; children: ReactNode }) => (
+  <Link to={to} className="inline-flex min-h-11 items-center text-sm font-semibold text-accent-strong underline-offset-4 hover:underline">{children}</Link>
+);
+
+function Figure({ label, value, note, testId, lead = false }: { label: string; value: ReactNode; note?: string | null; testId: string; lead?: boolean }) {
+  return (
+    <div className="min-w-0 px-0 py-3 first:pt-0 sm:px-6 sm:py-0 sm:first:pl-0 sm:last:pr-0">
+      <dt className="text-sm text-ink-muted">{label}</dt>
+      <dd className={cn('mt-1 font-bold tabular-nums text-ink', lead ? 'text-3xl' : 'text-2xl')} data-testid={testId}>{value}</dd>
+      {note && <p className="mt-1 text-sm text-ink-muted" data-testid={`${testId}-note`}>{note}</p>}
+    </div>
+  );
 }
 
 export function RestaurantDashboard() {
   const navigate = useNavigate();
   const { currentUser, currentWorkspace } = useWorkspaceStore();
+  const openOrderDetail = useUIStore((s) => s.openOrderDetail);
 
   const isOwnerOrManager = ['owner', 'manager'].includes(String(currentUser?.role || '').toLowerCase());
 
-  // FIX 8: Fetch only limited (5) recent orders on dashboard polling
-  const { orders, isLoading: ordersLoading, error: ordersError } = useOrders({ limit: 5, pollingInterval: 15000 });
+  // Same query key and options as the alert strip, so the cache is shared and no extra request is made.
+  const { orders, isLoading: ordersLoading, error: ordersError } = useOrders({ limit: 100, pollingInterval: 15000 });
+  const { conversations: inboxConversations } = useInbox({ perPage: 50 });
   const { data: analytics, isLoading: analyticsLoading, error: analyticsError, refetch: refetchAnalytics } = useAnalytics({ preset: 'today' }, { pollingInterval: 30000 });
-  
-  // Check for 403 Forbidden on analytics (e.g. staff role restricted)
+
+  // Staff roles cannot read analytics (403): the page then shows the operational counts only.
   const isAnalyticsForbidden = Boolean(
     analyticsError &&
     ((analyticsError as any)?.status === 403 ||
-     (analyticsError as any)?.response?.status === 403 ||
-     (analyticsError as any)?.message?.includes('403') ||
-     (analyticsError as any)?.message?.toLowerCase()?.includes('unauthorized') ||
-     (analyticsError as any)?.message?.toLowerCase()?.includes('forbidden'))
+      (analyticsError as any)?.response?.status === 403 ||
+      (analyticsError as any)?.message?.includes('403') ||
+      (analyticsError as any)?.message?.toLowerCase()?.includes('unauthorized') ||
+      (analyticsError as any)?.message?.toLowerCase()?.includes('forbidden'))
   );
 
-  // Authorized staff (or when analytics restricted/failed) fetches authoritative active backlog count
-  const {
-    data: activeOrdersCount,
-    isLoading: activeOrdersCountLoading,
-    error: activeOrdersCountError,
-  } = useQuery({
+  const { data: activeOrdersCount } = useQuery({
     queryKey: ['active-orders-count', currentWorkspace?.id],
     queryFn: ordersApi.getActiveOrdersCount,
     enabled: Boolean(currentWorkspace?.id && (!isOwnerOrManager || isAnalyticsForbidden)),
     refetchInterval: 15000,
   });
 
-  // Fetch up to 5 conversation summaries for WhatsApp activity feed
-  const {
-    data: recentConversations = [],
-    isLoading: conversationsLoading,
-    error: conversationsError,
-  } = useQuery({
+  const { data: recentConversations = [], isLoading: conversationsLoading, error: conversationsError } = useQuery({
     queryKey: ['recent-conversations-summary', currentWorkspace?.id],
     queryFn: () => conversationsApi.getConversations({ page: 1, per_page: 5 }),
     enabled: Boolean(currentWorkspace?.id),
     staleTime: 30000,
   });
 
-  const { openOrderDetail } = useUIStore();
-
   const firstName = currentUser?.name ? currentUser.name.split(' ')[0] : '';
+  const today = new Date().toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' });
 
-  // Dynamic metrics directly from API or current state
-  const ordersTodayCount = analytics?.orders_today?.count 
-    ?? analytics?.ordersTodayData?.count 
-    ?? analytics?.ordersToday 
-    ?? 0;
-  const ordersGrowth = analytics?.orders_today?.change_pct 
-    ?? analytics?.ordersTodayData?.changePct 
-    ?? analytics?.ordersChangePct 
-    ?? null;
-  const ordersState = analytics?.orders_today?.state
-    ?? analytics?.ordersTodayData?.state
-    ?? analytics?.ordersState;
+  const actions = useMemo(
+    () => buildHomeActions(orders, inboxConversations as unknown[], Boolean(currentWorkspace?.whatsappConnected)),
+    [orders, inboxConversations, currentWorkspace?.whatsappConnected],
+  );
 
-  const revenueTodayAmount = analytics?.revenue_today?.amount 
-    ?? analytics?.revenueTodayData?.amount 
-    ?? analytics?.revenueToday 
-    ?? 0;
-  const revenueGrowth = analytics?.revenue_today?.change_pct 
-    ?? analytics?.revenueTodayData?.changePct 
-    ?? analytics?.revenueChangePct 
-    ?? null;
-  const revenueState = analytics?.revenue_today?.state
-    ?? analytics?.revenueTodayData?.state
-    ?? analytics?.revenueState;
+  const ordersToday = analytics?.orders_today?.count ?? analytics?.ordersTodayData?.count ?? analytics?.ordersToday ?? 0;
+  const ordersChange = analytics?.orders_today?.change_pct ?? analytics?.ordersTodayData?.changePct ?? analytics?.ordersChangePct ?? null;
+  const ordersState = analytics?.orders_today?.state ?? analytics?.ordersTodayData?.state ?? analytics?.ordersState;
+  const revenueToday = analytics?.revenue_today?.amount ?? analytics?.revenueTodayData?.amount ?? analytics?.revenueToday ?? 0;
+  const revenueChange = analytics?.revenue_today?.change_pct ?? analytics?.revenueTodayData?.changePct ?? analytics?.revenueChangePct ?? null;
+  const revenueState = analytics?.revenue_today?.state ?? analytics?.revenueTodayData?.state ?? analytics?.revenueState;
+  const customersToday = analytics?.customers_today?.count ?? analytics?.customersTodayData?.count ?? analytics?.customersToday ?? 0;
+  const customersChange = analytics?.customers_today?.change_pct ?? analytics?.customersTodayData?.changePct ?? analytics?.customersChangePct ?? null;
+  const customersState = analytics?.customers_today?.state ?? analytics?.customersTodayData?.state ?? analytics?.customersState;
 
-  const customersTodayCount = analytics?.customers_today?.count 
-    ?? analytics?.customersTodayData?.count 
-    ?? analytics?.customersToday 
-    ?? 0;
-  const customersGrowth = analytics?.customers_today?.change_pct 
-    ?? analytics?.customersTodayData?.changePct 
-    ?? analytics?.customersChangePct 
-    ?? null;
-  const customersState = analytics?.customers_today?.state
-    ?? analytics?.customersTodayData?.state
-    ?? analytics?.customersState;
-
-  // Authoritative pending/active operational orders count
-  const hasAnalyticsPendingCount = typeof analytics?.pending_orders_count === 'number'
-    || typeof analytics?.pendingOrdersCount === 'number';
-  const analyticsPendingCount = analytics?.pending_orders_count ?? analytics?.pendingOrdersCount;
-
-  const isPendingCountLoading = isOwnerOrManager && !isAnalyticsForbidden
-    ? analyticsLoading
-    : activeOrdersCountLoading;
-
-  const isPendingCountError = isOwnerOrManager && !isAnalyticsForbidden
-    ? Boolean(analyticsError)
-    : Boolean(activeOrdersCountError);
-
-  const pendingOrdersCountDisplay = hasAnalyticsPendingCount && !isAnalyticsForbidden
-    ? analyticsPendingCount
+  const hasAnalyticsPending = typeof analytics?.pending_orders_count === 'number' || typeof analytics?.pendingOrdersCount === 'number';
+  const inProgress = hasAnalyticsPending && !isAnalyticsForbidden
+    ? (analytics?.pending_orders_count ?? analytics?.pendingOrdersCount)
     : typeof activeOrdersCount === 'number'
-    ? activeOrdersCount
-    : null;
+      ? activeOrdersCount
+      : null;
 
   const recentOrders = orders.slice(0, 5);
 
-  const recentAiFeed = recentConversations.slice(0, 5).map((c) => {
-    const isStaffMode = Boolean(c.isTakeoverActive || c.handlingMode === 'human' || c.handlingMode === 'ai_paused');
-    const isAiMode = Boolean(c.isAiHandled || c.handlingMode === 'ai');
+  const recentChats = recentConversations.slice(0, 5).map((c) => {
+    const staff = Boolean(c.isTakeoverActive || c.handlingMode === 'human' || c.handlingMode === 'ai_paused');
+    const ai = Boolean(c.isAiHandled || c.handlingMode === 'ai');
+    const who = c.customerName || 'Customer';
+    const handled = c.isTakeoverActive ? `Staff took over from the assistant` : staff ? 'Handled by staff' : ai ? 'Handled by the assistant' : 'Conversation';
 
-    let title: string;
-    if (c.isTakeoverActive) {
-      title = `Staff took over conversation with ${c.customerName || 'Customer'}`;
-    } else if (isStaffMode) {
-      title = `Staff handled conversation with ${c.customerName || 'Customer'}`;
-    } else if (isAiMode) {
-      title = `AI handled conversation with ${c.customerName || 'Customer'}`;
-    } else {
-      title = `Conversation with ${c.customerName || 'Customer'}`;
-    }
-
-    return {
-      id: c.id,
-      isStaff: isStaffMode,
-      icon: isStaffMode ? UserCheck : isAiMode ? Bot : MessageSquare,
-      iconBoxClass: isStaffMode
-        ? 'bg-blue-50 text-blue-600 border border-blue-200/60 p-2 rounded-xl shrink-0'
-        : isAiMode
-        ? 'bg-emerald-50 text-[#16A34A] border border-emerald-200/60 p-2 rounded-xl shrink-0'
-        : 'bg-slate-50 text-slate-600 border border-slate-200/60 p-2 rounded-xl shrink-0',
-      title,
-      desc: c.lastMessage || 'Active WhatsApp conversation',
-      time: c.lastMessageTime || 'Recently',
-    };
+    return { id: c.id, who, handled, text: c.lastMessage || 'Active WhatsApp conversation', time: c.lastMessageTime || 'Recently' };
   });
 
+  const analyticsOk = !analyticsLoading && !analyticsError;
+
   return (
-    <div className="space-y-6">
-      {/* Top Greeting Header */}
-      <div>
-        <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 flex items-center gap-2">
-          Assalam-o-Alaikum{firstName ? `, ${firstName}` : ''}! 👋
-        </h1>
-        <p className="text-sm text-slate-500 mt-1">
-          Here's what's happening with your business today.
-        </p>
-      </div>
+    <div className="space-y-6" data-testid="home">
+      <header>
+        <h1 className="text-2xl font-bold text-ink sm:text-3xl">Assalam-o-Alaikum{firstName ? `, ${firstName}` : ''}</h1>
+        <p className="mt-1 text-sm text-ink-muted">{currentWorkspace?.name ? `${currentWorkspace.name} · ` : ''}{today}</p>
+      </header>
 
-      {/* Permission Restriction Banner (Fix 7) */}
-      {isAnalyticsForbidden && (
-        <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 flex items-center gap-3 text-xs text-slate-600">
-          <Lock className="w-4 h-4 text-slate-500 shrink-0" />
-          <span>Financial and customer analytics overview is restricted to Owner and Manager roles. Operational orders remain active below.</span>
-        </div>
-      )}
-
-      {/* General Analytics Error Banner (Fix 4 & 7) */}
-      {analyticsError && !isAnalyticsForbidden && (
-        <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 flex items-center justify-between gap-3 text-xs text-rose-800">
-          <div className="flex items-center gap-2">
-            <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
-            <span>Unable to load today's analytics metrics. Please check server connectivity.</span>
-          </div>
-          <Button
-            size="sm"
-            variant="outline"
-            onClick={() => refetchAnalytics()}
-            className="h-7 px-2.5 text-[11px] border-rose-300 text-rose-700 hover:bg-rose-100"
-          >
-            <RefreshCw className="w-3 h-3 mr-1" />
-            Retry
-          </Button>
-        </div>
-      )}
-
-      {/* 4 Core KPI Stat Cards */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
-        {/* Card 1: Orders Today */}
-        <div className="bg-white rounded-2xl p-4 sm:p-5 border border-slate-200/80 shadow-[0_1px_3px_rgba(0,0,0,0.02)] hover:border-slate-300 transition-all flex flex-col justify-between min-w-0">
-          <div>
-            <div className="flex items-center justify-between gap-1">
-              <span className="text-[11px] sm:text-xs font-bold uppercase tracking-wider text-slate-400 truncate">Orders Today</span>
-              <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl p-1.5 sm:p-2 bg-emerald-50 text-[#16A34A] border border-emerald-200/60 flex items-center justify-center shrink-0">
-                <ShoppingBag className="w-4 h-4 sm:w-4.5 sm:h-4.5 stroke-[2]" />
-              </div>
-            </div>
-            <div className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 mt-2">
-              {analyticsLoading ? (
-                <div className="h-8 w-16 bg-slate-100 animate-pulse rounded" />
-              ) : analyticsError ? (
-                <span className="text-slate-400 text-lg font-normal">Unavailable</span>
-              ) : (
-                ordersTodayCount
-              )}
-            </div>
-          </div>
-          {!analyticsLoading && !analyticsError && <MetricChangeBadge changePct={ordersGrowth} state={ordersState} />}
-        </div>
-
-        {/* Card 2: Revenue Today */}
-        <div className="bg-white rounded-2xl p-4 sm:p-5 border border-slate-200/80 shadow-[0_1px_3px_rgba(0,0,0,0.02)] hover:border-slate-300 transition-all flex flex-col justify-between min-w-0">
-          <div>
-            <div className="flex items-center justify-between gap-1">
-              <span className="text-[11px] sm:text-xs font-bold uppercase tracking-wider text-slate-400 truncate">Revenue Today</span>
-              <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl p-1.5 sm:p-2 bg-emerald-50 text-[#16A34A] border border-emerald-200/60 flex items-center justify-center shrink-0">
-                <Banknote className="w-4 h-4 sm:w-4.5 sm:h-4.5 stroke-[2]" />
-              </div>
-            </div>
-            <div className="mt-2">
-              <div className="text-[11px] font-bold text-slate-400">PKR</div>
-              <div className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900">
-                {analyticsLoading ? (
-                  <div className="h-8 w-24 bg-slate-100 animate-pulse rounded mt-1" />
-                ) : analyticsError ? (
-                  <span className="text-slate-400 text-lg font-normal">Unavailable</span>
-                ) : (
-                  revenueTodayAmount.toLocaleString()
-                )}
-              </div>
-            </div>
-          </div>
-          {!analyticsLoading && !analyticsError && <MetricChangeBadge changePct={revenueGrowth} state={revenueState} />}
-        </div>
-
-        {/* Card 3: Customers Today */}
-        <div className="bg-white rounded-2xl p-4 sm:p-5 border border-slate-200/80 shadow-[0_1px_3px_rgba(0,0,0,0.02)] hover:border-slate-300 transition-all flex flex-col justify-between min-w-0">
-          <div>
-            <div className="flex items-center justify-between gap-1">
-              <span className="text-[11px] sm:text-xs font-bold uppercase tracking-wider text-slate-400 truncate">Customers Today</span>
-              <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl p-1.5 sm:p-2 bg-blue-50 text-blue-600 border border-blue-200/60 flex items-center justify-center shrink-0">
-                <Users className="w-4 h-4 sm:w-4.5 sm:h-4.5 stroke-[2]" />
-              </div>
-            </div>
-            <div className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 mt-2">
-              {analyticsLoading ? (
-                <div className="h-8 w-16 bg-slate-100 animate-pulse rounded" />
-              ) : analyticsError ? (
-                <span className="text-slate-400 text-lg font-normal">Unavailable</span>
-              ) : (
-                customersTodayCount
-              )}
-            </div>
-          </div>
-          {!analyticsLoading && !analyticsError && <MetricChangeBadge changePct={customersGrowth} state={customersState} />}
-        </div>
-
-        {/* Card 4: Pending Orders */}
-        <div className="bg-white rounded-2xl p-4 sm:p-5 border border-slate-200/80 shadow-[0_1px_3px_rgba(0,0,0,0.02)] hover:border-slate-300 transition-all flex flex-col justify-between min-w-0">
-          <div>
-            <div className="flex items-center justify-between gap-1">
-              <span className="text-[11px] sm:text-xs font-bold uppercase tracking-wider text-slate-400 truncate">Pending Orders</span>
-              <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl p-1.5 sm:p-2 bg-amber-50 text-amber-600 border border-amber-200/60 flex items-center justify-center shrink-0">
-                <Bell className="w-4 h-4 sm:w-4.5 sm:h-4.5 stroke-[2]" />
-              </div>
-            </div>
-            <div className="text-2xl sm:text-3xl font-bold tracking-tight text-amber-600 mt-2">
-              {isPendingCountLoading ? (
-                <div className="h-8 w-16 bg-slate-100 animate-pulse rounded" />
-              ) : isPendingCountError || pendingOrdersCountDisplay === null ? (
-                <span className="text-slate-400 text-lg font-normal">Unavailable</span>
-              ) : (
-                pendingOrdersCountDisplay
-              )}
-            </div>
-          </div>
-          <div className="mt-2">
-            <button
-              onClick={() => navigate('/orders')}
-              className="text-xs sm:text-sm font-semibold text-[#16A34A] hover:text-emerald-700 flex items-center gap-1 truncate hover:underline transition-colors"
-            >
-              <span className="truncate">View all pending</span>
-              <ArrowRight className="w-3.5 h-3.5 shrink-0" />
-            </button>
-          </div>
-        </div>
-      </div>
-
-      {/* Main Operational Split: Recent Orders & Recent WhatsApp Activity */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        {/* Left Column: Recent Orders Mini Table */}
-        <div className="lg:col-span-7">
-          <Card className="h-full flex flex-col bg-white rounded-2xl border border-slate-200/80 shadow-[0_1px_3px_rgba(0,0,0,0.02)]">
-            <CardHeader className="flex flex-row items-center justify-between p-6 pb-3">
-              <div>
-                <CardTitle className="text-base sm:text-lg font-bold text-slate-900">
-                  Recent Orders
-                </CardTitle>
-                <p className="text-sm text-slate-500 mt-0.5">
-                  Recent incoming orders from all active sales channels
-                </p>
-              </div>
-              <button
-                onClick={() => navigate('/orders')}
-                className="text-xs sm:text-sm font-semibold text-[#16A34A] hover:text-emerald-700 flex items-center gap-0.5 transition-colors shrink-0"
-              >
-                <span>View all</span>
-                <ChevronRight className="w-4 h-4" />
-              </button>
-            </CardHeader>
-
-            <CardContent className="p-6 pt-0 flex-1">
-              {ordersLoading ? (
-                <div className="py-12 text-center text-xs text-slate-400 space-y-2">
-                  <div className="w-6 h-6 border-2 border-emerald-600 border-t-transparent rounded-full animate-spin mx-auto" />
-                  <p>Loading recent orders...</p>
-                </div>
-              ) : ordersError ? (
-                <div className="py-10 text-center text-xs text-rose-600 space-y-2">
-                  <AlertCircle className="w-6 h-6 text-rose-500 mx-auto" />
-                  <p className="font-semibold">Unable to load recent orders</p>
-                  <p className="text-slate-400">Please check your network connection or try again.</p>
-                </div>
-              ) : recentOrders.length === 0 ? (
-                <div className="py-12 text-center text-xs sm:text-sm text-slate-400">
-                  <ShoppingBag className="w-8 h-8 text-slate-300 mx-auto mb-2" />
-                  <p className="font-semibold text-slate-600">No recent orders placed yet.</p>
-                  <p className="text-slate-400 text-xs mt-0.5">Orders received via WhatsApp or manual entry will appear here.</p>
-                </div>
-              ) : (
-                <div className="overflow-x-auto w-full -mx-6 sm:mx-0 px-6 sm:px-0">
-                  <div className="min-w-[540px]">
-                    <table className="w-full text-left border-collapse">
-                      <thead>
-                        <tr className="border-b border-slate-200/80 text-[11px] font-bold uppercase tracking-wider text-slate-400">
-                          <th className="pb-3 uppercase">ORDER ID</th>
-                          <th className="pb-3 uppercase">CUSTOMER</th>
-                          <th className="pb-3 uppercase">AMOUNT</th>
-                          <th className="pb-3 uppercase">STATUS</th>
-                          <th className="pb-3 uppercase text-right">TIME</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-slate-100">
-                        {recentOrders.map((order) => (
-                          <tr
-                            key={order.id}
-                            onClick={() => openOrderDetail(order.id)}
-                            className="hover:bg-slate-50/60 transition-colors cursor-pointer"
-                          >
-                            <td className="py-3.5 font-semibold text-[#16A34A] whitespace-nowrap text-xs sm:text-sm">
-                              {order.orderNumber}
-                            </td>
-                            <td className="py-3.5 whitespace-nowrap">
-                              <div className="font-semibold text-slate-900 text-xs sm:text-sm">
-                                {order.customerName || 'Customer'}
-                              </div>
-                              <div className="text-xs text-slate-400">
-                                {order.area || order.deliveryAddress || '—'}
-                              </div>
-                            </td>
-                            <td className="py-3.5 font-bold text-slate-900 whitespace-nowrap text-xs sm:text-sm">
-                              PKR {order.total.toLocaleString()}
-                            </td>
-                            <td className="py-3.5 whitespace-nowrap">
-                              <RecentOrderStatusBadge status={order.status} />
-                            </td>
-                            <td className="py-3.5 text-xs text-slate-400 whitespace-nowrap text-right">
-                              {timeAgo(order.createdAt)}
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
+      {/* 1. What needs doing now: only real items, each with the one button that deals with it. */}
+      <section aria-label="What needs your action" data-testid="home-actions">
+        <h2 className="mb-2 text-lg font-semibold text-ink">What needs your action</h2>
+        {actions.length === 0 ? (
+          <p className="rounded-xl border border-line bg-paper p-4 text-sm text-ink-muted" data-testid="home-actions-empty">
+            Nothing is waiting for you. New orders, payments to verify and customers who need a person will appear here.
+          </p>
+        ) : (
+          <ul className="divide-y divide-line overflow-hidden rounded-xl border border-line bg-paper">
+            {actions.map((action, index) => (
+              <li key={action.id} className="flex flex-wrap items-center justify-between gap-3 p-4" data-testid={`home-action-${action.id}`}>
+                <div className="flex min-w-0 items-start gap-3">
+                  <span className={cn('mt-1.5 h-2.5 w-2.5 shrink-0 rounded-full', action.tone === 'danger' ? 'bg-danger' : 'bg-warning')} aria-hidden="true" />
+                  <div className="min-w-0">
+                    <p className="font-semibold text-ink">{action.label}</p>
+                    <p className="text-sm text-ink-muted">{action.detail}</p>
                   </div>
                 </div>
-              )}
-            </CardContent>
-          </Card>
-        </div>
+                <Button variant={index === 0 ? 'default' : 'outline'} onClick={() => navigate(action.to)} className="shrink-0">{action.cta}</Button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
 
-        {/* Right Column: Recent WhatsApp Activity Stream (FIX 11) */}
-        <div className="lg:col-span-5">
-          <Card className="h-full flex flex-col bg-white rounded-2xl border border-slate-200/80 shadow-[0_1px_3px_rgba(0,0,0,0.02)]">
-            <CardHeader className="p-6 pb-3 flex flex-row items-center justify-between">
-              <div>
-                <CardTitle className="text-base sm:text-lg font-bold text-slate-900 flex items-center gap-2">
-                  <Sparkles className="w-5 h-5 text-[#16A34A]" />
-                  Recent WhatsApp Activity
-                </CardTitle>
-                <p className="text-xs sm:text-sm text-slate-500 mt-0.5">
-                  Autonomous AI responses and staff handoffs
-                </p>
-              </div>
-              <button
-                onClick={() => navigate('/inbox')}
-                className="text-xs sm:text-sm font-semibold text-[#16A34A] hover:text-emerald-700 flex items-center gap-0.5 transition-colors shrink-0"
-              >
-                <span>Inbox</span>
-                <ChevronRight className="w-4 h-4" />
-              </button>
-            </CardHeader>
+      {/* 2. Today, in one calm group. A comparison appears only when the server sent a real, non-zero percentage. */}
+      <Section title="Today" testId="home-today">
+        {isAnalyticsForbidden ? (
+          <p className="text-sm text-ink-muted">Sales and customer figures are visible to owners and managers. {typeof inProgress === 'number' ? `${inProgress} ${inProgress === 1 ? 'order is' : 'orders are'} in progress.` : ''}</p>
+        ) : analyticsError ? (
+          <div className="flex flex-wrap items-center gap-3" role="alert">
+            <p className="text-sm text-danger">Today's figures could not be loaded. Check your connection.</p>
+            <Button variant="outline" size="sm" onClick={() => refetchAnalytics()}>Try again</Button>
+          </div>
+        ) : (
+          <dl className="grid grid-cols-1 divide-y divide-line sm:grid-cols-3 sm:divide-x sm:divide-y-0">
+            <Figure lead label="Sales" testId="home-sales" value={analyticsLoading ? <span className="block h-9 w-32 animate-pulse rounded bg-counter" /> : formatPKR(revenueToday)} note={analyticsOk ? changeNote(revenueChange, revenueState) : null} />
+            <Figure label="Orders" testId="home-orders" value={analyticsLoading ? <span className="block h-8 w-12 animate-pulse rounded bg-counter" /> : ordersToday} note={analyticsOk ? (changeNote(ordersChange, ordersState) ?? (typeof inProgress === 'number' ? `${inProgress} in progress` : null)) : null} />
+            <Figure label="Customers" testId="home-customers" value={analyticsLoading ? <span className="block h-8 w-12 animate-pulse rounded bg-counter" /> : customersToday} note={analyticsOk ? changeNote(customersChange, customersState) : null} />
+          </dl>
+        )}
+      </Section>
 
-            <CardContent className="p-6 pt-2 flex-1 flex flex-col justify-between space-y-4">
-              <div className="space-y-3">
-                {conversationsLoading ? (
-                  <div className="py-12 text-center text-xs text-slate-400 space-y-2">
-                    <div className="w-6 h-6 border-2 border-emerald-600 border-t-transparent rounded-full animate-spin mx-auto" />
-                    <p>Loading recent activity...</p>
-                  </div>
-                ) : conversationsError ? (
-                  <div className="py-10 text-center text-xs text-rose-600 space-y-2">
-                    <AlertCircle className="w-6 h-6 text-rose-500 mx-auto" />
-                    <p className="font-semibold">Unable to load recent WhatsApp activity</p>
-                    <p className="text-slate-400">Please check your permissions or network connection.</p>
-                  </div>
-                ) : recentAiFeed.length === 0 ? (
-                  <div className="py-12 text-center text-xs sm:text-sm text-slate-400">
-                    <MessageSquare className="w-8 h-8 text-slate-300 mx-auto mb-2" />
-                    <p className="font-semibold text-slate-600">No active conversations yet.</p>
-                    <p className="text-slate-400 text-xs mt-0.5">Customer chats will display here once received.</p>
-                  </div>
-                ) : (
-                  recentAiFeed.map((event) => {
-                    const Icon = event.icon;
-                    return (
-                      <div
-                        key={event.id}
-                        onClick={() => navigate('/inbox')}
-                        className="flex items-start gap-3 text-xs p-2.5 rounded-xl hover:bg-slate-50/80 transition-colors cursor-pointer"
-                      >
-                        <div className={event.iconBoxClass}>
-                          <Icon className="w-4 h-4" />
-                        </div>
-                        <div className="flex-1 min-w-0">
-                          <div className="flex items-center justify-between gap-1">
-                            <span className="font-semibold text-slate-900 truncate">
-                              {event.title}
-                            </span>
-                            <span className="text-[10px] sm:text-xs text-slate-400 shrink-0 ml-1 whitespace-nowrap">
-                              {event.time}
-                            </span>
-                          </div>
-                          <p className="text-slate-500 mt-0.5 leading-relaxed truncate text-xs">
-                            {event.desc}
-                          </p>
-                        </div>
-                      </div>
-                    );
-                  })
-                )}
-              </div>
+      {/* 3. Recent orders as a ruled list: tap one to open it. */}
+      <Section title="Recent orders" aside={<MoreLink to="/orders">All orders</MoreLink>} testId="home-recent-orders">
+        {ordersLoading ? (
+          <div className="space-y-3" aria-busy="true">{[0, 1, 2].map((i) => <div key={i} className="h-12 animate-pulse rounded-lg bg-counter" />)}</div>
+        ) : ordersError ? (
+          <p className="text-sm text-danger" role="alert">Recent orders could not be loaded. They refresh on their own; check your connection if this stays.</p>
+        ) : recentOrders.length === 0 ? (
+          <p className="text-sm text-ink-muted">No orders yet. Orders from WhatsApp, your web menu, table QR codes and the New order button appear here.</p>
+        ) : (
+          <ul className="divide-y divide-line rounded-xl border border-line bg-paper">
+            {recentOrders.map((order) => (
+              <li key={order.id}>
+                <button type="button" onClick={() => openOrderDetail(order.id)} className="flex min-h-14 w-full items-center justify-between gap-3 px-4 py-3 text-left hover:bg-counter" aria-label={`Open order ${order.orderNumber}, ${order.customerName || 'customer'}`}>
+                  <span className="min-w-0">
+                    <span className="block font-semibold tabular-nums text-ink">{order.orderNumber} <span className="font-normal text-ink-muted">· {order.customerName || 'Customer'}</span></span>
+                    <span className="block truncate text-sm text-ink-muted">{order.area || order.deliveryAddress || 'No area'} · {timeAgo(order.createdAt)}</span>
+                  </span>
+                  <span className="flex shrink-0 flex-col items-end gap-0.5">
+                    <span className="font-semibold tabular-nums text-ink">{formatPKR(order.total)}</span>
+                    <StatusLabel status={order.status} fulfillmentType={order.fulfillmentType} />
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </Section>
 
-              <div className="pt-3 border-t border-slate-100 mt-auto">
-                <Button
-                  variant="outline"
-                  onClick={() => navigate('/inbox')}
-                  className="w-full text-xs font-semibold text-slate-700 hover:text-[#16A34A] hover:border-emerald-200"
-                >
-                  <MessageSquare className="w-3.5 h-3.5 mr-1.5 text-[#16A34A]" />
-                  Open WhatsApp Inbox
-                </Button>
-              </div>
-            </CardContent>
-          </Card>
-        </div>
-      </div>
+      {/* 4. Recent WhatsApp activity as a compact list. */}
+      <Section title="Recent WhatsApp chats" aside={<MoreLink to="/inbox">Open inbox</MoreLink>} testId="home-recent-chats">
+        {conversationsLoading ? (
+          <div className="space-y-3" aria-busy="true">{[0, 1, 2].map((i) => <div key={i} className="h-12 animate-pulse rounded-lg bg-counter" />)}</div>
+        ) : conversationsError ? (
+          <p className="text-sm text-danger" role="alert">Recent chats could not be loaded. Check your connection or your permissions.</p>
+        ) : recentChats.length === 0 ? (
+          <p className="text-sm text-ink-muted">No chats yet. Customer conversations appear here as soon as someone messages your WhatsApp number.</p>
+        ) : (
+          <ul className="divide-y divide-line rounded-xl border border-line bg-paper">
+            {recentChats.map((chat) => (
+              <li key={chat.id}>
+                <button type="button" onClick={() => navigate('/inbox')} className="flex min-h-14 w-full items-start justify-between gap-3 px-4 py-3 text-left hover:bg-counter" aria-label={`Open chat with ${chat.who}`}>
+                  <span className="min-w-0">
+                    <span className="block font-semibold text-ink">{chat.who} <span className="font-normal text-ink-muted">· {chat.handled}</span></span>
+                    <span className="block truncate text-sm text-ink-muted">{chat.text}</span>
+                  </span>
+                  <span className="shrink-0 pt-0.5 text-sm text-ink-muted">{chat.time}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </Section>
     </div>
   );
 }

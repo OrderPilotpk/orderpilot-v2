@@ -127,10 +127,10 @@ export function AgencyServicesPage() {
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
-          <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900">
+          <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-ink">
             Agency Services
           </h1>
-          <p className="text-sm text-slate-500 mt-1">
+          <p className="text-sm text-ink-muted mt-1">
             Manage your service offerings, turnaround expectations, and starting pricing for WhatsApp AI intake.
           </p>
         </div>
@@ -138,7 +138,7 @@ export function AgencyServicesPage() {
         <Button
           size="sm"
           onClick={handleOpenAdd}
-          className="rounded-xl bg-[#16A34A] hover:bg-[#15803D] text-white text-xs font-semibold gap-2 shadow-xs px-4 h-10"
+          className="rounded-xl bg-accent hover:bg-accent-strong text-white text-xs font-semibold gap-2 shadow-xs px-4 h-10"
         >
           <Plus className="w-4 h-4" />
           <span>Add Service</span>
@@ -154,7 +154,7 @@ export function AgencyServicesPage() {
             onChange={(e) => setSearchQuery(e.target.value)}
           />
         </div>
-        <span className="text-xs text-slate-500 font-medium hidden sm:inline-block">
+        <span className="text-xs text-ink-muted font-medium hidden sm:inline-block">
           {filteredServices.length} {filteredServices.length === 1 ? 'service' : 'services'} available
         </span>
       </div>
@@ -166,15 +166,15 @@ export function AgencyServicesPage() {
             key={srv.id}
             className={`p-6 rounded-2xl border transition-all ${
               srv.isActive
-                ? 'bg-white border-slate-200/80 hover:border-[#16A34A]/50 shadow-[0_1px_3px_rgba(0,0,0,0.02)]'
-                : 'bg-slate-50/60 border-slate-200/60 opacity-70'
+                ? 'bg-paper border-line hover:border-accent/50 shadow-[0_1px_3px_rgba(0,0,0,0.02)]'
+                : 'bg-counter border-line opacity-70'
             }`}
           >
             {/* Top row */}
             <div className="flex items-start justify-between gap-2 mb-3">
               <div>
-                <h3 className="text-base font-bold text-slate-900">{srv.name}</h3>
-                <span className="text-xs font-bold text-[#16A34A] mt-0.5 inline-block">
+                <h3 className="text-base font-bold text-ink">{srv.name}</h3>
+                <span className="text-xs font-bold text-accent mt-0.5 inline-block">
                   Starting from PKR {srv.startingPrice.toLocaleString()}
                 </span>
               </div>
@@ -186,14 +186,14 @@ export function AgencyServicesPage() {
             </div>
 
             {/* Description */}
-            <p className="text-xs text-slate-600 leading-relaxed mb-4 min-h-[36px]">
+            <p className="text-xs text-ink-muted leading-relaxed mb-4 min-h-[36px]">
               {srv.description}
             </p>
 
             {/* Turnaround & FAQ Badges */}
-            <div className="pt-3.5 border-t border-slate-100 flex items-center justify-between text-xs text-slate-500">
-              <span className="flex items-center gap-1.5 font-medium text-slate-700">
-                <Clock className="w-3.5 h-3.5 text-[#16A34A]" />
+            <div className="pt-3.5 border-t border-line flex items-center justify-between text-xs text-ink-muted">
+              <span className="flex items-center gap-1.5 font-medium text-ink">
+                <Clock className="w-3.5 h-3.5 text-accent" />
                 {srv.turnaroundTime || 'Flexible timeline'}
               </span>
 
@@ -202,7 +202,7 @@ export function AgencyServicesPage() {
                   size="sm"
                   variant="ghost"
                   onClick={() => handleOpenEdit(srv)}
-                  className="h-8 w-8 p-0 text-slate-400 hover:text-slate-900 rounded-lg hover:bg-slate-100"
+                  className="h-8 w-8 p-0 text-ink-subtle hover:text-ink rounded-lg hover:bg-counter"
                   title="Edit Service"
                 >
                   <Edit2 className="w-3.5 h-3.5" />
@@ -211,7 +211,7 @@ export function AgencyServicesPage() {
                   size="sm"
                   variant="ghost"
                   onClick={() => handleDelete(srv.id)}
-                  className="h-8 w-8 p-0 text-slate-400 hover:text-rose-600 rounded-lg hover:bg-rose-50"
+                  className="h-8 w-8 p-0 text-ink-subtle hover:text-danger rounded-lg hover:bg-danger-soft"
                   title="Delete Service"
                 >
                   <Trash2 className="w-3.5 h-3.5" />
@@ -221,8 +221,8 @@ export function AgencyServicesPage() {
 
             {/* FAQ note if present */}
             {srv.faqNotes && (
-              <div className="mt-3.5 p-3 rounded-xl bg-slate-50 border border-slate-100 text-[11px] text-slate-600">
-                <span className="font-semibold text-slate-900">Scope note: </span>
+              <div className="mt-3.5 p-3 rounded-xl bg-counter border border-line text-[11px] text-ink-muted">
+                <span className="font-semibold text-ink">Scope note: </span>
                 {srv.faqNotes}
               </div>
             )}
@@ -234,15 +234,15 @@ export function AgencyServicesPage() {
       <Dialog open={isModalOpen} onOpenChange={setIsModalOpen}>
         <DialogContent className="max-w-md p-6 rounded-2xl">
           <DialogHeader>
-            <DialogTitle className="text-lg font-bold text-slate-900 flex items-center gap-2">
-              <Briefcase className="w-5 h-5 text-[#16A34A]" />
+            <DialogTitle className="text-lg font-bold text-ink flex items-center gap-2">
+              <Briefcase className="w-5 h-5 text-accent" />
               {serviceToEdit ? 'Edit Agency Service' : 'Add New Agency Service'}
             </DialogTitle>
           </DialogHeader>
 
           <form onSubmit={handleSubmit} className="space-y-4 mt-3">
             <div>
-              <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block mb-1.5">
+              <label className="text-[11px] font-bold uppercase tracking-wider text-ink-muted block mb-1.5">
                 Service Name
               </label>
               <input
@@ -250,13 +250,13 @@ export function AgencyServicesPage() {
                 value={formName}
                 onChange={(e) => setFormName(e.target.value)}
                 placeholder="e.g. Website Development"
-                className="w-full text-xs h-11 px-3.5 rounded-xl border border-slate-200 bg-white text-slate-900 outline-none focus:border-[#16A34A] focus:ring-1 focus:ring-[#16A34A]"
+                className="w-full text-xs h-11 px-3.5 rounded-xl border border-line bg-paper text-ink outline-none focus:border-accent focus:ring-1 focus:ring-accent"
               />
             </div>
 
             <div className="grid grid-cols-2 gap-3.5">
               <div>
-                <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block mb-1.5">
+                <label className="text-[11px] font-bold uppercase tracking-wider text-ink-muted block mb-1.5">
                   Starting Price (PKR)
                 </label>
                 <input
@@ -265,25 +265,25 @@ export function AgencyServicesPage() {
                   value={formStartingPrice}
                   onChange={(e) => setFormStartingPrice(e.target.value)}
                   placeholder="75000"
-                  className="w-full text-xs h-11 px-3.5 rounded-xl border border-slate-200 bg-white text-slate-900 outline-none focus:border-[#16A34A] focus:ring-1 focus:ring-[#16A34A]"
+                  className="w-full text-xs h-11 px-3.5 rounded-xl border border-line bg-paper text-ink outline-none focus:border-accent focus:ring-1 focus:ring-accent"
                 />
               </div>
 
               <div>
-                <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block mb-1.5">
+                <label className="text-[11px] font-bold uppercase tracking-wider text-ink-muted block mb-1.5">
                   Typical Turnaround
                 </label>
                 <input
                   value={formTurnaroundTime}
                   onChange={(e) => setFormTurnaroundTime(e.target.value)}
                   placeholder="e.g. 2-3 weeks"
-                  className="w-full text-xs h-11 px-3.5 rounded-xl border border-slate-200 bg-white text-slate-900 outline-none focus:border-[#16A34A] focus:ring-1 focus:ring-[#16A34A]"
+                  className="w-full text-xs h-11 px-3.5 rounded-xl border border-line bg-paper text-ink outline-none focus:border-accent focus:ring-1 focus:ring-accent"
                 />
               </div>
             </div>
 
             <div>
-              <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block mb-1.5">
+              <label className="text-[11px] font-bold uppercase tracking-wider text-ink-muted block mb-1.5">
                 Description
               </label>
               <textarea
@@ -292,36 +292,36 @@ export function AgencyServicesPage() {
                 value={formDescription}
                 onChange={(e) => setFormDescription(e.target.value)}
                 placeholder="Clear description of deliverables and tech stack..."
-                className="w-full text-xs p-3.5 rounded-xl border border-slate-200 bg-white text-slate-900 outline-none focus:border-[#16A34A] focus:ring-1 focus:ring-[#16A34A] resize-none"
+                className="w-full text-xs p-3.5 rounded-xl border border-line bg-paper text-ink outline-none focus:border-accent focus:ring-1 focus:ring-accent resize-none"
               />
             </div>
 
             <div>
-              <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block mb-1.5">
+              <label className="text-[11px] font-bold uppercase tracking-wider text-ink-muted block mb-1.5">
                 FAQ / Scope Guidance
               </label>
               <input
                 value={formFaqNotes}
                 onChange={(e) => setFormFaqNotes(e.target.value)}
                 placeholder="e.g. Includes hosting setup, SEO basics, and 3 rounds of revisions"
-                className="w-full text-xs h-11 px-3.5 rounded-xl border border-slate-200 bg-white text-slate-900 outline-none focus:border-[#16A34A] focus:ring-1 focus:ring-[#16A34A]"
+                className="w-full text-xs h-11 px-3.5 rounded-xl border border-line bg-paper text-ink outline-none focus:border-accent focus:ring-1 focus:ring-accent"
               />
             </div>
 
-            <div className="pt-3 flex justify-end gap-2.5 border-t border-slate-100">
+            <div className="pt-3 flex justify-end gap-2.5 border-t border-line">
               <Button
                 type="button"
                 variant="outline"
                 size="sm"
                 onClick={() => setIsModalOpen(false)}
-                className="rounded-xl border-slate-200 text-slate-700 hover:bg-slate-50 font-semibold h-10 px-4 text-xs"
+                className="rounded-xl border-line text-ink hover:bg-counter font-semibold h-10 px-4 text-xs"
               >
                 Cancel
               </Button>
               <Button
                 type="submit"
                 size="sm"
-                className="rounded-xl bg-[#16A34A] hover:bg-[#15803D] text-white font-semibold h-10 px-4 text-xs shadow-xs"
+                className="rounded-xl bg-accent hover:bg-accent-strong text-white font-semibold h-10 px-4 text-xs shadow-xs"
               >
                 {serviceToEdit ? 'Save Changes' : 'Create Service'}
               </Button>

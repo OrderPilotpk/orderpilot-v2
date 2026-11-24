@@ -34,14 +34,14 @@ export function BookingDetailDrawer() {
     <Sheet open={bookingDetailOpen} onOpenChange={(open) => !open && closeBookingDetail()}>
       <SheetContent side="right" className="overflow-y-auto w-full sm:max-w-lg p-0">
         {/* Header */}
-        <div className="p-6 border-b border-slate-200/80 bg-slate-50/70">
+        <div className="p-6 border-b border-line bg-counter">
           <div className="flex items-center justify-between mb-2">
             <div className="flex items-center gap-2">
-              <span className="font-mono text-sm font-bold text-slate-900">
+              <span className="font-mono text-sm font-bold text-ink">
                 {booking.bookingNumber}
               </span>
-              <span className="text-xs text-slate-300">•</span>
-              <span className="text-xs text-slate-500 capitalize">
+              <span className="text-xs text-ink-subtle">•</span>
+              <span className="text-xs text-ink-muted capitalize">
                 Via {booking.source}
               </span>
             </div>
@@ -49,24 +49,24 @@ export function BookingDetailDrawer() {
             <span
               className={`text-xs font-bold px-3 py-1 rounded-full capitalize ${
                 booking.status === 'completed'
-                  ? 'bg-emerald-50 text-[#16A34A] border border-emerald-200/60'
+                  ? 'bg-accent-soft text-accent border border-accent/30'
                   : booking.status === 'in_progress'
                   ? 'bg-purple-50 text-purple-700 border border-purple-200'
                   : booking.status === 'confirmed'
-                  ? 'bg-amber-50 text-amber-700 border border-amber-200'
+                  ? 'bg-warning-soft text-warning border border-warning/30'
                   : booking.status === 'pending'
                   ? 'bg-blue-50 text-blue-700 border border-blue-200'
-                  : 'bg-rose-50 text-rose-700 border border-rose-200'
+                  : 'bg-danger-soft text-danger border border-danger/30'
               }`}
             >
               {booking.status.replace('_', ' ')}
             </span>
           </div>
 
-          <h2 className="text-xl font-bold text-slate-900">
+          <h2 className="text-xl font-bold text-ink">
             {booking.serviceName}
           </h2>
-          <p className="text-xs text-slate-500 mt-1">
+          <p className="text-xs text-ink-muted mt-1">
             {booking.date} at {booking.time} • {booking.durationMinutes} mins slot
           </p>
         </div>
@@ -74,10 +74,10 @@ export function BookingDetailDrawer() {
         {/* Body */}
         <div className="p-6 space-y-6">
           {/* Customer Card */}
-          <div className="p-6 rounded-2xl border border-slate-200/80 bg-white shadow-[0_1px_3px_rgba(0,0,0,0.02)] space-y-3">
+          <div className="p-6 rounded-2xl border border-line bg-paper shadow-[0_1px_3px_rgba(0,0,0,0.02)] space-y-3">
             <div className="flex items-center justify-between">
-              <span className="text-[11px] font-bold uppercase text-slate-400 tracking-wider flex items-center gap-1.5">
-                <User className="w-3.5 h-3.5 text-[#16A34A]" />
+              <span className="text-[11px] font-bold uppercase text-ink-subtle tracking-wider flex items-center gap-1.5">
+                <User className="w-3.5 h-3.5 text-accent" />
                 Client Profile
               </span>
               <button
@@ -85,7 +85,7 @@ export function BookingDetailDrawer() {
                   closeBookingDetail();
                   navigate(`/inbox?phone=${booking.customerPhone}`);
                 }}
-                className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-emerald-50 border border-emerald-200/60 text-[#16A34A] text-xs font-semibold hover:bg-emerald-100/60 transition-colors"
+                className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-accent-soft border border-accent/30 text-accent text-xs font-semibold hover:bg-accent-soft/60 transition-colors"
               >
                 <MessageSquare className="w-3.5 h-3.5" />
                 <span>WhatsApp Client</span>
@@ -93,49 +93,49 @@ export function BookingDetailDrawer() {
             </div>
 
             <div>
-              <h4 className="font-bold text-sm text-slate-900">
+              <h4 className="font-bold text-sm text-ink">
                 {booking.customerName}
               </h4>
-              <p className="text-xs text-slate-500 mt-0.5">
+              <p className="text-xs text-ink-muted mt-0.5">
                 {booking.customerPhone}
               </p>
-              <p className="text-xs text-slate-600 flex items-center gap-1 mt-1">
-                <MapPin className="w-3.5 h-3.5 text-slate-400" />
+              <p className="text-xs text-ink-muted flex items-center gap-1 mt-1">
+                <MapPin className="w-3.5 h-3.5 text-ink-subtle" />
                 {booking.area}
               </p>
             </div>
           </div>
 
           {/* Appointment Breakdown */}
-          <div className="p-6 rounded-2xl border border-slate-200/80 bg-white shadow-[0_1px_3px_rgba(0,0,0,0.02)] space-y-3 text-xs">
-            <span className="text-[11px] font-bold uppercase text-slate-400 tracking-wider flex items-center gap-1.5">
-              <CalendarDays className="w-3.5 h-3.5 text-[#16A34A]" />
+          <div className="p-6 rounded-2xl border border-line bg-paper shadow-[0_1px_3px_rgba(0,0,0,0.02)] space-y-3 text-xs">
+            <span className="text-[11px] font-bold uppercase text-ink-subtle tracking-wider flex items-center gap-1.5">
+              <CalendarDays className="w-3.5 h-3.5 text-accent" />
               Appointment Details
             </span>
 
-            <div className="divide-y divide-slate-100">
+            <div className="divide-y divide-line">
               <div className="py-2.5 flex items-center justify-between">
-                <span className="text-slate-500">Assigned Barber / Stylist:</span>
-                <span className="font-bold text-slate-900 flex items-center gap-1">
-                  <UserCheck className="w-3.5 h-3.5 text-[#16A34A]" />
+                <span className="text-ink-muted">Assigned Barber / Stylist:</span>
+                <span className="font-bold text-ink flex items-center gap-1">
+                  <UserCheck className="w-3.5 h-3.5 text-accent" />
                   {booking.staffName}
                 </span>
               </div>
               <div className="py-2.5 flex items-center justify-between">
-                <span className="text-slate-500">Scheduled Slot:</span>
-                <span className="font-semibold text-slate-900">
+                <span className="text-ink-muted">Scheduled Slot:</span>
+                <span className="font-semibold text-ink">
                   {booking.date}, {booking.time}
                 </span>
               </div>
               <div className="py-2.5 flex items-center justify-between">
-                <span className="text-slate-500">Estimated Duration:</span>
-                <span className="font-semibold text-slate-900">
+                <span className="text-ink-muted">Estimated Duration:</span>
+                <span className="font-semibold text-ink">
                   {booking.durationMinutes} Minutes
                 </span>
               </div>
               <div className="py-2.5 flex items-center justify-between">
-                <span className="text-slate-500">Service Fee:</span>
-                <span className="text-sm font-bold text-slate-900">
+                <span className="text-ink-muted">Service Fee:</span>
+                <span className="text-sm font-bold text-ink">
                   {formatPKR(booking.price)}
                 </span>
               </div>
@@ -144,12 +144,12 @@ export function BookingDetailDrawer() {
 
           {/* Client Notes */}
           {booking.notes && (
-            <div className="p-4 rounded-xl border border-slate-200/80 bg-slate-50/80 space-y-1">
-              <span className="text-[11px] font-bold uppercase text-slate-400 flex items-center gap-1 tracking-wider">
-                <FileText className="w-3 h-3 text-[#16A34A]" />
+            <div className="p-4 rounded-xl border border-line bg-counter space-y-1">
+              <span className="text-[11px] font-bold uppercase text-ink-subtle flex items-center gap-1 tracking-wider">
+                <FileText className="w-3 h-3 text-accent" />
                 Styling & Preference Notes
               </span>
-              <p className="text-xs text-slate-700 leading-relaxed">
+              <p className="text-xs text-ink leading-relaxed">
                 "{booking.notes}"
               </p>
             </div>
@@ -160,7 +160,7 @@ export function BookingDetailDrawer() {
             {booking.status === 'pending' && (
               <Button
                 onClick={() => handleStatusAdvance('confirmed')}
-                className="w-full font-bold text-xs h-11 rounded-xl bg-[#16A34A] hover:bg-[#15803D] text-white"
+                className="w-full font-bold text-xs h-11 rounded-xl bg-accent hover:bg-accent-strong text-white"
               >
                 Confirm Appointment & Lock Slot
               </Button>
@@ -169,7 +169,7 @@ export function BookingDetailDrawer() {
             {booking.status === 'confirmed' && (
               <Button
                 onClick={() => handleStatusAdvance('in_progress')}
-                className="w-full font-bold text-xs h-11 rounded-xl bg-[#16A34A] hover:bg-[#15803D] text-white"
+                className="w-full font-bold text-xs h-11 rounded-xl bg-accent hover:bg-accent-strong text-white"
               >
                 Check In Client (Start Service)
               </Button>
@@ -178,7 +178,7 @@ export function BookingDetailDrawer() {
             {booking.status === 'in_progress' && (
               <Button
                 onClick={() => handleStatusAdvance('completed')}
-                className="w-full font-bold text-xs h-11 rounded-xl bg-[#16A34A] hover:bg-[#15803D] text-white"
+                className="w-full font-bold text-xs h-11 rounded-xl bg-accent hover:bg-accent-strong text-white"
               >
                 Mark Service Completed
               </Button>
@@ -188,7 +188,7 @@ export function BookingDetailDrawer() {
               <Button
                 variant="outline"
                 onClick={() => handleStatusAdvance('cancelled')}
-                className="w-full text-xs h-10 rounded-xl text-rose-600 hover:bg-rose-50 border-rose-200"
+                className="w-full text-xs h-10 rounded-xl text-danger hover:bg-danger-soft border-danger/30"
               >
                 Cancel Appointment
               </Button>

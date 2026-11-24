@@ -48,22 +48,22 @@ export function RestaurantCostDetailSheet({ business, open, onOpenChange, period
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
-      <SheetContent side="right" className="w-full overflow-y-auto border-l border-slate-200 bg-white p-0 sm:max-w-md">
-        <div className="border-b border-slate-200 p-5">
+      <SheetContent side="right" className="w-full overflow-y-auto border-l border-line bg-paper p-0 sm:max-w-md">
+        <div className="border-b border-line p-5">
           <SheetHeader className="space-y-1 text-left">
             <div className="flex items-center justify-between gap-2 pr-6">
-              <SheetTitle className="flex items-center gap-2 text-base font-bold text-slate-900">
-                <Building2 className="h-4 w-4 text-slate-500" />
+              <SheetTitle className="flex items-center gap-2 text-base font-bold text-ink">
+                <Building2 className="h-4 w-4 text-ink-muted" />
                 {business.name}
               </SheetTitle>
               <Badge
                 variant="outline"
-                className={business.provider_mode === 'business_api' ? 'border-purple-200 bg-purple-50 text-purple-700' : 'border-emerald-200 bg-emerald-50 text-emerald-700'}
+                className={business.provider_mode === 'business_api' ? 'border-purple-200 bg-purple-50 text-purple-700' : 'border-accent/30 bg-accent-soft text-accent-strong'}
               >
                 Current Config: {business.provider_mode === 'business_api' ? 'BYOK' : 'Managed'}
               </Badge>
             </div>
-            <SheetDescription className="text-xs text-slate-500">
+            <SheetDescription className="text-xs text-ink-muted">
               AI provider cost for {periodLabel}. Each call is costed under the mode it ran in, not today&apos;s setting.
             </SheetDescription>
           </SheetHeader>
@@ -71,40 +71,40 @@ export function RestaurantCostDetailSheet({ business, open, onOpenChange, period
 
         <div className="space-y-4 p-5">
           <dl className="grid grid-cols-3 gap-2 text-xs" data-testid="cost-detail-figures">
-            <div className="rounded-lg border border-emerald-200 bg-emerald-50/40 p-2.5">
-              <dt className="text-[10px] font-semibold uppercase tracking-wider text-emerald-700">OrderPilot expense</dt>
+            <div className="rounded-lg border border-accent/30 bg-accent-soft/40 p-2.5">
+              <dt className="text-xs font-semibold uppercase tracking-wider text-accent-strong">OrderPilot expense</dt>
               <dd className="mt-1 text-sm font-bold text-emerald-950">{managedRender.headline}</dd>
-              {managedRender.secondary && <dd className={`mt-0.5 text-[10px] ${managedRender.isPending ? 'font-medium text-amber-700' : 'text-emerald-700'}`}>{managedRender.secondary}</dd>}
+              {managedRender.secondary && <dd className={`mt-0.5 text-xs ${managedRender.isPending ? 'font-medium text-warning' : 'text-accent-strong'}`}>{managedRender.secondary}</dd>}
             </div>
             <div className="rounded-lg border border-purple-200 bg-purple-50/40 p-2.5">
-              <dt className="text-[10px] font-semibold uppercase tracking-wider text-purple-700">Customer-key usage</dt>
+              <dt className="text-xs font-semibold uppercase tracking-wider text-purple-700">Customer-key usage</dt>
               <dd className="mt-1 text-sm font-bold text-purple-950">{byokRender.headline}</dd>
-              <dd className={`mt-0.5 text-[10px] ${byokRender.isPending ? 'font-medium text-amber-700' : 'text-purple-700'}`}>{byokRender.secondary ?? "Not OrderPilot's cost"}</dd>
+              <dd className={`mt-0.5 text-xs ${byokRender.isPending ? 'font-medium text-warning' : 'text-purple-700'}`}>{byokRender.secondary ?? "Not OrderPilot's cost"}</dd>
             </div>
-            <div className="rounded-lg border border-slate-200 p-2.5">
-              <dt className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">Activity</dt>
-              <dd className="mt-1 text-sm font-bold text-slate-900">{business.calls.toLocaleString()} calls</dd>
-              <dd className="mt-0.5 text-[10px] text-slate-500">{business.tokens.toLocaleString()} tokens</dd>
+            <div className="rounded-lg border border-line p-2.5">
+              <dt className="text-xs font-semibold uppercase tracking-wider text-ink-muted">Activity</dt>
+              <dd className="mt-1 text-sm font-bold text-ink">{business.calls.toLocaleString()} calls</dd>
+              <dd className="mt-0.5 text-xs text-ink-muted">{business.tokens.toLocaleString()} tokens</dd>
             </div>
           </dl>
 
           {unconvertedPkrCalls > 0 && (
-            <p className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50/80 p-2.5 text-xs text-amber-900">
-              <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600" />
+            <p className="flex items-start gap-2 rounded-lg border border-warning/30 bg-warning-soft/80 p-2.5 text-xs text-warning">
+              <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-warning" />
               <span><strong>{unconvertedPkrCalls} call(s)</strong> have calculated USD cost but pending PKR conversion. Authoritative USD is shown.</span>
             </p>
           )}
           {unresolvedCalls > 0 && (
-            <p className="flex items-start gap-2 rounded-lg border border-rose-200 bg-rose-50/70 p-2.5 text-xs text-rose-800">
-              <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-rose-600" />
+            <p className="flex items-start gap-2 rounded-lg border border-danger/30 bg-danger-soft/70 p-2.5 text-xs text-danger">
+              <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-danger" />
               <span><strong>{unresolvedCalls} calls</strong> with uncalculated or incomplete cost metering. They are not priced at Rs 0.</span>
             </p>
           )}
 
           <section aria-label="Recent provider calls" className="space-y-2">
             <div className="flex items-center justify-between">
-              <h4 className="text-xs font-bold uppercase tracking-wider text-slate-700">Recent provider calls</h4>
-              <Button variant="ghost" size="sm" onClick={() => diagnosticsQuery.refetch()} className="h-7 text-[11px] text-slate-500 hover:text-slate-900">
+              <h4 className="text-xs font-bold uppercase tracking-wider text-ink">Recent provider calls</h4>
+              <Button variant="ghost" size="sm" onClick={() => diagnosticsQuery.refetch()} className="min-h-11 sm:min-h-0 sm:h-7 text-xs text-ink-muted hover:text-ink">
                 <RefreshCw className={`mr-1 h-3 w-3 ${diagnosticsQuery.isFetching ? 'animate-spin' : ''}`} />
                 Refresh
               </Button>
@@ -113,11 +113,11 @@ export function RestaurantCostDetailSheet({ business, open, onOpenChange, period
             {diagnosticsQuery.isLoading ? (
               <div className="space-y-1.5">{[1, 2, 3].map((i) => <Skeleton key={i} className="h-10 w-full rounded-lg" />)}</div>
             ) : diagnosticsQuery.isError ? (
-              <p className="rounded-lg border border-rose-200 bg-rose-50 p-3 text-center text-xs text-rose-700">Unable to load recent provider calls for this restaurant.</p>
+              <p className="rounded-lg border border-danger/30 bg-danger-soft p-3 text-center text-xs text-danger">Unable to load recent provider calls for this restaurant.</p>
             ) : calls.length === 0 ? (
-              <p className="rounded-lg border border-dashed border-slate-200 p-3 text-center text-xs text-slate-500" data-testid="cost-detail-no-calls">No calls in this period.</p>
+              <p className="rounded-lg border border-dashed border-line p-3 text-center text-xs text-ink-muted" data-testid="cost-detail-no-calls">No calls in this period.</p>
             ) : (
-              <ul className="divide-y divide-slate-100 rounded-lg border border-slate-200">
+              <ul className="divide-y divide-line rounded-lg border border-line">
                 {calls.map((call) => {
                   const isManaged = call.provider_mode === 'managed';
                   const costPkr = call.provider_cost_pkr;
@@ -125,28 +125,28 @@ export function RestaurantCostDetailSheet({ business, open, onOpenChange, period
                     <li key={call.id} className="space-y-0.5 px-3 py-2 text-xs">
                       <div className="flex items-center justify-between gap-2">
                         <span className="flex items-center gap-1.5">
-                          <Badge variant="outline" className={isManaged ? 'border-emerald-200 bg-emerald-50 px-1 py-0 text-[10px] font-semibold text-emerald-700' : 'border-purple-200 bg-purple-50 px-1 py-0 text-[10px] font-semibold text-purple-700'}>
+                          <Badge variant="outline" className={isManaged ? 'border-accent/30 bg-accent-soft px-1 py-0 text-xs font-semibold text-accent-strong' : 'border-purple-200 bg-purple-50 px-1 py-0 text-xs font-semibold text-purple-700'}>
                             {isManaged ? 'Managed' : 'BYOK'}
                           </Badge>
-                          <span className="font-mono text-[11px] text-slate-700">{call.actual_model || call.requested_model}</span>
+                          <span className="font-mono text-xs text-ink">{call.actual_model || call.requested_model}</span>
                         </span>
-                        <span className="text-right font-semibold text-slate-900">
+                        <span className="text-right font-semibold text-ink">
                           {call.cost_status === 'calculated' && costPkr ? (
                             displayMoney(costPkr)
                           ) : call.cost_status === 'calculated' && call.provider_cost_usd ? (
-                            <>{displayMoney(call.provider_cost_usd)} <span className="text-[10px] font-medium text-amber-700">PKR pending</span></>
+                            <>{displayMoney(call.provider_cost_usd)} <span className="text-xs font-medium text-warning">PKR pending</span></>
                           ) : (
-                            <Badge variant="outline" className="border-amber-200 bg-amber-50 text-[10px] font-medium text-amber-700">{call.cost_status || 'Unresolved'}</Badge>
+                            <Badge variant="outline" className="border-warning/30 bg-warning-soft text-xs font-medium text-warning">{call.cost_status || 'Unresolved'}</Badge>
                           )}
                         </span>
                       </div>
-                      <div className="flex items-center gap-3 text-[11px] text-slate-500">
+                      <div className="flex items-center gap-3 text-xs text-ink-muted">
                         <span>{new Date(call.timestamp).toLocaleString()}</span>
                         <span>{call.token_summary ? (call.token_summary.input + call.token_summary.output).toLocaleString() : '—'} tokens</span>
                         {call.latency_ms !== null && <span>{call.latency_ms} ms</span>}
-                        {call.status !== 'success' && <span className="font-semibold text-rose-600">Failed</span>}
+                        {call.status !== 'success' && <span className="font-semibold text-danger">Failed</span>}
                       </div>
-                      {call.safe_error && <p className="truncate rounded bg-rose-50/60 px-2 py-1 font-mono text-[10px] text-rose-600">{call.safe_error}</p>}
+                      {call.safe_error && <p className="truncate rounded bg-danger-soft/60 px-2 py-1 font-mono text-xs text-danger">{call.safe_error}</p>}
                     </li>
                   );
                 })}
@@ -154,8 +154,8 @@ export function RestaurantCostDetailSheet({ business, open, onOpenChange, period
             )}
           </section>
 
-          <div className="flex items-center justify-between border-t border-slate-200 pt-3">
-            <span className="text-xs text-slate-500">Need to change keys or models?</span>
+          <div className="flex items-center justify-between border-t border-line pt-3">
+            <span className="text-xs text-ink-muted">Need to change keys or models?</span>
             <Button
               type="button"
               variant="outline"
@@ -164,10 +164,10 @@ export function RestaurantCostDetailSheet({ business, open, onOpenChange, period
                 onOpenChange(false);
                 navigate(`/admin/businesses/${business.id}?tab=ai_knowledge&ai=configuration`);
               }}
-              className="border-slate-200 text-xs text-slate-700 hover:bg-slate-50"
+              className="border-line text-xs text-ink hover:bg-counter"
             >
               Open AI Configuration
-              <ArrowUpRight className="ml-1 h-3.5 w-3.5 text-slate-400" />
+              <ArrowUpRight className="ml-1 h-3.5 w-3.5 text-ink-subtle" />
             </Button>
           </div>
         </div>

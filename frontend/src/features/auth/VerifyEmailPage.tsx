@@ -1,7 +1,8 @@
+import * as React from 'react';
 import { useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import { CheckCircle2, AlertCircle, Mail, Loader2, ArrowLeft } from 'lucide-react';
-import { Card } from '../../components/ui/card';
+import { Loader2, ArrowLeft } from 'lucide-react';
+import { AuthField, AuthShell, authLinkClass } from './AuthShell';
 import { Button } from '../../components/ui/button';
 import { Input } from '../../components/ui/input';
 import { authApi } from '../../api/auth.api';
@@ -56,7 +57,7 @@ export function VerifyEmailPage() {
     e.preventDefault();
     const cleanEmail = resendEmail.trim();
     if (!cleanEmail) {
-      setResendMsg('Please enter your email address.');
+      setResendMsg('Enter your email address first.');
       return;
     }
 
@@ -68,197 +69,78 @@ export function VerifyEmailPage() {
       setResendMsg('If an unverified account exists for this email, a verification link has been sent.');
     } catch (err: any) {
       setResendStatus('error');
-      setResendMsg(err.message || 'Failed to resend verification email.');
+      setResendMsg(err.message || 'We could not send a new link. Try again in a minute.');
     }
   };
 
+  const resendForm = (buttonLabel: string) => (
+    <form onSubmit={handleResend} className="space-y-4" noValidate>
+      <AuthField id="resend-email" label="Your email" help="We will send a new verification link to this address.">
+        {(describedBy) => (
+          <Input
+            id="resend-email"
+            type="email"
+            autoComplete="email"
+            placeholder="you@business.pk"
+            value={resendEmail}
+            onChange={(e) => setResendEmail(e.target.value)}
+            aria-describedby={describedBy}
+          />
+        )}
+      </AuthField>
+      <Button type="submit" disabled={resendStatus === 'sending'} className="h-11 w-full">
+        {resendStatus === 'sending' ? 'Sending…' : buttonLabel}
+      </Button>
+      {resendMsg && (
+        <p role="status" className={`text-sm ${resendStatus === 'sent' ? 'text-success' : 'text-danger'}`}>{resendMsg}</p>
+      )}
+    </form>
+  );
+
+  const copy: Record<VerifyState, { title: string; description: React.ReactNode }> = {
+    ready: { title: 'Verify your email', description: 'Confirm that this email address belongs to you.' },
+    verifying: { title: 'Checking your link', description: 'This takes a moment.' },
+    success: {
+      title: 'Email verified',
+      description: 'Your restaurant also needs approval by the OrderPilot team. You can log in as soon as it is approved.',
+    },
+    already_verified: { title: 'Email already verified', description: 'You can log in to your account.' },
+    expired: { title: 'This link has expired', description: 'Links stay valid for 60 minutes. Ask for a new one below.' },
+    error: { title: 'This link does not work', description: errorMessage || 'The link is incomplete or was changed. Ask for a new one below.' },
+  };
+
   return (
-    <div className="min-h-screen bg-grid-pattern flex items-center justify-center p-4 sm:p-6 text-brand-slate">
-      <main className="w-full max-w-[460px] flex flex-col items-center">
-        <Card className="w-full p-7 sm:p-9 relative overflow-hidden border-brand-border shadow-modal rounded-2xl text-center space-y-6">
-          <div className="absolute top-0 left-0 right-0 h-1 bg-gradient-to-r from-emerald-500 via-brand-primary to-teal-500" />
+    <AuthShell
+      title={copy[state].title}
+      description={copy[state].description}
+      footer={(
+        <Link to="/login" className={authLinkClass}>
+          <ArrowLeft className="mr-1.5 h-4 w-4" aria-hidden="true" />
+          Back to log in
+        </Link>
+      )}
+    >
+      {state === 'ready' && (
+        <Button onClick={handleVerify} className="h-11 w-full">
+          Verify email address
+        </Button>
+      )}
 
-          {/* Brand Header */}
-          <div className="flex flex-col items-center">
-            <Link to="/" className="inline-block mb-3 hover:opacity-90 transition-opacity">
-              <img
-                src="/brand/logo.png"
-                alt="OrderPilot"
-                className="h-10 w-auto object-contain"
-              />
-            </Link>
-          </div>
+      {state === 'verifying' && (
+        <p role="status" className="flex items-center gap-2 text-base text-ink-muted">
+          <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+          Checking…
+        </p>
+      )}
 
-          {/* 1. READY TO CONFIRM */}
-          {state === 'ready' && (
-            <div className="space-y-4">
-              <div className="w-16 h-16 rounded-full bg-blue-50 border border-blue-200 text-blue-600 flex items-center justify-center mx-auto">
-                <Mail className="w-8 h-8" />
-              </div>
-              <div className="space-y-1.5">
-                <h1 className="text-xl font-bold text-brand-navy">Confirm Email Verification</h1>
-                <p className="text-xs text-brand-muted leading-relaxed">
-                  Click the button below to confirm your email address and verify ownership of your OrderPilot account.
-                </p>
-              </div>
-              <Button
-                onClick={handleVerify}
-                variant="navy"
-                className="w-full h-11 text-sm font-semibold"
-              >
-                Verify Email Address
-              </Button>
-            </div>
-          )}
+      {(state === 'success' || state === 'already_verified') && (
+        <Button onClick={() => navigate('/login')} className="h-11 w-full">
+          Go to log in
+        </Button>
+      )}
 
-          {/* 2. VERIFYING SPINNER */}
-          {state === 'verifying' && (
-            <div className="space-y-4 py-4">
-              <div className="w-16 h-16 rounded-full bg-blue-50 border border-blue-200 text-blue-600 flex items-center justify-center mx-auto">
-                <Loader2 className="w-8 h-8 animate-spin" />
-              </div>
-              <div className="space-y-1.5">
-                <h1 className="text-xl font-bold text-brand-navy">Verifying Your Email</h1>
-                <p className="text-xs text-brand-muted">
-                  Please wait while we validate your verification token...
-                </p>
-              </div>
-            </div>
-          )}
-
-          {/* 3. SUCCESS */}
-          {state === 'success' && (
-            <div className="space-y-4">
-              <div className="w-16 h-16 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-600 flex items-center justify-center mx-auto">
-                <CheckCircle2 className="w-8 h-8" />
-              </div>
-              <div className="space-y-2">
-                <h1 className="text-xl font-bold text-brand-navy">Email Verified Successfully!</h1>
-                <p className="text-xs text-brand-muted leading-relaxed">
-                  Your email address has been verified. Please note that restaurant account access also requires <strong className="text-brand-navy">SuperAdmin approval</strong>. You will be able to log in once your account is approved.
-                </p>
-              </div>
-              <Button
-                onClick={() => navigate('/login')}
-                variant="navy"
-                className="w-full h-11 text-sm font-semibold"
-              >
-                Proceed to Login
-              </Button>
-            </div>
-          )}
-
-          {/* 4. ALREADY VERIFIED */}
-          {state === 'already_verified' && (
-            <div className="space-y-4">
-              <div className="w-16 h-16 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-600 flex items-center justify-center mx-auto">
-                <CheckCircle2 className="w-8 h-8" />
-              </div>
-              <div className="space-y-2">
-                <h1 className="text-xl font-bold text-brand-navy">Already Verified</h1>
-                <p className="text-xs text-brand-muted leading-relaxed">
-                  This email address has already been verified. You may proceed to log in to your account.
-                </p>
-              </div>
-              <Button
-                onClick={() => navigate('/login')}
-                variant="navy"
-                className="w-full h-11 text-sm font-semibold"
-              >
-                Go to Login
-              </Button>
-            </div>
-          )}
-
-          {/* 5. EXPIRED */}
-          {state === 'expired' && (
-            <div className="space-y-4">
-              <div className="w-16 h-16 rounded-full bg-amber-50 border border-amber-200 text-amber-600 flex items-center justify-center mx-auto">
-                <AlertCircle className="w-8 h-8" />
-              </div>
-              <div className="space-y-2">
-                <h1 className="text-xl font-bold text-brand-navy">Verification Link Expired</h1>
-                <p className="text-xs text-brand-muted leading-relaxed">
-                  Verification links expire after 60 minutes for your security. Enter your email below to receive a new link.
-                </p>
-              </div>
-              <form onSubmit={handleResend} className="space-y-3 pt-2 text-left">
-                <Input
-                  type="email"
-                  placeholder="your.email@business.pk"
-                  value={resendEmail}
-                  onChange={(e) => setResendEmail(e.target.value)}
-                  className="w-full text-xs"
-                />
-                <Button
-                  type="submit"
-                  disabled={resendStatus === 'sending'}
-                  variant="navy"
-                  className="w-full h-10 text-xs font-semibold"
-                >
-                  {resendStatus === 'sending' ? 'Sending...' : 'Resend Verification Email'}
-                </Button>
-                {resendMsg && (
-                  <p className={`text-xs text-center ${resendStatus === 'sent' ? 'text-emerald-700' : 'text-red-600'}`}>
-                    {resendMsg}
-                  </p>
-                )}
-              </form>
-            </div>
-          )}
-
-          {/* 6. GENERAL ERROR */}
-          {state === 'error' && (
-            <div className="space-y-4">
-              <div className="w-16 h-16 rounded-full bg-red-50 border border-red-200 text-red-600 flex items-center justify-center mx-auto">
-                <AlertCircle className="w-8 h-8" />
-              </div>
-              <div className="space-y-2">
-                <h1 className="text-xl font-bold text-brand-navy">Verification Failed</h1>
-                <p className="text-xs text-red-600 leading-relaxed font-medium">
-                  {errorMessage || 'Invalid or corrupted verification link.'}
-                </p>
-              </div>
-              <form onSubmit={handleResend} className="space-y-3 pt-2 text-left">
-                <label className="block text-xs font-semibold text-brand-slate">
-                  Request a new verification link:
-                </label>
-                <Input
-                  type="email"
-                  placeholder="your.email@business.pk"
-                  value={resendEmail}
-                  onChange={(e) => setResendEmail(e.target.value)}
-                  className="w-full text-xs"
-                />
-                <Button
-                  type="submit"
-                  disabled={resendStatus === 'sending'}
-                  variant="navy"
-                  className="w-full h-10 text-xs font-semibold"
-                >
-                  {resendStatus === 'sending' ? 'Sending...' : 'Send New Link'}
-                </Button>
-                {resendMsg && (
-                  <p className={`text-xs text-center ${resendStatus === 'sent' ? 'text-emerald-700' : 'text-red-600'}`}>
-                    {resendMsg}
-                  </p>
-                )}
-              </form>
-            </div>
-          )}
-
-          {/* Bottom Back Link */}
-          <div className="pt-2 border-t border-slate-100">
-            <Link
-              to="/login"
-              className="inline-flex items-center gap-1.5 text-xs font-semibold text-brand-primary hover:text-brand-primary-hover transition-colors"
-            >
-              <ArrowLeft className="w-3.5 h-3.5" />
-              <span>Back to Login</span>
-            </Link>
-          </div>
-        </Card>
-      </main>
-    </div>
+      {state === 'expired' && resendForm('Send a new link')}
+      {state === 'error' && resendForm('Send a new link')}
+    </AuthShell>
   );
 }

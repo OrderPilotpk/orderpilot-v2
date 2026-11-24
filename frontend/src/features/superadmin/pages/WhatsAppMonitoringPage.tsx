@@ -1,14 +1,19 @@
 import { useState, useMemo } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { MessageSquare, Radio, AlertTriangle, RefreshCw, CheckCircle2, ArrowRight, Loader2 } from 'lucide-react';
+import { Link, useNavigate } from 'react-router-dom';
+import { RefreshCw, Loader2 } from 'lucide-react';
 import { AdminHeader } from '../components/AdminHeader';
 import { FilterBar } from '../components/FilterBar';
 import { AdminDataTable } from '../components/AdminDataTable';
-import { AdminStatCard } from '../components/AdminStatCard';
 import { StatusBadge } from '../components/StatusBadge';
 import { BusinessTypeBadge } from '../components/BusinessTypeBadge';
 import { WhatsAppConnection, BusinessType, WhatsAppStatus } from '../mock/mockAdminData';
 import { useSuperAdminGatewaySessions } from '../../../hooks/useSuperAdmin';
+
+const selectClass =
+  'min-h-11 rounded-lg border border-line-strong bg-paper px-3 text-base text-ink focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/30 sm:min-h-10 sm:text-sm';
+
+const STATUS_LABEL: Record<string, string> = { connected: 'Connected', disconnected: 'Disconnected', setup_pending: 'Setup pending' };
+const TYPE_LABEL: Record<string, string> = { restaurant: 'Restaurant', salon: 'Salon', clinic: 'Clinic', ecommerce: 'Ecommerce', agency: 'Agency', other: 'Other' };
 
 export function WhatsAppMonitoringPage() {
   const navigate = useNavigate();
@@ -19,7 +24,6 @@ export function WhatsAppMonitoringPage() {
   const [selectedType, setSelectedType] = useState<BusinessType | 'all'>('all');
   const [currentPage, setCurrentPage] = useState(1);
 
-  // Map dynamic API session items to WhatsAppConnection format
   const connections: WhatsAppConnection[] = useMemo(() => {
     if (!data?.sessions || !Array.isArray(data.sessions)) return [];
     return data.sessions.map((s) => ({
@@ -27,9 +31,10 @@ export function WhatsAppMonitoringPage() {
       businessId: s.businessId || s.business_id,
       businessName: s.businessName || s.business_name,
       businessType: (s.businessType || s.business_type || 'restaurant') as BusinessType,
-      number: s.number || s.phone || 'Not Configured',
+      number: s.number || s.phone || 'Not set up',
       status: (s.status || 'setup_pending') as WhatsAppStatus,
-      connectionMethod: (s.connectionMethod || 'QR Code') as any,
+      // Shown as given; an unknown method is not guessed.
+      connectionMethod: (s.connectionMethod || 'Not recorded') as any,
       connectedSince: s.connectedSince || 'N/A',
       lastSyncAt: s.lastSyncAt || 'Never',
       lastIncomingAt: s.lastIncomingAt || 'Never',
@@ -49,33 +54,33 @@ export function WhatsAppMonitoringPage() {
     }));
   }, [data]);
 
-  // Top KPI calculations from live database backend
   const connectedCount = data?.connected_count ?? connections.filter((c) => c.status === 'connected').length;
   const disconnectedCount = data?.disconnected_count ?? connections.filter((c) => c.status === 'disconnected').length;
   const pendingCount = data?.pending_count ?? connections.filter((c) => c.status === 'setup_pending').length;
   const totalMessagesToday = data?.messages_today ?? 0;
   const totalFailedMessages = data?.failed_messages_today ?? 0;
 
-  // Filter logic
-  const filteredConnections = useMemo(() => {
-    return connections.filter((c) => {
-      const q = searchQuery.toLowerCase().trim();
-      if (q) {
-        const matches =
-          c.businessName.toLowerCase().includes(q) ||
-          c.number.toLowerCase().includes(q) ||
-          c.businessId.toLowerCase().includes(q);
-        if (!matches) return false;
-      }
-
-      if (selectedStatus !== 'all' && c.status !== selectedStatus) return false;
-      if (selectedType !== 'all' && c.businessType !== selectedType) return false;
-
-      return true;
-    });
-  }, [connections, searchQuery, selectedStatus, selectedType]);
+  const filteredConnections = useMemo(
+    () =>
+      connections.filter((c) => {
+        const q = searchQuery.toLowerCase().trim();
+        if (q) {
+          const matches = c.businessName.toLowerCase().includes(q) || c.number.toLowerCase().includes(q) || c.businessId.toLowerCase().includes(q);
+          if (!matches) return false;
+        }
+        if (selectedStatus !== 'all' && c.status !== selectedStatus) return false;
+        if (selectedType !== 'all' && c.businessType !== selectedType) return false;
+        return true;
+      }),
+    [connections, searchQuery, selectedStatus, selectedType],
+  );
 
   const isFiltered = searchQuery !== '' || selectedStatus !== 'all' || selectedType !== 'all';
+  const activeSummary = [
+    selectedStatus !== 'all' ? STATUS_LABEL[selectedStatus] ?? selectedStatus : null,
+    selectedType !== 'all' ? TYPE_LABEL[selectedType] ?? selectedType : null,
+    searchQuery ? `"${searchQuery}"` : null,
+  ].filter(Boolean).join(' · ');
 
   const handleClearFilters = () => {
     setSearchQuery('');
@@ -83,190 +88,151 @@ export function WhatsAppMonitoringPage() {
     setSelectedType('all');
   };
 
-  // Connection Problem Focus List
   const problematicConnections = connections.filter((c) => c.status === 'disconnected' || c.failedCount > 0);
 
   const columns = [
     { key: 'business', label: 'Business' },
-    { key: 'number', label: 'WhatsApp Number' },
-    { key: 'method', label: 'Connection Method' },
+    { key: 'number', label: 'WhatsApp number' },
+    { key: 'method', label: 'Connected with' },
     { key: 'status', label: 'Status' },
-    { key: 'last_msg', label: 'Last Incoming' },
-    { key: 'last_sync', label: 'Last Sync' },
+    { key: 'last_msg', label: 'Last message in' },
+    { key: 'last_sync', label: 'Last sync' },
     { key: 'actions', label: 'Actions', align: 'right' as const },
   ];
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between">
-        <AdminHeader
-          title="WhatsApp Gateway Health"
-          subtitle="Platform-wide WhatsApp transport monitoring and session management."
-        />
-        <button
-          onClick={() => refetch()}
-          disabled={isLoading || isRefetching}
-          className="flex items-center gap-2 px-3 py-1.5 text-xs font-semibold text-brand-navy bg-white hover:bg-brand-bg border border-brand-border rounded-xl shadow-xs transition-all disabled:opacity-50"
-        >
-          <RefreshCw className={`w-3.5 h-3.5 ${isLoading || isRefetching ? 'animate-spin text-brand-primary' : ''}`} />
-          <span>{isLoading || isRefetching ? 'Refreshing...' : 'Refresh Health'}</span>
-        </button>
-      </div>
+      <AdminHeader
+        title="WhatsApp"
+        subtitle="Which businesses are connected, which are not, and what failed today."
+        primaryAction={
+          <button
+            type="button"
+            onClick={() => refetch()}
+            disabled={isLoading || isRefetching}
+            className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-line-strong bg-paper px-4 text-sm font-medium text-ink hover:bg-counter disabled:opacity-50 sm:min-h-10"
+          >
+            <RefreshCw className={`h-4 w-4 ${isLoading || isRefetching ? 'animate-spin' : ''}`} aria-hidden="true" />
+            {isLoading || isRefetching ? 'Refreshing…' : 'Refresh'}
+          </button>
+        }
+      />
 
-      {/* Top 5 KPI Cards */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
-        <AdminStatCard
-          title="Connected"
-          value={connectedCount}
-          subtitle="Live WhatsApp Sockets"
-          icon={CheckCircle2}
-          iconColor="text-emerald-600"
-        />
-
-        <AdminStatCard
-          title="Disconnected"
-          value={disconnectedCount}
-          subtitle="Requires QR re-pair"
-          icon={AlertTriangle}
-          iconColor="text-rose-600"
-        />
-
-        <AdminStatCard
-          title="Pending Setup"
-          value={pendingCount}
-          subtitle="Onboarding businesses"
-          icon={Radio}
-          iconColor="text-amber-600"
-        />
-
-        <AdminStatCard
-          title="Messages Today"
-          value={totalMessagesToday.toLocaleString()}
-          subtitle="Inbound & Outbound"
-          icon={MessageSquare}
-          iconColor="text-blue-600"
-        />
-
-        <AdminStatCard
-          title="Failed Messages"
-          value={totalFailedMessages}
-          subtitle="Network / format errors"
-          icon={AlertTriangle}
-          iconColor="text-rose-600"
-        />
-      </div>
-
-      {/* Connection Issues Focused Section */}
       {problematicConnections.length > 0 && (
-        <div className="bg-rose-50/70 border border-rose-200 rounded-2xl p-5 shadow-xs space-y-3">
-          <div className="flex items-center gap-2 text-rose-800 font-bold text-sm">
-            <AlertTriangle className="w-4 h-4 text-rose-600" />
-            Attention Required: Businesses with Connection Issues ({problematicConnections.length})
-          </div>
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+        <section aria-labelledby="wa-attention" className="space-y-3">
+          <h2 id="wa-attention" className="text-lg font-semibold text-ink">
+            Needs attention <span className="font-normal text-ink-muted">({problematicConnections.length})</span>
+          </h2>
+          <ul className="divide-y divide-line overflow-hidden rounded-xl border border-line bg-paper" data-testid="wa-attention-list">
             {problematicConnections.map((pc) => (
-              <div
-                key={pc.id}
-                onClick={() => navigate(`/admin/businesses/${pc.businessId}?tab=whatsapp`)}
-                className="bg-white p-3.5 rounded-xl border border-rose-200 hover:border-rose-400 cursor-pointer transition-all shadow-xs space-y-1.5"
-              >
-                <div className="flex items-center justify-between">
-                  <span className="font-bold text-xs text-brand-navy">{pc.businessName}</span>
-                  <StatusBadge status={pc.status} />
+              <li key={pc.id} className="flex flex-col gap-2 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
+                <div className="min-w-0">
+                  <p className="font-medium text-ink">
+                    {pc.businessName} <span className="font-normal text-ink-muted">· {pc.number}</span>
+                  </p>
+                  <p className="text-sm text-ink-muted">
+                    {pc.status === 'disconnected' ? 'Disconnected' : `${pc.failedCount} failed message${pc.failedCount === 1 ? '' : 's'}`} · Last message: {pc.lastIncomingAt}
+                  </p>
                 </div>
-                <div className="text-[11px] text-brand-muted font-mono">{pc.number}</div>
-                <p className="text-[11px] text-rose-700 font-medium flex items-center justify-between pt-1 border-t border-rose-100">
-                  <span>Last active: {pc.lastIncomingAt}</span>
-                  <ArrowRight className="w-3.5 h-3.5 text-rose-600" />
-                </p>
-              </div>
+                <button
+                  type="button"
+                  onClick={() => navigate(`/admin/businesses/${pc.businessId}?tab=whatsapp`)}
+                  className="inline-flex min-h-11 shrink-0 items-center justify-center rounded-lg border border-line-strong bg-paper px-4 text-sm font-semibold text-ink hover:bg-counter sm:min-h-10"
+                >
+                  Open connection
+                </button>
+              </li>
             ))}
-          </div>
-        </div>
+          </ul>
+        </section>
       )}
 
-      {/* Search & Filter Bar */}
+      <dl className="grid grid-cols-2 divide-x divide-y divide-line overflow-hidden rounded-xl border border-line bg-paper sm:grid-cols-5 sm:divide-y-0">
+        {[
+          ['Connected', connectedCount, 'Live now'],
+          ['Disconnected', disconnectedCount, 'Need to reconnect'],
+          ['Setup pending', pendingCount, 'Not finished connecting'],
+          ['Messages today', totalMessagesToday.toLocaleString(), 'In and out'],
+          ['Failed today', totalFailedMessages, 'Not delivered'],
+        ].map(([label, value, hint]) => (
+          <div key={String(label)} className="p-4">
+            <dt className="text-sm text-ink-muted">{label}</dt>
+            <dd className="mt-1 text-2xl font-semibold tabular-nums text-ink">{value}</dd>
+            <dd className="text-xs text-ink-muted">{hint}</dd>
+          </div>
+        ))}
+      </dl>
+
       <FilterBar
         searchQuery={searchQuery}
         onSearchChange={setSearchQuery}
-        searchPlaceholder="Search by business name, number, or ID..."
+        searchPlaceholder="Search by business, number or ID…"
         isFiltered={isFiltered}
+        activeSummary={activeSummary}
         onClearFilters={handleClearFilters}
         filters={
           <>
-            <select
-              value={selectedStatus}
-              onChange={(e) => setSelectedStatus(e.target.value as any)}
-              className="px-2.5 py-1 text-xs border border-brand-border rounded-lg bg-white focus:outline-none focus:ring-1 focus:ring-brand-primary text-brand-navy capitalize"
-            >
-              <option value="all">Status: All</option>
-              <option value="connected">Connected</option>
-              <option value="disconnected">Disconnected</option>
-              <option value="setup_pending">Setup Pending</option>
-            </select>
-
-            <select
-              value={selectedType}
-              onChange={(e) => setSelectedType(e.target.value as any)}
-              className="px-2.5 py-1 text-xs border border-brand-border rounded-lg bg-white focus:outline-none focus:ring-1 focus:ring-brand-primary text-brand-navy capitalize"
-            >
-              <option value="all">Type: All</option>
-              <option value="restaurant">Restaurant</option>
-              <option value="salon">Salon</option>
-              <option value="clinic">Clinic</option>
-              <option value="ecommerce">Ecommerce</option>
-              <option value="agency">Agency</option>
-              <option value="other">Other</option>
-            </select>
+            <label className="flex flex-col gap-1 text-sm font-medium text-ink">
+              Status
+              <select value={selectedStatus} onChange={(e) => setSelectedStatus(e.target.value as any)} className={selectClass}>
+                <option value="all">All statuses</option>
+                <option value="connected">Connected</option>
+                <option value="disconnected">Disconnected</option>
+                <option value="setup_pending">Setup pending</option>
+              </select>
+            </label>
+            <label className="flex flex-col gap-1 text-sm font-medium text-ink">
+              Type
+              <select value={selectedType} onChange={(e) => setSelectedType(e.target.value as any)} className={selectClass}>
+                <option value="all">All types</option>
+                <option value="restaurant">Restaurant</option>
+                <option value="salon">Salon</option>
+                <option value="clinic">Clinic</option>
+                <option value="ecommerce">Ecommerce</option>
+                <option value="agency">Agency</option>
+                <option value="other">Other</option>
+              </select>
+            </label>
           </>
         }
       />
 
-      {/* Connections Table */}
       {isLoading ? (
-        <div className="flex flex-col items-center justify-center p-12 bg-white rounded-2xl border border-brand-border space-y-3">
-          <Loader2 className="w-8 h-8 animate-spin text-brand-primary" />
-          <p className="text-xs font-semibold text-brand-muted">Fetching live WhatsApp gateway sessions...</p>
+        <div role="status" className="flex items-center justify-center gap-2 rounded-xl border border-line bg-paper p-12 text-sm text-ink-muted">
+          <Loader2 className="h-5 w-5 animate-spin" aria-hidden="true" />
+          Loading WhatsApp connections…
         </div>
       ) : (
         <AdminDataTable
           columns={columns}
           isEmpty={filteredConnections.length === 0}
+          emptyMessage={isFiltered ? 'No connection matches these filters.' : 'No business has connected WhatsApp yet.'}
           totalItems={filteredConnections.length}
           currentPage={currentPage}
           totalPages={1}
           onPageChange={setCurrentPage}
         >
           {filteredConnections.map((conn) => (
-            <tr key={conn.id} className="hover:bg-brand-bg/50 transition-colors">
-              <td className="px-4 py-3 font-semibold text-brand-navy">
-                <div
-                  onClick={() => navigate(`/admin/businesses/${conn.businessId}?tab=whatsapp`)}
-                  className="hover:text-brand-primary cursor-pointer font-bold flex items-center gap-2"
-                >
-                  <span>{conn.businessName}</span>
-                  <BusinessTypeBadge type={conn.businessType} />
-                </div>
-              </td>
-
-              <td className="px-4 py-3 font-mono text-brand-slate">{conn.number}</td>
-
-              <td className="px-4 py-3 text-brand-muted font-medium">{conn.connectionMethod}</td>
-
+            <tr key={conn.id} className="hover:bg-counter">
               <td className="px-4 py-3">
-                <StatusBadge status={conn.status} />
+                <Link to={`/admin/businesses/${conn.businessId}?tab=whatsapp`} className="flex min-h-11 items-center font-semibold text-ink hover:text-accent hover:underline sm:block sm:min-h-0">
+                  {conn.businessName}
+                </Link>
+                <BusinessTypeBadge type={conn.businessType} showIcon={false} className="text-xs" />
               </td>
-
-              <td className="px-4 py-3 text-brand-muted">{conn.lastIncomingAt}</td>
-
-              <td className="px-4 py-3 text-brand-muted">{conn.lastSyncAt}</td>
-
+              <td className="px-4 py-3 tabular-nums">{conn.number}</td>
+              <td className="px-4 py-3 text-ink-muted">{conn.connectionMethod}</td>
+              <td className="px-4 py-3"><StatusBadge status={conn.status} /></td>
+              <td className="px-4 py-3 text-ink-muted">{conn.lastIncomingAt}</td>
+              <td className="px-4 py-3 text-ink-muted">{conn.lastSyncAt}</td>
               <td className="px-4 py-3 text-right">
                 <button
+                  type="button"
                   onClick={() => navigate(`/admin/businesses/${conn.businessId}?tab=whatsapp`)}
-                  className="px-2.5 py-1 text-xs font-semibold text-brand-navy bg-white hover:bg-brand-bg rounded-lg border border-brand-border shadow-xs"
+                  aria-label={`Manage the WhatsApp connection of ${conn.businessName}`}
+                  className="inline-flex min-h-11 items-center rounded-lg border border-line-strong bg-paper px-3 text-sm font-medium text-ink hover:bg-counter sm:min-h-9"
                 >
-                  Manage Session
+                  Manage
                 </button>
               </td>
             </tr>
@@ -276,4 +242,3 @@ export function WhatsAppMonitoringPage() {
     </div>
   );
 }
-

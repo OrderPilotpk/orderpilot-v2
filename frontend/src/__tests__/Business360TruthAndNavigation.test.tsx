@@ -325,7 +325,7 @@ describe('Business360TruthAndNavigation.test.tsx', () => {
 
     // Check rendered tab buttons
     const tabButtons = Array.from(container.querySelectorAll('button')).filter((b) =>
-      ['Overview', 'Users', 'WhatsApp', 'AI & Knowledge', 'Plan & Access', 'Activity', 'Settings'].includes(
+      ['Overview', 'Users', 'WhatsApp', 'AI and knowledge', 'Plan and access', 'Activity', 'Settings'].includes(
         b.textContent?.trim() || ''
       )
     );
@@ -335,8 +335,8 @@ describe('Business360TruthAndNavigation.test.tsx', () => {
       'Overview',
       'Users',
       'WhatsApp',
-      'AI & Knowledge',
-      'Plan & Access',
+      'AI and knowledge',
+      'Plan and access',
       'Activity',
       'Settings',
     ]);
@@ -521,7 +521,7 @@ describe('Business360TruthAndNavigation.test.tsx', () => {
     await renderComponent(['/admin/businesses/biz-1']);
 
     const viewAsBizBtn = Array.from(container.querySelectorAll('button')).find(
-      (b) => b.textContent?.includes('View as Business')
+      (b) => b.textContent?.includes('View as business')
     );
     expect(viewAsBizBtn).toBeDefined();
 
@@ -541,7 +541,7 @@ describe('Business360TruthAndNavigation.test.tsx', () => {
     await renderComponent(['/admin/businesses/biz-1']);
 
     const viewAsBizBtn = Array.from(container.querySelectorAll('button')).find(
-      (b) => b.textContent?.includes('View as Business')
+      (b) => b.textContent?.includes('View as business')
     );
 
     await act(async () => {
@@ -570,7 +570,7 @@ describe('Business360TruthAndNavigation.test.tsx', () => {
     await renderComponent(['/admin/businesses/biz-1']);
 
     const moreBtn = Array.from(container.querySelectorAll('button')).find((b) =>
-      b.textContent?.includes('More Actions')
+      b.textContent?.includes('More actions')
     );
     expect(moreBtn).toBeDefined();
 
@@ -579,7 +579,7 @@ describe('Business360TruthAndNavigation.test.tsx', () => {
       moreBtn?.click();
     });
 
-    expect(container.textContent).toContain('Archive Business');
-    expect(container.textContent).toContain('Delete Permanently');
+    expect(container.textContent).toContain('Archive business');
+    expect(container.textContent).toContain('Delete permanently');
   });
 });

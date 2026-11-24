@@ -111,14 +111,14 @@ export function ProductsPage() {
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <div className="flex items-center gap-2.5">
-            <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900">
+            <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-ink">
               Products Catalog
             </h1>
-            <span className="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-emerald-50 text-[#16A34A] border border-emerald-200/60">
+            <span className="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-accent-soft text-accent border border-accent/30">
               {products.length} Products
             </span>
           </div>
-          <p className="text-sm text-slate-500 mt-1">
+          <p className="text-sm text-ink-muted mt-1">
             Manage your store catalog, pricing, variants, and AI knowledge for WhatsApp inquiries.
           </p>
         </div>
@@ -128,9 +128,9 @@ export function ProductsPage() {
           <Button
             variant="outline"
             onClick={() => setProductCSVImportModalOpen(true)}
-            className="text-xs h-11 px-4 gap-1.5 font-semibold rounded-xl border-slate-200 text-slate-700 hover:bg-slate-50"
+            className="text-xs h-11 px-4 gap-1.5 font-semibold rounded-xl border-line text-ink hover:bg-counter"
           >
-            <Upload className="w-3.5 h-3.5 text-slate-400" />
+            <Upload className="w-3.5 h-3.5 text-ink-subtle" />
             <span>Import CSV</span>
           </Button>
 
@@ -139,7 +139,7 @@ export function ProductsPage() {
               setEditingProduct(null);
               setAddProductModalOpen(true);
             }}
-            className="text-xs h-11 px-4 gap-1.5 font-semibold rounded-xl bg-[#16A34A] hover:bg-[#15803D] text-white shadow-xs"
+            className="text-xs h-11 px-4 gap-1.5 font-semibold rounded-xl bg-accent hover:bg-accent-strong text-white shadow-xs"
           >
             <Plus className="w-3.5 h-3.5" />
             <span>Add Product</span>
@@ -158,7 +158,7 @@ export function ProductsPage() {
               className={`px-3.5 py-1.5 rounded-xl text-xs font-semibold uppercase tracking-wider whitespace-nowrap transition-all border ${
                 selectedCategory === cat
                   ? 'bg-slate-900 text-white border-slate-900 shadow-xs'
-                  : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50 hover:text-slate-900'
+                  : 'bg-paper text-ink-muted border-line hover:bg-counter hover:text-ink'
               }`}
             >
               {cat}
@@ -171,7 +171,7 @@ export function ProductsPage() {
           <select
             value={statusFilter}
             onChange={(e) => setStatusFilter(e.target.value as any)}
-            className="h-11 px-3 rounded-xl border border-slate-200 text-xs bg-white text-slate-700 outline-none focus:border-[#16A34A] focus:ring-1 focus:ring-[#16A34A]"
+            className="h-11 px-3 rounded-xl border border-line text-xs bg-paper text-ink outline-none focus:border-accent focus:ring-1 focus:ring-accent"
           >
             <option value="all">All Status</option>
             <option value="active">Active Only</option>
@@ -189,33 +189,33 @@ export function ProductsPage() {
       </div>
 
       {/* Products Table */}
-      <div className="border border-slate-200/80 rounded-2xl bg-white shadow-[0_1px_3px_rgba(0,0,0,0.02)] overflow-hidden">
+      <div className="border border-line rounded-2xl bg-paper shadow-[0_1px_3px_rgba(0,0,0,0.02)] overflow-hidden">
         <Table>
           <TableHeader>
-            <TableRow className="border-b border-slate-200/80 bg-slate-50/70">
-              <TableHead className="w-[80px] text-[11px] font-bold uppercase tracking-wider text-slate-400">Image</TableHead>
-              <TableHead className="text-[11px] font-bold uppercase tracking-wider text-slate-400">Product</TableHead>
-              <TableHead className="text-[11px] font-bold uppercase tracking-wider text-slate-400">Category</TableHead>
-              <TableHead className="text-[11px] font-bold uppercase tracking-wider text-slate-400">Price (PKR)</TableHead>
-              <TableHead className="text-[11px] font-bold uppercase tracking-wider text-slate-400">Stock</TableHead>
-              <TableHead className="text-[11px] font-bold uppercase tracking-wider text-slate-400">WhatsApp AI</TableHead>
-              <TableHead className="text-[11px] font-bold uppercase tracking-wider text-slate-400">Status</TableHead>
-              <TableHead className="w-[100px] text-right text-[11px] font-bold uppercase tracking-wider text-slate-400">Actions</TableHead>
+            <TableRow className="border-b border-line bg-counter">
+              <TableHead className="w-[80px] text-[11px] font-bold uppercase tracking-wider text-ink-subtle">Image</TableHead>
+              <TableHead className="text-[11px] font-bold uppercase tracking-wider text-ink-subtle">Product</TableHead>
+              <TableHead className="text-[11px] font-bold uppercase tracking-wider text-ink-subtle">Category</TableHead>
+              <TableHead className="text-[11px] font-bold uppercase tracking-wider text-ink-subtle">Price (PKR)</TableHead>
+              <TableHead className="text-[11px] font-bold uppercase tracking-wider text-ink-subtle">Stock</TableHead>
+              <TableHead className="text-[11px] font-bold uppercase tracking-wider text-ink-subtle">WhatsApp AI</TableHead>
+              <TableHead className="text-[11px] font-bold uppercase tracking-wider text-ink-subtle">Status</TableHead>
+              <TableHead className="w-[100px] text-right text-[11px] font-bold uppercase tracking-wider text-ink-subtle">Actions</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
             {filteredProducts.length === 0 ? (
               <TableRow>
-                <TableCell colSpan={8} className="h-36 text-center text-slate-400 text-sm">
+                <TableCell colSpan={8} className="h-36 text-center text-ink-subtle text-sm">
                   No products found matching the criteria.
                 </TableCell>
               </TableRow>
             ) : (
               filteredProducts.map((prod) => (
-                <TableRow key={prod.id} className="hover:bg-slate-50/60 border-b border-slate-100">
+                <TableRow key={prod.id} className="hover:bg-counter border-b border-line">
                   {/* Image */}
                   <TableCell>
-                    <div className="w-12 h-12 rounded-xl bg-slate-100 border border-slate-200/80 overflow-hidden flex items-center justify-center shrink-0">
+                    <div className="w-12 h-12 rounded-xl bg-counter border border-line overflow-hidden flex items-center justify-center shrink-0">
                       {prod.imageUrl ? (
                         <img
                           src={prod.imageUrl}
@@ -226,7 +226,7 @@ export function ProductsPage() {
                           }}
                         />
                       ) : (
-                        <ShoppingBag className="w-5 h-5 text-slate-400" />
+                        <ShoppingBag className="w-5 h-5 text-ink-subtle" />
                       )}
                     </div>
                   </TableCell>
@@ -234,25 +234,25 @@ export function ProductsPage() {
                   {/* Product Details & Variants */}
                   <TableCell>
                     <div>
-                      <p className="font-bold text-xs text-slate-900">{prod.name}</p>
+                      <p className="font-bold text-xs text-ink">{prod.name}</p>
                       {prod.sku && (
-                        <span className="text-[10px] text-slate-400 font-mono block">
+                        <span className="text-[10px] text-ink-subtle font-mono block">
                           SKU: {prod.sku}
                         </span>
                       )}
                       {prod.variants && prod.variants.length > 0 && (
                         <div className="flex items-center gap-1 mt-1 flex-wrap">
-                          <span className="text-[10px] font-semibold text-slate-400">Variants:</span>
+                          <span className="text-[10px] font-semibold text-ink-subtle">Variants:</span>
                           {prod.variants.slice(0, 3).map((v) => (
                             <span
                               key={v.id}
-                              className="text-[10px] bg-slate-100 px-1.5 py-0.5 rounded border border-slate-200 text-slate-700 font-medium"
+                              className="text-[10px] bg-counter px-1.5 py-0.5 rounded border border-line text-ink font-medium"
                             >
                               {v.value}
                             </span>
                           ))}
                           {prod.variants.length > 3 && (
-                            <span className="text-[10px] text-slate-400">
+                            <span className="text-[10px] text-ink-subtle">
                               +{prod.variants.length - 3} more
                             </span>
                           )}
@@ -262,18 +262,18 @@ export function ProductsPage() {
                   </TableCell>
 
                   {/* Category */}
-                  <TableCell className="text-xs text-slate-600">
+                  <TableCell className="text-xs text-ink-muted">
                     {prod.category}
                   </TableCell>
 
                   {/* Price */}
                   <TableCell>
                     <div>
-                      <span className="font-bold text-xs text-slate-900">
+                      <span className="font-bold text-xs text-ink">
                         {formatPKR(prod.price)}
                       </span>
                       {prod.compareAtPrice && prod.compareAtPrice > prod.price && (
-                        <span className="block text-[10px] text-slate-400 line-through">
+                        <span className="block text-[10px] text-ink-subtle line-through">
                           {formatPKR(prod.compareAtPrice)}
                         </span>
                       )}
@@ -285,10 +285,10 @@ export function ProductsPage() {
                     <span
                       className={`text-xs font-semibold px-2.5 py-0.5 rounded-full ${
                         (prod.stock ?? 0) > 10
-                          ? 'bg-emerald-50 text-[#16A34A] border border-emerald-200/60'
+                          ? 'bg-accent-soft text-accent border border-accent/30'
                           : (prod.stock ?? 0) > 0
-                          ? 'bg-amber-50 text-amber-700 border border-amber-200'
-                          : 'bg-rose-50 text-rose-700 border border-rose-200'
+                          ? 'bg-warning-soft text-warning border border-warning/30'
+                          : 'bg-danger-soft text-danger border border-danger/30'
                       }`}
                     >
                       {prod.stock !== undefined ? `${prod.stock} in stock` : 'Unlimited'}
@@ -298,12 +298,12 @@ export function ProductsPage() {
                   {/* AI Knowledge Tag */}
                   <TableCell>
                     {prod.aiDetails?.aliases && prod.aiDetails.aliases.length > 0 ? (
-                      <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-[#16A34A] bg-emerald-50 px-2.5 py-0.5 rounded-full border border-emerald-200/60">
+                      <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-accent bg-accent-soft px-2.5 py-0.5 rounded-full border border-accent/30">
                         <Sparkles className="w-2.5 h-2.5" />
                         {prod.aiDetails.aliases.length} Aliases
                       </span>
                     ) : (
-                      <span className="text-[10px] text-slate-400">Standard</span>
+                      <span className="text-[10px] text-ink-subtle">Standard</span>
                     )}
                   </TableCell>
 
@@ -314,7 +314,7 @@ export function ProductsPage() {
                         checked={prod.isActive}
                         onCheckedChange={() => handleToggleActive(prod.id, prod.isActive)}
                       />
-                      <span className="text-[11px] font-medium text-slate-500">
+                      <span className="text-[11px] font-medium text-ink-muted">
                         {prod.isActive ? 'Active' : 'Inactive'}
                       </span>
                     </div>
@@ -327,7 +327,7 @@ export function ProductsPage() {
                         size="sm"
                         variant="outline"
                         onClick={() => handleEditProduct(prod)}
-                        className="h-8 w-8 p-0 rounded-lg border-slate-200 text-slate-700 hover:bg-slate-50"
+                        className="h-8 w-8 p-0 rounded-lg border-line text-ink hover:bg-counter"
                         title="Edit Product"
                       >
                         <Edit2 className="w-3.5 h-3.5" />
@@ -336,7 +336,7 @@ export function ProductsPage() {
                         size="sm"
                         variant="outline"
                         onClick={() => handleDeleteProduct(prod)}
-                        className="h-8 w-8 p-0 rounded-lg border-rose-200 text-rose-600 hover:bg-rose-50"
+                        className="h-8 w-8 p-0 rounded-lg border-danger/30 text-danger hover:bg-danger-soft"
                         title="Delete Product"
                       >
                         <Trash2 className="w-3.5 h-3.5" />

@@ -135,10 +135,10 @@ export function BusinessUsageApiPanel({
 
   if (usageQuery.isError || modelsQuery.isError || !usageQuery.data) {
     return (
-      <div className="rounded-2xl border border-rose-200 bg-rose-50/60 p-8 text-center">
-        <AlertCircle className="mx-auto h-7 w-7 text-rose-600" />
-        <h3 className="mt-2 text-sm font-bold text-rose-800">Unable to load AI runtime configuration</h3>
-        <p className="mt-1 text-xs text-rose-600">Please check permissions and retry.</p>
+      <div className="rounded-2xl border border-danger/30 bg-danger-soft/60 p-8 text-center">
+        <AlertCircle className="mx-auto h-7 w-7 text-danger" />
+        <h3 className="mt-2 text-sm font-bold text-danger">Unable to load AI runtime configuration</h3>
+        <p className="mt-1 text-xs text-danger">Please check permissions and retry.</p>
         <Button
           type="button"
           variant="outline"
@@ -147,7 +147,7 @@ export function BusinessUsageApiPanel({
             usageQuery.refetch();
             modelsQuery.refetch();
           }}
-          className="mt-3 rounded-xl border-rose-300 text-rose-700 text-xs"
+          className="mt-3 rounded-xl border-danger/30 text-danger text-xs"
         >
           <RefreshCw className="mr-1.5 h-3.5 w-3.5" /> Retry
         </Button>
@@ -186,10 +186,10 @@ export function BusinessUsageApiPanel({
   return (
     <div className="space-y-6">
       {/* Header */}
-      <header className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4">
+      <header className="flex flex-wrap items-center justify-between gap-3 border-b border-line pb-4">
         <div>
-          <h2 className="text-base font-bold text-slate-900">AI Runtime Configuration</h2>
-          <p className="text-xs text-slate-500">
+          <h2 className="text-base font-bold text-ink">AI Runtime Configuration</h2>
+          <p className="text-xs text-ink-muted">
             SuperAdmin runtime and provider credential controls for <strong>{businessName}</strong>.
             Tenant workspace owners cannot mutate these settings.
           </p>
@@ -206,33 +206,33 @@ export function BusinessUsageApiPanel({
       </header>
 
       {/* Section 1: Provider & Model Policy */}
-      <section className="rounded-2xl border border-slate-200/80 bg-white p-6 shadow-xs space-y-5">
-        <div className="flex items-center gap-2.5 border-b border-slate-100 pb-3">
-          <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-emerald-50 text-[#16A34A]">
+      <section className="rounded-2xl border border-line bg-paper p-6 space-y-5">
+        <div className="flex items-center gap-2.5 border-b border-line pb-3">
+          <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-accent-soft text-accent">
             <Settings2 className="h-4 w-4" />
           </div>
           <div>
-            <h3 className="text-sm font-bold text-slate-900">Runtime Execution Policy</h3>
-            <p className="text-xs text-slate-500">Configure provider infrastructure mode and model routing.</p>
+            <h3 className="text-sm font-bold text-ink">Runtime Execution Policy</h3>
+            <p className="text-xs text-ink-muted">Configure provider infrastructure mode and model routing.</p>
           </div>
         </div>
 
         <div className="grid gap-4 md:grid-cols-2 text-xs">
           {/* Provider Mode Selection */}
           <div className="space-y-1.5">
-            <label htmlFor="ai-provider-mode-select" className="font-semibold text-slate-700 block">
-              Provider Mode <span className="text-rose-500">*</span>
+            <label htmlFor="ai-provider-mode-select" className="font-semibold text-ink block">
+              Provider Mode <span className="text-danger">*</span>
             </label>
             <select
               id="ai-provider-mode-select"
               value={activeMode}
               onChange={(e) => setProviderMode(e.target.value as 'managed' | 'business_api')}
-              className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs text-slate-900 focus:border-[#16A34A] focus:outline-none"
+              className="w-full rounded-xl border border-line bg-paper px-3 py-2 text-xs text-ink focus:border-accent focus:outline-none"
             >
               <option value="managed">Managed by OrderPilot (Platform Gemini Key)</option>
               <option value="business_api">BYOK / Business API Key (Customer Owned)</option>
             </select>
-            <p className="text-[11px] text-slate-400">
+            <p className="text-xs text-ink-subtle">
               {activeMode === 'managed'
                 ? 'Uses OrderPilot-managed Google Gemini credential injected from AWS Secrets Manager.'
                 : 'Uses this business’s custom Gemini API key. Requires a valid API key configured below.'}
@@ -241,14 +241,14 @@ export function BusinessUsageApiPanel({
 
           {/* Model Selection */}
           <div className="space-y-1.5">
-            <label htmlFor="ai-model-select" className="font-semibold text-slate-700 block">
-              Runtime Model <span className="text-rose-500">*</span>
+            <label htmlFor="ai-model-select" className="font-semibold text-ink block">
+              Runtime Model <span className="text-danger">*</span>
             </label>
             <select
               id="ai-model-select"
               value={activeModelId}
               onChange={(e) => setSelectedModelId(e.target.value || null)}
-              className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs text-slate-900 focus:border-[#16A34A] focus:outline-none"
+              className="w-full rounded-xl border border-line bg-paper px-3 py-2 text-xs text-ink focus:border-accent focus:outline-none"
             >
               <option value="">
                 Inherit Global Default ({globalDefaultModel?.display_name ?? 'Default'})
@@ -259,11 +259,11 @@ export function BusinessUsageApiPanel({
                 </option>
               ))}
             </select>
-            <p className="text-[11px] text-slate-400">
+            <p className="text-xs text-ink-subtle">
               {isOverride ? (
-                <span className="text-amber-700 font-medium">● Explicit business override active</span>
+                <span className="text-warning font-medium">● Explicit business override active</span>
               ) : (
-                <span className="text-emerald-700 font-medium">
+                <span className="text-accent-strong font-medium">
                   ● Inheriting platform global default ({globalDefaultModel?.display_name ?? 'Active'})
                 </span>
               )}
@@ -273,8 +273,8 @@ export function BusinessUsageApiPanel({
 
         {/* Reason */}
         <div className="space-y-1.5 text-xs">
-          <label htmlFor="ai-config-reason-input" className="font-semibold text-slate-700 block">
-            Reason for Policy Change <span className="text-rose-500">*</span>
+          <label htmlFor="ai-config-reason-input" className="font-semibold text-ink block">
+            Reason for Policy Change <span className="text-danger">*</span>
           </label>
           <input
             id="ai-config-reason-input"
@@ -283,14 +283,14 @@ export function BusinessUsageApiPanel({
             onChange={(e) => setReason(e.target.value)}
             placeholder="e.g., Customer requested BYOK configuration / Custom model rollout"
             maxLength={500}
-            className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs text-slate-900 focus:border-[#16A34A] focus:outline-none focus:ring-1 focus:ring-[#16A34A]"
+            className="w-full rounded-xl border border-line px-3 py-2 text-xs text-ink focus:border-accent focus:outline-none focus:ring-1 focus:ring-accent"
           />
         </div>
 
 
         {activeMode === 'business_api' && !isUsableCredential && (
-          <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800">
-            <AlertCircle className="mb-1 h-4 w-4 text-amber-600" />
+          <div className="rounded-xl border border-warning/30 bg-warning-soft p-3 text-xs text-warning">
+            <AlertCircle className="mb-1 h-4 w-4 text-warning" />
             <strong>Usable credential required.</strong> Please add a valid Gemini API Key before saving BYOK runtime policy.
           </div>
         )}
@@ -298,7 +298,7 @@ export function BusinessUsageApiPanel({
           type="button"
           disabled={!reason.trim() || updateProviderMutation.isPending || (activeMode === 'business_api' && !isUsableCredential)}
           onClick={() => updateProviderMutation.mutate()}
-          className="bg-[#16A34A] hover:bg-[#15803D] text-white rounded-xl text-xs font-semibold h-9 px-4"
+          className="bg-accent hover:bg-accent-strong text-white rounded-xl text-xs font-semibold h-9 px-4"
         >
           {updateProviderMutation.isPending ? 'Saving Policy…' : 'Save Runtime Policy'}
         </Button>
@@ -306,14 +306,14 @@ export function BusinessUsageApiPanel({
       </section>
 
       {/* Section 2: Credential & BYOK State */}
-      <section className="rounded-2xl border border-slate-200/80 bg-white p-6 shadow-xs space-y-5">
-        <div className="flex items-center gap-2.5 border-b border-slate-100 pb-3">
-          <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-emerald-50 text-[#16A34A]">
+      <section className="rounded-2xl border border-line bg-paper p-6 space-y-5">
+        <div className="flex items-center gap-2.5 border-b border-line pb-3">
+          <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-accent-soft text-accent">
             <KeyRound className="h-4 w-4" />
           </div>
           <div>
-            <h3 className="text-sm font-bold text-slate-900">Provider Credential Status</h3>
-            <p className="text-xs text-slate-500">
+            <h3 className="text-sm font-bold text-ink">Provider Credential Status</h3>
+            <p className="text-xs text-ink-muted">
               {activeMode === 'managed'
                 ? 'Platform-managed credential configuration.'
                 : 'Customer-provided Gemini API key (BYOK).'}
@@ -322,15 +322,15 @@ export function BusinessUsageApiPanel({
         </div>
 
         {activeMode === 'managed' && (
-          <div className="rounded-xl border border-slate-200 bg-slate-50/60 p-4 text-xs space-y-2">
+          <div className="rounded-xl border border-line bg-counter p-4 text-xs space-y-2">
             <div className="flex items-center gap-2">
-              <ShieldCheck className="h-4.5 w-4.5 text-[#16A34A]" />
-              <span className="font-bold text-slate-900">Managed Platform Credential</span>
-              <Badge className="bg-emerald-100 text-emerald-800 text-[10px] font-semibold py-0 px-2">
+              <ShieldCheck className="h-4.5 w-4.5 text-accent" />
+              <span className="font-bold text-ink">Managed Platform Credential</span>
+              <Badge className="bg-accent-soft text-accent-strong text-xs font-semibold py-0 px-2">
                 AWS Secrets Manager
               </Badge>
             </div>
-            <p className="text-slate-500 leading-relaxed text-[11px]">
+            <p className="text-ink-muted leading-relaxed text-xs">
               This business routes AI requests through OrderPilot’s managed infrastructure. Provider API keys are never stored in the database or exposed to tenant workspaces.
             </p>
           </div>
@@ -338,25 +338,25 @@ export function BusinessUsageApiPanel({
         {(activeMode === 'business_api' || provider.credential.configured) && (
           <div className="space-y-4 text-xs">
             {/* BYOK Status Card */}
-            <div className="rounded-xl border border-slate-200 bg-slate-50/50 p-4 space-y-3">
+            <div className="rounded-xl border border-line bg-counter p-4 space-y-3">
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2">
-                  <KeyRound className="h-4 w-4 text-slate-700" />
-                  <span className="font-bold text-slate-900">BYOK Credential State</span>
+                  <KeyRound className="h-4 w-4 text-ink" />
+                  <span className="font-bold text-ink">BYOK Credential State</span>
                 </div>
                 <div>
                   {provider.credential.configured ? (
                     provider.credential.status === 'valid' ? (
-                      <span className="inline-flex items-center gap-1 text-emerald-700 font-semibold bg-emerald-50 px-2.5 py-0.5 rounded-full border border-emerald-200">
+                      <span className="inline-flex items-center gap-1 text-accent-strong font-semibold bg-accent-soft px-2.5 py-0.5 rounded-full border border-accent/30">
                         <CheckCircle2 className="h-3.5 w-3.5" /> Valid Key Configured
                       </span>
                     ) : (
-                      <span className="inline-flex items-center gap-1 text-amber-700 font-semibold bg-amber-50 px-2.5 py-0.5 rounded-full border border-amber-200">
+                      <span className="inline-flex items-center gap-1 text-warning font-semibold bg-warning-soft px-2.5 py-0.5 rounded-full border border-warning/30">
                         <AlertCircle className="h-3.5 w-3.5" /> {provider.credential.status ?? 'Unverified'}
                       </span>
                     )
                   ) : (
-                    <span className="inline-flex items-center gap-1 text-slate-600 font-medium bg-slate-100 px-2.5 py-0.5 rounded-full border border-slate-200">
+                    <span className="inline-flex items-center gap-1 text-ink-muted font-medium bg-counter px-2.5 py-0.5 rounded-full border border-line">
                       <XCircle className="h-3.5 w-3.5" /> Not Configured
                     </span>
                   )}
@@ -364,16 +364,16 @@ export function BusinessUsageApiPanel({
               </div>
 
               {provider.credential.configured && (
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-2 border-t border-slate-200">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-2 border-t border-line">
                   <div>
-                    <span className="text-slate-400 block text-[10px] uppercase font-semibold">Masked Secret</span>
-                    <span className="font-mono font-bold text-slate-800">
+                    <span className="text-ink-subtle block text-xs font-semibold">Masked Secret</span>
+                    <span className="font-mono font-bold text-ink">
                       ••••••••{provider.credential.last_four ?? ''}
                     </span>
                   </div>
                   <div>
-                    <span className="text-slate-400 block text-[10px] uppercase font-semibold">Verification</span>
-                    <span className="text-slate-700">
+                    <span className="text-ink-subtle block text-xs font-semibold">Verification</span>
+                    <span className="text-ink">
                       {provider.credential.verified_at
                         ? `Verified on ${new Date(provider.credential.verified_at).toLocaleString()}`
                         : 'Not yet verified against Gemini'}
@@ -391,7 +391,7 @@ export function BusinessUsageApiPanel({
                   setApiKeyInput('');
                   setShowKeyModal(true);
                 }}
-                className="bg-[#16A34A] hover:bg-[#15803D] text-white rounded-xl text-xs h-9 px-4 font-semibold"
+                className="bg-accent hover:bg-accent-strong text-white rounded-xl text-xs h-9 px-4 font-semibold"
               >
                 <KeyRound className="mr-1.5 h-3.5 w-3.5" />
                 {provider.credential.configured ? 'Replace API Key' : 'Add Gemini API Key'}
@@ -404,7 +404,7 @@ export function BusinessUsageApiPanel({
                     variant="outline"
                     onClick={() => testKeyMutation.mutate()}
                     disabled={testKeyMutation.isPending}
-                    className="rounded-xl border-slate-200 text-xs h-9 px-3.5 font-semibold text-slate-700 hover:bg-slate-50"
+                    className="rounded-xl border-line text-xs h-9 px-3.5 font-semibold text-ink hover:bg-counter"
                   >
                     <RefreshCw
                       className={`mr-1.5 h-3.5 w-3.5 ${testKeyMutation.isPending ? 'animate-spin' : ''}`}
@@ -419,12 +419,12 @@ export function BusinessUsageApiPanel({
                       variant="outline"
                       disabled={isSavedModeBYOK}
                       onClick={() => setShowRemoveConfirm(true)}
-                      className="rounded-xl border-rose-200 text-xs h-9 px-3.5 font-semibold text-rose-600 hover:bg-rose-50 disabled:opacity-50"
+                      className="rounded-xl border-danger/30 text-xs h-9 px-3.5 font-semibold text-danger hover:bg-danger-soft disabled:opacity-50"
                     >
                       <Trash2 className="mr-1.5 h-3.5 w-3.5" /> Remove Key
                     </Button>
                     {isSavedModeBYOK && (
-                      <span className="text-[11px] text-amber-700 font-medium">
+                      <span className="text-xs text-warning font-medium">
                         Switch to Managed before removing this key.
                       </span>
                     )}
@@ -442,14 +442,14 @@ export function BusinessUsageApiPanel({
         <Dialog open={true} onOpenChange={(open) => !open && setShowKeyModal(false)}>
           <DialogContent className="max-w-md">
             <DialogHeader>
-              <DialogTitle className="text-base font-bold text-slate-900">
+              <DialogTitle className="text-base font-bold text-ink">
                 {provider.credential.configured ? 'Replace Gemini API Key' : 'Configure Gemini API Key'}
               </DialogTitle>
 
-              <DialogDescription className="text-xs text-slate-500">
+              <DialogDescription className="text-xs text-ink-muted">
                 The API key is encrypted at rest using OrderPilot application encryption and is never returned after saving.
                 {isSavedModeBYOK && provider.credential.configured && (
-                  <span className="block mt-2 text-amber-600 font-semibold">
+                  <span className="block mt-2 text-warning font-semibold">
                     Warning: Replacing this key while BYOK is actively handling traffic may temporarily leave an unverified credential handling runtime execution.
                   </span>
                 )}
@@ -459,8 +459,8 @@ export function BusinessUsageApiPanel({
 
             <div className="space-y-3 py-2 text-xs">
               <div>
-                <label htmlFor="gemini-key-input" className="block font-semibold text-slate-700 mb-1">
-                  Gemini API Key <span className="text-rose-500">*</span>
+                <label htmlFor="gemini-key-input" className="block font-semibold text-ink mb-1">
+                  Gemini API Key <span className="text-danger">*</span>
                 </label>
                 <div className="relative">
                   <input
@@ -470,12 +470,12 @@ export function BusinessUsageApiPanel({
                     value={apiKeyInput}
                     onChange={(e) => setApiKeyInput(e.target.value)}
                     placeholder="AIzaSy..."
-                    className="w-full rounded-xl border border-slate-200 px-3 py-2 pr-9 font-mono text-xs text-slate-900 focus:border-[#16A34A] focus:outline-none"
+                    className="w-full rounded-xl border border-line px-3 py-2 pr-9 font-mono text-xs text-ink focus:border-accent focus:outline-none"
                   />
                   <button
                     type="button"
                     onClick={() => setShowSecret(!showSecret)}
-                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 p-0.5"
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-ink-subtle hover:text-ink-muted p-0.5"
                   >
                     {showSecret ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
                   </button>
@@ -501,7 +501,7 @@ export function BusinessUsageApiPanel({
                 size="sm"
                 disabled={apiKeyInput.trim().length < 8 || saveKeyMutation.isPending}
                 onClick={() => saveKeyMutation.mutate()}
-                className="bg-[#16A34A] hover:bg-[#15803D] text-white rounded-xl text-xs h-9"
+                className="bg-accent hover:bg-accent-strong text-white rounded-xl text-xs h-9"
               >
                 {saveKeyMutation.isPending ? 'Saving & Encrypting…' : 'Save Key'}
               </Button>
@@ -515,10 +515,10 @@ export function BusinessUsageApiPanel({
         <Dialog open={true} onOpenChange={(open) => !open && setShowRemoveConfirm(false)}>
           <DialogContent className="max-w-md">
             <DialogHeader>
-              <DialogTitle className="text-base font-bold text-rose-700">
+              <DialogTitle className="text-base font-bold text-danger">
                 Remove BYOK Credential?
               </DialogTitle>
-              <DialogDescription className="text-xs text-slate-500">
+              <DialogDescription className="text-xs text-ink-muted">
                 Removing this credential will cause customer-owned AI runtime calls for <strong>{businessName}</strong> to fail closed until a replacement key is saved or provider mode is switched to Managed.
               </DialogDescription>
             </DialogHeader>
@@ -538,7 +538,7 @@ export function BusinessUsageApiPanel({
                 size="sm"
                 disabled={removeKeyMutation.isPending}
                 onClick={() => removeKeyMutation.mutate()}
-                className="bg-rose-600 hover:bg-rose-700 text-white rounded-xl text-xs h-9"
+                className="bg-danger hover:bg-danger text-white rounded-xl text-xs h-9"
               >
                 {removeKeyMutation.isPending ? 'Removing…' : 'Confirm Removal'}
               </Button>

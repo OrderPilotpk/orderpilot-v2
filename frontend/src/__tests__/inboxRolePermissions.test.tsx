@@ -147,7 +147,7 @@ describe('INB-10: Inbox Role-Based UI Permissions', () => {
 
     // Owner sees "New Test Conv" and header actions
     await waitFor(() => {
-      expect(screen.getByText('New Test Conv')).toBeTruthy();
+      expect(screen.getByText('New test chat')).toBeTruthy();
       expect(screen.getByTitle('Select messages to delete')).toBeTruthy();
     });
 
@@ -159,12 +159,12 @@ describe('INB-10: Inbox Role-Based UI Permissions', () => {
     fireEvent.click(optionsBtn);
 
     // Destructive options are visible
-    expect(screen.getByText('Clear Chat History')).toBeTruthy();
-    expect(screen.getByText('Block Contact')).toBeTruthy();
+    expect(screen.getByText('Clear chat history')).toBeTruthy();
+    expect(screen.getByText('Block contact')).toBeTruthy();
 
     // Owner can click Clear Chat History and confirm
-    fireEvent.click(screen.getByText('Clear Chat History'));
-    expect(screen.getByText('Clear Chat History?')).toBeTruthy();
+    fireEvent.click(screen.getByText('Clear chat history'));
+    expect(screen.getByText('Clear chat history?')).toBeTruthy();
     const confirmClearBtn = screen.getByRole('button', { name: /clear history/i });
     fireEvent.click(confirmClearBtn);
     await waitFor(() => {
@@ -172,7 +172,7 @@ describe('INB-10: Inbox Role-Based UI Permissions', () => {
     });
 
     // Owner can invoke "New Test Conv"
-    const newTestBtn = screen.getByText('New Test Conv');
+    const newTestBtn = screen.getByText('New test chat');
     fireEvent.click(newTestBtn);
     await waitFor(() => {
       expect(conversationsApi.createTestConversation).toHaveBeenCalled();
@@ -187,7 +187,7 @@ describe('INB-10: Inbox Role-Based UI Permissions', () => {
     renderInbox();
 
     await waitFor(() => {
-      expect(screen.getByText('New Test Conv')).toBeTruthy();
+      expect(screen.getByText('New test chat')).toBeTruthy();
       expect(screen.getByTitle('Select messages to delete')).toBeTruthy();
     });
 
@@ -195,11 +195,11 @@ describe('INB-10: Inbox Role-Based UI Permissions', () => {
     const optionsBtn = screen.getByTitle('Conversation options');
     fireEvent.click(optionsBtn);
 
-    expect(screen.getByText('Clear Chat History')).toBeTruthy();
-    expect(screen.getByText('Block Contact')).toBeTruthy();
+    expect(screen.getByText('Clear chat history')).toBeTruthy();
+    expect(screen.getByText('Block contact')).toBeTruthy();
 
     // Manager can block contact
-    fireEvent.click(screen.getByText('Block Contact'));
+    fireEvent.click(screen.getByText('Block contact'));
     expect(screen.getByText(/Block Customer Alpha\?/i)).toBeTruthy();
     const confirmBlockBtn = screen.getByRole('button', { name: /block contact/i });
     fireEvent.click(confirmBlockBtn);
@@ -220,7 +220,7 @@ describe('INB-10: Inbox Role-Based UI Permissions', () => {
     });
 
     // "New Test Conv" is hidden
-    expect(screen.queryByText('New Test Conv')).toBeNull();
+    expect(screen.queryByText('New test chat')).toBeNull();
 
     // Multi-select toggle is hidden
     expect(screen.queryByTitle('Select messages to delete')).toBeNull();
@@ -228,15 +228,15 @@ describe('INB-10: Inbox Role-Based UI Permissions', () => {
     // Header options menu has no Clear Chat or Block Contact
     const optionsBtn = screen.getByTitle('Conversation options');
     fireEvent.click(optionsBtn);
-    expect(screen.queryByText('Clear Chat History')).toBeNull();
-    expect(screen.queryByText('Block Contact')).toBeNull();
-    expect(screen.queryByText('Unblock Contact')).toBeNull();
+    expect(screen.queryByText('Clear chat history')).toBeNull();
+    expect(screen.queryByText('Block contact')).toBeNull();
+    expect(screen.queryByText('Unblock contact')).toBeNull();
 
     // Sidebar 3-dot options menu also has no Clear Chat or Block Contact
     const sidebarMoreBtns = screen.getAllByTitle('More options');
     fireEvent.click(sidebarMoreBtns[0]);
-    expect(screen.queryByText('Clear Chat History')).toBeNull();
-    expect(screen.queryByText('Block Contact')).toBeNull();
+    expect(screen.queryByText('Clear chat history')).toBeNull();
+    expect(screen.queryByText('Block contact')).toBeNull();
 
     // Switch to blocked conversation
     const blockedConvItem = screen.getAllByText('Customer Blocked')[0];
@@ -244,7 +244,7 @@ describe('INB-10: Inbox Role-Based UI Permissions', () => {
 
     // Operator sees blocked status notice, but NOT the Unblock button
     await waitFor(() => {
-      expect(screen.getByText(/CONVERSATION BLOCKED:/i)).toBeTruthy();
+      expect(screen.getByText(/This contact is blocked/i)).toBeTruthy();
     });
     expect(screen.queryByRole('button', { name: /unblock contact/i })).toBeNull();
   });
@@ -269,18 +269,18 @@ describe('INB-10: Inbox Role-Based UI Permissions', () => {
     });
     const optionsBtn = screen.getByTitle('Conversation options');
     fireEvent.click(optionsBtn);
-    expect(screen.getByText('Pin to Top')).toBeTruthy();
-    expect(screen.getByText('Mark as Unread')).toBeTruthy();
-    expect(screen.getByText('Archive Conversation')).toBeTruthy();
+    expect(screen.getByText('Pin to top')).toBeTruthy();
+    expect(screen.getByText('Mark as unread')).toBeTruthy();
+    expect(screen.getByText('Archive conversation')).toBeTruthy();
 
     // Operator can pin conversation
-    fireEvent.click(screen.getByText('Pin to Top'));
+    fireEvent.click(screen.getByText('Pin to top'));
     await waitFor(() => {
       expect(conversationsApi.pinConversation).toHaveBeenCalledWith('conv_1');
     });
 
     // Operator can send message in human takeover mode
-    const textInput = screen.getByPlaceholderText('Type your message...');
+    const textInput = screen.getByPlaceholderText('Type a reply');
     fireEvent.change(textInput, { target: { value: 'Operator reply message' } });
     const sendBtn = screen.getByRole('button', { name: /send/i });
     fireEvent.click(sendBtn);
@@ -305,7 +305,7 @@ describe('INB-10: Inbox Role-Based UI Permissions', () => {
     renderInbox();
 
     await waitFor(() => {
-      expect(screen.getByText('New Test Conv')).toBeTruthy();
+      expect(screen.getByText('New test chat')).toBeTruthy();
       expect(screen.getByTitle('Select messages to delete')).toBeTruthy();
     });
 
@@ -313,7 +313,7 @@ describe('INB-10: Inbox Role-Based UI Permissions', () => {
     useWorkspaceStore.getState().setWorkspace({ id: 'biz_missing_membership' });
 
     await waitFor(() => {
-      expect(screen.queryByText('New Test Conv')).toBeNull();
+      expect(screen.queryByText('New test chat')).toBeNull();
       expect(screen.queryByTitle('Select messages to delete')).toBeNull();
     });
   });
@@ -332,14 +332,14 @@ describe('INB-10: Inbox Role-Based UI Permissions', () => {
     // Open Clear Chat modal
     const optionsBtn = screen.getByTitle('Conversation options');
     fireEvent.click(optionsBtn);
-    fireEvent.click(screen.getByText('Clear Chat History'));
-    expect(screen.getByText('Clear Chat History?')).toBeTruthy();
+    fireEvent.click(screen.getByText('Clear chat history'));
+    expect(screen.getByText('Clear chat history?')).toBeTruthy();
 
     // Workspace switches to an unresolved workspace without matching membership
     useWorkspaceStore.getState().setWorkspace({ id: 'biz_unresolved' });
 
     await waitFor(() => {
-      expect(screen.queryByText('Clear Chat History?')).toBeNull();
+      expect(screen.queryByText('Clear chat history?')).toBeNull();
     });
   });
 
@@ -358,7 +358,7 @@ describe('INB-10: Inbox Role-Based UI Permissions', () => {
     });
 
     // Initially restricted
-    expect(screen.queryByText('New Test Conv')).toBeNull();
+    expect(screen.queryByText('New test chat')).toBeNull();
     expect(screen.queryByTitle('Select messages to delete')).toBeNull();
 
     // Switch to workspace with confirmed manager membership
@@ -366,7 +366,7 @@ describe('INB-10: Inbox Role-Based UI Permissions', () => {
 
     // Actions restored
     await waitFor(() => {
-      expect(screen.getByText('New Test Conv')).toBeTruthy();
+      expect(screen.getByText('New test chat')).toBeTruthy();
       expect(screen.getByTitle('Select messages to delete')).toBeTruthy();
     });
   });
@@ -384,13 +384,13 @@ describe('INB-10: Inbox Role-Based UI Permissions', () => {
     });
 
     // Restricted UI elements MUST NOT appear
-    expect(screen.queryByText('New Test Conv')).toBeNull();
+    expect(screen.queryByText('New test chat')).toBeNull();
     expect(screen.queryByTitle('Select messages to delete')).toBeNull();
 
     const optionsBtn = screen.getByTitle('Conversation options');
     fireEvent.click(optionsBtn);
-    expect(screen.queryByText('Clear Chat History')).toBeNull();
-    expect(screen.queryByText('Block Contact')).toBeNull();
+    expect(screen.queryByText('Clear chat history')).toBeNull();
+    expect(screen.queryByText('Block contact')).toBeNull();
   });
 
   it('9. Operator cannot invoke restricted mutations through stale selection/modal state', async () => {
@@ -438,12 +438,12 @@ describe('INB-10: Inbox Role-Based UI Permissions', () => {
     });
 
     // Destructive actions MUST NOT be exposed
-    expect(screen.queryByText('New Test Conv')).toBeNull();
+    expect(screen.queryByText('New test chat')).toBeNull();
     expect(screen.queryByTitle('Select messages to delete')).toBeNull();
 
     const optionsBtn = screen.getByTitle('Conversation options');
     fireEvent.click(optionsBtn);
-    expect(screen.queryByText('Clear Chat History')).toBeNull();
-    expect(screen.queryByText('Block Contact')).toBeNull();
+    expect(screen.queryByText('Clear chat history')).toBeNull();
+    expect(screen.queryByText('Block contact')).toBeNull();
   });
 });

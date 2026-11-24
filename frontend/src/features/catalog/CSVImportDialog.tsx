@@ -441,10 +441,10 @@ export function CSVImportDialog({ isOpen, onClose }: CSVImportDialogProps) {
 
   return (
     <Dialog open={isOpen} onOpenChange={(open) => !open && handleClose()}>
-      <DialogContent className="max-w-2xl p-6 sm:p-7 rounded-2xl shadow-2xl">
-        <DialogHeader className="pb-3.5 border-b border-slate-100">
-          <DialogTitle className="text-lg font-bold text-slate-900">Import Menu via CSV / Excel</DialogTitle>
-          <p className="text-xs text-slate-500 mt-1">
+      <DialogContent className="max-w-2xl p-6 sm:p-7 rounded-2xl shadow-raised">
+        <DialogHeader className="pb-3.5 border-b border-line">
+          <DialogTitle className="text-lg font-bold text-ink">Import Menu via CSV / Excel</DialogTitle>
+          <p className="text-xs text-ink-muted mt-1">
             Step {step} of 4: {step === 1 && 'Download Template'}
             {step === 2 && 'Upload File'}
             {step === 3 && 'Preview & Validate'}
@@ -464,16 +464,16 @@ export function CSVImportDialog({ isOpen, onClose }: CSVImportDialogProps) {
         {/* STEP 1: Download Template */}
         {step === 1 && (
           <div className="space-y-4 py-2">
-            <div className="p-6 border border-slate-200/80 rounded-2xl bg-slate-50/50 space-y-3 shadow-[0_1px_3px_rgba(0,0,0,0.02)]">
+            <div className="p-6 border border-line rounded-2xl bg-counter space-y-3">
               <div className="flex items-center gap-3.5">
-                <div className="p-3 rounded-xl bg-emerald-50 text-[#16A34A] shrink-0 border border-emerald-100">
+                <div className="p-3 rounded-xl bg-accent-soft text-accent shrink-0 border border-accent/30">
                   <Download className="w-5 h-5" />
                 </div>
                 <div>
-                  <h4 className="font-bold text-sm text-slate-900">
+                  <h4 className="font-bold text-sm text-ink">
                     Download Official OrderPilot CSV Template
                   </h4>
-                  <p className="text-xs text-slate-500 mt-0.5">
+                  <p className="text-xs text-ink-muted mt-0.5">
                     Columns: Name, Category, Price, Description, Aliases (semicolon-separated), Ingredients, SpiceLevel, DietaryType, ServingSize, PrepTime
                   </p>
                 </div>
@@ -484,16 +484,16 @@ export function CSVImportDialog({ isOpen, onClose }: CSVImportDialogProps) {
                   variant="outline"
                   size="sm"
                   onClick={handleDownloadTemplate}
-                  className="gap-2 text-xs font-semibold bg-white border-slate-200 text-slate-700 hover:bg-slate-50 rounded-xl h-10 px-4"
+                  className="gap-2 text-xs font-semibold bg-paper border-line text-ink hover:bg-counter rounded-xl h-10 px-4"
                 >
-                  <Download className="w-4 h-4 text-[#16A34A]" />
+                  <Download className="w-4 h-4 text-accent" />
                   <span>Download orderpilot_menu_template.csv</span>
                 </Button>
               </div>
             </div>
 
-            <div className="flex justify-end pt-3 border-t border-slate-100">
-              <Button onClick={() => setStep(2)} className="gap-2 rounded-xl bg-[#16A34A] hover:bg-[#15803D] text-white font-semibold h-10 px-5 shadow-xs text-xs">
+            <div className="flex justify-end pt-3 border-t border-line">
+              <Button onClick={() => setStep(2)} className="gap-2 rounded-xl bg-accent hover:bg-accent-strong text-white font-semibold h-10 px-5 shadow-xs text-xs">
                 <span>Continue to Upload</span>
                 <ArrowRight className="w-4 h-4" />
               </Button>
@@ -508,49 +508,49 @@ export function CSVImportDialog({ isOpen, onClose }: CSVImportDialogProps) {
               onDragOver={handleDragOver}
               onDrop={handleDrop}
               onClick={() => fileInputRef.current?.click()}
-              className="p-8 border-2 border-dashed border-slate-200 rounded-2xl text-center bg-slate-50/50 hover:bg-slate-50 transition-colors cursor-pointer"
+              className="p-8 border-2 border-dashed border-line rounded-2xl text-center bg-counter hover:bg-counter transition-colors cursor-pointer"
             >
-              <UploadCloud className="w-10 h-10 text-[#16A34A] mx-auto mb-3" />
-              <h4 className="text-sm font-bold text-slate-900">
+              <UploadCloud className="w-10 h-10 text-accent mx-auto mb-3" />
+              <h4 className="text-sm font-bold text-ink">
                 Click to browse or drag and drop your CSV or Excel file here
               </h4>
-              <p className="text-xs text-slate-500 mt-1">
+              <p className="text-xs text-ink-muted mt-1">
                 Standard .csv, .xlsx, or .xls spreadsheet format accepted
               </p>
               <div className="mt-4">
-                <Button size="sm" variant="outline" type="button" onClick={(e) => { e.stopPropagation(); fileInputRef.current?.click(); }} className="rounded-xl border-slate-200 text-slate-700 hover:bg-white font-semibold text-xs h-9 px-4">
+                <Button size="sm" variant="outline" type="button" onClick={(e) => { e.stopPropagation(); fileInputRef.current?.click(); }} className="rounded-xl border-line text-ink hover:bg-paper font-semibold text-xs h-9 px-4">
                   Browse Files
                 </Button>
               </div>
             </div>
 
             {parseError && (
-              <div className="p-3.5 rounded-xl border border-rose-200 bg-rose-50 text-rose-700 text-xs flex items-center gap-2">
-                <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
+              <div className="p-3.5 rounded-xl border border-danger/30 bg-danger-soft text-danger text-xs flex items-center gap-2">
+                <AlertCircle className="w-4 h-4 text-danger shrink-0" />
                 <span>{parseError}</span>
               </div>
             )}
 
             {fileName && parsedRows.length > 0 && (
-              <div className="p-3.5 rounded-xl border border-slate-200/80 bg-white flex items-center justify-between text-xs shadow-xs">
+              <div className="p-3.5 rounded-xl border border-line bg-paper flex items-center justify-between text-xs shadow-xs">
                 <div className="flex items-center gap-2.5">
-                  <FileText className="w-4 h-4 text-[#16A34A]" />
-                  <span className="font-semibold text-slate-900">{fileName}</span>
-                  <span className="text-slate-500">({parsedRows.length} rows → {groupedItems.length} menu items ready)</span>
+                  <FileText className="w-4 h-4 text-accent" />
+                  <span className="font-semibold text-ink">{fileName}</span>
+                  <span className="text-ink-muted">({parsedRows.length} rows → {groupedItems.length} menu items ready)</span>
                 </div>
-                <span className="text-[#16A34A] font-semibold text-[11px] bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-200/60">Valid Format</span>
+                <span className="text-accent font-semibold text-xs bg-accent-soft px-2 py-0.5 rounded-full border border-accent/30">Valid Format</span>
               </div>
             )}
 
-            <div className="flex justify-between pt-3 border-t border-slate-100">
-              <Button variant="outline" onClick={() => setStep(1)} className="gap-1.5 rounded-xl border-slate-200 text-slate-700 hover:bg-slate-50 font-semibold h-10 px-4 text-xs">
+            <div className="flex justify-between pt-3 border-t border-line">
+              <Button variant="outline" onClick={() => setStep(1)} className="gap-1.5 rounded-xl border-line text-ink hover:bg-counter font-semibold h-10 px-4 text-xs">
                 <ArrowLeft className="w-4 h-4" />
                 <span>Back</span>
               </Button>
               <Button
                 onClick={() => setStep(3)}
                 disabled={parsedRows.length === 0}
-                className="gap-2 rounded-xl bg-[#16A34A] hover:bg-[#15803D] text-white font-semibold h-10 px-5 shadow-xs text-xs"
+                className="gap-2 rounded-xl bg-accent hover:bg-accent-strong text-white font-semibold h-10 px-5 shadow-xs text-xs"
               >
                 <span>Preview & Validate</span>
                 <ArrowRight className="w-4 h-4" />
@@ -563,36 +563,36 @@ export function CSVImportDialog({ isOpen, onClose }: CSVImportDialogProps) {
         {step === 3 && (
           <div className="space-y-4 py-2">
             <div className="flex items-center justify-between">
-              <p className="text-xs text-slate-500">
+              <p className="text-xs text-ink-muted">
                 {parsedRows.length} spreadsheet rows grouped into {itemsWithDupStatus.length} menu items.
               </p>
               {duplicateCount > 0 ? (
-                <span className="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-amber-50 text-amber-700 border border-amber-200">
+                <span className="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-warning-soft text-warning border border-warning/30">
                   {duplicateCount} Duplicate{duplicateCount > 1 ? 's' : ''} Detected
                 </span>
               ) : (
-                <span className="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-emerald-50 text-[#16A34A] border border-emerald-200/60">
+                <span className="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-accent-soft text-accent border border-accent/30">
                   All Items Ready to Import
                 </span>
               )}
             </div>
 
             {duplicateCount > 0 && (
-              <div className="p-3 rounded-xl border border-amber-200 bg-amber-50 text-amber-800 text-xs flex items-center justify-between shadow-xs">
+              <div className="p-3 rounded-xl border border-warning/30 bg-warning-soft text-warning text-xs flex items-center justify-between shadow-xs">
                 <div className="flex items-center gap-2">
-                  <AlertCircle className="w-4 h-4 text-amber-600 shrink-0" />
+                  <AlertCircle className="w-4 h-4 text-warning shrink-0" />
                   <span>
                     <strong>Duplicate prevention active:</strong> {duplicateCount} item{duplicateCount > 1 ? 's' : ''} already exist in your menu and will be skipped.
                   </span>
                 </div>
-                <span className="font-bold text-amber-900 bg-amber-100 px-2 py-0.5 rounded-full text-[11px] border border-amber-200 shrink-0 ml-2">
+                <span className="font-bold text-warning bg-warning-soft px-2 py-0.5 rounded-full text-xs border border-warning/30 shrink-0 ml-2">
                   {duplicateCount} Skipped
                 </span>
               </div>
             )}
 
-            <div className="border border-slate-200/80 rounded-2xl overflow-hidden text-xs bg-white max-h-64 overflow-y-auto shadow-[0_1px_3px_rgba(0,0,0,0.02)]">
-              <div className="grid grid-cols-4 bg-slate-50/70 p-3 font-bold text-slate-700 border-b border-slate-200/80 sticky top-0 text-[11px] uppercase tracking-wider">
+            <div className="border border-line rounded-2xl overflow-hidden text-xs bg-paper max-h-64 overflow-y-auto">
+              <div className="grid grid-cols-4 bg-counter p-3 font-bold text-ink border-b border-line sticky top-0 text-xs ">
                 <span>Item Name</span>
                 <span>Category</span>
                 <span>Details & Variations</span>
@@ -602,53 +602,53 @@ export function CSVImportDialog({ isOpen, onClose }: CSVImportDialogProps) {
                 <div
                   key={i}
                   className={cn(
-                    'grid grid-cols-4 p-3 border-b border-slate-100 last:border-0 items-center transition-colors',
-                    r.isDuplicate ? 'bg-amber-50/30 text-slate-400' : 'hover:bg-slate-50/50'
+                    'grid grid-cols-4 p-3 border-b border-line last:border-0 items-center transition-colors',
+                    r.isDuplicate ? 'bg-warning-soft/30 text-ink-subtle' : 'hover:bg-counter'
                   )}
                 >
                   <div className="flex items-center gap-1.5 flex-wrap">
-                    <span className={cn('font-semibold truncate', r.isDuplicate && 'line-through text-slate-400')}>
+                    <span className={cn('font-semibold truncate', r.isDuplicate && 'line-through text-ink-subtle')}>
                       {r.name}
                     </span>
                     {r.isDuplicate && (
-                      <span className="text-[10px] font-semibold text-amber-700 bg-amber-100 px-1.5 py-0.5 rounded-md border border-amber-200">
+                      <span className="text-xs font-semibold text-warning bg-warning-soft px-1.5 py-0.5 rounded-md border border-warning/30">
                         Duplicate (Exists)
                       </span>
                     )}
                   </div>
-                  <span className="text-slate-500 truncate">{r.category}</span>
-                  <div className="truncate text-[11px] space-y-0.5">
+                  <span className="text-ink-muted truncate">{r.category}</span>
+                  <div className="truncate text-xs space-y-0.5">
                     {r.variants.length > 0 ? (
-                      <span className="inline-flex items-center gap-1 font-medium text-[#16A34A] bg-emerald-50 px-1.5 py-0.5 rounded-lg border border-emerald-200/60">
+                      <span className="inline-flex items-center gap-1 font-medium text-accent bg-accent-soft px-1.5 py-0.5 rounded-lg border border-accent/30">
                         <Layers className="w-3 h-3 shrink-0" />
                         {r.variants.length} Sizes ({r.variants.map((v) => v.name).join(', ')})
                       </span>
                     ) : (
-                      <span className="text-slate-500">{r.servingSize || 'Single Item'}</span>
+                      <span className="text-ink-muted">{r.servingSize || 'Single Item'}</span>
                     )}
                     {(r.dietaryType || r.spiceLevel) && (
-                      <div className="flex items-center gap-1 text-[10px] text-slate-400">
+                      <div className="flex items-center gap-1 text-xs text-ink-subtle">
                         {r.dietaryType && <span className="capitalize">{r.dietaryType}</span>}
                         {r.dietaryType && r.spiceLevel && <span>•</span>}
                         {r.spiceLevel && <span className="capitalize">{r.spiceLevel}</span>}
                       </div>
                     )}
                   </div>
-                  <span className={cn('text-right font-bold', r.isDuplicate ? 'text-slate-400' : 'text-[#16A34A]')}>
+                  <span className={cn('text-right font-bold', r.isDuplicate ? 'text-ink-subtle' : 'text-accent')}>
                     {formatPKR(r.price)}
                   </span>
                 </div>
               ))}
             </div>
 
-            <div className="flex justify-between pt-3 border-t border-slate-100">
-              <Button variant="outline" onClick={() => setStep(2)} className="rounded-xl border-slate-200 text-slate-700 hover:bg-slate-50 font-semibold h-10 px-4 text-xs">
+            <div className="flex justify-between pt-3 border-t border-line">
+              <Button variant="outline" onClick={() => setStep(2)} className="rounded-xl border-line text-ink hover:bg-counter font-semibold h-10 px-4 text-xs">
                 Back
               </Button>
               <Button
                 onClick={handleStartImport}
                 disabled={isImporting || nonDuplicateItems.length === 0}
-                className="font-semibold gap-2 rounded-xl bg-[#16A34A] hover:bg-[#15803D] text-white h-10 px-5 shadow-xs text-xs disabled:opacity-50"
+                className="font-semibold gap-2 rounded-xl bg-accent hover:bg-accent-strong text-white h-10 px-5 shadow-xs text-xs disabled:opacity-50"
               >
                 <span>
                   {isImporting
@@ -667,19 +667,19 @@ export function CSVImportDialog({ isOpen, onClose }: CSVImportDialogProps) {
         {/* STEP 4: Import Complete */}
         {step === 4 && (
           <div className="text-center py-6 space-y-4">
-            <div className="w-14 h-14 rounded-2xl bg-emerald-50 text-[#16A34A] border border-emerald-100 flex items-center justify-center mx-auto shadow-xs">
+            <div className="w-14 h-14 rounded-2xl bg-accent-soft text-accent border border-accent/30 flex items-center justify-center mx-auto shadow-xs">
               <CheckCircle2 className="w-8 h-8" />
             </div>
             <div>
-              <h3 className="text-lg font-bold text-slate-900">
+              <h3 className="text-lg font-bold text-ink">
                 Import Complete!
               </h3>
-              <p className="text-xs text-slate-500 max-w-sm mx-auto mt-1 leading-relaxed">
+              <p className="text-xs text-ink-muted max-w-sm mx-auto mt-1 leading-relaxed">
                 {importedCount} menu items ({parsedRows.length} spreadsheet rows) have been successfully added to your catalog and indexed for WhatsApp AI ordering.
                 {skippedCount > 0 && ` (${skippedCount} duplicate items were skipped to prevent duplicate creation).`}
               </p>
             </div>
-            <Button onClick={handleClose} className="w-full max-w-xs mx-auto rounded-xl bg-[#16A34A] hover:bg-[#15803D] text-white font-semibold h-11 shadow-xs text-xs">
+            <Button onClick={handleClose} className="w-full max-w-xs mx-auto rounded-xl bg-accent hover:bg-accent-strong text-white font-semibold h-11 shadow-xs text-xs">
               Done
             </Button>
           </div>

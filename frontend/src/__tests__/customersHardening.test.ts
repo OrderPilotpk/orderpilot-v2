@@ -693,7 +693,7 @@ describe('Customers Hardening & Production Reliability Contracts', () => {
 
       const patchSpy = vi.spyOn(customersApi, 'updateCustomer');
 
-      const { getByTitle, getAllByText, getByDisplayValue, queryByText } = render(
+      const { getByRole, getAllByText, getByDisplayValue, queryByText } = render(
         React.createElement(
           QueryClientProvider,
           { client: queryClient },
@@ -702,7 +702,7 @@ describe('Customers Hardening & Production Reliability Contracts', () => {
       );
 
       // 1. Click Edit in header
-      const editBtn = getByTitle('Edit Profile Fields');
+      const editBtn = getByRole('button', { name: 'Edit details' });
       fireEvent.click(editBtn);
 
       // 2. Modify fields
@@ -719,7 +719,7 @@ describe('Customers Hardening & Production Reliability Contracts', () => {
       fireEvent.click(cancelBtns[cancelBtns.length - 1]);
 
       // 4. Form should be closed
-      expect(queryByText('Edit Customer Profile')).toBeNull();
+      expect(queryByText('Edit customer details')).toBeNull();
       expect(patchSpy).not.toHaveBeenCalled();
 
       // 5. Re-open Edit mode
@@ -760,7 +760,7 @@ describe('Customers Hardening & Production Reliability Contracts', () => {
         area: 'Phase 2',
       });
 
-      const { getByTitle, getByText, getAllByText, getByDisplayValue, queryByText } = render(
+      const { getByRole, getByText, getAllByText, getByDisplayValue, queryByText } = render(
         React.createElement(
           QueryClientProvider,
           { client: queryClient },
@@ -769,21 +769,21 @@ describe('Customers Hardening & Production Reliability Contracts', () => {
       );
 
       // 1. Open Edit and change name
-      const editBtn = getByTitle('Edit Profile Fields');
+      const editBtn = getByRole('button', { name: 'Edit details' });
       fireEvent.click(editBtn);
 
       const nameInput = getByDisplayValue('Initial Name') as HTMLInputElement;
       fireEvent.change(nameInput, { target: { value: 'Persisted New Name' } });
 
       // 2. Click Save Changes
-      const saveBtn = getByText('Save Changes');
+      const saveBtn = getByText('Save changes');
       await act(async () => {
         fireEvent.click(saveBtn);
       });
 
       // 3. Edit mode closed after save
       await waitFor(() => {
-        expect(queryByText('Edit Customer Profile')).toBeNull();
+        expect(queryByText('Edit customer details')).toBeNull();
       });
 
       // 4. Reopen Edit
@@ -850,7 +850,7 @@ describe('Customers Hardening & Production Reliability Contracts', () => {
       // Open Customer A
       useUIStore.setState({ customerDetailOpen: true, selectedCustomerId: 'cust_switch_A' });
 
-      const { getByTitle, getByText, getByDisplayValue, queryByText } = render(
+      const { getByRole, getByText, getByDisplayValue, queryByText } = render(
         React.createElement(
           QueryClientProvider,
           { client: queryClient },
@@ -859,7 +859,7 @@ describe('Customers Hardening & Production Reliability Contracts', () => {
       );
 
       // 1. Open Edit on Customer A and type unsaved draft
-      const editBtn = getByTitle('Edit Profile Fields');
+      const editBtn = getByRole('button', { name: 'Edit details' });
       fireEvent.click(editBtn);
       const nameInput = getByDisplayValue('Customer Alpha') as HTMLInputElement;
       fireEvent.change(nameInput, { target: { value: 'Alpha Leaked Draft' } });
@@ -894,7 +894,7 @@ describe('Customers Hardening & Production Reliability Contracts', () => {
       expect(queryByText('Alpha Leaked Draft')).toBeNull();
 
       // Opening Edit mode shows original saved name, not the leaked draft
-      fireEvent.click(getByTitle('Edit Profile Fields'));
+      fireEvent.click(getByRole('button', { name: 'Edit details' }));
       expect((getByDisplayValue('Customer Alpha') as HTMLInputElement).value).toBe('Customer Alpha');
     });
   });

@@ -18,13 +18,16 @@ describe('Kitchen Displays settings access and security contract', () => {
   it.each(['owner', 'manager'])('%s receives the Kitchen Displays management tab and surface', (role) => {
     expect(['owner', 'manager']).toContain(role);
     expect(settingsSource).toContain("['owner', 'manager'].includes");
-    expect(settingsSource).toContain('canManageKitchenDisplays && <TabsTrigger value="kitchen_displays">Kitchen Displays</TabsTrigger>');
+    // The section list shows Kitchen displays only to owners and managers (show: canManageKitchenDisplays).
+    expect(settingsSource).toMatch(/value: 'kitchen_displays', label: 'Kitchen displays'[^}]*show: canManageKitchenDisplays \}/);
     expect(settingsSource).toContain('canManageKitchenDisplays && <TabsContent value="kitchen_displays"');
   });
 
   it('excludes operators from the Kitchen Displays management tab and surface', () => {
     expect(['owner', 'manager']).not.toContain('operator');
-    expect(settingsSource.match(/canManageKitchenDisplays &&/g)).toHaveLength(2);
+    // The section entry and its content are both gated on the same owner/manager check, and nothing else uses it.
+    expect(settingsSource.match(/show: canManageKitchenDisplays/g)).toHaveLength(1);
+    expect(settingsSource.match(/canManageKitchenDisplays &&/g)).toHaveLength(1);
   });
 
   it('uses the owner dashboard client and exposes no KDS credential material', () => {

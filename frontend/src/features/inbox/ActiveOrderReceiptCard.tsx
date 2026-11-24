@@ -1,17 +1,9 @@
 import React from 'react';
 import { ActiveOrderReceipt } from '../../types';
 import { formatPKR } from '../../lib/utils';
-import {
-  ShoppingBag,
-  Clock,
-  MapPin,
-  CreditCard,
-  Truck,
-  ChevronRight,
-  Receipt,
-  FileText,
-} from 'lucide-react';
+import { MapPin } from 'lucide-react';
 import { Button } from '../../components/ui/button';
+import { StatusLabel } from '../orders/orderStatusUi';
 
 interface ActiveOrderReceiptCardProps {
   order: ActiveOrderReceipt | null;
@@ -19,37 +11,29 @@ interface ActiveOrderReceiptCardProps {
   onViewOrder: (orderId: string) => void;
 }
 
-function getStatusBadge(status: string) {
-  switch (status.toLowerCase()) {
-    case 'new':
-    case 'pending':
-      return {
-        label: 'New Order',
-        className: 'bg-amber-100 text-amber-800 border-amber-300',
-      };
-    case 'confirmed':
-      return {
-        label: 'Confirmed',
-        className: 'bg-blue-100 text-blue-800 border-blue-300',
-      };
-    case 'preparing':
-      return {
-        label: 'Preparing',
-        className: 'bg-indigo-100 text-indigo-800 border-indigo-300',
-      };
-    case 'ready':
-      return {
-        label: 'Ready for Pickup/Delivery',
-        className: 'bg-emerald-100 text-emerald-800 border-emerald-300',
-      };
-    default:
-      return {
-        label: status.toUpperCase(),
-        className: 'bg-slate-100 text-slate-800 border-slate-300',
-      };
+/** How the customer pays, in the words the restaurant uses (same wording as the order board). */
+function paymentWords(order: ActiveOrderReceipt): string {
+  const method = String(order.paymentMethod || '').toLowerCase();
+  if (method === 'cod' || method === 'cash') {
+    if (order.fulfillmentType === 'dine_in') return 'Pay at table';
+    if (order.fulfillmentType === 'pickup') return 'Pay at pickup';
+    return 'Cash on delivery';
   }
+  const words = method.replace(/_/g, ' ');
+  return words ? words.charAt(0).toUpperCase() + words.slice(1) : 'Payment';
 }
 
+function fulfilmentWords(type: string): string {
+  if (type === 'dine_in') return 'Dine-in';
+  if (type === 'pickup') return 'Pickup';
+  if (type === 'delivery') return 'Delivery';
+  return type ? type.charAt(0).toUpperCase() + type.slice(1).replace(/_/g, ' ') : '';
+}
+
+/**
+ * The customer's order in progress, shown beside the chat as a kitchen chit (the same slip as the order board): number and stage,
+ * item lines, totals in tabular figures, how it is paid and delivered, and one action to open the full order.
+ */
 export const ActiveOrderReceiptCard: React.FC<ActiveOrderReceiptCardProps> = ({
   order,
   isLoading,
@@ -57,156 +41,102 @@ export const ActiveOrderReceiptCard: React.FC<ActiveOrderReceiptCardProps> = ({
 }) => {
   if (isLoading) {
     return (
-      <div className="p-3.5 rounded-xl border border-brand-border bg-slate-50/60 animate-pulse space-y-2.5 text-xs">
-        <div className="h-4 bg-slate-200 rounded w-2/3"></div>
-        <div className="h-16 bg-slate-200 rounded"></div>
-        <div className="h-6 bg-slate-200 rounded"></div>
+      <div className="chit space-y-2.5 p-4" aria-busy="true" aria-label="Loading the order in progress">
+        <div className="h-4 w-2/3 rounded bg-counter" />
+        <div className="h-16 rounded bg-counter" />
+        <div className="h-6 rounded bg-counter" />
       </div>
     );
   }
 
   if (!order) {
     return (
-      <div className="p-3.5 rounded-xl border border-dashed border-slate-200 bg-slate-50/50 text-center space-y-1 text-xs">
-        <Receipt className="w-5 h-5 text-slate-400 mx-auto" />
-        <p className="font-semibold text-slate-600">No Active Order</p>
-        <p className="text-[11px] text-slate-400">
-          This customer has no active orders in progress.
-        </p>
-      </div>
+      <p className="rounded-xl border border-dashed border-line-strong px-4 py-3 text-sm text-ink-muted">
+        No order in progress for this customer.
+      </p>
     );
   }
 
-  const badge = getStatusBadge(order.status);
+  const paid = String(order.paymentStatus).toLowerCase() === 'paid';
 
   return (
-    <div className="rounded-xl border border-brand-primary/30 bg-white shadow-xs overflow-hidden text-xs">
-      {/* Receipt Header */}
-      <div className="p-3 bg-brand-primary-light/30 border-b border-brand-primary/20 flex items-center justify-between">
-        <div className="flex items-center gap-1.5 min-w-0">
-          <Receipt className="w-4 h-4 text-brand-primary shrink-0" />
-          <span className="font-bold text-slate-900 truncate">
-            {order.orderNumber}
-          </span>
+    <article className="chit px-4 pb-4 text-sm" aria-label={`Order ${order.orderNumber}`} data-testid="inbox-active-order">
+      <header className="flex items-start justify-between gap-2">
+        <div className="min-w-0">
+          <p className="font-semibold tabular-nums text-ink">{order.orderNumber}</p>
           {order.activeOrdersCount > 1 && (
-            <span className="text-[10px] font-semibold px-1.5 py-0.2 rounded-full bg-brand-primary/20 text-brand-primary shrink-0">
-              +{order.activeOrdersCount - 1} more
-            </span>
+            <p className="text-xs text-ink-muted">
+              {order.activeOrdersCount - 1} more order{order.activeOrdersCount - 1 === 1 ? '' : 's'} in progress
+            </p>
           )}
         </div>
-        <span
-          className={`text-[10px] font-bold px-2 py-0.5 rounded-full border shrink-0 ${badge.className}`}
-        >
-          {badge.label}
-        </span>
-      </div>
+        <StatusLabel status={order.status} fulfillmentType={order.fulfillmentType} />
+      </header>
 
-      {/* Items Section */}
-      <div className="p-3 space-y-2">
-        <div className="space-y-1.5 max-h-48 overflow-y-auto pr-1">
-          {order.items.map((item, idx) => (
-            <div
-              key={item.id || idx}
-              className="p-1.5 rounded-lg bg-slate-50/80 border border-slate-100 flex items-start justify-between gap-2"
-            >
-              <div className="min-w-0 flex-1">
-                <div className="flex items-baseline gap-1.5 font-semibold text-slate-900 text-xs">
-                  <span className="text-brand-primary font-bold">{item.quantity}x</span>
-                  <span className="truncate">{item.name}</span>
-                </div>
-                {item.variantName && (
-                  <p className="text-[10px] text-slate-500 font-medium">
-                    Variant: {item.variantName}
-                  </p>
-                )}
-                {item.addOns && item.addOns.length > 0 && (
-                  <p className="text-[10px] text-slate-400">
-                    Add-ons:{' '}
-                    {item.addOns
-                      .map((a) => (typeof a === 'string' ? a : a.name))
-                      .join(', ')}
-                  </p>
-                )}
-                {item.specialInstructions && (
-                  <p className="text-[10px] text-amber-700 italic">
-                    Note: {item.specialInstructions}
-                  </p>
-                )}
-              </div>
-              <span className="font-semibold text-slate-800 shrink-0 text-xs">
-                {formatPKR(item.lineTotal)}
-              </span>
+      <ul className="mt-3 divide-y divide-line border-y border-line">
+        {order.items.map((item, idx) => (
+          <li key={item.id || idx} className="flex items-start justify-between gap-3 py-2">
+            <div className="min-w-0">
+              <p className="text-ink">
+                <span className="mr-2 tabular-nums text-ink-muted">{item.quantity}×</span>
+                {item.name}
+              </p>
+              {item.variantName && <p className="text-xs text-ink-muted">{item.variantName}</p>}
+              {item.addOns && item.addOns.length > 0 && (
+                <p className="text-xs text-ink-muted">
+                  With {item.addOns.map((a) => (typeof a === 'string' ? a : a.name)).join(', ')}
+                </p>
+              )}
+              {item.specialInstructions && <p className="text-xs text-warning">Note: {item.specialInstructions}</p>}
             </div>
-          ))}
-        </div>
+            <span className="shrink-0 tabular-nums text-ink">{formatPKR(item.lineTotal)}</span>
+          </li>
+        ))}
+      </ul>
 
-        {/* Pricing Summary */}
-        <div className="pt-2 border-t border-slate-100 space-y-1 text-[11px] text-slate-600">
+      <dl className="mt-3 space-y-1 text-ink-muted">
+        <div className="flex justify-between">
+          <dt>Subtotal</dt>
+          <dd className="tabular-nums text-ink">{formatPKR(order.subtotal)}</dd>
+        </div>
+        {order.deliveryFee > 0 && (
           <div className="flex justify-between">
-            <span>Subtotal</span>
-            <span className="font-medium text-slate-800">{formatPKR(order.subtotal)}</span>
-          </div>
-          {order.deliveryFee > 0 && (
-            <div className="flex justify-between">
-              <span>Delivery Fee</span>
-              <span className="font-medium text-slate-800">{formatPKR(order.deliveryFee)}</span>
-            </div>
-          )}
-          {order.discount > 0 && (
-            <div className="flex justify-between text-emerald-600 font-medium">
-              <span>Discount</span>
-              <span>-{formatPKR(order.discount)}</span>
-            </div>
-          )}
-          <div className="flex justify-between pt-1 border-t border-slate-200/80 font-bold text-xs text-slate-900">
-            <span>Total</span>
-            <span className="text-brand-primary font-bold text-sm">
-              {formatPKR(order.total)}
-            </span>
-          </div>
-        </div>
-
-        {/* Fulfillment & Payment Details */}
-        <div className="pt-2 border-t border-slate-100 grid grid-cols-2 gap-2 text-[10px] text-slate-500">
-          <div className="flex items-center gap-1">
-            <CreditCard className="w-3 h-3 text-slate-400 shrink-0" />
-            <span className="truncate">
-              {order.paymentMethod.toUpperCase()} •{' '}
-              <span
-                className={
-                  order.paymentStatus === 'paid'
-                    ? 'text-emerald-600 font-semibold'
-                    : 'text-amber-600 font-semibold'
-                }
-              >
-                {order.paymentStatus}
-              </span>
-            </span>
-          </div>
-          <div className="flex items-center gap-1">
-            <Truck className="w-3 h-3 text-slate-400 shrink-0" />
-            <span className="truncate capitalize">{order.fulfillmentType}</span>
-          </div>
-        </div>
-
-        {order.deliveryAddress && (
-          <div className="text-[10px] text-slate-500 flex items-start gap-1">
-            <MapPin className="w-3 h-3 text-slate-400 shrink-0 mt-0.5" />
-            <span className="line-clamp-2">{order.deliveryAddress}</span>
+            <dt>Delivery fee</dt>
+            <dd className="tabular-nums text-ink">{formatPKR(order.deliveryFee)}</dd>
           </div>
         )}
+        {order.discount > 0 && (
+          <div className="flex justify-between">
+            <dt>Discount</dt>
+            <dd className="tabular-nums text-success">-{formatPKR(order.discount)}</dd>
+          </div>
+        )}
+        <div className="flex justify-between border-t border-line pt-2 font-semibold text-ink">
+          <dt>Total</dt>
+          <dd className="tabular-nums">{formatPKR(order.total)}</dd>
+        </div>
+      </dl>
 
-        {/* Action Button */}
-        <Button
-          size="sm"
-          variant="outline"
-          onClick={() => onViewOrder(order.id || order.orderNumber)}
-          className="w-full h-8 text-xs font-semibold border-brand-primary/40 text-brand-primary hover:bg-brand-primary/10 rounded-lg mt-2 flex items-center justify-center gap-1"
-        >
-          <span>View Order Details</span>
-          <ChevronRight className="w-3.5 h-3.5" />
-        </Button>
-      </div>
-    </div>
+      <p className="mt-3 text-ink-muted">
+        {fulfilmentWords(order.fulfillmentType)} · {paymentWords(order)} ·{' '}
+        <span className={paid ? 'text-success' : 'text-warning'}>{paid ? 'Paid' : 'Not paid yet'}</span>
+      </p>
+
+      {order.deliveryAddress && (
+        <p className="mt-1 flex items-start gap-1.5 text-ink-muted">
+          <MapPin className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+          <span className="line-clamp-2">{order.deliveryAddress}</span>
+        </p>
+      )}
+
+      <Button
+        size="sm"
+        variant="outline"
+        onClick={() => onViewOrder(order.id || order.orderNumber)}
+        className="mt-3 w-full"
+      >
+        Open order
+      </Button>
+    </article>
   );
 };

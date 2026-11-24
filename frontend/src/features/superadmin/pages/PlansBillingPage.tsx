@@ -65,10 +65,10 @@ export function PlansBillingPage() {
       />
 
       {plansList.length === 0 && !isLoading ? (
-        <div className="bg-white rounded-2xl border border-slate-200/80 p-8 shadow-xs text-center space-y-3">
-          <AlertCircle className="w-8 h-8 text-amber-500 mx-auto" />
-          <h3 className="text-base font-bold text-slate-900">No billing plans configured</h3>
-          <p className="text-xs text-slate-500 max-w-md mx-auto">
+        <div className="bg-paper rounded-2xl border border-line p-8 text-center space-y-3">
+          <AlertCircle className="w-8 h-8 text-warning mx-auto" />
+          <h3 className="text-base font-bold text-ink">No billing plans configured</h3>
+          <p className="text-xs text-ink-muted max-w-md mx-auto">
             There are currently no platform subscription tiers active. Configure canonical subscription plans in system settings.
           </p>
         </div>
@@ -77,37 +77,37 @@ export function PlansBillingPage() {
         {plansList.map((plan: any) => (
           <div
             key={plan.id}
-            className={`bg-white rounded-2xl border p-5 shadow-[0_1px_3px_rgba(0,0,0,0.02)] space-y-4 relative ${
-              plan.name === 'Pro' ? 'border-[#16A34A] ring-1 ring-[#16A34A]/40' : 'border-slate-200/80'
+            className={`bg-paper rounded-2xl border p-5 shadow-[0_1px_3px_rgba(0,0,0,0.02)] space-y-4 relative ${
+              plan.name === 'Pro' ? 'border-accent ring-1 ring-accent/40' : 'border-line'
             }`}
           >
             {plan.name === 'Pro' && (
-              <span className="absolute -top-3 right-4 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-[#16A34A] text-white uppercase tracking-wider shadow-xs">
+              <span className="absolute -top-3 right-4 px-2.5 py-0.5 rounded-full text-xs font-bold bg-accent text-white">
                 Most Popular
               </span>
             )}
 
             <div>
               <div className="flex items-center justify-between">
-                <h3 className="text-lg font-bold text-slate-900">{plan.name}</h3>
-                <span className="text-xs font-semibold px-2 py-0.5 rounded-lg bg-slate-100 text-slate-700 border border-slate-200">
+                <h3 className="text-lg font-bold text-ink">{plan.name}</h3>
+                <span className="text-xs font-semibold px-2 py-0.5 rounded-lg bg-counter text-ink border border-line">
                   {plan.activeSubscribers ?? plan.activeBusinesses ?? 0} Stores
                 </span>
               </div>
-              <p className="text-xs text-slate-500 mt-1">{plan.description || `${plan.name} Tier`}</p>
+              <p className="text-xs text-ink-muted mt-1">{plan.description || `${plan.name} Tier`}</p>
             </div>
 
-            <div className="pt-2 border-t border-slate-100 flex items-center justify-between">
+            <div className="pt-2 border-t border-line flex items-center justify-between">
               <div>
-                <div className="text-2xl font-bold text-slate-900">
+                <div className="text-2xl font-bold text-ink">
                   Rs. {(plan.price_monthly ?? plan.priceMonthly ?? plan.price ?? 0).toLocaleString()}{' '}
-                  <span className="text-xs font-normal text-slate-500">/ mo</span>
+                  <span className="text-xs font-normal text-ink-muted">/ mo</span>
                 </div>
-                <p className="text-[11px] text-slate-500 mt-0.5">
+                <p className="text-xs text-ink-muted mt-0.5">
                   Up to {plan.maxStaffUsers || 1} staff seats
                 </p>
               </div>
-              <span className="inline-flex items-center rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-semibold text-slate-500">
+              <span className="inline-flex items-center rounded-lg border border-line bg-counter px-2.5 py-1 text-xs font-semibold text-ink-muted">
                 Read-only
               </span>
             </div>
@@ -117,45 +117,45 @@ export function PlansBillingPage() {
       )}
 
       {/* Feature Entitlement Matrix Table */}
-      <div className="bg-white rounded-2xl border border-slate-200/80 p-5 shadow-[0_1px_3px_rgba(0,0,0,0.02)] space-y-4">
-        <h2 className="text-base font-bold text-slate-900">Feature Entitlement Matrix</h2>
+      <div className="bg-paper rounded-2xl border border-line p-5 shadow-[0_1px_3px_rgba(0,0,0,0.02)] space-y-4">
+        <h2 className="text-base font-bold text-ink">Feature Entitlement Matrix</h2>
         <div className="overflow-x-auto">
           <table className="w-full text-left text-xs">
             <thead>
-              <tr className="border-b border-slate-200/80 text-[11px] font-bold uppercase text-slate-400 bg-slate-50/70">
+              <tr className="border-b border-line text-xs font-bold text-ink-subtle bg-counter">
                 <th className="py-3 px-4">Feature Name</th>
                 <th className="py-3 px-4">Starter Plan</th>
-                <th className="py-3 px-4 font-bold text-[#16A34A]">Pro Plan</th>
+                <th className="py-3 px-4 font-bold text-accent">Pro Plan</th>
                 <th className="py-3 px-4">Business Plan</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-100">
+            <tbody className="divide-y divide-line">
               {MOCK_PLAN_FEATURES.map((pf) => (
-                <tr key={pf.featureKey} className="hover:bg-slate-50/50 transition-colors">
-                  <td className="py-3 px-4 font-semibold text-slate-900">{pf.featureName}</td>
+                <tr key={pf.featureKey} className="hover:bg-counter transition-colors">
+                  <td className="py-3 px-4 font-semibold text-ink">{pf.featureName}</td>
 
                   {/* Starter */}
-                  <td className="py-3 px-4 text-slate-500">
+                  <td className="py-3 px-4 text-ink-muted">
                     {typeof pf.starter === 'boolean' ? (
-                      pf.starter ? <CheckCircle2 className="w-4 h-4 text-emerald-600" /> : <XCircle className="w-4 h-4 text-slate-300" />
+                      pf.starter ? <CheckCircle2 className="w-4 h-4 text-accent-strong" /> : <XCircle className="w-4 h-4 text-ink-subtle" />
                     ) : (
                       <span>{pf.starter}</span>
                     )}
                   </td>
 
                   {/* Pro */}
-                  <td className="py-3 px-4 font-semibold text-slate-900">
+                  <td className="py-3 px-4 font-semibold text-ink">
                     {typeof pf.pro === 'boolean' ? (
-                      pf.pro ? <CheckCircle2 className="w-4 h-4 text-emerald-600" /> : <XCircle className="w-4 h-4 text-slate-300" />
+                      pf.pro ? <CheckCircle2 className="w-4 h-4 text-accent-strong" /> : <XCircle className="w-4 h-4 text-ink-subtle" />
                     ) : (
                       <span>{pf.pro}</span>
                     )}
                   </td>
 
                   {/* Business */}
-                  <td className="py-3 px-4 font-semibold text-slate-900">
+                  <td className="py-3 px-4 font-semibold text-ink">
                     {typeof pf.business === 'boolean' ? (
-                      pf.business ? <CheckCircle2 className="w-4 h-4 text-emerald-600" /> : <XCircle className="w-4 h-4 text-slate-300" />
+                      pf.business ? <CheckCircle2 className="w-4 h-4 text-accent-strong" /> : <XCircle className="w-4 h-4 text-ink-subtle" />
                     ) : (
                       <span>{pf.business}</span>
                     )}
@@ -170,14 +170,14 @@ export function PlansBillingPage() {
       {/* Subscriptions Table */}
       <div className="space-y-3">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <h2 className="text-base font-bold text-slate-900">Active Business Subscriptions</h2>
-          <div className="flex items-center gap-1.5 bg-white border border-slate-200 rounded-xl p-1 text-xs">
+          <h2 className="text-base font-bold text-ink">Active Business Subscriptions</h2>
+          <div className="flex items-center gap-1.5 bg-paper border border-line rounded-xl p-1 text-xs">
             {(['all', 'active', 'trial', 'expired', 'cancelled'] as const).map((st) => (
               <button
                 key={st}
                 onClick={() => setSelectedSubStatus(st)}
                 className={`px-2.5 py-1 rounded-lg capitalize font-semibold transition-colors ${
-                  selectedSubStatus === st ? 'bg-slate-900 text-white' : 'text-slate-500 hover:text-slate-900'
+                  selectedSubStatus === st ? 'bg-ink text-white' : 'text-ink-muted hover:text-ink'
                 }`}
               >
                 {st}
@@ -195,28 +195,28 @@ export function PlansBillingPage() {
           onPageChange={setCurrentPage}
         >
           {filteredSubscriptions.map((sub) => (
-            <tr key={sub.id} className="hover:bg-slate-50/60 transition-colors">
-              <td className="px-4 py-3 font-semibold text-slate-900">
+            <tr key={sub.id} className="hover:bg-counter transition-colors">
+              <td className="px-4 py-3 font-semibold text-ink">
                 <div
                   onClick={() => navigate(`/admin/businesses/${sub.businessId}`)}
-                  className="hover:text-[#16A34A] cursor-pointer font-bold flex items-center gap-2"
+                  className="hover:text-accent cursor-pointer font-bold flex items-center gap-2"
                 >
                   <span>{sub.businessName}</span>
                   <BusinessTypeBadge type={sub.businessType} />
                 </div>
               </td>
-              <td className="px-4 py-3 font-bold text-purple-700">{sub.plan} Plan</td>
-              <td className="px-4 py-3 font-bold text-slate-900">Rs. {sub.amount.toLocaleString()} / mo</td>
+              <td className="px-4 py-3 font-bold text-ink">{sub.plan} Plan</td>
+              <td className="px-4 py-3 font-bold text-ink">Rs. {sub.amount.toLocaleString()} / mo</td>
               <td className="px-4 py-3">
                 <StatusBadge status={sub.status} />
               </td>
               <td className="px-4 py-3">
                 <StatusBadge status={sub.paymentStatus} />
               </td>
-              <td className="px-4 py-3 text-slate-500">{sub.startedAt}</td>
-              <td className="px-4 py-3 text-slate-900 font-semibold">{sub.nextBillingAt}</td>
+              <td className="px-4 py-3 text-ink-muted">{sub.startedAt}</td>
+              <td className="px-4 py-3 text-ink font-semibold">{sub.nextBillingAt}</td>
               <td className="px-4 py-3">
-                <span className="inline-flex items-center rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-semibold text-slate-500">
+                <span className="inline-flex items-center rounded-lg border border-line bg-counter px-2.5 py-1 text-xs font-semibold text-ink-muted">
                   Disabled
                 </span>
               </td>

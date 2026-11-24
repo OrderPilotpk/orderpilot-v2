@@ -65,16 +65,16 @@ export function PaygRestaurants() {
   const rows = list.data?.data ?? [];
   const hint = COHORT_OPTIONS.find((o) => o.value === cohort)?.hint;
   const filtered = Boolean(urlSearch || cohort !== 'all');
-  const select = 'h-9 rounded-lg border border-slate-200 bg-white px-2 text-sm text-slate-700';
+  const select = 'h-9 rounded-lg border border-line bg-paper px-2 text-sm text-ink';
 
   return (
     <div className="space-y-4" data-testid="payg-restaurants">
-      <div className="flex flex-wrap items-center gap-2 rounded-xl border border-slate-200 bg-white p-3">
+      <div className="flex flex-wrap items-center gap-2 rounded-xl border border-line bg-paper p-3">
         <div className="relative min-w-52 flex-1">
-          <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" aria-hidden="true" />
+          <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-ink-subtle" aria-hidden="true" />
           <input
             type="search" value={typed} onChange={(e) => setTyped(e.target.value)} maxLength={100} placeholder="Search restaurant name"
-            aria-label="Search restaurants" className="h-9 w-full rounded-lg border border-slate-200 bg-white pl-9 pr-3 text-sm" data-testid="payg-search"
+            aria-label="Search restaurants" className="min-h-11 sm:min-h-0 sm:h-9 w-full rounded-lg border border-line bg-paper pl-9 pr-3 text-sm" data-testid="payg-search"
           />
         </div>
         <select aria-label="Show" value={cohort} onChange={(e) => update({ pcohort: e.target.value === 'all' ? null : e.target.value, ppage: null })} className={select} data-testid="payg-cohort">
@@ -86,20 +86,20 @@ export function PaygRestaurants() {
         <select aria-label="Sort by" value={sort} onChange={(e) => update({ psort: e.target.value === 'name' ? null : e.target.value, ppage: null })} className={select} data-testid="payg-sort">
           {SORTS.map((s) => <option key={s.value} value={s.value}>Sort: {s.label}</option>)}
         </select>
-        <button type="button" onClick={() => update({ pdir: direction === 'asc' ? 'desc' : null, ppage: null })} className="h-9 rounded-lg border border-slate-200 px-3 text-xs font-medium text-slate-700" aria-label={`Sort direction: ${direction === 'asc' ? 'ascending' : 'descending'}`} data-testid="payg-direction">
+        <button type="button" onClick={() => update({ pdir: direction === 'asc' ? 'desc' : null, ppage: null })} className="min-h-11 sm:min-h-0 sm:h-9 rounded-lg border border-line px-3 text-xs font-medium text-ink" aria-label={`Sort direction: ${direction === 'asc' ? 'ascending' : 'descending'}`} data-testid="payg-direction">
           {direction === 'asc' ? 'Ascending ↑' : 'Descending ↓'}
         </button>
         {filtered && (
-          <button type="button" onClick={() => { setTyped(''); update({ pq: null, pcohort: null, ppage: null }); }} className="h-9 rounded-lg px-3 text-xs font-medium text-slate-600 hover:bg-slate-100" data-testid="payg-clear-filters">Clear filters</button>
+          <button type="button" onClick={() => { setTyped(''); update({ pq: null, pcohort: null, ppage: null }); }} className="min-h-11 sm:min-h-0 sm:h-9 rounded-lg px-3 text-xs font-medium text-ink-muted hover:bg-counter" data-testid="payg-clear-filters">Clear filters</button>
         )}
       </div>
-      {hint && cohort !== 'all' && <p className="text-xs text-slate-500" data-testid="cohort-hint">{hint}</p>}
+      {hint && cohort !== 'all' && <p className="text-xs text-ink-muted" data-testid="cohort-hint">{hint}</p>}
 
       {list.isLoading ? <LoadingBlock label="Loading restaurants…" />
         : list.isError ? <ErrorBox message="The restaurant list could not be loaded." onRetry={() => list.refetch()} />
           : rows.length === 0 ? <Empty testId="payg-empty">{filtered ? 'No pay-as-you-go restaurant matches these filters.' : 'No restaurant is on pay-as-you-go yet.'}</Empty>
             : (
-              <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
+              <div className="overflow-x-auto rounded-xl border border-line bg-paper">
                 <table className={directoryTableClass} data-testid="payg-table">
                   <caption className="sr-only">Pay-as-you-go restaurants</caption>
                   <thead className={directoryHeadClass}>
@@ -116,34 +116,34 @@ export function PaygRestaurants() {
                       return (
                         <tr key={row.id} className={directoryRowClass} onClick={open} data-testid="payg-row" data-id={row.id}>
                           <td data-label="Restaurant" className={directoryCellClass}>
-                            <button type="button" className="text-left font-semibold text-slate-900 hover:text-emerald-700 hover:underline" onClick={(e) => { e.stopPropagation(); open(); }} aria-label={`Open ${row.name}`}>{row.name}</button>
-                            <div className="font-mono text-[11px] text-slate-400">{row.slug}</div>
+                            <button type="button" className="text-left font-semibold text-ink hover:text-accent-strong hover:underline" onClick={(e) => { e.stopPropagation(); open(); }} aria-label={`Open ${row.name}`}>{row.name}</button>
+                            <div className="font-mono text-xs text-ink-subtle">{row.slug}</div>
                           </td>
                           <td data-label="Billing model" className={directoryCellClass}><Pill tone="info">Pay-as-you-go</Pill></td>
-                          <td data-label="Trial and status" className={`${directoryCellClass} text-slate-700`}>
+                          <td data-label="Trial and status" className={`${directoryCellClass} text-ink`}>
                             <div>{trialText(row.trial, row.timezone)}</div>
                             <div className="mt-1 flex flex-wrap gap-1">
                               {!row.is_active && <Pill tone="danger">Suspended</Pill>}
                               {row.approval_status !== 'approved' && <Pill tone="warn">{row.approval_status}</Pill>}
                             </div>
                           </td>
-                          <td data-label="Commission now" className={`${directoryCellClass} text-slate-800`}>{rateText(row)}</td>
+                          <td data-label="Commission now" className={`${directoryCellClass} text-ink`}>{rateText(row)}</td>
                           <td data-label="Wallet" className={`${directoryCellClass} tabular-nums`}>
-                            <div className="font-semibold text-slate-900" data-testid="row-balance">{formatPkrMinor(row.wallet.balance_minor)}</div>
-                            {row.wallet.reserved_minor > 0 && <div className="text-xs text-slate-500">{formatPkrMinor(row.wallet.reserved_minor)} held</div>}
+                            <div className="font-semibold text-ink" data-testid="row-balance">{formatPkrMinor(row.wallet.balance_minor)}</div>
+                            {row.wallet.reserved_minor > 0 && <div className="text-xs text-ink-muted">{formatPkrMinor(row.wallet.reserved_minor)} held</div>}
                             {row.wallet.available_minor < 0 && <div className="text-xs font-semibold text-rose-700" data-testid="row-available">{formatPkrMinor(row.wallet.available_minor)} available</div>}
-                            {row.pending_topups.count > 0 && <div className="text-xs text-amber-700">{row.pending_topups.count} top-up{row.pending_topups.count === 1 ? '' : 's'} to review ({formatPkrMinor(row.pending_topups.total_minor)})</div>}
+                            {row.pending_topups.count > 0 && <div className="text-xs text-warning">{row.pending_topups.count} top-up{row.pending_topups.count === 1 ? '' : 's'} to review ({formatPkrMinor(row.pending_topups.total_minor)})</div>}
                           </td>
                           <td data-label="Needs attention" className={directoryCellClass}>
                             <div className="flex flex-wrap gap-1">
                               {problems.map((a) => <Pill key={a} tone={anomalyInfo(a).tone} title={anomalyInfo(a).explain}>{anomalyInfo(a).label}</Pill>)}
                               {row.incident && <Pill tone={incidentStatusInfo(row.incident.status).tone}>Incident: {incidentStatusInfo(row.incident.status).label}</Pill>}
                               {showAccess && <Pill tone={access.tone} title={access.note ?? undefined}>Access {access.label.toLowerCase()}</Pill>}
-                              {problems.length === 0 && !row.incident && !showAccess && <span className="text-slate-300">—</span>}
+                              {problems.length === 0 && !row.incident && !showAccess && <span className="text-ink-subtle">—</span>}
                             </div>
                           </td>
                           <td data-label="" className={`${directoryCellClass} xl:text-right`}>
-                            <button type="button" onClick={(e) => { e.stopPropagation(); open(); }} className="h-8 rounded-lg border border-slate-200 px-3 text-xs font-medium text-slate-700 hover:bg-slate-50" aria-label={`Open ${row.name} profile`}>Open</button>
+                            <button type="button" onClick={(e) => { e.stopPropagation(); open(); }} className="min-h-11 sm:min-h-0 sm:h-8 rounded-lg border border-line px-3 text-xs font-medium text-ink hover:bg-counter" aria-label={`Open ${row.name} profile`}>Open</button>
                           </td>
                         </tr>
                       );

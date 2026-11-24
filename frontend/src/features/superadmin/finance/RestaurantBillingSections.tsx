@@ -102,18 +102,18 @@ export function DetailOrdersTab({
     <div className="space-y-4">
       <div className="flex flex-wrap items-center gap-2">
         <div className="relative min-w-44 flex-1">
-          <Search className="absolute left-3 top-2.5 h-3.5 w-3.5 text-slate-400" />
+          <Search className="absolute left-3 top-2.5 h-3.5 w-3.5 text-ink-subtle" />
           <Input
             value={search}
             onChange={(e) => { setSearch(e.target.value); setPage(1); }}
             placeholder="Search order number..."
-            className="pl-8 h-8 text-xs"
+            className="pl-8 min-h-11 sm:min-h-0 sm:h-8 text-xs"
           />
         </div>
         <select
           value={status}
           onChange={(e) => { setStatus(e.target.value); setPage(1); }}
-          className="h-8 rounded-lg border border-slate-200 bg-white px-2.5 text-xs text-slate-700"
+          className="min-h-11 sm:min-h-0 sm:h-8 rounded-lg border border-line bg-paper px-2.5 text-xs text-ink"
         >
           <option value="">All statuses</option>
           <option value="charged">Charged</option>
@@ -123,7 +123,7 @@ export function DetailOrdersTab({
         <select
           value={source}
           onChange={(e) => { setSource(e.target.value); setPage(1); }}
-          className="h-8 rounded-lg border border-slate-200 bg-white px-2.5 text-xs text-slate-700"
+          className="min-h-11 sm:min-h-0 sm:h-8 rounded-lg border border-line bg-paper px-2.5 text-xs text-ink"
         >
           <option value="">All sources</option>
           <option value="web">Web</option>
@@ -134,9 +134,9 @@ export function DetailOrdersTab({
         </select>
       </div>
 
-      <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
+      <div className="overflow-x-auto rounded-xl border border-line bg-paper">
         <table className="w-full text-left text-xs">
-          <thead className="bg-slate-50 text-slate-500 font-semibold border-b border-slate-200">
+          <thead className="bg-counter text-ink-muted font-semibold border-b border-line">
             <tr>
               <th className="p-3">Order Number</th>
               <th className="p-3">Source</th>
@@ -147,35 +147,35 @@ export function DetailOrdersTab({
               <th className="p-3 text-right">Action</th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-slate-100">
+          <tbody className="divide-y divide-line">
             {ordersQuery.isLoading ? (
               <tr>
-                <td colSpan={7} className="p-8 text-center text-slate-500">
+                <td colSpan={7} className="p-8 text-center text-ink-muted">
                   <Loader2 className="mx-auto h-5 w-5 animate-spin" />
                 </td>
               </tr>
             ) : orders.length === 0 ? (
               <tr>
-                <td colSpan={7} className="p-8 text-center text-slate-500">
+                <td colSpan={7} className="p-8 text-center text-ink-muted">
                   No orders found.
                 </td>
               </tr>
             ) : (
               orders.map((order) => (
-                <tr key={order.id} className="hover:bg-slate-50/80">
-                  <td className="p-3 font-semibold text-slate-900">
+                <tr key={order.id} className="hover:bg-counter">
+                  <td className="p-3 font-semibold text-ink">
                     {order.order_number}
-                    <div className="text-[10px] font-normal text-slate-400">
+                    <div className="text-xs font-normal text-ink-subtle">
                       {order.date ? new Date(order.date).toLocaleDateString() : '—'}
                     </div>
                   </td>
-                  <td className="p-3 text-slate-600 capitalize">{order.source_label}</td>
-                  <td className="p-3 font-medium text-slate-900">{order.eligible_value.formatted}</td>
-                  <td className="p-3 text-slate-600">{order.applied_rate?.percent || '—'}</td>
-                  <td className="p-3 font-semibold text-slate-900">
+                  <td className="p-3 text-ink-muted capitalize">{order.source_label}</td>
+                  <td className="p-3 font-medium text-ink">{order.eligible_value.formatted}</td>
+                  <td className="p-3 text-ink-muted">{order.applied_rate?.percent || '—'}</td>
+                  <td className="p-3 font-semibold text-ink">
                     {order.fee.formatted}
                     {onFreeTrial && order.fee.minor === 0 && (
-                      <div className="text-[10px] font-medium text-sky-600" data-testid="order-free-trial-tag">Free trial: no fee</div>
+                      <div className="text-xs font-medium text-sky-600" data-testid="order-free-trial-tag">Free trial: no fee</div>
                     )}
                   </td>
                   <td className="p-3">
@@ -183,10 +183,10 @@ export function DetailOrdersTab({
                       variant="outline"
                       className={
                         order.billing_status === 'charged'
-                          ? 'border-emerald-300 bg-emerald-50 text-emerald-700'
+                          ? 'border-accent/30 bg-accent-soft text-accent-strong'
                           : order.billing_status === 'excluded'
-                          ? 'border-slate-200 bg-slate-100 text-slate-600'
-                          : 'border-amber-300 bg-amber-50 text-amber-700'
+                          ? 'border-line bg-counter text-ink-muted'
+                          : 'border-warning/30 bg-warning-soft text-warning'
                       }
                     >
                       {order.billing_status}
@@ -198,7 +198,7 @@ export function DetailOrdersTab({
                       size="sm"
                       variant="ghost"
                       onClick={() => onSelectOrder(order.id)}
-                      className="h-7 px-2 text-xs"
+                      className="min-h-11 sm:min-h-0 sm:h-7 px-2 text-xs"
                     >
                       <Eye className="h-3.5 w-3.5 mr-1" /> View
                     </Button>
@@ -211,7 +211,7 @@ export function DetailOrdersTab({
       </div>
 
       {meta && meta.last_page > 1 && (
-        <div className="flex items-center justify-between text-xs text-slate-500 pt-2">
+        <div className="flex items-center justify-between text-xs text-ink-muted pt-2">
           <span>Page {meta.current_page} of {meta.last_page} ({meta.total} orders)</span>
           <div className="flex gap-1">
             <Button
@@ -220,7 +220,7 @@ export function DetailOrdersTab({
               variant="outline"
               disabled={page <= 1}
               onClick={() => setPage(page - 1)}
-              className="h-7 text-xs"
+              className="min-h-11 sm:min-h-0 sm:h-7 text-xs"
             >
               Previous
             </Button>
@@ -230,7 +230,7 @@ export function DetailOrdersTab({
               variant="outline"
               disabled={page >= meta.last_page}
               onClick={() => setPage(page + 1)}
-              className="h-7 text-xs"
+              className="min-h-11 sm:min-h-0 sm:h-7 text-xs"
             >
               Next
             </Button>
@@ -431,16 +431,16 @@ export function DetailSettingsTab({
       )}
 
       {/* 1. Billing Status Section */}
-      <div className="rounded-xl border border-slate-200 bg-white p-5">
+      <div className="rounded-xl border border-line bg-paper p-5">
         <div className="flex items-center justify-between">
           <div>
-            <h4 className="text-sm font-semibold text-slate-900">Billing Status</h4>
-            <p className="text-xs text-slate-500">Control commercial charging and statement generation for this restaurant.</p>
+            <h4 className="text-sm font-semibold text-ink">Billing Status</h4>
+            <p className="text-xs text-ink-muted">Control commercial charging and statement generation for this restaurant.</p>
           </div>
           <div className="flex items-center gap-3">
             <Badge
               variant={billing_status === 'active' ? 'outline' : 'secondary'}
-              className={billing_status === 'active' ? 'border-emerald-300 bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-600'}
+              className={billing_status === 'active' ? 'border-accent/30 bg-accent-soft text-accent-strong' : 'bg-counter text-ink-muted'}
             >
               {billing_status === 'active' ? 'Active' : 'Paused'}
             </Badge>
@@ -458,11 +458,11 @@ export function DetailSettingsTab({
       </div>
 
       {/* 2. Fee Rate Management Section */}
-      <div className="rounded-xl border border-slate-200 bg-white p-5">
-        <div className="flex items-center justify-between border-b border-slate-100 pb-4">
+      <div className="rounded-xl border border-line bg-paper p-5">
+        <div className="flex items-center justify-between border-b border-line pb-4">
           <div>
-            <h4 className="text-sm font-semibold text-slate-900">Fee Rate</h4>
-            <p className="text-xs text-slate-500">OrderPilot commission percentage on billable completed orders.</p>
+            <h4 className="text-sm font-semibold text-ink">Fee Rate</h4>
+            <p className="text-xs text-ink-muted">OrderPilot commission percentage on billable completed orders.</p>
           </div>
           <Button
             type="button"
@@ -477,15 +477,15 @@ export function DetailSettingsTab({
         </div>
 
         <div className="mt-4 grid grid-cols-2 gap-4 text-xs">
-          <div className="rounded-lg bg-slate-50 p-3">
-            <span className="text-slate-500 uppercase tracking-wider font-medium">Current Rate</span>
-            <div className="mt-1 text-lg font-bold text-slate-900">
+          <div className="rounded-lg bg-counter p-3">
+            <span className="text-ink-muted uppercase tracking-wider font-medium">Current Rate</span>
+            <div className="mt-1 text-lg font-bold text-ink">
               {currentPricing ? currentPricing.percent : 'Not configured'}
             </div>
           </div>
-          <div className="rounded-lg bg-slate-50 p-3">
-            <span className="text-slate-500 uppercase tracking-wider font-medium">Active Version</span>
-            <div className="mt-1 text-lg font-bold text-slate-900">
+          <div className="rounded-lg bg-counter p-3">
+            <span className="text-ink-muted uppercase tracking-wider font-medium">Active Version</span>
+            <div className="mt-1 text-lg font-bold text-ink">
               {currentPricing ? `v${currentPricing.version}` : 'None'}
             </div>
           </div>
@@ -494,13 +494,13 @@ export function DetailSettingsTab({
 
       {/* 3. Fee Rate History (Pricing Versions) */}
       {!omitHistory && (
-      <div className="rounded-xl border border-slate-200 bg-white p-5">
-        <h4 className="text-sm font-semibold text-slate-900">Fee Rate History</h4>
-        <p className="text-xs text-slate-500 mb-4">Historical audit record of all pricing policies applied to this restaurant.</p>
+      <div className="rounded-xl border border-line bg-paper p-5">
+        <h4 className="text-sm font-semibold text-ink">Fee Rate History</h4>
+        <p className="text-xs text-ink-muted mb-4">Historical audit record of all pricing policies applied to this restaurant.</p>
 
-        <div className="overflow-x-auto rounded-lg border border-slate-200">
+        <div className="overflow-x-auto rounded-lg border border-line">
           <table className="w-full text-left text-xs">
-            <thead className="bg-slate-50 text-slate-500 font-semibold border-b border-slate-200">
+            <thead className="bg-counter text-ink-muted font-semibold border-b border-line">
               <tr>
                 <th className="p-2.5">Version</th>
                 <th className="p-2.5">Fee Rate</th>
@@ -509,34 +509,34 @@ export function DetailSettingsTab({
                 <th className="p-2.5">Status</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-100">
+            <tbody className="divide-y divide-line">
               {pricing_versions.length === 0 ? (
                 <tr>
-                  <td colSpan={5} className="p-4 text-center text-slate-500">No pricing versions recorded.</td>
+                  <td colSpan={5} className="p-4 text-center text-ink-muted">No pricing versions recorded.</td>
                 </tr>
               ) : (
                 pricing_versions.map((ver) => {
                   const isCurrent = currentPricing?.id === ver.id;
                   const isScheduled = !isCurrent && new Date(ver.effective_from).getTime() > Date.now();
                   return (
-                    <tr key={ver.id} className="hover:bg-slate-50/80">
-                      <td className="p-2.5 font-bold text-slate-900">v{ver.version}</td>
-                      <td className="p-2.5 font-semibold text-emerald-700">{ver.percent}</td>
-                      <td className="p-2.5 text-slate-600">{new Date(ver.effective_from).toLocaleDateString()}</td>
-                      <td className="p-2.5 text-slate-600">
+                    <tr key={ver.id} className="hover:bg-counter">
+                      <td className="p-2.5 font-bold text-ink">v{ver.version}</td>
+                      <td className="p-2.5 font-semibold text-accent-strong">{ver.percent}</td>
+                      <td className="p-2.5 text-ink-muted">{new Date(ver.effective_from).toLocaleDateString()}</td>
+                      <td className="p-2.5 text-ink-muted">
                         {ver.effective_until ? new Date(ver.effective_until).toLocaleDateString() : isScheduled ? 'Until superseded' : 'Present (Current)'}
                       </td>
                       <td className="p-2.5">
                         {isCurrent ? (
-                          <Badge variant="outline" className="border-emerald-300 bg-emerald-50 text-emerald-700 text-[10px]">
+                          <Badge variant="outline" className="border-accent/30 bg-accent-soft text-accent-strong text-xs">
                             Current
                           </Badge>
                         ) : isScheduled ? (
-                          <Badge variant="outline" className="border-blue-300 bg-blue-50 text-blue-700 text-[10px]">
+                          <Badge variant="outline" className="border-blue-300 bg-blue-50 text-blue-700 text-xs">
                             Scheduled
                           </Badge>
                         ) : (
-                          <Badge variant="outline" className="border-slate-200 bg-slate-100 text-slate-600 text-[10px]">
+                          <Badge variant="outline" className="border-line bg-counter text-ink-muted text-xs">
                             Historical
                           </Badge>
                         )}
@@ -580,8 +580,8 @@ export function DetailSettingsTab({
           </DialogHeader>
 
           <div className="space-y-3 py-2">
-            <label className="text-xs font-semibold text-slate-700">
-              Reason for status change <span className="text-rose-500">*</span>
+            <label className="text-xs font-semibold text-ink">
+              Reason for status change <span className="text-danger">*</span>
               <Input
                 value={statusReason}
                 onChange={(e) => setStatusReason(e.target.value)}
@@ -622,14 +622,14 @@ export function DetailSettingsTab({
           <div className="space-y-4 py-2 text-xs">
             <div className="rounded-lg bg-blue-50/70 border border-blue-100 p-3 text-blue-900">
               <p className="font-semibold">Immutable Historical Policy</p>
-              <p className="mt-0.5 text-[11px] text-blue-700">
+              <p className="mt-0.5 text-xs text-blue-700">
                 A new version will be created. Historical bills and closed statements remain protected and frozen.
               </p>
             </div>
 
             <div>
-              <label className="font-semibold text-slate-700">
-                Fee Rate Percentage (%) <span className="text-rose-500">*</span>
+              <label className="font-semibold text-ink">
+                Fee Rate Percentage (%) <span className="text-danger">*</span>
               </label>
               <div className="relative mt-1">
                 <Input
@@ -643,9 +643,9 @@ export function DetailSettingsTab({
                   placeholder="e.g. 10 or 2.75"
                   className="pr-8 text-xs font-semibold"
                 />
-                <span className="absolute right-3 top-2.5 text-slate-400 font-bold">%</span>
+                <span className="absolute right-3 top-2.5 text-ink-subtle font-bold">%</span>
               </div>
-              <p className="mt-1 text-[11px] text-slate-500">
+              <p className="mt-1 text-xs text-ink-muted">
                 {feeRatePercent.trim() !== ''
                   ? percentToBasisPoints(feeRatePercent) !== null
                     ? `Equivalent to ${percentToBasisPoints(feeRatePercent)} basis points.`
@@ -655,8 +655,8 @@ export function DetailSettingsTab({
             </div>
 
             <div>
-              <label className="font-semibold text-slate-700">
-                Effective From Date <span className="text-rose-500">*</span>
+              <label className="font-semibold text-ink">
+                Effective From Date <span className="text-danger">*</span>
               </label>
               <Input
                 type="datetime-local"
@@ -668,19 +668,19 @@ export function DetailSettingsTab({
 
             {/* When superseding: Preserved configuration display */}
             {currentPricing && (
-              <div className="rounded-lg bg-slate-50 border border-slate-200 p-3 space-y-1 text-[11px] text-slate-600">
-                <p className="font-semibold text-slate-800 mb-1">Preserved Pricing Policy</p>
-                <p>Sources: <span className="font-medium text-slate-900">{currentPricing.billable_sources?.join(', ') || 'web'}</span></p>
-                <p>Components: <span className="font-medium text-slate-900">{currentPricing.eligible_value_components?.join(', ') || 'items'}</span></p>
-                <p>Discount: <span className="font-medium text-slate-900">{currentPricing.discount_treatment || 'after_discount'}</span></p>
-                <p>Currency: <span className="font-medium text-slate-900">{currentPricing.currency}</span></p>
+              <div className="rounded-lg bg-counter border border-line p-3 space-y-1 text-xs text-ink-muted">
+                <p className="font-semibold text-ink mb-1">Preserved Pricing Policy</p>
+                <p>Sources: <span className="font-medium text-ink">{currentPricing.billable_sources?.join(', ') || 'web'}</span></p>
+                <p>Components: <span className="font-medium text-ink">{currentPricing.eligible_value_components?.join(', ') || 'items'}</span></p>
+                <p>Discount: <span className="font-medium text-ink">{currentPricing.discount_treatment || 'after_discount'}</span></p>
+                <p>Currency: <span className="font-medium text-ink">{currentPricing.currency}</span></p>
               </div>
             )}
 
             {currentPricing && (
               <div>
-                <label className="font-semibold text-slate-700">
-                  Reason for rate change <span className="text-rose-500">*</span>
+                <label className="font-semibold text-ink">
+                  Reason for rate change <span className="text-danger">*</span>
                 </label>
                 <Input
                   value={rateReason}
@@ -693,16 +693,16 @@ export function DetailSettingsTab({
 
             {/* When creating initial pricing: Explicit policy configuration */}
             {!currentPricing && (
-              <div className="space-y-4 rounded-lg border border-slate-200 bg-slate-50/50 p-3">
-                <p className="font-semibold text-slate-800">Commercial Policy Configuration</p>
-                <p className="text-[11px] text-slate-500">
+              <div className="space-y-4 rounded-lg border border-line bg-counter p-3">
+                <p className="font-semibold text-ink">Commercial Policy Configuration</p>
+                <p className="text-xs text-ink-muted">
                   Configure billing rules for this restaurant. Defaults are not assumed.
                 </p>
 
                 {/* Billable Sources */}
                 <div>
-                  <label className="font-semibold text-slate-700 block mb-1.5">
-                    Billable Order Sources <span className="text-rose-500">*</span>
+                  <label className="font-semibold text-ink block mb-1.5">
+                    Billable Order Sources <span className="text-danger">*</span>
                   </label>
                   <div className="space-y-1.5">
                     {[
@@ -710,7 +710,7 @@ export function DetailSettingsTab({
                       { id: 'whatsapp_ai', label: 'WhatsApp AI (whatsapp_ai)' },
                       { id: 'table_qr', label: 'Table QR (table_qr)' },
                     ].map((src) => (
-                      <label key={src.id} className="flex items-center gap-2 cursor-pointer text-slate-700">
+                      <label key={src.id} className="flex items-center gap-2 cursor-pointer text-ink">
                         <input
                           type="checkbox"
                           checked={billableSources.includes(src.id)}
@@ -721,7 +721,7 @@ export function DetailSettingsTab({
                               setBillableSources(billableSources.filter((s) => s !== src.id));
                             }
                           }}
-                          className="h-3.5 w-3.5 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                          className="h-3.5 w-3.5 rounded border-line-strong text-indigo-600 focus:ring-indigo-500"
                         />
                         <span>{src.label}</span>
                       </label>
@@ -731,14 +731,14 @@ export function DetailSettingsTab({
 
                 {/* Eligible Value Components */}
                 <div>
-                  <label className="font-semibold text-slate-700 block mb-1.5">
-                    Eligible Value Components <span className="text-rose-500">*</span>
+                  <label className="font-semibold text-ink block mb-1.5">
+                    Eligible Value Components <span className="text-danger">*</span>
                   </label>
                   <select
                     aria-label="Eligible Value Components"
                     value={valueComponentsOption}
                     onChange={(e) => setValueComponentsOption(e.target.value as '' | 'items' | 'items_delivery' | 'total')}
-                    className="w-full h-8 rounded-md border border-slate-300 bg-white px-2.5 text-xs text-slate-800"
+                    className="w-full min-h-11 sm:min-h-0 sm:h-8 rounded-md border border-line-strong bg-paper px-2.5 text-xs text-ink"
                   >
                     <option value="" disabled>Select value components…</option>
                     <option value="items_delivery">Items & Delivery (items, delivery)</option>
@@ -749,14 +749,14 @@ export function DetailSettingsTab({
 
                 {/* Discount Treatment */}
                 <div>
-                  <label className="font-semibold text-slate-700 block mb-1.5">
-                    Discount Treatment <span className="text-rose-500">*</span>
+                  <label className="font-semibold text-ink block mb-1.5">
+                    Discount Treatment <span className="text-danger">*</span>
                   </label>
                   <select
                     aria-label="Discount Treatment"
                     value={discountTreatment}
                     onChange={(e) => setDiscountTreatment(e.target.value as '' | 'after_discount' | 'before_discount')}
-                    className="w-full h-8 rounded-md border border-slate-300 bg-white px-2.5 text-xs text-slate-800"
+                    className="w-full min-h-11 sm:min-h-0 sm:h-8 rounded-md border border-line-strong bg-paper px-2.5 text-xs text-ink"
                   >
                     <option value="" disabled>Select discount treatment…</option>
                     <option value="after_discount">After Discount (Commission on net discounted order value)</option>
@@ -767,7 +767,7 @@ export function DetailSettingsTab({
                 {/* Min / Max Fee Bounds */}
                 <div className="grid grid-cols-2 gap-3">
                   <div>
-                    <label className="font-semibold text-slate-700 block mb-1">
+                    <label className="font-semibold text-ink block mb-1">
                       Min Fee ({data.business.currency || 'PKR'}) (Optional)
                     </label>
                     <Input
@@ -776,11 +776,11 @@ export function DetailSettingsTab({
                       value={minFeeInput}
                       onChange={(e) => setMinFeeInput(e.target.value)}
                       placeholder="e.g. 10.00"
-                      className="h-8 text-xs"
+                      className="min-h-11 sm:min-h-0 sm:h-8 text-xs"
                     />
                   </div>
                   <div>
-                    <label className="font-semibold text-slate-700 block mb-1">
+                    <label className="font-semibold text-ink block mb-1">
                       Max Fee ({data.business.currency || 'PKR'}) (Optional)
                     </label>
                     <Input
@@ -789,23 +789,23 @@ export function DetailSettingsTab({
                       value={maxFeeInput}
                       onChange={(e) => setMaxFeeInput(e.target.value)}
                       placeholder="e.g. 500.00"
-                      className="h-8 text-xs"
+                      className="min-h-11 sm:min-h-0 sm:h-8 text-xs"
                     />
                   </div>
                 </div>
 
                 {/* Read-Only System Fixed Policies */}
-                <div className="grid grid-cols-2 gap-2 text-[11px] text-slate-500 bg-white border border-slate-200 rounded p-2.5">
-                  <div><span className="font-medium text-slate-700">Currency:</span> {data.business.currency || 'PKR'}</div>
-                  <div><span className="font-medium text-slate-700">Model:</span> Percentage</div>
-                  <div><span className="font-medium text-slate-700">Cycle:</span> Per Order</div>
-                  <div><span className="font-medium text-slate-700">Trigger:</span> Completed Orders Only</div>
+                <div className="grid grid-cols-2 gap-2 text-xs text-ink-muted bg-paper border border-line rounded p-2.5">
+                  <div><span className="font-medium text-ink">Currency:</span> {data.business.currency || 'PKR'}</div>
+                  <div><span className="font-medium text-ink">Model:</span> Percentage</div>
+                  <div><span className="font-medium text-ink">Cycle:</span> Per Order</div>
+                  <div><span className="font-medium text-ink">Trigger:</span> Completed Orders Only</div>
                 </div>
               </div>
             )}
 
             {rateError && (
-              <div className="rounded-md bg-rose-50 border border-rose-200 p-2 text-rose-700 text-xs">
+              <div className="rounded-md bg-danger-soft border border-danger/30 p-2 text-danger text-xs">
                 {rateError}
               </div>
             )}

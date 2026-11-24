@@ -79,6 +79,14 @@
     font-feature-settings: "rlig" 1, "calt" 1;
   }
 
+  /* Native checkboxes, radios and range inputs use the accent, never the browser's own blue. */
+  input[type="checkbox"],
+  input[type="radio"],
+  input[type="range"],
+  progress {
+    accent-color: var(--accent);
+  }
+
   /* Amounts and counts line up in columns. */
   table {
     font-variant-numeric: tabular-nums;
