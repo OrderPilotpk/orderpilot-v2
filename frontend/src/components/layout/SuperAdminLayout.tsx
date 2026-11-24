@@ -47,18 +47,18 @@ export function SuperAdminLayout() {
           <div className="flex items-center gap-3">
             <button
               onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
-              className="lg:hidden p-2 rounded-lg text-brand-slate hover:bg-white/10"
+              className="lg:hidden p-2 rounded-lg text-brand-slate hover:bg-paper/10"
             >
               {mobileMenuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
             </button>
 
             <div className="flex items-center gap-2.5">
-              <div className="w-9 h-9 rounded-xl bg-gradient-to-tr from-purple-600 to-indigo-500 flex items-center justify-center shadow-lg shadow-purple-500/30">
+              <div className="w-9 h-9 rounded-xl bg-accent flex items-center justify-center shadow-lg shadow-purple-500/30">
                 <ShieldAlert className="w-5 h-5 text-white" />
               </div>
               <div>
                 <span className="font-bold text-lg tracking-tight text-white flex items-center gap-2">
-                  OrderPilot <span className="text-xs px-2 py-0.5 rounded-full bg-purple-500/30 text-purple-300 font-semibold border border-purple-400/30">SUPERADMIN</span>
+                  OrderPilot <span className="text-xs px-2 py-0.5 rounded-full bg-accent/30 text-accent-soft font-semibold border border-purple-400/30">SUPERADMIN</span>
                 </span>
                 <p className="text-xs text-brand-slate font-medium hidden sm:block">
                   Control Tower & Multi-Tenant Platform Management
@@ -70,14 +70,14 @@ export function SuperAdminLayout() {
           <div className="flex items-center gap-3">
             <div className="flex items-center gap-2">
 
-              <div className="w-7 h-7 rounded-full bg-purple-600 flex items-center justify-center text-xs font-bold text-white shadow-inner">
+              <div className="w-7 h-7 rounded-full bg-accent flex items-center justify-center text-xs font-bold text-white shadow-inner">
                 {currentUser?.name?.charAt(0) || 'A'}
               </div>
               <span className="text-xs font-semibold text-white/90 hidden md:block">{currentUser?.name}</span>
               <button
                 onClick={handleLogout}
                 title="Log out"
-                className="p-1.5 rounded-lg text-brand-slate hover:text-red-400 hover:bg-white/10 transition-colors"
+                className="p-1.5 rounded-lg text-brand-slate hover:text-red-400 hover:bg-paper/10 transition-colors"
               >
                 <LogOut className="w-4 h-4" />
               </button>
@@ -91,7 +91,7 @@ export function SuperAdminLayout() {
         {/* Navigation Sidebar */}
         <aside className="w-full lg:w-64 flex-shrink-0">
           <nav className={cn('space-y-1.5', mobileMenuOpen ? 'block' : 'hidden lg:block')}>
-            <div className="text-xs font-bold uppercase tracking-wider text-brand-muted px-3 mb-2">
+            <div className="text-xs font-bold  text-brand-muted px-3 mb-2">
               Platform Administration
             </div>
             {navItems.map((item) => (
@@ -104,8 +104,8 @@ export function SuperAdminLayout() {
                   cn(
                     'flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-semibold transition-all duration-200',
                     isActive
-                      ? 'bg-purple-600 text-white shadow-md shadow-purple-600/20'
-                      : 'text-brand-slate hover:text-brand-navy hover:bg-white/80'
+                      ? 'bg-accent-soft text-ink'
+                      : 'text-brand-slate hover:text-brand-navy hover:bg-paper/80'
                   )
                 }
               >
@@ -117,9 +117,9 @@ export function SuperAdminLayout() {
             <div className="pt-4 border-t border-brand-border/60 mt-4">
               <button
                 onClick={() => navigate('/dashboard')}
-                className="w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-semibold text-brand-slate hover:text-brand-navy hover:bg-white/80 transition-all"
+                className="w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-semibold text-brand-slate hover:text-brand-navy hover:bg-paper/80 transition-all"
               >
-                <ArrowLeft className="w-4 h-4 text-purple-600" />
+                <ArrowLeft className="w-4 h-4 text-accent" />
                 Return to Store Workspace
               </button>
             </div>

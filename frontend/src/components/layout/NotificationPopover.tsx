@@ -87,15 +87,15 @@ export function NotificationPopover() {
   const renderIcon = (type: AppNotification['type']) => {
     switch (type) {
       case 'payment_verification':
-        return <Receipt className="w-4 h-4 text-amber-600" />;
+        return <Receipt className="w-4 h-4 text-warning" />;
       case 'order_received':
         return <ShoppingBag className="w-4 h-4 text-brand-primary" />;
       case 'order_updated':
-        return <CheckCheck className="w-4 h-4 text-emerald-600" />;
+        return <CheckCheck className="w-4 h-4 text-accent-strong" />;
       case 'whatsapp_status':
-        return <MessageSquare className="w-4 h-4 text-emerald-500" />;
+        return <MessageSquare className="w-4 h-4 text-accent" />;
       default:
-        return <ShieldCheck className="w-4 h-4 text-blue-500" />;
+        return <ShieldCheck className="w-4 h-4 text-ink-muted" />;
     }
   };
 
@@ -119,7 +119,7 @@ export function NotificationPopover() {
 
       {/* Popover Dropdown (Latest 5 Notifications) */}
       {isOpen && (
-        <div className="absolute right-0 mt-2 w-80 sm:w-96 bg-white rounded-xl shadow-modal border border-brand-border z-50 overflow-hidden animate-in fade-in zoom-in-95 duration-100">
+        <div className="absolute right-0 mt-2 w-80 sm:w-96 bg-paper rounded-xl shadow-modal border border-brand-border z-50 overflow-hidden animate-in fade-in zoom-in-95 duration-100">
           {/* Header */}
           <div className="flex items-center justify-between px-4 py-3 bg-brand-bg/80 border-b border-brand-border">
             <div className="flex items-center gap-2">
@@ -153,11 +153,11 @@ export function NotificationPopover() {
                   key={item.id}
                   onClick={() => handleNotificationClick(item)}
                   className={cn(
-                    'p-3.5 flex items-start gap-3 cursor-pointer hover:bg-slate-50 transition-colors',
-                    !item.read && 'bg-blue-50/40'
+                    'p-3.5 flex items-start gap-3 cursor-pointer hover:bg-counter transition-colors',
+                    !item.read && 'bg-accent-soft/60'
                   )}
                 >
-                  <div className="p-2 rounded-lg bg-slate-100 border border-brand-border/50 shrink-0 mt-0.5">
+                  <div className="p-2 rounded-lg bg-counter border border-brand-border/50 shrink-0 mt-0.5">
                     {renderIcon(item.type)}
                   </div>
 

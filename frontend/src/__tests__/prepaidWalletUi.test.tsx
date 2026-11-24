@@ -152,7 +152,7 @@ describe('the wallet banner', () => {
     localStorage.setItem('orderpilot_impersonating_from_admin', 'true');
     shell();
     expect(screen.queryByTestId('wallet-banner')).toBeNull();
-    expect(screen.getByText(/Support View/)).toBeTruthy();
+    expect(screen.getByText(/Support view/)).toBeTruthy();
   });
 
   it('keeps the existing subscription banner for weekly restaurants, pointing at the real billing tab', () => {

@@ -65,21 +65,21 @@ export function NotificationsModal() {
   const renderIcon = (type: AppNotification['type']) => {
     switch (type) {
       case 'payment_verification':
-        return <Receipt className="w-5 h-5 text-amber-600" />;
+        return <Receipt className="w-5 h-5 text-warning" />;
       case 'order_received':
         return <ShoppingBag className="w-5 h-5 text-brand-primary" />;
       case 'order_updated':
-        return <CheckCheck className="w-5 h-5 text-emerald-600" />;
+        return <CheckCheck className="w-5 h-5 text-accent-strong" />;
       case 'whatsapp_status':
-        return <MessageSquare className="w-5 h-5 text-emerald-500" />;
+        return <MessageSquare className="w-5 h-5 text-accent" />;
       default:
-        return <ShieldCheck className="w-5 h-5 text-blue-500" />;
+        return <ShieldCheck className="w-5 h-5 text-ink-muted" />;
     }
   };
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-brand-navy/60 backdrop-blur-xs animate-in fade-in duration-200">
-      <div className="bg-white w-full max-w-2xl rounded-2xl shadow-2xl border border-brand-border overflow-hidden flex flex-col max-h-[85vh] animate-in zoom-in-95 duration-200">
+      <div className="bg-paper w-full max-w-2xl rounded-2xl shadow-2xl border border-brand-border overflow-hidden flex flex-col max-h-[85vh] animate-in zoom-in-95 duration-200">
         {/* Modal Header */}
         <div className="flex items-center justify-between px-6 py-4 border-b border-brand-border bg-brand-bg/80">
           <div className="flex items-center gap-3">
@@ -96,22 +96,22 @@ export function NotificationsModal() {
 
           <button
             onClick={() => setModalOpen(false)}
-            className="p-1.5 rounded-lg text-brand-muted hover:text-brand-navy hover:bg-slate-200/60 transition-colors"
+            className="p-1.5 rounded-lg text-brand-muted hover:text-brand-navy hover:bg-counter transition-colors"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
         {/* Action Toolbar & Filter Tabs */}
-        <div className="flex flex-col sm:flex-row items-center justify-between gap-3 px-6 py-3 border-b border-brand-border bg-white">
+        <div className="flex flex-col sm:flex-row items-center justify-between gap-3 px-6 py-3 border-b border-brand-border bg-paper">
           {/* Tabs */}
-          <div className="flex items-center p-1 rounded-xl bg-slate-100 border border-brand-border/60">
+          <div className="flex items-center p-1 rounded-xl bg-counter border border-brand-border/60">
             <button
               onClick={() => setActiveTab('all')}
               className={cn(
                 'px-3 py-1 rounded-lg text-xs font-bold transition-all',
                 activeTab === 'all'
-                  ? 'bg-white text-brand-navy shadow-sm'
+                  ? 'bg-paper text-brand-navy shadow-sm'
                   : 'text-brand-muted hover:text-brand-navy'
               )}
             >
@@ -122,7 +122,7 @@ export function NotificationsModal() {
               className={cn(
                 'px-3 py-1 rounded-lg text-xs font-bold transition-all',
                 activeTab === 'unread'
-                  ? 'bg-white text-brand-navy shadow-sm'
+                  ? 'bg-paper text-brand-navy shadow-sm'
                   : 'text-brand-muted hover:text-brand-navy'
               )}
             >
@@ -175,11 +175,11 @@ export function NotificationsModal() {
                 key={item.id}
                 onClick={() => handleItemClick(item)}
                 className={cn(
-                  'p-4 rounded-xl flex items-start gap-3.5 cursor-pointer hover:bg-slate-50 transition-colors my-1',
-                  !item.read && 'bg-blue-50/50 border border-blue-100'
+                  'p-4 rounded-xl flex items-start gap-3.5 cursor-pointer hover:bg-counter transition-colors my-1',
+                  !item.read && 'bg-accent-soft/60 border border-line'
                 )}
               >
-                <div className="p-2.5 rounded-xl bg-slate-100 border border-brand-border/60 shrink-0 mt-0.5">
+                <div className="p-2.5 rounded-xl bg-counter border border-brand-border/60 shrink-0 mt-0.5">
                   {renderIcon(item.type)}
                 </div>
 
@@ -200,7 +200,7 @@ export function NotificationsModal() {
 
                   <div className="flex items-center gap-3 mt-2">
                     {item.orderNumber && (
-                      <span className="text-[11px] font-bold text-brand-navy px-2 py-0.5 rounded bg-slate-100 border border-brand-border">
+                      <span className="text-[11px] font-bold text-brand-navy px-2 py-0.5 rounded bg-counter border border-brand-border">
                         Order #{item.orderNumber}
                       </span>
                     )}

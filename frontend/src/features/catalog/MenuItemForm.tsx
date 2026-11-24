@@ -693,21 +693,19 @@ export function MenuItemForm({ initialItem, isOpen, onClose }: MenuItemFormProps
             </div>
           )}
 
-          <div className="pt-3 border-t border-slate-100 flex justify-end gap-2.5">
+          <div className="sticky bottom-0 -mx-6 -mb-6 flex justify-end gap-2.5 border-t border-line bg-paper px-6 py-3">
             <Button
               type="button"
               variant="outline"
               disabled={isSubmitting || isCreatingItem || isUpdatingItem}
               onClick={onClose}
-              className="rounded-xl border-slate-200 text-slate-700 hover:bg-slate-50 font-semibold h-10 px-4 text-xs"
-            >
+              >
               Cancel
             </Button>
             <Button
               type="submit"
               disabled={isSubmitting || isCreatingItem || isUpdatingItem}
-              className="rounded-xl bg-[#16A34A] hover:bg-[#15803D] text-white font-semibold h-10 px-4 text-xs shadow-xs"
-            >
+              >
               {isSubmitting || isCreatingItem || isUpdatingItem ? 'Saving...' : 'Save Item'}
             </Button>
           </div>

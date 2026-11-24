@@ -193,15 +193,13 @@ export function CustomerProductCustomizationDialog({
   return (
     <Dialog onOpenChange={onOpenChange} open={open}>
       <DialogContent
-        className={cn(
-          "flex max-h-[92svh] w-[calc(100%-1.5rem)] max-w-[620px] flex-col gap-0 overflow-hidden rounded-xl border-0 bg-white p-0 shadow-2xl sm:w-[calc(100%-2rem)]",
-          className,
-        )}
+        className={cn("gap-0 p-0", className)}
         showCloseButton={false}
+        size="lg"
       >
         <Button
           aria-label="Close product options"
-          className="absolute right-4 top-4 z-20 size-10 bg-white/90 text-[#40493c] shadow-md backdrop-blur-md hover:bg-white hover:text-[#196E19]"
+          className="absolute right-2 top-2 z-20 border border-line bg-paper/90 hover:bg-paper"
           onClick={() => onOpenChange?.(false)}
           size="icon"
           type="button"

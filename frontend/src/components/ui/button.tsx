@@ -3,31 +3,30 @@ import { Slot } from '@radix-ui/react-slot';
 import { cva, type VariantProps } from 'class-variance-authority';
 import { cn } from '../../lib/utils';
 
+/**
+ * One primary button style (accent), one quiet style (paper with a line), one for destructive actions, and ghost / link for the
+ * rest. The same action looks the same everywhere: "Confirm" and "Save" are always `default`.
+ * `navy` is a deprecated alias of `default` (it used to make the same action a second colour); `secondary` is an alias of `outline`.
+ */
 const buttonVariants = cva(
-  'inline-flex items-center justify-center whitespace-nowrap rounded-xl text-sm font-semibold transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#16A34A]/20 focus-visible:ring-offset-1 disabled:pointer-events-none disabled:opacity-50 active:scale-[0.98]',
+  'inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-lg text-sm font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-50',
   {
     variants: {
       variant: {
-        default:
-          'bg-[#16A34A] text-white hover:bg-[#15803D] shadow-xs',
-        navy:
-          'bg-slate-900 text-white hover:bg-slate-800 shadow-xs',
-        destructive:
-          'bg-red-600 text-white hover:bg-red-700 shadow-xs',
-        outline:
-          'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 hover:text-slate-900 shadow-xs',
-        secondary:
-          'bg-slate-100 text-slate-800 hover:bg-slate-200/80 border border-slate-200/60 shadow-xs',
-        ghost:
-          'hover:bg-slate-100 hover:text-slate-900 text-slate-600',
-        link:
-          'text-[#16A34A] underline-offset-4 hover:underline',
+        default: 'bg-accent text-accent-on hover:bg-accent-strong',
+        navy: 'bg-accent text-accent-on hover:bg-accent-strong',
+        destructive: 'bg-danger text-white hover:bg-danger/90',
+        outline: 'border border-line-strong bg-paper text-ink hover:bg-counter',
+        secondary: 'border border-line-strong bg-paper text-ink hover:bg-counter',
+        ghost: 'text-ink-muted hover:bg-counter hover:text-ink',
+        link: 'text-accent underline-offset-4 hover:underline',
       },
+      // 44px on phones (a finger), a little denser from 640px up.
       size: {
-        default: 'h-10 px-4 py-2',
-        sm: 'h-8.5 rounded-lg px-3 text-xs',
-        lg: 'h-11 rounded-xl px-6 text-base',
-        icon: 'h-9 w-9 p-0 rounded-xl',
+        default: 'h-11 px-4 sm:h-10',
+        sm: 'h-11 px-3 sm:h-9',
+        lg: 'h-12 px-6 text-base',
+        icon: 'h-11 w-11 p-0 sm:h-10 sm:w-10',
       },
     },
     defaultVariants: {

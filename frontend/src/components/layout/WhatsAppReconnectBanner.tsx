@@ -16,10 +16,10 @@ export function WhatsAppReconnectBanner() {
   if (!needsReconnect) return null;
 
   return (
-    <div role="alert" data-testid="whatsapp-reconnect-banner" className="border-b border-red-200 bg-red-50 px-4 py-3 text-red-800 sm:px-6">
+    <div role="alert" data-testid="whatsapp-reconnect-banner" className="border-b border-danger/30 bg-danger-soft px-4 py-3 text-danger sm:px-6">
       <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3">
         <div className="flex items-start gap-2.5">
-          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-red-600" />
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-danger" />
           <p className="text-sm font-semibold">
             Your WhatsApp connection has expired. Customers are not receiving replies until you reconnect.
           </p>

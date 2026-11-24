@@ -88,15 +88,13 @@ export function CustomerDealDialog({
   return (
     <Dialog onOpenChange={onOpenChange} open={open}>
       <DialogContent
-        className={cn(
-          "flex max-h-[92svh] !w-[min(calc(100%-1rem),960px)] !max-w-[960px] flex-col gap-0 overflow-hidden rounded-2xl border-0 bg-white p-0 shadow-2xl",
-          className,
-        )}
+        className={cn("gap-0 p-0", className)}
         showCloseButton={false}
+        size="xl"
       >
         <Button
           aria-label="Close deal details"
-          className="absolute right-4 top-4 z-20 size-10 bg-white/90 text-[#40493c] shadow-md backdrop-blur-md hover:bg-white hover:text-[#196E19]"
+          className="absolute right-2 top-2 z-20 border border-line bg-paper/90 hover:bg-paper"
           onClick={() => onOpenChange?.(false)}
           size="icon"
           type="button"

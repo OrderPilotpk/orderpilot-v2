@@ -10,6 +10,7 @@ import {
   useSearchParams,
 } from "react-router-dom"
 
+import { StoreMessage, StorefrontLoading } from "@/components/store-message"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { CustomerCheckoutPage } from "@/features/storefront/customer-checkout-page"
@@ -43,6 +44,7 @@ import {
 } from "@/lib/api"
 import { CustomerTableHubPage } from "@/features/storefront/customer-table-hub-page"
 import { clearTableSessionCredential, getTableSessionCredential, saveTableSessionCredential } from "@/lib/tableSessionStorage"
+import { applyTheme, readThemeFromPayload } from "@/lib/theme"
 import { clearCart, loadCart, reconcileCartWithCatalog, saveCart } from "@/lib/cartStorage"
 import { getLastTrackedOrderId, readOrderTrackingToken, saveOrderTracking } from "@/lib/trackingStorage"
 import { CustomerOrderTrackingPage } from "@/features/storefront/customer-order-tracking-page"
@@ -126,18 +128,16 @@ function withTenantQuery(pathname: string, searchParams: URLSearchParams) {
 
 const isAuthoritativeSessionFailure = (error: unknown) => error instanceof StorefrontApiError && [401, 403, 404].includes(error.status ?? 0)
 
-function StoreUnavailable() {
+type StoreContact = { name?: string | null; phone?: string | null; address?: string | null }
+
+function StoreUnavailable({ restaurant }: { restaurant?: StoreContact | null }) {
   return (
-    <div className="flex min-h-svh items-center justify-center px-4">
-      <Card className="w-full max-w-xl border-[#d9e4d6]">
-        <CardHeader>
-          <CardTitle className="text-3xl text-[#141e17]">Store unavailable</CardTitle>
-        </CardHeader>
-        <CardContent className="space-y-4 text-[#59635a]">
-          <p>This restaurant is not taking online orders right now.</p>
-        </CardContent>
-      </Card>
-    </div>
+    <StoreMessage restaurant={restaurant} testId="store-unavailable" title="Online ordering is paused right now">
+      <p>
+        {restaurant?.name ? `${restaurant.name} is` : "This restaurant is"} not taking online orders at the moment.
+      </p>
+      <p>You can still call the restaurant to place your order.</p>
+    </StoreMessage>
   )
 }
 
@@ -199,35 +199,23 @@ function StoreTrialExpired({ restaurantName, supportWhatsapp, supportEmail }: Tr
 
 function StoreNotFound() {
   return (
-    <div className="flex min-h-svh items-center justify-center px-4">
-      <Card className="w-full max-w-xl border-[#d9e4d6]">
-        <CardHeader>
-          <CardTitle className="text-3xl text-[#141e17]">Store not found</CardTitle>
-        </CardHeader>
-        <CardContent className="space-y-4 text-[#59635a]">
-          <p>The requested restaurant store could not be found.</p>
-          <p>Please check the URL or use a valid restaurant link.</p>
-        </CardContent>
-      </Card>
-    </div>
+    <StoreMessage testId="store-not-found" title="We couldn't find this restaurant">
+      <p>The link may be incomplete or out of date.</p>
+      <p>Ask the restaurant for its ordering link, or scan its QR code again.</p>
+    </StoreMessage>
   )
 }
 
 function StoreLoadError({ onRetry }: { onRetry: () => void }) {
   return (
-    <div className="flex min-h-svh items-center justify-center px-4">
-      <Card className="w-full max-w-xl border-amber-200 bg-white">
-        <CardHeader>
-          <CardTitle className="text-3xl text-amber-700">Store temporarily unavailable</CardTitle>
-        </CardHeader>
-        <CardContent className="space-y-4 text-[#59635a]">
-          <p>We couldn&apos;t load this restaurant right now. Please try again.</p>
-          <Button onClick={onRetry} className="bg-[#16A34A] hover:bg-[#15803D] text-white rounded-xl">
-            Try Again
-          </Button>
-        </CardContent>
-      </Card>
-    </div>
+    <StoreMessage
+      actions={<Button onClick={onRetry}>Try Again</Button>}
+      testId="store-load-error"
+      title="We couldn't load the menu"
+      tone="warning"
+    >
+      <p>Check your connection and try again.</p>
+    </StoreMessage>
   )
 }
 
@@ -506,6 +494,11 @@ function StoreApp() {
       document.title = previousTitle
     }
   }, [documentTitle])
+
+  // The restaurant's own look (accent, font, corners). Until the server sends a theme every store uses OrderPilot's default.
+  useEffect(() => {
+    applyTheme(readThemeFromPayload(storeCatalog))
+  }, [storeCatalog])
 
   // The browser tab icon is the restaurant's own logo (different for every restaurant). A restaurant without an
   // uploaded logo gets no icon at all, never a default one.
@@ -1049,21 +1042,7 @@ function StoreApp() {
   if (!isSanitizedTableVisit && hasTableQrParams && tableQrState === "error") {
     return <InvalidTableQr temporary onRetry={() => setTableQrRetry((count) => count + 1)} />
   }
-  if (tenantState === "loading") {
-    return (
-      <div className="flex min-h-svh items-center justify-center px-4">
-        <Card className="w-full max-w-xl border-[#d9e4d6]">
-          <CardHeader>
-            <CardTitle className="text-3xl text-[#141e17]">Resolving tenant</CardTitle>
-          </CardHeader>
-          <CardContent className="space-y-3 text-[#59635a]">
-            <p>Hostname: {window.location.hostname || "localhost"}</p>
-            <p>Matching the public store against the route contract.</p>
-          </CardContent>
-        </Card>
-      </div>
-    )
-  }
+  if (tenantState === "loading") return <StorefrontLoading restaurantName={storeCatalog?.restaurant.name} />
 
   // Only delivery/pickup web ordering is paused by opening hours. Table (dine-in)
   // guests are never blocked, and isOpen === null (hours not set) is not "closed".
@@ -1071,7 +1050,7 @@ function StoreApp() {
   // Phase 8: the server may pause new orders of this channel (commercial access policy). Display only: the server decides.
   const orderingPausedMessage = onlineOrderingPausedMessage(storeCatalog?.restaurant.onlineOrdering, isDineInMode)
   const isOrderingBlocked = isOrderingClosed || orderingPausedMessage !== null
-  if (tenantState === "unavailable") return <StoreUnavailable />
+  if (tenantState === "unavailable") return <StoreUnavailable restaurant={storeCatalog?.restaurant} />
   if (tenantState === "not_found") return <StoreNotFound />
   if (tenantState === "error") return <StoreLoadError onRetry={() => {
     setTenantState("loading")
@@ -1328,7 +1307,7 @@ function StoreApp() {
           }
           path="/order/:publicOrderId/success"
         />
-        <Route element={<StoreUnavailable />} path="/store-unavailable" />
+        <Route element={<StoreUnavailable restaurant={storeCatalog?.restaurant} />} path="/store-unavailable" />
         <Route element={<StoreNotFound />} path="/store-not-found" />
         <Route
           element={
