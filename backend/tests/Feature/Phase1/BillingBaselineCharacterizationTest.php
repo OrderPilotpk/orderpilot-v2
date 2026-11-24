@@ -26,7 +26,6 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
 use PHPUnit\Framework\Attributes\Group;
 use ReflectionClass;
-use Tests\Support\ConfiguresCommercialPricingTemplate;
 use Tests\TestCase;
 
 /**
@@ -45,7 +44,6 @@ use Tests\TestCase;
 #[Group('phase1-characterization')]
 class BillingBaselineCharacterizationTest extends TestCase
 {
-    use ConfiguresCommercialPricingTemplate;
     use RefreshDatabase;
 
     private User $superAdmin;
@@ -86,13 +84,11 @@ class BillingBaselineCharacterizationTest extends TestCase
 
     private function directPrepaidBusiness(int $trialDays): Business
     {
-        config(['commercial_billing.prepaid_enabled' => true]);
         $business = Business::create([
             'name' => 'Direct '.++$this->seq, 'slug' => 'direct-'.$this->seq.'-'.uniqid(), 'type' => 'restaurant', 'phone' => '+923001234567',
             'currency' => 'PKR', 'plan' => 'Business', 'is_active' => true, 'approval_status' => 'approved', 'metadata' => ['ai_active' => true],
         ]);
         $business->forceFill(['trial_ends_at' => now()->addDays($trialDays), 'ai_enabled' => true])->save();
-        app(BillingModeService::class)->assignToNewBusiness($business);
         $this->assertTrue(app(BillingModeService::class)->isPrepaid((string) $business->id));
 
         return $business->fresh();
@@ -145,7 +141,6 @@ class BillingBaselineCharacterizationTest extends TestCase
     /** INVARIANT: trial starts at approval, not signup; signup leaves no trial and no pricing. Contract T01/T05. */
     public function test_signup_starts_no_trial_and_approval_starts_it(): void
     {
-        config(['commercial_billing.prepaid_enabled' => true]);
         Carbon::setTestNow('2026-11-01 09:00:00');
         $business = $this->pendingBusiness();
         $this->assertNull($business->trial_ends_at);
@@ -155,40 +150,6 @@ class BillingBaselineCharacterizationTest extends TestCase
         Carbon::setTestNow('2026-11-05 09:00:00');
         $this->approve($business)->assertOk();
         $this->assertSame('2026-11-19 09:00:00', $business->fresh()->trial_ends_at->format('Y-m-d H:i:s'));
-    }
-
-    /**
-     * A NEW restaurant can no longer be approved onto weekly billing: with PAYG onboarding unavailable the approval is refused
-     * (the former 0-day weekly approval that created a paid plan subscription is gone). Existing weekly restaurants keep theirs.
-     */
-    public function test_a_new_restaurant_cannot_be_approved_onto_weekly_billing(): void
-    {
-        config(['commercial_billing.prepaid_enabled' => false]);
-        $this->configureWeeklyPricingTemplate();
-        $business = $this->pendingBusiness();
-        $this->approve($business, ['plan_id' => 'business', 'trial_days' => 0])->assertStatus(409)->assertJsonPath('error.code', 'PAYG_ONBOARDING_UNAVAILABLE');
-
-        $this->assertSame('pending', $business->fresh()->approval_status);
-        $this->assertFalse(Subscription::where('business_id', $business->id)->exists());
-    }
-
-    /**
-     * LEGACY, WEEKLY COHORT ONLY (kept by contract S-4): an active paid Subscription disables trial expiry of a weekly business.
-     * For PAYG it no longer does (D4 target).
-     */
-    public function test_legacy_weekly_an_active_paid_subscription_bypasses_trial_expiry(): void
-    {
-        $business = $this->directPrepaidBusiness(-3);
-        BusinessBillingMode::query()->where('business_id', $business->id)->delete(); // make it a weekly business
-        $business = $business->fresh();
-        $this->assertTrue($business->isTrialExpired());
-
-        Subscription::create([
-            'business_id' => $business->id, 'plan_id' => 'plan-business', 'status' => 'active', 'billing_cycle' => 'monthly',
-            'amount' => 24999.00, 'currency' => 'PKR', 'starts_at' => now()->subMonth(), 'current_period_ends_at' => now()->addMonth(),
-        ]);
-
-        $this->assertFalse($business->fresh()->isTrialExpired());
     }
 
     // ---- wallet & access (contract §4, D5) ---------------------------------------------------------------------------

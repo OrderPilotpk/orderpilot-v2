@@ -34,7 +34,7 @@ class BillingSummaryApiTest extends TestCase
     {
         parent::setUp();
         Storage::fake('local');
-        config(['commercial_billing.prepaid_enabled' => true, 'commercial_billing.payg_commission_v2' => true]);
+        config(['commercial_billing.payg_commission_v2' => true]);
         Carbon::setTestNow('2026-12-01 12:00:00');
         $this->admin = User::factory()->create(['is_superadmin' => true]);
     }
@@ -254,14 +254,6 @@ class BillingSummaryApiTest extends TestCase
         $period = $this->as($owner, $business)->getJson('/api/v1/billing/whatsapp-usage')->assertOk()->json('data.period');
         $this->assertSame(['2027-01-01T00:00:00+00:00', '2027-02-01T00:00:00+00:00'], [$period['start'], $period['end']]);
         $this->assertFalse($this->as($owner, $business)->getJson('/api/v1/billing/whatsapp-usage')->json('data.charged_to_wallet'));
-    }
-
-    public function test_a_weekly_restaurant_gets_no_wallet_and_no_commission_block(): void
-    {
-        $business = Business::create(['name' => 'Weekly '.uniqid(), 'slug' => 'weekly-'.uniqid(), 'type' => 'restaurant', 'is_active' => true, 'approval_status' => 'approved', 'plan' => 'Business']);
-        $owner = $this->member($business, 'owner');
-        $data = $this->summary($owner, $business);
-        $this->assertSame(['legacy_weekly', null, null], [$data['billing_model'], $data['wallet'], $data['commission']]);
     }
 
     // --------------------------------------------------------------------------------------------------------------

@@ -16,11 +16,11 @@ class BillingFlagDefaultsTest extends TestCase
 
     public function test_every_activation_flag_is_off_and_no_policy_value_is_invented(): void
     {
-        foreach (['COMMERCIAL_PREPAID_BILLING_ENABLED', 'COMMERCIAL_PAYG_COMMISSION_V2', 'COMMERCIAL_ADDON_PURCHASES_ENABLED', 'COMMERCIAL_ACCESS_LIFECYCLE_MODE', 'COMMERCIAL_ACCESS_GRACE_HOURS', 'META_BILLING_CAPTURE_ENABLED'] as $key) {
+        foreach (['COMMERCIAL_PAYG_COMMISSION_V2', 'COMMERCIAL_ADDON_PURCHASES_ENABLED', 'COMMERCIAL_ACCESS_LIFECYCLE_MODE', 'COMMERCIAL_ACCESS_GRACE_HOURS', 'META_BILLING_CAPTURE_ENABLED'] as $key) {
             $this->assertFalse(isset($_SERVER[$key]) || getenv($key) !== false, "{$key} must not be set by the test environment");
         }
 
-        $this->assertFalse(config('commercial_billing.prepaid_enabled'));
+        $this->assertNull(config('commercial_billing.prepaid_enabled'), 'the rollout gate is gone: every restaurant is pay-as-you-go');
         $this->assertFalse(config('commercial_billing.payg_commission_v2'));
         $this->assertFalse(config('commercial_billing.addon_purchases_enabled'));
         $this->assertSame('off', config('commercial_billing.access_lifecycle.mode'));

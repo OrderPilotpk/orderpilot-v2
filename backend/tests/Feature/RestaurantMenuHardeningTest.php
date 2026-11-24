@@ -27,6 +27,8 @@ use Tests\TestCase;
 
 class RestaurantMenuHardeningTest extends TestCase
 {
+    protected bool $paygFixtureDefaults = true;
+
     use RefreshDatabase;
 
     private User $owner;

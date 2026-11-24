@@ -8,16 +8,17 @@ use App\Domain\AI\Tools\CreateOrderTool;
 use App\Domain\CommercialBilling\CommercialAccountExposureService;
 use App\Domain\CommercialBilling\CommercialAccountLimitService;
 use App\Domain\CommercialBilling\CommercialAccountRestrictionService;
-use App\Domain\CommercialBilling\CommercialAdjustmentService;
 use App\Domain\CommercialBilling\CommercialOrderRestrictedException;
-use App\Domain\CommercialBilling\CommercialPaymentService;
 use App\Domain\CommercialBilling\CommercialSourceNormalizer;
-use App\Domain\CommercialBilling\CommercialStatementService;
+use App\Domain\CommercialBilling\CommercialPricingProvisioner;
+use App\Domain\CommercialBilling\CommercialPricingVersionService;
+use App\Domain\CommercialBilling\Wallet\WalletService;
+use App\Models\WalletTopUp;
 use App\Domain\Restaurant\Services\RestaurantCartService;
 use App\Domain\Restaurant\Services\RestaurantOrderService;
 use App\Jobs\ProcessConversationMessage;
 use App\Models\Business;
-use App\Models\BusinessBillingStatement;
+use App\Models\OrderBillingEntry;
 use App\Models\BusinessMember;
 use App\Models\Cart;
 use App\Models\CommercialAuditRecord;
@@ -157,61 +158,28 @@ class CommercialAccountRestrictionTest extends TestCase
         ])->assertStatus(422)->assertJsonFragment(['message' => 'COMMERCIAL_ACCOUNT_RESTRICTION_NO_CHANGE: The account is not restricted.']);
     }
 
-    public function test_payment_lowering_exposure_does_not_auto_unrestrict(): void
+    public function test_exposure_falling_below_the_limit_does_not_auto_unrestrict(): void
     {
         $admin = User::factory()->create(['is_superadmin' => true]);
         $business = $this->createBusiness();
+        app(CommercialAccountLimitService::class)->update($business->id, ['account_limit_minor' => 6000000, 'reason' => 'Limit setup'], (string) $admin->id);
+        $this->createFinalizedStatement($business, 6500000);
 
-        // Limit: 6,000,000
-        app(CommercialAccountLimitService::class)->update($business->id, [
-            'account_limit_minor' => 6000000,
-            'reason' => 'Limit setup',
-        ], (string) $admin->id);
+        app(CommercialAccountRestrictionService::class)->update($business->id, ['restricted' => true, 'reason' => 'Over limit restriction'], (string) $admin->id);
+        $this->assertTrue(app(CommercialAccountExposureService::class)->getAccountLimitPayload($business)['restriction']['is_restricted']);
 
-        // Exposure: 6,500,000
-        $statement = $this->createFinalizedStatement($business, 6500000);
+        // The limit is raised above the exposure: the state is within the limit, but the restriction is NOT lifted by itself.
+        app(CommercialAccountLimitService::class)->update($business->id, ['account_limit_minor' => 9000000, 'reason' => 'Limit raised'], (string) $admin->id);
+        $fresh = app(CommercialAccountExposureService::class)->getAccountLimitPayload($business);
+        $this->assertSame('within_limit', $fresh['state']);
+        $this->assertSame(6500000, $fresh['exposure']['amount_minor']);
+        $this->assertTrue($fresh['restriction']['is_restricted']);
+        $this->assertFalse($fresh['restriction']['new_billable_orders_allowed']);
 
-        // SuperAdmin restricts
-        app(CommercialAccountRestrictionService::class)->update($business->id, [
-            'restricted' => true,
-            'reason' => 'Over limit restriction',
-        ], (string) $admin->id);
-
-        $payload = app(CommercialAccountExposureService::class)->getAccountLimitPayload($business);
-        $this->assertTrue($payload['restriction']['is_restricted']);
-
-        // Verified commercial payment of 1,500,000 reduces exposure to 5,000,000
-        $payment = app(CommercialPaymentService::class)->submit($business->id, [
-            'amount_minor' => 1500000,
-            'currency' => 'PKR',
-            'payment_method' => 'bank_transfer',
-            'external_reference' => 'PAY-REC-1',
-        ], 'owner-1');
-        app(CommercialPaymentService::class)->verify($payment->id, [
-            [
-                'statement_id' => $statement->id,
-                'amount_minor' => 1500000,
-            ],
-        ], (string) $admin->id);
-
-        $freshPayload = app(CommercialAccountExposureService::class)->getAccountLimitPayload($business);
-        $this->assertSame('within_limit', $freshPayload['state']);
-        $this->assertSame(5000000, $freshPayload['exposure']['amount_minor']);
-
-        // CRITICAL ASSERTION: STILL RESTRICTED despite exposure falling below limit!
-        $this->assertTrue($freshPayload['restriction']['is_restricted']);
-        $this->assertSame('restricted', $freshPayload['restriction']['state']);
-        $this->assertFalse($freshPayload['restriction']['new_billable_orders_allowed']);
-
-        // Now SuperAdmin explicitly unrestricts
-        $unrestrictedPayload = app(CommercialAccountRestrictionService::class)->update($business->id, [
-            'restricted' => false,
-            'reason' => 'Exposure now within approved limit after verified payment.',
-        ], (string) $admin->id);
-
-        $this->assertFalse($unrestrictedPayload['restriction']['is_restricted']);
-        $this->assertSame('unrestricted', $unrestrictedPayload['restriction']['state']);
-        $this->assertTrue($unrestrictedPayload['restriction']['new_billable_orders_allowed']);
+        // Only an explicit SuperAdmin action lifts it.
+        $lifted = app(CommercialAccountRestrictionService::class)->update($business->id, ['restricted' => false, 'reason' => 'Exposure now within the approved limit.'], (string) $admin->id);
+        $this->assertFalse($lifted['restriction']['is_restricted']);
+        $this->assertTrue($lifted['restriction']['new_billable_orders_allowed']);
     }
 
     public function test_table_qr_blocks_new_order_without_side_effects_when_restricted(): void
@@ -245,7 +213,7 @@ class CommercialAccountRestrictionTest extends TestCase
             'reason' => 'Over limit restriction',
         ], (string) $admin->id);
 
-        $ordersBefore = RestaurantOrder::count();
+        $ordersBefore = RestaurantOrder::where('order_number', 'not like', 'RST-%')->count();
         $itemsBefore = RestaurantOrderItem::count();
         $customersBefore = Customer::count();
 
@@ -274,7 +242,7 @@ class CommercialAccountRestrictionTest extends TestCase
         $this->assertStringNotContainsString('unpaid', $content);
 
         // Assert NO side effects: no order, no order items, no guest customer created
-        $this->assertSame($ordersBefore, RestaurantOrder::count());
+        $this->assertSame($ordersBefore, RestaurantOrder::where('order_number', 'not like', 'RST-%')->count());
         $this->assertSame($itemsBefore, RestaurantOrderItem::count());
         $this->assertSame($customersBefore, Customer::count());
     }
@@ -328,7 +296,7 @@ class CommercialAccountRestrictionTest extends TestCase
             'reason' => 'Over limit restriction',
         ], (string) $admin->id);
 
-        $orderCountBeforeReplay = RestaurantOrder::count();
+        $orderCountBeforeReplay = RestaurantOrder::where('order_number', 'not like', 'RST-%')->count();
 
         // 3. Replay exact same idempotency key
         $replayRes = $this->postJson("/api/v1/storefront/{$business->slug}/orders", [
@@ -345,7 +313,7 @@ class CommercialAccountRestrictionTest extends TestCase
 
         // Assert existing order returned, no duplicate created
         $this->assertSame($orderId, $replayRes->json('data.id'));
-        $this->assertSame($orderCountBeforeReplay, RestaurantOrder::count());
+        $this->assertSame($orderCountBeforeReplay, RestaurantOrder::where('order_number', 'not like', 'RST-%')->count());
     }
 
     public function test_whatsapp_ai_blocks_new_order_and_leaves_cart_active_when_restricted(): void
@@ -398,7 +366,7 @@ class CommercialAccountRestrictionTest extends TestCase
             'reason' => 'Over limit restriction',
         ], (string) $admin->id);
 
-        $orderCountBefore = RestaurantOrder::count();
+        $orderCountBefore = RestaurantOrder::where('order_number', 'not like', 'RST-%')->count();
 
         $serverAuthContext = \App\Domain\AI\Services\ServerIssuedAuthorizationContext::issue($business->id, $conversationId, \App\Domain\AI\Services\ServerIssuedAuthorizationContext::OP_SYSTEM_ORDER);
 
@@ -418,7 +386,7 @@ class CommercialAccountRestrictionTest extends TestCase
         }
 
         // Assert NO order created
-        $this->assertSame($orderCountBefore, RestaurantOrder::count());
+        $this->assertSame($orderCountBefore, RestaurantOrder::where('order_number', 'not like', 'RST-%')->count());
 
         // Assert cart remains active (NOT converted)
         $this->assertSame('active', $cart->fresh()->status);
@@ -492,7 +460,7 @@ class CommercialAccountRestrictionTest extends TestCase
             'reason' => 'Over limit restriction',
         ], (string) $admin->id);
 
-        $orderCountBeforeReplay = RestaurantOrder::count();
+        $orderCountBeforeReplay = RestaurantOrder::where('order_number', 'not like', 'RST-%')->count();
 
         // 3. Replay with exact same idempotency key
         $replayOrderData = $orderService->createFromCart(
@@ -508,7 +476,7 @@ class CommercialAccountRestrictionTest extends TestCase
         );
 
         $this->assertSame($createdOrderData['order_number'], $replayOrderData['order_number']);
-        $this->assertSame($orderCountBeforeReplay, RestaurantOrder::count());
+        $this->assertSame($orderCountBeforeReplay, RestaurantOrder::where('order_number', 'not like', 'RST-%')->count());
     }
 
     public function test_dashboard_manual_order_remains_allowed_for_restricted_restaurant(): void
@@ -736,7 +704,7 @@ class CommercialAccountRestrictionTest extends TestCase
         $this->assertStringNotContainsString('billing', $encoded);
 
         // Assert no order was created in DB and cart remains active
-        $this->assertSame(0, RestaurantOrder::count());
+        $this->assertSame(0, RestaurantOrder::where('order_number', 'not like', 'RST-%')->count());
         $this->assertSame('active', $cart->fresh()->status);
     }
 
@@ -878,7 +846,7 @@ class CommercialAccountRestrictionTest extends TestCase
         $this->assertFalse(Message::where('conversation_id', $conversation->id)->where('metadata->intent', 'order_created')->exists());
 
         // Assert NO order created
-        $this->assertSame(0, RestaurantOrder::count());
+        $this->assertSame(0, RestaurantOrder::where('order_number', 'not like', 'RST-%')->count());
 
         // Assert cart remains active
         $this->assertSame('active', $cart->fresh()->status);
@@ -988,7 +956,7 @@ class CommercialAccountRestrictionTest extends TestCase
         ]);
         (new ProcessConversationMessage($conversation->id, $incoming1Confirm->id))->handle($failingEngine);
 
-        $this->assertSame(1, RestaurantOrder::count());
+        $this->assertSame(1, RestaurantOrder::where('order_number', 'not like', 'RST-%')->count());
 
         // 2. Now RESTRICT business
         app(CommercialAccountLimitService::class)->update($business->id, [
@@ -1019,7 +987,7 @@ class CommercialAccountRestrictionTest extends TestCase
         (new ProcessConversationMessage($conversation->id, $incoming1Confirm->id))->handle($failingEngine);
 
         // Order count must not increase
-        $this->assertSame(1, RestaurantOrder::count());
+        $this->assertSame(1, RestaurantOrder::where('order_number', 'not like', 'RST-%')->count());
 
         // Must NOT have sent unavailable message
         $this->assertFalse(
@@ -1057,7 +1025,30 @@ class CommercialAccountRestrictionTest extends TestCase
         $this->assertSame('COMMERCIAL_ACCOUNT_LIMIT_NOT_CONFIGURED: Cannot restrict an account without a configured account limit.', $res->json('message'));
     }
 
+    /** Every restaurant is pay-as-you-go: a post-trial price and a funded wallet let its orders be accepted before it is restricted. */
     private function createBusiness(string $currency = 'PKR'): Business
+    {
+        $business = $this->newBusiness($currency);
+        $approved = now()->subDays(30)->startOfSecond();
+        $business->forceFill(['trial_started_at' => $approved, 'trial_ends_at' => $approved->copy()->addDays(14)])->save();
+        app(CommercialPricingProvisioner::class)->applyPlatformTemplate($business, $approved, $approved->copy()->addDays(14));
+        $unique = uniqid();
+        $owner = User::factory()->create();
+        $verifier = User::factory()->create();
+        $verifier->forceFill(['is_superadmin' => true])->save();
+        $topUp = WalletTopUp::withoutGlobalScopes()->create([
+            'business_id' => $business->id, 'amount_minor' => 10_000_000, 'currency' => 'PKR', 'payment_method' => 'bank_transfer', 'reference' => 'fund-'.$unique,
+            'reference_key' => 'bank_transfer:FUND'.strtoupper($unique), 'status' => WalletTopUp::STATUS_VERIFIED, 'idempotency_key' => 'fund-'.$unique,
+            'minimum_applied_minor' => 50_000, 'proof_disk' => 'local', 'proof_path' => 'p/'.$unique.'.png', 'proof_mime_type' => 'image/png', 'proof_size_bytes' => 1,
+            'proof_sha256' => hash('sha256', $unique), 'proof_key' => hash('sha256', $unique), 'submitted_at' => now()->subHour(), 'submitted_by_type' => 'user',
+            'submitted_by_id' => (string) $owner->id, 'verified_at' => now(), 'verified_by_type' => 'user', 'verified_by_id' => (string) $verifier->id,
+        ]);
+        app(WalletService::class)->creditVerifiedTopUp($business->id, $topUp);
+
+        return $business->fresh();
+    }
+
+    private function newBusiness(string $currency): Business
     {
         return Business::create([
             'name' => 'Restriction Test '.uniqid(),
@@ -1106,19 +1097,30 @@ class CommercialAccountRestrictionTest extends TestCase
         ]);
     }
 
-    private function createFinalizedStatement(Business $business, int $amountMinor): BusinessBillingStatement
+    /**
+     * Weekly statements no longer exist. Exposure is now only a charged fee record that never went through the wallet, so the
+     * fixture creates exactly that: a charged order billing entry of the given amount with no wallet hold.
+     */
+    private function createFinalizedStatement(Business $business, int $amountMinor): OrderBillingEntry
     {
-        $end = now()->subDays($this->periodOffset++ * 3)->startOfDay();
-        $start = $end->copy()->subDay();
-        $statement = app(CommercialStatementService::class)->generateDraft($business->id, $start, $end, 'admin-setup');
-        app(CommercialAdjustmentService::class)->add($business->id, [
-            'business_billing_statement_id' => $statement->id,
-            'amount_minor' => $amountMinor,
-            'adjustment_type' => 'correction',
-            'currency' => $business->currency,
-            'reason' => 'Restriction test fixture',
+        $version = app(CommercialPricingVersionService::class)->resolve((string) $business->id, now())
+            ?? app(CommercialPricingVersionService::class)->create($business->id, [
+                'rate_basis_points' => 200, 'billable_sources' => ['whatsapp_ai'], 'eligible_value_components' => ['items'], 'discount_treatment' => 'after_discount',
+                'currency' => $business->currency, 'effective_from' => now()->subYear(), 'effective_until' => null,
+            ]);
+        $customer = Customer::create(['business_id' => $business->id, 'name' => 'Fixture Customer', 'phone' => '+92300'.random_int(1000000, 9999999)]);
+        $order = RestaurantOrder::create([
+            'business_id' => $business->id, 'order_number' => 'RST-'.uniqid(), 'customer_id' => $customer->id, 'status' => 'completed',
+            'fulfillment_type' => 'pickup', 'subtotal' => '1000.00', 'delivery_fee' => '0.00', 'discount' => '0.00', 'total' => '1000.00',
+            'payment_method' => 'cod', 'payment_status' => 'paid', 'source' => 'whatsapp_ai', 'is_test' => false,
+            'placed_at' => now()->subHour(), 'completed_at' => now()->subMinutes(30),
         ]);
 
-        return app(CommercialStatementService::class)->finalize($statement, 'admin-setup', 'Test close');
+        return OrderBillingEntry::withoutGlobalScopes()->create([
+            'business_id' => $business->id, 'restaurant_order_id' => $order->id, 'order_number_snapshot' => $order->order_number, 'source_snapshot' => 'whatsapp_ai',
+            'pricing_version_id' => $version->id, 'order_value_minor' => 100_000, 'eligible_value_minor' => 100_000, 'billing_model_snapshot' => 'percentage',
+            'rate_snapshot_basis_points' => 200, 'fee_amount_minor' => $amountMinor, 'currency' => $business->currency, 'billing_status' => 'charged',
+            'calculation_breakdown' => [], 'finalized_at' => now()->subMinutes(30),
+        ]);
     }
 }

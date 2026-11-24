@@ -7,12 +7,10 @@ use App\Models\User;
 use Database\Seeders\PlanSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
-use Tests\Support\ConfiguresCommercialPricingTemplate;
 use Tests\TestCase;
 
 class TrialAndApprovalTest extends TestCase
 {
-    use ConfiguresCommercialPricingTemplate;
     use RefreshDatabase;
 
     protected function setUp(): void
@@ -20,7 +18,6 @@ class TrialAndApprovalTest extends TestCase
         parent::setUp();
         $this->seed(PlanSeeder::class);
         // New restaurants are onboarded on wallet-funded PAYG only: PAYG onboarding must be on for any approval to succeed.
-        config(['commercial_billing.prepaid_enabled' => true]);
     }
 
     public function test_self_signup_creates_pending_business_and_blocks_direct_login(): void
@@ -213,26 +210,10 @@ class TrialAndApprovalTest extends TestCase
 
     public function test_signup_stays_available_and_pending_while_payg_onboarding_is_off(): void
     {
-        config(['commercial_billing.prepaid_enabled' => false]);
 
         $business = $this->pendingBusiness('Offline Signup Diner', 'offlinesignup@test.com');
 
         $this->assertSame(['pending', false, null], [$business->approval_status, (bool) $business->is_active, $business->trial_ends_at]);
-        $this->assertSame(0, DB::table('business_billing_modes')->where('business_id', $business->id)->count());
-    }
-
-    public function test_a_new_restaurant_is_never_approved_onto_weekly_billing_when_payg_onboarding_is_off(): void
-    {
-        config(['commercial_billing.prepaid_enabled' => false]);
-        $superAdmin = User::factory()->create(['is_superadmin' => true]);
-        $business = $this->pendingBusiness('Refused Diner', 'refused@test.com');
-
-        $this->actingAs($superAdmin)->postJson("/api/v1/superadmin/businesses/{$business->id}/approve")
-            ->assertStatus(409)->assertJsonPath('error.code', 'PAYG_ONBOARDING_UNAVAILABLE');
-
-        $business->refresh();
-        $this->assertSame(['pending', false, null, null], [$business->approval_status, (bool) $business->is_active, $business->trial_started_at, $business->trial_ends_at]);
-        $this->assertSame(0, DB::table('business_billing_pricing_versions')->where('business_id', $business->id)->count());
         $this->assertSame(0, DB::table('business_billing_modes')->where('business_id', $business->id)->count());
     }
 

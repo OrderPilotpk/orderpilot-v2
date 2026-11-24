@@ -7,7 +7,6 @@ use App\Domain\CommercialBilling\BillingModeService;
 use App\Domain\CommercialBilling\CommercialMoney;
 use App\Domain\CommercialBilling\Wallet\WalletService;
 use App\Domain\WhatsApp\Billing\WhatsAppUsageLedger;
-use App\Models\BillingAdjustment;
 use App\Models\Business;
 use App\Models\OrderBillingEntry;
 use App\Models\WalletReservation;
@@ -268,23 +267,15 @@ final class RestaurantContributionService
         return [$paygGross, $weeklyGross, $paygCount, $weeklyCount];
     }
 
-    /** Weekly billing adjustments recorded in the period (signed: waivers and refunds are negative). @return array<string, array{minor: int, count: int, by_type: array<string, int>}> */
+    /**
+     * Weekly billing adjustments recorded in the period. Weekly billing has been retired and no adjustment can be recorded
+     * any more, so nothing is read; the (always empty) result keeps the response shape the SuperAdmin screens already read.
+     *
+     * @return array<string, array{minor: int, count: int, by_type: array<string, int>}>
+     */
     private function weeklyAdjustments(CarbonInterface $start, CarbonInterface $end, ?string $businessId): array
     {
-        $out = [];
-        BillingAdjustment::withoutGlobalScopes()
-            ->where('created_at', '>=', $start)->where('created_at', '<', $end)
-            ->when($businessId !== null, fn ($q) => $q->where('business_id', $businessId))
-            ->groupBy('business_id', 'adjustment_type')->selectRaw('business_id, adjustment_type, SUM(amount_minor) as minor, COUNT(*) as n')
-            ->get()->each(function ($row) use (&$out) {
-                $b = (string) $row->business_id;
-                $out[$b] ??= ['minor' => 0, 'count' => 0, 'by_type' => []];
-                $out[$b]['minor'] += (int) $row->minor;
-                $out[$b]['count'] += (int) $row->n;
-                $out[$b]['by_type'][(string) $row->adjustment_type] = (int) $row->minor;
-            });
-
-        return $out;
+        return [];
     }
 
     /** SuperAdmin commission refunds: reversals of order debits, by posting time. @return array<string, int> */

@@ -28,67 +28,6 @@ class SubscriptionPlanTest extends TestCase
         $this->assertDatabaseHas('plans', ['id' => 'plan-business', 'name' => 'Business', 'price_monthly' => 24999]);
     }
 
-    public function test_business_has_feature_resolves_via_active_subscription(): void
-    {
-        $business = Business::create([
-            'name' => 'Test Cafe',
-            'slug' => 'test-cafe',
-            'type' => 'restaurant',
-            'is_active' => true,
-        ]);
-
-        $proPlan = Plan::find('plan-pro');
-
-        Subscription::create([
-            'business_id' => $business->id,
-            'plan_id' => $proPlan->id,
-            'status' => 'active',
-            'billing_cycle' => 'monthly',
-            'amount' => 12999,
-        ]);
-
-        $this->assertTrue($business->hasFeature('ai_bot'));
-        $this->assertTrue($business->hasFeature('meta_cloud_api'));
-        $this->assertFalse($business->hasFeature('table_ordering'));
-    }
-
-    public function test_tenant_can_view_active_subscription(): void
-    {
-        $business = Business::create([
-            'name' => 'Pizza House',
-            'slug' => 'pizza-house',
-            'type' => 'restaurant',
-            'is_active' => true,
-        ]);
-
-        $user = User::factory()->create();
-        $business->users()->attach($user->id, [
-            'id' => (string) Str::uuid(),
-            'role' => 'Owner',
-            'is_active' => true,
-        ]);
-
-        $starterPlan = Plan::find('plan-starter');
-
-        Subscription::create([
-            'business_id' => $business->id,
-            'plan_id' => $starterPlan->id,
-            'status' => 'active',
-            'billing_cycle' => 'monthly',
-            'amount' => 4999,
-        ]);
-
-        $response = $this->actingAs($user)
-            ->withHeader('X-Business-Id', $business->id)
-            ->getJson('/api/v1/subscription');
-
-        $response->assertStatus(200)
-            ->assertJsonPath('data.subscription.plan.name', 'Starter')
-            ->assertJsonPath('data.subscription.plan.price_monthly', 4999)
-            ->assertJsonPath('data.usage.staff_users.used', 1)
-            ->assertJsonPath('data.usage.staff_users.max', 1);
-    }
-
     public function test_superadmin_plan_mutations_are_disabled_but_historical_plans_remain_readable(): void
     {
         $admin = User::factory()->create(['is_superadmin' => true]);
@@ -123,31 +62,4 @@ class SubscriptionPlanTest extends TestCase
         $this->assertDatabaseMissing('subscriptions', ['business_id' => $business->id]);
     }
 
-    public function test_subscription_expiration_command_transitions_grace_period_and_disables_ai(): void
-    {
-        $business = Business::create([
-            'name' => 'Expired Cafe',
-            'slug' => 'expired-cafe',
-            'type' => 'restaurant',
-            'is_active' => true,
-            'ai_enabled' => true,
-        ]);
-
-        $proPlan = Plan::find('plan-pro');
-
-        $sub = Subscription::create([
-            'business_id' => $business->id,
-            'plan_id' => $proPlan->id,
-            'status' => 'active',
-            'billing_cycle' => 'monthly',
-            'amount' => 12999,
-            'current_period_ends_at' => now()->subDays(5),
-        ]);
-
-        $this->artisan('app:check-subscription-expirations')->assertExitCode(0);
-
-        $sub->refresh();
-        $this->assertEquals('expired', $sub->status);
-        $this->assertFalse($business->fresh()->isAiEnabled());
-    }
 }

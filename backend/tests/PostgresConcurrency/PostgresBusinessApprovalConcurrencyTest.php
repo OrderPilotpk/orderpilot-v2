@@ -6,7 +6,6 @@ use App\Domain\Business\Services\BusinessApprovalService;
 use App\Domain\CommercialBilling\Wallet\WalletService;
 use App\Domain\CommercialBilling\Wallet\WalletTopUpService;
 use App\Models\Business;
-use App\Models\BusinessBillingMode;
 use App\Models\BusinessBillingPricingVersion;
 use App\Models\Subscription;
 use App\Models\User;
@@ -30,7 +29,6 @@ class PostgresBusinessApprovalConcurrencyTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
-        config(['commercial_billing.prepaid_enabled' => true]);
         $this->assertSame('pgsql', config('database.default'), 'PostgreSQL suite refused a non-pgsql connection.');
         $this->assertSame('orderpilot_concurrency_test', config('database.connections.pgsql.database'), 'PostgreSQL suite refused a non-disposable database.');
         $this->assertTrue(Schema::hasColumn('businesses', 'trial_started_at'), 'Run the migrations on the disposable database first.');
@@ -62,7 +60,6 @@ class PostgresBusinessApprovalConcurrencyTest extends TestCase
         $this->assertSame(14 * 86_400, (int) $fresh->trial_started_at->diffInSeconds($fresh->trial_ends_at, true));
         $this->assertSame($won->first()['result']['trial_ends_at'], $fresh->trial_ends_at->toIso8601String());
         $this->assertSame(2, BusinessBillingPricingVersion::withoutGlobalScopes()->where('business_id', $business->id)->count(), 'one trial and one paid version');
-        $this->assertSame(1, BusinessBillingMode::query()->where('business_id', $business->id)->count());
         $this->assertSame(1, Subscription::where('business_id', $business->id)->count());
     }
 

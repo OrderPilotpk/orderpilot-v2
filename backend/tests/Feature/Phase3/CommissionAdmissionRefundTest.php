@@ -57,7 +57,7 @@ class CommissionAdmissionRefundTest extends TestCase
     {
         parent::setUp();
         Queue::fake();
-        config(['commercial_billing.prepaid_enabled' => true, 'commercial_billing.payg_commission_v2' => true]);
+        config(['commercial_billing.payg_commission_v2' => true]);
         Carbon::setTestNow('2026-12-01 12:00:00');
         $this->wallet = app(WalletService::class);
         $this->admin = User::factory()->create(['is_superadmin' => true]);
@@ -168,7 +168,6 @@ class CommissionAdmissionRefundTest extends TestCase
         ];
         foreach ($cases as $label => [$cap, $minimum, $rate, $floor]) {
             $business = $this->business();
-            app(BillingModeService::class)->assignToNewBusiness($business);
             app(CommercialPricingVersionService::class)->create($business->id, [
                 'rate_basis_points' => $rate, 'minimum_fee_minor' => $minimum, 'maximum_fee_minor' => $cap, 'billable_sources' => ['whatsapp_ai'],
                 'eligible_value_components' => ['items'], 'discount_treatment' => 'after_discount', 'currency' => 'PKR',
@@ -445,7 +444,6 @@ class CommissionAdmissionRefundTest extends TestCase
         $onGlobal = $this->prepaidRestaurant();                    // launch terms: 3%, PKR 75, items + delivery
         $inTrial = $this->prepaidRestaurant(approvedDaysAgo: 2);    // its paid global price starts after the trial: counted too
         $override = $this->business();
-        app(BillingModeService::class)->assignToNewBusiness($override);
         app(CommercialPricingVersionService::class)->create($override->id, [
             'rate_basis_points' => 250, 'maximum_fee_minor' => 5_000, 'billable_sources' => ['whatsapp_ai'], 'eligible_value_components' => ['items', 'delivery'],
             'discount_treatment' => 'after_discount', 'currency' => 'PKR', 'effective_from' => now()->subDays(30), 'pricing_source' => PaygPricingResolver::SOURCE_OVERRIDE,

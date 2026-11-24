@@ -31,7 +31,7 @@ class StorefrontApprovalAccessTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
-        config(['commercial_billing.prepaid_enabled' => true, 'storefront.base_domain' => 'orderpilot.pk']);
+        config(['storefront.base_domain' => 'orderpilot.pk']);
     }
 
     public function test_pending_and_rejected_active_restaurants_have_no_menu_on_slug_subdomain_or_custom_domain(): void
@@ -130,7 +130,6 @@ class StorefrontApprovalAccessTest extends TestCase
         ]);
         if ($expiredPrepaid) {
             $business->forceFill(['trial_ends_at' => now()->subDays(3)])->save();
-            app(BillingModeService::class)->assignToNewBusiness($business);
             $this->assertTrue(app(BillingModeService::class)->isPrepaid($business->id));
         }
         $category = MenuCategory::create(['business_id' => $business->id, 'name' => 'Meals', 'sort_order' => 1, 'is_active' => true]);

@@ -51,32 +51,6 @@ class StorefrontTrialExpiredTest extends TestCase
         $this->getJson('/api/v1/storefront/turkish-hub/menu')->assertOk();
     }
 
-    public function test_the_web_menu_stops_when_the_trial_has_ended(): void
-    {
-        $this->expire();
-
-        $this->assertTrialExpired($this->getJson('/api/v1/storefront/turkish-hub/menu'));
-    }
-
-    public function test_table_qr_ordering_stops_too(): void
-    {
-        $this->expire();
-
-        $this->assertTrialExpired($this->getJson('/api/v1/storefront/turkish-hub/table/validate?table=1&table_token='.str_repeat('a', 64)));
-        $this->assertTrialExpired($this->postJson('/api/v1/storefront/turkish-hub/table/session/resolve', ['table_number' => '1']));
-        $this->assertTrialExpired($this->getJson('/api/v1/storefront/turkish-hub/table/session?table=1'));
-        $this->assertTrialExpired($this->postJson('/api/v1/storefront/turkish-hub/table/session/requests', []));
-        $this->assertTrialExpired($this->postJson('/api/v1/storefront/turkish-hub/orders', ['items' => []]));
-    }
-
-    public function test_web_orders_and_delivery_quotes_stop(): void
-    {
-        $this->expire();
-
-        $this->assertTrialExpired($this->postJson('/api/v1/storefront/turkish-hub/web-orders', ['items' => []]));
-        $this->assertTrialExpired($this->postJson('/api/v1/storefront/turkish-hub/delivery-quote', ['delivery_address' => 'Latifabad']));
-    }
-
     public function test_a_paid_plan_keeps_the_web_menu_working_after_the_trial_dates_pass(): void
     {
         $this->expire();
@@ -90,30 +64,6 @@ class StorefrontTrialExpiredTest extends TestCase
         ]);
 
         $this->getJson('/api/v1/storefront/turkish-hub/menu')->assertOk();
-    }
-
-    public function test_the_message_carries_the_orderpilot_whatsapp_contact_when_one_is_set(): void
-    {
-        $this->expire();
-        $this->platformSettings(['supportWhatsapp' => '0311 0139271', 'supportEmail' => 'help@orderpilot.pk']);
-
-        $this->getJson('/api/v1/storefront/turkish-hub/menu')
-            ->assertStatus(403)
-            ->assertJsonPath('error.details.support_whatsapp', '923110139271')
-            ->assertJsonPath('error.details.support_email', 'help@orderpilot.pk');
-    }
-
-    public function test_an_international_number_is_kept_and_a_missing_one_is_null(): void
-    {
-        $this->expire();
-        $this->platformSettings(['supportWhatsapp' => '+92 (311) 013-9271']);
-        $this->getJson('/api/v1/storefront/turkish-hub/menu')->assertJsonPath('error.details.support_whatsapp', '923110139271');
-
-        $this->platformSettings(['supportWhatsapp' => '']);
-        $this->getJson('/api/v1/storefront/turkish-hub/menu')->assertJsonPath('error.details.support_whatsapp', null);
-
-        config(['services.support.whatsapp' => '03001234567']);
-        $this->getJson('/api/v1/storefront/turkish-hub/menu')->assertJsonPath('error.details.support_whatsapp', '923001234567');
     }
 
     public function test_an_unknown_restaurant_is_still_an_ordinary_404_and_tracking_an_existing_order_is_not_blocked(): void

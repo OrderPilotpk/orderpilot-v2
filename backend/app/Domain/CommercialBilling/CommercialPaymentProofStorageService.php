@@ -2,7 +2,6 @@
 
 namespace App\Domain\CommercialBilling;
 
-use App\Models\CommercialPaymentProof;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
@@ -66,30 +65,6 @@ final class CommercialPaymentProofStorageService
         if (Storage::disk($disk)->exists($path)) {
             Storage::disk($disk)->delete($path);
         }
-    }
-
-    public function response(CommercialPaymentProof $proof): StreamedResponse
-    {
-        $disk = Storage::disk($proof->storage_disk);
-        if (! $disk->exists($proof->file_path)) {
-            Log::warning('Commercial payment proof metadata references a missing storage object.', ['proof_id' => $proof->id, 'payment_id' => $proof->commercial_payment_id]);
-            throw new RuntimeException('COMMERCIAL_PAYMENT_PROOF_FILE_MISSING: Payment proof file is unavailable.');
-        }
-        $stream = $disk->readStream($proof->file_path);
-        if (! is_resource($stream)) {
-            Log::warning('Commercial payment proof storage object could not be streamed.', ['proof_id' => $proof->id, 'payment_id' => $proof->commercial_payment_id]);
-            throw new RuntimeException('COMMERCIAL_PAYMENT_PROOF_FILE_MISSING: Payment proof file is unavailable.');
-        }
-
-        return response()->stream(function () use ($stream): void {
-            fpassthru($stream);
-            fclose($stream);
-        }, 200, [
-            'Content-Type' => $proof->mime_type,
-            'Content-Disposition' => 'inline; filename="commercial-payment-proof-'.$proof->id.'.'.$this->extension($proof->mime_type).'"',
-            'Content-Length' => (string) $proof->file_size_bytes,
-            'X-Content-Type-Options' => 'nosniff',
-        ]);
     }
 
     /** Streams a private proof that is kept on another record (a wallet top-up), with the same safe headers. */

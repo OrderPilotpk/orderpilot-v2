@@ -31,7 +31,7 @@ use Tests\TestCase;
  */
 class PostgresPaygNotificationConcurrencyTest extends TestCase
 {
-    private const ON = ['commercial_billing.prepaid_enabled' => true, 'commercial_notifications.mode' => 'on', 'commercial_notifications.email_enabled' => true];
+    private const ON = ['commercial_notifications.mode' => 'on', 'commercial_notifications.email_enabled' => true];
 
     protected function setUp(): void
     {
@@ -94,7 +94,7 @@ class PostgresPaygNotificationConcurrencyTest extends TestCase
     public function test_observe_mode_passes_in_parallel_record_once_and_deliver_nothing(): void
     {
         [$business] = $this->restaurant();
-        $observe = ['commercial_billing.prepaid_enabled' => true, 'commercial_notifications.mode' => 'observe', 'commercial_notifications.email_enabled' => true];
+        $observe = ['commercial_notifications.mode' => 'observe', 'commercial_notifications.email_enabled' => true];
 
         $results = collect($this->workers(array_fill(0, 6, ['action' => 'notify_run', 'config' => $observe])));
 
@@ -167,7 +167,7 @@ class PostgresPaygNotificationConcurrencyTest extends TestCase
 
     public function test_parallel_access_detection_records_each_transition_once_sends_one_email_and_writes_no_access_or_wallet_rows(): void
     {
-        $lifecycle = ['commercial_billing.prepaid_enabled' => true, 'commercial_billing.access_lifecycle.mode' => 'enforce', 'commercial_billing.access_lifecycle.grace_hours' => 72];
+        $lifecycle = ['commercial_billing.access_lifecycle.mode' => 'enforce', 'commercial_billing.access_lifecycle.grace_hours' => 72];
         config($lifecycle);
         $ends = now()->subDays(10)->startOfSecond();
         $business = Business::create([
@@ -203,7 +203,6 @@ class PostgresPaygNotificationConcurrencyTest extends TestCase
             'name' => 'PG Meta '.uniqid(), 'slug' => 'pg-meta-'.uniqid(), 'type' => 'restaurant', 'phone' => '+923001234567',
             'currency' => 'PKR', 'timezone' => 'UTC', 'is_active' => true, 'approval_status' => 'approved',
         ]);
-        app(BillingModeService::class)->assignToNewBusiness($business);
         $waba = 'pgwaba-'.uniqid();
         $phone = 'pgpn-'.uniqid();
         WhatsAppConnection::create(['business_id' => $business->id, 'session_id' => (string) $business->id, 'transport' => 'meta_cloud', 'meta_waba_id' => $waba,
@@ -250,7 +249,6 @@ class PostgresPaygNotificationConcurrencyTest extends TestCase
             'name' => 'PG Notice '.uniqid(), 'slug' => 'pg-notice-'.uniqid(), 'type' => 'restaurant', 'phone' => '+923001234567',
             'currency' => 'PKR', 'timezone' => 'UTC', 'is_active' => true, 'approval_status' => 'approved',
         ]);
-        app(BillingModeService::class)->assignToNewBusiness($business);
         $business->forceFill(['trial_started_at' => now()->subDays(12)->startOfSecond(), 'trial_ends_at' => now()->addHours(60)->startOfSecond()])->save();
         $owner = User::factory()->create(['email_verified_at' => now()]);
         BusinessMember::create(['business_id' => $business->id, 'user_id' => $owner->id, 'role' => 'owner', 'is_active' => true]);

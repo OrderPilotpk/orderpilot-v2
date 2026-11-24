@@ -32,24 +32,6 @@ class CommercialBillingApiTest extends TestCase
         $this->actingAs($operator)->withHeader('X-Business-Id', $business->id)->getJson('/api/v1/billing/overview')->assertForbidden();
     }
 
-    public function test_overview_uses_real_entries_rate_and_exact_estimate_without_internal_ai_fields(): void
-    {
-        [$owner, $business] = $this->businessWithMember('overview');
-        $this->pricing($business);
-        $this->chargedOrder($business);
-        $this->excludedOrder($business);
-
-        $response = $this->actingAs($owner)->withHeader('X-Business-Id', $business->id)->getJson('/api/v1/billing/overview')->assertOk();
-        $response->assertJsonPath('data.orders_handled', 2)
-            ->assertJsonPath('data.eligible_order_value.minor', 12000)
-            ->assertJsonPath('data.current_fee_rate.percent', '10.00%')
-            ->assertJsonPath('data.estimated_charges.minor', 1200);
-        $payload = json_encode($response->json(), JSON_THROW_ON_ERROR);
-        $this->assertStringNotContainsString('provider_cost', $payload);
-        $this->assertStringNotContainsString('input_tokens', $payload);
-        $this->assertStringNotContainsString('gemini', strtolower($payload));
-    }
-
     public function test_missing_pricing_is_truthful_and_does_not_fabricate_rate_or_charge(): void
     {
         [$owner, $business] = $this->businessWithMember('no-pricing');
@@ -70,26 +52,6 @@ class CommercialBillingApiTest extends TestCase
         $list->assertJsonStructure(['data', 'meta' => ['current_page', 'last_page', 'total']]);
         $detail = $this->actingAs($owner)->withHeader('X-Business-Id', $business->id)->getJson('/api/v1/billing/orders/'.$excluded->billingEntry->id)->assertOk();
         $detail->assertJsonPath('data.billing_status', 'excluded')->assertJsonPath('data.fee.minor', 0)->assertJsonPath('data.exclusion_reason', 'manual_source');
-    }
-
-    public function test_statement_list_and_detail_are_read_only_commercial_data(): void
-    {
-        [$owner, $business] = $this->businessWithMember('statement');
-        $this->pricing($business);
-        $this->chargedOrder($business);
-        $start = now()->startOfDay();
-        $statement = app(CommercialStatementService::class)->finalize(app(CommercialStatementService::class)->generateDraft($business->id, $start, $start->copy()->addDay()), $owner->id);
-
-        $this->actingAs($owner)->withHeader('X-Business-Id', $business->id)->getJson('/api/v1/billing/statements')->assertOk()
-            ->assertJsonPath('data.0.final_payable.minor', $statement->final_payable_minor)
-            ->assertJsonPath('data.0.included_order_count', 1)
-            ->assertJsonPath('data.0.due_at', $statement->due_at->toIso8601String());
-        $detail = $this->actingAs($owner)->withHeader('X-Business-Id', $business->id)->getJson('/api/v1/billing/statements/'.$statement->id)->assertOk();
-        $detail->assertJsonPath('data.statement_status', 'finalized')
-            ->assertJsonPath('data.outstanding.minor', $statement->outstanding_minor)
-            ->assertJsonPath('data.included_order_count', 1)
-            ->assertJsonPath('data.due_at', $statement->due_at->toIso8601String());
-        $this->actingAs($owner)->withHeader('X-Business-Id', $business->id)->postJson('/api/v1/billing/overview')->assertStatus(405);
     }
 
     public function test_cross_business_resources_are_not_retrievable(): void

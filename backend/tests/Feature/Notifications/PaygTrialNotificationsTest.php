@@ -41,7 +41,6 @@ class PaygTrialNotificationsTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
-        config(['commercial_billing.prepaid_enabled' => true]);
         $this->ends = CarbonImmutable::parse('2026-12-15 09:00:00', 'UTC');
     }
 
@@ -114,7 +113,6 @@ class PaygTrialNotificationsTest extends TestCase
     public function test_only_approved_active_payg_restaurants_with_a_trial_get_notices(): void
     {
         config(['commercial_notifications.mode' => 'on']);
-        $weekly = $this->restaurant(prepaid: false);
         $suspended = $this->restaurant();
         $suspended->forceFill(['is_active' => false])->save();
         $pending = $this->restaurant();
@@ -126,7 +124,6 @@ class PaygTrialNotificationsTest extends TestCase
         app(PaygNotificationProcessor::class)->run($this->ends->subHours(40));
 
         $this->assertSame([(string) $good->id], Event::query()->pluck('business_id')->map(fn ($id) => (string) $id)->all());
-        $this->assertNotNull($weekly);
     }
 
     public function test_the_ended_notice_carries_the_funded_or_needs_top_up_facts_without_any_wording_decision(): void

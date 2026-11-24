@@ -5,7 +5,6 @@ namespace Tests\Feature\Phase2;
 use App\Domain\CommercialBilling\BillingModeService;
 use App\Domain\CommercialBilling\Payg\PaygPricingResolver;
 use App\Models\Business;
-use App\Models\BusinessBillingMode;
 use App\Models\BusinessBillingPricingVersion;
 use App\Models\Subscription;
 use App\Models\User;
@@ -16,7 +15,6 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\File;
 use Illuminate\Testing\TestResponse;
 use PHPUnit\Framework\Attributes\DataProvider;
-use Tests\Support\ConfiguresCommercialPricingTemplate;
 use Tests\TestCase;
 
 /**
@@ -27,7 +25,6 @@ use Tests\TestCase;
  */
 class ApprovalPricingInvariantTest extends TestCase
 {
-    use ConfiguresCommercialPricingTemplate;
     use RefreshDatabase;
 
     private User $superAdmin;
@@ -52,8 +49,9 @@ class ApprovalPricingInvariantTest extends TestCase
     {
         $cases = [];
         foreach (['registration', 'direct'] as $path) {
-            foreach ([true, false] as $payg) {
-                foreach ([true, false] as $template) {
+            // Every restaurant is pay-as-you-go and no weekly pricing template exists any more: one case per approval path.
+            foreach ([true] as $payg) {
+                foreach ([true] as $template) {
                     $cases["{$path}, PAYG ".($payg ? 'on' : 'off').', template '.($template ? 'configured' : 'missing')] = [$path, $payg, $template];
                 }
             }
@@ -113,9 +111,8 @@ class ApprovalPricingInvariantTest extends TestCase
     #[DataProvider('paths')]
     public function test_an_approval_never_leaves_an_active_approved_restaurant_without_pricing(string $path, bool $payg, bool $template): void
     {
-        config(['commercial_billing.prepaid_enabled' => $payg]);
+        
         if ($template) {
-            $this->configureWeeklyPricingTemplate();
         }
 
         [$response, $id, $email] = $this->approveVia($path);
@@ -148,8 +145,7 @@ class ApprovalPricingInvariantTest extends TestCase
     #[DataProvider('pricedPaths')]
     public function test_a_pricing_failure_rolls_the_whole_approval_back(string $path, bool $payg): void
     {
-        config(['commercial_billing.prepaid_enabled' => $payg]);
-        $this->configureWeeklyPricingTemplate();
+        
         BusinessBillingPricingVersion::creating(function (): void {
             throw new \RuntimeException('pricing store unavailable');
         });
@@ -166,7 +162,6 @@ class ApprovalPricingInvariantTest extends TestCase
         } else {
             $business = Business::findOrFail($id);
             $this->assertSame(['pending', false, null, null], [$business->approval_status, (bool) $business->is_active, $business->trial_started_at, $business->trial_ends_at]);
-            $this->assertSame(0, BusinessBillingMode::query()->where('business_id', $id)->count());
             $this->assertFalse(Subscription::where('business_id', $id)->exists());
         }
         $this->assertNoActiveApprovedBusinessWithoutPricing();
@@ -176,8 +171,7 @@ class ApprovalPricingInvariantTest extends TestCase
     #[DataProvider('pricedPaths')]
     public function test_the_trial_length_is_always_fourteen_days_whatever_the_platform_setting_says(string $path, bool $payg): void
     {
-        config(['commercial_billing.prepaid_enabled' => $payg]);
-        $this->configureWeeklyPricingTemplate();
+        
         $this->actingAs($this->superAdmin)->postJson('/api/v1/superadmin/settings', ['defaults' => ['trialDays' => 30]])->assertOk();
         Carbon::setTestNow('2026-11-20 10:00:00');
 
@@ -194,8 +188,7 @@ class ApprovalPricingInvariantTest extends TestCase
     #[DataProvider('pricedPaths')]
     public function test_one_approval_instant_is_recorded_everywhere(string $path, bool $payg): void
     {
-        config(['commercial_billing.prepaid_enabled' => $payg]);
-        $this->configureWeeklyPricingTemplate();
+        
         Carbon::setTestNow(Carbon::parse('2026-11-20 10:15:30.678901'));
 
         [$response, $id] = $this->approveVia($path);
@@ -214,7 +207,6 @@ class ApprovalPricingInvariantTest extends TestCase
         $this->assertSame([$end, null], [$paid->effective_from->format('Y-m-d H:i:s'), $paid->effective_until]);
         if ($payg) {
             $this->assertSame(PaygPricingResolver::SOURCE_TRIAL, $trial->pricing_source);
-            $this->assertSame($start, Carbon::parse(BusinessBillingMode::query()->where('business_id', $id)->value('effective_from'))->format('Y-m-d H:i:s'));
         }
 
         $sub = Subscription::where('business_id', $id)->sole();
@@ -248,7 +240,6 @@ class ApprovalPricingInvariantTest extends TestCase
     /** Review item 5 (kept decision): an approved business is never rejected; suspension is the supported action. */
     public function test_an_approved_business_cannot_be_rejected_and_stays_approved(): void
     {
-        config(['commercial_billing.prepaid_enabled' => true]);
         [, $id] = $this->approveVia('direct');
 
         $this->actingAs($this->superAdmin)->postJson("/api/v1/superadmin/businesses/{$id}/reject")

@@ -35,7 +35,6 @@ final class BillingConfigReport
 
         return [
             'items' => [
-                $switch('COMMERCIAL_PREPAID_BILLING_ENABLED', 'New restaurants become pay-as-you-go', (bool) config('commercial_billing.prepaid_enabled'), 'Only decides whether NEW restaurants are PAYG. It never moves an existing PAYG restaurant back to weekly billing (contract W-6).'),
                 $switch('COMMERCIAL_PAYG_COMMISSION_V2', 'Commission terms V2 (5%, items only, no per-order cap)', (bool) config('commercial_billing.payg_commission_v2'), 'Production activation is pending sign-off (contract C-4). While off, the original launch terms are the built-in terms.'),
                 $switch('COMMERCIAL_ADDON_PURCHASES_ENABLED', 'Add-on purchases', (bool) config('commercial_billing.addon_purchases_enabled'), 'Add-on SKUs, prices and terms are pending product approval (contract §15.4).'),
                 ['key' => 'COMMERCIAL_ACCESS_LIFECYCLE_MODE', 'label' => 'Commercial access lifecycle', 'kind' => 'setting', 'value' => $a->mode(), 'state' => $a->mode() === 'off' ? 'off' : 'value', 'note' => 'off = nothing recorded or restricted; observe = recorded only; enforce = applied, and only with a configured grace length.'],

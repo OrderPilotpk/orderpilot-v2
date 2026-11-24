@@ -31,6 +31,8 @@ use Tests\TestCase;
 
 class BotTransactionalSafetyPhase1Test extends TestCase
 {
+    protected bool $paygFixtureDefaults = true;
+
     use RefreshDatabase;
 
     private Business $business;

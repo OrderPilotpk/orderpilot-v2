@@ -47,7 +47,7 @@ class RestaurantContributionTest extends TestCase
     {
         parent::setUp();
         Queue::fake();
-        config(['commercial_billing.prepaid_enabled' => true]); // COMMERCIAL_PAYG_COMMISSION_V2 stays off: launch terms (3%)
+        config([]); // COMMERCIAL_PAYG_COMMISSION_V2 stays off: launch terms (3%)
         Carbon::setTestNow('2026-10-20 12:00:00');
         $this->admin = User::factory()->create(['is_superadmin' => true]);
     }
@@ -250,37 +250,6 @@ class RestaurantContributionTest extends TestCase
     }
 
     // ---- review: weekly and PAYG are not combined ------------------------------------------------------------------
-
-    /** Review P1: a weekly restaurant's fees and its waiver are shown as recorded, and it has no contribution figure. */
-    public function test_a_weekly_restaurant_with_a_waiver_is_reported_apart_and_excluded_from_contribution(): void
-    {
-        $weekly = $this->weeklyRestaurant();
-        $this->weeklyChargedEntry($weekly, 9_000, '2026-10-12 10:00:00');
-        app(CommercialAdjustmentService::class)->waive($weekly->id, 2_500, 'Goodwill waiver for a service outage', ['recorded_by_id' => (string) $this->admin->id, 'idempotency_key' => 'waiver-p4-1']);
-        $this->aiCall($weekly, ['provider_cost_usd' => '0.1', 'provider_cost_pkr' => '28', 'financial_status' => 'internal_only', 'started_at' => '2026-10-12 11:00:00']);
-        $payg = $this->prepaidRestaurant();
-        $this->completedOrder($payg, '2000.00');
-
-        $report = $this->report(self::OCT);
-        $row = collect($report['rows'])->firstWhere('business.id', (string) $weekly->id);
-
-        $this->assertSame('weekly', $row['billing_model']);
-        $this->assertSame([0, 0], [$row['commission']['payg']['gross']['minor'], $row['commission']['payg']['net']['minor']], 'nothing weekly is counted as PAYG');
-        $this->assertSame([9_000, -2_500, 6_500, false], [
-            $row['commission']['weekly']['accrued_gross']['minor'], $row['commission']['weekly']['adjustments_recorded']['minor'],
-            $row['commission']['weekly']['accrued_after_recorded_adjustments']['minor'], $row['commission']['weekly']['statement_reconciled'],
-        ]);
-        $this->assertSame(['waiver' => -2_500], $row['commission']['weekly']['adjustments_by_type']);
-        $this->assertSame([null, true, 'WEEKLY_BILLING_NOT_RECONCILED'], [$row['contribution']['minor'], $row['contribution']['excluded'], $row['contribution']['exclusion_reason']]);
-        $this->assertSame(2_800, $row['ai_cost']['estimated']['minor'], 'its AI cost is still shown');
-
-        $this->assertSame([1, 6_000, 6_000], [$report['totals']['payg']['restaurants'], $report['totals']['payg']['net']['minor'], $report['totals']['payg']['contribution']['minor']], 'PAYG totals hold PAYG only');
-        $this->assertSame([1, 9_000, -2_500, 6_500, 2_800], [
-            $report['totals']['weekly']['restaurants'], $report['totals']['weekly']['accrued_gross']['minor'], $report['totals']['weekly']['adjustments_recorded']['minor'],
-            $report['totals']['weekly']['accrued_after_recorded_adjustments']['minor'], $report['totals']['weekly']['ai_cost_estimated']['minor'],
-        ]);
-        $this->assertSame(2_800, $report['totals']['ai_cost']['estimated']['minor']);
-    }
 
     /** Review P1: a restaurant with both PAYG and weekly fees in the period is excluded, not netted across models. */
     public function test_a_restaurant_with_both_models_in_the_period_is_excluded_as_mixed(): void

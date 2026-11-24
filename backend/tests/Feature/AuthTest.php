@@ -13,12 +13,10 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Str;
-use Tests\Support\ConfiguresCommercialPricingTemplate;
 use Tests\TestCase;
 
 class AuthTest extends TestCase
 {
-    use ConfiguresCommercialPricingTemplate;
     use RefreshDatabase;
 
     public function test_user_can_signup_and_receives_pending_approval_notice(): void
@@ -373,59 +371,6 @@ class AuthTest extends TestCase
 
         // Device 2 is revoked
         $this->withToken($token2)->getJson('/api/v1/auth/me')->assertStatus(401);
-    }
-
-    public function test_multi_business_user_can_login_when_one_business_is_expired_and_another_is_active(): void
-    {
-        $user = User::factory()->create([
-            'email' => 'multi_biz_user@example.com',
-            'password' => bcrypt('Password123!'),
-        ]);
-
-        // Expired Business A (First business)
-        $expiredBiz = Business::create([
-            'name' => 'Expired Business A',
-            'slug' => 'expired-biz-a',
-            'type' => 'restaurant',
-            'approval_status' => 'approved',
-            'is_active' => true,
-            'trial_ends_at' => now()->subDays(5), // Trial expired
-        ]);
-
-        BusinessMember::create([
-            'id' => (string) Str::uuid(),
-            'business_id' => $expiredBiz->id,
-            'user_id' => $user->id,
-            'role' => 'owner',
-            'is_active' => true,
-        ]);
-
-        // Active Business B (Second business)
-        $activeBiz = Business::create([
-            'name' => 'Active Business B',
-            'slug' => 'active-biz-b',
-            'type' => 'restaurant',
-            'approval_status' => 'approved',
-            'is_active' => true,
-            'trial_ends_at' => now()->addDays(3), // Active trial
-        ]);
-
-        BusinessMember::create([
-            'id' => (string) Str::uuid(),
-            'business_id' => $activeBiz->id,
-            'user_id' => $user->id,
-            'role' => 'owner',
-            'is_active' => true,
-        ]);
-
-        // Login should succeed and return Active Business B
-        $loginRes = $this->postJson('/api/v1/auth/login', [
-            'email' => 'multi_biz_user@example.com',
-            'password' => 'Password123!',
-        ]);
-
-        $loginRes->assertStatus(200);
-        $loginRes->assertJsonPath('data.business.id', $activeBiz->id);
     }
 
     public function test_auth_me_filters_out_inactive_or_unapproved_businesses(): void
@@ -1154,7 +1099,7 @@ class AuthTest extends TestCase
         ]);
 
         $admin = User::factory()->create(['is_superadmin' => true]);
-        config(['commercial_billing.prepaid_enabled' => true]); // a directly created restaurant is onboarded on PAYG only
+        config([]); // a directly created restaurant is onboarded on PAYG only
         $adminCreateResponse = $this->actingAs($admin)
             ->postJson('/api/v1/superadmin/businesses', [
                 'name' => 'Admin Created Owner',

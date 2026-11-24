@@ -52,7 +52,6 @@ class PaygWalletNoticesTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
-        config(['commercial_billing.prepaid_enabled' => true]);
         $this->base = CarbonImmutable::parse('2026-12-20 10:00:00', 'UTC');
         Carbon::setTestNow($this->base);
         $this->wallet = app(WalletService::class);
@@ -747,7 +746,6 @@ class PaygWalletNoticesTest extends TestCase
         if ($template) {
             app(CommercialPricingProvisioner::class)->applyPlatformTemplate($business, $ends->subDays(14), $ends);
         } else {
-            app(BillingModeService::class)->assignToNewBusiness($business);
         }
         $this->assertTrue(app(BillingModeService::class)->isPrepaid($business->id));
 

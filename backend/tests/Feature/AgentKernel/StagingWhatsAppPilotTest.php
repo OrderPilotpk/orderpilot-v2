@@ -40,6 +40,8 @@ use Tests\TestCase;
  */
 class StagingWhatsAppPilotTest extends TestCase
 {
+    protected bool $paygFixtureDefaults = true;
+
     use RefreshDatabase;
 
     private const PILOT_NUMBER = '923009998877';

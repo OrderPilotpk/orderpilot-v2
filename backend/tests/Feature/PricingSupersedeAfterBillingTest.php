@@ -62,27 +62,6 @@ class PricingSupersedeAfterBillingTest extends TestCase
         return app(CommercialOrderBillingService::class)->process($order->id);
     }
 
-    public function test_the_rate_can_be_changed_after_orders_were_billed_and_each_order_keeps_its_own_rate(): void
-    {
-        $service = app(CommercialPricingVersionService::class);
-        $old = $service->create($this->business->id, $this->attributes(500, '2026-09-01 00:00:00'));
-        $before = $this->bill($this->completedOrder('2026-10-01 12:00:00'));
-        $this->assertSame($old->id, $before->pricing_version_id);
-        $this->assertSame(500, $before->fee_amount_minor, '5 percent of 100.00 is 5.00, which is 500 minor units');
-
-        $new = $service->supersede($this->business->id, $this->attributes(1000, '2026-10-15 00:00:00'), 'Test: commission 10 percent');
-
-        $this->assertSame(500, $old->fresh()->rate_basis_points, 'the old rate is untouched');
-        $this->assertTrue($old->fresh()->effective_until->equalTo(Carbon::parse('2026-10-15 00:00:00')));
-        $this->assertSame(1000, $new->rate_basis_points);
-
-        $after = $this->bill($this->completedOrder('2026-10-20 12:00:00'));
-        $this->assertSame($new->id, $after->pricing_version_id);
-        $this->assertSame(1000, $after->fee_amount_minor, '10 percent of 100.00');
-        $this->assertSame(500, $before->fresh()->fee_amount_minor, 'the earlier charge is not recalculated');
-        $this->assertSame($old->id, $before->fresh()->pricing_version_id);
-    }
-
     public function test_a_change_cannot_start_before_an_order_that_was_already_billed(): void
     {
         $service = app(CommercialPricingVersionService::class);

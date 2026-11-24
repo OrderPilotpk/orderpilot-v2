@@ -25,7 +25,6 @@ class PremiumFeatureLockTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
-        config(['commercial_billing.prepaid_enabled' => true]);
         $this->admin = User::factory()->create(['is_superadmin' => true]);
     }
 
@@ -41,7 +40,6 @@ class PremiumFeatureLockTest extends TestCase
         $user = User::factory()->create(['email_verified_at' => now()]);
         BusinessMember::create(['business_id' => $business->id, 'user_id' => $user->id, 'role' => $role, 'is_active' => true]);
         if ($prepaid) {
-            app(BillingModeService::class)->assignToNewBusiness($business);
         }
 
         return [$user, $business->fresh()];
@@ -150,17 +148,6 @@ class PremiumFeatureLockTest extends TestCase
         $this->assertTrue($business->fresh()->isAiEnabled());
     }
 
-    public function test_a_weekly_restaurant_keeps_its_plan_based_entitlements(): void
-    {
-        [$owner, $starter] = $this->restaurant(prepaid: false, trialDays: 5, plan: 'Starter');
-        $this->assertPremiumLocked($owner, $starter, 'FEATURE_NOT_ENTITLED');
-        $this->as($owner, $starter)->getJson('/api/v1/analytics/overview')->assertJsonPath('error.message', 'This feature is not included in your current plan.');
-        $this->as($owner, $starter)->patchJson('/api/v1/workspace', ['ai_instructions' => 'x'])->assertStatus(403)->assertJsonPath('error.code', 'FEATURE_NOT_ENTITLED');
-
-        [$owner2, $business] = $this->restaurant(prepaid: false, trialDays: 5, plan: 'Business');
-        $this->assertPremiumOpen($owner2, $business);
-    }
-
     public function test_an_explicit_superadmin_disable_stays_effective_for_prepaid_and_an_enable_still_works_for_weekly(): void
     {
         // Prepaid: a deliberate switch-off wins over the prepaid core access.
@@ -261,44 +248,31 @@ class PremiumFeatureLockTest extends TestCase
         $this->actingAs($owner)->getJson('/api/v1/auth/me')->assertOk();
     }
 
-    public function test_feature_flags_are_exposed_for_the_workspace_and_for_me(): void
+    // ---- tenants, roles, legacy ---------------------------------------------------------------------------------------------------
+
+    public function test_feature_flags_are_exposed_for_the_workspace_and_for_me_and_agree(): void
     {
-        [$owner, $business] = $this->restaurant(prepaid: false, trialDays: 5, plan: 'Business');
-        $features = $this->as($owner, $business)->getJson('/api/v1/workspace')->assertOk()->json('data.features');
-        $this->assertTrue($features['analytics'] && $features['knowledge_faqs']);
-        $this->assertArrayHasKey('broadcast', $features); // present (false unless the plan or an override grants it)
-
-        // Weekly Starter: the plan decides. Prepaid Starter: core features are on. /auth/me, login and the workspace agree.
-        [$starterOwner] = $this->restaurant(prepaid: false, trialDays: 5, plan: 'Starter');
-        $me = $this->actingAs($starterOwner)->getJson('/api/v1/auth/me')->assertOk()->json('data.businesses.0.features');
-        $this->assertSame([false, false], [$me['analytics'], $me['knowledge_faqs']]);
-        $this->assertArrayHasKey('broadcast', $me);
-
-        [$prepaidOwner, $prepaid] = $this->restaurant(prepaid: true, trialDays: -3, plan: 'Starter');
-        $me = $this->actingAs($prepaidOwner)->getJson('/api/v1/auth/me')->assertOk()->json('data.businesses.0.features');
-        $workspace = $this->as($prepaidOwner, $prepaid)->getJson('/api/v1/workspace')->assertOk()->json('data.features');
+        // Every restaurant is pay-as-you-go: core features are on whatever the stored plan label says; broadcast is not built.
+        [$owner, $business] = $this->restaurant(prepaid: true, trialDays: -3, plan: 'Starter');
+        $me = $this->actingAs($owner)->getJson('/api/v1/auth/me')->assertOk()->json('data.businesses.0.features');
+        $workspace = $this->as($owner, $business)->getJson('/api/v1/workspace')->assertOk()->json('data.features');
         $this->assertSame([true, true], [$me['analytics'], $me['knowledge_faqs']]);
         $this->assertSame([$me['analytics'], $me['knowledge_faqs']], [$workspace['analytics'], $workspace['knowledge_faqs']]);
+        $this->assertArrayHasKey('broadcast', $me);
         $this->assertFalse($me['broadcast']);
     }
 
-    // ---- tenants, roles, legacy ---------------------------------------------------------------------------------------------------
-
-    public function test_other_tenants_roles_and_weekly_lockouts_are_unchanged(): void
+    public function test_other_tenants_and_lower_roles_stay_locked_out_of_premium_apis(): void
     {
-        [$ownerA] = $this->restaurant(prepaid: false, trialDays: 5);
-        [, $b] = $this->restaurant(prepaid: false, trialDays: 5);
+        [$ownerA] = $this->restaurant(prepaid: true, trialDays: 5);
+        [, $b] = $this->restaurant(prepaid: true, trialDays: 5);
         $this->as($ownerA, $b)->getJson('/api/v1/analytics/overview')->assertStatus(403)->assertJsonPath('error.code', 'FORBIDDEN_WORKSPACE');
 
         // Analytics stays owner/manager only.
-        [$operator, $c] = $this->restaurant(prepaid: false, trialDays: 5, role: 'operator');
+        [$operator, $c] = $this->restaurant(prepaid: true, trialDays: 5, role: 'operator');
         $this->as($operator, $c)->getJson('/api/v1/analytics/overview')->assertStatus(403);
         $this->as($operator, $c)->getJson('/api/v1/knowledge/faqs')->assertOk();
         $this->as($operator, $c)->postJson('/api/v1/knowledge/faqs', [])->assertStatus(403);
-
-        // A weekly restaurant with an expired trial is still locked out as a whole (not by the premium rule).
-        [$weeklyOwner, $weekly] = $this->restaurant(prepaid: false, trialDays: -3);
-        $this->as($weeklyOwner, $weekly)->getJson('/api/v1/analytics/overview')->assertStatus(403)->assertJsonPath('error.code', 'TRIAL_EXPIRED');
     }
 
     public function test_superadmin_access_to_premium_apis_is_unchanged(): void

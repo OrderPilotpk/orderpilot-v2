@@ -99,30 +99,6 @@ class SuperAdminTrialVisibilityTest extends TestCase
         $this->assertFalse($expiredItem['is_trial_active']);
     }
 
-    public function test_existing_login_behavior_remains_403_trial_expired(): void
-    {
-        $owner = User::factory()->create([
-            'email' => 'trialowner@test.com',
-            'password' => bcrypt('Password123!'),
-        ]);
-
-        $business = $this->createBusiness([
-            'name' => 'Trial Burger',
-            'approval_status' => 'approved',
-            'is_active' => true,
-            'trial_ends_at' => now()->subDays(2),
-        ]);
-        $this->attachOwner($business, $owner);
-
-        $loginRes = $this->postJson('/api/v1/auth/login', [
-            'email' => 'trialowner@test.com',
-            'password' => 'Password123!',
-        ]);
-
-        $loginRes->assertStatus(403);
-        $loginRes->assertJsonPath('error.code', 'TRIAL_EXPIRED');
-    }
-
     public function test_pending_and_suspended_businesses_not_counted_as_active_trial(): void
     {
         // Pending business with future trial date
@@ -147,39 +123,6 @@ class SuperAdminTrialVisibilityTest extends TestCase
 
         $this->assertNotContains($pendingBusiness->id, $trialIds);
         $this->assertNotContains($suspendedBusiness->id, $trialIds);
-    }
-
-    public function test_paid_subscription_bypass_does_not_classify_as_expired(): void
-    {
-        $paidBusiness = $this->createBusiness([
-            'name' => 'Paid Restaurant',
-            'approval_status' => 'approved',
-            'is_active' => true,
-            'trial_ends_at' => now()->subDays(5),
-        ]);
-
-        $plan = Plan::first() ?? Plan::create([
-            'id' => 'business',
-            'name' => 'Business Plan',
-            'price' => 24999,
-        ]);
-
-        Subscription::create([
-            'id' => (string) Str::uuid(),
-            'business_id' => $paidBusiness->id,
-            'plan_id' => $plan->id,
-            'status' => 'active',
-            'amount' => 24999,
-            'current_period_ends_at' => now()->addMonth(),
-        ]);
-
-        $this->assertFalse($paidBusiness->isTrialExpired());
-        $this->assertFalse($paidBusiness->isTrialActive());
-
-        $expiredRes = $this->actingAs($this->superAdmin)
-            ->getJson('/api/v1/superadmin/businesses?status=expired');
-        $expiredIds = collect($expiredRes->json('data.data'))->pluck('id')->toArray();
-        $this->assertNotContains($paidBusiness->id, $expiredIds);
     }
 
     public function test_dashboard_overview_returns_accurate_trial_counts_and_alerts(): void

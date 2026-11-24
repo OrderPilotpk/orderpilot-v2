@@ -7,7 +7,6 @@ use App\Domain\CommercialBilling\CommercialAdminReadService;
 use App\Domain\CommercialBilling\Wallet\WalletService;
 use App\Domain\CommercialBilling\Wallet\WalletTopUpReadService;
 use App\Http\Controllers\Controller;
-use App\Models\BusinessBillingMode;
 use App\Models\Business;
 use App\Support\ApiResponse;
 use Illuminate\Http\JsonResponse;
@@ -29,7 +28,7 @@ class BusinessWalletAdminController extends Controller
 
         return ApiResponse::success([
             'billing_mode' => $mode,
-            'is_prepaid' => $mode === BusinessBillingMode::MODE_PREPAID,
+            'is_prepaid' => $mode === BillingModeService::MODE_PREPAID,
             'wallet' => $this->wallet->summary((string) $business->id),
         ]);
     }

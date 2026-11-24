@@ -35,7 +35,6 @@ class WalletTopUpTest extends TestCase
         parent::setUp();
         $this->configureWalletReceivingAccounts();
         Storage::fake('local');
-        config(['commercial_billing.prepaid_enabled' => true]);
         config(['commercial_billing.payment_proof_disk' => null, 'filesystems.default' => 'local']);
         $this->admin = User::factory()->create(['is_superadmin' => true]);
     }
@@ -125,20 +124,6 @@ class WalletTopUpTest extends TestCase
 
         $this->assertSame(2, WalletTopUp::withoutGlobalScopes()->count());
         $this->assertCount(2, Storage::disk('local')->allFiles());
-    }
-
-    public function test_a_transaction_a_weekly_billed_restaurant_claimed_for_a_statement_cannot_also_fund_a_wallet(): void
-    {
-        [$prepaidOwner, $prepaid] = $this->businessWithMember('cross-prepaid');
-        $legacy = Business::create(['name' => 'Legacy Co '.uniqid(), 'slug' => 'legacy-'.uniqid(), 'type' => 'restaurant', 'phone' => '+923001234567', 'currency' => 'PKR', 'is_active' => true, 'approval_status' => 'approved']);
-        app(CommercialPaymentService::class)->submit($legacy->id, ['amount_minor' => 100, 'currency' => 'PKR', 'payment_method' => 'easypaisa', 'external_reference' => 'TID-998877'], 'legacy-owner');
-
-        $this->submit($prepaidOwner, $prepaid, ['reference' => 'tid 998877', 'payment_method' => 'easypaisa'])->assertStatus(422);
-        $this->assertSame(0, WalletTopUp::withoutGlobalScopes()->count());
-
-        // And the other way round: a reference already claimed for a wallet cannot be used for a weekly statement payment.
-        $this->submit($prepaidOwner, $prepaid, ['reference' => 'WALLET-REF-5544', 'payment_method' => 'jazzcash'])->assertCreated();
-        $this->assertThrowsAccounting('COMMERCIAL_PAYMENT_REFERENCE_ALREADY_CLAIMED', fn () => app(CommercialPaymentService::class)->submit($legacy->id, ['amount_minor' => 100, 'currency' => 'PKR', 'payment_method' => 'jazzcash', 'external_reference' => 'wallet ref 5544'], 'legacy-owner'));
     }
 
     public function test_repeating_a_submission_returns_the_first_claim_and_a_different_claim_under_one_key_is_refused(): void
@@ -311,25 +296,6 @@ class WalletTopUpTest extends TestCase
         $this->actingAs($ownerA)->getJson($this->admin('index', null))->assertForbidden();
     }
 
-    public function test_wallet_top_ups_and_statement_payments_never_mix(): void
-    {
-        [$owner, $business] = $this->businessWithMember('separate');
-        $id = $this->submit($owner, $business)->json('data.id');
-        $this->actingAs($this->admin)->postJson($this->admin('verify', $id))->assertOk();
-
-        // A verified top-up is not a statement payment: it is not listed there and the statement endpoints do not know it.
-        $this->assertDatabaseCount('commercial_payments', 0);
-        $this->actingAs($owner)->withHeader('X-Business-Id', $business->id)->getJson('/api/v1/billing/payments')->assertOk()->assertJsonPath('meta.total', 0);
-        $this->actingAs($this->admin)->postJson('/api/v1/superadmin/commercial-billing/payments/'.$id.'/verify', ['allocations' => [['statement_id' => (string) Str::uuid(), 'amount_minor' => 50_000]]])->assertNotFound();
-
-        // A prepaid restaurant cannot submit a statement payment at all, and the wallet is untouched.
-        $this->actingAs($owner)->withHeader('X-Business-Id', $business->id)->postJson('/api/v1/billing/payments', ['amount_minor' => 70_000, 'currency' => 'PKR', 'payment_method' => 'raast', 'external_reference' => 'STATEMENT-1'])
-            ->assertStatus(422)->assertJsonPath('message', fn ($m) => str_contains($m, 'COMMERCIAL_PAYG_NO_STATEMENT_PAYMENTS'));
-        $this->assertDatabaseCount('commercial_payments', 0);
-        $this->assertSame(50_000, app(WalletService::class)->summary($business->id)['balance_minor']);
-        $this->assertSame(1, WalletTransaction::withoutGlobalScopes()->count());
-    }
-
     // ---- helpers ----------------------------------------------------------------------------------------------------
 
     /** @return array{0: User, 1: Business} */
@@ -342,7 +308,6 @@ class WalletTopUpTest extends TestCase
         $owner = User::factory()->create();
         BusinessMember::create(['business_id' => $business->id, 'user_id' => $owner->id, 'role' => 'owner', 'is_active' => true]);
         // A new restaurant is prepaid from its approval.
-        app(BillingModeService::class)->assignToNewBusiness($business);
 
         return [$owner, $business];
     }

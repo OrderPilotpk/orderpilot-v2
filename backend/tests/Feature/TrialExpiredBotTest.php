@@ -95,27 +95,6 @@ class TrialExpiredBotTest extends TestCase
         $this->assertTrue($fixture->business->fresh()->isAiEnabled());
     }
 
-    public function test_a_paid_active_subscription_keeps_the_bot_on_after_the_trial_date(): void
-    {
-        $fixture = $this->restaurant(now()->subDays(10));
-        $this->assertFalse($fixture->business->fresh()->isAiEnabled());
-
-        $plan = Plan::where('slug', 'business')->firstOrFail();
-        Subscription::create([
-            'business_id' => $fixture->business->id,
-            'plan_id' => (string) $plan->id,
-            'status' => 'active',
-            'billing_cycle' => 'monthly',
-            'amount' => 5000,
-            'currency' => 'PKR',
-            'starts_at' => now()->subDay(),
-            'current_period_ends_at' => now()->addMonth(),
-        ]);
-
-        $this->assertFalse($fixture->business->fresh()->isTrialExpired());
-        $this->assertTrue($fixture->business->fresh()->isAiEnabled());
-    }
-
     public function test_extending_the_trial_turns_the_bot_back_on(): void
     {
         $fixture = $this->restaurant(now()->subDay());

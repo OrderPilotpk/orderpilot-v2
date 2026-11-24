@@ -184,9 +184,15 @@ class RolloutRoutingTest extends TestCase
 
         $this->fixture->business->setFeatureOverride('ai_kernel', null);
         $this->fixture->business->update(['is_active' => false]);
-        $inactive = $this->inbound('923008881122', 'menu please');
-        AgentKernelRouting::assignRollout($inactive->conversation->fresh(), $this->connection);
-        $this->assertArrayNotHasKey('agent_architecture', $this->metadata($inactive));
+        // Every restaurant is pay-as-you-go: a suspended restaurant is not operational, so its inbound message is not even stored
+        // (nothing can be routed to the kernel). If it were stored, it must still never be assigned.
+        try {
+            $inactive = $this->inbound('923008881122', 'menu please');
+            AgentKernelRouting::assignRollout($inactive->conversation->fresh(), $this->connection);
+            $this->assertArrayNotHasKey('agent_architecture', $this->metadata($inactive));
+        } catch (\Illuminate\Database\Eloquent\ModelNotFoundException) {
+            $this->assertSame(0, Message::where('conversation_id', '!=', $off->conversation_id)->count());
+        }
     }
 
     public function test_the_kernel_flag_off_means_nobody_is_assigned_whatever_the_mode(): void

@@ -27,7 +27,7 @@ use Tests\TestCase;
  */
 class PostgresPrepaidAdminReadConcurrencyTest extends TestCase
 {
-    private const CONFIG = ['commercial_billing.prepaid_enabled' => true, 'commercial_billing.payg_commission_v2' => true];
+    private const CONFIG = ['commercial_billing.payg_commission_v2' => true];
 
     private User $admin;
 
@@ -138,7 +138,6 @@ class PostgresPrepaidAdminReadConcurrencyTest extends TestCase
             'currency' => 'PKR', 'timezone' => 'UTC', 'is_active' => true, 'approval_status' => 'approved',
         ]);
         $start = now()->subDays(40)->startOfSecond();
-        app(BillingModeService::class)->assignToNewBusiness($business);
         // An explicit override at the Phase 3 terms, so no global price leaks into later suites sharing this database.
         app(CommercialPricingVersionService::class)->create($business->id, [
             'rate_basis_points' => 500, 'minimum_fee_minor' => null, 'maximum_fee_minor' => null, 'billable_sources' => ['whatsapp_ai'],

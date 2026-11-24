@@ -35,6 +35,8 @@ use Tests\TestCase;
 
 class RestaurantTransactionTruthTest extends TestCase
 {
+    protected bool $paygFixtureDefaults = true;
+
     use RefreshDatabase;
 
     protected Business $business;

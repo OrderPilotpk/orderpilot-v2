@@ -25,7 +25,6 @@ use Database\Seeders\PlanSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
 use PHPUnit\Framework\Attributes\Group;
-use Tests\Support\ConfiguresCommercialPricingTemplate;
 use Tests\TestCase;
 
 /**
@@ -44,7 +43,6 @@ use Tests\TestCase;
 #[Group('phase1-target')]
 class BillingContractTargetSpecTest extends TestCase
 {
-    use ConfiguresCommercialPricingTemplate;
     use RefreshDatabase;
 
     private User $superAdmin;
@@ -56,7 +54,6 @@ class BillingContractTargetSpecTest extends TestCase
         parent::setUp();
         $this->seed(PlanSeeder::class);
         $this->superAdmin = User::factory()->create(['is_superadmin' => true]);
-        config(['commercial_billing.prepaid_enabled' => true]);
     }
 
     protected function tearDown(): void
@@ -206,29 +203,9 @@ class BillingContractTargetSpecTest extends TestCase
         $this->assertSame('rejected', $business->fresh()->approval_status);
     }
 
-    /** T03: if pricing cannot be provisioned the approval does not commit; the business stays pending with no partial state. */
-    public function test_target_t03_failed_provisioning_leaves_no_half_approved_business(): void
-    {
-        config(['commercial_billing.prepaid_enabled' => false]); // PAYG onboarding unavailable: a new restaurant is refused, never weekly
-        $business = $this->pendingBusiness();
-
-        $this->approve($business)->assertStatus(409)->assertJsonPath('error.code', 'PAYG_ONBOARDING_UNAVAILABLE');
-
-        $fresh = $business->fresh();
-        $this->assertSame(['pending', false, null, null], [$fresh->approval_status, (bool) $fresh->is_active, $fresh->trial_ends_at, $fresh->trial_started_at]);
-        $this->assertSame(0, $this->versionCount($business));
-        $this->assertFalse(Subscription::where('business_id', $business->id)->exists());
-        $this->assertFalse(app(BillingModeService::class)->isPrepaid((string) $business->id));
-
-        config(['commercial_billing.prepaid_enabled' => true]);
-        $this->approve($business)->assertOk(); // once PAYG onboarding is available, the same business approves normally
-        $this->assertTrue(app(BillingModeService::class)->isPrepaid((string) $business->id));
-    }
-
     /** A new restaurant's trial is always exactly 14 days: any other trial_days is a validation error. */
     public function test_target_d3_payg_trial_days_are_validated(): void
     {
-        config(['commercial_billing.prepaid_enabled' => true]);
         foreach ([-5, 366, 'abc', 2.5, 3, 0] as $days) {
             $business = $this->pendingBusiness();
             $this->approve($business, ['trial_days' => $days])->assertStatus(422)->assertJsonPath('error.code', 'VALIDATION_ERROR')->assertJsonStructure(['error' => ['details' => ['trial_days']]]);

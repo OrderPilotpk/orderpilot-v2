@@ -35,7 +35,7 @@ class PostgresCommercialBillingConcurrencyTest extends TestCase
         }
     }
 
-    public function test_postgres_unique_constraint_and_concurrent_eligible_billing_are_idempotent(): void
+    public function test_postgres_unique_constraint_and_concurrent_billing_of_one_order_are_idempotent(): void
     {
         $constraint = DB::selectOne("SELECT conname, pg_get_constraintdef(oid) AS definition
             FROM pg_constraint
@@ -56,23 +56,23 @@ class PostgresCommercialBillingConcurrencyTest extends TestCase
         $this->assertTrue(collect($results)->every(fn (array $result) => ($result['ok'] ?? false) === true), json_encode($results));
         $this->assertSame(1, OrderBillingEntry::withoutGlobalScopes()->where('restaurant_order_id', $order->id)->count());
         $entry = OrderBillingEntry::withoutGlobalScopes()->where('restaurant_order_id', $order->id)->firstOrFail();
-        $this->assertSame(OrderBillingEntry::STATUS_CHARGED, $entry->billing_status);
+        $this->assertSame(OrderBillingEntry::STATUS_EXCLUDED, $entry->billing_status, 'QR and web orders are free under pay-as-you-go');
         $this->assertSame(12000, $entry->eligible_value_minor);
-        $this->assertSame(1200, $entry->fee_amount_minor);
+        $this->assertSame(0, $entry->fee_amount_minor);
         $this->assertSame($entry->id, $results[0]['result']['entry_id']);
         $this->assertSame($entry->id, $results[1]['result']['entry_id']);
 
         $retry = app(CommercialOrderBillingService::class)->process($order->id);
         $this->assertSame($entry->id, $retry->id);
         $this->assertSame(1, OrderBillingEntry::withoutGlobalScopes()->where('restaurant_order_id', $order->id)->count());
-        $this->assertSame(1200, $retry->fee_amount_minor);
+        $this->assertSame(0, $retry->fee_amount_minor);
         $this->assertSame(1000, $retry->rate_snapshot_basis_points);
 
         $order->refresh();
         $this->assertSame('completed', $order->status);
     }
 
-    public function test_missing_pricing_race_creates_one_pending_entry_and_later_retry_charges_it(): void
+    public function test_missing_pricing_race_creates_one_pending_entry_and_later_retry_completes_it(): void
     {
         $business = $this->business('missing');
         $order = $this->order($business, 'web');
@@ -90,8 +90,8 @@ class PostgresCommercialBillingConcurrencyTest extends TestCase
         $this->pricing($business);
         $charged = app(CommercialOrderBillingService::class)->process($order->id);
         $this->assertSame($pending->id, $charged->id);
-        $this->assertSame(OrderBillingEntry::STATUS_CHARGED, $charged->billing_status);
-        $this->assertSame(1200, $charged->fee_amount_minor);
+        $this->assertSame(OrderBillingEntry::STATUS_EXCLUDED, $charged->billing_status, 'the pending entry is completed once a price exists; a web order is free');
+        $this->assertSame(0, $charged->fee_amount_minor);
         $this->assertSame(1, OrderBillingEntry::withoutGlobalScopes()->where('restaurant_order_id', $order->id)->count());
     }
 

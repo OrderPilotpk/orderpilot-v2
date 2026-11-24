@@ -14,12 +14,10 @@ use App\Models\WhatsAppConnection;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
-use Tests\Support\ConfiguresCommercialPricingTemplate;
 use Tests\TestCase;
 
 class SuperAdminTest extends TestCase
 {
-    use ConfiguresCommercialPricingTemplate;
     use RefreshDatabase;
 
     public function test_non_superadmin_user_cannot_access_superadmin_endpoints(): void
@@ -61,37 +59,24 @@ class SuperAdminTest extends TestCase
             ->assertJsonPath('data.services.backend_api.status', 'healthy');
     }
 
-    public function test_superadmin_can_toggle_business_status_and_ai(): void
+    public function test_superadmin_can_toggle_business_ai_and_status(): void
     {
         $admin = User::factory()->create(['is_superadmin' => true]);
         $business = Business::create([
-            'name' => 'Test Restaurant',
-            'slug' => 'test-restaurant',
-            'type' => 'restaurant',
-            'phone' => '+923001234567',
-            'is_active' => true,
-            'plan' => 'Pro',
-            'ai_enabled' => true,
+            'name' => 'Test Restaurant', 'slug' => 'test-restaurant', 'type' => 'restaurant', 'phone' => '+923001234567',
+            'is_active' => true, 'approval_status' => 'approved', 'plan' => 'Pro', 'ai_enabled' => true,
         ]);
 
-        // Toggle status to false (suspended)
-        $toggleStatusRes = $this->actingAs($admin)
-            ->postJson("/api/v1/superadmin/businesses/{$business->id}/toggle-status");
+        // AI is switched off and back on while the restaurant is operational (every restaurant is pay-as-you-go).
+        $this->actingAs($admin)->postJson("/api/v1/superadmin/businesses/{$business->id}/toggle-ai")
+            ->assertStatus(200)->assertJsonPath('data.ai_enabled', false);
+        $this->actingAs($admin)->postJson("/api/v1/superadmin/businesses/{$business->id}/toggle-ai")
+            ->assertStatus(200)->assertJsonPath('data.ai_enabled', true);
 
-        $toggleStatusRes->assertStatus(200)
-            ->assertJsonPath('data.is_active', false);
-
-        $this->assertDatabaseHas('businesses', [
-            'id' => $business->id,
-            'is_active' => false,
-        ]);
-
-        // Toggle AI to false
-        $toggleAiRes = $this->actingAs($admin)
-            ->postJson("/api/v1/superadmin/businesses/{$business->id}/toggle-ai");
-
-        $toggleAiRes->assertStatus(200)
-            ->assertJsonPath('data.ai_enabled', false);
+        // Suspending flips the status and is persisted.
+        $this->actingAs($admin)->postJson("/api/v1/superadmin/businesses/{$business->id}/toggle-status")
+            ->assertStatus(200)->assertJsonPath('data.is_active', false);
+        $this->assertDatabaseHas('businesses', ['id' => $business->id, 'is_active' => false]);
     }
 
     public function test_superadmin_can_retrieve_gateway_sessions_with_real_metrics(): void
@@ -537,7 +522,7 @@ class SuperAdminTest extends TestCase
 
         $admin = User::factory()->create(['is_superadmin' => true]);
 
-        config(['commercial_billing.prepaid_enabled' => true]); // a directly created restaurant is onboarded on PAYG only
+        config([]); // a directly created restaurant is onboarded on PAYG only
         $response = $this->actingAs($admin)
             ->postJson('/api/v1/superadmin/businesses', [
                 'name' => 'John Owner',

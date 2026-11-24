@@ -29,6 +29,8 @@ use Tests\TestCase;
 
 class BotIntegrityResidualTest extends TestCase
 {
+    protected bool $paygFixtureDefaults = true;
+
     use RefreshDatabase;
 
     private Business $business;

@@ -38,7 +38,7 @@ class AddonAccessGapTest extends TestCase
         parent::setUp();
         Queue::fake();
         $this->seed(PlanSeeder::class);
-        config(['commercial_billing.prepaid_enabled' => true, 'commercial_billing.addon_purchases_enabled' => true]);
+        config(['commercial_billing.addon_purchases_enabled' => true]);
         Carbon::setTestNow('2026-12-01 12:00:00');
         $this->admin = User::factory()->create(['is_superadmin' => true]);
     }

@@ -39,7 +39,7 @@ use Tests\TestCase;
 class PostgresCommercialAccessLifecycleConcurrencyTest extends TestCase
 {
     private const LIFECYCLE = [
-        'commercial_billing.prepaid_enabled' => true, 'commercial_billing.payg_commission_v2' => true,
+        'commercial_billing.payg_commission_v2' => true,
         'commercial_billing.access_lifecycle.mode' => 'enforce', 'commercial_billing.access_lifecycle.grace_hours' => 72,
     ];
 
@@ -288,7 +288,6 @@ class PostgresCommercialAccessLifecycleConcurrencyTest extends TestCase
             'currency' => 'PKR', 'timezone' => 'UTC', 'is_active' => true, 'approval_status' => 'approved',
         ]);
         $start = now()->subDays(40)->startOfSecond();
-        app(BillingModeService::class)->assignToNewBusiness($business);
         // An explicit override at the Phase 3 terms (5%, no cap, items only): overrides never follow the global terms, so no
         // global price leaks into later suites sharing this database (the Phase 3 report section 9.2 pattern).
         app(CommercialPricingVersionService::class)->create($business->id, [

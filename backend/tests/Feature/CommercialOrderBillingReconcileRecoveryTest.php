@@ -18,36 +18,69 @@ class CommercialOrderBillingReconcileRecoveryTest extends TestCase
 {
     use RefreshDatabase;
 
-    public function test_recent_completed_order_without_entry_is_recovered_by_default_invocation(): void
+    public function test_a_missed_free_source_order_is_recovered_by_default_as_an_excluded_entry_with_no_fee(): void
     {
         $business = $this->business('recent');
         $this->pricing($business);
-
         $order = $this->completedOrder($business, now()->subHours(2));
         $this->assertSame(0, OrderBillingEntry::withoutGlobalScopes()->where('restaurant_order_id', $order->id)->count());
 
         Artisan::call('commercial:reconcile-order-billing');
 
-        $entry = OrderBillingEntry::withoutGlobalScopes()->where('restaurant_order_id', $order->id)->first();
-        $this->assertNotNull($entry);
-        $this->assertSame(OrderBillingEntry::STATUS_CHARGED, $entry->billing_status);
-        $this->assertSame(10000, $entry->eligible_value_minor);
-        $this->assertSame(1000, $entry->fee_amount_minor);
+        $entry = OrderBillingEntry::withoutGlobalScopes()->where('restaurant_order_id', $order->id)->sole();
+        $this->assertSame(OrderBillingEntry::STATUS_EXCLUDED, $entry->billing_status, 'QR and web orders are free under pay-as-you-go');
+        $this->assertSame(0, $entry->fee_amount_minor);
+        $this->assertSame('prepaid_source_free', $entry->exclusion_reason);
+
+        Artisan::call('commercial:reconcile-order-billing');
+        $this->assertSame(1, OrderBillingEntry::withoutGlobalScopes()->where('restaurant_order_id', $order->id)->count(), 'a second run does not duplicate it');
     }
 
-    public function test_an_order_missed_for_days_is_still_recovered_by_default(): void
+    public function test_an_order_missed_for_days_is_recovered_by_default_and_an_older_one_only_with_since(): void
     {
-        $business = $this->business('missed-days');
+        $business = $this->business('days');
         $this->pricing($business);
+        $recent = $this->completedOrder($business, now()->subDays(5));
+        $old = $this->completedOrder($business, now()->subDays(120));
 
-        // A billing job missed for 4 days (100 hours): the old 72 hour window lost this fee for good.
-        $order = $this->completedOrder($business, now()->subHours(100));
+        Artisan::call('commercial:reconcile-order-billing');
+        $this->assertSame(1, OrderBillingEntry::withoutGlobalScopes()->where('restaurant_order_id', $recent->id)->count());
+        $this->assertSame(0, OrderBillingEntry::withoutGlobalScopes()->where('restaurant_order_id', $old->id)->count(), 'older than the 90-day window');
 
-        $this->assertSame(0, Artisan::call('commercial:reconcile-order-billing'));
+        Artisan::call('commercial:reconcile-order-billing', ['--since' => now()->subDays(200)->toDateString()]);
+        $this->assertSame(1, OrderBillingEntry::withoutGlobalScopes()->where('restaurant_order_id', $old->id)->count());
+    }
 
-        $entry = OrderBillingEntry::withoutGlobalScopes()->where('restaurant_order_id', $order->id)->first();
-        $this->assertNotNull($entry);
-        $this->assertSame(OrderBillingEntry::STATUS_CHARGED, $entry->billing_status);
+    public function test_a_missed_whatsapp_ai_order_whose_commission_was_never_held_waits_for_review_and_is_never_silently_free(): void
+    {
+        $business = $this->business('nohold');
+        $this->pricing($business);
+        $order = $this->completedOrder($business, now()->subHours(3), 'whatsapp_ai');
+
+        Artisan::call('commercial:reconcile-order-billing');
+
+        $entry = OrderBillingEntry::withoutGlobalScopes()->where('restaurant_order_id', $order->id)->sole();
+        $this->assertSame(OrderBillingEntry::STATUS_PENDING, $entry->billing_status);
+        $this->assertSame(0, $entry->fee_amount_minor);
+        $this->assertSame('wallet_hold_missing', $entry->exclusion_reason);
+    }
+
+    public function test_an_order_with_no_pricing_yet_stays_pending_and_is_processed_once_pricing_exists(): void
+    {
+        $business = $this->business('latepricing');
+        $order = $this->completedOrder($business, now()->subHours(3));
+
+        Artisan::call('commercial:reconcile-order-billing');
+        $entry = OrderBillingEntry::withoutGlobalScopes()->where('restaurant_order_id', $order->id)->sole();
+        $this->assertSame(OrderBillingEntry::STATUS_PENDING, $entry->billing_status, 'no price is invented');
+        $this->assertSame(0, $entry->fee_amount_minor);
+
+        $this->pricing($business);
+        Artisan::call('commercial:reconcile-order-billing');
+
+        $entry = OrderBillingEntry::withoutGlobalScopes()->where('restaurant_order_id', $order->id)->sole();
+        $this->assertSame(OrderBillingEntry::STATUS_EXCLUDED, $entry->billing_status);
+        $this->assertSame(1, OrderBillingEntry::withoutGlobalScopes()->where('restaurant_order_id', $order->id)->count(), 'the pending entry was completed, not duplicated');
     }
 
     public function test_an_order_older_than_the_90_day_window_needs_an_explicit_since(): void
@@ -125,23 +158,6 @@ class CommercialOrderBillingReconcileRecoveryTest extends TestCase
         Log::shouldNotHaveReceived('error');
     }
 
-    public function test_since_option_can_recover_older_order(): void
-    {
-        $business = $this->business('since');
-        $this->pricing($business);
-
-        $order = $this->completedOrder($business, now()->subDays(10));
-        $this->assertNull(OrderBillingEntry::withoutGlobalScopes()->where('restaurant_order_id', $order->id)->first());
-
-        Artisan::call('commercial:reconcile-order-billing', [
-            '--since' => now()->subDays(15)->toIso8601String(),
-        ]);
-
-        $entry = OrderBillingEntry::withoutGlobalScopes()->where('restaurant_order_id', $order->id)->first();
-        $this->assertNotNull($entry);
-        $this->assertSame(OrderBillingEntry::STATUS_CHARGED, $entry->billing_status);
-    }
-
     public function test_existing_billing_entry_is_not_duplicated(): void
     {
         $business = $this->business('idempotent');
@@ -174,27 +190,6 @@ class CommercialOrderBillingReconcileRecoveryTest extends TestCase
         $this->assertNull(OrderBillingEntry::withoutGlobalScopes()->where('restaurant_order_id', $orderB->id)->first());
     }
 
-    public function test_pending_missing_pricing_entry_is_retried_when_pricing_added(): void
-    {
-        $business = $this->business('pending-retry');
-        // Completed order without pricing first -> gets created as pending missing_pricing
-        $order = $this->completedOrder($business, now()->subHours(4));
-
-        Artisan::call('commercial:reconcile-order-billing');
-        $entry = OrderBillingEntry::withoutGlobalScopes()->where('restaurant_order_id', $order->id)->first();
-        $this->assertNotNull($entry);
-        $this->assertSame(OrderBillingEntry::STATUS_PENDING, $entry->billing_status);
-        $this->assertSame('missing_pricing', $entry->exclusion_reason);
-
-        // Now add pricing
-        $this->pricing($business);
-
-        Artisan::call('commercial:reconcile-order-billing');
-        $entry->refresh();
-        $this->assertSame(OrderBillingEntry::STATUS_CHARGED, $entry->billing_status);
-        $this->assertSame(1000, $entry->fee_amount_minor);
-    }
-
     private function business(string $suffix): Business
     {
         return Business::create([
@@ -212,7 +207,7 @@ class CommercialOrderBillingReconcileRecoveryTest extends TestCase
     {
         return app(CommercialPricingVersionService::class)->create($business->id, [
             'rate_basis_points' => 1000,
-            'billable_sources' => ['web', 'table_qr', 'whatsapp'],
+            'billable_sources' => ['web', 'table_qr', 'whatsapp', 'whatsapp_ai'],
             'eligible_value_components' => ['items', 'delivery'],
             'discount_treatment' => 'after_discount',
             'currency' => 'PKR',
@@ -220,7 +215,7 @@ class CommercialOrderBillingReconcileRecoveryTest extends TestCase
         ]);
     }
 
-    private function completedOrder(Business $business, $completedAt): RestaurantOrder
+    private function completedOrder(Business $business, $completedAt, string $source = 'web'): RestaurantOrder
     {
         $customer = Customer::create([
             'business_id' => $business->id,
@@ -240,7 +235,7 @@ class CommercialOrderBillingReconcileRecoveryTest extends TestCase
             'total' => '100.00',
             'payment_method' => 'cod',
             'payment_status' => 'paid',
-            'source' => 'web',
+            'source' => $source,
             'is_test' => false,
             'placed_at' => $completedAt->copy()->subMinutes(30),
             'completed_at' => $completedAt,

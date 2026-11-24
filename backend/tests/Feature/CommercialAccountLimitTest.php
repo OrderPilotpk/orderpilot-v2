@@ -4,11 +4,7 @@ namespace Tests\Feature;
 
 use App\Domain\CommercialBilling\CommercialAccountExposureService;
 use App\Domain\CommercialBilling\CommercialAccountLimitService;
-use App\Domain\CommercialBilling\CommercialPaymentService;
-use App\Models\BillingAdjustment;
 use App\Models\Business;
-use App\Models\BusinessBillingStatement;
-use App\Models\BusinessBillingStatementItem;
 use App\Models\BusinessMember;
 use App\Models\CommercialAuditRecord;
 use App\Models\CommercialBillingAccountControl;
@@ -22,8 +18,6 @@ use Tests\TestCase;
 class CommercialAccountLimitTest extends TestCase
 {
     use RefreshDatabase;
-
-    private int $periodOffset = 1;
 
     public function test_account_limit_config_lifecycle_validation_and_audit(): void
     {
@@ -128,7 +122,7 @@ class CommercialAccountLimitTest extends TestCase
         ]);
 
         // Exposure = 6,000,000 minor via finalized statement
-        $this->finalizedStatement($business, 6000000);
+        $this->chargedEntry($business, 6000000);
 
         $res = $this->actingAs($admin)->getJson("/api/v1/superadmin/commercial-billing/businesses/{$business->id}/account-limit")->assertOk();
         $res->assertJsonPath('data.state', 'within_limit')
@@ -146,166 +140,6 @@ class CommercialAccountLimitTest extends TestCase
             ->assertJsonPath('data.over_limit_minor', 1);
     }
 
-    public function test_finalized_outstanding_and_payment_interactions(): void
-    {
-        $admin = User::factory()->create(['is_superadmin' => true]);
-        $business = $this->business('PKR');
-
-        CommercialBillingAccountControl::create([
-            'business_id' => $business->id,
-            'account_limit_minor' => 1000000,
-            'currency' => 'PKR',
-        ]);
-
-        $statement = $this->finalizedStatement($business, 500000);
-
-        // Exposure is 500,000
-        $res1 = $this->actingAs($admin)->getJson("/api/v1/superadmin/commercial-billing/businesses/{$business->id}/account-limit")->assertOk();
-        $res1->assertJsonPath('data.exposure.amount_minor', 500000);
-
-        // Pending payment does NOT reduce exposure
-        $paymentService = app(CommercialPaymentService::class);
-        $payment = $paymentService->submit($business->id, [
-            'amount_minor' => 200000,
-            'currency' => 'PKR',
-            'payment_method' => 'bank_transfer',
-            'external_reference' => 'TX-1234',
-        ], 'owner-1');
-
-        $res2 = $this->actingAs($admin)->getJson("/api/v1/superadmin/commercial-billing/businesses/{$business->id}/account-limit")->assertOk();
-        $res2->assertJsonPath('data.exposure.amount_minor', 500000);
-
-        // Verified payment DOES reduce statement outstanding => exposure reduces to 300,000
-        $paymentService->verify($payment->id, [
-            ['statement_id' => $statement->id, 'amount_minor' => 200000],
-        ], (string) $admin->id);
-
-        $res3 = $this->actingAs($admin)->getJson("/api/v1/superadmin/commercial-billing/businesses/{$business->id}/account-limit")->assertOk();
-        $res3->assertJsonPath('data.exposure.amount_minor', 300000)
-            ->assertJsonPath('data.breakdown.finalized_outstanding_minor', 300000);
-
-        // Reversal of verified payment restores statement outstanding => exposure back to 500,000
-        $paymentService->reverse($payment->id, 'Bounced cheque', (string) $admin->id);
-
-        $res4 = $this->actingAs($admin)->getJson("/api/v1/superadmin/commercial-billing/businesses/{$business->id}/account-limit")->assertOk();
-        $res4->assertJsonPath('data.exposure.amount_minor', 500000)
-            ->assertJsonPath('data.breakdown.finalized_outstanding_minor', 500000);
-    }
-
-    public function test_unbilled_fees_and_statement_membership_double_count_prevention(): void
-    {
-        $admin = User::factory()->create(['is_superadmin' => true]);
-        $business = $this->business('PKR');
-
-        // 1. Charged unstatemented entry contributes
-        $entry1 = $this->chargedEntry($business, 15000);
-
-        // 2. Pending entry does NOT contribute
-        $this->pendingEntry($business, 20000);
-
-        // 3. Excluded entry does NOT contribute
-        $this->excludedEntry($business, 30000);
-
-        $service = app(CommercialAccountExposureService::class);
-        $payload = $service->calculateExposure($business, 'PKR');
-        $this->assertSame(15000, $payload['unbilled_fee_minor']);
-        $this->assertSame(15000, $payload['exposure_minor']);
-
-        // 4. Statemented / claimed charged entry is NOT counted as unbilled
-        $statement = $this->finalizedStatement($business, 15000);
-        BusinessBillingStatementItem::create([
-            'business_billing_statement_id' => $statement->id,
-            'order_billing_entry_id' => $entry1->id,
-            'restaurant_order_id' => $entry1->restaurant_order_id,
-            'business_id' => $business->id,
-            'order_number_snapshot' => $entry1->order_number_snapshot,
-            'eligible_value_minor' => $entry1->eligible_value_minor,
-            'fee_amount_minor' => $entry1->fee_amount_minor,
-            'currency' => 'PKR',
-        ]);
-
-        $payloadAfterClaim = $service->calculateExposure($business, 'PKR');
-        $this->assertSame(0, $payloadAfterClaim['unbilled_fee_minor'], 'Claimed entry must not be counted in unbilled fees');
-        $this->assertSame(15000, $payloadAfterClaim['finalized_outstanding_minor'], 'Claimed entry exists in finalized statement');
-        $this->assertSame(15000, $payloadAfterClaim['exposure_minor'], 'Exposure remains 15,000 without double counting');
-    }
-
-    public function test_adjustments_accrual_clamping_and_debt_protection(): void
-    {
-        $business = $this->business('PKR');
-        $service = app(CommercialAccountExposureService::class);
-
-        // Finalized statement debt of 100,000
-        $this->finalizedStatement($business, 100000);
-
-        // Unbilled fee of 50,000
-        $entry = $this->chargedEntry($business, 50000);
-
-        // Open statement
-        $openStatement = BusinessBillingStatement::create([
-            'business_id' => $business->id,
-            'statement_number' => 'STMT-OPEN-'.uniqid(),
-            'period_start' => now()->startOfWeek(),
-            'period_end' => now()->endOfWeek(),
-            'gross_fee_minor' => 0,
-            'adjustments_minor' => 0,
-            'final_payable_minor' => 0,
-            'settled_minor' => 0,
-            'outstanding_minor' => 0,
-            'currency' => 'PKR',
-            'statement_status' => BusinessBillingStatement::STATUS_OPEN,
-            'collection_status' => 'pending',
-        ]);
-
-        // Positive adjustment linked to open statement: +10,000
-        BillingAdjustment::create([
-            'business_id' => $business->id,
-            'business_billing_statement_id' => $openStatement->id,
-            'adjustment_type' => BillingAdjustment::TYPE_MANUAL,
-            'amount_minor' => 10000,
-            'currency' => 'PKR',
-            'reason' => 'Surcharge',
-        ]);
-
-        $res1 = $service->calculateExposure($business, 'PKR');
-        $this->assertSame(100000, $res1['finalized_outstanding_minor']);
-        $this->assertSame(50000, $res1['unbilled_fee_minor']);
-        $this->assertSame(10000, $res1['unbilled_adjustments_minor']);
-        $this->assertSame(60000, $res1['unbilled_accrued_minor']);
-        $this->assertSame(160000, $res1['exposure_minor']);
-
-        // Add large waiver: -80,000
-        BillingAdjustment::create([
-            'business_id' => $business->id,
-            'order_billing_entry_id' => $entry->id,
-            'adjustment_type' => BillingAdjustment::TYPE_WAIVER,
-            'amount_minor' => -80000,
-            'currency' => 'PKR',
-            'reason' => 'Goodwill waiver',
-        ]);
-
-        $res2 = $service->calculateExposure($business, 'PKR');
-        $this->assertSame(50000, $res2['unbilled_fee_minor']);
-        $this->assertSame(-70000, $res2['unbilled_adjustments_minor']); // 10,000 - 80,000
-        $this->assertSame(0, $res2['unbilled_accrued_minor'], 'Unbilled accrual clamps at zero');
-        $this->assertSame(100000, $res2['exposure_minor'], 'Finalized debt is never reduced by negative unbilled adjustments');
-
-        // Verify single count when adjustment is linked both to open statement and charged unclaimed entry
-        $dualAdjustment = BillingAdjustment::create([
-            'business_id' => $business->id,
-            'business_billing_statement_id' => $openStatement->id,
-            'order_billing_entry_id' => $entry->id,
-            'adjustment_type' => BillingAdjustment::TYPE_MANUAL,
-            'amount_minor' => 5000,
-            'currency' => 'PKR',
-            'reason' => 'Dual linked correction',
-        ]);
-
-        // Previous adjustments were -70,000, plus 5,000 = -65,000
-        $res3 = $service->calculateExposure($business, 'PKR');
-        $this->assertSame(-65000, $res3['unbilled_adjustments_minor']);
-    }
-
     public function test_multi_currency_isolation_and_reporting(): void
     {
         $admin = User::factory()->create(['is_superadmin' => true]);
@@ -319,10 +153,10 @@ class CommercialAccountLimitTest extends TestCase
         ]);
 
         // PKR debt: 60,000
-        $this->finalizedStatement($business, 60000, 'PKR');
+        $this->chargedEntry($business, 60000, 'PKR');
 
         // USD debt: 5,000
-        $this->finalizedStatement($business, 5000, 'USD');
+        $this->chargedEntry($business, 5000, 'USD');
 
         $res = $this->actingAs($admin)->getJson("/api/v1/superadmin/commercial-billing/businesses/{$business->id}/account-limit")->assertOk();
 
@@ -359,7 +193,7 @@ class CommercialAccountLimitTest extends TestCase
             'account_limit_minor' => 500000,
             'currency' => 'PKR',
         ]);
-        $this->finalizedStatement($businessA, 200000);
+        $this->chargedEntry($businessA, 200000);
 
         // 1. Owner can read overview with account_protection
         $resOwner = $this->actingAs($ownerA)->withHeader('X-Business-Id', $businessA->id)->getJson('/api/v1/billing/overview')->assertOk();
@@ -398,7 +232,7 @@ class CommercialAccountLimitTest extends TestCase
         ]);
 
         // Create 50,000 debt => limit exceeded
-        $this->finalizedStatement($business, 50000);
+        $this->chargedEntry($business, 50000);
 
         $res = $this->actingAs($admin)->getJson("/api/v1/superadmin/commercial-billing/businesses/{$business->id}/account-limit")->assertOk();
         $this->assertSame('limit_exceeded', $res->json('data.state'));
@@ -504,8 +338,8 @@ class CommercialAccountLimitTest extends TestCase
         $business->forceFill(['currency' => 'USD'])->save();
 
         // Exposure: PKR = 6,500,000, USD = 100
-        $this->finalizedStatement($business, 6500000, 'PKR');
-        $this->finalizedStatement($business, 100, 'USD');
+        $this->chargedEntry($business, 6500000, 'PKR');
+        $this->chargedEntry($business, 100, 'USD');
 
         $res = $this->actingAs($admin)->getJson("/api/v1/superadmin/commercial-billing/businesses/{$business->id}/account-limit")->assertOk();
 
@@ -530,7 +364,7 @@ class CommercialAccountLimitTest extends TestCase
         $business = $this->business('PKR');
 
         // Zero exposure in PKR, but exposure exists in EUR
-        $this->finalizedStatement($business, 25000, 'EUR');
+        $this->chargedEntry($business, 25000, 'EUR');
 
         $res = $this->actingAs($admin)->getJson("/api/v1/superadmin/commercial-billing/businesses/{$business->id}/account-limit")->assertOk();
 
@@ -649,30 +483,6 @@ class CommercialAccountLimitTest extends TestCase
             'is_active' => true,
             'commercial_billing_status' => 'active',
             'approval_status' => 'approved',
-        ]);
-    }
-
-    private function finalizedStatement(Business $business, int $outstandingMinor, string $currency = 'PKR'): BusinessBillingStatement
-    {
-        $this->periodOffset++;
-        $start = now()->subWeeks($this->periodOffset)->startOfWeek();
-        $end = $start->copy()->endOfWeek();
-
-        return BusinessBillingStatement::create([
-            'business_id' => $business->id,
-            'statement_number' => 'STMT-'.uniqid(),
-            'period_start' => $start,
-            'period_end' => $end,
-            'gross_fee_minor' => $outstandingMinor,
-            'adjustments_minor' => 0,
-            'final_payable_minor' => $outstandingMinor,
-            'settled_minor' => 0,
-            'outstanding_minor' => $outstandingMinor,
-            'currency' => $currency,
-            'statement_status' => BusinessBillingStatement::STATUS_FINALIZED,
-            'collection_status' => 'unpaid',
-            'finalized_at' => now(),
-            'due_at' => now()->addDays(7),
         ]);
     }
 

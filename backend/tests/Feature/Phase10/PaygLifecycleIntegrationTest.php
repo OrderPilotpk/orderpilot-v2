@@ -50,7 +50,7 @@ class PaygLifecycleIntegrationTest extends TestCase
         parent::setUp();
         Queue::fake();
         $this->seed(PlanSeeder::class);
-        config(['commercial_billing.prepaid_enabled' => true, 'commercial_billing.payg_commission_v2' => true]);
+        config(['commercial_billing.payg_commission_v2' => true]);
         $this->wallet = app(WalletService::class);
         $this->admin = User::factory()->create(['is_superadmin' => true]);
     }
@@ -185,39 +185,6 @@ class PaygLifecycleIntegrationTest extends TestCase
         Carbon::setTestNow(now()->addHours(2)->addMinute());
         $this->assertSame('paused', $lifecycle->decide($business->fresh())->state);
         $this->assertReconciled($business);
-    }
-
-    public function test_a_legacy_weekly_restaurant_never_touches_the_wallet_or_the_payg_cohort(): void
-    {
-        Carbon::setTestNow('2026-12-01 09:00:00');
-        $weekly = Business::create([
-            'name' => 'Weekly Legacy', 'slug' => 'weekly-legacy', 'type' => 'restaurant', 'phone' => '+923001234567', 'currency' => 'PKR',
-            'timezone' => 'UTC', 'plan' => 'Business', 'is_active' => true, 'approval_status' => 'approved',
-        ]);
-        $this->assertFalse(app(BillingModeService::class)->isPrepaid($weekly->id));
-        $payg = Business::create([
-            'name' => 'Payg One', 'slug' => 'payg-one', 'type' => 'restaurant', 'phone' => '+923001234568', 'currency' => 'PKR',
-            'timezone' => 'UTC', 'plan' => 'Business', 'is_active' => true, 'approval_status' => 'approved',
-        ]);
-        app(BillingModeService::class)->assignToNewBusiness($payg);
-
-        $order = $this->rawOrder($weekly, '2000.00');
-        try {
-            app(WalletOrderLifecycle::class)->reserveForOrder($order);
-            $this->fail('a weekly restaurant must not be able to hold wallet funds');
-        } catch (CommercialAccountingException $e) {
-            $this->assertStringContainsString('WALLET_NOT_PREPAID', $e->getMessage());
-        }
-        $this->complete($order);
-
-        $this->assertSame(0, WalletTransaction::withoutGlobalScopes()->where('business_id', $weekly->id)->count(), 'a weekly restaurant has no wallet movement');
-        $this->assertSame(0, WalletReservation::withoutGlobalScopes()->where('business_id', $weekly->id)->count());
-        $overview = $this->actingAs($this->admin)->getJson(self::BASE.'/prepaid/overview')->assertOk()->json('data');
-        $this->assertSame([1, 1], [$overview['cohorts']['payg_total'], $overview['cohorts']['legacy_weekly']], 'the PAYG overview counts the weekly restaurant only as legacy');
-        $rows = collect($this->actingAs($this->admin)->getJson(self::BASE.'/prepaid/restaurants')->json('data'))->pluck('name')->all();
-        $this->assertSame(['Payg One'], $rows);
-        $detail = $this->actingAs($this->admin)->getJson(self::BASE."/businesses/{$weekly->id}/prepaid-detail")->assertOk()->json('data');
-        $this->assertFalse($detail['is_prepaid']);
     }
 
     // ---- helpers -------------------------------------------------------------------------------------------------------

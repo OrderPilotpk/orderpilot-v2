@@ -23,7 +23,6 @@ class SuperAdminWalletTopUpNotificationTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
-        config(['commercial_billing.prepaid_enabled' => true]);
         $this->admin = User::factory()->create(['is_superadmin' => true]);
     }
 
@@ -35,7 +34,6 @@ class SuperAdminWalletTopUpNotificationTest extends TestCase
         ]);
         $owner = User::factory()->create(['email_verified_at' => now()]);
         BusinessMember::create(['business_id' => $business->id, 'user_id' => $owner->id, 'role' => 'owner', 'is_active' => true]);
-        app(BillingModeService::class)->assignToNewBusiness($business);
 
         return [$owner, $business->fresh()];
     }
@@ -55,31 +53,6 @@ class SuperAdminWalletTopUpNotificationTest extends TestCase
     private function notifications()
     {
         return $this->actingAs($this->admin)->getJson('/api/v1/superadmin/notifications')->assertOk();
-    }
-
-    public function test_a_pending_claim_appears_with_only_safe_fields_and_the_legacy_payments_are_unaffected(): void
-    {
-        [$owner, $business] = $this->prepaidRestaurant('Wallet Hub');
-        $this->claim($business, $owner, 125_000, 'JC-77');
-
-        $response = $this->notifications();
-        $response->assertJsonPath('data.pending_wallet_topups.count', 1);
-        $item = $response->json('data.pending_wallet_topups.items.0');
-        $this->assertSame(['amount_formatted', 'amount_minor', 'business_id', 'business_name', 'currency', 'id', 'payment_method', 'reference', 'submitted_at'], collect($item)->keys()->sort()->values()->all());
-        $this->assertSame([$business->id, 'Wallet Hub', 125_000, 'Rs. 1,250', 'PKR', 'jazzcash', 'JC-77'], [$item['business_id'], $item['business_name'], $item['amount_minor'], $item['amount_formatted'], $item['currency'], $item['payment_method'], $item['reference']]);
-        $this->assertNotEmpty($item['submitted_at']);
-
-        // Nothing about the proof or the storage leaks anywhere in the response.
-        $body = json_encode($response->json());
-        foreach (['proof', 'private/', 'sha256', 'idempotency', 'submitted_by'] as $needle) {
-            $this->assertStringNotContainsString($needle, $body);
-        }
-
-        // The legacy list is unchanged and independent: still its own count and shape.
-        $response->assertJsonPath('data.pending_payments.count', 0)->assertJsonPath('data.pending_payments.items', []);
-        $weekly = Business::create(['name' => 'Weekly Cafe', 'slug' => 'weekly-cafe', 'type' => 'restaurant', 'currency' => 'PKR', 'is_active' => true, 'approval_status' => 'approved']);
-        app(CommercialPaymentService::class)->submit($weekly->id, ['amount_minor' => 50_000, 'currency' => 'PKR', 'payment_method' => 'raast', 'external_reference' => 'WK-1'], (string) $owner->id);
-        $this->notifications()->assertJsonPath('data.pending_payments.count', 1)->assertJsonPath('data.pending_wallet_topups.count', 1);
     }
 
     public function test_the_list_is_the_latest_ten_and_the_count_is_the_total(): void

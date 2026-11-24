@@ -39,7 +39,7 @@ class TrialToPaidReconciliationTest extends TestCase
         parent::setUp();
         $this->configureWalletReceivingAccounts();
         Storage::fake('local');
-        config(['commercial_billing.prepaid_enabled' => true, 'commercial_billing.payment_proof_disk' => null, 'filesystems.default' => 'local']);
+        config(['commercial_billing.payment_proof_disk' => null, 'filesystems.default' => 'local']);
         $this->admin = User::factory()->create(['is_superadmin' => true]);
     }
 
@@ -126,15 +126,6 @@ class TrialToPaidReconciliationTest extends TestCase
         $this->assertNotSame(201, $this->placeWebOrder($pending)->status());
     }
 
-    public function test_weekly_restaurants_keep_their_trial_expired_behaviour(): void
-    {
-        [, $weekly] = $this->restaurant(prepaid: false);
-
-        $this->assertSuperAdminSees($weekly, expired: true);
-        $this->assertSame('weekly', app(BusinessAccessPolicy::class)->status($weekly)['billing_mode']);
-        $this->getJson('/api/v1/storefront/'.$weekly->slug.'/menu')->assertStatus(403)->assertJsonPath('error.code', 'TRIAL_EXPIRED');
-    }
-
     // ---- helpers ------------------------------------------------------------------------------------------------------
 
     private function assertSuperAdminSees(Business $business, bool $expired): void
@@ -210,7 +201,6 @@ class TrialToPaidReconciliationTest extends TestCase
         $user = User::factory()->create(['email_verified_at' => now()]);
         BusinessMember::create(['business_id' => $business->id, 'user_id' => $user->id, 'role' => 'owner', 'is_active' => true]);
         if ($prepaid) {
-            app(BillingModeService::class)->assignToNewBusiness($business);
             $this->assertTrue(app(BillingModeService::class)->isPrepaid($business->id));
         }
 

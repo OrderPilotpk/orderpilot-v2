@@ -42,7 +42,6 @@ class PaygEffectiveTimeTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
-        config(['commercial_billing.prepaid_enabled' => true]);
         $this->start = Carbon::parse('2026-12-01 12:00:00');
         Carbon::setTestNow($this->start);
         $this->settings = app(PaygPricingSettingsService::class);
@@ -183,57 +182,6 @@ class PaygEffectiveTimeTest extends TestCase
     }
 
     // ---- converting a weekly restaurant ---------------------------------------------------------------------------
-
-    public function test_a_weekly_restaurant_whose_order_just_completed_is_asked_to_try_again_instead_of_getting_a_price_from_the_future(): void
-    {
-        $modes = app(BillingModeService::class);
-        $business = $this->makeBusiness();
-        $weekly = app(CommercialPricingVersionService::class)->create($business->id, $this->versionAttributes(rate: 1000, from: now()->subWeek(), sources: ['whatsapp_ai']));
-        $justNow = $this->order($business, 100, 'completed', 'whatsapp_ai');
-        $justNow->update(['completed_at' => now()]);
-        $entry = app(CommercialOrderBillingService::class)->process($justNow->id);
-        // Settle the fee so only the timing is in question.
-        $statements = app(CommercialStatementService::class);
-        $day = now()->startOfDay();
-        $statement = $statements->finalize($statements->generateDraft($business->id, $day, $day->copy()->addDay()), 'admin', 'close');
-        app(CommercialCollectionService::class)->record($business->id, $statement->id, (int) $statement->final_payable_minor, ['idempotency_key' => 'paid-'.uniqid()]);
-
-        $this->assertThrowsAccounting('COMMERCIAL_BILLING_MODE_ORDER_JUST_COMPLETED', fn () => $modes->switchToPrepaid($business->id, (string) $this->admin->id, 'Too soon', BillingModeService::PRICING_PAYG_TERMS));
-        $this->assertSame(0, BusinessBillingMode::query()->where('business_id', $business->id)->count());
-        $this->assertSame(1, BusinessBillingPricingVersion::withoutGlobalScopes()->where('business_id', $business->id)->count());
-        $this->assertNull($weekly->fresh()->effective_until);
-
-        // A second later the old price can end, and the new PAYG price is in force immediately.
-        Carbon::setTestNow($this->start->copy()->addSecond());
-        $modes->switchToPrepaid($business->id, (string) $this->admin->id, 'Now', BillingModeService::PRICING_PAYG_TERMS);
-        $this->fund($business, 100_000);
-        $hold = app(WalletOrderLifecycle::class)->reserveForOrder($this->order($business, 5_000, 'confirmed', 'whatsapp_ai'));
-        $this->assertSame(7_500, $hold['reservation']->amount_minor); // 3% capped at PKR 75, not the old 10%
-        $version = BusinessBillingPricingVersion::withoutGlobalScopes()->findOrFail($hold['reservation']->pricing_version_id);
-        $this->assertSame('payg_global', $version->pricing_source);
-        $this->assertTrue($version->effective_from->lessThanOrEqualTo(now()));
-        $this->assertSame(1_000, $entry->fresh()->fee_amount_minor); // the old order keeps its old fee
-    }
-
-    public function test_a_weekly_restaurant_whose_last_order_finished_a_second_ago_can_move_at_once(): void
-    {
-        $modes = app(BillingModeService::class);
-        $business = $this->makeBusiness();
-        app(CommercialPricingVersionService::class)->create($business->id, $this->versionAttributes(rate: 1000, from: now()->subWeek(), sources: ['whatsapp_ai']));
-        $order = $this->order($business, 100, 'completed', 'whatsapp_ai');
-        $order->update(['completed_at' => now()->subSecond()]);
-        app(CommercialOrderBillingService::class)->process($order->id);
-        $statements = app(CommercialStatementService::class);
-        $day = now()->startOfDay();
-        $statement = $statements->finalize($statements->generateDraft($business->id, $day, $day->copy()->addDay()), 'admin', 'close');
-        app(CommercialCollectionService::class)->record($business->id, $statement->id, (int) $statement->final_payable_minor, ['idempotency_key' => 'paid-'.uniqid()]);
-
-        $modes->switchToPrepaid($business->id, (string) $this->admin->id, 'Ready', BillingModeService::PRICING_PAYG_TERMS);
-
-        $new = BusinessBillingPricingVersion::withoutGlobalScopes()->where('business_id', $business->id)->orderByDesc('version')->first();
-        $this->assertSame('payg_global', $new->pricing_source);
-        $this->assertTrue($new->effective_from->lessThanOrEqualTo(now()));
-    }
 
     // ---- helpers ------------------------------------------------------------------------------------------------
 

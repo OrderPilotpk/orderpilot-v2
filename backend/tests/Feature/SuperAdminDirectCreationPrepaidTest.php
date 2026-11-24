@@ -10,13 +10,11 @@ use App\Models\Plan;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
-use Tests\Support\ConfiguresCommercialPricingTemplate;
 use Tests\TestCase;
 
 /** A restaurant a SuperAdmin creates and activates directly gets the same commercial set-up as an approved registration. */
 class SuperAdminDirectCreationPrepaidTest extends TestCase
 {
-    use ConfiguresCommercialPricingTemplate;
     use RefreshDatabase;
 
     private User $admin;
@@ -39,48 +37,24 @@ class SuperAdminDirectCreationPrepaidTest extends TestCase
         ]);
     }
 
-    public function test_with_the_rollout_on_a_directly_created_restaurant_is_prepaid_with_valid_pricing(): void
-    {
-        config(['commercial_billing.prepaid_enabled' => true]);
-
-        $id = $this->create('on@example.com')->assertStatus(201)->json('data.id');
-        $business = Business::findOrFail($id);
-        $modes = app(BillingModeService::class);
-
-        $this->assertSame('approved', $business->approval_status);
-        $this->assertTrue($modes->isPrepaid($id));
-        $this->assertSame('prepaid_payg', $modes->readiness($id)['mode']);
-
-        $versions = BusinessBillingPricingVersion::withoutGlobalScopes()->where('business_id', $id)->orderBy('effective_from')->get();
-        $this->assertCount(2, $versions);
-        $this->assertSame(['payg_trial', 'payg_global'], $versions->pluck('pricing_source')->all());
-        $this->assertSame(0, (int) $versions[0]->rate_basis_points);
-        $this->assertGreaterThan(0, (int) $versions[1]->rate_basis_points);
-        $this->assertSame(1, DB::table('subscriptions')->where('business_id', $id)->where('status', 'trialing')->count());
-        $this->assertSame(1, DB::table('business_members')->where('business_id', $id)->where('role', 'owner')->count());
-    }
-
-    /** PAYG-only onboarding: with the rollout off a direct activation is refused and leaves nothing behind (never a weekly restaurant). */
-    public function test_with_the_rollout_off_a_directly_created_active_restaurant_is_refused_and_leaves_nothing_behind(): void
-    {
-        config(['commercial_billing.prepaid_enabled' => false]);
-        $this->configureWeeklyPricingTemplate(250);          // even a configured weekly template is never used for a new restaurant
-        $businesses = Business::withoutGlobalScopes()->count();
-
-        $this->create('off@example.com')->assertStatus(409)->assertJsonPath('error.code', 'PAYG_ONBOARDING_UNAVAILABLE');
-
-        $this->assertNothingCreated('off@example.com', $businesses);
-    }
-
     /** Creating a pending registration (no activation) stays available while the rollout is off. */
     public function test_with_the_rollout_off_a_pending_direct_creation_is_still_possible(): void
     {
-        config(['commercial_billing.prepaid_enabled' => false]);
 
         $id = $this->create('offpending@example.com', activate: false)->assertStatus(201)->json('data.id');
 
         $this->assertSame('pending', Business::findOrFail($id)->approval_status);
         $this->assertSame(0, DB::table('business_billing_pricing_versions')->where('business_id', $id)->count());
+    }
+
+    public function test_a_pending_direct_creation_gets_no_trial_and_no_pricing_until_it_is_approved(): void
+    {
+        $id = $this->create('pending-only@example.com', activate: false)->assertStatus(201)->json('data.id');
+
+        $business = Business::findOrFail($id);
+        $this->assertSame('pending', $business->approval_status);
+        $this->assertNull($business->trial_started_at);
+        $this->assertSame(0, BusinessBillingPricingVersion::withoutGlobalScopes()->where('business_id', $id)->count());
     }
 
     private function assertNothingCreated(string $email, int $businesses): void
@@ -94,7 +68,6 @@ class SuperAdminDirectCreationPrepaidTest extends TestCase
 
     public function test_a_failed_pricing_setup_rejects_the_creation_and_leaves_nothing_behind(): void
     {
-        config(['commercial_billing.prepaid_enabled' => true]);
         BusinessBillingPricingVersion::creating(function (): void {
             throw new \RuntimeException('pricing store unavailable');
         });
@@ -105,48 +78,4 @@ class SuperAdminDirectCreationPrepaidTest extends TestCase
         $this->assertNothingCreated('fail@example.com', $businesses);
     }
 
-    public function test_a_failure_after_the_prices_are_written_is_rolled_back_whole(): void
-    {
-        config(['commercial_billing.prepaid_enabled' => true]);
-        // The prices are written, then recording the prepaid mode fails: no price, no mode, no owner, no business may remain.
-        BusinessBillingMode::creating(function (): void {
-            throw new \RuntimeException('mode store unavailable');
-        });
-        $businesses = Business::withoutGlobalScopes()->count();
-
-        $this->create('half@example.com')->assertStatus(409)->assertJsonPath('error.code', 'COMMERCIAL_PRICING_NOT_PROVISIONED');
-
-        $this->assertNothingCreated('half@example.com', $businesses);
-    }
-
-    public function test_a_pending_creation_is_untouched_by_the_prepaid_setup(): void
-    {
-        config(['commercial_billing.prepaid_enabled' => true]);
-
-        $id = $this->create('pending@example.com', activate: false)->assertStatus(201)->json('data.id');
-
-        $this->assertSame('pending', Business::findOrFail($id)->approval_status);
-        $this->assertFalse(app(BillingModeService::class)->isPrepaid($id));
-        $this->assertSame(0, BusinessBillingPricingVersion::withoutGlobalScopes()->where('business_id', $id)->count());
-    }
-
-    public function test_registration_and_approval_still_make_a_prepaid_restaurant_and_existing_restaurants_are_not_touched(): void
-    {
-        config(['commercial_billing.prepaid_enabled' => false]);
-        $legacy = Business::create(['name' => 'Old Diner', 'slug' => 'old-diner', 'type' => 'restaurant', 'is_active' => true, 'approval_status' => 'approved']);
-        $legacyVersions = BusinessBillingPricingVersion::withoutGlobalScopes()->where('business_id', $legacy->id)->count();
-
-        config(['commercial_billing.prepaid_enabled' => true]);
-        $this->postJson('/api/v1/auth/signup', [
-            'name' => 'Reg Owner', 'email' => 'reg@example.com', 'password' => 'Password123!', 'business_name' => 'Reg Diner',
-            'business_type' => 'restaurant', 'address' => 'Plot 24, Qasimabad, Hyderabad', 'phone' => '+923001112255',
-        ])->assertStatus(201);
-        $registered = Business::where('name', 'Reg Diner')->firstOrFail();
-        $this->actingAs($this->admin)->postJson("/api/v1/superadmin/businesses/{$registered->id}/approve")->assertOk();
-        $this->create('direct@example.com')->assertStatus(201);
-
-        $this->assertTrue(app(BillingModeService::class)->isPrepaid($registered->id));
-        $this->assertFalse(app(BillingModeService::class)->isPrepaid($legacy->id));
-        $this->assertSame($legacyVersions, BusinessBillingPricingVersion::withoutGlobalScopes()->where('business_id', $legacy->id)->count());
-    }
 }

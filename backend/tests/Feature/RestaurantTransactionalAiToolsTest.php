@@ -24,6 +24,8 @@ use Tests\TestCase;
 
 class RestaurantTransactionalAiToolsTest extends TestCase
 {
+    protected bool $paygFixtureDefaults = true;
+
     use RefreshDatabase;
 
     private Business $restaurantA;
