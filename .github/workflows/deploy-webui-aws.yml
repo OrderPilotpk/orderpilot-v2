@@ -25,6 +25,11 @@ on:
         description: 'Check, lint and build only. Do not upload to S3 or invalidate CloudFront'
         type: boolean
         default: true
+      ref:
+        description: 'Optional, for a rollback: the commit SHA, tag or branch to build and deploy. Empty = the commit this run was started from'
+        type: string
+        required: false
+        default: ''
 
 permissions:
   id-token: write
@@ -46,6 +51,9 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          # Empty means the commit this run was started from.
+          ref: ${{ inputs.ref || github.sha }}
 
       - name: Validate required production storefront configuration and safety
         env:

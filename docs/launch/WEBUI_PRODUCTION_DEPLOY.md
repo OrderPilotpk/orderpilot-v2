@@ -21,6 +21,8 @@ Steps, in order:
 
 Two runs cannot overlap (concurrency group `orderpilot-webui-prod`).
 
+Optional input `ref` (commit SHA, tag or branch): builds and deploys that commit instead of the one the run started from. Used for rollback, see `ROLLBACK_RUNBOOK.md`. Empty means normal behaviour.
+
 Differences from the dashboard workflow: it adds a dry run, identity check and build assertions (modelled on the staging storefront workflow). Unlike the staging storefront workflow it also runs the storefront tests. Unlike the backend and dashboard production workflows it has no separate "type the word to confirm" input, because those do not have one either. The safety is: manual trigger, `main` only, and the role trust (section 3).
 
 ## 2. What the owner must create in GitHub
