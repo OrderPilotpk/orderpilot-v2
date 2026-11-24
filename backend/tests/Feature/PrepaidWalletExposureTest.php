@@ -68,7 +68,7 @@ class PrepaidWalletExposureTest extends TestCase
         $order = $this->completedWalletOrder($business);
 
         $entry = OrderBillingEntry::withoutGlobalScopes()->where('restaurant_order_id', $order->id)->sole();
-        $this->assertSame(['charged', 7_500], [$entry->billing_status, (int) $entry->fee_amount_minor]);
+        $this->assertSame(['charged', 10_000], [$entry->billing_status, (int) $entry->fee_amount_minor]);
         $this->assertNull($entry->statementItem); // never on a statement, and never will be
         $this->assertSame('settled', WalletReservation::withoutGlobalScopes()->where('source_id', (string) $order->id)->value('status'));
 
@@ -167,9 +167,9 @@ class PrepaidWalletExposureTest extends TestCase
 
         // Accrual counts every charged fee earned in the period (weekly and prepaid alike); it is not cash received.
         $this->assertSame(3, $overview['billable_orders']);
-        $this->assertSame(50_000 + 7_500 + 7_500, $overview['accrued_gross_fee']['minor']);
+        $this->assertSame(50_000 + 10_000 + 10_000, $overview['accrued_gross_fee']['minor']);
         // Wallet commissions are debits minus reversals; top-ups are customer funds; weekly collections stay separate.
-        $this->assertSame(7_500, $overview['prepaid_wallet']['net_commissions_collected']['minor']);
+        $this->assertSame(10_000, $overview['prepaid_wallet']['net_commissions_collected']['minor']);
         $this->assertSame(50_000, $overview['prepaid_wallet']['net_topups_received']['minor']);
         $this->assertSame(0, $overview['collected']['minor']);
     }
@@ -233,7 +233,7 @@ class PrepaidWalletExposureTest extends TestCase
         return $business;
     }
 
-    /** A PKR 5,000 WhatsApp AI order on a prepaid restaurant: held at creation, settled to the wallet (PKR 75 cap) at completion. */
+    /** A PKR 5,000 WhatsApp AI order on a prepaid restaurant: held at creation, settled to the wallet (PKR 100 cap) at completion. */
     private function completedWalletOrder(Business $business, string $name = 'Customer'): RestaurantOrder
     {
         $order = $this->orderFrom($business, $this->placeOrder($business, $name));

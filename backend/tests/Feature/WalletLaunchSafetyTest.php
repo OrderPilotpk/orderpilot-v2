@@ -40,8 +40,9 @@ use Tests\TestCase;
  * rollback proof for a failure in the middle of a settlement. Runs on SQLite (CI) and on PostgreSQL (scripts/disposable-pg-test.sh).
  *
  * Product rules the tests pin (read from the code, not assumed):
- *   - launch terms: 3% (300 basis points) of items + delivery after discount, round half up, capped at PKR 75 (7,500 minor);
- *     this is config('commercial_billing.payg_launch_defaults'), NOT PKR 100. A SuperAdmin can save other terms (a PKR 100 cap is used below).
+ *   - launch terms: 5% (500 basis points) of items + delivery after discount, round half up, capped at PKR 100 (10,000 minor);
+ *     this is config('commercial_billing.payg_launch_defaults') (owner decision of 24 Nov 2026; before that 3% and PKR 75).
+ *     A SuperAdmin can save other terms (a PKR 150 cap is used below).
  *   - the commission is HELD when the order is created, CHARGED when it completes, RELEASED when it is cancelled, REVERSED by a refund.
  *   - a free trial order holds 0 and is charged 0, whenever it is completed. The price is pinned when the order is created.
  *   - a top-up reversal is always posted, so the balance may go below zero ONLY through it; nothing else can overspend.
@@ -104,7 +105,7 @@ class WalletLaunchSafetyTest extends TestCase
         $this->fund($business, 100_000);
 
         // completed: three different ways to ask for the same completion
-        $done = $this->orderFrom($this->placeOrder($business, 'Done', 1_000)); // 3% of 1,000 = PKR 30 = 3,000 minor
+        $done = $this->orderFrom($this->placeOrder($business, 'Done', 1_000)); // 5% of 1,000 = PKR 50 = 5,000 minor
         $this->advanceToReady($done);
         $http = fn () => $this->actingAs($owner)->withHeaders(['X-Business-Id' => (string) $business->id, 'Accept' => 'application/json'])
             ->patchJson("/api/v1/restaurant/orders/{$done->id}/status", ['status' => 'completed']);
@@ -112,18 +113,18 @@ class WalletLaunchSafetyTest extends TestCase
         $http();                                                              // a retry after a timeout: whatever it answers, it must not charge again
         app(RestaurantOrderActionService::class)->complete($done->fresh());
         $this->assertSame(1, $this->rows($business, 'debit'));
-        $this->assertSame(['balance_minor' => 97_000, 'reserved_minor' => 0], $this->pick($this->wallet->summary($business->id)));
+        $this->assertSame(['balance_minor' => 95_000, 'reserved_minor' => 0], $this->pick($this->wallet->summary($business->id)));
 
         // cancelled: twice over HTTP and once more with a brand new key straight on the ledger
         $cancelled = $this->orderFrom($this->placeOrder($business, 'Cancelled', 1_000));
-        $this->assertSame(3_000, $this->wallet->summary($business->id)['reserved_minor']);
+        $this->assertSame(5_000, $this->wallet->summary($business->id)['reserved_minor']);
         $cancel = fn () => $this->actingAs($owner)->withHeaders(['X-Business-Id' => (string) $business->id, 'Accept' => 'application/json'])
             ->postJson("/api/v1/restaurant/orders/{$cancelled->id}/cancel", ['reason' => 'Customer changed mind']);
         $cancel()->assertOk();
         $cancel();
         $this->assertRefused('WALLET_RESERVATION_CLOSED', fn () => $this->wallet->release((string) $business->id, 'restaurant_order', (string) $cancelled->id, 'a-brand-new-key'));
         $this->assertSame(1, $this->rows($business, 'release'));
-        $this->assertSame(['balance_minor' => 97_000, 'reserved_minor' => 0], $this->pick($this->wallet->summary($business->id)));
+        $this->assertSame(['balance_minor' => 95_000, 'reserved_minor' => 0], $this->pick($this->wallet->summary($business->id)));
 
         // refunded: the same key twice, then a different key, then a different order's key
         $refunds = app(CommissionRefundService::class);
@@ -213,28 +214,29 @@ class WalletLaunchSafetyTest extends TestCase
         $this->assertSame(1, RestaurantOrder::withoutGlobalScopes()->where('business_id', $one->id)->count());
         $this->assertSame(1, RestaurantOrder::withoutGlobalScopes()->where('business_id', $two->id)->count());
         foreach ([$one, $two] as $business) {
-            $this->assertSame(['balance_minor' => 50_000, 'reserved_minor' => 3_000], $this->pick($this->wallet->summary((string) $business->id)));
+            $this->assertSame(['balance_minor' => 50_000, 'reserved_minor' => 5_000], $this->pick($this->wallet->summary((string) $business->id)));
         }
     }
 
     // ---- (d) commission amounts -----------------------------------------------------------------------------------------
 
     /**
-     * Held, charged and recorded amounts must all equal an independent calculation: round-half-up(3% of the order value), at most 7,500.
-     * Orders of 2,500 and 2,501 sit on both sides of the cap (3% of 2,500 is exactly 7,500).
+     * Held, charged and recorded amounts must all equal an independent calculation: round-half-up(5% of the order value), at most 10,000.
+     * Orders of 1,999, 2,000 and 2,001 sit just below, exactly at and just above the cap (5% of 2,000 is exactly 10,000).
      */
-    public function test_the_default_commission_follows_three_percent_with_a_seventy_five_rupee_cap_to_the_paisa(): void
+    public function test_the_default_commission_follows_five_percent_with_a_one_hundred_rupee_cap_to_the_paisa(): void
     {
         $business = $this->prepaidRestaurant();
         $this->fund($business, 5_000_000);
         $expectations = [];
 
-        foreach ([1, 33, 100, 333, 999, 1_000, 2_499, 2_500, 2_501, 4_000, 10_000] as $pricePkr) {
+        foreach ([1, 33, 100, 333, 999, 1_000, 1_999, 2_000, 2_001, 4_000, 10_000] as $pricePkr) {
             $minor = $pricePkr * 100;
-            $expectations[] = [$pricePkr, min(intdiv($minor * 300 + 5_000, 10_000), 7_500)];
+            $expectations[] = [$pricePkr, min(intdiv($minor * 500 + 5_000, 10_000), 10_000)];
         }
-        $this->assertSame(7_500, $expectations[7][1]); // exactly at the cap
-        $this->assertSame(7_500, $expectations[8][1]); // one rupee more: still the cap
+        $this->assertSame(9_995, $expectations[6][1]); // PKR 1,999 x 5% = 99.95: one rupee below the cap, not capped
+        $this->assertSame(10_000, $expectations[7][1]); // PKR 2,000 x 5% = 100.00: exactly at the cap
+        $this->assertSame(10_000, $expectations[8][1]); // PKR 2,001 x 5% = 100.05: one rupee more, the cap
 
         foreach ($expectations as [$pricePkr, $expected]) {
             $order = $this->orderFrom($this->placeOrder($business, "Price {$pricePkr}", $pricePkr));
@@ -248,23 +250,25 @@ class WalletLaunchSafetyTest extends TestCase
         }
     }
 
-    public function test_a_super_admin_can_set_a_one_hundred_rupee_cap_and_it_applies_to_new_orders_only(): void
+    public function test_a_super_admin_can_set_a_one_hundred_fifty_rupee_cap_and_it_applies_to_new_orders_only(): void
     {
         $business = $this->prepaidRestaurant();
         $this->fund($business, 1_000_000);
         $before = $this->orderFrom($this->placeOrder($business, 'Before', 5_000));
-        $this->assertSame(7_500, $this->holdOf($before));
+        $this->assertSame(10_000, $this->holdOf($before), 'default: 5% of 5,000 = 250 is capped at PKR 100');
 
-        $this->settings->update(['commission_basis_points' => 300, 'max_fee_minor' => 10_000, 'minimum_topup_minor' => 50_000], 'PKR 100 cap', (string) $this->admin->id);
+        $this->settings->update(['commission_basis_points' => 500, 'max_fee_minor' => 15_000, 'minimum_topup_minor' => 50_000], 'PKR 150 cap', (string) $this->admin->id);
         $after = $this->orderFrom($this->placeOrder($business, 'After', 5_000));
         $small = $this->orderFrom($this->placeOrder($business, 'Small', 1_000));
+        $middle = $this->orderFrom($this->placeOrder($business, 'Middle', 2_500));
 
-        $this->assertSame(10_000, $this->holdOf($after), '3% of 5,000 = 150 is capped at PKR 100');
-        $this->assertSame(3_000, $this->holdOf($small));
-        $this->assertSame(7_500, $this->holdOf($before), 'an order created before the change keeps its hold');
+        $this->assertSame(15_000, $this->holdOf($after), '5% of 5,000 = 250 is capped at PKR 150');
+        $this->assertSame(5_000, $this->holdOf($small));
+        $this->assertSame(12_500, $this->holdOf($middle), '5% of 2,500 = PKR 125: above the old cap of PKR 100, below the new one');
+        $this->assertSame(10_000, $this->holdOf($before), 'an order created before the change keeps its hold');
         $this->advanceToReady($before);
         app(RestaurantOrderActionService::class)->complete($before->fresh());
-        $this->assertSame(7_500, (int) OrderBillingEntry::withoutGlobalScopes()->where('restaurant_order_id', $before->id)->value('fee_amount_minor'));
+        $this->assertSame(10_000, (int) OrderBillingEntry::withoutGlobalScopes()->where('restaurant_order_id', $before->id)->value('fee_amount_minor'));
     }
 
     public function test_delivery_fee_is_part_of_the_value_and_a_discount_comes_off_before_the_percentage(): void
@@ -275,8 +279,8 @@ class WalletLaunchSafetyTest extends TestCase
 
         $hold = app(WalletOrderLifecycle::class)->reserveForOrder($order);
 
-        // launch basis: items + delivery, after discount = 1,000 + 200 - 100 = 1,100 PKR; 3% = 33 PKR
-        $this->assertSame(3_300, $hold['reservation']->amount_minor);
+        // launch basis: items + delivery, after discount = 1,000 + 200 - 100 = 1,100 PKR; 5% = 55 PKR
+        $this->assertSame(5_500, $hold['reservation']->amount_minor);
     }
 
     public function test_a_trial_order_is_free_even_if_the_plan_or_the_global_terms_change_afterwards(): void
@@ -333,15 +337,15 @@ class WalletLaunchSafetyTest extends TestCase
         $this->assertLedgerAddsUp($all, 'funded');
 
         // holds: small, capped and mid-size commissions
-        $o1 = $this->orderFrom($this->placeOrder($paid, 'o1', 1_000));   // 3,000
-        $o2 = $this->orderFrom($this->placeOrder($paid, 'o2', 5_000));   // 7,500 (cap)
-        $o3 = $this->orderFrom($this->placeOrder($paid, 'o3', 2_000));   // 6,000
+        $o1 = $this->orderFrom($this->placeOrder($paid, 'o1', 1_000));   // 5,000
+        $o2 = $this->orderFrom($this->placeOrder($paid, 'o2', 5_000));   // 10,000 (cap)
+        $o3 = $this->orderFrom($this->placeOrder($paid, 'o3', 1_500));   // 7,500
         $t1 = $this->orderFrom($this->placeOrder($trial, 't1', 5_000));  // 0 (trial)
         $t2 = $this->orderFrom($this->placeOrder($trial, 't2', 800));    // 0 (trial)
         $s1 = $this->orderFrom($this->placeOrder($special, 's1', 1_000)); // 1,500 (override)
         $s2 = $this->orderFrom($this->placeOrder($special, 's2', 5_000)); // 4,000 (override cap)
         $this->assertLedgerAddsUp($all, 'held');
-        $this->assertSame(16_500, $this->wallet->summary((string) $paid->id)['reserved_minor']);
+        $this->assertSame(22_500, $this->wallet->summary((string) $paid->id)['reserved_minor']);
 
         // settle, release, settle
         $this->complete($o1);
@@ -358,19 +362,19 @@ class WalletLaunchSafetyTest extends TestCase
         $this->complete($o3);
         app(CommissionRefundService::class)->refund((string) $paid->id, (string) $o1->id, 'incorrect_charge', 'Wrong value', 'refund-seq-0001', (string) $this->admin->id);
         $this->assertLedgerAddsUp($all, 'o1 refunded');
-        $this->assertSame(['balance_minor' => 100_000 + 50_000 - 6_000, 'reserved_minor' => 0], $this->pick($this->wallet->summary((string) $paid->id)));
+        $this->assertSame(['balance_minor' => 100_000 + 50_000 - 7_500, 'reserved_minor' => 0], $this->pick($this->wallet->summary((string) $paid->id)));
 
         // the first top-up is recalled after most of it was used: the wallet stays positive here, then a new hold is placed
-        $o4 = $this->orderFrom($this->placeOrder($paid, 'o4', 5_000)); // 7,500
+        $o4 = $this->orderFrom($this->placeOrder($paid, 'o4', 5_000)); // 10,000
         app(\App\Domain\CommercialBilling\Wallet\WalletTopUpService::class)->reverse((string) $topUp1->id, 'Bank recalled the transfer', (string) $this->admin->id);
         $this->assertLedgerAddsUp($all, 'top-up 1 reversed');
-        $this->assertSame(44_000, $this->wallet->summary((string) $paid->id)['balance_minor']); // 144,000 - 100,000
+        $this->assertSame(42_500, $this->wallet->summary((string) $paid->id)['balance_minor']); // 142,500 - 100,000
 
         // recall the second as well: the balance goes below zero ONLY through a top-up reversal, and new holds are then refused
         $second = WalletTopUp::withoutGlobalScopes()->where('business_id', $paid->id)->where('status', 'verified')->sole();
         app(\App\Domain\CommercialBilling\Wallet\WalletTopUpService::class)->reverse((string) $second->id, 'Bank recalled the second transfer', (string) $this->admin->id);
         $summary = $this->wallet->summary((string) $paid->id);
-        $this->assertSame([-6_000, 7_500, -13_500], [$summary['balance_minor'], $summary['reserved_minor'], $summary['available_minor']]);
+        $this->assertSame([-7_500, 10_000, -17_500], [$summary['balance_minor'], $summary['reserved_minor'], $summary['available_minor']]);
         $this->assertLedgerAddsUp($all, 'top-up 2 reversed, wallet negative');
         try {
             $this->placeOrder($paid, 'o5', 1_000);
@@ -383,10 +387,10 @@ class WalletLaunchSafetyTest extends TestCase
         $this->fund($paid, 100_000);
         $this->complete($o4);
         $this->assertLedgerAddsUp($all, 'recovered');
-        $this->assertSame(['balance_minor' => -6_000 + 100_000 - 7_500, 'reserved_minor' => 0], $this->pick($this->wallet->summary((string) $paid->id)));
+        $this->assertSame(['balance_minor' => -7_500 + 100_000 - 10_000, 'reserved_minor' => 0], $this->pick($this->wallet->summary((string) $paid->id)));
 
         // cross-check the money against the ORDERS, independently of the wallet code
-        $expectedCommission = [(string) $paid->id => 6_000 + 7_500 /* o3, o4 (o1 refunded, o2 cancelled) */, (string) $trial->id => 0, (string) $special->id => 1_500];
+        $expectedCommission = [(string) $paid->id => 7_500 + 10_000 /* o3, o4 (o1 refunded, o2 cancelled) */, (string) $trial->id => 0, (string) $special->id => 1_500];
         foreach ($all as $business) {
             $charged = (int) OrderBillingEntry::withoutGlobalScopes()->where('business_id', $business->id)->where('billing_status', 'charged')->sum('fee_amount_minor');
             $refunded = (int) WalletTransaction::withoutGlobalScopes()->where('business_id', $business->id)->where('type', 'reversal')->where('source_type', 'restaurant_order')->sum('amount_minor');
@@ -405,10 +409,10 @@ class WalletLaunchSafetyTest extends TestCase
     {
         $business = $this->prepaidRestaurant();
         $this->fund($business, 100_000);
-        $order = $this->orderFrom($this->placeOrder($business, 'Rollback', 2_000)); // 6,000
+        $order = $this->orderFrom($this->placeOrder($business, 'Rollback', 1_000)); // 5,000
         $this->advanceToReady($order);
         $before = $this->worldOf($business, $order);
-        $this->assertSame(6_000, $before['wallet']['reserved_minor']);
+        $this->assertSame(5_000, $before['wallet']['reserved_minor']);
 
         // The ledger row is written AFTER the wallet balance, the hold and the order were already updated inside the transaction.
         WalletTransaction::creating(function (WalletTransaction $row) {
@@ -433,7 +437,7 @@ class WalletLaunchSafetyTest extends TestCase
         app(RestaurantOrderActionService::class)->complete($order->fresh());
         $this->assertSame('completed', $order->fresh()->status);
         $this->assertSame(1, $this->rows($business, 'debit'));
-        $this->assertSame(['balance_minor' => 94_000, 'reserved_minor' => 0], $this->pick($this->wallet->summary((string) $business->id)));
+        $this->assertSame(['balance_minor' => 95_000, 'reserved_minor' => 0], $this->pick($this->wallet->summary((string) $business->id)));
     }
 
     public function test_a_failure_in_the_middle_of_a_direct_settle_release_or_reversal_changes_nothing(): void

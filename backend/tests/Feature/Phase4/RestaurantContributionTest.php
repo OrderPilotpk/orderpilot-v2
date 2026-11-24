@@ -47,7 +47,7 @@ class RestaurantContributionTest extends TestCase
     {
         parent::setUp();
         Queue::fake();
-        config(['commercial_billing.prepaid_enabled' => true]); // COMMERCIAL_PAYG_COMMISSION_V2 stays off: launch terms (3%)
+        config(['commercial_billing.prepaid_enabled' => true]); // COMMERCIAL_PAYG_COMMISSION_V2 stays off: launch terms (5%, PKR 100 cap)
         Carbon::setTestNow('2026-10-20 12:00:00');
         $this->admin = User::factory()->create(['is_superadmin' => true]);
     }
@@ -63,7 +63,7 @@ class RestaurantContributionTest extends TestCase
     public function test_contribution_is_net_commission_minus_the_estimated_cost_of_managed_ai_calls_only(): void
     {
         $business = $this->prepaidRestaurant();
-        $this->completedOrder($business, '2000.00'); // 3% → PKR 60 commission
+        $this->completedOrder($business, '2000.00'); // 5% of 2,000 = PKR 100 commission (exactly the PKR 100 cap)
         $at = '2026-10-15 10:00:00';
         $this->aiCall($business, ['provider_cost_usd' => '0.012345678901', 'provider_cost_pkr' => '3.456790092280', 'financial_status' => 'internal_only', 'started_at' => $at, 'input_tokens' => 1000, 'output_tokens' => 200, 'total_tokens' => 1200]);
         $this->aiCall($business, ['provider_cost_usd' => '0.5', 'provider_cost_pkr' => '140', 'financial_status' => 'calculated', 'started_at' => $at,
@@ -78,10 +78,10 @@ class RestaurantContributionTest extends TestCase
 
         $row = $this->report(self::OCT)['rows'][0];
 
-        $this->assertSame([6_000, 0, 6_000], [$row['commission']['payg']['gross']['minor'], $row['commission']['payg']['refunded']['minor'], $row['commission']['payg']['net']['minor']]);
+        $this->assertSame([10_000, 0, 10_000], [$row['commission']['payg']['gross']['minor'], $row['commission']['payg']['refunded']['minor'], $row['commission']['payg']['net']['minor']]);
         $this->assertSame('153.736790092280', $row['ai_cost']['estimated_pkr_exact'], '3.45679… + 140 + 10 + 0.28; no mark-up, no BYOK');
         $this->assertSame(15_374, $row['ai_cost']['estimated']['minor'], 'PKR 153.7368 → 15,374 paisa (half up)');
-        $this->assertSame(6_000 - 15_374, $row['contribution']['minor']);
+        $this->assertSame(10_000 - 15_374, $row['contribution']['minor']);
         $this->assertSame(['total' => 9, 'resolved' => 4, 'unconverted' => 1, 'unpriced' => 1, 'no_usage' => 1, 'metering_incomplete' => 1, 'restaurant_paid_byok' => 1, 'failed' => 2], $row['ai_cost']['calls']);
         $this->assertSame('0.100000000000', $row['ai_cost']['unconverted_usd_exact'], 'known in USD, not yet in PKR: shown, not costed as 0');
         $this->assertFalse($row['ai_cost']['all_captured_managed_costs_resolved']);
@@ -112,8 +112,8 @@ class RestaurantContributionTest extends TestCase
 
         $report = $this->report(self::OCT);
 
-        $this->assertSame([50_000, 6_000, 6_000], [$report['rows'][0]['wallet_topups_received']['minor'], $report['rows'][0]['commission']['payg']['gross']['minor'], $report['rows'][0]['contribution']['minor']]);
-        $this->assertSame([50_000, 6_000], [$report['totals']['wallet_topups_received']['minor'], $report['totals']['payg']['contribution']['minor']]);
+        $this->assertSame([50_000, 10_000, 10_000], [$report['rows'][0]['wallet_topups_received']['minor'], $report['rows'][0]['commission']['payg']['gross']['minor'], $report['rows'][0]['contribution']['minor']]);
+        $this->assertSame([50_000, 10_000], [$report['totals']['wallet_topups_received']['minor'], $report['totals']['payg']['contribution']['minor']]);
     }
 
     public function test_a_refund_reduces_net_commission_in_the_period_it_is_posted_and_never_the_original_one(): void
@@ -127,8 +127,8 @@ class RestaurantContributionTest extends TestCase
 
         $oct = $this->report(self::OCT)['rows'][0];
         $nov = $this->report(self::NOV)['rows'][0];
-        $this->assertSame([6_000, 0, 6_000], [$oct['commission']['payg']['gross']['minor'], $oct['commission']['payg']['refunded']['minor'], $oct['commission']['payg']['net']['minor']], 'October is history: unchanged');
-        $this->assertSame([0, 6_000, -6_000], [$nov['commission']['payg']['gross']['minor'], $nov['commission']['payg']['refunded']['minor'], $nov['commission']['payg']['net']['minor']]);
+        $this->assertSame([10_000, 0, 10_000], [$oct['commission']['payg']['gross']['minor'], $oct['commission']['payg']['refunded']['minor'], $oct['commission']['payg']['net']['minor']], 'October is history: unchanged');
+        $this->assertSame([0, 10_000, -10_000], [$nov['commission']['payg']['gross']['minor'], $nov['commission']['payg']['refunded']['minor'], $nov['commission']['payg']['net']['minor']]);
     }
 
     // ---- late resolution, history, no double counting ---------------------------------------------------------------
@@ -274,7 +274,7 @@ class RestaurantContributionTest extends TestCase
         $this->assertSame([null, true, 'WEEKLY_BILLING_NOT_RECONCILED'], [$row['contribution']['minor'], $row['contribution']['excluded'], $row['contribution']['exclusion_reason']]);
         $this->assertSame(2_800, $row['ai_cost']['estimated']['minor'], 'its AI cost is still shown');
 
-        $this->assertSame([1, 6_000, 6_000], [$report['totals']['payg']['restaurants'], $report['totals']['payg']['net']['minor'], $report['totals']['payg']['contribution']['minor']], 'PAYG totals hold PAYG only');
+        $this->assertSame([1, 10_000, 10_000], [$report['totals']['payg']['restaurants'], $report['totals']['payg']['net']['minor'], $report['totals']['payg']['contribution']['minor']], 'PAYG totals hold PAYG only');
         $this->assertSame([1, 9_000, -2_500, 6_500, 2_800], [
             $report['totals']['weekly']['restaurants'], $report['totals']['weekly']['accrued_gross']['minor'], $report['totals']['weekly']['adjustments_recorded']['minor'],
             $report['totals']['weekly']['accrued_after_recorded_adjustments']['minor'], $report['totals']['weekly']['ai_cost_estimated']['minor'],
@@ -291,7 +291,7 @@ class RestaurantContributionTest extends TestCase
 
         $row = $this->report(self::OCT)['rows'][0];
 
-        $this->assertSame(['mixed', 6_000, 4_000, null, 'MIXED_BILLING_IN_PERIOD'], [
+        $this->assertSame(['mixed', 10_000, 4_000, null, 'MIXED_BILLING_IN_PERIOD'], [
             $row['billing_model'], $row['commission']['payg']['gross']['minor'], $row['commission']['weekly']['accrued_gross']['minor'],
             $row['contribution']['minor'], $row['contribution']['exclusion_reason'],
         ]);
@@ -409,10 +409,10 @@ class RestaurantContributionTest extends TestCase
         return $business->fresh();
     }
 
-    /** A completed, charged WhatsApp AI order (launch terms: 3%, PKR 75 cap). Needs funds for its hold. */
+    /** A completed, charged WhatsApp AI order (launch terms: 5%, PKR 100 cap). Needs funds for its hold. */
     private function completedOrder(Business $business, string $items): RestaurantOrder
     {
-        if (app(WalletService::class)->summary($business->id)['available_minor'] < 7_500) {
+        if (app(WalletService::class)->summary($business->id)['available_minor'] < 10_000) {
             $this->fund($business, 50_000);
         }
         $customer = Customer::create(['business_id' => $business->id, 'name' => 'P4 Customer', 'phone' => '+92300'.random_int(1000000, 9999999)]);
