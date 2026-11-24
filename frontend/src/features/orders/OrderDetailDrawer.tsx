@@ -22,7 +22,7 @@ import {
 } from '../../components/ui/dialog';
 import { Button } from '../../components/ui/button';
 import { StatusLabel } from './orderStatusUi';
-import { ContactActions, OrderProgress, StatusHistory } from './OrderSheetParts';
+import { ContactActions, OrderProgress, SendStatusButton, StatusHistory } from './OrderSheetParts';
 import { paymentBadgeFor, type PaymentBadge } from './OrderBoardCard';
 import { formatPKR, timeAgo, cn } from '../../lib/utils';
 import {
@@ -51,6 +51,7 @@ export function OrderDetailDrawer() {
   const queryClient = useQueryClient();
   const { orderDetailOpen, selectedOrderId, closeOrderDetail } = useUIStore();
   const currentUser = useWorkspaceStore((state) => state.currentUser);
+  const businessName = useWorkspaceStore((state) => state.currentWorkspace?.name) ?? '';
   const userRole = currentUser?.role || 'owner';
 
   const {
@@ -318,6 +319,7 @@ export function OrderDetailDrawer() {
               </div>
 
               <ContactActions phone={order.customerPhone} address={order.fulfillmentType === 'delivery' ? order.deliveryAddress : null} />
+              <SendStatusButton order={order} businessName={businessName} />
 
               {order.notes && (
                 <p className="rounded-lg border border-warning/30 bg-warning-soft p-3 text-sm text-ink">

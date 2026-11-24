@@ -1,8 +1,9 @@
-import { Copy, Phone } from 'lucide-react';
+import { Copy, MessageCircle, Phone } from 'lucide-react';
 import { toast } from 'sonner';
 import { cn, timeAgo } from '../../lib/utils';
 import type { Order } from '../../types';
 import { ORDER_STAGES, orderStatusLabel } from './orderStatusUi';
+import { orderStatusWhatsAppUrl } from './orderMessages';
 
 /** Where this order is in its five stages. A cancelled order has no progress to show: the cancellation block says what happened. */
 export function OrderProgress({ order }: { order: Pick<Order, 'status' | 'fulfillmentType'> }) {
@@ -78,6 +79,24 @@ export function ContactActions({ phone, address }: { phone?: string | null; addr
           <Copy className="h-4 w-4" aria-hidden="true" />Copy address
         </button>
       )}
+    </div>
+  );
+}
+
+/**
+ * Opens WhatsApp with the customer's number and a ready-made message about where the order is. The owner reads it and
+ * presses send there. Hidden when the order has no usable phone number, so it never opens an empty chat.
+ */
+export function SendStatusButton({ order, businessName }: { order: Pick<Order, 'orderNumber' | 'customerName' | 'customerPhone' | 'status' | 'fulfillmentType'>; businessName: string }) {
+  const href = orderStatusWhatsAppUrl(order, businessName);
+  if (!href) return null;
+
+  return (
+    <div data-testid="order-send-status">
+      <a href={href} target="_blank" rel="noopener noreferrer" className={actionButton} aria-label={`Send ${order.customerName || 'the customer'} an update on WhatsApp`}>
+        <MessageCircle className="h-4 w-4" aria-hidden="true" />Send update on WhatsApp
+      </a>
+      <p className="mt-1 text-xs text-ink-muted">Opens WhatsApp with the message ready. You press send.</p>
     </div>
   );
 }
