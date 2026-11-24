@@ -279,6 +279,17 @@ try {
 
             return app(\App\Domain\CommercialBilling\Notifications\PaygNotificationProcessor::class)->run();
         })(),
+        // Launch audit: the same client idempotency key sent by many processes at once for one cart.
+        'create_order_from_cart' => (function () use ($payload) {
+            $out = app(\App\Domain\Restaurant\Services\RestaurantOrderService::class)->createFromCart(
+                $payload['business_id'], $payload['conversation_id'],
+                ['fulfillment_type' => 'delivery', 'delivery_address' => 'Test Address 123', 'payment_method' => 'cod'],
+                $payload['key'],
+                \App\Domain\AI\Services\ServerIssuedAuthorizationContext::issue($payload['business_id'], $payload['conversation_id'], \App\Domain\AI\Services\ServerIssuedAuthorizationContext::OP_SYSTEM_ORDER),
+            );
+
+            return ['order_id' => $out['order_id'], 'order_number' => $out['order_number']];
+        })(),
         default => throw new InvalidArgumentException('Unknown wallet worker action.'),
     };
     echo json_encode(['ok' => true, 'result' => $result], JSON_THROW_ON_ERROR);
