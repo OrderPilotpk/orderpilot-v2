@@ -685,7 +685,7 @@ class AuthController extends Controller
             } catch (\Throwable $e) {
                 Log::warning('Failed to resend verification email', [
                     'user_id' => $user->id,
-                    'error' => $e->getMessage(),
+                    'error' => get_class($e),
                 ]);
             }
         }

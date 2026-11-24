@@ -190,7 +190,7 @@ class MetaWebhookController extends Controller
                                     $displayPhone = $phoneRes->json('display_phone_number') ?? $phoneRes->json('verified_name');
                                 }
                             } catch (\Throwable $e) {
-                                Log::warning('Could not fetch display phone number in MetaWebhookController', ['error' => $e->getMessage()]);
+                                Log::warning('Could not fetch display phone number in MetaWebhookController', ['error' => \App\Services\SensitiveDataRedactor::forLog($e->getMessage())]);
                             }
                         }
                     }

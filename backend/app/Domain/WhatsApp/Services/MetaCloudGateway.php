@@ -64,7 +64,7 @@ class MetaCloudGateway implements WhatsAppGateway
             Log::error('Meta Cloud API connect check failed', [
                 'connection_id' => $connection->id,
                 'status' => $response->status(),
-                'response' => $response->json(),
+                'response' => SensitiveDataRedactor::metaBody($response->json()),
             ]);
 
             return [
@@ -72,7 +72,7 @@ class MetaCloudGateway implements WhatsAppGateway
                 'error' => $response->json('error.message') ?? 'Invalid Meta Cloud credentials',
             ];
         } catch (\Throwable $e) {
-            Log::error('Meta Cloud API connect exception', ['error' => $e->getMessage()]);
+            Log::error('Meta Cloud API connect exception', ['error' => SensitiveDataRedactor::forLog($e->getMessage())]);
             return [
                 'status' => 'failed',
                 'error' => $e->getMessage(),
@@ -94,12 +94,12 @@ class MetaCloudGateway implements WhatsAppGateway
                 Log::info('Meta Cloud API unsubscribed WABA on disconnect', [
                     'waba_id' => $connection->meta_waba_id,
                     'status' => $unsubWaba->status(),
-                    'body' => $unsubWaba->json(),
+                    'body' => SensitiveDataRedactor::metaBody($unsubWaba->json()),
                 ]);
             } catch (\Throwable $e) {
                 Log::warning('Meta Cloud API WABA unsubscribe exception on disconnect', [
                     'waba_id' => $connection->meta_waba_id,
-                    'error' => $e->getMessage(),
+                    'error' => SensitiveDataRedactor::forLog($e->getMessage()),
                 ]);
             }
         }
@@ -114,12 +114,12 @@ class MetaCloudGateway implements WhatsAppGateway
                 Log::info('Meta Cloud API unsubscribed phone on disconnect', [
                     'phone_number_id' => $connection->meta_phone_number_id,
                     'status' => $unsubPhone->status(),
-                    'body' => $unsubPhone->json(),
+                    'body' => SensitiveDataRedactor::metaBody($unsubPhone->json()),
                 ]);
             } catch (\Throwable $e) {
                 Log::warning('Meta Cloud API phone unsubscribe exception on disconnect', [
                     'phone_number_id' => $connection->meta_phone_number_id,
-                    'error' => $e->getMessage(),
+                    'error' => SensitiveDataRedactor::forLog($e->getMessage()),
                 ]);
             }
         }
@@ -134,12 +134,12 @@ class MetaCloudGateway implements WhatsAppGateway
                 Log::info('Meta Cloud API deregister attempt on disconnect', [
                     'phone_number_id' => $connection->meta_phone_number_id,
                     'status' => $deregRes->status(),
-                    'body' => $deregRes->json(),
+                    'body' => SensitiveDataRedactor::metaBody($deregRes->json()),
                 ]);
             } catch (\Throwable $e) {
                 Log::warning('Meta Cloud API deregister exception on disconnect', [
                     'phone_number_id' => $connection->meta_phone_number_id,
-                    'error' => $e->getMessage(),
+                    'error' => SensitiveDataRedactor::forLog($e->getMessage()),
                 ]);
             }
         }
@@ -263,7 +263,7 @@ class MetaCloudGateway implements WhatsAppGateway
         } catch (\Throwable $e) {
             Log::error('Meta Cloud API sendMessage exception', [
                 'connection_id' => $connection->id,
-                'error' => $e->getMessage(),
+                'error' => SensitiveDataRedactor::forLog($e->getMessage()),
             ]);
 
             return [
@@ -369,7 +369,7 @@ class MetaCloudGateway implements WhatsAppGateway
                 Log::error('Meta Cloud API downloadMedia URL lookup failed', [
                     'media_id' => $mediaId,
                     'status' => $urlRes->status(),
-                    'response' => $urlRes->json(),
+                    'response' => SensitiveDataRedactor::metaBody($urlRes->json()),
                 ]);
                 return null;
             }
@@ -380,7 +380,7 @@ class MetaCloudGateway implements WhatsAppGateway
             if (empty($downloadUrl)) {
                 Log::error('Meta Cloud API downloadMedia URL missing in Meta response', [
                     'media_id' => $mediaId,
-                    'json' => $urlRes->json(),
+                    'json' => SensitiveDataRedactor::metaBody($urlRes->json()),
                 ]);
                 return null;
             }
@@ -412,7 +412,7 @@ class MetaCloudGateway implements WhatsAppGateway
         } catch (\Throwable $e) {
             Log::error('Meta Cloud API downloadMedia exception', [
                 'media_id' => $mediaId,
-                'error' => $e->getMessage(),
+                'error' => SensitiveDataRedactor::forLog($e->getMessage()),
             ]);
             return null;
         }
