@@ -383,6 +383,7 @@ function LiveOrderTrackingRoute({
         if (tab === "menu") navigate(withTenantQuery("/", searchParams))
       }}
       orderId={`#${orderData.orderNumber}`}
+      placedAt={orderData.placedAt}
       restaurantName={restaurantName}
       restaurantPhone={restaurantPhone}
       paymentMethod={orderData.paymentMethod}
