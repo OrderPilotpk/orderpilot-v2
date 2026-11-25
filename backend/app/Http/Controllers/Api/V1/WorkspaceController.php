@@ -107,6 +107,7 @@ class WorkspaceController extends Controller
             'payment_methods' => 'sometimes|array',
             'payment_settings' => 'sometimes|array',
             'payment_settings.cod_enabled' => 'sometimes|boolean',
+            'payment_settings.web_online_payments_enabled' => 'sometimes|boolean',
             'payment_settings.jazzcash' => 'sometimes|array',
             'payment_settings.jazzcash.enabled' => 'sometimes|boolean',
             'payment_settings.jazzcash.account_title' => 'nullable|string|max:255',
