@@ -111,6 +111,8 @@ class BillingSummaryController extends Controller
 
         return [
             'current' => $this->terms->terms($business, $now),
+            // Per channel: charged or free, and open or paused (paused only when a charged channel cannot be covered by the wallet).
+            'channels' => $this->terms->channelStatuses($business),
             'after_trial' => $trialActive && $business->trial_ends_at ? $this->terms->terms($business, CarbonImmutable::instance($business->trial_ends_at)) : null,
             'this_month' => [
                 'period_start' => $startUtc->toIso8601String(), 'period_end' => $endUtc->toIso8601String(), 'timezone' => $timezone,

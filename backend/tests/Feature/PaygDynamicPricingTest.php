@@ -79,7 +79,8 @@ class PaygDynamicPricingTest extends TestCase
         $this->assertSame('built_in_default', $view['current']['source']);
         $this->assertSame('5', $view['current']['commission_percent']);
         $this->assertSame(['whatsapp_ai'], $view['fixed_rules']['billable_sources']);
-        $this->assertSame(0, $view['fixed_rules']['qr_web_commission_basis_points']);
+        $this->assertSame(['whatsapp_ai'], $view['current']['billable_channels']);
+        $this->assertSame('after_discount', $view['current']['discount_basis']);
         $this->assertTrue($view['prepaid_billing_enabled']);
         $this->assertNull($view['scheduled']);
     }

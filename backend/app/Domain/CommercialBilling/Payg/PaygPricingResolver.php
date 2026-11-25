@@ -143,7 +143,7 @@ final class PaygPricingResolver
     public function attributes(Business $business, PaygPricingTerms $terms, CarbonInterface $from, ?CarbonInterface $until = null): array
     {
         // The terms decide the cap (null: none) and the order value charged (items only from Phase 3, items + delivery before).
-        return $this->common($business, $terms->eligibleComponents) + [
+        return $this->common($business, $terms->eligibleComponents, $terms->billableChannels, $terms->discountBasis) + [
             'rate_basis_points' => $terms->commissionBasisPoints, 'maximum_fee_minor' => $terms->maxFeeMinor,
             'effective_from' => $from, 'effective_until' => $until,
             'pricing_source' => self::SOURCE_GLOBAL, 'payg_settings_version_id' => $terms->id,
@@ -151,8 +151,9 @@ final class PaygPricingResolver
     }
 
     /**
-     * A restaurant's existing price kept on purpose as its own PAYG agreement: same percentage, fee bounds and value rules, but
-     * billing only completed WhatsApp AI orders (QR and web stay free at launch). It is never changed by a global PAYG change.
+     * A restaurant's existing price kept on purpose as its own PAYG agreement: same percentage, fee bounds and value rules, billing
+     * the launch channels (WhatsApp AI only; a SuperAdmin can widen a custom version by hand later). It is never changed by a
+     * global PAYG change, so the channels and discount basis the SuperAdmin chooses globally do not reach it.
      *
      * @return array<string, mixed>
      */
@@ -160,7 +161,7 @@ final class PaygPricingResolver
     {
         return [
             'rate_basis_points' => (int) $from->rate_basis_points, 'minimum_fee_minor' => $from->minimum_fee_minor, 'maximum_fee_minor' => $from->maximum_fee_minor,
-            'billable_sources' => PaygPricingSettingsService::BILLABLE_SOURCES, 'eligible_value_components' => $from->eligible_value_components,
+            'billable_sources' => PaygChannels::DEFAULT_BILLABLE, 'eligible_value_components' => $from->eligible_value_components,
             'discount_treatment' => $from->discount_treatment, 'currency' => strtoupper((string) ($from->currency ?: ($business->currency ?: 'PKR'))),
             'effective_from' => $start, 'effective_until' => null, 'pricing_source' => self::SOURCE_OVERRIDE, 'payg_settings_version_id' => null,
         ];
@@ -170,7 +171,9 @@ final class PaygPricingResolver
     public function trialAttributes(Business $business, CarbonInterface $from, CarbonInterface $until): array
     {
         // 0%: the value basis cannot change the fee; it records the basis newly priced restaurants get.
-        return $this->common($business, $this->settings->componentsForNewTerms()) + [
+        $terms = $this->settings->effectiveAt($from);
+
+        return $this->common($business, $this->settings->componentsForNewTerms(), $terms->billableChannels, $terms->discountBasis) + [
             'rate_basis_points' => 0, 'maximum_fee_minor' => null,
             'effective_from' => $from, 'effective_until' => $until, 'pricing_source' => self::SOURCE_TRIAL, 'payg_settings_version_id' => null,
         ];
@@ -181,13 +184,13 @@ final class PaygPricingResolver
         return (string) ($version->payg_settings_version_id ?? 'default') === (string) ($terms->id ?? 'default');
     }
 
-    /** @param  list<string>  $components  @return array<string, mixed> */
-    private function common(Business $business, array $components): array
+    /** @param  list<string>  $components  @param  list<string>  $channels  @return array<string, mixed> */
+    private function common(Business $business, array $components, array $channels, string $discountBasis): array
     {
         return [
-            'billable_sources' => PaygPricingSettingsService::BILLABLE_SOURCES,
+            'billable_sources' => $channels,
             'eligible_value_components' => $components,
-            'discount_treatment' => PaygPricingSettingsService::DISCOUNT_TREATMENT,
+            'discount_treatment' => $discountBasis,
             'currency' => strtoupper((string) ($business->currency ?: 'PKR')),
         ];
     }
@@ -197,8 +200,8 @@ final class PaygPricingResolver
     {
         return [
             'business_id' => $business->id, 'billing_model' => 'percentage', 'rate_basis_points' => $terms->commissionBasisPoints,
-            'maximum_fee_minor' => $terms->maxFeeMinor, 'billable_sources' => PaygPricingSettingsService::BILLABLE_SOURCES,
-            'eligible_value_components' => $terms->eligibleComponents, 'discount_treatment' => PaygPricingSettingsService::DISCOUNT_TREATMENT,
+            'maximum_fee_minor' => $terms->maxFeeMinor, 'billable_sources' => $terms->billableChannels,
+            'eligible_value_components' => $terms->eligibleComponents, 'discount_treatment' => $terms->discountBasis,
             'charge_trigger' => 'completed', 'billing_cycle' => 'per_order', 'currency' => strtoupper((string) ($business->currency ?: 'PKR')),
             'effective_from' => $from, 'pricing_source' => self::SOURCE_GLOBAL, 'payg_settings_version_id' => $terms->id,
         ];

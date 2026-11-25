@@ -8,6 +8,7 @@ use App\Domain\CommercialBilling\BillingModeService;
 use App\Domain\CommercialBilling\CommercialOrderRestrictedException;
 use App\Domain\CommercialBilling\CommercialPricingProvisioner;
 use App\Domain\CommercialBilling\CommercialPricingVersionService;
+use App\Domain\CommercialBilling\Payg\PaygChannels;
 use App\Domain\CommercialBilling\Payg\PaygPricingResolver;
 use App\Domain\CommercialBilling\Payg\PaygPricingSettingsService;
 use App\Domain\CommercialBilling\Wallet\CommissionRefundService;
@@ -240,7 +241,7 @@ class CommissionAdmissionRefundTest extends TestCase
             $this->assertSame(0, (int) OrderBillingEntry::withoutGlobalScopes()->where('restaurant_order_id', $order->id)->value('fee_amount_minor'), $source);
         }
         $this->assertSame(['balance_minor' => 50_000, 'reserved_minor' => 0], $this->pick($business));
-        $this->assertSame(['whatsapp_ai'], PaygPricingSettingsService::BILLABLE_SOURCES);
+        $this->assertSame(['whatsapp_ai'], PaygChannels::DEFAULT_BILLABLE);
     }
 
     // ---- D6: SuperAdmin full commission refund -------------------------------------------------------------------
