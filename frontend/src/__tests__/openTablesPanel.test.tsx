@@ -141,3 +141,37 @@ describe('blocker copy', () => {
     expect(screen.getByText(/Unpaid orders will be marked paid and served orders completed/)).toBeTruthy();
   });
 });
+
+describe('OpenTablesPanel: stays compact as tables pile up', () => {
+  it('shows how many tables are ready to close in the header, and folds the list away and back', async () => {
+    window.localStorage.removeItem('op:open-tables-collapsed');
+    api.listOpen.mockResolvedValue([
+      session({ id: 'a', tableNumber: '2' }),
+      session({ id: 'b', tableNumber: '3' }),
+      session({ id: 'c', tableNumber: '4', canSettleAndClose: false, blockers: [{ code: 'ORDER_STILL_NEW', orderNumber: 'OP-0009' }] }),
+    ]);
+    renderWithQuery(<OpenTablesPanel />);
+    await waitFor(() => expect(screen.getAllByTestId('open-table-row')).toHaveLength(3));
+    expect(screen.getByText('2 ready to close')).toBeTruthy();
+
+    const toggle = screen.getByRole('button', { name: /Open tables/ });
+    expect(toggle.getAttribute('aria-expanded')).toBe('true');
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    expect(document.getElementById('open-tables-body')?.className).toMatch(/\bhidden\b/);
+    // the choice is remembered on this device
+    expect(window.localStorage.getItem('op:open-tables-collapsed')).toBe('1');
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute('aria-expanded')).toBe('true');
+    window.localStorage.removeItem('op:open-tables-collapsed');
+  });
+
+  it('lays the tables out as cards in a scrolling grid, not one tall row each', async () => {
+    api.listOpen.mockResolvedValue(Array.from({ length: 12 }, (_, i) => session({ id: `s${i}`, tableNumber: String(i + 1) })));
+    renderWithQuery(<OpenTablesPanel />);
+    await waitFor(() => expect(screen.getAllByTestId('open-table-row')).toHaveLength(12));
+    const list = screen.getAllByTestId('open-table-row')[0].parentElement as HTMLElement;
+    expect(list.className).toMatch(/grid/);
+    expect(list.className).toMatch(/overflow-y-auto/);
+  });
+});
