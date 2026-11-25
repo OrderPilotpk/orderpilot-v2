@@ -69,6 +69,7 @@ import { soundAlertService } from '../../services/soundAlert.service';
 import { BillingModeSwitch } from './components/BillingModeSwitch';
 import { DeliveryZonesManager } from './components/DeliveryZonesManager';
 import { StorefrontCustomDomainSection } from './StorefrontCustomDomainSection';
+import { readWebOnlinePayments, webMenuSummary, writeWebOnlinePayments } from './webPayments';
 
 /**
  * The AI status badge text, from the reason Laravel reported (Phase 6). A PAYG restaurant has no plan: its AI is a core feature,
@@ -409,6 +410,9 @@ export function SettingsPage() {
   const [paymentInstructions, setPaymentInstructions] = useState(
     settings?.paymentSettings?.instructions || ''
   );
+  const [webOnlinePayments, setWebOnlinePayments] = useState(
+    readWebOnlinePayments(settings?.paymentSettings ?? currentWorkspace.paymentSettings)
+  );
 
   // Audio Alerts state
   const [soundAlertsEnabled, setSoundAlertsEnabled] = useState(() => soundAlertService.isEnabled());
@@ -519,6 +523,7 @@ export function SettingsPage() {
       if (ps.instructions !== undefined) {
         setPaymentInstructions(ps.instructions || '');
       }
+      setWebOnlinePayments(readWebOnlinePayments(ps));
     }
   }, []);
 
@@ -721,6 +726,12 @@ export function SettingsPage() {
   // Cash on delivery is always available while the restaurant offers home delivery (customers must always have a way to pay).
   const isCodOn = codEnabled || deliveryEnabled;
 
+  // An online method counts as offered only when it is on AND has account details (same rule as the default-method check).
+  const jazzCashReady = jazzCashEnabled && !!(jazzCashTitle.trim() || jazzCashNumber.trim());
+  const easyPaisaReady = easyPaisaEnabled && !!(easyPaisaTitle.trim() || easyPaisaNumber.trim());
+  const bankReady = bankTransferEnabled && !!bankName.trim() && !!(bankNumber.trim() || bankIban.trim());
+  const anyOnlineMethodReady = jazzCashReady || easyPaisaReady || bankReady;
+
   const handleSavePayments = async () => {
     setIsSaving(true);
     setSaveError(null);
@@ -754,6 +765,7 @@ export function SettingsPage() {
       },
       instructions: paymentInstructions,
       default_payment_method: targetDefault,
+      ...writeWebOnlinePayments(webOnlinePayments),
     };
 
     try {
@@ -858,7 +870,7 @@ export function SettingsPage() {
     { value: 'table_ordering', label: 'Table QR ordering', hint: 'Dine-in tables and their QR codes', keywords: 'qr scan table number download print', show: true },
     { value: 'kitchen_displays', label: 'Kitchen displays', hint: 'Screens in the kitchen that show orders', keywords: 'kds screen tv tablet pair', show: canManageKitchenDisplays },
     { value: 'whatsapp', label: 'WhatsApp', hint: 'The number customers message and order on', keywords: 'connect reconnect meta facebook business number disconnect', show: true },
-    { value: 'payments', label: 'Payments', hint: 'How customers can pay you', keywords: 'cash easypaisa jazzcash bank transfer receipt account title', show: true },
+    { value: 'payments', label: 'Payments', hint: 'How customers can pay you', keywords: 'cash easypaisa jazzcash bank transfer receipt account title web menu online payments screenshot', show: true },
     { value: 'ai', label: 'AI preferences', hint: 'How the assistant replies, and when', keywords: 'assistant bot language urdu english tone style voice note fallback message', show: true },
     { value: 'account', label: 'Account', hint: 'Your name, email and password', keywords: 'login sign out profile change password', show: true },
     { value: 'billing_usage', label: 'OrderPilot billing', hint: 'Your OrderPilot plan and usage', keywords: 'wallet plan invoice commission top up usage', show: canViewCommercialBilling && !billingHasOwnPage },
@@ -2226,6 +2238,10 @@ export function SettingsPage() {
               Configure accepted payment methods and account details. The WhatsApp AI bot will only mention enabled payment options to customers when discussing payment and order confirmation.
             </p>
 
+            <p className="text-sm font-semibold text-ink" data-testid="web-menu-summary">
+              {webMenuSummary(webOnlinePayments, { jazzcash: jazzCashReady, easypaisa: easyPaisaReady, bank: bankReady })}
+            </p>
+
             <div className="space-y-4">
               {/* 1. Cash on Delivery */}
               <div className="p-4 sm:p-5 rounded-xl border border-line bg-counter space-y-3">
@@ -2397,6 +2413,25 @@ export function SettingsPage() {
                   </div>
                 )}
               </div>
+
+              {/* Web menu switch */}
+              {anyOnlineMethodReady && (
+                <div className="p-4 sm:p-5 rounded-xl border border-line bg-counter" data-testid="web-online-payments-card">
+                  <div className="flex items-center justify-between gap-4">
+                    <div>
+                      <h4 className="text-sm font-bold text-ink">Offer these on my web menu</h4>
+                      <p className="text-sm text-ink-muted">
+                        When on, customers who order on your web menu can choose JazzCash, EasyPaisa or bank transfer and send you a payment screenshot to verify. When off, your web menu offers cash only. WhatsApp orders are not affected.
+                      </p>
+                    </div>
+                    <Switch
+                      aria-label="Offer these on my web menu"
+                      checked={webOnlinePayments}
+                      onCheckedChange={(val) => { setWebOnlinePayments(val); setIsPaymentsDirty(true); }}
+                    />
+                  </div>
+                </div>
+              )}
 
               {/* General Payment Policies */}
               <div className="pt-2 space-y-4">
