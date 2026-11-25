@@ -427,6 +427,14 @@ function StoreApp() {
 
   const initialSlug = useMemo(() => getStoreSlug(), [])
   const [currentSlug, setCurrentSlug] = useState(initialSlug)
+  // The delivery area the customer chose (remembered on this device, per restaurant).
+  const [deliveryArea, setDeliveryArea] = useState(() => {
+    try {
+      return window.localStorage.getItem(`op:delivery-area:${initialSlug}`) ?? ""
+    } catch {
+      return ""
+    }
+  })
   const [isResolvingHost, setIsResolvingHost] = useState(!initialSlug)
 
   // Read table ordering params from QR code URL
@@ -475,6 +483,17 @@ function StoreApp() {
     else clearCart(currentSlug, tableNumber)
   }, [cartItems, cartScopeKey, currentSlug, hydratedCartScope, tableNumber])
 
+  const deliveryZones = storeCatalog?.restaurant.deliveryZones
+  // An area the restaurant no longer serves is not treated as chosen.
+  const chosenDeliveryArea = (deliveryZones ?? []).some((zone) => zone.name === deliveryArea) ? deliveryArea : ""
+  useEffect(() => {
+    try {
+      if (deliveryArea) window.localStorage.setItem(`op:delivery-area:${currentSlug}`, deliveryArea)
+      else window.localStorage.removeItem(`op:delivery-area:${currentSlug}`)
+    } catch {
+      // not remembered: the customer simply chooses again next time
+    }
+  }, [currentSlug, deliveryArea])
   const documentTitle = storeCatalog?.restaurant.name
     ? isDineInMode && tableNumber
       ? `Table ${tableNumber} | ${storeCatalog.restaurant.name}`
@@ -1117,6 +1136,9 @@ function StoreApp() {
                 onTrackLastOrder={lastTrackedOrderId ? () => navigate(`/order/${lastTrackedOrderId}/track`) : undefined}
                 onViewOrders={isSessionOrdering ? () => { setCartItems([]); setTableVisitState("hub"); navigate(`/?table=${encodeURIComponent(tableNumber || "")}&visit=1`, { replace: true }) } : undefined}
                 ordersInProgress={isSessionOrdering ? ordersInProgress : undefined}
+                deliveryArea={chosenDeliveryArea}
+                deliveryZones={deliveryZones}
+                onDeliveryAreaChange={setDeliveryArea}
                 onFulfillmentModeChange={isDineInMode ? () => {} : setFulfillmentMode}
                 onMobileTabChange={(tab) => {
                   if (tab === "cart") navigate(withTenantQuery("/checkout", searchParams))
@@ -1258,6 +1280,9 @@ function StoreApp() {
                 (effectiveFulfillmentMode === "pickup" && storeCatalog?.restaurant.takeawayEnabled === false)
               )}
               fulfillmentMode={effectiveFulfillmentMode}
+              deliveryArea={chosenDeliveryArea}
+              deliveryZones={deliveryZones}
+              onDeliveryAreaChange={setDeliveryArea}
               onFulfillmentModeChange={setFulfillmentMode}
               restaurantAddress={storeCatalog?.restaurant.address}
               restaurantLogoUrl={storeCatalog?.restaurant.imageUrl}

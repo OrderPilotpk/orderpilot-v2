@@ -6,6 +6,7 @@ import { ChoiceGroup } from "@/components/ui/choice-group"
 import { Field, Input } from "@/components/ui/input"
 import { Notice } from "@/components/ui/notice"
 import { PlacingOrderOverlay } from "@/components/brand-loader"
+import type { StorefrontDeliveryZone } from "@/lib/api"
 import { cn } from "@/lib/utils"
 
 type CheckoutPaymentMethod = "cash_on_delivery" | "bank_transfer"
@@ -78,9 +79,13 @@ type CustomerCheckoutPageProps = {
   restaurantLogoUrl?: string | null
   /** Optional: when given, a Delivery / Pick-up switch is shown and this is called with the chosen mode. */
   onFulfillmentModeChange?: (mode: "delivery" | "pickup") => void
+  /** The areas the restaurant delivers to. With them the customer picks an area (its fee is quoted) and types the street. */
+  deliveryZones?: StorefrontDeliveryZone[]
+  deliveryArea?: string
+  onDeliveryAreaChange?: (name: string) => void
 }
 
-type CheckoutErrors = Partial<Record<keyof CheckoutCustomerDetails | "paymentReceipt", string>>
+type CheckoutErrors = Partial<Record<keyof CheckoutCustomerDetails | "paymentReceipt" | "deliveryArea", string>>
 
 const DEFAULT_ITEMS: CheckoutOrderItem[] = []
 const MAX_ORDER_NOTE_LENGTH = 500
@@ -116,6 +121,9 @@ export function CustomerCheckoutPage({
   privacyPolicyHref = "https://www.orderpilot.pk/privacy",
   onLocateMe,
   onDeliveryQuote,
+  deliveryZones,
+  deliveryArea = "",
+  onDeliveryAreaChange,
   onPlaceOrder,
   onMobileTabChange,
   className,
@@ -148,14 +156,19 @@ export function CustomerCheckoutPage({
 
   const subtotal = useMemo(() => items.reduce((total, item) => total + item.unitPrice * item.quantity, 0), [items])
   const isPickup = fulfillmentMode === "pickup"
-  const quotedFee = quoteState === "valid" && quote?.address === customer.deliveryAddress.trim() ? quote.fee : 0
+  // With delivery areas, the address that is quoted and sent is "street, area": the area is what the fee is based on.
+  const zoneCount = deliveryZones?.length ?? 0
+  const areaName = zoneCount > 0 && deliveryZones?.some((zone) => zone.name === deliveryArea) ? deliveryArea : ""
+  const needsArea = zoneCount > 0 && !areaName
+  const fullAddress = [customer.deliveryAddress.trim(), areaName].filter(Boolean).join(", ")
+  const quotedFee = quoteState === "valid" && quote?.address === fullAddress ? quote.fee : 0
   const total = subtotal + (isPickup ? 0 : isDineIn ? 0 : quotedFee) + tax
   const grandTotal = isDineIn ? subtotal + tax : total
   const belowMinimum = quote?.minimumOrder !== null && quote?.minimumOrder !== undefined && subtotal < quote.minimumOrder
 
   useEffect(() => {
-    const address = customer.deliveryAddress.trim()
-    if (isDineIn || isPickup || !address || !onDeliveryQuote) {
+    const address = fullAddress
+    if (isDineIn || isPickup || !address || needsArea || !onDeliveryQuote) {
       // eslint-disable-next-line react-hooks/set-state-in-effect
       setQuote(null)
       setQuoteState("idle")
@@ -179,7 +192,7 @@ export function CustomerCheckoutPage({
       active = false
       window.clearTimeout(timer)
     }
-  }, [customer.deliveryAddress, isDineIn, isPickup, onDeliveryQuote])
+  }, [fullAddress, needsArea, isDineIn, isPickup, onDeliveryQuote])
 
   // After a failed submit, take the person to the first field that needs attention.
   useEffect(() => {
@@ -242,9 +255,12 @@ export function CustomerCheckoutPage({
     if (!isSupplementalOrder && !customer.fullName.trim()) nextErrors.fullName = isDineIn ? "Enter your name." : "Add your full name."
     if (!isSupplementalOrder && !customer.phone.trim()) nextErrors.phone = isDineIn ? "Enter a valid WhatsApp number." : "Add your phone number."
     if (!isDineIn && !isPickup) {
+      if (needsArea) nextErrors.deliveryArea = "Choose your delivery area."
       if (!customer.deliveryAddress.trim()) {
         nextErrors.deliveryAddress = "Add your delivery address."
-      } else if (quoteState !== "valid" || quote?.address !== customer.deliveryAddress.trim()) {
+      } else if (needsArea) {
+        // the area error above already says what to do
+      } else if (quoteState !== "valid" || quote?.address !== fullAddress) {
         nextErrors.deliveryAddress = quoteState === "error" ? "Delivery is unavailable for this address." : "Waiting for delivery quote."
       } else if (belowMinimum && quote?.minimumOrder != null) {
         nextErrors.deliveryAddress = `Minimum order is ${currencyLabel} ${Math.round(quote.minimumOrder).toLocaleString("en-PK")}.`
@@ -262,7 +278,7 @@ export function CustomerCheckoutPage({
       customer: {
         fullName: customer.fullName.trim(),
         phone: customer.phone.trim(),
-        deliveryAddress: isDineIn ? `Table ${tableNumber || ""}` : isPickup ? "" : customer.deliveryAddress.trim(),
+        deliveryAddress: isDineIn ? `Table ${tableNumber || ""}` : isPickup ? "" : fullAddress,
       },
       paymentMethod: isDineIn ? "cash_on_delivery" : paymentMethod,
       paymentReceipt: !isDineIn && paymentMethod === "bank_transfer" ? receipt : null,
@@ -291,6 +307,7 @@ export function CustomerCheckoutPage({
     fullName: isDineIn ? "Name" : "Full name",
     phone: isDineIn ? "WhatsApp number" : "Phone number",
     deliveryAddress: "Delivery address",
+    deliveryArea: "Delivery area",
     paymentReceipt: "Transfer receipt",
   }
   const problemFields = (Object.keys(errors) as Array<keyof CheckoutErrors>).filter((key) => Boolean(errors[key])).map((key) => fieldNames[key])
@@ -562,6 +579,28 @@ export function CustomerCheckoutPage({
                     </>
                   ) : (
                     <>
+                      {zoneCount > 0 ? (
+                        <Field error={errors.deliveryArea} label="Delivery area" required>
+                          {(control) => (
+                            <select
+                              {...control}
+                              className="min-h-11 w-full rounded-control border border-line-strong bg-paper px-3.5 text-base text-ink focus:border-accent focus:outline-2 focus:outline-accent/30 aria-invalid:border-danger"
+                              onChange={(event) => {
+                                onDeliveryAreaChange?.(event.target.value)
+                                setErrors((current) => ({ ...current, deliveryArea: undefined }))
+                              }}
+                              value={areaName}
+                            >
+                              <option value="">Choose your area</option>
+                              {deliveryZones?.map((zone) => (
+                                <option key={zone.name} value={zone.name}>
+                                  {zone.fee > 0 ? `${zone.name} · ${formatMoney(zone.fee, currencyLabel)}` : `${zone.name} · Free delivery`}
+                                </option>
+                              ))}
+                            </select>
+                          )}
+                        </Field>
+                      ) : null}
                       <Field error={errors.deliveryAddress} label="Delivery Address">
                         {(control) => (
                           <>
@@ -740,7 +779,7 @@ export function CustomerCheckoutPage({
                     <div className="flex justify-between gap-4">
                       <dt className="text-ink-muted">Delivery Fee</dt>
                       <dd className="text-right tabular-nums">
-                        {quoteState === "valid" && quote?.address === customer.deliveryAddress.trim()
+                        {quoteState === "valid" && quote?.address === fullAddress
                           ? formatMoney(quotedFee, currencyLabel)
                           : quoteState === "loading"
                             ? "Calculating…"

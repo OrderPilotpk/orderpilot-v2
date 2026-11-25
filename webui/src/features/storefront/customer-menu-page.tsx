@@ -25,6 +25,7 @@ import { Stepper } from "@/components/ui/stepper"
 import { DishImage, RestaurantLogo } from "@/components/dish-image"
 import { cn } from "@/lib/utils"
 import { onlineOrderingPausedMessage, type OnlineOrdering } from "@/lib/onlineOrdering"
+import type { StorefrontDeliveryZone } from "@/lib/api"
 
 type FulfillmentMode = "delivery" | "pickup" | "dine_in"
 type MobileMenuTab = "menu" | "deals" | "cart"
@@ -128,6 +129,10 @@ type CustomerMenuPageProps = {
   /** A table guest's orders that are still going: shown as an "orders in progress" card with a View all button. */
   ordersInProgress?: { count: number; summary: string }
   onViewOrders?: () => void
+  /** The areas the restaurant delivers to. With them, choosing Delivery asks for the area and shows its fee straight away. */
+  deliveryZones?: StorefrontDeliveryZone[]
+  deliveryArea?: string
+  onDeliveryAreaChange?: (name: string) => void
   onMobileTabChange?: (tab: MobileMenuTab) => void
   className?: string
 }
@@ -261,7 +266,10 @@ function CartSummary({
   closedTitle = CLOSED_TITLE,
   suggestions = [],
   onAddSuggestion,
+  deliveryFeeAmount = null,
 }: {
+  /** The fee of the delivery area the customer chose, when there is one. */
+  deliveryFeeAmount?: number | null
   orderingClosed?: boolean
   closedTitle?: string
   /** Dishes to offer under the cart ("Complete your meal"). Only passed while the cart is open. */
@@ -285,7 +293,8 @@ function CartSummary({
   const mode = fulfillmentMode ?? "delivery"
   const isDineInActive = Boolean(isDineIn || mode === "dine_in")
   const subtotal = items.reduce((total, item) => total + item.price * item.quantity, 0)
-  const total = subtotal + (tax ?? 0)
+  const areaFee = mode === "delivery" && !isDineInActive && typeof deliveryFeeAmount === "number" ? deliveryFeeAmount : null
+  const total = subtotal + (areaFee ?? 0) + (tax ?? 0)
 
   const deliveryEnabled = restaurant.deliveryEnabled ?? true
   const takeawayEnabled = restaurant.takeawayEnabled ?? true
@@ -389,7 +398,7 @@ function CartSummary({
           </div>
           <div className="flex justify-between gap-3">
             <dt className="text-ink-muted">{isDineInActive ? "Dine-In" : mode === "pickup" ? "Pickup" : "Delivery"}</dt>
-            <dd className="font-semibold text-ink">{isDineInActive || mode === "pickup" ? "Included" : "Calculated at checkout"}</dd>
+            <dd className="font-semibold tabular-nums text-ink">{isDineInActive || mode === "pickup" ? "Included" : areaFee !== null ? (areaFee > 0 ? formatMoney(areaFee, currency) : "Free") : "Calculated at checkout"}</dd>
           </div>
           {tax ? (
             <div className="flex justify-between gap-3">
@@ -399,7 +408,7 @@ function CartSummary({
           ) : null}
         </dl>
         <div className="flex items-baseline justify-between gap-3 border-t border-line pt-3">
-          <span className="text-base text-ink-muted">{mode === "delivery" && !isDineInActive ? "Subtotal before delivery" : "Total"}</span>
+          <span className="text-base text-ink-muted">{mode === "delivery" && !isDineInActive && areaFee === null ? "Subtotal before delivery" : "Total"}</span>
           <span className="text-xl font-bold tabular-nums text-ink">{formatMoney(total, currency)}</span>
         </div>
         <Button
@@ -565,6 +574,9 @@ export function CustomerMenuPage({
   onTrackLastOrder,
   ordersInProgress,
   onViewOrders,
+  deliveryZones,
+  deliveryArea = "",
+  onDeliveryAreaChange,
   onMobileTabChange,
   className,
 }: CustomerMenuPageProps) {
@@ -770,7 +782,23 @@ export function CustomerMenuPage({
   const deliveryOn = restaurant.deliveryEnabled ?? true
   const pickupOn = restaurant.takeawayEnabled ?? true
   const dineInActive = Boolean(isDineIn) || fulfillmentMode === "dine_in"
-  const orderTypeText = dineInActive ? (tableNumber ? `Table ${tableNumber}` : "Dine-in") : fulfillmentMode === "pickup" ? "Pick-up from" : "Delivery from"
+  const zones = deliveryZones ?? []
+  const selectedZone = zones.find((zone) => zone.name === deliveryArea) ?? null
+  const orderTypeText = dineInActive
+    ? tableNumber ? `Table ${tableNumber}` : "Dine-in"
+    : fulfillmentMode === "pickup"
+      ? `Pick-up from ${restaurant.name}`
+      : selectedZone
+        ? `Delivery to ${selectedZone.name}`
+        : zones.length
+          ? "Choose delivery area"
+          : `Delivery from ${restaurant.name}`
+
+  // Choosing Delivery when the restaurant has delivery areas: ask for the area right away (in the Order details window).
+  function changeMode(mode: FulfillmentMode) {
+    onFulfillmentModeChange?.(mode)
+    if (mode === "delivery" && zones.length > 0 && !selectedZone) setDetailsOpen(true)
+  }
   const serviceLine = [
     deliveryOn ? (typeof restaurant.deliveryFee === "number" ? `Delivery ${formatMoney(restaurant.deliveryFee, currencyLabel)}` : "Delivery") : null,
     pickupOn ? "Pick-up" : null,
@@ -801,7 +829,6 @@ export function CustomerMenuPage({
               <MapPinIcon aria-hidden="true" className="size-4 shrink-0" />
               <span className="truncate">
                 {orderTypeText}
-                {dineInActive ? "" : ` ${restaurant.name}`}
               </span>
               <ChevronDownIcon aria-hidden="true" className="size-4 shrink-0" />
             </button>
@@ -851,7 +878,7 @@ export function CustomerMenuPage({
             </div>
 
             <div className="mt-3 max-w-md">
-              <OrderTypeSwitch isDineIn={Boolean(isDineIn)} mode={fulfillmentMode} onChange={onFulfillmentModeChange} restaurant={restaurant} tableNumber={tableNumber} />
+              <OrderTypeSwitch isDineIn={Boolean(isDineIn)} mode={fulfillmentMode} onChange={changeMode} restaurant={restaurant} tableNumber={tableNumber} />
             </div>
 
             {ordersInProgress && ordersInProgress.count > 0 && onViewOrders ? (
@@ -1106,6 +1133,7 @@ export function CustomerMenuPage({
                 onCartItemQuantityChange={onCartItemQuantityChange}
                 onCartItemRemove={onCartItemRemove}
                 onCheckout={onCheckout}
+                deliveryFeeAmount={selectedZone ? selectedZone.fee : null}
                 onAddSuggestion={onAddProduct}
                 orderingClosed={orderingClosed}
                 restaurant={restaurant}
@@ -1140,8 +1168,40 @@ export function CustomerMenuPage({
               <h2 className="text-2xl font-bold tracking-tight text-ink">Order details</h2>
             </div>
             <div className="px-4">
-              <OrderTypeSwitch isDineIn={Boolean(isDineIn)} mode={fulfillmentMode} onChange={onFulfillmentModeChange} restaurant={restaurant} tableNumber={tableNumber} />
+              <OrderTypeSwitch isDineIn={Boolean(isDineIn)} mode={fulfillmentMode} onChange={changeMode} restaurant={restaurant} tableNumber={tableNumber} />
             </div>
+            {fulfillmentMode === "delivery" && !dineInActive && zones.length > 0 ? (
+              <div className="px-4 pt-5" data-testid="delivery-area-picker">
+                <h3 className="text-lg font-bold text-ink" id="delivery-area-heading">
+                  Delivery area
+                </h3>
+                <p className="mt-0.5 text-sm text-ink-muted">Choose where we deliver to. The delivery fee shows right away.</p>
+                <div aria-labelledby="delivery-area-heading" className="mt-3 grid gap-2" role="radiogroup">
+                  {zones.map((zone) => {
+                    const selected = zone.name === deliveryArea
+                    return (
+                      <button
+                        aria-checked={selected}
+                        className={cn(
+                          "flex min-h-14 w-full items-center justify-between gap-3 rounded-surface border bg-paper px-4 py-3 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent",
+                          selected ? "border-ink ring-1 ring-ink" : "border-line hover:bg-counter",
+                        )}
+                        key={zone.name}
+                        onClick={() => onDeliveryAreaChange?.(zone.name)}
+                        role="radio"
+                        type="button"
+                      >
+                        <span className="min-w-0">
+                          <span className="block text-base font-semibold text-ink">{zone.name}</span>
+                          {zone.minOrder ? <span className="block text-sm text-ink-muted">Minimum order {formatMoney(zone.minOrder, currencyLabel)}</span> : null}
+                        </span>
+                        <span className="shrink-0 text-base font-bold tabular-nums text-ink">{zone.fee > 0 ? formatMoney(zone.fee, currencyLabel) : "Free"}</span>
+                      </button>
+                    )
+                  })}
+                </div>
+              </div>
+            ) : null}
             <div className="space-y-1 px-4 py-5">
               <p className="text-lg font-bold text-ink">{restaurant.name}</p>
               {restaurant.isOpen === null || restaurant.isOpen === undefined ? null : (
