@@ -28,13 +28,15 @@ type ChoiceGroupProps = {
   required?: boolean
   error?: string | null
   className?: string
+  /** Extra classes for every option row (a page may restyle the rows without forking the group). */
+  optionClassName?: string
 }
 
 /**
  * A group of radio buttons or checkboxes built on native inputs. The fieldset's legend names the group and every option is a
  * label with a 44px row, so assistive technology hears "Choose a size, Large, 2 of 3" and a thumb can hit any row.
  */
-export function ChoiceGroup({ legend, hint, name, type, options, value, onChange, maxSelected, required, error, className }: ChoiceGroupProps) {
+export function ChoiceGroup({ legend, hint, name, type, options, value, onChange, maxSelected, required, error, className, optionClassName }: ChoiceGroupProps) {
   const id = useId()
   const hintId = hint ? `${id}-hint` : undefined
   const errorId = error ? `${id}-error` : undefined
@@ -70,6 +72,7 @@ export function ChoiceGroup({ legend, hint, name, type, options, value, onChange
               className={cn(
                 "flex min-h-11 cursor-pointer items-center gap-3 rounded-control border border-line-strong bg-paper px-3.5 py-2.5 transition-colors hover:bg-counter has-[:checked]:border-accent has-[:checked]:bg-accent-soft",
                 disabled && "cursor-not-allowed opacity-50 hover:bg-paper",
+                optionClassName,
               )}
               key={option.value}
             >
