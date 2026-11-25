@@ -443,6 +443,14 @@ function StoreApp() {
         : "validating"
   const isSessionOrdering = tableVisitState === "ordering"
   const isDineInMode = tableQrState === "valid" || isSessionOrdering
+  // The table's orders that are still going, for the "orders in progress" card on the menu.
+  const ordersInProgress = useMemo(() => {
+    const open = (tableHubData?.orders ?? []).filter((order) => !["completed", "cancelled", "rejected", "delivered", "paid"].includes(String(order.status).toLowerCase()))
+    if (!open.length) return undefined
+    const numbers = open.slice(0, 3).map((order) => `#${order.orderNumber}`)
+
+    return { count: open.length, summary: open.length > 3 ? `${numbers.join(", ")} and ${open.length - 3} more` : numbers.join(", ") }
+  }, [tableHubData])
   const lastTrackedOrderId = isDineInMode ? "" : getLastTrackedOrderId(currentSlug)
 
   // Keep the cart across a page refresh. Restoring waits for the fresh catalog so
@@ -1071,23 +1079,6 @@ function StoreApp() {
                   </span>
                 </div>
               )}
-              {/* Dine-in table banner */}
-              {isDineInMode && (
-                <div className="sticky top-0 z-50 flex items-center justify-center gap-2 bg-accent px-4 py-2.5 text-on-accent text-sm font-semibold">
-                  <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16m14 0h2m-2 0h-5m-9 0H3m2 0h5M9 7h1m-1 4h1m4-4h1m-1 4h1m-5 10v-5a1 1 0 011-1h2a1 1 0 011 1v5m-4 0h4" /></svg>
-                  <span>{`DINE-IN • TABLE ${tableNumber}`}</span>
-                  {isSessionOrdering && (
-                    <Button
-                      className="ml-2 h-8 border-paper/60 bg-transparent px-3 text-white hover:bg-paper/15 hover:text-white"
-                      onClick={() => { setCartItems([]); setTableVisitState("hub"); navigate(`/?table=${encodeURIComponent(tableNumber || "")}&visit=1`, { replace: true }) }}
-                      type="button"
-                      variant="outline"
-                    >
-                      Back to My Table
-                    </Button>
-                  )}
-                </div>
-              )}
               {cartLimitMessage && (
                 <div className="mx-auto max-w-7xl px-4 pt-3 text-center text-sm font-medium text-warning">
                   {cartLimitMessage}
@@ -1123,6 +1114,8 @@ function StoreApp() {
                 }}
                 onCheckout={() => navigate(withTenantQuery("/checkout", searchParams))}
                 onTrackLastOrder={lastTrackedOrderId ? () => navigate(`/order/${lastTrackedOrderId}/track`) : undefined}
+                onViewOrders={isSessionOrdering ? () => { setCartItems([]); setTableVisitState("hub"); navigate(`/?table=${encodeURIComponent(tableNumber || "")}&visit=1`, { replace: true }) } : undefined}
+                ordersInProgress={isSessionOrdering ? ordersInProgress : undefined}
                 onFulfillmentModeChange={isDineInMode ? () => {} : setFulfillmentMode}
                 onMobileTabChange={(tab) => {
                   if (tab === "cart") navigate(withTenantQuery("/checkout", searchParams))

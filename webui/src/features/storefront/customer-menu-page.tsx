@@ -4,6 +4,7 @@ import {
   ChevronLeftIcon,
   ChevronRightIcon,
   ClockIcon,
+  ReceiptTextIcon,
   MapPinIcon,
   MinusIcon,
   PhoneIcon,
@@ -124,6 +125,9 @@ type CustomerMenuPageProps = {
   onCheckout?: () => void
   /** Shown as a "Track my last order" link when set. */
   onTrackLastOrder?: () => void
+  /** A table guest's orders that are still going: shown as an "orders in progress" card with a View all button. */
+  ordersInProgress?: { count: number; summary: string }
+  onViewOrders?: () => void
   onMobileTabChange?: (tab: MobileMenuTab) => void
   className?: string
 }
@@ -559,6 +563,8 @@ export function CustomerMenuPage({
   onCartItemQuantityChange,
   onCheckout,
   onTrackLastOrder,
+  ordersInProgress,
+  onViewOrders,
   onMobileTabChange,
   className,
 }: CustomerMenuPageProps) {
@@ -764,7 +770,7 @@ export function CustomerMenuPage({
   const deliveryOn = restaurant.deliveryEnabled ?? true
   const pickupOn = restaurant.takeawayEnabled ?? true
   const dineInActive = Boolean(isDineIn) || fulfillmentMode === "dine_in"
-  const orderTypeText = dineInActive ? `Dine-in${tableNumber ? ` · Table ${tableNumber}` : ""}` : fulfillmentMode === "pickup" ? "Pick-up from" : "Delivery from"
+  const orderTypeText = dineInActive ? (tableNumber ? `Table ${tableNumber}` : "Dine-in") : fulfillmentMode === "pickup" ? "Pick-up from" : "Delivery from"
   const serviceLine = [
     deliveryOn ? (typeof restaurant.deliveryFee === "number" ? `Delivery ${formatMoney(restaurant.deliveryFee, currencyLabel)}` : "Delivery") : null,
     pickupOn ? "Pick-up" : null,
@@ -848,14 +854,39 @@ export function CustomerMenuPage({
               <OrderTypeSwitch isDineIn={Boolean(isDineIn)} mode={fulfillmentMode} onChange={onFulfillmentModeChange} restaurant={restaurant} tableNumber={tableNumber} />
             </div>
 
-            {onTrackLastOrder ? (
+            {ordersInProgress && ordersInProgress.count > 0 && onViewOrders ? (
+              <button
+                aria-label="View my table's orders"
+                className="mt-3 flex min-h-16 w-full items-center gap-3 rounded-surface border border-line bg-paper px-4 py-3 text-left transition-colors hover:bg-line/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                data-testid="orders-in-progress"
+                onClick={onViewOrders}
+                type="button"
+              >
+                <span className="grid size-10 shrink-0 place-items-center rounded-full bg-counter text-ink">
+                  <ReceiptTextIcon aria-hidden="true" className="size-5" />
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="block text-base font-semibold text-ink">
+                    {ordersInProgress.count === 1 ? "1 order in progress" : `${ordersInProgress.count} orders in progress`}
+                  </span>
+                  <span className="block truncate text-sm text-ink-muted">{ordersInProgress.summary}</span>
+                </span>
+                <span className="flex shrink-0 items-center gap-1 text-sm font-semibold text-ink">
+                  View all
+                  <ChevronRightIcon aria-hidden="true" className="size-4" />
+                </span>
+              </button>
+            ) : onTrackLastOrder ? (
               <button
                 aria-label="Track my last order"
-                className="mt-3 flex min-h-14 w-full max-w-md items-center justify-between gap-3 rounded-surface border border-line bg-paper px-4 py-3 text-left transition-colors hover:bg-counter"
+                className="mt-3 flex min-h-16 w-full items-center gap-3 rounded-surface border border-line bg-paper px-4 py-3 text-left transition-colors hover:bg-line/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
                 onClick={onTrackLastOrder}
                 type="button"
               >
-                <span className="min-w-0">
+                <span className="grid size-10 shrink-0 place-items-center rounded-full bg-counter text-ink">
+                  <ReceiptTextIcon aria-hidden="true" className="size-5" />
+                </span>
+                <span className="min-w-0 flex-1">
                   <span className="block text-base font-semibold text-ink">Your last order</span>
                   <span className="block text-sm text-ink-muted">See where it is</span>
                 </span>

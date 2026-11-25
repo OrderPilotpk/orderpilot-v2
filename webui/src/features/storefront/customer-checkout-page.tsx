@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button"
 import { ChoiceGroup } from "@/components/ui/choice-group"
 import { Field, Input } from "@/components/ui/input"
 import { Notice } from "@/components/ui/notice"
+import { PlacingOrderOverlay } from "@/components/brand-loader"
 import { cn } from "@/lib/utils"
 
 type CheckoutPaymentMethod = "cash_on_delivery" | "bank_transfer"
@@ -470,6 +471,7 @@ export function CustomerCheckoutPage({
 
   return (
     <div className={cn("animate-page-in min-h-svh bg-counter pb-40 text-ink lg:pb-10", className)}>
+      {isSubmitting ? <PlacingOrderOverlay logoUrl={restaurantLogoUrl} restaurantName={restaurantName} /> : null}
       <header className="border-b border-line bg-paper">
         <div className="mx-auto flex min-h-16 w-full max-w-6xl items-center px-4 lg:px-8">
           {onMobileTabChange ? (
