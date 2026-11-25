@@ -1,12 +1,10 @@
 import { useId, useMemo, useState } from "react"
-import { ShoppingBasketIcon, XIcon } from "lucide-react"
 
-import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { ChoiceGroup } from "@/components/ui/choice-group"
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from "@/components/ui/dialog"
+import { DialogDescription, DialogTitle } from "@/components/ui/dialog"
 import { DishImage } from "@/components/dish-image"
-import { cn } from "@/lib/utils"
+import { CHOICE_CARD_CLASSES, ItemDialogFrame, NOTE_BOX_CLASSES, PINNED_BUTTON_CLASSES } from "@/features/storefront/item-dialog-frame"
 
 type DealProduct = {
   id: string
@@ -77,96 +75,18 @@ export function CustomerDealDialog({
 
   if (!deal) return null
 
-  const hasPhoto = typeof deal.imageUrl === "string" && deal.imageUrl.trim() !== ""
   const suggestions = deal.frequentlyBoughtTogether ?? []
+  const addLabel = typeof deal.price === "number" ? "Add deal to order" : "Add deal"
 
   return (
-    <Dialog onOpenChange={onOpenChange} open={open}>
-      <DialogContent className={cn("gap-0 p-0", className)} showCloseButton={false} size="lg">
-        <Button
-          aria-label="Close deal details"
-          className="absolute right-1 top-1 z-20"
-          onClick={() => onOpenChange?.(false)}
-          size="icon"
-          type="button"
-          variant="ghost"
-        >
-          <XIcon className="size-5" />
-        </Button>
-
-        <div className="min-h-0 flex-1 overflow-y-auto">
-          {hasPhoto ? <DishImage alt={deal.title} className="h-40 w-full object-cover" src={deal.imageUrl} /> : null}
-
-          <div className="border-b border-line px-4 py-4 pr-14 sm:px-6">
-            {deal.badge ? <Badge className="mb-2" tone="accent">{deal.badge}</Badge> : null}
-            <DialogTitle className="text-2xl font-bold leading-8 text-ink">{deal.title}</DialogTitle>
-            <DialogDescription className="mt-1 text-base text-ink-muted">{deal.description}</DialogDescription>
-            {typeof deal.price === "number" ? (
-              <p className="mt-2 flex items-baseline gap-2 tabular-nums">
-                <span className="text-xl font-bold text-ink">{formatMoney(deal.price, currencyLabel)}</span>
-                {typeof deal.originalPrice === "number" ? (
-                  <span className="text-sm text-ink-muted line-through">{formatMoney(deal.originalPrice, currencyLabel)}</span>
-                ) : null}
-              </p>
-            ) : null}
-          </div>
-
-          <div className="space-y-6 px-4 py-5 sm:px-6">
-            <section aria-labelledby={`${instructionsId}-included`}>
-              <h3 className="mb-2 text-base font-semibold text-ink" id={`${instructionsId}-included`}>
-                What is included
-              </h3>
-              <ul className="divide-y divide-line rounded-control border border-line">
-                {(deal.products ?? []).map((product) => (
-                  <li className="flex items-start gap-3 p-3" key={product.id}>
-                    {typeof (product.imageUrl ?? deal.imageUrl) === "string" && (product.imageUrl ?? deal.imageUrl)?.trim() ? (
-                      <DishImage alt={product.name} className="size-12 shrink-0 rounded-control object-cover" src={product.imageUrl ?? deal.imageUrl} />
-                    ) : null}
-                    <div className="min-w-0 flex-1">
-                      <h4 className="text-base font-semibold text-ink">
-                        {product.quantity ? `${product.quantity}x ` : ""}
-                        {product.name}
-                      </h4>
-                      {product.description ? <p className="text-sm text-ink-muted">{product.description}</p> : null}
-                    </div>
-                  </li>
-                ))}
-              </ul>
-            </section>
-
-            {suggestions.length ? (
-              <ChoiceGroup
-                hint="Optional"
-                legend="Frequently Bought Together"
-                name={`${instructionsId}-together`}
-                onChange={setSelectedSuggestionIds}
-                options={suggestions.map((suggestion) => ({ value: suggestion.id, label: suggestion.name, price: `+ ${formatMoney(suggestion.price, currencyLabel)}` }))}
-                type="checkbox"
-                value={selectedSuggestionIds}
-              />
-            ) : null}
-
-            <div>
-              <label className="text-base font-semibold text-ink" htmlFor={instructionsId}>
-                Special Instructions
-              </label>
-              <textarea
-                className="mt-2 min-h-24 w-full resize-y rounded-control border border-line-strong bg-paper p-3.5 text-base text-ink placeholder:text-ink-subtle focus:border-accent focus:outline-2 focus:outline-accent/30"
-                id={instructionsId}
-                maxLength={200}
-                onChange={(event) => setSpecialInstructions(event.target.value)}
-                placeholder="For example, less spicy, no onions, or pack sauces separately"
-                value={specialInstructions}
-              />
-              <p className="mt-1 text-right text-sm tabular-nums text-ink-muted">{specialInstructions.length}/200</p>
-            </div>
-          </div>
-        </div>
-
-        <DialogFooter>
+    <ItemDialogFrame
+      className={className}
+      closeLabel="Close deal details"
+      footer={
+        <>
           <Button
             aria-disabled={orderingClosed || undefined}
-            className="w-full text-base"
+            className={PINNED_BUTTON_CLASSES}
             disabled={orderingClosed}
             onClick={() =>
               onAddDealToCart?.({
@@ -181,13 +101,86 @@ export function CustomerDealDialog({
             title={orderingClosed ? closedTitle : undefined}
             type="button"
           >
-            <ShoppingBasketIcon aria-hidden="true" className="size-5" />
-            Add Deal to Cart
-            {typeof deal.price === "number" ? <span className="font-bold tabular-nums">{formatMoney(deal.price, currencyLabel)}</span> : null}
+            <span className="truncate text-lg">{addLabel}</span>
+            {typeof deal.price === "number" ? (
+              <>
+                <span aria-hidden="true">&bull;</span>
+                <span className="shrink-0 text-lg tabular-nums">{formatMoney(deal.price, currencyLabel)}</span>
+              </>
+            ) : null}
           </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+          {orderingClosed ? <p className="text-center text-sm text-ink-muted">{closedTitle}</p> : null}
+        </>
+      }
+      onOpenChange={onOpenChange}
+      open={open}
+      photoAlt={deal.title}
+      photoUrl={deal.imageUrl}
+    >
+      {deal.badge ? <p className="mb-2 text-sm font-semibold text-accent">{deal.badge}</p> : null}
+      <DialogTitle className="text-3xl font-bold leading-tight text-ink sm:text-4xl">{deal.title}</DialogTitle>
+      {typeof deal.price === "number" ? (
+        <p className="mt-1 flex items-baseline gap-2 tabular-nums">
+          <span className="text-xl font-semibold text-ink-muted">{formatMoney(deal.price, currencyLabel)}</span>
+          {typeof deal.originalPrice === "number" ? (
+            <span className="text-sm text-ink-subtle line-through">{formatMoney(deal.originalPrice, currencyLabel)}</span>
+          ) : null}
+        </p>
+      ) : null}
+      <DialogDescription className="mt-3 text-base leading-relaxed text-ink">{deal.description}</DialogDescription>
+
+      <div className="mt-8 flex flex-col gap-8">
+        <section aria-labelledby={`${instructionsId}-included`}>
+          <h3 className="mb-3 text-xl font-bold text-ink" id={`${instructionsId}-included`}>
+            What is included
+          </h3>
+          <ul className="divide-y divide-line rounded-surface bg-counter">
+            {(deal.products ?? []).map((product) => (
+              <li className="flex items-start gap-3 p-4" key={product.id}>
+                {typeof (product.imageUrl ?? deal.imageUrl) === "string" && (product.imageUrl ?? deal.imageUrl)?.trim() ? (
+                  <DishImage alt={product.name} className="size-12 shrink-0 rounded-control object-cover" src={product.imageUrl ?? deal.imageUrl} />
+                ) : null}
+                <div className="min-w-0 flex-1">
+                  <h4 className="text-base font-semibold text-ink">
+                    {product.quantity ? `${product.quantity}x ` : ""}
+                    {product.name}
+                  </h4>
+                  {product.description ? <p className="text-sm text-ink-muted">{product.description}</p> : null}
+                </div>
+              </li>
+            ))}
+          </ul>
+        </section>
+
+        {suggestions.length ? (
+          <ChoiceGroup
+            hint="Optional"
+            legend="Frequently Bought Together"
+            name={`${instructionsId}-together`}
+            onChange={setSelectedSuggestionIds}
+            optionClassName={CHOICE_CARD_CLASSES}
+            options={suggestions.map((suggestion) => ({ value: suggestion.id, label: suggestion.name, price: `+ ${formatMoney(suggestion.price, currencyLabel)}` }))}
+            type="checkbox"
+            value={selectedSuggestionIds}
+          />
+        ) : null}
+
+        <div>
+          <label className="text-xl font-bold text-ink" htmlFor={instructionsId}>
+            Special Instructions
+          </label>
+          <textarea
+            className={NOTE_BOX_CLASSES}
+            id={instructionsId}
+            maxLength={200}
+            onChange={(event) => setSpecialInstructions(event.target.value)}
+            placeholder="Add a note"
+            value={specialInstructions}
+          />
+          <p className="mt-2 text-right text-sm tabular-nums text-ink-muted">{specialInstructions.length}/200</p>
+        </div>
+      </div>
+    </ItemDialogFrame>
   )
 }
 
