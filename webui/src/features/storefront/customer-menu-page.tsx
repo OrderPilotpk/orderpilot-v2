@@ -5,6 +5,7 @@ import {
   ChevronRightIcon,
   ClockIcon,
   MapPinIcon,
+  MinusIcon,
   PhoneIcon,
   PlusIcon,
   SearchIcon,
@@ -145,6 +146,7 @@ function ProductRow({
   quantityInCart = 0,
   onSelect,
   onAdd,
+  onDecrease,
   orderingClosed = false,
   closedTitle = CLOSED_TITLE,
 }: {
@@ -156,6 +158,8 @@ function ProductRow({
   quantityInCart?: number
   onSelect?: (product: MenuProduct) => void
   onAdd?: (product: MenuProduct) => void
+  /** One fewer of this dish (the trash / minus on the pill). */
+  onDecrease?: (product: MenuProduct) => void
 }) {
   const hasPhoto = typeof product.imageUrl === "string" && product.imageUrl.trim() !== ""
   return (
@@ -188,30 +192,50 @@ function ProductRow({
       <div className={cn("relative shrink-0 lg:min-h-32 lg:w-40 lg:p-0", hasPhoto ? "pb-5 pr-2" : "lg:bg-counter")}>
         {hasPhoto ? <DishImage alt={product.name} className="size-24 rounded-surface object-cover lg:absolute lg:inset-0 lg:size-full lg:rounded-none" src={product.imageUrl} /> : null}
         {/* The add button sits on the photo's corner (or alone when there is no photo). With dishes already in the cart it shows how many. */}
-        <button
-          aria-disabled={orderingClosed || undefined}
-          aria-label={`Add ${product.name} to cart`}
+        {/* With the dish in the cart this is one pill: [trash or minus] [how many] [plus]. */}
+        <div
           className={cn(
-            "inline-flex size-11 items-center justify-center rounded-full border border-line-strong bg-paper text-ink shadow-raised transition-colors hover:bg-counter focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:pointer-events-none disabled:opacity-50",
+            "inline-flex h-11 items-center rounded-full border border-line-strong bg-paper text-ink shadow-raised",
             hasPhoto && "absolute bottom-0 right-0",
             "lg:absolute lg:bottom-3 lg:right-3",
           )}
-          disabled={orderingClosed}
-          onClick={(event) => {
-            event.stopPropagation()
-            onAdd?.(product)
-          }}
-          title={orderingClosed ? closedTitle : undefined}
-          type="button"
         >
           {quantityInCart > 0 ? (
-            <span aria-hidden="true" className="text-base font-bold tabular-nums" data-testid="in-cart-count">
-              {quantityInCart > 99 ? "99+" : quantityInCart}
-            </span>
-          ) : (
+            <button
+              aria-label={`Remove one ${product.name}`}
+              className="inline-flex size-11 items-center justify-center rounded-full transition-all hover:bg-counter focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent active:scale-90"
+              onClick={(event) => {
+                event.stopPropagation()
+                onDecrease?.(product)
+              }}
+              type="button"
+            >
+              {quantityInCart === 1 ? <Trash2Icon aria-hidden="true" className="size-5" /> : <MinusIcon aria-hidden="true" className="size-5" />}
+            </button>
+          ) : null}
+          <button
+            aria-disabled={orderingClosed || undefined}
+            aria-label={`Add ${product.name} to cart`}
+            className={cn(
+              "inline-flex h-11 items-center justify-center rounded-full transition-all hover:bg-counter focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent active:scale-90 disabled:pointer-events-none disabled:opacity-50",
+              quantityInCart > 0 ? "gap-2 pl-1 pr-3" : "size-11",
+            )}
+            disabled={orderingClosed}
+            onClick={(event) => {
+              event.stopPropagation()
+              onAdd?.(product)
+            }}
+            title={orderingClosed ? closedTitle : undefined}
+            type="button"
+          >
+            {quantityInCart > 0 ? (
+              <span aria-hidden="true" className="animate-pop min-w-4 text-center text-base font-bold tabular-nums" data-testid="in-cart-count" key={quantityInCart}>
+                {quantityInCart > 99 ? "99+" : quantityInCart}
+              </span>
+            ) : null}
             <PlusIcon aria-hidden="true" className="size-5" />
-          )}
-        </button>
+          </button>
+        </div>
         {quantityInCart > 0 ? <span className="sr-only">{quantityInCart} in your cart</span> : null}
       </div>
     </li>
@@ -391,6 +415,72 @@ function CartSummary({
 }
 
 /**
+ * The wide banner at the top: the restaurant's cover and the photos of its dishes, sliding one after another. It stops
+ * while a finger or the pointer is on it, and does not move at all for people who asked their device for less motion.
+ */
+function CoverCarousel({ slides }: { slides: string[] }) {
+  const [index, setIndex] = useState(0)
+  const [paused, setPaused] = useState(false)
+  const count = slides.length
+  const current = count ? index % count : 0
+
+  useEffect(() => {
+    if (count < 2 || paused) return
+    const reduced = typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches
+    if (reduced) return
+    const timer = window.setInterval(() => setIndex((value) => value + 1), 4500)
+
+    return () => window.clearInterval(timer)
+  }, [count, paused])
+
+  return (
+    <div
+      className="group relative h-36 w-full overflow-hidden rounded-surface bg-accent-soft sm:h-52 lg:h-72"
+      data-testid="menu-cover"
+      onBlur={() => setPaused(false)}
+      onFocus={() => setPaused(true)}
+      onPointerEnter={() => setPaused(true)}
+      onPointerLeave={() => setPaused(false)}
+    >
+      {count ? (
+        <div className="flex size-full transition-transform duration-700 ease-out" style={{ transform: `translateX(-${current * 100}%)` }}>
+          {slides.map((url) => (
+            <div className="size-full shrink-0 basis-full" key={url}>
+              <img alt="" className="size-full object-cover" draggable={false} src={url} />
+            </div>
+          ))}
+        </div>
+      ) : null}
+      {count > 1 ? (
+        <>
+          <button
+            aria-label="Previous photo"
+            className="absolute left-3 top-1/2 inline-flex size-11 -translate-y-1/2 items-center justify-center rounded-full bg-paper/90 text-ink shadow-raised transition-all hover:bg-paper focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent active:scale-90 max-sm:hidden"
+            onClick={() => setIndex((value) => (value % count) + count - 1)}
+            type="button"
+          >
+            <ChevronLeftIcon aria-hidden="true" className="size-5" />
+          </button>
+          <button
+            aria-label="Next photo"
+            className="absolute right-3 top-1/2 inline-flex size-11 -translate-y-1/2 items-center justify-center rounded-full bg-paper/90 text-ink shadow-raised transition-all hover:bg-paper focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent active:scale-90 max-sm:hidden"
+            onClick={() => setIndex((value) => value + 1)}
+            type="button"
+          >
+            <ChevronRightIcon aria-hidden="true" className="size-5" />
+          </button>
+          <div aria-hidden="true" className="absolute inset-x-0 bottom-3 flex justify-center gap-1.5">
+            {slides.map((url, position) => (
+              <span className={cn("h-1.5 rounded-full bg-paper transition-all", position === current ? "w-5" : "w-1.5 opacity-60")} key={url} />
+            ))}
+          </div>
+        </>
+      ) : null}
+    </div>
+  )
+}
+
+/**
  * How the customer wants the order: one choice, made once, at the top of the menu. Everything after it (delivery fee, address,
  * times) follows from it. A table guest sees where they sit instead, and a closed channel is shown but cannot be picked.
  */
@@ -424,7 +514,7 @@ function OrderTypeSwitch({
   }
 
   return (
-    <div className="grid grid-cols-2 gap-1 rounded-surface bg-counter p-1" role="group" aria-label="How you want your order">
+    <div className="grid grid-cols-2 gap-1 rounded-surface bg-line/60 p-1" role="group" aria-label="How you want your order">
       {(["pickup", "delivery"] as const).map((modeOption) => {
         const isDisabled = (modeOption === "delivery" && !deliveryEnabled) || (modeOption === "pickup" && !takeawayEnabled)
         const selected = mode === modeOption && !isDisabled
@@ -620,6 +710,18 @@ export function CustomerMenuPage({
     [cartOpen, products, quantityByProduct],
   )
 
+  // The minus / trash on a dish's pill. A dish that is in the cart as several lines (two sizes, say) is edited in the cart.
+  function decreaseProduct(product: MenuProduct) {
+    const lines = cartItems.filter((item) => item.productId === product.id)
+    if (lines.length !== 1) {
+      setCartOpen(true)
+      return
+    }
+    const [line] = lines
+    if (line.quantity > 1) onCartItemQuantityChange?.(line, line.quantity - 1)
+    else onCartItemRemove?.(line)
+  }
+
   function selectCategory(categoryId: string) {
     setActiveCategoryId(categoryId)
     document.getElementById(`menu-category-${categoryId}`)?.scrollIntoView({ behavior: "smooth", block: "start" })
@@ -653,6 +755,12 @@ export function CustomerMenuPage({
   }
 
   const coverUrl = restaurant.heroImageUrl && restaurant.heroImageUrl !== restaurant.imageUrl ? restaurant.heroImageUrl : null
+  // The banner slides: the restaurant's own cover first, then the photos of its dishes.
+  const coverSlides = useMemo(() => {
+    const photos = products.map((product) => product.imageUrl?.trim() ?? "").filter(Boolean)
+
+    return [...new Set([...(coverUrl ? [coverUrl] : []), ...photos])].slice(0, 6)
+  }, [coverUrl, products])
   const deliveryOn = restaurant.deliveryEnabled ?? true
   const pickupOn = restaurant.takeawayEnabled ?? true
   const dineInActive = Boolean(isDineIn) || fulfillmentMode === "dine_in"
@@ -665,8 +773,8 @@ export function CustomerMenuPage({
     .join(" · ")
 
   return (
-    <div className={cn("min-h-svh bg-counter pb-24 text-ink lg:pb-0", className)}>
-      <main className="mx-auto w-full max-w-[1100px] px-4 pb-6 pt-4 lg:pt-6">
+    <div className={cn("animate-page-in min-h-svh bg-counter pb-24 text-ink lg:pb-0", className)}>
+      <main className="mx-auto w-full max-w-[1200px] px-4 pb-6 pt-4 lg:pt-6">
         {orderingClosed ? (
           <div className="mb-4" data-testid={pausedMessage ? "online-ordering-paused" : undefined}>
             <Notice tone="warning">{pausedMessage ?? CLOSED_BANNER}</Notice>
@@ -710,9 +818,7 @@ export function CustomerMenuPage({
 
         <header className="mb-6" data-testid="menu-header">
           {/* A wide rounded cover photo when the restaurant has one; otherwise a plain tinted band, so the page still has a top. */}
-          <div className="h-36 w-full overflow-hidden rounded-surface bg-accent-soft sm:h-52 lg:h-64" data-testid="menu-cover">
-            {coverUrl ? <img alt="" className="size-full object-cover" src={coverUrl} /> : null}
-          </div>
+          <CoverCarousel slides={coverSlides} />
           <div className="mt-4">
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
               <h1 className="text-3xl font-bold tracking-tight text-ink lg:text-4xl">{restaurant.name}</h1>
@@ -790,7 +896,7 @@ export function CustomerMenuPage({
             </div>
 
             <div className="relative mt-1 lg:sticky lg:top-6 lg:col-start-1 lg:row-span-2 lg:row-start-1 lg:mt-0 lg:self-start">
-              <p className="mb-2 hidden px-4 text-sm font-semibold text-ink lg:block">Menu</p>
+              <p className="mb-1 hidden px-3 text-base font-semibold text-ink lg:block">Menu</p>
               <div
                 className="flex min-w-0 items-center gap-1 overflow-x-auto scroll-smooth [scrollbar-width:none] lg:flex-col lg:items-stretch lg:gap-0 lg:overflow-visible [&::-webkit-scrollbar]:hidden"
                 ref={categoriesRef}
@@ -802,10 +908,10 @@ export function CustomerMenuPage({
                     <button
                       aria-pressed={isActive}
                       className={cn(
-                        "relative min-h-11 shrink-0 px-3 text-base font-semibold transition-colors lg:px-4 lg:text-left lg:font-medium",
+                        "relative min-h-11 shrink-0 px-3 text-base font-semibold transition-colors lg:pl-6 lg:pr-4 lg:text-left lg:font-medium",
                         isActive
-                          ? "text-ink after:absolute after:inset-x-3 after:bottom-0 after:h-0.5 after:rounded-full after:bg-ink lg:bg-paper lg:after:inset-x-auto lg:after:left-0 lg:after:top-0 lg:after:h-full lg:after:w-0.5 lg:after:rounded-none"
-                          : "text-ink-muted hover:text-ink lg:hover:bg-paper",
+                          ? "text-ink after:absolute after:inset-x-3 after:bottom-0 after:h-0.5 after:rounded-full after:bg-ink lg:bg-line/60 lg:after:inset-x-auto lg:after:left-0 lg:after:top-0 lg:after:h-full lg:after:w-1 lg:after:rounded-none"
+                          : "text-ink-muted hover:text-ink lg:hover:bg-line/30",
                       )}
                       key={category.id}
                       onClick={() => selectCategory(category.id)}
@@ -911,6 +1017,7 @@ export function CustomerMenuPage({
                           currencyLabel={currencyLabel}
                           key={product.id}
                           onAdd={onAddProduct}
+                          onDecrease={decreaseProduct}
                           onSelect={onProductSelect}
                           orderingClosed={orderingClosed}
                           product={product}
@@ -941,14 +1048,14 @@ export function CustomerMenuPage({
       <aside
         aria-label={cartOpen ? "Cart" : undefined}
         aria-modal={cartOpen ? true : undefined}
-        className={cn(cartOpen ? "fixed inset-0 z-50 block overflow-y-auto bg-paper lg:bg-ink/40" : "hidden")}
+        className={cn(cartOpen ? "animate-overlay-in fixed inset-0 z-50 block overflow-y-auto bg-paper lg:bg-ink/40" : "hidden")}
         data-testid="cart-view"
         onClick={(event) => {
           if (event.target === event.currentTarget) setCartOpen(false)
         }}
         role={cartOpen ? "dialog" : undefined}
       >
-            <div className="flex min-h-full flex-col bg-paper lg:ml-auto lg:w-[440px] lg:max-w-full">
+            <div className="animate-sheet-in flex min-h-full flex-col bg-paper lg:ml-auto lg:w-[440px] lg:max-w-full lg:animate-drawer-in">
               <div className="sticky top-0 z-10 flex items-center bg-paper px-2 py-1">
                 <button
                   aria-label="Back to the menu"
@@ -982,14 +1089,14 @@ export function CustomerMenuPage({
         <div
           aria-label="Order details"
           aria-modal="true"
-          className="fixed inset-0 z-50 flex items-end justify-center bg-ink/40 sm:items-center sm:p-6"
+          className="animate-overlay-in fixed inset-0 z-50 flex items-end justify-center bg-ink/40 sm:items-center sm:p-6"
           data-testid="order-details-dialog"
           onClick={(event) => {
             if (event.target === event.currentTarget) setDetailsOpen(false)
           }}
           role="dialog"
         >
-          <div className="flex max-h-full w-full max-w-xl flex-col overflow-y-auto rounded-t-surface bg-paper sm:rounded-surface">
+          <div className="animate-sheet-in flex max-h-full w-full max-w-xl flex-col overflow-y-auto rounded-t-surface bg-paper sm:rounded-surface">
             <div className="flex items-center gap-4 p-4">
               <button
                 aria-label="Close order details"
@@ -1024,9 +1131,9 @@ export function CustomerMenuPage({
       ) : null}
 
       {cartItemCount > 0 && !cartOpen ? (
-        <div className="fixed inset-x-0 bottom-0 z-40 px-4 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-2 lg:hidden" data-testid="view-cart-bar">
+        <div className="animate-bar-in fixed inset-x-0 bottom-0 z-40 px-4 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-2 lg:hidden" data-testid="view-cart-bar">
           <button
-            className="flex min-h-14 w-full items-center justify-between gap-3 rounded-surface bg-ink px-5 text-paper shadow-raised transition-opacity hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2"
+            className="flex min-h-14 w-full items-center justify-between gap-3 rounded-surface bg-ink px-5 text-paper shadow-raised transition-all hover:opacity-90 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2"
             onClick={() => openTab("cart")}
             type="button"
           >

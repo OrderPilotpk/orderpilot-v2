@@ -10,7 +10,7 @@
  * shown as-is, and it is never rejected.
  */
 
-export type ThemeFont = "public-sans" | "dm-sans" | "lora"
+export type ThemeFont = "poppins" | "dm-sans" | "lora"
 export type ThemeCorners = "sharp" | "soft" | "round"
 
 export type Theme = {
@@ -20,10 +20,10 @@ export type Theme = {
   corners: ThemeCorners
 }
 
-export const THEME_FONTS: readonly ThemeFont[] = ["public-sans", "dm-sans", "lora"]
+export const THEME_FONTS: readonly ThemeFont[] = ["poppins", "dm-sans", "lora"]
 export const THEME_CORNERS: readonly ThemeCorners[] = ["sharp", "soft", "round"]
 
-export const DEFAULT_THEME: Theme = { accent: "#15803d", font: "public-sans", corners: "soft" }
+export const DEFAULT_THEME: Theme = { accent: "#15803d", font: "poppins", corners: "soft" }
 
 const INK = "#12202b"
 const WHITE = "#ffffff"
@@ -34,7 +34,7 @@ const SANS_FALLBACK = 'ui-sans-serif, system-ui, -apple-system, "Segoe UI", Robo
 const SERIF_FALLBACK = 'ui-serif, Georgia, "Times New Roman", serif'
 
 const FONT_STACKS: Record<ThemeFont, string> = {
-  "public-sans": `"Public Sans", ${SANS_FALLBACK}`,
+  poppins: `"Poppins", ${SANS_FALLBACK}`,
   "dm-sans": `"DM Sans", ${SANS_FALLBACK}`,
   lora: `"Lora", ${SERIF_FALLBACK}`,
 }

@@ -469,7 +469,7 @@ export function CustomerCheckoutPage({
   )
 
   return (
-    <div className={cn("min-h-svh bg-counter pb-40 text-ink lg:pb-10", className)}>
+    <div className={cn("animate-page-in min-h-svh bg-counter pb-40 text-ink lg:pb-10", className)}>
       <header className="border-b border-line bg-paper">
         <div className="mx-auto flex min-h-16 w-full max-w-6xl items-center px-4 lg:px-8">
           {onMobileTabChange ? (

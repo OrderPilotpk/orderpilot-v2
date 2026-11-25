@@ -1,6 +1,7 @@
 import { MapPinIcon, PhoneIcon } from "lucide-react"
 import type { ReactNode } from "react"
 
+import { RestaurantLogo } from "@/components/dish-image"
 import { buttonClasses } from "@/components/ui/button-classes"
 import { cn } from "@/lib/utils"
 
@@ -17,11 +18,15 @@ const dialable = (phone: string) => phone.replace(/[^\d+]/g, "")
  * What a customer sees while the menu loads. It says what is happening in plain words and never shows technical text
  * (no hostnames, no "tenant", no "route contract").
  */
-export function StorefrontLoading({ restaurantName }: { restaurantName?: string | null }) {
+export function StorefrontLoading({ restaurantName, logoUrl }: { restaurantName?: string | null; logoUrl?: string | null }) {
   const name = restaurantName?.trim()
   return (
-    <div className="flex min-h-svh flex-col items-center justify-center gap-4 bg-counter px-4 text-center" role="status">
-      <span aria-hidden="true" className="animate-spin-slow size-8 rounded-full border-[3px] border-line-strong border-t-accent" />
+    <div className="flex min-h-svh flex-col items-center justify-center gap-5 bg-counter px-4 text-center" role="status">
+      {/* The restaurant's own logo in the middle, with a ring turning around it. */}
+      <div aria-hidden="true" className="relative grid size-28 place-items-center">
+        <span className="animate-spin-slow absolute inset-0 rounded-full border-[3px] border-line-strong border-t-accent" />
+        {name || logoUrl ? <RestaurantLogo className="size-20 rounded-full object-cover shadow-raised" name={name || "R"} src={logoUrl} /> : null}
+      </div>
       <p className="text-base font-semibold text-ink">{name ? `Opening ${name}` : "Opening the menu"}</p>
       <p className="text-sm text-ink-muted">This takes a moment.</p>
     </div>

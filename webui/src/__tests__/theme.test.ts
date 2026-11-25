@@ -67,7 +67,7 @@ describe("deriveThemeVars: corners and fonts", () => {
   it("puts the chosen font first in the stack, with a safe fallback behind it", () => {
     expect(deriveThemeVars({ ...DEFAULT_THEME, font: "lora" })["--font-sans"]).toMatch(/^"Lora", .*serif/)
     expect(deriveThemeVars({ ...DEFAULT_THEME, font: "dm-sans" })["--font-sans"]).toMatch(/^"DM Sans", .*sans-serif/)
-    expect(deriveThemeVars(DEFAULT_THEME)["--font-sans"]).toMatch(/^"Public Sans", /)
+    expect(deriveThemeVars(DEFAULT_THEME)["--font-sans"]).toMatch(/^"Poppins", /)
   })
 
   it("the defaults in index.css are exactly what the default theme derives (no flash when it is applied)", () => {
@@ -114,7 +114,7 @@ describe("parseTheme and readThemeFromPayload ignore anything invalid, field by 
 describe("applyTheme", () => {
   it("writes the variables onto the element and returns them", () => {
     const element = document.createElement("div")
-    const vars = applyTheme({ accent: "#b91c1c", font: "public-sans", corners: "round" }, element)
+    const vars = applyTheme({ accent: "#b91c1c", font: "poppins", corners: "round" }, element)
     expect(element.style.getPropertyValue("--accent")).toBe("#b91c1c")
     expect(element.style.getPropertyValue("--radius-surface")).toBe("20px")
     expect(vars["--on-accent"]).toBe("#ffffff")
@@ -144,7 +144,7 @@ describe("applyTheme", () => {
 
 describe("font loading", () => {
   it("loads a non-default font once, and never loads the default", () => {
-    expect(loadThemeFont("public-sans")).toBeNull()
+    expect(loadThemeFont("poppins")).toBeNull()
     const first = loadThemeFont("lora")
     expect(first?.href).toContain("family=Lora")
     expect(loadThemeFont("lora")).toBeNull()
@@ -156,7 +156,7 @@ describe("font loading", () => {
     applyTheme({ ...DEFAULT_THEME, font: "lora" }, element)
     expect(element.style.getPropertyValue("--font-sans")).toMatch(/^"Lora"/)
     document.head.querySelector('link[data-theme-font="lora"]')!.dispatchEvent(new Event("error"))
-    expect(element.style.getPropertyValue("--font-sans")).toMatch(/^"Public Sans"/)
+    expect(element.style.getPropertyValue("--font-sans")).toMatch(/^"Poppins"/)
     expect(document.head.querySelector('link[data-theme-font="lora"]')).toBeNull()
   })
 

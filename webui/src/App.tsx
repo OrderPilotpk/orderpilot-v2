@@ -11,6 +11,7 @@ import {
 } from "react-router-dom"
 
 import { StoreMessage, StorefrontLoading } from "@/components/store-message"
+import { readBrand, saveBrand } from "@/lib/brand-cache"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { CustomerCheckoutPage } from "@/features/storefront/customer-checkout-page"
@@ -487,6 +488,11 @@ function StoreApp() {
   // The browser tab icon is the restaurant's own logo (different for every restaurant). A restaurant without an
   // uploaded logo gets no icon at all, never a default one.
   const faviconUrl = storeCatalog?.restaurant.imageUrl?.trim() || null
+  // Remember the logo and name so the next visit's loading screen can show them straight away.
+  const brandName = storeCatalog?.restaurant.name
+  useEffect(() => {
+    if (currentSlug && brandName) saveBrand(currentSlug, { name: brandName, logoUrl: faviconUrl })
+  }, [currentSlug, brandName, faviconUrl])
   useEffect(() => {
     if (!faviconUrl) return
     const link = document.querySelector<HTMLLinkElement>('link[rel~="icon"]')
@@ -1026,7 +1032,10 @@ function StoreApp() {
   if (!isSanitizedTableVisit && hasTableQrParams && tableQrState === "error") {
     return <InvalidTableQr temporary onRetry={() => setTableQrRetry((count) => count + 1)} />
   }
-  if (tenantState === "loading") return <StorefrontLoading restaurantName={storeCatalog?.restaurant.name} />
+  if (tenantState === "loading") {
+    const brand = readBrand(currentSlug)
+    return <StorefrontLoading logoUrl={storeCatalog?.restaurant.imageUrl ?? brand?.logoUrl} restaurantName={storeCatalog?.restaurant.name ?? brand?.name} />
+  }
 
   // Only delivery/pickup web ordering is paused by opening hours. Table (dine-in)
   // guests are never blocked, and isOpen === null (hours not set) is not "closed".
