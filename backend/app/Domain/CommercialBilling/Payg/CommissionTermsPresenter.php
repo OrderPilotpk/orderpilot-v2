@@ -5,6 +5,7 @@ namespace App\Domain\CommercialBilling\Payg;
 use App\Domain\CommercialBilling\Access\BusinessAccessPolicy;
 use App\Models\Business;
 use App\Models\BusinessBillingPricingVersion;
+use Carbon\CarbonImmutable;
 use Carbon\CarbonInterface;
 use Throwable;
 
@@ -30,7 +31,17 @@ final class CommissionTermsPresenter
     public function channelStatuses(Business $business): array
     {
         try {
-            return $this->access->channelStatuses($business);
+            $statuses = $this->access->channelStatuses($business);
+            if ($business->trial_ends_at !== null && ! $business->isTrialExpired()) {
+                // During the free trial nothing is charged and nothing is paused. Show what will apply once the trial ends, so the
+                // list agrees with the "after your trial" terms the restaurant sees next to it.
+                $after = $this->pricing->previewFor($business, CarbonImmutable::instance($business->trial_ends_at)->addSecond());
+                $charged = $after instanceof BusinessBillingPricingVersion ? $this->channels->chargedChannels($after) : [];
+
+                return array_map(fn (array $s) => ['key' => $s['key'], 'label' => $s['label'], 'charged' => in_array($s['key'], $charged, true), 'open' => true], $statuses);
+            }
+
+            return $statuses;
         } catch (Throwable) {
             return [];
         }
