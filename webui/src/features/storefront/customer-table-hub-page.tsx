@@ -180,7 +180,7 @@ export function CustomerTableHubPage({
             )}
 
             <section aria-label="Table service" className="rounded-surface border border-line bg-paper p-5">
-              <div className="grid grid-cols-2 gap-3 lg:grid-cols-1">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-1">
                 <button type="button" disabled={Boolean(waiter)} onClick={() => setServiceDialog("waiter")} className={pillButton}>
                   <BellRing aria-hidden="true" className="size-5 shrink-0" />
                   {waiter ? "Waiter Requested" : "Call Waiter"}
