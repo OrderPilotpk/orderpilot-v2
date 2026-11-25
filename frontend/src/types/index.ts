@@ -52,6 +52,8 @@ export interface PaymentSettings {
   bank_transfer: BankTransferSettings;
   instructions?: string | null;
   default_payment_method?: 'cod' | 'jazzcash' | 'easypaisa' | 'bank_transfer' | null;
+  /** Offer JazzCash / EasyPaisa / bank transfer on the web menu. Absent means true. */
+  web_online_payments_enabled?: boolean;
 }
 
 export interface BusinessHour {

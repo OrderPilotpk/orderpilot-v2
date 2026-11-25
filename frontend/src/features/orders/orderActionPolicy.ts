@@ -1,4 +1,5 @@
 import { Order, OrderStatus } from '../../types';
+import { isWebScreenshotOrder } from './orderPresentation';
 
 export type OrderActionKey =
   | 'confirm'
@@ -74,6 +75,17 @@ export function canConfirmOrder(order: Partial<Order>, role?: string): { allowed
     return { allowed: false, reason: 'Only new or pending orders can be confirmed' };
   }
   if (isPaymentHold(order)) {
+    if (isWebScreenshotOrder(order)) {
+      if (order.paymentStatus === 'awaiting_receipt') {
+        return { allowed: false, reason: 'Waiting for the customer to send a payment screenshot. You can confirm after you verify it.' };
+      }
+      if (order.paymentStatus === 'verification_pending') {
+        return { allowed: false, reason: 'Check the payment screenshot and press Verify Payment first.' };
+      }
+      if (order.paymentStatus === 'rejected') {
+        return { allowed: false, reason: 'Payment was rejected. Waiting for the customer to send a new screenshot.' };
+      }
+    }
     if (order.paymentStatus === 'awaiting_receipt') {
       return { allowed: false, reason: 'Payment receipt must be uploaded and verified before confirmation' };
     }

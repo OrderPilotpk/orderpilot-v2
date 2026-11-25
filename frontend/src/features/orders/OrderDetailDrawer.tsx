@@ -24,6 +24,7 @@ import { Button } from '../../components/ui/button';
 import { StatusLabel } from './orderStatusUi';
 import { ContactActions, OrderProgress, SendStatusButton, StatusHistory } from './OrderSheetParts';
 import { paymentBadgeFor, type PaymentBadge } from './OrderBoardCard';
+import { paymentStateNote } from './orderPresentation';
 import { formatPKR, timeAgo, cn } from '../../lib/utils';
 import {
   MessageSquare,
@@ -137,6 +138,7 @@ export function OrderDetailDrawer() {
 
   const actions = getOrderActions(order, { role: userRole });
   const payment = paymentBadgeFor(order);
+  const paymentNote = paymentStateNote(order);
   const paymentTone = PAYMENT_TONE[payment.tone];
 
   const getSourceIconAndLabel = () => {
@@ -391,6 +393,13 @@ export function OrderDetailDrawer() {
                   </div>
                 )}
               </dl>
+
+              {paymentNote && (
+                <div className="rounded-lg border border-line bg-counter p-3 text-sm" role="status" data-testid="order-payment-note">
+                  <p className="font-semibold text-ink">{paymentNote.title}</p>
+                  <p className="mt-0.5 text-ink-muted">{paymentNote.detail}</p>
+                </div>
+              )}
 
               {order.paymentRejectionReason && (
                 <p className="rounded-lg border border-danger/30 bg-danger-soft p-3 text-sm text-ink">

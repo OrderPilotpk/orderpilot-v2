@@ -2,7 +2,7 @@ import type { MouseEvent, PointerEvent } from 'react';
 import { ArrowRight, ChevronDown, ChevronUp, FastForward, Globe, MessageCircle, QrCode, Store, X } from 'lucide-react';
 import type { Order } from '../../types';
 import { cn, formatPKR, timeAgo } from '../../lib/utils';
-import { fulfillmentLabel, orderSourceLabel, paymentMethodLabel } from './orderPresentation';
+import { fulfillmentLabel, isWebScreenshotOrder, orderSourceLabel, paymentMethodLabel } from './orderPresentation';
 import { nextBoardAction } from './orderActionPolicy';
 
 /** What a board card can do. Every callback is optional: a card only shows the buttons it was given. */
@@ -36,14 +36,15 @@ const PAYMENT_TEXT: Record<PaymentBadge['tone'], { text: string; dot: string }> 
 export function paymentBadgeFor(order: Order): PaymentBadge {
   const isCash = order.paymentMethod === 'cod' || order.paymentMethod === 'cash';
   const method = paymentMethodLabel(order);
+  const web = isWebScreenshotOrder(order);
 
   switch (order.paymentStatus) {
     case 'awaiting_receipt':
-      return { label: 'Awaiting receipt', tone: 'sky' };
+      return { label: web ? 'Waiting for payment screenshot' : 'Awaiting receipt', tone: 'sky' };
     case 'verification_pending':
-      return { label: 'Verify payment', tone: 'amber' };
+      return { label: web ? 'Screenshot received: verify' : 'Verify payment', tone: 'amber' };
     case 'rejected':
-      return { label: 'Payment rejected', tone: 'rose' };
+      return { label: web ? 'Rejected: new screenshot needed' : 'Payment rejected', tone: 'rose' };
     case 'failed':
       return { label: 'Payment failed', tone: 'rose' };
     case 'paid':
@@ -156,7 +157,7 @@ export function OrderBoardCard({
             <SourceMark order={order} />
             <span className="text-sm text-ink-muted">{paymentMethodLabel(order)}</span>
             {order.paymentMethod !== 'cod' && order.paymentMethod !== 'cash' && (
-              <span className={cn('text-sm', hasReceipt ? 'font-medium text-success' : 'text-ink-muted')}>{hasReceipt ? 'Receipt received' : 'No receipt yet'}</span>
+              <span className={cn('text-sm', hasReceipt ? 'font-medium text-success' : 'text-ink-muted')}>{isWebScreenshotOrder(order) ? (hasReceipt ? 'Screenshot received' : 'No screenshot yet') : hasReceipt ? 'Receipt received' : 'No receipt yet'}</span>
             )}
           </div>
         </div>
