@@ -376,7 +376,7 @@ function CartSummary({
         </div>
         <Button
           aria-disabled={orderingClosed || undefined}
-          className="h-12 w-full text-base"
+          className="h-12 w-full bg-ink text-base text-paper hover:bg-ink/90"
           disabled={!items.length || isBothChannelsDisabled || orderingClosed}
           onClick={onCheckout}
           title={orderingClosed ? closedTitle : undefined}
@@ -1015,7 +1015,7 @@ export function CustomerMenuPage({
               <p className="text-base text-ink-muted">{restaurant.address}</p>
             </div>
             <div className="border-t border-line p-4">
-              <Button className="h-12 w-full text-base" onClick={() => setDetailsOpen(false)} type="button">
+              <Button className="h-12 w-full bg-ink text-base text-paper hover:bg-ink/90" onClick={() => setDetailsOpen(false)} type="button">
                 Done
               </Button>
             </div>

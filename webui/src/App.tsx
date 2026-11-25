@@ -1255,6 +1255,10 @@ function StoreApp() {
                 (effectiveFulfillmentMode === "pickup" && storeCatalog?.restaurant.takeawayEnabled === false)
               )}
               fulfillmentMode={effectiveFulfillmentMode}
+              onFulfillmentModeChange={setFulfillmentMode}
+              restaurantAddress={storeCatalog?.restaurant.address}
+              restaurantLogoUrl={storeCatalog?.restaurant.imageUrl}
+              restaurantName={storeCatalog?.restaurant.name}
               items={checkoutItems}
               onMobileTabChange={(tab) => {
                 if (tab === "menu") navigate(withTenantQuery("/", searchParams))
