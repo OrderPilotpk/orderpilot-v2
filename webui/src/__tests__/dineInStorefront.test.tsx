@@ -293,7 +293,9 @@ describe("Dine-In Storefront Specification", () => {
       expect(screen.getByText("Order OP-1001")).toBeTruthy()
       expect(screen.getByText("Order OP-1002")).toBeTruthy()
       expect(screen.getByText("Order received")).toBeTruthy()
-      expect(screen.getAllByText(/Pay at Table/)).toHaveLength(2)
+      // Payment is shown once for the whole table (the bill card), never as "unpaid" on an order card.
+      expect(screen.queryByText(/Payment Pending|Unpaid/i)).toBeNull()
+      expect(screen.getAllByRole("list", { name: "Order progress" })).toHaveLength(2)
     })
 
     it("lets a table guest request a waiter reason and confirms a bill request", async () => {

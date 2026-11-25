@@ -21,7 +21,7 @@ import { formatPKR } from '../../lib/utils';
 import { ChevronDown, ChevronUp, AlertTriangle } from 'lucide-react';
 import { cn } from '../../lib/utils';
 import { OrderBoardCard, type BoardCardActions } from './OrderBoardCard';
-import { isDineInUnpaidCash, isPaymentHold, isTerminalStatus, nextBoardAction } from './orderActionPolicy';
+import { isPaymentHold, isTerminalStatus, nextBoardAction } from './orderActionPolicy';
 import {
   Dialog,
   DialogContent,
@@ -303,10 +303,6 @@ export function OrdersKanban({
   }, 'Failed to verify payment');
 
   const askToComplete = (order: Order) => {
-    if (isDineInUnpaidCash(order)) {
-      toast.error('Dine-In cash order must be marked as paid / cash collected before completing.');
-      return;
-    }
     setOrderToComplete(order);
   };
 
@@ -422,10 +418,6 @@ export function OrdersKanban({
 
     // 3. Ready -> Completed: explicit fulfillment confirmation is required.
     if (targetStatus === 'completed') {
-      if (isDineInUnpaidCash(order)) {
-        toast.error('Dine-In cash order must be marked as paid / cash collected before completing.');
-        return;
-      }
       setOrderToComplete(order);
       return;
     }

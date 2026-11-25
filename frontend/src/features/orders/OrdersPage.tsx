@@ -11,6 +11,7 @@ import { Button } from '../../components/ui/button';
 import { SlidersHorizontal } from 'lucide-react';
 import { cn } from '../../lib/utils';
 import { TableRequestsPanel } from './TableRequestsPanel';
+import { OpenTablesPanel } from './OpenTablesPanel';
 import { getQuickViewOrders, matchesOrderFilters, matchesOrderSearch, type FulfillmentFilter, type OrderSourceFilter, type QuickView } from './orderPresentation';
 
 const SOURCE_OPTIONS = [
@@ -126,6 +127,7 @@ export function OrdersPage() {
       </header>
 
       <TableRequestsPanel />
+      <OpenTablesPanel />
 
       {/* Search is always in reach; everything else that narrows the list sits behind one Filters button. */}
       <div className="flex items-center gap-2">

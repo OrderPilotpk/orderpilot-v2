@@ -13,6 +13,7 @@ import {
 import { StoreMessage, StorefrontLoading } from "@/components/store-message"
 import { readBrand, saveBrand } from "@/lib/brand-cache"
 import { Button } from "@/components/ui/button"
+import { TableVisitMessage } from "@/components/table-visit-message"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { CustomerCheckoutPage } from "@/features/storefront/customer-checkout-page"
 import {
@@ -1053,8 +1054,30 @@ function StoreApp() {
   if (trialExpired) return <StoreTrialExpired {...trialExpired} />
   if (isResolvingHost || (isSanitizedTableVisit && tableVisitState === "idle") || tableVisitState === "resolving") return <TableQrValidationLoading />
   if (tableVisitState === "hub" && tableHubData) return <CustomerTableHubPage data={tableHubData} onAddMore={handleAddMoreItems} onCreateRequest={handleCreateTableServiceRequest} onCreateOrderRequest={handleCreateOrderChangeRequest} />
-  if (tableVisitState === "ended") return <div className="flex min-h-svh items-center justify-center px-4"><Card className="w-full max-w-md"><CardHeader><CardTitle>Table visit ended</CardTitle></CardHeader><CardContent className="space-y-3 text-ink-muted"><p>Thanks for dining with us.</p><p>Scan the table QR again to start a new visit.</p></CardContent></Card></div>
-  if (tableVisitState === "recovery") return <div className="flex min-h-svh items-center justify-center px-4"><Card className="w-full max-w-md"><CardHeader><CardTitle>Table {tableNumber} visit unavailable</CardTitle></CardHeader><CardContent className="space-y-4 text-ink-muted">{isSanitizedTableVisit ? <p>This table visit needs to be reopened from the table QR. Scan the QR code on your table again, or ask restaurant staff for help.</p> : <><p>An active table session already exists. To protect the current guest&apos;s order, this QR alone cannot open the visit.</p><Button onClick={() => setTableQrRetry((count) => count + 1)}>Try Again</Button><p className="text-sm">Ask restaurant staff for help.</p></>}</CardContent></Card></div>
+  const visitBrand = tableVisitState === "ended" || tableVisitState === "recovery" ? (storeCatalog?.restaurant ? { name: storeCatalog.restaurant.name, logoUrl: storeCatalog.restaurant.imageUrl } : currentSlug ? readBrand(currentSlug) : null) : null
+  if (tableVisitState === "ended") return (
+    <TableVisitMessage logoUrl={visitBrand?.logoUrl} restaurantName={visitBrand?.name} testId="table-visit-ended" title="Table visit ended">
+      <p>Thanks for dining with us.</p>
+      <p>Scan the table QR again to start a new visit.</p>
+    </TableVisitMessage>
+  )
+  if (tableVisitState === "recovery") {
+    return isSanitizedTableVisit ? (
+      <TableVisitMessage logoUrl={visitBrand?.logoUrl} restaurantName={visitBrand?.name} testId="table-in-use" title={`Table ${tableNumber} visit unavailable`}>
+        <p>This table visit needs to be reopened from the table QR. Scan the QR code on your table again, or ask restaurant staff for help.</p>
+      </TableVisitMessage>
+    ) : (
+      <TableVisitMessage
+        actions={<Button onClick={() => setTableQrRetry((count) => count + 1)}>Try Again</Button>}
+        logoUrl={visitBrand?.logoUrl}
+        restaurantName={visitBrand?.name}
+        testId="table-in-use"
+        title={`Table ${tableNumber} is in use`}
+      >
+        <p>Someone is already ordering at this table. If you are sitting here, please ask a staff member to help you. Otherwise scan the QR of another table.</p>
+      </TableVisitMessage>
+    )
+  }
   if (!isSanitizedTableVisit && hasTableQrParams && tableQrState === "validating") return <TableQrValidationLoading />
   if (!isSanitizedTableVisit && hasTableQrParams && tableQrState === "invalid") return <InvalidTableQr temporary={false} onRetry={() => undefined} code={tableQrValidation?.code} />
   if (!isSanitizedTableVisit && hasTableQrParams && tableQrState === "error") {

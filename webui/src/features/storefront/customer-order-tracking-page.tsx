@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react"
 import {
   ArrowLeftIcon,
+  CheckCircle2Icon,
   CheckIcon,
   CopyIcon,
   LoaderCircleIcon,
@@ -82,7 +83,6 @@ type CustomerOrderTrackingPageProps = {
 }
 
 const STATUS_ORDER: OrderTrackingStatus[] = ["pending_confirmation", "confirmed", "preparing", "ready", "completed"]
-const PROGRESS_SEGMENTS = 4
 
 const card = "rounded-surface border border-line bg-paper p-5 sm:p-6"
 const cardTitle = "text-xl font-bold tracking-tight"
@@ -178,11 +178,7 @@ export function CustomerOrderTrackingPage({
   const isCancelled = status === "cancelled"
   const isUnknown = status === "unknown"
   const modeSteps = trackingStepsFor(isDineIn ? "dine_in" : fulfillmentMode)
-  const baseSteps = isDineIn
-    ? status === "pending_confirmation"
-      ? modeSteps
-      : modeSteps.filter((s) => s.id !== "pending_confirmation")
-    : (trackingSteps ?? modeSteps)
+  const baseSteps = isDineIn ? modeSteps : (trackingSteps ?? modeSteps)
   const visibleTrackingSteps = isCancelled
     ? [{ id: "cancelled" as const, label: "Order cancelled", description: "This order will not be prepared" }]
     : isUnknown
@@ -205,7 +201,7 @@ export function CustomerOrderTrackingPage({
   const dineInMessage = isCancelled
     ? "This order was cancelled by the restaurant."
     : status === "completed"
-      ? "This order has been served."
+      ? "Served. Enjoy your meal."
       : status === "ready"
         ? "Your order is coming to your table."
         : status === "preparing"
@@ -234,7 +230,8 @@ export function CustomerOrderTrackingPage({
   const methodLabel = paymentLabel(paymentMethod, isDineIn, effectiveMode)
   const showPayment = Boolean(methodLabel)
   const showPaymentStatus = isDineIn || Boolean(paymentStatus)
-  const filledSegments = isCancelled ? PROGRESS_SEGMENTS : isUnknown ? 0 : Math.min(Math.max(currentStatusIndex + 1, 0), PROGRESS_SEGMENTS)
+  const isFinished = status === "completed"
+  const payLater = isDineIn && isFinished && paymentStatus !== "paid"
   const hasDetails = Boolean(restaurantName) || Boolean(placed) || Boolean(orderId) || Boolean(orderTypeLabel) || Boolean(customer) || Boolean(customerContact)
 
   return (
@@ -250,29 +247,14 @@ export function CustomerOrderTrackingPage({
           {restaurantName ? <p className="min-w-0 truncate text-lg font-bold tracking-tight">{restaurantName}</p> : null}
         </div>
 
-        <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-2 lg:gap-6">
+        <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-[3fr_2fr] lg:gap-6">
           <div className="flex min-w-0 flex-col gap-5 lg:gap-6">
             <header className={card}>
-              <h1 className={cn("text-3xl font-bold tracking-tight sm:text-4xl", isCancelled ? "text-danger" : "text-ink")}>{displayTitle}</h1>
+              <h1 className={cn("flex items-center gap-3 text-3xl font-bold tracking-tight sm:text-4xl", isCancelled ? "text-danger" : "text-ink")}>
+                {isFinished ? <CheckCircle2Icon aria-hidden="true" className="size-8 shrink-0 text-success sm:size-9" /> : null}
+                {displayTitle}
+              </h1>
               <p className="mt-2 text-base text-ink-muted">{displayMessage}</p>
-
-              <div
-                aria-label="Order progress"
-                aria-valuemax={PROGRESS_SEGMENTS}
-                aria-valuemin={0}
-                aria-valuenow={filledSegments}
-                className="mt-6 grid grid-cols-4 gap-2"
-                role="progressbar"
-              >
-                {Array.from({ length: PROGRESS_SEGMENTS }, (_, index) => (
-                  <span
-                    className={cn("h-1.5 rounded-full", index < filledSegments ? (isCancelled ? "bg-danger" : "bg-ink") : "bg-line")}
-                    data-filled={index < filledSegments ? "true" : "false"}
-                    key={index}
-                  />
-                ))}
-              </div>
-
               {nextStep ? (
                 <p className={cn("mt-5 border-t border-line pt-5 text-base font-semibold", isCancelled ? "text-danger" : "text-ink")} data-testid="next-step" role="status">
                   {nextStep}
@@ -291,7 +273,7 @@ export function CustomerOrderTrackingPage({
                       : status === "confirmed"
                         ? "Restaurant accepted your order"
                         : status === "completed"
-                          ? "Order completed"
+                          ? "Your order has been served"
                           : "Order received by restaurant"
                   : "Order status updates from the restaurant"}
               </p>
@@ -299,7 +281,7 @@ export function CustomerOrderTrackingPage({
               <ol aria-label="Order status">
                 {visibleTrackingSteps.map((step, index) => {
                   const canonicalIndex = STATUS_ORDER.indexOf(step.id)
-                  const isCompleted = !isCancelled && canonicalIndex < currentStatusIndex
+                  const isCompleted = !isCancelled && (canonicalIndex < currentStatusIndex || (isFinished && canonicalIndex === currentStatusIndex))
                   const isCurrent = canonicalIndex === currentStatusIndex
                   const isReached = isCancelled || (!isUnknown && canonicalIndex <= currentStatusIndex)
                   const isLast = index === visibleTrackingSteps.length - 1
@@ -403,7 +385,7 @@ export function CustomerOrderTrackingPage({
             ) : null}
           </div>
 
-          <div className="flex min-w-0 flex-col gap-5 lg:gap-6">
+          <div className="flex min-w-0 flex-col gap-5 lg:sticky lg:top-6 lg:gap-6 lg:self-start">
             <section aria-label="Order Summary" className={card}>
               <div className="flex items-baseline justify-between gap-3">
                 <h2 className={cardTitle}>Order Summary</h2>
@@ -479,7 +461,7 @@ export function CustomerOrderTrackingPage({
                     {showPaymentStatus ? (
                       <p className="text-sm text-ink-muted">
                         <span className="sr-only">Payment status: </span>
-                        {paymentStatus === "paid" ? "Paid" : "Pending"}
+                        {paymentStatus === "paid" ? "Paid" : payLater ? "Pay at the table when you are ready" : "Pending"}
                       </p>
                     ) : null}
                   </div>

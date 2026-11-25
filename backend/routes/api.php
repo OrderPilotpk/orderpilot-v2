@@ -460,6 +460,7 @@ Route::prefix('v1')->group(function () {
             Route::middleware('capability:orders')->group(function () {
                 Route::prefix('restaurant')->group(function () {
                     Route::get('table-requests', [RestaurantTableServiceRequestController::class, 'index'])->middleware('business.role:owner,manager,operator');
+                    Route::get('table-sessions', [RestaurantTableSettlementController::class, 'index'])->middleware('business.role:owner,manager,operator');
                     Route::get('table-sessions/{session}/bill', [RestaurantTableSettlementController::class, 'bill'])->middleware('business.role:owner,manager,operator');
                     Route::post('table-sessions/{session}/settle-and-close', [RestaurantTableSettlementController::class, 'settleAndClose'])->middleware('business.role:owner,manager,operator');
                     Route::get('order-change-requests', [RestaurantOrderChangeRequestController::class, 'index'])->middleware('business.role:owner,manager,operator');
@@ -488,6 +489,7 @@ Route::prefix('v1')->group(function () {
 
                 // Top-level aliases
                 Route::get('kitchen/orders', [RestaurantKitchenController::class, 'index'])->middleware('business.role:owner,manager,operator');
+                Route::get('table-sessions', [RestaurantTableSettlementController::class, 'index'])->middleware('business.role:owner,manager,operator');
                 Route::get('table-sessions/{session}/bill', [RestaurantTableSettlementController::class, 'bill'])->middleware('business.role:owner,manager,operator');
                 Route::post('table-sessions/{session}/settle-and-close', [RestaurantTableSettlementController::class, 'settleAndClose'])->middleware('business.role:owner,manager,operator');
                 Route::get('orders', [RestaurantOrderController::class, 'index']);

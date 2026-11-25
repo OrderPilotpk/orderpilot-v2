@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react"
+import type { ComponentProps } from "react"
 import { CustomerOrderTrackingPage, type OrderTrackingStatus } from "../features/storefront/customer-order-tracking-page"
 
 const items = [
@@ -7,10 +8,14 @@ const items = [
   { id: "b", name: "Masala Fries", quantity: 1, unitPrice: 250 },
 ]
 
-function filled(status: OrderTrackingStatus) {
+/** The step the page marks as the current one, and how many steps are ticked. */
+function progress(status: OrderTrackingStatus, props: Partial<ComponentProps<typeof CustomerOrderTrackingPage>> = {}) {
   cleanup()
-  render(<CustomerOrderTrackingPage fulfillmentMode="pickup" items={items} orderId="#OP-9" status={status} />)
-  return Number(screen.getByRole("progressbar", { name: "Order progress" }).getAttribute("aria-valuenow"))
+  render(<CustomerOrderTrackingPage fulfillmentMode="pickup" items={items} orderId="#OP-9" status={status} {...props} />)
+  const list = screen.getByRole("list", { name: "Order status" })
+  const current = list.querySelector('[aria-current="step"]')?.closest("li")?.querySelector("h3")?.textContent ?? null
+  const done = list.querySelectorAll("svg").length
+  return { current: current?.replace(" (current status)", "") ?? null, done, list }
 }
 
 describe("order tracking page layout", () => {
@@ -19,15 +24,60 @@ describe("order tracking page layout", () => {
     vi.restoreAllMocks()
   })
 
-  it("the progress line follows the status", () => {
-    expect(filled("pending_confirmation")).toBe(1)
-    expect(filled("confirmed")).toBe(2)
-    expect(filled("preparing")).toBe(3)
-    expect(filled("ready")).toBe(4)
-    expect(filled("completed")).toBe(4)
-    expect(filled("unknown")).toBe(0)
-    expect(filled("cancelled")).toBe(4)
-    expect(document.querySelectorAll('[data-filled="true"]').length).toBe(4)
+  it("shows exactly one progress display (the Order Tracking list) and it follows the status", () => {
+    for (const status of ["pending_confirmation", "confirmed", "preparing", "ready", "completed", "cancelled"] as const) {
+      progress(status)
+      expect(screen.queryByRole("progressbar")).toBeNull()
+      expect(screen.getAllByRole("list", { name: /order status/i })).toHaveLength(1)
+    }
+    expect(progress("pending_confirmation").current).toBe("Order received")
+    expect(progress("confirmed").current).toBe("Confirmed")
+    expect(progress("preparing").current).toBe("Being prepared")
+    expect(progress("ready").current).toBe("Ready to collect")
+    expect(progress("completed").current).toBe("Collected")
+    expect(progress("unknown").current).toBe("Order status unavailable")
+    expect(progress("cancelled").list.textContent).toContain("Order cancelled")
+  })
+
+  it("a completed order ticks every step and says so explicitly, for every order type", () => {
+    for (const mode of ["pickup", "delivery"] as const) {
+      const { done } = progress("completed", { fulfillmentMode: mode })
+      expect(done).toBe(5)
+      expect(screen.getByTestId("next-step").textContent).toMatch(/Enjoy your meal/)
+    }
+    expect(progress("completed", { isDineIn: true, tableNumber: "4" }).done).toBe(5)
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Order served")
+    expect(screen.getByText("Served. Enjoy your meal.")).toBeTruthy()
+  })
+
+  it("dine-in wording: received, confirmed, being prepared, ready to serve, served, and never delivery words", () => {
+    for (const status of ["pending_confirmation", "preparing", "ready", "completed"] as const) {
+      const { list } = progress(status, { isDineIn: true, tableNumber: "4" })
+      const labels = Array.from(list.querySelectorAll("h3")).map((h) => h.textContent?.replace(" (current status)", ""))
+      expect(labels).toEqual(["Order received", "Confirmed", "Being prepared", "Ready to serve", "Served"])
+      expect(document.body.textContent).not.toMatch(/Ready for delivery|Delivered/)
+    }
+  })
+
+  it("a completed dine-in order with payment pending says to pay at the table", () => {
+    progress("completed", { isDineIn: true, tableNumber: "4", paymentMethod: "cod", paymentStatus: "pending" })
+    expect(screen.getByRole("region", { name: "Payment" }).textContent).toContain("Pay at the table when you are ready")
+    progress("completed", { isDineIn: true, tableNumber: "4", paymentMethod: "cod", paymentStatus: "paid" })
+    expect(screen.getByRole("region", { name: "Payment" }).textContent).not.toContain("Pay at the table when you are ready")
+  })
+
+  it("keeps the status column first and the summary, total and payment together in the other column", () => {
+    progress("preparing", { paymentMethod: "cod", paymentStatus: "pending" })
+    const tracking = screen.getByRole("list", { name: "Order status" })
+    const summary = screen.getByRole("region", { name: "Order Summary" })
+    const right = summary.parentElement as HTMLElement
+    const left = screen.getByRole("heading", { level: 1 }).closest("header")!.parentElement as HTMLElement
+    expect(right).not.toBe(left)
+    expect(left.contains(tracking)).toBe(true)
+    expect(left.contains(summary)).toBe(false)
+    expect(right.contains(screen.getByRole("region", { name: "Order total" }))).toBe(true)
+    expect(right.contains(screen.getByRole("region", { name: "Payment" }))).toBe(true)
+    expect(left.compareDocumentPosition(right) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   })
 
   it("the Copy button copies the order reference", async () => {

@@ -18,6 +18,7 @@ vi.mock('../features/orders/OrdersKanban', () => ({ OrdersKanban: ({ quickView }
 vi.mock('../features/orders/OrdersTable', () => ({ OrdersTable: () => <div /> }));
 vi.mock('../features/orders/QuickOrderModal', () => ({ QuickOrderModal: () => null }));
 vi.mock('../features/orders/TableRequestsPanel', () => ({ TableRequestsPanel: () => null }));
+vi.mock('../features/orders/OpenTablesPanel', () => ({ OpenTablesPanel: () => null }));
 
 describe('Orders quick views', () => {
   const mockUseOrders = vi.mocked(useOrders);
