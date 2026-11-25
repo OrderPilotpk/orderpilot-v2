@@ -1,6 +1,27 @@
 /** One delivery area the restaurant serves, with its fee (set in the dashboard under Settings, Delivery zones). */
 export type StorefrontDeliveryZone = { name: string; fee: number; minOrder?: number | null }
 
+export type StorefrontPaymentMethod = {
+  code: string
+  name: string
+  details?: string
+  account_title?: string
+  account_number?: string
+  bank_name?: string
+  iban?: string
+  requires_receipt?: boolean
+}
+
+/** Where to send an online payment, as the order status gives it (null once verified, and for cash). */
+export type PaymentInstructions = {
+  methodName: string
+  accountTitle?: string | null
+  accountNumber?: string | null
+  bankName?: string | null
+  iban?: string | null
+  instructions?: string | null
+}
+
 export type StorefrontCatalog = {
   /** The restaurant's look (accent, font, corners). Optional and validated field by field in lib/theme.ts. */
   theme?: unknown
@@ -25,12 +46,9 @@ export type StorefrontCatalog = {
     takeawayEnabled?: boolean
     /** The areas the restaurant delivers to, with fees. Empty or missing: the customer just types an address. */
     deliveryZones?: StorefrontDeliveryZone[]
-    paymentMethods?: Array<{
-      code: string
-      name: string
-      details?: string
-      requires_receipt?: boolean
-    }>
+    /** Only what the web menu may offer right now; the owner can switch the online methods off, then only `cod` remains. */
+    paymentMethods?: StorefrontPaymentMethod[]
+    webOnlinePayments?: boolean
     paymentInstructions?: string | null
     bankDetails: {
       bankName: string
@@ -130,7 +148,10 @@ export type TableOrderRequest = { id:string; orderId:string; type:"change_order"
 export type TableSessionHubResponse = { session: { id: string; tableNumber: string; status: string; openedAt?: string | null; lastActivityAt?: string | null }; orders: TableSessionHubOrder[]; bill?: { tableTotal: number; amountPaid: number; amountDue: number }; requests?: TableSessionServiceRequest[]; orderRequests?: TableOrderRequest[] }
 export type TableSessionResolveResponse = { state: "available" | "active_authorized" | "active_requires_recovery"; tableNumber?: string; session?: { id: string; tableNumber: string; status: string; lastActivityAt: string } }
 
-export type OrderStatusResponse = PlaceOrderResponse
+export type OrderStatusResponse = PlaceOrderResponse & {
+  paymentRejectionReason?: string | null
+  paymentInstructions?: PaymentInstructions | null
+}
 
 export type TableQrValidationResponse = {
   valid: true
@@ -299,5 +320,31 @@ export async function fetchOrderStatus(orderId: string, trackingToken?: string):
   }
 
   const json = await res.json()
+  return json.data
+}
+
+/** Sends the customer's payment screenshot. Uses the order's tracking token, like the status call. */
+export async function uploadPaymentReceipt(orderId: string, trackingToken: string, file: File): Promise<{ paymentStatus: string }> {
+  const body = new FormData()
+  body.append("receipt", file)
+  let res: Response
+  try {
+    res = await fetch(`${API_BASE}/orders/${encodeURIComponent(orderId)}/payment-receipt`, {
+      method: "POST",
+      headers: storefrontHeaders({ "X-Order-Tracking-Token": trackingToken }),
+      body,
+    })
+  } catch {
+    throw new StorefrontApiError("We could not send your screenshot. Check your connection and try again.")
+  }
+  const json = await res.json().catch(() => ({}))
+  if (!res.ok) {
+    throw new StorefrontApiError(
+      json.error?.message || json.message || (res.status === 404 ? "We could not find this order. Open the tracking link again." : `Upload failed (${res.status})`),
+      res.status,
+      json.error?.code || json.code,
+      errorDetails(json),
+    )
+  }
   return json.data
 }

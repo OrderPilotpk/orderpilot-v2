@@ -1,4 +1,4 @@
-import { useId } from "react"
+import { useId, type ReactNode } from "react"
 
 import { cn } from "@/lib/utils"
 
@@ -9,6 +9,8 @@ export type ChoiceOption = {
   description?: string
   /** Already formatted ("+Rs. 150"); shown at the right edge in tabular figures. */
   price?: string
+  /** A small decorative icon shown before the label. */
+  icon?: ReactNode
   disabled?: boolean
 }
 
@@ -85,6 +87,11 @@ export function ChoiceGroup({ legend, hint, name, type, options, value, onChange
                 type={type}
                 value={option.value}
               />
+              {option.icon ? (
+                <span aria-hidden="true" className="flex size-9 shrink-0 items-center justify-center rounded-full bg-counter text-ink-muted">
+                  {option.icon}
+                </span>
+              ) : null}
               <span className="min-w-0 flex-1">
                 <span className="block text-base text-ink">{option.label}</span>
                 {option.description ? <span className="block text-sm text-ink-muted">{option.description}</span> : null}
