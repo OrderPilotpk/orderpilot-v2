@@ -8,13 +8,44 @@ import { toast } from 'sonner';
 
 const money = (value: number) => `Rs. ${Math.round(value).toLocaleString('en-PK')}`;
 
-function blockerCopy(blocker: { code: string; orderNumber?: string }) {
+const ORDER_STAGE_WORDS: Record<string, string> = {
+  ORDER_STILL_NEW: 'new and not confirmed yet',
+  ORDER_STILL_PENDING: 'waiting to be confirmed',
+  ORDER_STILL_CONFIRMED: 'confirmed but not started in the kitchen',
+  ORDER_STILL_PREPARING: 'still preparing',
+};
+
+/** Plain-words reason a table cannot be closed yet. Shared by the bill dialog and the Open tables list. */
+export function blockerCopy(blocker: { code: string; orderNumber?: string }) {
   const order = blocker.orderNumber || 'An order';
-  if (blocker.code === 'READY_ORDER_NOT_HANDED_OFF') return `${order} is Ready but has not been served yet.`;
-  if (blocker.code === 'ACTIVE_ORDER_CHANGE_REQUEST') return 'A customer change request is still pending.';
-  if (blocker.code.startsWith('ORDER_STILL_')) return `${order} is still ${blocker.code.replace('ORDER_STILL_', '').toLowerCase().replace(/_/g, ' ')}.`;
-  return `${order} has a payment or lifecycle issue that must be resolved first.`;
+  const stage = ORDER_STAGE_WORDS[blocker.code];
+  if (stage) return `${order} is ${stage}.`;
+  switch (blocker.code) {
+    case 'ACTIVE_ORDER_CHANGE_REQUEST':
+      return `${blocker.orderNumber ? `${order} has` : 'An order has'} a customer change or cancel request that is still open. Resolve it first.`;
+    case 'UNSUPPORTED_PAYMENT_METHOD':
+      return `${order} was not placed as pay-at-table, so it cannot be collected here. Settle it on its own.`;
+    case 'UNSUPPORTED_PAYMENT_STATUS':
+      return `${order} has a payment that needs attention (for example a rejected or unverified payment). Resolve it first.`;
+    case 'UNSUPPORTED_ORDER_STATUS':
+      return `${order} is in a stage that cannot be closed from here. Open the order to review it.`;
+    default:
+      return `${order} has an issue that must be resolved first.`;
+  }
 }
+
+const paymentWords = (status: string) => {
+  switch (status) {
+    case 'paid': return 'Paid';
+    case 'pending': return 'Not paid yet';
+    case 'verification_pending': return 'Payment being verified';
+    case 'awaiting_receipt': return 'Waiting for receipt';
+    case 'rejected': return 'Payment rejected';
+    case 'failed': return 'Payment failed';
+    default: return status.replace(/_/g, ' ');
+  }
+};
+const statusWords = (status: string) => status.charAt(0).toUpperCase() + status.slice(1).replace(/_/g, ' ');
 
 export function TableBillDialog({ sessionId, open, onClose }: { sessionId: string | null; open: boolean; onClose: () => void }) {
   const queryClient = useQueryClient();
@@ -28,6 +59,7 @@ export function TableBillDialog({ sessionId, open, onClose }: { sessionId: strin
       queryClient.invalidateQueries({ queryKey: ['order-change-requests'] });
       queryClient.invalidateQueries({ queryKey: ['kitchen-orders'] });
       queryClient.invalidateQueries({ queryKey: ['table-bill', sessionId] });
+      queryClient.invalidateQueries({ queryKey: ['open-table-sessions'] });
       toast.success(`Table ${result.tableNumber} payment collected and visit closed.`);
       setConfirming(false);
       onClose();
@@ -38,13 +70,13 @@ export function TableBillDialog({ sessionId, open, onClose }: { sessionId: strin
 
   return <Dialog open={open} onOpenChange={(value) => !value && onClose()}>
     <DialogContent className="max-w-lg">
-      <DialogHeader><DialogTitle>Table {data?.tableNumber || '—'} — Current Bill</DialogTitle><DialogDescription>Pay at Table settlement for this table visit.</DialogDescription></DialogHeader>
+      <DialogHeader><DialogTitle>Table {data?.tableNumber || '—'} — Current Bill</DialogTitle><DialogDescription>Collect the whole table at the end of the visit, with or without a bill request from the guest.</DialogDescription></DialogHeader>
       {bill.isLoading && <p className="py-8 text-sm text-ink-muted">Loading table bill…</p>}
       {data && <div className="space-y-4">
-        <div className="max-h-60 space-y-2 overflow-y-auto">{data.orders.map((order) => <div key={order.id} className="flex justify-between rounded-lg bg-counter p-3 text-sm"><span>{order.orderNumber} <span className="text-ink-muted">({order.status})</span></span><strong>{money(order.total)}</strong></div>)}</div>
+        <div className="max-h-60 space-y-2 overflow-y-auto">{data.orders.map((order) => <div key={order.id} className="flex justify-between rounded-lg bg-counter p-3 text-sm"><span>{order.orderNumber} <span className="text-ink-muted">({statusWords(order.status)} · {paymentWords(order.paymentStatus)})</span></span><strong>{money(order.total)}</strong></div>)}</div>
         <dl className="space-y-1 border-t pt-3 text-sm"><div className="flex justify-between"><dt>Table Total</dt><dd>{money(data.tableTotal)}</dd></div><div className="flex justify-between"><dt>Already Paid</dt><dd>{money(data.amountPaid)}</dd></div><div className="flex justify-between text-base font-bold"><dt>Amount Due</dt><dd>{money(data.amountDue)}</dd></div></dl>
         {data.blockers.length > 0 && <div className="rounded-xl border border-warning/30 bg-warning-soft p-3 text-sm text-amber-950"><div className="mb-1 flex items-center gap-1 font-bold"><AlertTriangle className="h-4 w-4" />Settlement blocked</div>{data.blockers.map((blocker, index) => <p key={index}>{blockerCopy(blocker)}</p>)}</div>}
-        {confirming && <div className="rounded-xl border border-line bg-counter p-3 text-sm"><strong>Collect {money(data.amountDue)} and close Table {data.tableNumber}?</strong><p className="mt-1 text-ink-muted">Remaining Pay-at-Table orders will be marked paid, served Ready orders completed, and new orders require a new Table QR visit.</p></div>}
+        {confirming && <div className="rounded-xl border border-line bg-counter p-3 text-sm"><strong>Collect {money(data.amountDue)} and close Table {data.tableNumber}?</strong><p className="mt-1 text-ink-muted">Unpaid orders will be marked paid and served orders completed. The table is then free for the next guest.</p></div>}
       </div>}
       <DialogFooter>{confirming ? <><Button variant="outline" onClick={() => setConfirming(false)} disabled={settle.isPending}>Cancel</Button><Button onClick={() => settle.mutate()} disabled={settle.isPending}>{settle.isPending ? 'Collecting…' : 'Collect Payment & Close Table'}</Button></> : <><Button variant="outline" onClick={onClose}>Close</Button><Button onClick={() => setConfirming(true)} disabled={!data?.canSettleAndClose}>Collect Payment & Close Table</Button></>}</DialogFooter>
     </DialogContent>

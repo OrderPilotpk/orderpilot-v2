@@ -88,6 +88,7 @@ export function TableRequestsPanel() {
 
   const invalidate = () => {
     queryClient.invalidateQueries({ queryKey: ['table-service-requests'] });
+    queryClient.invalidateQueries({ queryKey: ['open-table-sessions'] });
     queryClient.invalidateQueries({ queryKey: ['order-change-requests'] });
   };
 

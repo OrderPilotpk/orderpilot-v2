@@ -249,14 +249,15 @@ describe('Orders board: compact cards, payment lanes and arrow buttons', () => {
       await waitFor(() => expect(mocks.completeOrderAsync).toHaveBeenCalledWith(ready.id));
     });
 
-    it('a dine-in cash order that is not paid yet cannot be finished from the arrow', () => {
+    it('a dine-in cash order that is not paid yet can still be served from the arrow', async () => {
       const ready = makeOrder({ status: 'ready', fulfillmentType: 'dine_in', tableNumber: '3', paymentMethod: 'cash', paymentStatus: 'pending' });
       const { container } = renderBoard([ready]);
 
       fireEvent.click(within(within(desktop(container)).getByTestId(`order-card-${ready.id}`)).getByRole('button', { name: 'Mark served' }));
 
-      expect(mocks.toastError).toHaveBeenCalledWith(expect.stringMatching(/marked as paid/i));
-      expect(mocks.completeOrderAsync).not.toHaveBeenCalled();
+      expect(mocks.toastError).not.toHaveBeenCalled();
+      fireEvent.click(await screen.findByRole('button', { name: 'Mark Served' }));
+      await waitFor(() => expect(mocks.completeOrderAsync).toHaveBeenCalledWith(ready.id));
     });
 
     it('Skip to ready starts preparing first and then marks the order ready, in that order', async () => {

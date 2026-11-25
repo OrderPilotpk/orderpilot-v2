@@ -1,0 +1,143 @@
+// @vitest-environment jsdom
+import { render, screen, fireEvent, waitFor, cleanup, within } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { OpenTablesPanel } from '../features/orders/OpenTablesPanel';
+import { TableBillDialog, blockerCopy } from '../features/orders/TableBillDialog';
+import { tableBillsApi, type OpenTableSession } from '../api/tableRequests.api';
+
+vi.mock('../api/tableRequests.api', () => ({
+  tableBillsApi: { listOpen: vi.fn(), get: vi.fn(), settleAndClose: vi.fn() },
+}));
+vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
+
+const api = vi.mocked(tableBillsApi);
+
+const renderWithQuery = (ui: React.ReactElement) => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(<QueryClientProvider client={client}>{ui}</QueryClientProvider>);
+};
+
+const session = (over: Partial<OpenTableSession>): OpenTableSession => ({
+  id: 's1',
+  tableNumber: '4',
+  status: 'active',
+  openedAt: new Date().toISOString(),
+  lastActivityAt: new Date(Date.now() - 12 * 60000).toISOString(),
+  orderCount: 2,
+  tableTotal: 3000,
+  amountPaid: 500,
+  amountDue: 2500,
+  canSettleAndClose: true,
+  blockers: [],
+  pendingRequests: { callWaiter: false, requestBill: false },
+  ...over,
+});
+
+afterEach(() => {
+  cleanup();
+  vi.clearAllMocks();
+});
+
+describe('OpenTablesPanel', () => {
+  it('renders a row per table with money, activity, and request badges', async () => {
+    api.listOpen.mockResolvedValue([
+      session({ pendingRequests: { callWaiter: true, requestBill: true } }),
+    ]);
+    renderWithQuery(<OpenTablesPanel />);
+
+    const row = await screen.findByTestId('open-table-row');
+    expect(within(row).getByText('Table 4')).toBeTruthy();
+    expect(row.textContent).toContain('2 orders');
+    expect(row.textContent).toContain('Total Rs. 3,000');
+    expect(row.textContent).toContain('Paid Rs. 500');
+    expect(row.textContent).toContain('Due Rs. 2,500');
+    expect(row.textContent).toContain('12 min ago');
+    expect(within(row).getByText('Waiter called')).toBeTruthy();
+    expect(within(row).getByText('Bill requested')).toBeTruthy();
+    expect(within(row).getByText('Ready to close')).toBeTruthy();
+  });
+
+  it('shows the first blocker in plain words and no ready state when blocked', async () => {
+    api.listOpen.mockResolvedValue([
+      session({
+        canSettleAndClose: false,
+        blockers: [{ code: 'ORDER_STILL_PREPARING', orderNumber: 'OP-0007' }, { code: 'ACTIVE_ORDER_CHANGE_REQUEST' }],
+      }),
+    ]);
+    renderWithQuery(<OpenTablesPanel />);
+
+    const row = await screen.findByTestId('open-table-row');
+    expect(within(row).getByText('OP-0007 is still preparing.')).toBeTruthy();
+    expect(within(row).queryByText('Ready to close')).toBeNull();
+  });
+
+  it('prompts to close a fully paid table', async () => {
+    api.listOpen.mockResolvedValue([session({ amountPaid: 3000, amountDue: 0 })]);
+    renderWithQuery(<OpenTablesPanel />);
+    expect(await screen.findByText('All paid: close table.')).toBeTruthy();
+  });
+
+  it('opens the bill dialog for that session when Bill is pressed', async () => {
+    api.listOpen.mockResolvedValue([session({ id: 'sess-9', tableNumber: '9' })]);
+    api.get.mockResolvedValue({
+      sessionId: 'sess-9', tableNumber: '9', status: 'active', tableTotal: 3000, amountPaid: 500, amountDue: 2500,
+      canSettleAndClose: true, blockers: [],
+      orders: [{ id: 'o1', orderNumber: 'OP-0001', status: 'ready', total: 3000, paymentStatus: 'pending' }],
+    });
+    renderWithQuery(<OpenTablesPanel />);
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Bill for Table 9' }));
+    await waitFor(() => expect(api.get).toHaveBeenCalledWith('sess-9'));
+    expect(await screen.findByText(/Table 9 — Current Bill/)).toBeTruthy();
+    expect(await screen.findByText(/Ready · Not paid yet/)).toBeTruthy();
+  });
+
+  it('shows the empty state', async () => {
+    api.listOpen.mockResolvedValue([]);
+    renderWithQuery(<OpenTablesPanel />);
+    expect(await screen.findByText('No tables are open right now.')).toBeTruthy();
+  });
+
+  it('shows an error state with a retry', async () => {
+    api.listOpen.mockRejectedValue(new Error('boom'));
+    renderWithQuery(<OpenTablesPanel />);
+    expect(await screen.findByText('Could not load open tables.')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeTruthy();
+  });
+});
+
+describe('blocker copy', () => {
+  it.each([
+    ['ORDER_STILL_NEW', 'OP-1 is new and not confirmed yet.'],
+    ['ORDER_STILL_PENDING', 'OP-1 is waiting to be confirmed.'],
+    ['ORDER_STILL_CONFIRMED', 'OP-1 is confirmed but not started in the kitchen.'],
+    ['ORDER_STILL_PREPARING', 'OP-1 is still preparing.'],
+  ])('%s', (code, text) => {
+    expect(blockerCopy({ code, orderNumber: 'OP-1' })).toBe(text);
+  });
+
+  it.each([
+    'ACTIVE_ORDER_CHANGE_REQUEST',
+    'UNSUPPORTED_PAYMENT_METHOD',
+    'UNSUPPORTED_PAYMENT_STATUS',
+    'UNSUPPORTED_ORDER_STATUS',
+  ])('%s has specific wording, not the generic fallback', (code) => {
+    const text = blockerCopy({ code, orderNumber: 'OP-1' });
+    expect(text.length).toBeGreaterThan(20);
+    expect(text).not.toBe(blockerCopy({ code: 'SOMETHING_ELSE', orderNumber: 'OP-1' }));
+  });
+
+  it('dialog shows the confirmation sentence and the blocker text', async () => {
+    api.get.mockResolvedValue({
+      sessionId: 's', tableNumber: '5', status: 'active', tableTotal: 1000, amountPaid: 0, amountDue: 1000,
+      canSettleAndClose: true, blockers: [{ code: 'UNSUPPORTED_PAYMENT_STATUS', orderNumber: 'OP-3' }],
+      orders: [],
+    });
+    renderWithQuery(<TableBillDialog sessionId="s" open onClose={() => {}} />);
+    expect(await screen.findByText(/OP-3 has a payment that needs attention/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Collect Payment & Close Table' }));
+    expect(await screen.findByText('Collect Rs. 1,000 and close Table 5?')).toBeTruthy();
+    expect(screen.getByText(/Unpaid orders will be marked paid and served orders completed/)).toBeTruthy();
+  });
+});

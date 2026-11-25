@@ -202,10 +202,25 @@ describe('Orders Workflow Policy & Invariants', () => {
       expect(isDineInUnpaidCash({ ...dineInCashOrder, fulfillmentType: 'delivery' })).toBe(false);
     });
 
-    it('strictly blocks completing an unpaid dine-in cash order', () => {
+    it('allows completing (serving) an unpaid dine-in cash order: payment is settled at table level', () => {
       const res = canCompleteOrder(dineInCashOrder);
+      expect(res.allowed).toBe(true);
+    });
+
+    it('still blocks completing a dine-in order whose payment was rejected', () => {
+      expect(canCompleteOrder({ ...dineInCashOrder, paymentStatus: 'rejected' }).allowed).toBe(false);
+    });
+
+    it('keeps bank-transfer gating: dine-in bank transfer awaiting verification cannot be completed', () => {
+      const res = canCompleteOrder({ ...dineInCashOrder, paymentMethod: 'bank_transfer', paymentStatus: 'verification_pending' });
       expect(res.allowed).toBe(false);
-      expect(res.reason).toContain('Dine-in cash order must be paid');
+    });
+
+    it('non-dine-in ready order keeps its own label and stays completable', () => {
+      const a = getOrderActions({ ...baseOrder, status: 'ready', fulfillmentType: 'delivery', paymentMethod: 'cod', paymentStatus: 'pending' }, { role: 'owner' });
+      expect(a.primaryAction?.key).toBe('complete');
+      expect(a.primaryAction?.label).toBe('Mark Delivered');
+      expect(a.secondaryActions.find((x) => x.key === 'settle_cash')).toBeUndefined();
     });
 
     it('allows completing dine-in cash order after payment is marked paid (cash settlement)', () => {
@@ -262,17 +277,19 @@ describe('Orders Workflow Policy & Invariants', () => {
       expect(actions.primaryAction?.key).toBe('mark_ready');
     });
 
-    it('for ready Dine-In unpaid cash: primary action is Mark Paid / Cash Collected', () => {
+    it('for ready Dine-In unpaid cash: primary action is an enabled Mark Served, Mark Paid is secondary', () => {
       const actions = getOrderActions(
         { ...baseOrder, status: 'ready', fulfillmentType: 'dine_in', paymentMethod: 'cod', paymentStatus: 'pending' },
         { role: 'owner' }
       );
-      expect(actions.primaryAction?.key).toBe('settle_cash');
-      expect(actions.primaryAction?.label).toBe('Mark Paid / Cash Collected');
+      expect(actions.primaryAction?.key).toBe('complete');
+      expect(actions.primaryAction?.label).toBe('Mark Served');
+      expect(actions.primaryAction?.disabled).toBeFalsy();
 
-      const complete = actions.secondaryActions.find((a) => a.key === 'complete');
-      expect(complete).toBeDefined();
-      expect(complete?.disabled).toBe(true);
+      const settle = actions.secondaryActions.find((a) => a.key === 'settle_cash');
+      expect(settle).toBeDefined();
+      expect(settle?.label).toBe('Mark Paid / Cash Collected');
+      expect(settle?.disabled).toBeFalsy();
     });
 
     it('provides verify_payment and reject_payment for verification_pending', () => {

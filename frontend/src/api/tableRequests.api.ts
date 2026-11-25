@@ -12,6 +12,23 @@ export type TableServiceRequest = {
   resolvedAt?: string | null;
 };
 
+export type TableBlocker = { code: string; orderId?: string; orderNumber?: string };
+
+export type OpenTableSession = {
+  id: string;
+  tableNumber: string;
+  status: 'active' | 'closed';
+  openedAt?: string | null;
+  lastActivityAt?: string | null;
+  orderCount: number;
+  tableTotal: number;
+  amountPaid: number;
+  amountDue: number;
+  canSettleAndClose: boolean;
+  blockers: TableBlocker[];
+  pendingRequests: { callWaiter: boolean; requestBill: boolean };
+};
+
 export type TableBill = {
   sessionId: string;
   tableNumber: string;
@@ -71,6 +88,8 @@ export const orderChangeRequestsApi = {
 };
 
 export const tableBillsApi = {
+  listOpen: async (): Promise<OpenTableSession[]> =>
+    (await apiClient<ApiResponse<{ sessions: OpenTableSession[] }>>('/restaurant/table-sessions')).data?.sessions ?? [],
   get: async (sessionId: string): Promise<TableBill> =>
     (await apiClient<ApiResponse<TableBill>>(`/restaurant/table-sessions/${sessionId}/bill`)).data,
   settleAndClose: async (sessionId: string): Promise<TableBill> =>

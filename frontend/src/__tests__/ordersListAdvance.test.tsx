@@ -72,12 +72,13 @@ describe('Orders list: next step on each row', () => {
     await waitFor(() => expect(mocks.completeOrderAsync).toHaveBeenCalledWith('r1'));
   });
 
-  it('will not finish an unpaid dine-in cash order, and says why', () => {
+  it('lets staff serve an unpaid dine-in cash order after confirming: payment is settled at table level', async () => {
     mocks.orders = [make({ id: 'd1', orderNumber: '#5', status: 'ready', fulfillmentType: 'dine_in', tableNumber: '3', paymentMethod: 'cash', paymentStatus: 'pending' })];
     render(<OrdersTable />);
     fireEvent.click(screen.getByRole('button', { name: 'Mark served, order #5' }));
-    expect(mocks.completeOrderAsync).not.toHaveBeenCalled();
-    expect(mocks.toastError).toHaveBeenCalledWith(expect.stringContaining('Collect the cash'));
+    expect(mocks.toastError).not.toHaveBeenCalled();
+    fireEvent.click(await screen.findByRole('button', { name: 'Mark served' }));
+    await waitFor(() => expect(mocks.completeOrderAsync).toHaveBeenCalledWith('d1'));
   });
 
   it('shows a payment held for checking as "Check payment", which opens the order instead of moving it on', () => {
