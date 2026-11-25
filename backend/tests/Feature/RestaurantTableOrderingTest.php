@@ -1379,7 +1379,7 @@ class RestaurantTableOrderingTest extends TestCase
             ->assertNotFound();
     }
 
-    public function test_dine_in_cash_cannot_complete_before_payment_and_cancelled_cannot_settle(): void
+    public function test_dine_in_cash_completes_when_served_before_payment_then_settles_and_cancelled_cannot_settle(): void
     {
         $created = $this->postOrder(['idempotency_key' => 'cash-settlement-002'])->assertCreated();
         $orderId = $created->json('data.id');
@@ -1389,14 +1389,13 @@ class RestaurantTableOrderingTest extends TestCase
         $this->actingAsMember($this->owner)->patchJson('/api/v1/restaurant/orders/'.$orderId.'/status', ['status' => 'ready'])->assertOk();
         $this->actingAsMember($this->owner)
             ->patchJson('/api/v1/restaurant/orders/'.$orderId.'/status', ['status' => 'completed'])
-            ->assertStatus(422)
-            ->assertJsonPath('error.code', 'DINE_IN_PAYMENT_REQUIRED');
+            ->assertOk()
+            ->assertJsonPath('data.status', 'completed')
+            ->assertJsonPath('data.paymentStatus', 'pending');
 
+        // The cash is collected afterwards (end of the visit): settle-cash still works on the completed order.
         $this->actingAsMember($this->owner)
             ->postJson('/api/v1/restaurant/orders/'.$orderId.'/settle-cash')
-            ->assertOk();
-        $this->actingAsMember($this->owner)
-            ->patchJson('/api/v1/restaurant/orders/'.$orderId.'/status', ['status' => 'completed'])
             ->assertOk()
             ->assertJsonPath('data.status', 'completed')
             ->assertJsonPath('data.paymentStatus', 'paid');
