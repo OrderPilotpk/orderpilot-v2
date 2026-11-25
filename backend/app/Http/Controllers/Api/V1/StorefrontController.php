@@ -132,6 +132,7 @@ class StorefrontController extends Controller
             'bankDetails' => $bankDetails,
             'tableOrderingEnabled' => (bool) ($tableOrdering['enabled'] ?? false) && (array_key_exists('dine_in_enabled', $meta) ? (bool) $meta['dine_in_enabled'] : true),
             'deliveryEnabled' => array_key_exists('delivery_enabled', $meta) ? (bool) $meta['delivery_enabled'] : true,
+            'deliveryZones' => $this->publicDeliveryZones($meta['delivery_zones'] ?? null),
             'takeawayEnabled' => array_key_exists('takeaway_enabled', $meta)
                 ? (bool) $meta['takeaway_enabled']
                 : (array_key_exists('pickup_enabled', $meta) ? (bool) $meta['pickup_enabled'] : true),
@@ -1671,5 +1672,42 @@ class StorefrontController extends Controller
         }
 
         return $response;
+    }
+
+    /**
+     * Public delivery-area list for the web menu: name, fee and minimum order only (never ids or keywords).
+     * Invalid entries are skipped, names are de-duplicated case-insensitively (first wins), capped at 100.
+     *
+     * @return list<array{name: string, fee: float, minOrder: float|null}>
+     */
+    private function publicDeliveryZones(mixed $zones): array
+    {
+        if (! is_array($zones)) {
+            return [];
+        }
+
+        $out = [];
+        $seen = [];
+        foreach ($zones as $zone) {
+            if (! is_array($zone) || ! is_string($zone['name'] ?? null) || ! is_numeric($zone['fee'] ?? null)) {
+                continue;
+            }
+            $name = trim($zone['name']);
+            $key = mb_strtolower($name);
+            if ($name === '' || isset($seen[$key])) {
+                continue;
+            }
+            $seen[$key] = true;
+            $out[] = [
+                'name' => $name,
+                'fee' => (float) $zone['fee'],
+                'minOrder' => is_numeric($zone['min_order'] ?? null) ? (float) $zone['min_order'] : null,
+            ];
+            if (count($out) >= 100) {
+                break;
+            }
+        }
+
+        return $out;
     }
 }

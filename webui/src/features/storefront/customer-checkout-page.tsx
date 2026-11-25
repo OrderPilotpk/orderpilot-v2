@@ -1,10 +1,12 @@
-import { useId, useEffect, useMemo, useRef, useState, type DragEvent, type FormEvent, type ReactNode } from "react"
-import { ArrowLeftIcon, CheckIcon, CopyIcon, LoaderCircleIcon, LocateFixedIcon, ReceiptTextIcon, UploadCloudIcon, XIcon } from "lucide-react"
+import { useId, useEffect, useMemo, useRef, useState, type DragEvent, type FormEvent } from "react"
+import { ArrowLeftIcon, CheckIcon, ChevronDownIcon, CopyIcon, LoaderCircleIcon, LocateFixedIcon, ReceiptTextIcon, ShoppingBagIcon, ShoppingCartIcon, StoreIcon, TruckIcon, UploadCloudIcon, UserIcon, XIcon } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
 import { ChoiceGroup } from "@/components/ui/choice-group"
 import { Field, Input } from "@/components/ui/input"
 import { Notice } from "@/components/ui/notice"
+import { PlacingOrderOverlay } from "@/components/brand-loader"
+import type { StorefrontDeliveryZone } from "@/lib/api"
 import { cn } from "@/lib/utils"
 
 type CheckoutPaymentMethod = "cash_on_delivery" | "bank_transfer"
@@ -71,9 +73,19 @@ type CustomerCheckoutPageProps = {
   onPlaceOrder?: (payload: PlaceCustomerOrderPayload) => void
   onMobileTabChange?: (tab: CheckoutMobileTab) => void
   className?: string
+  /** Optional store details for the store row and the summary card; the row is left out when no name is given. */
+  restaurantName?: string
+  restaurantAddress?: string
+  restaurantLogoUrl?: string | null
+  /** Optional: when given, a Delivery / Pick-up switch is shown and this is called with the chosen mode. */
+  onFulfillmentModeChange?: (mode: "delivery" | "pickup") => void
+  /** The areas the restaurant delivers to. With them the customer picks an area (its fee is quoted) and types the street. */
+  deliveryZones?: StorefrontDeliveryZone[]
+  deliveryArea?: string
+  onDeliveryAreaChange?: (name: string) => void
 }
 
-type CheckoutErrors = Partial<Record<keyof CheckoutCustomerDetails | "paymentReceipt", string>>
+type CheckoutErrors = Partial<Record<keyof CheckoutCustomerDetails | "paymentReceipt" | "deliveryArea", string>>
 
 const DEFAULT_ITEMS: CheckoutOrderItem[] = []
 const MAX_ORDER_NOTE_LENGTH = 500
@@ -85,16 +97,9 @@ function formatMoney(amount: number, currencyLabel: string) {
   return `${currencyLabel} ${Math.round(amount).toLocaleString("en-PK")}`
 }
 
-/** A numbered-free section: a heading, an optional plain sentence, and its fields. Sections are separated by a rule, not boxed. */
-function Section({ title, children, intro }: { title: string; intro?: string; children: ReactNode }) {
-  return (
-    <section className="border-t border-line pt-5 first:border-t-0 first:pt-0">
-      <h2 className="text-lg font-semibold text-ink">{title}</h2>
-      {intro ? <p className="mt-0.5 text-sm text-ink-muted">{intro}</p> : null}
-      <div className="mt-3 space-y-4">{children}</div>
-    </section>
-  )
-}
+const pillButtonClass =
+  "inline-flex min-h-11 shrink-0 items-center justify-center rounded-full bg-counter px-5 text-base font-medium text-ink transition-colors hover:bg-line focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+const timeCardClass = "flex min-h-20 items-center gap-4 rounded-surface border-2 border-ink px-5 text-lg font-medium text-ink"
 
 export function CustomerCheckoutPage({
   initialCustomerDetails,
@@ -116,9 +121,16 @@ export function CustomerCheckoutPage({
   privacyPolicyHref = "https://www.orderpilot.pk/privacy",
   onLocateMe,
   onDeliveryQuote,
+  deliveryZones,
+  deliveryArea = "",
+  onDeliveryAreaChange,
   onPlaceOrder,
   onMobileTabChange,
   className,
+  restaurantName,
+  restaurantAddress,
+  restaurantLogoUrl,
+  onFulfillmentModeChange,
 }: CustomerCheckoutPageProps) {
   const formId = useId()
   const formRef = useRef<HTMLFormElement>(null)
@@ -137,17 +149,26 @@ export function CustomerCheckoutPage({
   const [isDraggingReceipt, setIsDraggingReceipt] = useState(false)
   const [quote, setQuote] = useState<{ address: string; fee: number; minimumOrder?: number | null } | null>(null)
   const [quoteState, setQuoteState] = useState<"idle" | "loading" | "valid" | "error">("idle")
+  // The contact form is open for a first-time customer; a customer with saved details sees a row with an Edit action.
+  const hadSavedContact = Boolean(initialCustomerDetails?.fullName?.trim() && initialCustomerDetails?.phone?.trim())
+  const [contactEditing, setContactEditing] = useState(!hadSavedContact)
+  const [cartOpen, setCartOpen] = useState(false)
 
   const subtotal = useMemo(() => items.reduce((total, item) => total + item.unitPrice * item.quantity, 0), [items])
   const isPickup = fulfillmentMode === "pickup"
-  const quotedFee = quoteState === "valid" && quote?.address === customer.deliveryAddress.trim() ? quote.fee : 0
+  // With delivery areas, the address that is quoted and sent is "street, area": the area is what the fee is based on.
+  const zoneCount = deliveryZones?.length ?? 0
+  const areaName = zoneCount > 0 && deliveryZones?.some((zone) => zone.name === deliveryArea) ? deliveryArea : ""
+  const needsArea = zoneCount > 0 && !areaName
+  const fullAddress = [customer.deliveryAddress.trim(), areaName].filter(Boolean).join(", ")
+  const quotedFee = quoteState === "valid" && quote?.address === fullAddress ? quote.fee : 0
   const total = subtotal + (isPickup ? 0 : isDineIn ? 0 : quotedFee) + tax
   const grandTotal = isDineIn ? subtotal + tax : total
   const belowMinimum = quote?.minimumOrder !== null && quote?.minimumOrder !== undefined && subtotal < quote.minimumOrder
 
   useEffect(() => {
-    const address = customer.deliveryAddress.trim()
-    if (isDineIn || isPickup || !address || !onDeliveryQuote) {
+    const address = fullAddress
+    if (isDineIn || isPickup || !address || needsArea || !onDeliveryQuote) {
       // eslint-disable-next-line react-hooks/set-state-in-effect
       setQuote(null)
       setQuoteState("idle")
@@ -171,7 +192,7 @@ export function CustomerCheckoutPage({
       active = false
       window.clearTimeout(timer)
     }
-  }, [customer.deliveryAddress, isDineIn, isPickup, onDeliveryQuote])
+  }, [fullAddress, needsArea, isDineIn, isPickup, onDeliveryQuote])
 
   // After a failed submit, take the person to the first field that needs attention.
   useEffect(() => {
@@ -234,9 +255,12 @@ export function CustomerCheckoutPage({
     if (!isSupplementalOrder && !customer.fullName.trim()) nextErrors.fullName = isDineIn ? "Enter your name." : "Add your full name."
     if (!isSupplementalOrder && !customer.phone.trim()) nextErrors.phone = isDineIn ? "Enter a valid WhatsApp number." : "Add your phone number."
     if (!isDineIn && !isPickup) {
+      if (needsArea) nextErrors.deliveryArea = "Choose your delivery area."
       if (!customer.deliveryAddress.trim()) {
         nextErrors.deliveryAddress = "Add your delivery address."
-      } else if (quoteState !== "valid" || quote?.address !== customer.deliveryAddress.trim()) {
+      } else if (needsArea) {
+        // the area error above already says what to do
+      } else if (quoteState !== "valid" || quote?.address !== fullAddress) {
         nextErrors.deliveryAddress = quoteState === "error" ? "Delivery is unavailable for this address." : "Waiting for delivery quote."
       } else if (belowMinimum && quote?.minimumOrder != null) {
         nextErrors.deliveryAddress = `Minimum order is ${currencyLabel} ${Math.round(quote.minimumOrder).toLocaleString("en-PK")}.`
@@ -254,7 +278,7 @@ export function CustomerCheckoutPage({
       customer: {
         fullName: customer.fullName.trim(),
         phone: customer.phone.trim(),
-        deliveryAddress: isDineIn ? `Table ${tableNumber || ""}` : isPickup ? "" : customer.deliveryAddress.trim(),
+        deliveryAddress: isDineIn ? `Table ${tableNumber || ""}` : isPickup ? "" : fullAddress,
       },
       paymentMethod: isDineIn ? "cash_on_delivery" : paymentMethod,
       paymentReceipt: !isDineIn && paymentMethod === "bank_transfer" ? receipt : null,
@@ -283,29 +307,211 @@ export function CustomerCheckoutPage({
     fullName: isDineIn ? "Name" : "Full name",
     phone: isDineIn ? "WhatsApp number" : "Phone number",
     deliveryAddress: "Delivery address",
+    deliveryArea: "Delivery area",
     paymentReceipt: "Transfer receipt",
   }
   const problemFields = (Object.keys(errors) as Array<keyof CheckoutErrors>).filter((key) => Boolean(errors[key])).map((key) => fieldNames[key])
   const showProblemSummary = submitAttempt > 0 && problemFields.length > 0
-  const fulfilmentWord = isPickup ? "Pick-up" : "Delivery"
+  const itemCount = items.reduce((count, item) => count + item.quantity, 0)
+  const detailsTitle = isDineIn ? `Table ${tableNumber || ""} Details` : isPickup ? "Pickup Details" : "Delivery Details"
+  const showModeSwitch = !isDineIn && !isSupplementalOrder && Boolean(onFulfillmentModeChange)
+  const contactOpen = contactEditing || Boolean(errors.fullName) || Boolean(errors.phone)
+  const contactNameLabel = isDineIn ? "Name" : "Full Name"
+  const contactPhoneLabel = isDineIn ? "WhatsApp Number" : "Phone Number"
+  const placeOrderLabel = isSubmitting
+    ? "Placing Order..."
+    : orderingPausedMessage || ((isWebOrderingDisabled || isRestaurantClosed) && !isDineIn)
+      ? "Ordering Unavailable"
+      : `${isSupplementalOrder ? "Place Additional Order" : "Place Order"} • ${formatMoney(grandTotal, currencyLabel)}`
 
-  return (
-    <div className={cn("min-h-svh bg-counter pb-6 text-ink", className)}>
-      <main className="mx-auto w-full max-w-5xl px-4 py-5 lg:py-8">
-        {onMobileTabChange ? (
-          <Button className="-ml-4 mb-2" onClick={() => onMobileTabChange("menu")} type="button" variant="link">
-            <ArrowLeftIcon aria-hidden="true" className="size-4" />
-            Back to menu
-          </Button>
-        ) : null}
+  const storeRow = restaurantName ? (
+    <div className="flex items-center gap-4 border-b border-line pb-5">
+      {restaurantLogoUrl ? (
+        <img alt="" className="size-11 shrink-0 rounded-full object-cover" src={restaurantLogoUrl} />
+      ) : (
+        <StoreIcon aria-hidden="true" className="size-7 shrink-0 text-ink" />
+      )}
+      <div className="min-w-0">
+        <p className="truncate text-base font-medium text-ink">{restaurantName}</p>
+        {restaurantAddress ? <p className="truncate text-sm text-ink-muted">{restaurantAddress}</p> : null}
+      </div>
+    </div>
+  ) : null
 
-        {isDineIn ? (
-          <div className="mb-5">
-            <h1 className="text-2xl font-bold tracking-tight">{isSupplementalOrder ? `Add to Table ${tableNumber || ""}` : "Dine-In Order"}</h1>
-            <p className="mt-0.5 text-base font-semibold text-accent">Table {tableNumber || ""}</p>
+  const bankPanel =
+    paymentMethod === "bank_transfer" ? (
+      <div className="space-y-4 rounded-control bg-counter p-4">
+        {bankDetails ? (
+          <div className="space-y-2">
+            <h3 className="text-base font-semibold">Bank Details</h3>
+            <dl className="space-y-2 text-sm">
+              {bankDetails.bankName ? (
+                <div className="flex justify-between gap-4">
+                  <dt className="text-ink-muted">Bank Name:</dt>
+                  <dd className="text-right font-semibold">{bankDetails.bankName}</dd>
+                </div>
+              ) : null}
+              {bankDetails.accountTitle ? (
+                <div className="flex justify-between gap-4">
+                  <dt className="text-ink-muted">Account Title:</dt>
+                  <dd className="text-right font-semibold">{bankDetails.accountTitle}</dd>
+                </div>
+              ) : null}
+              {bankDetails.accountNumber ? (
+                <div className="flex items-center justify-between gap-3">
+                  <dt className="text-ink-muted">Account Number:</dt>
+                  <dd className="flex min-w-0 items-center gap-1 font-semibold">
+                    <span className="break-all text-right">{bankDetails.accountNumber}</span>
+                    <Button aria-label="Copy account number" onClick={() => copyBankValue("accountNumber", bankDetails.accountNumber)} size="icon" type="button" variant="ghost">
+                      {copiedField === "accountNumber" ? <CheckIcon className="size-4" /> : <CopyIcon className="size-4" />}
+                    </Button>
+                  </dd>
+                </div>
+              ) : null}
+              {bankDetails.iban ? (
+                <div className="flex items-center justify-between gap-3">
+                  <dt className="text-ink-muted">IBAN:</dt>
+                  <dd className="flex min-w-0 items-center gap-1 font-semibold">
+                    <span className="break-all text-right">{bankDetails.iban}</span>
+                    <Button aria-label="Copy IBAN" onClick={() => copyBankValue("iban", bankDetails.iban)} size="icon" type="button" variant="ghost">
+                      {copiedField === "iban" ? <CheckIcon className="size-4" /> : <CopyIcon className="size-4" />}
+                    </Button>
+                  </dd>
+                </div>
+              ) : null}
+            </dl>
           </div>
         ) : (
-          <h1 className="mb-5 text-2xl font-bold tracking-tight">Checkout</h1>
+          <p className="text-sm text-warning">Bank transfer details are not configured for this restaurant.</p>
+        )}
+
+        <div className="border-t border-line pt-4">
+          <h3 className="mb-2 text-base font-semibold">Upload Receipt</h3>
+          <div
+            className={cn(
+              "flex min-h-32 flex-col items-center justify-center gap-2 rounded-control border-2 border-dashed bg-paper p-4 text-center transition-colors",
+              isDraggingReceipt ? "border-accent bg-accent-soft" : "border-line-strong",
+              errors.paymentReceipt && "border-danger",
+            )}
+            onDragEnter={(event) => {
+              event.preventDefault()
+              setIsDraggingReceipt(true)
+            }}
+            onDragLeave={() => setIsDraggingReceipt(false)}
+            onDragOver={(event) => event.preventDefault()}
+            onDrop={handleReceiptDrop}
+          >
+            {receipt ? (
+              <>
+                <ReceiptTextIcon aria-hidden="true" className="size-8 text-accent" />
+                <p className="max-w-full truncate text-sm font-semibold">{receipt.name}</p>
+                <p className="text-sm text-ink-muted tabular-nums">{(receipt.size / 1024 / 1024).toFixed(2)} MB</p>
+                <Button onClick={() => setReceipt(null)} type="button" variant="destructive">
+                  <XIcon aria-hidden="true" className="size-4" />
+                  Remove
+                </Button>
+              </>
+            ) : (
+              <>
+                <UploadCloudIcon aria-hidden="true" className="size-8 text-accent" />
+                <p className="text-sm text-ink-muted">Drag and drop or click to upload transfer receipt</p>
+                <p className="text-sm text-ink-muted">JPG, PNG, WebP, or PDF up to 5 MB</p>
+                <Button onClick={() => receiptInputRef.current?.click()} type="button" variant="secondary">
+                  Browse Files
+                </Button>
+              </>
+            )}
+            <input
+              accept="image/jpeg,image/png,image/webp,application/pdf"
+              aria-label="Transfer receipt file"
+              className="sr-only"
+              onChange={(event) => {
+                selectReceipt(event.target.files?.[0])
+                event.target.value = ""
+              }}
+              ref={receiptInputRef}
+              tabIndex={-1}
+              type="file"
+            />
+          </div>
+          {errors.paymentReceipt ? (
+            <p className="mt-2 text-sm font-medium text-danger" id={`${formId}-payment-receipt-error`} role="alert">
+              {errors.paymentReceipt}
+            </p>
+          ) : null}
+        </div>
+      </div>
+    ) : null
+
+  const contactSection = (
+    <div className="border-t border-line pt-5">
+      {contactOpen ? (
+        <div>
+          <div className="mb-4 flex items-center justify-between gap-3">
+            <h3 className="flex items-center gap-4 text-base font-medium text-ink">
+              <UserIcon aria-hidden="true" className="size-6 shrink-0 text-ink-muted" />
+              Contact
+            </h3>
+            {hadSavedContact && customer.fullName.trim() && customer.phone.trim() && !errors.fullName && !errors.phone ? (
+              <button className={pillButtonClass} onClick={() => setContactEditing(false)} type="button">
+                Done
+              </button>
+            ) : null}
+          </div>
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <Field error={errors.fullName} label={contactNameLabel} required={isDineIn}>
+              {(control) => (
+                <Input {...control} autoComplete="name" onChange={(event) => updateCustomerField("fullName", event.target.value)} placeholder={isDineIn ? "Enter your name" : "John Doe"} value={customer.fullName} />
+              )}
+            </Field>
+            <Field error={errors.phone} help={isDineIn ? "Used for your order updates and customer record." : "We only call if there is a problem with your order."} label={contactPhoneLabel} required={isDineIn}>
+              {(control) => (
+                <Input {...control} autoComplete="tel" inputMode="tel" onChange={(event) => updateCustomerField("phone", event.target.value)} placeholder="+92 300 1234567" type="tel" value={customer.phone} />
+              )}
+            </Field>
+          </div>
+        </div>
+      ) : (
+        <div className="flex items-center gap-4">
+          <UserIcon aria-hidden="true" className="size-6 shrink-0 text-ink-muted" />
+          <div className="min-w-0 flex-1">
+            <p className="text-base font-medium text-ink">Contact</p>
+            <p className="truncate text-sm text-ink-muted">{[customer.fullName.trim(), customer.phone.trim()].filter(Boolean).join(" · ")}</p>
+          </div>
+          <button aria-label="Edit contact details" className={pillButtonClass} onClick={() => setContactEditing(true)} type="button">
+            Edit
+          </button>
+        </div>
+      )}
+    </div>
+  )
+
+  return (
+    <div className={cn("animate-page-in min-h-svh bg-counter pb-40 text-ink lg:pb-10", className)}>
+      {isSubmitting ? <PlacingOrderOverlay logoUrl={restaurantLogoUrl} restaurantName={restaurantName} /> : null}
+      <header className="border-b border-line bg-paper">
+        <div className="mx-auto flex min-h-16 w-full max-w-6xl items-center px-4 lg:px-8">
+          {onMobileTabChange ? (
+            <button
+              className="-ml-2 inline-flex min-h-11 items-center gap-3 rounded-control px-2 text-base font-medium text-ink hover:bg-counter focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+              onClick={() => onMobileTabChange("menu")}
+              type="button"
+            >
+              <ArrowLeftIcon aria-hidden="true" className="size-5" />
+              Back to menu
+            </button>
+          ) : null}
+        </div>
+      </header>
+
+      <main className="mx-auto w-full max-w-6xl px-4 pt-6 lg:px-8 lg:pt-8">
+        {isDineIn ? (
+          <div className="mb-6">
+            <h1 className="text-3xl font-bold tracking-tight">{isSupplementalOrder ? `Add to Table ${tableNumber || ""}` : "Dine-In Order"}</h1>
+            <p className="mt-1 text-base font-semibold text-ink-muted">Table {tableNumber || ""}</p>
+          </div>
+        ) : (
+          <h1 className="sr-only">Checkout</h1>
         )}
 
         <div className="mb-5 space-y-3 empty:hidden">
@@ -326,319 +532,279 @@ export function CustomerCheckoutPage({
           ) : null}
         </div>
 
-        <form className="grid grid-cols-1 items-start gap-6 lg:grid-cols-[minmax(0,1fr)_380px] lg:gap-8" noValidate onSubmit={handleSubmit} ref={formRef}>
-          <div className="min-w-0 space-y-5 rounded-surface border border-line bg-paper p-4 sm:p-5">
+        <form className="grid grid-cols-1 items-start gap-5 lg:grid-cols-[minmax(0,1fr)_400px] lg:gap-6" noValidate onSubmit={handleSubmit} ref={formRef}>
+          <div className="min-w-0 space-y-5">
             {!isSupplementalOrder ? (
-              <>
-                {isDineIn ? (
-                  <Section title={`Table ${tableNumber || ""} Details`}>
+              <section className="rounded-surface bg-paper p-5 sm:p-8">
+                <div className="mb-6 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+                  <h2 className="text-2xl font-bold tracking-tight text-ink">{detailsTitle}</h2>
+                  {showModeSwitch ? (
+                    <div aria-label="How you want your order" className="grid grid-cols-2 gap-1 rounded-full bg-counter p-1 sm:min-w-64" role="group">
+                      {(["delivery", "pickup"] as const).map((option) => {
+                        const selected = (isPickup ? "pickup" : "delivery") === option
+                        return (
+                          <button
+                            aria-pressed={selected}
+                            className={cn(
+                              "min-h-11 rounded-full px-4 text-base font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent",
+                              selected ? "bg-paper text-ink shadow-raised" : "text-ink-muted hover:text-ink",
+                            )}
+                            key={option}
+                            onClick={() => onFulfillmentModeChange?.(option)}
+                            type="button"
+                          >
+                            {option === "delivery" ? "Delivery" : "Pick-up"}
+                          </button>
+                        )
+                      })}
+                    </div>
+                  ) : null}
+                </div>
+
+                <div className="space-y-5">
+                  {storeRow}
+
+                  {isDineIn ? (
                     <Notice tone="info">
                       Dine-In service for <strong>Table {tableNumber || ""}</strong>. Your food will be served directly to your table.
                     </Notice>
-                    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                      <Field error={errors.fullName} label="Name" required>
-                        {(control) => (
-                          <Input {...control} autoComplete="name" onChange={(event) => updateCustomerField("fullName", event.target.value)} placeholder="Enter your name" value={customer.fullName} />
-                        )}
-                      </Field>
-                      <Field error={errors.phone} help="Used for your order updates and customer record." label="WhatsApp Number" required>
-                        {(control) => (
-                          <Input {...control} autoComplete="tel" inputMode="tel" onChange={(event) => updateCustomerField("phone", event.target.value)} placeholder="+92 300 1234567" type="tel" value={customer.phone} />
-                        )}
-                      </Field>
-                    </div>
-                  </Section>
-                ) : (
-                  <>
-                    <Section title={fulfilmentWord}>
-                      {isPickup ? (
-                        <Notice tone="info">Pickup at the restaurant counter. No delivery fee applies.</Notice>
-                      ) : (
-                        <Field error={errors.deliveryAddress} label="Delivery Address">
+                  ) : isPickup ? (
+                    <>
+                      <h3 className="text-xl font-bold text-ink">Pickup time</h3>
+                      <div className={timeCardClass}>
+                        <ShoppingBagIcon aria-hidden="true" className="size-6 shrink-0" />
+                        Standard
+                      </div>
+                      <Notice tone="info">Pickup at the restaurant counter. No delivery fee applies.</Notice>
+                    </>
+                  ) : (
+                    <>
+                      {zoneCount > 0 ? (
+                        <Field error={errors.deliveryArea} label="Delivery area" required>
                           {(control) => (
-                            <>
-                              <textarea
-                                {...control}
-                                autoComplete="street-address"
-                                className="min-h-24 w-full resize-y rounded-control border border-line-strong bg-paper px-3.5 py-2.5 text-base text-ink placeholder:text-ink-subtle focus:border-accent focus:outline-2 focus:outline-accent/30 aria-invalid:border-danger"
-                                onChange={(event) => updateCustomerField("deliveryAddress", event.target.value)}
-                                placeholder="Street, Sector, Apartment/House No."
-                                rows={3}
-                                value={customer.deliveryAddress}
-                              />
-                              {onLocateMe ? (
-                                <Button className="mt-1 -ml-4 self-start" disabled={isLocating} onClick={() => void handleLocateMe()} type="button" variant="link">
-                                  {isLocating ? <LoaderCircleIcon aria-hidden="true" className="size-4 animate-spin" /> : <LocateFixedIcon aria-hidden="true" className="size-4" />}
-                                  {isLocating ? "Locating..." : "Locate me"}
-                                </Button>
-                              ) : null}
-                            </>
+                            <select
+                              {...control}
+                              className="min-h-11 w-full rounded-control border border-line-strong bg-paper px-3.5 text-base text-ink focus:border-accent focus:outline-2 focus:outline-accent/30 aria-invalid:border-danger"
+                              onChange={(event) => {
+                                onDeliveryAreaChange?.(event.target.value)
+                                setErrors((current) => ({ ...current, deliveryArea: undefined }))
+                              }}
+                              value={areaName}
+                            >
+                              <option value="">Choose your area</option>
+                              {deliveryZones?.map((zone) => (
+                                <option key={zone.name} value={zone.name}>
+                                  {zone.fee > 0 ? `${zone.name} · ${formatMoney(zone.fee, currencyLabel)}` : `${zone.name} · Free delivery`}
+                                </option>
+                              ))}
+                            </select>
                           )}
                         </Field>
-                      )}
-                      {quoteState === "error" && !errors.deliveryAddress && !isPickup ? (
+                      ) : null}
+                      <Field error={errors.deliveryAddress} label="Delivery Address">
+                        {(control) => (
+                          <>
+                            <textarea
+                              {...control}
+                              autoComplete="street-address"
+                              className="min-h-24 w-full resize-y rounded-control border border-line-strong bg-paper px-3.5 py-2.5 text-base text-ink placeholder:text-ink-subtle focus:border-accent focus:outline-2 focus:outline-accent/30 aria-invalid:border-danger"
+                              onChange={(event) => updateCustomerField("deliveryAddress", event.target.value)}
+                              placeholder="Street, Sector, Apartment/House No."
+                              rows={3}
+                              value={customer.deliveryAddress}
+                            />
+                            {onLocateMe ? (
+                              <Button className="mt-1 -ml-4 self-start" disabled={isLocating} onClick={() => void handleLocateMe()} type="button" variant="link">
+                                {isLocating ? <LoaderCircleIcon aria-hidden="true" className="size-4 animate-spin" /> : <LocateFixedIcon aria-hidden="true" className="size-4" />}
+                                {isLocating ? "Locating..." : "Locate me"}
+                              </Button>
+                            ) : null}
+                          </>
+                        )}
+                      </Field>
+                      {quoteState === "error" && !errors.deliveryAddress ? (
                         <p className="text-sm font-medium text-danger" role="alert">
                           Unable to get a delivery quote. Check the address and try again.
                         </p>
                       ) : null}
-                    </Section>
-
-                    <Section title="Your details">
-                      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                        <Field error={errors.fullName} label="Full Name">
-                          {(control) => (
-                            <Input {...control} autoComplete="name" onChange={(event) => updateCustomerField("fullName", event.target.value)} placeholder="John Doe" value={customer.fullName} />
-                          )}
-                        </Field>
-                        <Field error={errors.phone} help="We only call if there is a problem with your order." label="Phone Number">
-                          {(control) => (
-                            <Input {...control} autoComplete="tel" inputMode="tel" onChange={(event) => updateCustomerField("phone", event.target.value)} placeholder="+92 300 1234567" type="tel" value={customer.phone} />
-                          )}
-                        </Field>
+                      <h3 className="text-xl font-bold text-ink">Delivery time</h3>
+                      <div className={timeCardClass}>
+                        <TruckIcon aria-hidden="true" className="size-6 shrink-0" />
+                        Standard
                       </div>
-                    </Section>
-                  </>
-                )}
-              </>
-            ) : null}
-
-            <Section title="Payment">
-              {isSupplementalOrder ? (
-                <Notice tone="info" title="Pay at Table">
-                  Payment stays with your active table visit.
-                </Notice>
-              ) : (
-                <ChoiceGroup
-                  legend="How will you pay?"
-                  name={`${formId}-payment`}
-                  onChange={(next) => {
-                    setPaymentMethod((next[0] as CheckoutPaymentMethod) ?? "cash_on_delivery")
-                    setErrors((current) => ({ ...current, paymentReceipt: undefined }))
-                  }}
-                  options={[
-                    isDineIn
-                      ? { value: "cash_on_delivery", label: "Pay at Table", description: "Pay the restaurant at your table or counter." }
-                      : {
-                          value: "cash_on_delivery",
-                          label: isPickup ? "Pay at Pickup" : "Cash on Delivery",
-                          description: isPickup ? "Pay at the restaurant counter." : "Pay when your order arrives.",
-                        },
-                  ]}
-                  type="radio"
-                  value={[paymentMethod]}
-                />
-              )}
-
-              {paymentMethod === "bank_transfer" ? (
-                <div className="space-y-4 rounded-control border border-line bg-counter p-4">
-                  {bankDetails ? (
-                    <div className="space-y-2">
-                      <h3 className="text-base font-semibold">Bank Details</h3>
-                      <dl className="space-y-2 text-sm">
-                        {bankDetails.bankName ? (
-                          <div className="flex justify-between gap-4">
-                            <dt className="text-ink-muted">Bank Name:</dt>
-                            <dd className="text-right font-semibold">{bankDetails.bankName}</dd>
-                          </div>
-                        ) : null}
-                        {bankDetails.accountTitle ? (
-                          <div className="flex justify-between gap-4">
-                            <dt className="text-ink-muted">Account Title:</dt>
-                            <dd className="text-right font-semibold">{bankDetails.accountTitle}</dd>
-                          </div>
-                        ) : null}
-                        {bankDetails.accountNumber ? (
-                          <div className="flex items-center justify-between gap-3">
-                            <dt className="text-ink-muted">Account Number:</dt>
-                            <dd className="flex min-w-0 items-center gap-1 font-semibold">
-                              <span className="break-all text-right">{bankDetails.accountNumber}</span>
-                              <Button aria-label="Copy account number" onClick={() => copyBankValue("accountNumber", bankDetails.accountNumber)} size="icon" type="button" variant="ghost">
-                                {copiedField === "accountNumber" ? <CheckIcon className="size-4" /> : <CopyIcon className="size-4" />}
-                              </Button>
-                            </dd>
-                          </div>
-                        ) : null}
-                        {bankDetails.iban ? (
-                          <div className="flex items-center justify-between gap-3">
-                            <dt className="text-ink-muted">IBAN:</dt>
-                            <dd className="flex min-w-0 items-center gap-1 font-semibold">
-                              <span className="break-all text-right">{bankDetails.iban}</span>
-                              <Button aria-label="Copy IBAN" onClick={() => copyBankValue("iban", bankDetails.iban)} size="icon" type="button" variant="ghost">
-                                {copiedField === "iban" ? <CheckIcon className="size-4" /> : <CopyIcon className="size-4" />}
-                              </Button>
-                            </dd>
-                          </div>
-                        ) : null}
-                      </dl>
-                    </div>
-                  ) : (
-                    <p className="text-sm text-warning">Bank transfer details are not configured for this restaurant.</p>
+                    </>
                   )}
 
-                  <div className="border-t border-line pt-4">
-                    <h3 className="mb-2 text-base font-semibold">Upload Receipt</h3>
-                    <div
-                      className={cn(
-                        "flex min-h-32 flex-col items-center justify-center gap-2 rounded-control border-2 border-dashed bg-paper p-4 text-center transition-colors",
-                        isDraggingReceipt ? "border-accent bg-accent-soft" : "border-line-strong",
-                        errors.paymentReceipt && "border-danger",
-                      )}
-                      onDragEnter={(event) => {
-                        event.preventDefault()
-                        setIsDraggingReceipt(true)
-                      }}
-                      onDragLeave={() => setIsDraggingReceipt(false)}
-                      onDragOver={(event) => event.preventDefault()}
-                      onDrop={handleReceiptDrop}
-                    >
-                      {receipt ? (
-                        <>
-                          <ReceiptTextIcon aria-hidden="true" className="size-8 text-accent" />
-                          <p className="max-w-full truncate text-sm font-semibold">{receipt.name}</p>
-                          <p className="text-sm text-ink-muted tabular-nums">{(receipt.size / 1024 / 1024).toFixed(2)} MB</p>
-                          <Button onClick={() => setReceipt(null)} type="button" variant="destructive">
-                            <XIcon aria-hidden="true" className="size-4" />
-                            Remove
-                          </Button>
-                        </>
-                      ) : (
-                        <>
-                          <UploadCloudIcon aria-hidden="true" className="size-8 text-accent" />
-                          <p className="text-sm text-ink-muted">Drag and drop or click to upload transfer receipt</p>
-                          <p className="text-sm text-ink-muted">JPG, PNG, WebP, or PDF up to 5 MB</p>
-                          <Button onClick={() => receiptInputRef.current?.click()} type="button" variant="secondary">
-                            Browse Files
-                          </Button>
-                        </>
-                      )}
-                      <input
-                        accept="image/jpeg,image/png,image/webp,application/pdf"
-                        aria-label="Transfer receipt file"
-                        className="sr-only"
-                        onChange={(event) => {
-                          selectReceipt(event.target.files?.[0])
-                          event.target.value = ""
-                        }}
-                        ref={receiptInputRef}
-                        tabIndex={-1}
-                        type="file"
-                      />
-                    </div>
-                    {errors.paymentReceipt ? (
-                      <p className="mt-2 text-sm font-medium text-danger" id={`${formId}-payment-receipt-error`} role="alert">
-                        {errors.paymentReceipt}
-                      </p>
-                    ) : null}
-                  </div>
+                  {contactSection}
                 </div>
-              ) : null}
-            </Section>
+              </section>
+            ) : null}
 
-            <Section title="Order note">
-              <div>
-                <label className="text-sm font-semibold text-ink" htmlFor={`${formId}-order-note`}>
-                  Note for the restaurant (optional)
-                </label>
-                <textarea
-                  className="mt-1.5 min-h-20 w-full resize-y rounded-control border border-line-strong bg-paper px-3.5 py-2.5 text-base text-ink placeholder:text-ink-subtle focus:border-accent focus:outline-2 focus:outline-accent/30"
-                  id={`${formId}-order-note`}
-                  maxLength={MAX_ORDER_NOTE_LENGTH}
-                  onChange={(event) => setOrderNote(event.target.value)}
-                  placeholder="e.g. no onions, ring the bell"
-                  rows={2}
-                  value={orderNote}
-                />
-                <p className="mt-1 text-right text-sm tabular-nums text-ink-muted">
-                  {orderNote.length}/{MAX_ORDER_NOTE_LENGTH}
-                </p>
+            <section className="rounded-surface bg-paper p-5 sm:p-8">
+              <h2 className="mb-5 text-2xl font-bold tracking-tight text-ink">Payment</h2>
+              <div className="space-y-4">
+                {isSupplementalOrder ? (
+                  <Notice tone="info" title="Pay at Table">
+                    Payment stays with your active table visit.
+                  </Notice>
+                ) : (
+                  <ChoiceGroup
+                    legend="How will you pay?"
+                    name={`${formId}-payment`}
+                    onChange={(next) => {
+                      setPaymentMethod((next[0] as CheckoutPaymentMethod) ?? "cash_on_delivery")
+                      setErrors((current) => ({ ...current, paymentReceipt: undefined }))
+                    }}
+                    options={[
+                      isDineIn
+                        ? { value: "cash_on_delivery", label: "Pay at Table", description: "Pay the restaurant at your table or counter." }
+                        : {
+                            value: "cash_on_delivery",
+                            label: isPickup ? "Pay at Pickup" : "Cash on Delivery",
+                            description: isPickup ? "Pay at the restaurant counter." : "Pay when your order arrives.",
+                          },
+                    ]}
+                    type="radio"
+                    value={[paymentMethod]}
+                  />
+                )}
+                {bankPanel}
               </div>
-            </Section>
+            </section>
+
+            <section className="rounded-surface bg-paper p-5 sm:p-8">
+              <h2 className="mb-4 text-2xl font-bold tracking-tight text-ink">Order note</h2>
+              <label className="text-sm font-semibold text-ink" htmlFor={`${formId}-order-note`}>
+                Note for the restaurant (optional)
+              </label>
+              <textarea
+                className="mt-1.5 min-h-20 w-full resize-y rounded-control border border-line-strong bg-paper px-3.5 py-2.5 text-base text-ink placeholder:text-ink-subtle focus:border-accent focus:outline-2 focus:outline-accent/30"
+                id={`${formId}-order-note`}
+                maxLength={MAX_ORDER_NOTE_LENGTH}
+                onChange={(event) => setOrderNote(event.target.value)}
+                placeholder="e.g. no onions, ring the bell"
+                rows={2}
+                value={orderNote}
+              />
+              <p className="mt-1 text-right text-sm tabular-nums text-ink-muted">
+                {orderNote.length}/{MAX_ORDER_NOTE_LENGTH}
+              </p>
+            </section>
           </div>
 
           <aside className="min-w-0 lg:sticky lg:top-6">
-            <section aria-label="Order summary" className="rounded-surface border border-line bg-paper">
-              <h2 className="border-b border-line px-4 py-3 text-lg font-semibold">Order Summary</h2>
-              <ul className="divide-y divide-line px-4">
-                {items.map((item) => (
-                  <li className="flex items-start justify-between gap-3 py-3" key={item.id}>
-                    <div className="min-w-0">
-                      <p className="text-base font-semibold">
-                        <span className="tabular-nums">{item.quantity}</span>
-                        <span aria-hidden="true"> × </span>
-                        <span>{item.name}</span>
-                      </p>
-                      {item.details ? <p className="line-clamp-2 text-sm text-ink-muted">{item.details}</p> : null}
-                    </div>
-                    <span className="shrink-0 text-base font-semibold tabular-nums">{formatMoney(item.unitPrice * item.quantity, currencyLabel)}</span>
-                  </li>
-                ))}
-              </ul>
-
-              <dl className="space-y-2 border-t border-line px-4 py-3 text-base">
-                <div className="flex justify-between gap-4">
-                  <dt className="text-ink-muted">Subtotal</dt>
-                  <dd className="tabular-nums">{formatMoney(subtotal, currencyLabel)}</dd>
+            <section aria-label="Order summary" className="overflow-hidden rounded-surface bg-paper">
+              {restaurantName ? (
+                <div className="flex items-center gap-4 px-6 pt-6 max-lg:hidden">
+                  {restaurantLogoUrl ? <img alt="" className="size-12 shrink-0 rounded-full object-cover" src={restaurantLogoUrl} /> : <StoreIcon aria-hidden="true" className="size-8 shrink-0" />}
+                  <div className="min-w-0">
+                    <p className="truncate text-lg font-medium text-ink">{restaurantName}</p>
+                    {restaurantAddress ? <p className="truncate text-sm text-ink-muted">{restaurantAddress}</p> : null}
+                  </div>
                 </div>
-                {isDineIn ? (
-                  <div className="flex justify-between gap-4">
-                    <dt className="text-ink-muted">Dine-In</dt>
-                    <dd className="font-medium text-success">Included</dd>
-                  </div>
-                ) : isPickup ? (
-                  <div className="flex justify-between gap-4">
-                    <dt className="text-ink-muted">Pickup</dt>
-                    <dd className="font-medium text-success">Included</dd>
-                  </div>
-                ) : (
-                  <div className="flex justify-between gap-4">
-                    <dt className="text-ink-muted">Delivery Fee</dt>
-                    <dd className="text-right tabular-nums">
-                      {quoteState === "valid" && quote?.address === customer.deliveryAddress.trim()
-                        ? formatMoney(quotedFee, currencyLabel)
-                        : quoteState === "loading"
-                          ? "Calculating…"
-                          : "Enter delivery address"}
-                    </dd>
-                  </div>
-                )}
-                {tax > 0 ? (
-                  <div className="flex justify-between gap-4">
-                    <dt className="text-ink-muted">Tax</dt>
-                    <dd className="tabular-nums">{formatMoney(tax, currencyLabel)}</dd>
-                  </div>
-                ) : null}
-                <div className="flex items-baseline justify-between gap-4 border-t border-line pt-3 text-xl font-bold">
-                  <dt>Total</dt>
-                  <dd className="tabular-nums">{formatMoney(grandTotal, currencyLabel)}</dd>
-                </div>
-              </dl>
+              ) : null}
 
-              <div className="space-y-3 border-t border-line bg-paper p-4 max-lg:sticky max-lg:bottom-0 max-lg:rounded-b-surface">
-                {showProblemSummary ? (
+              {showProblemSummary ? (
+                <div className="px-5 pt-5 lg:px-6">
                   <Notice tone="danger" title="Fix these to place your order">
                     Check: {problemFields.join(", ")}. Each one is marked above.
                   </Notice>
-                ) : null}
+                </div>
+              ) : null}
+
+              {/* One Place Order button: pinned to the bottom of the screen on a phone, inside this card from 1024 px. */}
+              <div className="space-y-2 max-lg:fixed max-lg:inset-x-0 max-lg:bottom-0 max-lg:z-40 max-lg:border-t max-lg:border-line max-lg:bg-paper max-lg:px-4 max-lg:pt-3 max-lg:pb-[max(0.75rem,env(safe-area-inset-bottom))] lg:p-6">
                 {blockReason ? (
                   <p className="text-sm font-medium text-warning" data-testid="place-order-reason" role="status">
                     {blockReason}
                   </p>
                 ) : null}
-                <Button className="w-full text-lg" disabled={buttonDisabled} type="submit">
+                <button
+                  className="inline-flex min-h-14 w-full select-none items-center justify-center gap-2 rounded-control bg-ink px-4 text-lg font-semibold text-paper transition-opacity hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-50"
+                  disabled={buttonDisabled}
+                  type="submit"
+                >
                   {isSubmitting ? <LoaderCircleIcon aria-hidden="true" className="size-5 animate-spin" /> : null}
-                  {isSubmitting
-                    ? "Placing Order..."
-                    : orderingPausedMessage || ((isWebOrderingDisabled || isRestaurantClosed) && !isDineIn)
-                      ? "Ordering Unavailable"
-                      : `${isSupplementalOrder ? "Place Additional Order" : "Place Order"} • ${formatMoney(grandTotal, currencyLabel)}`}
-                </Button>
-                <p className="text-center text-sm text-ink-muted">
+                  {placeOrderLabel}
+                </button>
+              </div>
+
+              <div className="border-t border-line">
+                <button
+                  aria-controls={`${formId}-cart-items`}
+                  aria-expanded={cartOpen}
+                  className="flex min-h-14 w-full items-center gap-4 px-5 text-left text-base font-medium text-ink hover:bg-counter focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent lg:px-6"
+                  onClick={() => setCartOpen((open) => !open)}
+                  type="button"
+                >
+                  <ShoppingCartIcon aria-hidden="true" className="size-6 shrink-0" />
+                  <span className="flex-1">Cart summary ({itemCount} {itemCount === 1 ? "item" : "items"})</span>
+                  <ChevronDownIcon aria-hidden="true" className={cn("size-5 shrink-0 transition-transform", cartOpen && "rotate-180")} />
+                </button>
+                <ul className="divide-y divide-line px-5 lg:px-6" hidden={!cartOpen} id={`${formId}-cart-items`}>
+                  {items.map((item) => (
+                    <li className="flex items-start justify-between gap-3 py-3" key={item.id}>
+                      <div className="min-w-0">
+                        <p className="text-base font-semibold">
+                          <span className="tabular-nums">{item.quantity}</span>
+                          <span aria-hidden="true"> × </span>
+                          <span>{item.name}</span>
+                        </p>
+                        {item.details ? <p className="line-clamp-2 text-sm text-ink-muted">{item.details}</p> : null}
+                      </div>
+                      <span className="shrink-0 text-base font-semibold tabular-nums">{formatMoney(item.unitPrice * item.quantity, currencyLabel)}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+
+              <div className="border-t border-line p-5 lg:p-6">
+                <h2 className="mb-4 text-2xl font-bold tracking-tight">Order total</h2>
+                <dl className="space-y-3 text-base">
+                  <div className="flex justify-between gap-4">
+                    <dt className="text-ink-muted">Subtotal</dt>
+                    <dd className="tabular-nums">{formatMoney(subtotal, currencyLabel)}</dd>
+                  </div>
+                  {isDineIn ? (
+                    <div className="flex justify-between gap-4">
+                      <dt className="text-ink-muted">Dine-In</dt>
+                      <dd className="font-medium text-success">Included</dd>
+                    </div>
+                  ) : isPickup ? (
+                    <div className="flex justify-between gap-4">
+                      <dt className="text-ink-muted">Pickup</dt>
+                      <dd className="font-medium text-success">Included</dd>
+                    </div>
+                  ) : (
+                    <div className="flex justify-between gap-4">
+                      <dt className="text-ink-muted">Delivery Fee</dt>
+                      <dd className="text-right tabular-nums">
+                        {quoteState === "valid" && quote?.address === fullAddress
+                          ? formatMoney(quotedFee, currencyLabel)
+                          : quoteState === "loading"
+                            ? "Calculating…"
+                            : "Enter delivery address"}
+                      </dd>
+                    </div>
+                  )}
+                  {tax > 0 ? (
+                    <div className="flex justify-between gap-4">
+                      <dt className="text-ink-muted">Tax</dt>
+                      <dd className="tabular-nums">{formatMoney(tax, currencyLabel)}</dd>
+                    </div>
+                  ) : null}
+                  <div className="flex items-baseline justify-between gap-4 border-t border-line pt-3 text-lg font-semibold">
+                    <dt>Total</dt>
+                    <dd className="tabular-nums">{formatMoney(grandTotal, currencyLabel)}</dd>
+                  </div>
+                </dl>
+                <p className="mt-5 text-center text-sm text-ink-muted">
                   By placing this order, you agree to our{" "}
-                  <a className="font-semibold text-accent underline underline-offset-2" href={termsOfServiceHref} rel="noopener noreferrer" target="_blank">
+                  <a className="inline-flex min-h-11 items-center font-semibold text-ink underline underline-offset-2" href={termsOfServiceHref} rel="noopener noreferrer" target="_blank">
                     Terms of Service
                   </a>{" "}
                   and{" "}
-                  <a className="font-semibold text-accent underline underline-offset-2" href={privacyPolicyHref} rel="noopener noreferrer" target="_blank">
+                  <a className="inline-flex min-h-11 items-center font-semibold text-ink underline underline-offset-2" href={privacyPolicyHref} rel="noopener noreferrer" target="_blank">
                     Privacy Policy
                   </a>
                   .

@@ -37,7 +37,8 @@ describe("Exclusive Deals section", () => {
     render(<CustomerMenuPage {...base} deals={[deal]} />)
     expect(screen.getByText("Exclusive Deals")).toBeTruthy()
     expect(screen.getByText("Family Combo")).toBeTruthy()
-    expect(screen.getByRole("button", { name: "Deals" })).toBeTruthy()
+    // Deals are a section at the top of the menu, not a tab: there is no bottom navigation any more.
+    expect(screen.queryByRole("button", { name: "Deals" })).toBeNull()
   })
 })
 
@@ -54,9 +55,9 @@ describe("Categories", () => {
     products: [product("p1", "c1", "Classic Burger")],
   }
 
-  it("hides categories that have no dishes, and counts the dishes it really shows", () => {
+  it("hides categories that have no dishes, and shows plain category names (no counts)", () => {
     render(<CustomerMenuPage {...props} />)
-    expect(screen.getByRole("button", { name: "Burgers (1)" })).toBeTruthy()
+    expect(screen.getByRole("button", { name: "Burgers" }).textContent).toBe("Burgers")
     expect(screen.queryByText(/Desserts/)).toBeNull()
     expect(screen.queryByText(/Drinks/)).toBeNull()
   })
@@ -89,7 +90,7 @@ describe("Category arrows", () => {
     await waitFor(() => expect(screen.getByLabelText("View next categories")).toBeTruthy())
     expect(screen.queryByLabelText("View previous categories")).toBeNull()
 
-    const row = screen.getByRole("button", { name: "Category 0 (1)" }).parentElement as HTMLElement
+    const row = screen.getByRole("button", { name: "Category 0" }).parentElement as HTMLElement
     await act(async () => {
       row.scrollLeft = 200
       row.dispatchEvent(new Event("scroll"))

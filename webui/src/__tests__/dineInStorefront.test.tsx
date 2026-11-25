@@ -392,7 +392,7 @@ describe("Dine-In Storefront Specification", () => {
       await waitFor(() => expect(screen.getByRole("button", { name: "Add More Items" })).toBeTruthy())
       fireEvent.click(screen.getByRole("button", { name: "Add More Items" }))
       await waitFor(() => expect(screen.getByText("Classic Burger")).toBeTruthy())
-      expect(screen.getAllByText(/DINE-IN.*TABLE 07/i).length).toBeGreaterThan(0)
+      expect(screen.getAllByText(/Dine-in.*Table 07/i).length).toBeGreaterThan(0)
       expect(window.location.search).toBe("?table=07&visit=1")
       fireEvent.click(screen.getByRole("button", { name: "Add Classic Burger to cart" }))
       fireEvent.click(screen.getByRole("button", { name: "Proceed to Checkout" }))
@@ -632,7 +632,7 @@ describe("Dine-In Storefront Specification", () => {
 
       // Wait for table banner to appear
       await waitFor(() => {
-        expect(screen.getAllByText(/DINE-IN • TABLE 07/i).length).toBeGreaterThan(0)
+        expect(screen.getAllByText(/Dine-in.*Table 07/i).length).toBeGreaterThan(0)
       })
 
       // Menu is rendered
@@ -672,7 +672,7 @@ describe("Dine-In Storefront Specification", () => {
       render(<App />)
 
       await waitFor(() => {
-        expect(screen.getAllByText(/DINE-IN • TABLE 09/i).length).toBeGreaterThan(0)
+        expect(screen.getAllByText(/Dine-in.*Table 09/i).length).toBeGreaterThan(0)
       })
 
       expect(resolveHeader !== undefined).toBe(true)

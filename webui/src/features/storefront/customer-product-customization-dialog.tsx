@@ -1,12 +1,11 @@
 import { useId, useMemo, useRef, useState } from "react"
-import { ShoppingBasketIcon, XIcon } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
 import { MAX_QUANTITY_PER_LINE } from "@/lib/storefrontLimits"
 import { ChoiceGroup } from "@/components/ui/choice-group"
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from "@/components/ui/dialog"
+import { DialogDescription, DialogTitle } from "@/components/ui/dialog"
 import { Stepper } from "@/components/ui/stepper"
-import { DishImage } from "@/components/dish-image"
+import { CHOICE_CARD_CLASSES, ItemDialogFrame, NOTE_BOX_CLASSES, PINNED_BUTTON_CLASSES } from "@/features/storefront/item-dialog-frame"
 import { cn } from "@/lib/utils"
 
 type CustomizableProduct = {
@@ -153,135 +152,132 @@ export function CustomerProductCustomizationDialog({
     })
   }
 
-  const hasPhoto = typeof product.imageUrl === "string" && product.imageUrl.trim() !== ""
+  const addLabel = isAdding ? "Adding..." : `Add ${quantity} to order`
 
   return (
-    <Dialog onOpenChange={onOpenChange} open={open}>
-      <DialogContent className={cn("gap-0 p-0", className)} showCloseButton={false} size="lg">
-        <Button
-          aria-label="Close product options"
-          className="absolute right-1 top-1 z-20"
-          onClick={() => onOpenChange?.(false)}
-          size="icon"
-          type="button"
-          variant="ghost"
-        >
-          <XIcon className="size-5" />
-        </Button>
-
-        <div className="min-h-0 flex-1 overflow-y-auto">
-          {hasPhoto ? (
-            <DishImage alt={product.name} className="h-40 w-full object-cover" src={product.imageUrl} />
-          ) : null}
-
-          <div className="border-b border-line px-4 py-4 pr-14 sm:px-6">
-            <DialogTitle className="text-2xl font-bold leading-8 text-ink">{product.name}</DialogTitle>
-            {product.description ? (
-              <DialogDescription className="mt-1 text-base text-ink-muted">{product.description}</DialogDescription>
-            ) : (
-              <DialogDescription className="sr-only">Choose the options for {product.name}.</DialogDescription>
-            )}
-            <p className="mt-2 text-base font-bold tabular-nums text-ink">
-              {sizeOptions.length ? `From ${formatMoney(startingPrice, currencyLabel)}` : formatMoney(basePrice, currencyLabel)}
-            </p>
-          </div>
-
-          <div className="space-y-6 px-4 py-5 sm:px-6">
-            {sizeOptions.length ? (
-              <div ref={sizeRef}>
-                <ChoiceGroup
-                  error={triedToAdd && sizeMissing ? "Choose a size to add this to your cart." : null}
-                  hint="Pick one"
-                  legend="Choose your size"
-                  name={`${id}-size`}
-                  onChange={(next) => setSelectedSizeId(next[0] ?? "")}
-                  options={sizeOptions.map((option) => ({ value: option.id, label: option.name, price: formatMoney(option.price, currencyLabel) }))}
-                  required
-                  type="radio"
-                  value={selectedSizeId ? [selectedSizeId] : []}
-                />
-              </div>
-            ) : null}
-
-            {frequentlyBoughtTogether.length ? (
-              <div>
-                <ChoiceGroup
-                  hint="Optional"
-                  legend="Frequently bought together"
-                  name={`${id}-together`}
-                  onChange={setSelectedFrequentlyBoughtTogetherIds}
-                  options={visibleSuggestions.map((option) => ({ value: option.id, label: option.name, price: `+ ${formatMoney(option.price, currencyLabel)}` }))}
-                  type="checkbox"
-                  value={selectedFrequentlyBoughtTogetherIds}
-                />
-                {frequentlyBoughtTogether.length > 3 ? (
-                  <Button className="mt-1 -ml-4" onClick={() => setShowAllSuggestions((current) => !current)} type="button" variant="link">
-                    {showAllSuggestions ? "Show fewer" : `Show ${hiddenSuggestionCount} more`}
-                  </Button>
-                ) : null}
-              </div>
-            ) : null}
-
-            {extras.length ? (
-              <ChoiceGroup
-                hint={`Optional. Pick up to ${maxExtras} (${selectedExtraIds.length} chosen)`}
-                legend="Add extras"
-                maxSelected={maxExtras}
-                name={`${id}-extras`}
-                onChange={setSelectedExtraIds}
-                options={extras.map((option) => ({ value: option.id, label: option.name, price: `+ ${formatMoney(option.price, currencyLabel)}` }))}
-                type="checkbox"
-                value={selectedExtraIds}
-              />
-            ) : null}
-
-            <div>
-              <label className="text-base font-semibold text-ink" htmlFor={`${id}-instructions`}>
-                Special instructions
-              </label>
-              <textarea
-                aria-describedby={`${id}-instructions-help`}
-                className="mt-2 min-h-24 w-full resize-y rounded-control border border-line-strong bg-paper p-3.5 text-base text-ink placeholder:text-ink-subtle focus:border-accent focus:outline-2 focus:outline-accent/30"
-                id={`${id}-instructions`}
-                maxLength={200}
-                onChange={(event) => setSpecialInstructions(event.target.value)}
-                placeholder="For example, make it less spicy or no onions"
-                value={specialInstructions}
-              />
-              <div className="mt-1 flex items-start justify-between gap-4 text-sm text-ink-muted" id={`${id}-instructions-help`}>
-                <p>The restaurant may not be able to fulfil every request.</p>
-                <span className={cn("shrink-0 tabular-nums", specialInstructions.length >= 200 && "font-semibold text-danger")}>
-                  {specialInstructions.length}/200
-                </span>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        <DialogFooter className="flex-col items-stretch gap-2">
+    <ItemDialogFrame
+      className={className}
+      closeLabel="Close product options"
+      footer={
+        <>
           {sizeMissing && !triedToAdd ? (
-            <p className="text-sm font-medium text-warning" role="status">
+            <p className="text-center text-sm font-medium text-warning" role="status">
               Choose a size to add this to your cart.
             </p>
           ) : null}
-          <div className="flex items-center gap-3">
-            <Stepper label={product.name || "item"} max={isAdding ? quantity : MAX_QUANTITY_PER_LINE} min={isAdding ? quantity : 1} onChange={setQuantity} value={quantity} />
-            <Button
-              aria-disabled={orderingClosed || undefined}
-              className="min-w-0 flex-1 text-base"
-              disabled={isAdding || orderingClosed}
-              onClick={handleAddToCart}
-              title={orderingClosed ? closedTitle : undefined}
-              type="button"
-            >
-              <ShoppingBasketIcon aria-hidden="true" className="size-5 shrink-0" />
-              <span className="truncate">{isAdding ? "Adding..." : "Add to Cart"}</span>
-              <span className="shrink-0 font-bold tabular-nums">{formatMoney(totalPrice, currencyLabel)}</span>
-            </Button>
+          <Button
+            aria-disabled={orderingClosed || undefined}
+            className={PINNED_BUTTON_CLASSES}
+            disabled={isAdding || orderingClosed}
+            onClick={handleAddToCart}
+            title={orderingClosed ? closedTitle : undefined}
+            type="button"
+          >
+            <span className="truncate text-lg">{addLabel}</span>
+            <span aria-hidden="true">&bull;</span>
+            <span className="shrink-0 text-lg tabular-nums">{formatMoney(totalPrice, currencyLabel)}</span>
+          </Button>
+          {orderingClosed ? <p className="text-center text-sm text-ink-muted">{closedTitle}</p> : null}
+        </>
+      }
+      onOpenChange={onOpenChange}
+      open={open}
+      photoAlt={product.name}
+      photoUrl={product.imageUrl}
+    >
+      <DialogTitle className="text-3xl font-bold leading-tight text-ink sm:text-4xl">{product.name}</DialogTitle>
+      <p className="mt-1 text-xl font-semibold tabular-nums text-ink-muted">
+        {sizeOptions.length ? `From ${formatMoney(startingPrice, currencyLabel)}` : formatMoney(basePrice, currencyLabel)}
+      </p>
+      {product.description ? (
+        <DialogDescription className="mt-3 text-base leading-relaxed text-ink">{product.description}</DialogDescription>
+      ) : (
+        <DialogDescription className="sr-only">Choose the options for {product.name}.</DialogDescription>
+      )}
+
+      <div className="mt-8 flex flex-col gap-8">
+        {sizeOptions.length ? (
+          <div ref={sizeRef}>
+            <ChoiceGroup
+              error={triedToAdd && sizeMissing ? "Choose a size to add this to your cart." : null}
+              hint="Required. Pick one."
+              legend="Choose your size"
+              name={`${id}-size`}
+              onChange={(next) => setSelectedSizeId(next[0] ?? "")}
+              optionClassName={CHOICE_CARD_CLASSES}
+              options={sizeOptions.map((option) => ({ value: option.id, label: option.name, price: formatMoney(option.price, currencyLabel) }))}
+              required
+              type="radio"
+              value={selectedSizeId ? [selectedSizeId] : []}
+            />
           </div>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+        ) : null}
+
+        {frequentlyBoughtTogether.length ? (
+          <div>
+            <ChoiceGroup
+              hint="Optional"
+              legend="Frequently bought together"
+              name={`${id}-together`}
+              onChange={setSelectedFrequentlyBoughtTogetherIds}
+              optionClassName={CHOICE_CARD_CLASSES}
+              options={visibleSuggestions.map((option) => ({ value: option.id, label: option.name, price: `+ ${formatMoney(option.price, currencyLabel)}` }))}
+              type="checkbox"
+              value={selectedFrequentlyBoughtTogetherIds}
+            />
+            {frequentlyBoughtTogether.length > 3 ? (
+              <Button className="mt-1 -ml-4" onClick={() => setShowAllSuggestions((current) => !current)} type="button" variant="link">
+                {showAllSuggestions ? "Show fewer" : `Show ${hiddenSuggestionCount} more`}
+              </Button>
+            ) : null}
+          </div>
+        ) : null}
+
+        {extras.length ? (
+          <ChoiceGroup
+            hint={`Optional. Pick up to ${maxExtras} (${selectedExtraIds.length} chosen)`}
+            legend="Add extras"
+            maxSelected={maxExtras}
+            name={`${id}-extras`}
+            onChange={setSelectedExtraIds}
+            optionClassName={CHOICE_CARD_CLASSES}
+            options={extras.map((option) => ({ value: option.id, label: option.name, price: `+ ${formatMoney(option.price, currencyLabel)}` }))}
+            type="checkbox"
+            value={selectedExtraIds}
+          />
+        ) : null}
+
+        <div>
+          <label className="text-xl font-bold text-ink" htmlFor={`${id}-instructions`}>
+            Special instructions
+          </label>
+          <textarea
+            aria-describedby={`${id}-instructions-help`}
+            className={NOTE_BOX_CLASSES}
+            id={`${id}-instructions`}
+            maxLength={200}
+            onChange={(event) => setSpecialInstructions(event.target.value)}
+            placeholder="Add a note"
+            value={specialInstructions}
+          />
+          <div className="mt-2 flex items-start justify-between gap-4 text-sm text-ink-muted" id={`${id}-instructions-help`}>
+            <p>The restaurant may not be able to fulfil every request.</p>
+            <span className={cn("shrink-0 tabular-nums", specialInstructions.length >= 200 && "font-semibold text-danger")}>
+              {specialInstructions.length}/200
+            </span>
+          </div>
+        </div>
+
+        <Stepper
+          className="rounded-full border-0 bg-counter px-1"
+          label={product.name || "item"}
+          max={isAdding ? quantity : MAX_QUANTITY_PER_LINE}
+          min={isAdding ? quantity : 1}
+          onChange={setQuantity}
+          value={quantity}
+        />
+      </div>
+    </ItemDialogFrame>
   )
 }
 

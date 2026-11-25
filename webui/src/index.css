@@ -36,7 +36,7 @@
   --radius-control: 8px;
   --radius-surface: 12px;
   --shadow-raised: 0 1px 2px rgb(18 32 43 / 0.08), 0 4px 12px rgb(18 32 43 / 0.06);
-  --font-sans: "Public Sans", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-sans: "Poppins", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
 }
 
 /* Inline @theme: the colour utilities read the :root variables above (so they follow runtime theme changes). */
@@ -139,6 +139,65 @@
   to {
     opacity: 1;
   }
+}
+
+@keyframes drawer-in {
+  from {
+    transform: translateX(100%);
+  }
+  to {
+    transform: translateX(0);
+  }
+}
+
+@keyframes bar-in {
+  from {
+    opacity: 0;
+    transform: translateY(100%);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes pop {
+  0% {
+    transform: scale(0.6);
+  }
+  60% {
+    transform: scale(1.25);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+@keyframes page-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@utility animate-drawer-in {
+  animation: drawer-in 0.3s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@utility animate-bar-in {
+  animation: bar-in 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@utility animate-pop {
+  animation: pop 0.22s ease-out;
+}
+
+@utility animate-page-in {
+  animation: page-in 0.3s ease-out;
 }
 
 @keyframes spin-slow {

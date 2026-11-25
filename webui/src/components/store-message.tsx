@@ -1,6 +1,7 @@
 import { MapPinIcon, PhoneIcon } from "lucide-react"
 import type { ReactNode } from "react"
 
+import { BrandSpinner } from "@/components/brand-loader"
 import { buttonClasses } from "@/components/ui/button-classes"
 import { cn } from "@/lib/utils"
 
@@ -17,11 +18,12 @@ const dialable = (phone: string) => phone.replace(/[^\d+]/g, "")
  * What a customer sees while the menu loads. It says what is happening in plain words and never shows technical text
  * (no hostnames, no "tenant", no "route contract").
  */
-export function StorefrontLoading({ restaurantName }: { restaurantName?: string | null }) {
+export function StorefrontLoading({ restaurantName, logoUrl }: { restaurantName?: string | null; logoUrl?: string | null }) {
   const name = restaurantName?.trim()
   return (
-    <div className="flex min-h-svh flex-col items-center justify-center gap-4 bg-counter px-4 text-center" role="status">
-      <span aria-hidden="true" className="animate-spin-slow size-8 rounded-full border-[3px] border-line-strong border-t-accent" />
+    <div className="flex min-h-svh flex-col items-center justify-center gap-5 bg-counter px-4 text-center" role="status">
+      {/* The restaurant's own logo in the middle, with a ring turning around it. */}
+      <BrandSpinner logoUrl={logoUrl} name={name} />
       <p className="text-base font-semibold text-ink">{name ? `Opening ${name}` : "Opening the menu"}</p>
       <p className="text-sm text-ink-muted">This takes a moment.</p>
     </div>

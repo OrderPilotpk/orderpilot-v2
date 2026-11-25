@@ -36,15 +36,21 @@ describe("Menu: the phone cart is an editable cart, not the checkout form", () =
       />,
     )
     expect(screen.getByTestId("menu-view").className).not.toMatch(/\bhidden\b/)
+    // The cart is closed until it is opened from the pinned "View cart" bar, which shows the count and the subtotal.
+    expect(screen.getByTestId("cart-view").className).toMatch(/\bhidden\b/)
+    const viewCart = screen.getByRole("button", { name: /^View cart \(2\)/ })
+    expect(viewCart.textContent).toContain("1,300")
 
-    fireEvent.click(screen.getByRole("button", { name: /^Cart/ }))
+    fireEvent.click(viewCart)
 
     // Nothing navigated: the checkout form was not opened and the app was not told to leave the page.
     expect(onCheckout).not.toHaveBeenCalled()
     expect(onMobileTabChange).not.toHaveBeenCalledWith("cart")
-    // The menu is swapped for the cart, which can be edited.
-    expect(screen.getByTestId("menu-view").className).toMatch(/\bhidden\b/)
+    // The cart opens as a sheet over the menu, which stays where it was, and it can be edited.
+    expect(screen.getByTestId("menu-view").className).not.toMatch(/\bhidden\b/)
     expect(screen.getByTestId("cart-view").className).not.toMatch(/\bhidden\b/)
+    expect(screen.getByRole("dialog", { name: "Cart" })).toBeTruthy()
+    expect(screen.queryByTestId("view-cart-bar")).toBeNull()
     fireEvent.click(screen.getByRole("button", { name: "Increase Classic Burger" }))
     expect(onCartItemQuantityChange).toHaveBeenCalledWith(line, 3)
     expect(screen.getByLabelText("Remove Classic Burger from cart")).toBeTruthy()
@@ -55,7 +61,8 @@ describe("Menu: the phone cart is an editable cart, not the checkout form", () =
 
     // And the way back to the menu works.
     fireEvent.click(screen.getByRole("button", { name: /Back to the menu/ }))
-    expect(screen.getByTestId("menu-view").className).not.toMatch(/\bhidden\b/)
+    expect(screen.getByTestId("cart-view").className).toMatch(/\bhidden\b/)
+    expect(screen.getByTestId("view-cart-bar")).toBeTruthy()
     expect(onMobileTabChange).toHaveBeenCalledWith("menu")
   })
 })
@@ -88,7 +95,7 @@ describe("Checkout", () => {
     expect(screen.queryByLabelText(/delivery address/i)).toBeNull()
     expect(screen.queryByPlaceholderText("Street, Sector, Apartment/House No.")).toBeNull()
     expect(screen.queryByText("Delivery Fee")).toBeNull()
-    expect(screen.getByRole("heading", { name: "Pick-up" })).toBeTruthy()
+    expect(screen.getByRole("heading", { name: "Pickup Details" })).toBeTruthy()
     expect(screen.getByText(/Pickup at the restaurant counter/)).toBeTruthy()
   })
 
@@ -139,21 +146,21 @@ describe("Item sheet", () => {
     expect(screen.getByRole("checkbox", { name: /Extra cheese/ })).toBeTruthy()
     expect(screen.getByRole("button", { name: "Close product options" })).toBeTruthy()
     expect(screen.getByRole("button", { name: "Decrease Zinger Burger" })).toBeTruthy()
-    expect(screen.getByRole("button", { name: /Add to Cart/ })).toBeTruthy()
+    expect(screen.getByRole("button", { name: /Add [0-9]+ to order/ })).toBeTruthy()
   })
 
   it("explains a missing required size instead of adding, then adds with the chosen size and live total", () => {
     const onAddToCart = vi.fn()
     render(<CustomerProductCustomizationDialog {...props} onAddToCart={onAddToCart} />)
     expect(screen.getByText("Choose a size to add this to your cart.")).toBeTruthy()
-    fireEvent.click(screen.getByRole("button", { name: /Add to Cart/ }))
+    fireEvent.click(screen.getByRole("button", { name: /Add [0-9]+ to order/ }))
     expect(onAddToCart).not.toHaveBeenCalled()
     expect(screen.getByRole("alert").textContent).toMatch(/Choose a size/)
 
     fireEvent.click(screen.getByRole("radio", { name: /Double/ }))
     fireEvent.click(screen.getByRole("checkbox", { name: /Extra cheese/ }))
-    expect(screen.getByRole("button", { name: /Add to Cart/ }).textContent).toContain("Rs. 840")
-    fireEvent.click(screen.getByRole("button", { name: /Add to Cart/ }))
+    expect(screen.getByRole("button", { name: /Add [0-9]+ to order/ }).textContent).toContain("Rs. 840")
+    fireEvent.click(screen.getByRole("button", { name: /Add [0-9]+ to order/ }))
     expect(onAddToCart).toHaveBeenCalledWith(expect.objectContaining({ sizeId: "s2", extraIds: ["e1"], unitPrice: 840, totalPrice: 840 }))
   })
 })
@@ -190,8 +197,8 @@ describe("Themes reach every page", () => {
 
   it("a restaurant theme changes the variables the pages read (and a pale accent is darkened to stay readable)", () => {
     const root = document.createElement("div")
-    applyTheme({ accent: "#fde047", font: "public-sans", corners: "sharp" }, root)
-    const vars = deriveThemeVars({ accent: "#fde047", font: "public-sans", corners: "sharp" })
+    applyTheme({ accent: "#fde047", font: "poppins", corners: "sharp" }, root)
+    const vars = deriveThemeVars({ accent: "#fde047", font: "poppins", corners: "sharp" })
     expect(root.style.getPropertyValue("--accent")).toBe(vars["--accent"])
     expect(root.style.getPropertyValue("--accent")).not.toBe("#fde047")
     expect(root.style.getPropertyValue("--radius-control")).toBe("4px")

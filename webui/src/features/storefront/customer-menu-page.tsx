@@ -1,15 +1,17 @@
 import { useEffect, useMemo, useRef, useState } from "react"
 import {
+  ChevronDownIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
+  ClockIcon,
+  ReceiptTextIcon,
   MapPinIcon,
-  MenuIcon,
+  MinusIcon,
   PhoneIcon,
   PlusIcon,
   SearchIcon,
   ShoppingBasketIcon,
   StarIcon,
-  TagIcon,
   Trash2Icon,
   UtensilsCrossedIcon,
   XIcon,
@@ -23,6 +25,7 @@ import { Stepper } from "@/components/ui/stepper"
 import { DishImage, RestaurantLogo } from "@/components/dish-image"
 import { cn } from "@/lib/utils"
 import { onlineOrderingPausedMessage, type OnlineOrdering } from "@/lib/onlineOrdering"
+import type { StorefrontDeliveryZone } from "@/lib/api"
 
 type FulfillmentMode = "delivery" | "pickup" | "dine_in"
 type MobileMenuTab = "menu" | "deals" | "cart"
@@ -30,6 +33,11 @@ type MobileMenuTab = "menu" | "deals" | "cart"
 type RestaurantSummary = {
   name: string
   imageUrl?: string | null
+  /**
+   * A wide cover photo for the top of the menu (the restaurant's banner). The API falls back to the logo when there is no
+   * banner: a logo stretched across the top looks wrong, so it is only used when it is a different picture from the logo.
+   */
+  heroImageUrl?: string | null
   address: string
   phone: string
   rating?: number | null
@@ -118,6 +126,13 @@ type CustomerMenuPageProps = {
   onCheckout?: () => void
   /** Shown as a "Track my last order" link when set. */
   onTrackLastOrder?: () => void
+  /** A table guest's orders that are still going: shown as an "orders in progress" card with a View all button. */
+  ordersInProgress?: { count: number; summary: string }
+  onViewOrders?: () => void
+  /** The areas the restaurant delivers to. With them, choosing Delivery asks for the area and shows its fee straight away. */
+  deliveryZones?: StorefrontDeliveryZone[]
+  deliveryArea?: string
+  onDeliveryAreaChange?: (name: string) => void
   onMobileTabChange?: (tab: MobileMenuTab) => void
   className?: string
 }
@@ -137,8 +152,10 @@ function formatMoney(amount: number, currencyLabel: string) {
 function ProductRow({
   product,
   currencyLabel,
+  quantityInCart = 0,
   onSelect,
   onAdd,
+  onDecrease,
   orderingClosed = false,
   closedTitle = CLOSED_TITLE,
 }: {
@@ -146,17 +163,21 @@ function ProductRow({
   closedTitle?: string
   product: MenuProduct
   currencyLabel: string
+  /** How many of this dish are already in the cart: shown on the add button in place of the plus. */
+  quantityInCart?: number
   onSelect?: (product: MenuProduct) => void
   onAdd?: (product: MenuProduct) => void
+  /** One fewer of this dish (the trash / minus on the pill). */
+  onDecrease?: (product: MenuProduct) => void
 }) {
   const hasPhoto = typeof product.imageUrl === "string" && product.imageUrl.trim() !== ""
   return (
     <li
-      className="flex cursor-pointer items-start gap-3 py-4 first:pt-0 last:pb-0"
+      className="flex cursor-pointer items-start gap-4 py-5 first:pt-1 last:pb-1 lg:items-stretch lg:gap-0 lg:overflow-hidden lg:rounded-surface lg:border lg:border-line lg:bg-paper lg:py-0 lg:transition-colors lg:first:pt-0 lg:last:pb-0 lg:hover:border-line-strong"
       data-testid="product-row"
       onClick={() => onSelect?.(product)}
     >
-      <div className="min-w-0 flex-1">
+      <div className="min-w-0 flex-1 lg:p-4">
         <button
           className="block w-full min-w-0 text-left"
           onClick={(event) => {
@@ -177,23 +198,54 @@ function ProductRow({
           {formatMoney(product.price, currencyLabel)}
         </p>
       </div>
-      <div className="flex shrink-0 flex-col items-end gap-2">
-        {hasPhoto ? <DishImage alt={product.name} className="size-20 rounded-control object-cover" src={product.imageUrl} /> : null}
-        <Button
-          aria-disabled={orderingClosed || undefined}
-          aria-label={`Add ${product.name} to cart`}
-          disabled={orderingClosed}
-          onClick={(event) => {
-            event.stopPropagation()
-            onAdd?.(product)
-          }}
-          size="icon"
-          title={orderingClosed ? closedTitle : undefined}
-          type="button"
-          variant="secondary"
+      <div className={cn("relative shrink-0 lg:min-h-32 lg:w-40 lg:p-0", hasPhoto ? "pb-5 pr-2" : "lg:bg-counter")}>
+        {hasPhoto ? <DishImage alt={product.name} className="size-24 rounded-surface object-cover lg:absolute lg:inset-0 lg:size-full lg:rounded-none" src={product.imageUrl} /> : null}
+        {/* The add button sits on the photo's corner (or alone when there is no photo). With dishes already in the cart it shows how many. */}
+        {/* With the dish in the cart this is one pill: [trash or minus] [how many] [plus]. */}
+        <div
+          className={cn(
+            "inline-flex h-11 items-center rounded-full border border-line-strong bg-paper text-ink shadow-raised",
+            hasPhoto && "absolute bottom-0 right-0",
+            "lg:absolute lg:bottom-3 lg:right-3",
+          )}
         >
-          <PlusIcon className="size-5 text-accent" />
-        </Button>
+          {quantityInCart > 0 ? (
+            <button
+              aria-label={`Remove one ${product.name}`}
+              className="inline-flex size-11 items-center justify-center rounded-full transition-all hover:bg-counter focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent active:scale-90"
+              onClick={(event) => {
+                event.stopPropagation()
+                onDecrease?.(product)
+              }}
+              type="button"
+            >
+              {quantityInCart === 1 ? <Trash2Icon aria-hidden="true" className="size-5" /> : <MinusIcon aria-hidden="true" className="size-5" />}
+            </button>
+          ) : null}
+          <button
+            aria-disabled={orderingClosed || undefined}
+            aria-label={`Add ${product.name} to cart`}
+            className={cn(
+              "inline-flex h-11 items-center justify-center rounded-full transition-all hover:bg-counter focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent active:scale-90 disabled:pointer-events-none disabled:opacity-50",
+              quantityInCart > 0 ? "gap-2 pl-1 pr-3" : "size-11",
+            )}
+            disabled={orderingClosed}
+            onClick={(event) => {
+              event.stopPropagation()
+              onAdd?.(product)
+            }}
+            title={orderingClosed ? closedTitle : undefined}
+            type="button"
+          >
+            {quantityInCart > 0 ? (
+              <span aria-hidden="true" className="animate-pop min-w-4 text-center text-base font-bold tabular-nums" data-testid="in-cart-count" key={quantityInCart}>
+                {quantityInCart > 99 ? "99+" : quantityInCart}
+              </span>
+            ) : null}
+            <PlusIcon aria-hidden="true" className="size-5" />
+          </button>
+        </div>
+        {quantityInCart > 0 ? <span className="sr-only">{quantityInCart} in your cart</span> : null}
       </div>
     </li>
   )
@@ -205,7 +257,6 @@ function CartSummary({
   currencyLabel,
   tax,
   fulfillmentMode,
-  onFulfillmentModeChange,
   onCartItemRemove,
   onCartItemQuantityChange,
   onCheckout,
@@ -213,9 +264,17 @@ function CartSummary({
   tableNumber,
   orderingClosed = false,
   closedTitle = CLOSED_TITLE,
+  suggestions = [],
+  onAddSuggestion,
+  deliveryFeeAmount = null,
 }: {
+  /** The fee of the delivery area the customer chose, when there is one. */
+  deliveryFeeAmount?: number | null
   orderingClosed?: boolean
   closedTitle?: string
+  /** Dishes to offer under the cart ("Complete your meal"). Only passed while the cart is open. */
+  suggestions?: MenuProduct[]
+  onAddSuggestion?: (product: MenuProduct) => void
 } & Pick<
   CustomerMenuPageProps,
   | "restaurant"
@@ -223,7 +282,6 @@ function CartSummary({
   | "currencyLabel"
   | "tax"
   | "fulfillmentMode"
-  | "onFulfillmentModeChange"
   | "onCartItemRemove"
   | "onCartItemQuantityChange"
   | "onCheckout"
@@ -235,57 +293,39 @@ function CartSummary({
   const mode = fulfillmentMode ?? "delivery"
   const isDineInActive = Boolean(isDineIn || mode === "dine_in")
   const subtotal = items.reduce((total, item) => total + item.price * item.quantity, 0)
-  const total = subtotal + (tax ?? 0)
+  const areaFee = mode === "delivery" && !isDineInActive && typeof deliveryFeeAmount === "number" ? deliveryFeeAmount : null
+  const total = subtotal + (areaFee ?? 0) + (tax ?? 0)
 
   const deliveryEnabled = restaurant.deliveryEnabled ?? true
   const takeawayEnabled = restaurant.takeawayEnabled ?? true
   const isBothChannelsDisabled = !isDineInActive && !deliveryEnabled && !takeawayEnabled
 
   return (
-    <section aria-label="Your cart" className="overflow-hidden rounded-surface border border-line bg-paper">
-      <div className="border-b border-line p-4">
-        <h2 className="mb-3 text-lg font-semibold text-ink">Your order</h2>
+    <section aria-label="Your cart" className="flex flex-1 flex-col bg-paper">
+      <div className="px-4 pb-4">
+        <h2 className="text-2xl font-bold tracking-tight text-ink">{restaurant.name}</h2>
+        <p className="mt-0.5 text-sm text-ink-muted">Your order</p>
         {isDineInActive ? (
-          <div className="flex items-center justify-between gap-2 rounded-control bg-accent-soft px-3.5 py-2.5 text-sm font-semibold text-accent">
+          <div className="mt-3 flex items-center justify-between gap-2 rounded-control bg-accent-soft px-3.5 py-2.5 text-sm font-semibold text-accent">
             <span className="flex items-center gap-2">
               <UtensilsCrossedIcon aria-hidden="true" className="size-4" />
               <span>Dine-In • Table {tableNumber || ""}</span>
             </span>
             <span className="text-sm font-medium text-ink-muted">Serving at table</span>
           </div>
-        ) : isBothChannelsDisabled ? (
-          <Notice tone="warning">Online delivery and pickup ordering is currently unavailable for this restaurant.</Notice>
-        ) : (
-          <div className="grid grid-cols-2 gap-1 rounded-control border border-line bg-counter p-1" role="group" aria-label="How you want your order">
-            {(["delivery", "pickup"] as const).map((modeOption) => {
-              const isDisabled = (modeOption === "delivery" && !deliveryEnabled) || (modeOption === "pickup" && !takeawayEnabled)
-              const selected = mode === modeOption && !isDisabled
-              return (
-                <button
-                  aria-pressed={selected}
-                  className={cn(
-                    "min-h-11 rounded-control px-2 text-sm font-semibold transition-colors",
-                    selected ? "bg-paper text-accent ring-1 ring-accent" : "text-ink-muted hover:bg-paper",
-                    isDisabled && "pointer-events-none opacity-50",
-                  )}
-                  disabled={isDisabled}
-                  key={modeOption}
-                  onClick={() => !isDisabled && onFulfillmentModeChange?.(modeOption)}
-                  type="button"
-                >
-                  {modeOption === "delivery" ? (deliveryEnabled ? "Delivery" : "Delivery Disabled") : takeawayEnabled ? "Pick-up" : "Pick-up Disabled"}
-                </button>
-              )
-            })}
-          </div>
+        ) : isBothChannelsDisabled ? null : (
+          <p className="mt-3 text-sm font-semibold text-ink" data-testid="cart-order-type">
+            {mode === "pickup" ? `Pick-up from ${restaurant.name}` : "Delivery to your address"}
+          </p>
         )}
       </div>
 
-      <div className="p-4">
+      <div className="flex-1 border-t border-line p-4">
         {items.length ? (
           <ul className="divide-y divide-line">
             {items.map((item) => (
               <li className="flex items-start gap-3 py-3 first:pt-0 last:pb-0" key={item.id}>
+                {item.imageUrl ? <DishImage alt="" className="size-16 shrink-0 rounded-control object-cover" src={item.imageUrl} /> : null}
                 <div className="min-w-0 flex-1">
                   <h3 className="text-base font-semibold text-ink">{item.name}</h3>
                   {item.details ? <p className="line-clamp-2 text-sm text-ink-muted">{item.details}</p> : null}
@@ -318,9 +358,39 @@ function CartSummary({
             <p className="text-sm text-ink-muted">Add a dish from the menu and it will appear here.</p>
           </div>
         )}
+
+        {items.length && suggestions.length && !orderingClosed ? (
+          <div className="mt-6" data-testid="complete-your-meal">
+            <h3 className="text-lg font-bold text-ink">Complete your meal</h3>
+            <ul className="mt-3 space-y-3">
+              {suggestions.map((product) => {
+                const hasPhoto = typeof product.imageUrl === "string" && product.imageUrl.trim() !== ""
+                return (
+                  <li className="relative flex min-h-24 overflow-hidden rounded-surface border border-line bg-paper" key={product.id}>
+                    <div className="min-w-0 flex-1 p-3">
+                      <p className="text-base font-medium text-ink">{product.name}</p>
+                      <p className="mt-0.5 text-sm tabular-nums text-ink-muted">{formatMoney(product.price, currency)}</p>
+                    </div>
+                    <div className={cn("relative w-28 shrink-0", hasPhoto ? "" : "bg-counter")}>
+                      {hasPhoto ? <DishImage alt="" className="absolute inset-0 size-full object-cover" src={product.imageUrl} /> : null}
+                      <button
+                        aria-label={`Add ${product.name} to your meal`}
+                        className="absolute bottom-2 right-2 inline-flex size-11 items-center justify-center rounded-full bg-paper text-ink shadow-raised transition-colors hover:bg-counter focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                        onClick={() => onAddSuggestion?.(product)}
+                        type="button"
+                      >
+                        <PlusIcon aria-hidden="true" className="size-5" />
+                      </button>
+                    </div>
+                  </li>
+                )
+              })}
+            </ul>
+          </div>
+        ) : null}
       </div>
 
-      <div className="space-y-3 border-t border-line bg-counter p-4 max-lg:sticky max-lg:bottom-14">
+      <div className="sticky bottom-0 space-y-3 border-t border-line bg-paper p-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
         <dl className="space-y-1.5 text-sm">
           <div className="flex justify-between gap-3">
             <dt className="text-ink-muted">Subtotal</dt>
@@ -328,7 +398,7 @@ function CartSummary({
           </div>
           <div className="flex justify-between gap-3">
             <dt className="text-ink-muted">{isDineInActive ? "Dine-In" : mode === "pickup" ? "Pickup" : "Delivery"}</dt>
-            <dd className="font-semibold text-ink">{isDineInActive || mode === "pickup" ? "Included" : "Calculated at checkout"}</dd>
+            <dd className="font-semibold tabular-nums text-ink">{isDineInActive || mode === "pickup" ? "Included" : areaFee !== null ? (areaFee > 0 ? formatMoney(areaFee, currency) : "Free") : "Calculated at checkout"}</dd>
           </div>
           {tax ? (
             <div className="flex justify-between gap-3">
@@ -338,12 +408,12 @@ function CartSummary({
           ) : null}
         </dl>
         <div className="flex items-baseline justify-between gap-3 border-t border-line pt-3">
-          <span className="text-base text-ink-muted">{mode === "delivery" && !isDineInActive ? "Subtotal before delivery" : "Total"}</span>
+          <span className="text-base text-ink-muted">{mode === "delivery" && !isDineInActive && areaFee === null ? "Subtotal before delivery" : "Total"}</span>
           <span className="text-xl font-bold tabular-nums text-ink">{formatMoney(total, currency)}</span>
         </div>
         <Button
           aria-disabled={orderingClosed || undefined}
-          className="w-full text-base"
+          className="h-12 w-full bg-ink text-base text-paper hover:bg-ink/90"
           disabled={!items.length || isBothChannelsDisabled || orderingClosed}
           onClick={onCheckout}
           title={orderingClosed ? closedTitle : undefined}
@@ -354,6 +424,131 @@ function CartSummary({
         </Button>
       </div>
     </section>
+  )
+}
+
+/**
+ * The wide banner at the top: the restaurant's cover and the photos of its dishes, sliding one after another. It stops
+ * while a finger or the pointer is on it, and does not move at all for people who asked their device for less motion.
+ */
+function CoverCarousel({ slides }: { slides: string[] }) {
+  const [index, setIndex] = useState(0)
+  const [paused, setPaused] = useState(false)
+  const count = slides.length
+  const current = count ? index % count : 0
+
+  useEffect(() => {
+    if (count < 2 || paused) return
+    const reduced = typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches
+    if (reduced) return
+    const timer = window.setInterval(() => setIndex((value) => value + 1), 4500)
+
+    return () => window.clearInterval(timer)
+  }, [count, paused])
+
+  return (
+    <div
+      className="group relative h-36 w-full overflow-hidden rounded-surface bg-accent-soft sm:h-52 lg:h-72"
+      data-testid="menu-cover"
+      onBlur={() => setPaused(false)}
+      onFocus={() => setPaused(true)}
+      onPointerEnter={() => setPaused(true)}
+      onPointerLeave={() => setPaused(false)}
+    >
+      {count ? (
+        <div className="flex size-full transition-transform duration-700 ease-out" style={{ transform: `translateX(-${current * 100}%)` }}>
+          {slides.map((url) => (
+            <div className="size-full shrink-0 basis-full" key={url}>
+              <img alt="" className="size-full object-cover" draggable={false} src={url} />
+            </div>
+          ))}
+        </div>
+      ) : null}
+      {count > 1 ? (
+        <>
+          <button
+            aria-label="Previous photo"
+            className="absolute left-3 top-1/2 inline-flex size-11 -translate-y-1/2 items-center justify-center rounded-full bg-paper/90 text-ink shadow-raised transition-all hover:bg-paper focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent active:scale-90 max-sm:hidden"
+            onClick={() => setIndex((value) => (value % count) + count - 1)}
+            type="button"
+          >
+            <ChevronLeftIcon aria-hidden="true" className="size-5" />
+          </button>
+          <button
+            aria-label="Next photo"
+            className="absolute right-3 top-1/2 inline-flex size-11 -translate-y-1/2 items-center justify-center rounded-full bg-paper/90 text-ink shadow-raised transition-all hover:bg-paper focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent active:scale-90 max-sm:hidden"
+            onClick={() => setIndex((value) => value + 1)}
+            type="button"
+          >
+            <ChevronRightIcon aria-hidden="true" className="size-5" />
+          </button>
+          <div aria-hidden="true" className="absolute inset-x-0 bottom-3 flex justify-center gap-1.5">
+            {slides.map((url, position) => (
+              <span className={cn("h-1.5 rounded-full bg-paper transition-all", position === current ? "w-5" : "w-1.5 opacity-60")} key={url} />
+            ))}
+          </div>
+        </>
+      ) : null}
+    </div>
+  )
+}
+
+/**
+ * How the customer wants the order: one choice, made once, at the top of the menu. Everything after it (delivery fee, address,
+ * times) follows from it. A table guest sees where they sit instead, and a closed channel is shown but cannot be picked.
+ */
+function OrderTypeSwitch({
+  restaurant,
+  mode,
+  isDineIn,
+  tableNumber,
+  onChange,
+}: {
+  restaurant: RestaurantSummary
+  mode: FulfillmentMode
+  isDineIn: boolean
+  tableNumber?: string | null
+  onChange?: (mode: FulfillmentMode) => void
+}) {
+  const deliveryEnabled = restaurant.deliveryEnabled ?? true
+  const takeawayEnabled = restaurant.takeawayEnabled ?? true
+
+  if (isDineIn || mode === "dine_in") {
+    return (
+      <div className="flex items-center gap-2 rounded-surface bg-accent-soft px-4 py-3 text-sm font-semibold text-accent" data-testid="order-type-dine-in">
+        <UtensilsCrossedIcon aria-hidden="true" className="size-4" />
+        Dine-in{tableNumber ? ` · Table ${tableNumber}` : ""}
+      </div>
+    )
+  }
+
+  if (!deliveryEnabled && !takeawayEnabled) {
+    return <Notice tone="warning">Online delivery and pickup ordering is currently unavailable for this restaurant.</Notice>
+  }
+
+  return (
+    <div className="grid grid-cols-2 gap-1 rounded-surface bg-line/60 p-1" role="group" aria-label="How you want your order">
+      {(["pickup", "delivery"] as const).map((modeOption) => {
+        const isDisabled = (modeOption === "delivery" && !deliveryEnabled) || (modeOption === "pickup" && !takeawayEnabled)
+        const selected = mode === modeOption && !isDisabled
+        return (
+          <button
+            aria-pressed={selected}
+            className={cn(
+              "min-h-11 rounded-control px-2 text-base font-semibold transition-colors",
+              selected ? "bg-ink text-paper" : "text-ink-muted hover:bg-paper",
+              isDisabled && "pointer-events-none opacity-50",
+            )}
+            disabled={isDisabled}
+            key={modeOption}
+            onClick={() => !isDisabled && onChange?.(modeOption)}
+            type="button"
+          >
+            {modeOption === "delivery" ? (deliveryEnabled ? "Delivery" : "Delivery Disabled") : takeawayEnabled ? "Pick-up" : "Pick-up Disabled"}
+          </button>
+        )
+      })}
+    </div>
   )
 }
 
@@ -377,6 +572,11 @@ export function CustomerMenuPage({
   onCartItemQuantityChange,
   onCheckout,
   onTrackLastOrder,
+  ordersInProgress,
+  onViewOrders,
+  deliveryZones,
+  deliveryArea = "",
+  onDeliveryAreaChange,
   onMobileTabChange,
   className,
 }: CustomerMenuPageProps) {
@@ -390,6 +590,8 @@ export function CustomerMenuPage({
   const [searchQuery, setSearchQuery] = useState("")
   // On a phone the cart is a view of this page (never a jump to the checkout form): the person can change quantities first.
   const [cartOpen, setCartOpen] = useState(activeMobileTab === "cart")
+  // The "Order details" window (opened from the pill at the top): how the order is received, and where from.
+  const [detailsOpen, setDetailsOpen] = useState(false)
   // Categories with no dishes are not shown (no empty chips, no empty sections).
   const menuCategories = useMemo(
     () =>
@@ -478,6 +680,65 @@ export function CustomerMenuPage({
   }, [dealCount])
 
   const cartItemCount = cartItems.reduce((total, item) => total + item.quantity, 0)
+  const cartSubtotal = cartItems.reduce((total, item) => total + item.price * item.quantity, 0)
+  // How many of each dish are in the cart, so the dish row can show a count instead of a plus.
+  const quantityByProduct = useMemo(() => {
+    const counts = new Map<string, number>()
+    for (const item of cartItems) counts.set(item.productId, (counts.get(item.productId) ?? 0) + item.quantity)
+
+    return counts
+  }, [cartItems])
+
+  // On a phone the open cart covers the screen as a sheet: the page behind it must not scroll, and Escape closes it.
+  useEffect(() => {
+    if (!cartOpen) return
+
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setCartOpen(false)
+    }
+    const previousOverflow = document.body.style.overflow
+    document.body.style.overflow = "hidden"
+    window.addEventListener("keydown", onKeyDown)
+
+    return () => {
+      document.body.style.overflow = previousOverflow
+      window.removeEventListener("keydown", onKeyDown)
+    }
+  }, [cartOpen])
+
+  useEffect(() => {
+    if (!detailsOpen) return
+
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setDetailsOpen(false)
+    }
+    const previousOverflow = document.body.style.overflow
+    document.body.style.overflow = "hidden"
+    window.addEventListener("keydown", onKeyDown)
+
+    return () => {
+      document.body.style.overflow = previousOverflow
+      window.removeEventListener("keydown", onKeyDown)
+    }
+  }, [detailsOpen])
+
+  // "Complete your meal": a few dishes that are not in the cart yet (shown only while the cart is open).
+  const suggestions = useMemo(
+    () => (cartOpen ? products.filter((product) => !quantityByProduct.has(product.id) && !product.variants?.length).slice(0, 3) : []),
+    [cartOpen, products, quantityByProduct],
+  )
+
+  // The minus / trash on a dish's pill. A dish that is in the cart as several lines (two sizes, say) is edited in the cart.
+  function decreaseProduct(product: MenuProduct) {
+    const lines = cartItems.filter((item) => item.productId === product.id)
+    if (lines.length !== 1) {
+      setCartOpen(true)
+      return
+    }
+    const [line] = lines
+    if (line.quantity > 1) onCartItemQuantityChange?.(line, line.quantity - 1)
+    else onCartItemRemove?.(line)
+  }
 
   function selectCategory(categoryId: string) {
     setActiveCategoryId(categoryId)
@@ -511,8 +772,33 @@ export function CustomerMenuPage({
     }
   }
 
+  const coverUrl = restaurant.heroImageUrl && restaurant.heroImageUrl !== restaurant.imageUrl ? restaurant.heroImageUrl : null
+  // The banner slides: the restaurant's own cover first, then the photos of its dishes.
+  const coverSlides = useMemo(() => {
+    const photos = products.map((product) => product.imageUrl?.trim() ?? "").filter(Boolean)
+
+    return [...new Set([...(coverUrl ? [coverUrl] : []), ...photos])].slice(0, 6)
+  }, [coverUrl, products])
   const deliveryOn = restaurant.deliveryEnabled ?? true
   const pickupOn = restaurant.takeawayEnabled ?? true
+  const dineInActive = Boolean(isDineIn) || fulfillmentMode === "dine_in"
+  const zones = deliveryZones ?? []
+  const selectedZone = zones.find((zone) => zone.name === deliveryArea) ?? null
+  const orderTypeText = dineInActive
+    ? tableNumber ? `Table ${tableNumber}` : "Dine-in"
+    : fulfillmentMode === "pickup"
+      ? `Pick-up from ${restaurant.name}`
+      : selectedZone
+        ? `Delivery to ${selectedZone.name}`
+        : zones.length
+          ? "Choose delivery area"
+          : `Delivery from ${restaurant.name}`
+
+  // Choosing Delivery when the restaurant has delivery areas: ask for the area right away (in the Order details window).
+  function changeMode(mode: FulfillmentMode) {
+    onFulfillmentModeChange?.(mode)
+    if (mode === "delivery" && zones.length > 0 && !selectedZone) setDetailsOpen(true)
+  }
   const serviceLine = [
     deliveryOn ? (typeof restaurant.deliveryFee === "number" ? `Delivery ${formatMoney(restaurant.deliveryFee, currencyLabel)}` : "Delivery") : null,
     pickupOn ? "Pick-up" : null,
@@ -521,28 +807,63 @@ export function CustomerMenuPage({
     .join(" · ")
 
   return (
-    <div className={cn("min-h-svh bg-counter pb-20 text-ink md:pb-0", className)}>
-      <main className="mx-auto w-full max-w-[1100px] px-4 pb-6 pt-4 lg:pt-6">
+    <div className={cn("animate-page-in min-h-svh bg-counter pb-24 text-ink lg:pb-0", className)}>
+      <main className="mx-auto w-full max-w-[1200px] px-4 pb-6 pt-4 lg:pt-6">
         {orderingClosed ? (
           <div className="mb-4" data-testid={pausedMessage ? "online-ordering-paused" : undefined}>
             <Notice tone="warning">{pausedMessage ?? CLOSED_BANNER}</Notice>
           </div>
         ) : null}
 
-        <header className="mb-4 flex items-start gap-3 border-b border-line pb-4">
-          <RestaurantLogo className="size-16 shrink-0 rounded-surface object-cover" name={restaurant.name} src={restaurant.imageUrl} />
-          <div className="min-w-0 flex-1">
+        <div className="mb-4 flex items-center justify-between gap-3" data-testid="menu-topbar">
+          <div className="flex min-w-0 items-center gap-3">
+            <RestaurantLogo className="size-11 shrink-0 rounded-full object-cover" name={restaurant.name} src={restaurant.imageUrl} />
+            <button
+              aria-haspopup="dialog"
+              aria-label="Order details"
+              className="inline-flex min-h-11 min-w-0 items-center gap-2 rounded-full bg-paper px-4 text-sm font-medium text-ink shadow-raised transition-colors hover:bg-line focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+              data-testid="order-details-pill"
+              onClick={() => setDetailsOpen(true)}
+              type="button"
+            >
+              <MapPinIcon aria-hidden="true" className="size-4 shrink-0" />
+              <span className="truncate">
+                {orderTypeText}
+              </span>
+              <ChevronDownIcon aria-hidden="true" className="size-4 shrink-0" />
+            </button>
+          </div>
+          <button
+            aria-label={cartItemCount > 0 ? `Open cart, ${cartItemCount} items` : "Open cart"}
+            className="relative inline-flex size-11 shrink-0 items-center justify-center rounded-full bg-paper text-ink shadow-raised transition-colors hover:bg-line focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+            data-testid="top-cart-button"
+            onClick={() => openTab("cart")}
+            type="button"
+          >
+            <ShoppingBasketIcon aria-hidden="true" className="size-5" />
+            {cartItemCount > 0 ? (
+              <span aria-hidden="true" className="absolute -right-1 -top-1 inline-flex min-w-5 items-center justify-center rounded-full bg-ink px-1 text-xs font-bold tabular-nums text-paper">
+                {cartItemCount > 99 ? "99+" : cartItemCount}
+              </span>
+            ) : null}
+          </button>
+        </div>
+
+        <header className="mb-6" data-testid="menu-header">
+          {/* A wide rounded cover photo when the restaurant has one; otherwise a plain tinted band, so the page still has a top. */}
+          <CoverCarousel slides={coverSlides} />
+          <div className="mt-4">
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-              <h1 className="text-2xl font-bold tracking-tight text-ink">{restaurant.name}</h1>
+              <h1 className="text-3xl font-bold tracking-tight text-ink lg:text-4xl">{restaurant.name}</h1>
               {restaurant.isOpen === null || restaurant.isOpen === undefined ? null : (
                 <Badge tone={restaurant.isOpen ? "success" : "danger"}>{restaurant.isOpen ? "Open now" : "Closed"}</Badge>
               )}
             </div>
-            <p className="mt-1 flex items-start gap-1.5 text-sm text-ink-muted">
+            <p className="mt-1.5 flex items-start gap-1.5 text-sm text-ink-muted">
               <MapPinIcon aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
               <span className="min-w-0">{restaurant.address}</span>
             </p>
-            <div className="mt-1 flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-ink-muted">
+            <div className="mt-0.5 flex flex-wrap items-center gap-x-4 gap-y-0 text-sm text-ink-muted">
               <a className="inline-flex min-h-11 items-center gap-1.5 font-medium text-accent hover:text-accent-strong" href={`tel:${restaurant.phone.replace(/\s/g, "")}`}>
                 <PhoneIcon aria-hidden="true" className="size-4" />
                 {restaurant.phone}
@@ -555,23 +876,66 @@ export function CustomerMenuPage({
               ) : null}
               {!isDineIn && serviceLine ? <span>{serviceLine}</span> : null}
             </div>
-            {onTrackLastOrder ? (
-              <Button className="mt-2 -ml-2" onClick={onTrackLastOrder} type="button" variant="link">
-                Track my last order
-              </Button>
+
+            <div className="mt-3 max-w-md">
+              <OrderTypeSwitch isDineIn={Boolean(isDineIn)} mode={fulfillmentMode} onChange={changeMode} restaurant={restaurant} tableNumber={tableNumber} />
+            </div>
+
+            {ordersInProgress && ordersInProgress.count > 0 && onViewOrders ? (
+              <button
+                aria-label="View my table's orders"
+                className="mt-3 flex min-h-16 w-full items-center gap-3 rounded-surface border border-line bg-paper px-4 py-3 text-left transition-colors hover:bg-line/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                data-testid="orders-in-progress"
+                onClick={onViewOrders}
+                type="button"
+              >
+                <span className="grid size-10 shrink-0 place-items-center rounded-full bg-counter text-ink">
+                  <ReceiptTextIcon aria-hidden="true" className="size-5" />
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="block text-base font-semibold text-ink">
+                    {ordersInProgress.count === 1 ? "1 order in progress" : `${ordersInProgress.count} orders in progress`}
+                  </span>
+                  <span className="block truncate text-sm text-ink-muted">{ordersInProgress.summary}</span>
+                </span>
+                <span className="flex shrink-0 items-center gap-1 text-sm font-semibold text-ink">
+                  View all
+                  <ChevronRightIcon aria-hidden="true" className="size-4" />
+                </span>
+              </button>
+            ) : onTrackLastOrder ? (
+              <button
+                aria-label="Track my last order"
+                className="mt-3 flex min-h-16 w-full items-center gap-3 rounded-surface border border-line bg-paper px-4 py-3 text-left transition-colors hover:bg-line/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                onClick={onTrackLastOrder}
+                type="button"
+              >
+                <span className="grid size-10 shrink-0 place-items-center rounded-full bg-counter text-ink">
+                  <ReceiptTextIcon aria-hidden="true" className="size-5" />
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="block text-base font-semibold text-ink">Your last order</span>
+                  <span className="block text-sm text-ink-muted">See where it is</span>
+                </span>
+                <span className="flex shrink-0 items-center gap-1 text-sm font-semibold text-ink">
+                  Track
+                  <ChevronRightIcon aria-hidden="true" className="size-4" />
+                </span>
+              </button>
             ) : null}
           </div>
         </header>
 
-        <div className={cn(cartOpen && "hidden lg:block")} data-testid="menu-search-view">
-          <div className="sticky top-0 z-30 -mx-4 mb-4 border-b border-line bg-counter px-4 py-2">
-            <div className="relative">
+        <div className="grid grid-cols-1 lg:grid-cols-[200px_minmax(0,1fr)] lg:items-start lg:gap-x-8">
+        <div className="contents" data-testid="menu-search-view">
+          <div className="sticky top-0 z-30 -mx-4 mb-2 border-b border-line bg-counter px-4 pt-2 lg:contents">
+            <div className="relative lg:col-start-2 lg:row-start-1 lg:mb-6">
               <SearchIcon aria-hidden="true" className="pointer-events-none absolute left-3.5 top-1/2 size-5 -translate-y-1/2 text-ink-subtle" />
               <Input
                 aria-label="Search menu"
-                className="pl-11 pr-12"
+                className="rounded-full bg-paper pl-11 pr-12"
                 onChange={(event) => setSearchQuery(event.target.value)}
-                placeholder="Search the menu"
+                placeholder={`Search in ${restaurant.name}`}
                 type="search"
                 value={searchQuery}
               />
@@ -589,9 +953,10 @@ export function CustomerMenuPage({
               ) : null}
             </div>
 
-            <div className="relative mt-2">
+            <div className="relative mt-1 lg:sticky lg:top-6 lg:col-start-1 lg:row-span-2 lg:row-start-1 lg:mt-0 lg:self-start">
+              <p className="mb-1 hidden px-3 text-base font-semibold text-ink lg:block">Menu</p>
               <div
-                className="flex min-w-0 items-center gap-2 overflow-x-auto scroll-smooth [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+                className="flex min-w-0 items-center gap-1 overflow-x-auto scroll-smooth [scrollbar-width:none] lg:flex-col lg:items-stretch lg:gap-0 lg:overflow-visible [&::-webkit-scrollbar]:hidden"
                 ref={categoriesRef}
               >
                 {menuCategories.map((category) => {
@@ -601,14 +966,16 @@ export function CustomerMenuPage({
                     <button
                       aria-pressed={isActive}
                       className={cn(
-                        "min-h-11 shrink-0 rounded-control border px-4 text-sm font-semibold transition-colors",
-                        isActive ? "border-accent bg-accent-soft text-accent" : "border-line-strong bg-paper text-ink hover:bg-counter",
+                        "relative min-h-11 shrink-0 px-3 text-base font-semibold transition-colors lg:pl-6 lg:pr-4 lg:text-left lg:font-medium",
+                        isActive
+                          ? "text-ink after:absolute after:inset-x-3 after:bottom-0 after:h-0.5 after:rounded-full after:bg-ink lg:bg-line/60 lg:after:inset-x-auto lg:after:left-0 lg:after:top-0 lg:after:h-full lg:after:w-1 lg:after:rounded-none"
+                          : "text-ink-muted hover:text-ink lg:hover:bg-line/30",
                       )}
                       key={category.id}
                       onClick={() => selectCategory(category.id)}
                       type="button"
                     >
-                      {category.name} ({category.itemCount})
+                      {category.name}
                     </button>
                   )
                 })}
@@ -643,8 +1010,7 @@ export function CustomerMenuPage({
           </div>
         </div>
 
-        <div className="grid grid-cols-1 gap-8 lg:grid-cols-[minmax(0,1fr)_360px]">
-          <div className={cn("min-w-0", cartOpen && "hidden lg:block")} data-testid="menu-view">
+          <div className="min-w-0 lg:col-start-2 lg:row-start-2" data-testid="menu-view">
             {deals.length ? (
               <section className="mb-8" id="exclusive-deals">
                 <div className="mb-3 flex items-center justify-between gap-2">
@@ -701,17 +1067,19 @@ export function CustomerMenuPage({
               <div className="space-y-8">
                 {visibleCategories.map(({ category, products: categoryProducts }) => (
                   <section className="scroll-mt-40" id={`menu-category-${category.id}`} key={category.id}>
-                    <h2 className="mb-3 text-xl font-semibold text-ink">{category.name}</h2>
-                    <ul className="divide-y divide-line rounded-surface border border-line bg-paper p-4">
+                    <h2 className="mb-1 text-2xl font-bold tracking-tight text-ink">{category.name}</h2>
+                    <ul className="divide-y divide-line lg:grid lg:grid-cols-2 lg:gap-4 lg:divide-y-0">
                       {categoryProducts.map((product) => (
                         <ProductRow
                           closedTitle={closedTitle}
                           currencyLabel={currencyLabel}
                           key={product.id}
                           onAdd={onAddProduct}
+                          onDecrease={decreaseProduct}
                           onSelect={onProductSelect}
                           orderingClosed={orderingClosed}
                           product={product}
+                          quantityInCart={quantityByProduct.get(product.id) ?? 0}
                         />
                       ))}
                     </ul>
@@ -732,13 +1100,30 @@ export function CustomerMenuPage({
               />
             )}
           </div>
+        </div>
+      </main>
 
-          <aside className={cn("lg:block", cartOpen ? "block" : "hidden")} data-testid="cart-view">
-            <div className="sticky top-4">
-              <Button className="mb-3 -ml-2 lg:hidden" onClick={() => openTab("menu")} type="button" variant="link">
-                <ChevronLeftIcon aria-hidden="true" className="size-4" />
-                Back to the menu
-              </Button>
+      <aside
+        aria-label={cartOpen ? "Cart" : undefined}
+        aria-modal={cartOpen ? true : undefined}
+        className={cn(cartOpen ? "animate-overlay-in fixed inset-0 z-50 block overflow-y-auto bg-paper lg:bg-ink/40" : "hidden")}
+        data-testid="cart-view"
+        onClick={(event) => {
+          if (event.target === event.currentTarget) setCartOpen(false)
+        }}
+        role={cartOpen ? "dialog" : undefined}
+      >
+            <div className="animate-sheet-in flex min-h-full flex-col bg-paper lg:ml-auto lg:w-[440px] lg:max-w-full lg:animate-drawer-in">
+              <div className="sticky top-0 z-10 flex items-center bg-paper px-2 py-1">
+                <button
+                  aria-label="Back to the menu"
+                  className="inline-flex size-11 items-center justify-center rounded-full bg-counter text-ink transition-colors hover:bg-line focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                  onClick={() => openTab("menu")}
+                  type="button"
+                >
+                  <XIcon aria-hidden="true" className="size-5" />
+                </button>
+              </div>
               <CartSummary
                 cartItems={cartItems}
                 closedTitle={closedTitle}
@@ -748,56 +1133,109 @@ export function CustomerMenuPage({
                 onCartItemQuantityChange={onCartItemQuantityChange}
                 onCartItemRemove={onCartItemRemove}
                 onCheckout={onCheckout}
-                onFulfillmentModeChange={onFulfillmentModeChange}
+                deliveryFeeAmount={selectedZone ? selectedZone.fee : null}
+                onAddSuggestion={onAddProduct}
                 orderingClosed={orderingClosed}
                 restaurant={restaurant}
+                suggestions={suggestions}
                 tableNumber={tableNumber}
                 tax={tax}
               />
             </div>
-          </aside>
-        </div>
-      </main>
+      </aside>
 
-      <nav
-        aria-label="Customer menu navigation"
-        className={cn(
-          "fixed inset-x-0 bottom-0 z-40 grid border-t border-line bg-paper pb-[max(0.25rem,env(safe-area-inset-bottom))] md:hidden",
-          deals.length ? "grid-cols-3" : "grid-cols-2",
-        )}
-      >
-        {(
-          [
-            { id: "menu", label: "Menu", icon: MenuIcon },
-            { id: "deals", label: "Deals", icon: TagIcon },
-            { id: "cart", label: "Cart", icon: ShoppingBasketIcon },
-          ] as const
-        )
-          .filter((tab) => tab.id !== "deals" || deals.length > 0)
-          .map((tab) => {
-            const Icon = tab.icon
-            const isActive = tab.id === "cart" ? cartOpen : tab.id === "menu" ? !cartOpen : false
-
-            return (
+      {detailsOpen ? (
+        <div
+          aria-label="Order details"
+          aria-modal="true"
+          className="animate-overlay-in fixed inset-0 z-50 flex items-end justify-center bg-ink/40 sm:items-center sm:p-6"
+          data-testid="order-details-dialog"
+          onClick={(event) => {
+            if (event.target === event.currentTarget) setDetailsOpen(false)
+          }}
+          role="dialog"
+        >
+          <div className="animate-sheet-in flex max-h-full w-full max-w-xl flex-col overflow-y-auto rounded-t-surface bg-paper sm:rounded-surface">
+            <div className="flex items-center gap-4 p-4">
               <button
-                aria-current={isActive ? "page" : undefined}
-                className={cn(
-                  "flex min-h-14 flex-col items-center justify-center gap-0.5 border-t-2 px-2 text-sm font-semibold",
-                  isActive ? "border-accent text-accent" : "border-transparent text-ink-muted",
-                )}
-                key={tab.id}
-                onClick={() => openTab(tab.id)}
+                aria-label="Close order details"
+                className="inline-flex size-11 items-center justify-center rounded-full bg-counter text-ink transition-colors hover:bg-line focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                onClick={() => setDetailsOpen(false)}
                 type="button"
               >
-                <Icon aria-hidden="true" className="size-5" />
-                <span>
-                  {tab.label}
-                  {tab.id === "cart" && cartItemCount > 0 ? <span className="tabular-nums"> ({cartItemCount > 99 ? "99+" : cartItemCount})</span> : null}
-                </span>
+                <XIcon aria-hidden="true" className="size-5" />
               </button>
-            )
-          })}
-      </nav>
+              <h2 className="text-2xl font-bold tracking-tight text-ink">Order details</h2>
+            </div>
+            <div className="px-4">
+              <OrderTypeSwitch isDineIn={Boolean(isDineIn)} mode={fulfillmentMode} onChange={changeMode} restaurant={restaurant} tableNumber={tableNumber} />
+            </div>
+            {fulfillmentMode === "delivery" && !dineInActive && zones.length > 0 ? (
+              <div className="px-4 pt-5" data-testid="delivery-area-picker">
+                <h3 className="text-lg font-bold text-ink" id="delivery-area-heading">
+                  Delivery area
+                </h3>
+                <p className="mt-0.5 text-sm text-ink-muted">Choose where we deliver to. The delivery fee shows right away.</p>
+                <div aria-labelledby="delivery-area-heading" className="mt-3 grid gap-2" role="radiogroup">
+                  {zones.map((zone) => {
+                    const selected = zone.name === deliveryArea
+                    return (
+                      <button
+                        aria-checked={selected}
+                        className={cn(
+                          "flex min-h-14 w-full items-center justify-between gap-3 rounded-surface border bg-paper px-4 py-3 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent",
+                          selected ? "border-ink ring-1 ring-ink" : "border-line hover:bg-counter",
+                        )}
+                        key={zone.name}
+                        onClick={() => onDeliveryAreaChange?.(zone.name)}
+                        role="radio"
+                        type="button"
+                      >
+                        <span className="min-w-0">
+                          <span className="block text-base font-semibold text-ink">{zone.name}</span>
+                          {zone.minOrder ? <span className="block text-sm text-ink-muted">Minimum order {formatMoney(zone.minOrder, currencyLabel)}</span> : null}
+                        </span>
+                        <span className="shrink-0 text-base font-bold tabular-nums text-ink">{zone.fee > 0 ? formatMoney(zone.fee, currencyLabel) : "Free"}</span>
+                      </button>
+                    )
+                  })}
+                </div>
+              </div>
+            ) : null}
+            <div className="space-y-1 px-4 py-5">
+              <p className="text-lg font-bold text-ink">{restaurant.name}</p>
+              {restaurant.isOpen === null || restaurant.isOpen === undefined ? null : (
+                <p className={cn("flex items-center gap-1.5 text-base font-medium", restaurant.isOpen ? "text-success" : "text-danger")}>
+                  <ClockIcon aria-hidden="true" className="size-4" />
+                  {restaurant.isOpen ? "Open now" : "Closed right now"}
+                </p>
+              )}
+              <p className="text-base text-ink-muted">{restaurant.address}</p>
+            </div>
+            <div className="border-t border-line p-4">
+              <Button className="h-12 w-full bg-ink text-base text-paper hover:bg-ink/90" onClick={() => setDetailsOpen(false)} type="button">
+                Done
+              </Button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      {cartItemCount > 0 && !cartOpen ? (
+        <div className="animate-bar-in fixed inset-x-0 bottom-0 z-40 px-4 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-2 lg:hidden" data-testid="view-cart-bar">
+          <button
+            className="flex min-h-14 w-full items-center justify-between gap-3 rounded-surface bg-ink px-5 text-paper shadow-raised transition-all hover:opacity-90 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2"
+            onClick={() => openTab("cart")}
+            type="button"
+          >
+            <span className="flex items-center gap-2 text-base font-semibold">
+              <ShoppingBasketIcon aria-hidden="true" className="size-5" />
+              View cart ({cartItemCount > 99 ? "99+" : cartItemCount})
+            </span>
+            <span className="text-base font-bold tabular-nums">{formatMoney(cartSubtotal, currencyLabel)}</span>
+          </button>
+        </div>
+      ) : null}
     </div>
   )
 }

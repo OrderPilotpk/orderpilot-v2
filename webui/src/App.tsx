@@ -11,6 +11,7 @@ import {
 } from "react-router-dom"
 
 import { StoreMessage, StorefrontLoading } from "@/components/store-message"
+import { readBrand, saveBrand } from "@/lib/brand-cache"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { CustomerCheckoutPage } from "@/features/storefront/customer-checkout-page"
@@ -382,6 +383,7 @@ function LiveOrderTrackingRoute({
         if (tab === "menu") navigate(withTenantQuery("/", searchParams))
       }}
       orderId={`#${orderData.orderNumber}`}
+      placedAt={orderData.placedAt}
       restaurantName={restaurantName}
       restaurantPhone={restaurantPhone}
       paymentMethod={orderData.paymentMethod}
@@ -425,6 +427,14 @@ function StoreApp() {
 
   const initialSlug = useMemo(() => getStoreSlug(), [])
   const [currentSlug, setCurrentSlug] = useState(initialSlug)
+  // The delivery area the customer chose (remembered on this device, per restaurant).
+  const [deliveryArea, setDeliveryArea] = useState(() => {
+    try {
+      return window.localStorage.getItem(`op:delivery-area:${initialSlug}`) ?? ""
+    } catch {
+      return ""
+    }
+  })
   const [isResolvingHost, setIsResolvingHost] = useState(!initialSlug)
 
   // Read table ordering params from QR code URL
@@ -442,6 +452,14 @@ function StoreApp() {
         : "validating"
   const isSessionOrdering = tableVisitState === "ordering"
   const isDineInMode = tableQrState === "valid" || isSessionOrdering
+  // The table's orders that are still going, for the "orders in progress" card on the menu.
+  const ordersInProgress = useMemo(() => {
+    const open = (tableHubData?.orders ?? []).filter((order) => !["completed", "cancelled", "rejected", "delivered", "paid"].includes(String(order.status).toLowerCase()))
+    if (!open.length) return undefined
+    const numbers = open.slice(0, 3).map((order) => `#${order.orderNumber}`)
+
+    return { count: open.length, summary: open.length > 3 ? `${numbers.join(", ")} and ${open.length - 3} more` : numbers.join(", ") }
+  }, [tableHubData])
   const lastTrackedOrderId = isDineInMode ? "" : getLastTrackedOrderId(currentSlug)
 
   // Keep the cart across a page refresh. Restoring waits for the fresh catalog so
@@ -465,6 +483,17 @@ function StoreApp() {
     else clearCart(currentSlug, tableNumber)
   }, [cartItems, cartScopeKey, currentSlug, hydratedCartScope, tableNumber])
 
+  const deliveryZones = storeCatalog?.restaurant.deliveryZones
+  // An area the restaurant no longer serves is not treated as chosen.
+  const chosenDeliveryArea = (deliveryZones ?? []).some((zone) => zone.name === deliveryArea) ? deliveryArea : ""
+  useEffect(() => {
+    try {
+      if (deliveryArea) window.localStorage.setItem(`op:delivery-area:${currentSlug}`, deliveryArea)
+      else window.localStorage.removeItem(`op:delivery-area:${currentSlug}`)
+    } catch {
+      // not remembered: the customer simply chooses again next time
+    }
+  }, [currentSlug, deliveryArea])
   const documentTitle = storeCatalog?.restaurant.name
     ? isDineInMode && tableNumber
       ? `Table ${tableNumber} | ${storeCatalog.restaurant.name}`
@@ -487,6 +516,11 @@ function StoreApp() {
   // The browser tab icon is the restaurant's own logo (different for every restaurant). A restaurant without an
   // uploaded logo gets no icon at all, never a default one.
   const faviconUrl = storeCatalog?.restaurant.imageUrl?.trim() || null
+  // Remember the logo and name so the next visit's loading screen can show them straight away.
+  const brandName = storeCatalog?.restaurant.name
+  useEffect(() => {
+    if (currentSlug && brandName) saveBrand(currentSlug, { name: brandName, logoUrl: faviconUrl })
+  }, [currentSlug, brandName, faviconUrl])
   useEffect(() => {
     if (!faviconUrl) return
     const link = document.querySelector<HTMLLinkElement>('link[rel~="icon"]')
@@ -1026,7 +1060,10 @@ function StoreApp() {
   if (!isSanitizedTableVisit && hasTableQrParams && tableQrState === "error") {
     return <InvalidTableQr temporary onRetry={() => setTableQrRetry((count) => count + 1)} />
   }
-  if (tenantState === "loading") return <StorefrontLoading restaurantName={storeCatalog?.restaurant.name} />
+  if (tenantState === "loading") {
+    const brand = readBrand(currentSlug)
+    return <StorefrontLoading logoUrl={storeCatalog?.restaurant.imageUrl ?? brand?.logoUrl} restaurantName={storeCatalog?.restaurant.name ?? brand?.name} />
+  }
 
   // Only delivery/pickup web ordering is paused by opening hours. Table (dine-in)
   // guests are never blocked, and isOpen === null (hours not set) is not "closed".
@@ -1060,23 +1097,6 @@ function StoreApp() {
                       Accept updated prices
                     </Button>
                   </span>
-                </div>
-              )}
-              {/* Dine-in table banner */}
-              {isDineInMode && (
-                <div className="sticky top-0 z-50 flex items-center justify-center gap-2 bg-accent px-4 py-2.5 text-on-accent text-sm font-semibold">
-                  <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16m14 0h2m-2 0h-5m-9 0H3m2 0h5M9 7h1m-1 4h1m4-4h1m-1 4h1m-5 10v-5a1 1 0 011-1h2a1 1 0 011 1v5m-4 0h4" /></svg>
-                  <span>{`DINE-IN • TABLE ${tableNumber}`}</span>
-                  {isSessionOrdering && (
-                    <Button
-                      className="ml-2 h-8 border-paper/60 bg-transparent px-3 text-white hover:bg-paper/15 hover:text-white"
-                      onClick={() => { setCartItems([]); setTableVisitState("hub"); navigate(`/?table=${encodeURIComponent(tableNumber || "")}&visit=1`, { replace: true }) }}
-                      type="button"
-                      variant="outline"
-                    >
-                      Back to My Table
-                    </Button>
-                  )}
                 </div>
               )}
               {cartLimitMessage && (
@@ -1114,6 +1134,11 @@ function StoreApp() {
                 }}
                 onCheckout={() => navigate(withTenantQuery("/checkout", searchParams))}
                 onTrackLastOrder={lastTrackedOrderId ? () => navigate(`/order/${lastTrackedOrderId}/track`) : undefined}
+                onViewOrders={isSessionOrdering ? () => { setCartItems([]); setTableVisitState("hub"); navigate(`/?table=${encodeURIComponent(tableNumber || "")}&visit=1`, { replace: true }) } : undefined}
+                ordersInProgress={isSessionOrdering ? ordersInProgress : undefined}
+                deliveryArea={chosenDeliveryArea}
+                deliveryZones={deliveryZones}
+                onDeliveryAreaChange={setDeliveryArea}
                 onFulfillmentModeChange={isDineInMode ? () => {} : setFulfillmentMode}
                 onMobileTabChange={(tab) => {
                   if (tab === "cart") navigate(withTenantQuery("/checkout", searchParams))
@@ -1255,6 +1280,13 @@ function StoreApp() {
                 (effectiveFulfillmentMode === "pickup" && storeCatalog?.restaurant.takeawayEnabled === false)
               )}
               fulfillmentMode={effectiveFulfillmentMode}
+              deliveryArea={chosenDeliveryArea}
+              deliveryZones={deliveryZones}
+              onDeliveryAreaChange={setDeliveryArea}
+              onFulfillmentModeChange={setFulfillmentMode}
+              restaurantAddress={storeCatalog?.restaurant.address}
+              restaurantLogoUrl={storeCatalog?.restaurant.imageUrl}
+              restaurantName={storeCatalog?.restaurant.name}
               items={checkoutItems}
               onMobileTabChange={(tab) => {
                 if (tab === "menu") navigate(withTenantQuery("/", searchParams))

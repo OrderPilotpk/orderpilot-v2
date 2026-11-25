@@ -1,3 +1,6 @@
+/** One delivery area the restaurant serves, with its fee (set in the dashboard under Settings, Delivery zones). */
+export type StorefrontDeliveryZone = { name: string; fee: number; minOrder?: number | null }
+
 export type StorefrontCatalog = {
   /** The restaurant's look (accent, font, corners). Optional and validated field by field in lib/theme.ts. */
   theme?: unknown
@@ -20,6 +23,8 @@ export type StorefrontCatalog = {
     onlineOrdering?: { tableQr?: boolean; web?: boolean; pausedMessage?: string | null }
     deliveryEnabled?: boolean
     takeawayEnabled?: boolean
+    /** The areas the restaurant delivers to, with fees. Empty or missing: the customer just types an address. */
+    deliveryZones?: StorefrontDeliveryZone[]
     paymentMethods?: Array<{
       code: string
       name: string
