@@ -13,7 +13,7 @@ export function channelStatusText(channel: CommissionChannel): string {
  * Which channels carry a commission and on what the commission is calculated, as the server worded it, plus a per-channel status
  * list. Renders nothing for an older server response that does not carry the channel fields.
  */
-export function CommissionChannelsInfo({ terms, channels, onAddFunds }: { terms: CommissionTerms | null; channels?: CommissionChannel[]; onAddFunds?: () => void }) {
+export function CommissionChannelsInfo({ terms, channels, onAddFunds, afterTrial = false }: { terms: CommissionTerms | null; channels?: CommissionChannel[]; onAddFunds?: () => void; afterTrial?: boolean }) {
   const hasSentences = !!terms && (!!terms.channels_sentence || !!terms.discount_basis_sentence);
   if (!hasSentences && (!channels || channels.length === 0)) return null;
   const anyPaused = !!channels?.some((c) => c.charged && !c.open);
@@ -21,8 +21,9 @@ export function CommissionChannelsInfo({ terms, channels, onAddFunds }: { terms:
     <div className="space-y-2" data-testid="commission-channels-info">
       {terms?.channels_sentence && <p className="text-sm text-ink" data-testid="commission-channels-sentence">{terms.channels_sentence}</p>}
       {terms?.discount_basis_sentence && <p className="text-sm text-ink-muted" data-testid="commission-discount-basis">{terms.discount_basis_sentence}</p>}
+      {afterTrial && channels && channels.length > 0 && <p className="text-sm font-medium text-ink-muted" data-testid="commission-channels-after-trial">After your trial:</p>}
       {channels && channels.length > 0 && (
-        <ul className="space-y-1" aria-label="Sales channels" data-testid="commission-channel-list">
+        <ul className="space-y-1" aria-label={afterTrial ? 'Sales channels after your trial' : 'Sales channels'} data-testid="commission-channel-list">
           {channels.map((c) => (
             <li key={c.key} className="text-sm text-ink" data-testid={`commission-channel-${c.key}`}>
               {channelStatusText(c)}

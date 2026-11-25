@@ -271,7 +271,7 @@ export function ChargesSection({ onAddFunds }: { onAddFunds?: () => void } = {})
 
       {terms?.channels_sentence ? (
         <>
-          <CommissionChannelsInfo terms={terms} channels={commission?.channels} onAddFunds={onAddFunds} />
+          <CommissionChannelsInfo afterTrial={trialActive} terms={terms} channels={commission?.channels} onAddFunds={onAddFunds} />
           <p className="text-sm text-ink" data-testid="commission-who"><span data-testid="commission-basis">The rate applies {commissionBasis(terms)}.</span></p>
         </>
       ) : (
