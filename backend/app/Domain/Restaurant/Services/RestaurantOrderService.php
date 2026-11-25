@@ -9,6 +9,9 @@ use App\Domain\CommercialBilling\BillingModeService;
 use App\Domain\CommercialBilling\CommercialOrderIntakeGuard;
 use App\Domain\CommercialBilling\CommercialOrderRestrictedException;
 use App\Domain\CommercialBilling\CommercialSourceNormalizer;
+use App\Domain\CommercialBilling\Access\CommercialAccessPausedException;
+use App\Domain\CommercialBilling\Payg\PaygChannelPolicy;
+use App\Domain\CommercialBilling\Payg\PaygChannels;
 use App\Domain\CommercialBilling\Payg\PaygPricingRefreshException;
 use App\Domain\CommercialBilling\Wallet\WalletInsufficientFundsException;
 use App\Domain\CommercialBilling\Wallet\WalletOrderLifecycle;
@@ -343,6 +346,7 @@ class RestaurantOrderService
                     'menu_deal_id' => $cartItem->menu_deal_id,
                     'item_name_snapshot' => $cartItem->item_name_snapshot,
                     'unit_price' => $cartItem->unit_price,
+                    'list_price' => $cartItem->menu_deal_id ? DealListPrice::unit($cartItem->deal, (float) $cartItem->unit_price) : null,
                     'quantity' => $cartItem->quantity,
                     'variant_name_snapshot' => $cartItem->variant_name_snapshot,
                     'variant_price_adjustment' => $cartItem->variant_price_adjustment,
@@ -391,6 +395,34 @@ class RestaurantOrderService
             ]);
 
             throw new CommercialOrderRestrictedException;
+        }
+    }
+
+    /**
+     * Holds the commission of a public web or dine-in order, in the order's own transaction, when the SuperAdmin charges that
+     * channel for this restaurant (PaygChannelPolicy). A free channel, a weekly restaurant and a manual order are untouched: they
+     * are never gated by the wallet. When the wallet cannot cover the order (or the pricing cannot be read) the order is refused
+     * with the existing "online ordering is paused" error, which says nothing about money, and the caller's transaction undoes the
+     * order, its items and everything created with them, so no hold is left behind.
+     *
+     * @throws CommercialAccessPausedException
+     */
+    public function holdCommissionForPublicOrder(RestaurantOrder $order): void
+    {
+        $channel = PaygChannels::forOrder($order);
+        if ($channel === null || ! app(BillingModeService::class)->isPrepaid((string) $order->business_id)
+            || ! app(PaygChannelPolicy::class)->isCharged((string) $order->business_id, $channel)) {
+            return;
+        }
+
+        try {
+            app(WalletOrderLifecycle::class)->reserveForOrder($order->load('items'));
+        } catch (WalletInsufficientFundsException|PaygPricingRefreshException $exception) {
+            Log::warning('Public order refused: its commission could not be held.', [
+                'business_id' => $order->business_id, 'channel' => $channel, 'reason' => $exception instanceof WalletInsufficientFundsException ? 'wallet_insufficient_funds' : 'pricing_refresh_failed',
+            ]);
+
+            throw new CommercialAccessPausedException($channel);
         }
     }
 
@@ -532,6 +564,7 @@ class RestaurantOrderService
                         'menu_deal_id' => $deal->id,
                         'item_name_snapshot' => $deal->name,
                         'unit_price' => $unitPrice,
+                        'list_price' => DealListPrice::unit($deal, $unitPrice),
                         'quantity' => $quantity,
                         'variant_name_snapshot' => null,
                         'variant_price_adjustment' => 0.00,

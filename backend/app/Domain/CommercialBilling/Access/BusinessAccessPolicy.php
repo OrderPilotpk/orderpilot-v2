@@ -4,6 +4,8 @@ namespace App\Domain\CommercialBilling\Access;
 
 use App\Domain\CommercialBilling\BillingModeService;
 use App\Domain\CommercialBilling\Entitlements\EntitlementResolver;
+use App\Domain\CommercialBilling\Payg\PaygChannelPolicy;
+use App\Domain\CommercialBilling\Payg\PaygChannels;
 use App\Domain\CommercialBilling\Payg\PaygPricingResolver;
 use App\Domain\CommercialBilling\Wallet\WalletService;
 use App\Models\Business;
@@ -14,8 +16,8 @@ use Throwable;
  *
  * - A weekly-billed (legacy) restaurant keeps today's rule: an expired trial without a paid plan is locked out.
  * - A prepaid PAYG restaurant is never locked out by an expired trial. Its dashboard, billing, wallet top-ups, orders and
- *   inbox stay open, and its QR/Web ordering stays on (that ordering is commission-free). Only NEW paid WhatsApp AI orders
- *   depend on verified wallet funds.
+ *   inbox stay open. A channel the SuperAdmin does not charge (PaygChannelPolicy: WhatsApp, web menu, dine-in) is never gated by
+ *   the wallet; a charged channel takes NEW orders only while verified wallet funds cover an order.
  *
  * It reads existing services only and writes nothing. The order hold in the wallet remains the final atomic authority on
  * funds; the funds check here is an early, advisory gate for the bot, never a replacement for the hold.
@@ -58,7 +60,13 @@ class BusinessAccessPolicy
         private readonly WalletService $wallet,
         private readonly PaygPricingResolver $payg,
         private readonly EntitlementResolver $entitlements,
+        private readonly ?PaygChannelPolicy $channelPolicy = null,
     ) {}
+
+    private function channels(): PaygChannelPolicy
+    {
+        return $this->channelPolicy ?? app(PaygChannelPolicy::class);
+    }
 
     /** Approved and not suspended: the precondition for everything below. */
     public function isOperational(Business $business): bool
@@ -98,7 +106,49 @@ class BusinessAccessPolicy
      */
     public function expiredPrepaidMayTakeAiOrders(Business $business): bool
     {
-        return $this->isOperational($business) && $this->isPrepaid($business) && $this->hasFundsForAnOrder($business);
+        // A WhatsApp channel the SuperAdmin does not charge never needs wallet funds.
+        return $this->isOperational($business) && $this->isPrepaid($business)
+            && (! $this->isChannelCharged($business, PaygChannels::WHATSAPP) || $this->hasFundsForAnOrder($business));
+    }
+
+    /** Whether a channel is charged commission for this restaurant (PaygChannelPolicy), by the pricing a new order would pin now. */
+    public function isChannelCharged(Business $business, string $channel): bool
+    {
+        return $this->channels()->isCharged($business, $channel);
+    }
+
+    /**
+     * Where one channel stands for this restaurant: is it charged, and does it take new orders right now? `open` is false ONLY
+     * for a charged channel of a prepaid restaurant whose trial ended and whose verified available funds cannot cover an order.
+     * A free channel, a weekly restaurant and a restaurant still in its free trial are always open. No amounts are exposed.
+     *
+     * @return array{key: string, label: string, charged: bool, open: bool, reason?: string}
+     */
+    public function channelStatus(Business $business, string $channel): array
+    {
+        $charged = $this->isChannelCharged($business, $channel);
+        $status = ['key' => $channel, 'label' => PaygChannels::label($channel), 'charged' => $charged, 'open' => true];
+        if (! $charged || ! $this->isPrepaid($business) || ! $business->isTrialExpired() || $this->hasFundsForAnOrder($business)) {
+            return $status;
+        }
+
+        return array_merge($status, ['open' => false, 'reason' => $this->admissionFloorMinor($business) === null ? self::REASON_PRICING_UNAVAILABLE : self::REASON_PREPAID_NEEDS_TOPUP]);
+    }
+
+    /** @return list<array{key: string, label: string, charged: bool, open: bool, reason?: string}> */
+    public function channelStatuses(Business $business): array
+    {
+        return array_map(fn (string $channel) => $this->channelStatus($business, $channel), PaygChannels::keys());
+    }
+
+    /** Whether a public web / dine-in channel takes new orders now: the commercial access policy AND the funds rule of a charged channel. */
+    public function publicChannelOpen(Business $business, string $channel, bool $policyOpen): bool
+    {
+        if (! $policyOpen || ! $business->isTrialExpired()) {
+            return $policyOpen; // nothing to read: a restaurant still in its free trial is never paused by the wallet
+        }
+
+        return $this->channelStatus($business, $channel)['open'];
     }
 
     /**
@@ -170,6 +220,9 @@ class BusinessAccessPolicy
         }
         if ($version === null) {
             return null;
+        }
+        if ($this->channels()->chargedChannels($version) === []) {
+            return 0; // no channel is charged: no order needs funds
         }
         $minimum = max(0, (int) ($version->minimum_fee_minor ?? 0));
         $cap = $version->maximum_fee_minor === null ? null : (int) $version->maximum_fee_minor;

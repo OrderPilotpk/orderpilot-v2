@@ -198,7 +198,7 @@ final class CommercialAccessLifecycle
             : ($inherited ? CommercialAccessDecision::REASON_GRACE_ALREADY_USED : CommercialAccessDecision::REASON_GRACE_ELAPSED);
 
         return new CommercialAccessDecision(
-            $state, $reason, $mode, $this->settings->enforcing(), $start, $ends, $hours, $available, $floor, $this->channelsFor($state), $episodeMode,
+            $state, $reason, $mode, $this->settings->enforcing(), $start, $ends, $hours, $available, $floor, $this->channelsFor($state, $business), $episodeMode,
             $marker === null ? null : (int) $marker,
         );
     }
@@ -228,12 +228,14 @@ final class CommercialAccessLifecycle
     }
 
     /** @return array<string, bool> */
-    private function channelsFor(string $state): array
+    private function channelsFor(string $state, ?Business $business = null): array
     {
         $channels = [];
         foreach (CommercialAccessPolicySettings::CHANNELS as $channel) {
             $restricted = in_array($state, [CommercialAccessDecision::STATE_GRACE, CommercialAccessDecision::STATE_PAUSED], true);
-            $channels[$channel] = ! ($this->settings->enforcing() && $restricted) || $this->settings->channelOpen($state, $channel);
+            $channels[$channel] = ! ($this->settings->enforcing() && $restricted) || $this->settings->channelOpen($state, $channel)
+                // Optionally (COMMERCIAL_ACCESS_FREE_CHANNELS_STAY_OPEN): a channel the SuperAdmin does not charge is never paused by an empty wallet.
+                || ($business !== null && config('commercial_billing.access_lifecycle.free_channels_stay_open') && ! $this->access->isChannelCharged($business, $channel));
         }
 
         return $channels;

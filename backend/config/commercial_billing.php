@@ -62,6 +62,9 @@ return [
     'access_lifecycle' => [
         'mode' => env('COMMERCIAL_ACCESS_LIFECYCLE_MODE', 'off'),
         'grace_hours' => env('COMMERCIAL_ACCESS_GRACE_HOURS'),
+        // When true, a web / dine-in channel the SuperAdmin does NOT charge is never paused by an empty wallet (owner decision:
+        // free channels are never gated). Off by default so the access policy above behaves exactly as it always has.
+        'free_channels_stay_open' => (bool) env('COMMERCIAL_ACCESS_FREE_CHANNELS_STAY_OPEN', false),
         'storefront' => [
             'grace' => [
                 'table_qr' => env('COMMERCIAL_ACCESS_GRACE_TABLE_QR', 'open'),
