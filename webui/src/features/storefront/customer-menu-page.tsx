@@ -3,13 +3,11 @@ import {
   ChevronLeftIcon,
   ChevronRightIcon,
   MapPinIcon,
-  MenuIcon,
   PhoneIcon,
   PlusIcon,
   SearchIcon,
   ShoppingBasketIcon,
   StarIcon,
-  TagIcon,
   Trash2Icon,
   UtensilsCrossedIcon,
   XIcon,
@@ -30,6 +28,11 @@ type MobileMenuTab = "menu" | "deals" | "cart"
 type RestaurantSummary = {
   name: string
   imageUrl?: string | null
+  /**
+   * A wide cover photo for the top of the menu (the restaurant's banner). The API falls back to the logo when there is no
+   * banner: a logo stretched across the top looks wrong, so it is only used when it is a different picture from the logo.
+   */
+  heroImageUrl?: string | null
   address: string
   phone: string
   rating?: number | null
@@ -137,6 +140,7 @@ function formatMoney(amount: number, currencyLabel: string) {
 function ProductRow({
   product,
   currencyLabel,
+  quantityInCart = 0,
   onSelect,
   onAdd,
   orderingClosed = false,
@@ -146,13 +150,15 @@ function ProductRow({
   closedTitle?: string
   product: MenuProduct
   currencyLabel: string
+  /** How many of this dish are already in the cart: shown on the add button in place of the plus. */
+  quantityInCart?: number
   onSelect?: (product: MenuProduct) => void
   onAdd?: (product: MenuProduct) => void
 }) {
   const hasPhoto = typeof product.imageUrl === "string" && product.imageUrl.trim() !== ""
   return (
     <li
-      className="flex cursor-pointer items-start gap-3 py-4 first:pt-0 last:pb-0"
+      className="flex cursor-pointer items-start gap-4 py-5 first:pt-1 last:pb-1"
       data-testid="product-row"
       onClick={() => onSelect?.(product)}
     >
@@ -177,23 +183,33 @@ function ProductRow({
           {formatMoney(product.price, currencyLabel)}
         </p>
       </div>
-      <div className="flex shrink-0 flex-col items-end gap-2">
-        {hasPhoto ? <DishImage alt={product.name} className="size-20 rounded-control object-cover" src={product.imageUrl} /> : null}
-        <Button
+      <div className={cn("relative shrink-0", hasPhoto ? "pb-5 pr-2" : "")}>
+        {hasPhoto ? <DishImage alt={product.name} className="size-24 rounded-surface object-cover" src={product.imageUrl} /> : null}
+        {/* The add button sits on the photo's corner (or alone when there is no photo). With dishes already in the cart it shows how many. */}
+        <button
           aria-disabled={orderingClosed || undefined}
           aria-label={`Add ${product.name} to cart`}
+          className={cn(
+            "inline-flex size-11 items-center justify-center rounded-full border border-line-strong bg-paper text-ink shadow-raised transition-colors hover:bg-counter focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:pointer-events-none disabled:opacity-50",
+            hasPhoto && "absolute bottom-0 right-0",
+          )}
           disabled={orderingClosed}
           onClick={(event) => {
             event.stopPropagation()
             onAdd?.(product)
           }}
-          size="icon"
           title={orderingClosed ? closedTitle : undefined}
           type="button"
-          variant="secondary"
         >
-          <PlusIcon className="size-5 text-accent" />
-        </Button>
+          {quantityInCart > 0 ? (
+            <span aria-hidden="true" className="text-base font-bold tabular-nums" data-testid="in-cart-count">
+              {quantityInCart > 99 ? "99+" : quantityInCart}
+            </span>
+          ) : (
+            <PlusIcon aria-hidden="true" className="size-5" />
+          )}
+        </button>
+        {quantityInCart > 0 ? <span className="sr-only">{quantityInCart} in your cart</span> : null}
       </div>
     </li>
   )
@@ -205,7 +221,6 @@ function CartSummary({
   currencyLabel,
   tax,
   fulfillmentMode,
-  onFulfillmentModeChange,
   onCartItemRemove,
   onCartItemQuantityChange,
   onCheckout,
@@ -223,7 +238,6 @@ function CartSummary({
   | "currencyLabel"
   | "tax"
   | "fulfillmentMode"
-  | "onFulfillmentModeChange"
   | "onCartItemRemove"
   | "onCartItemQuantityChange"
   | "onCheckout"
@@ -242,46 +256,26 @@ function CartSummary({
   const isBothChannelsDisabled = !isDineInActive && !deliveryEnabled && !takeawayEnabled
 
   return (
-    <section aria-label="Your cart" className="overflow-hidden rounded-surface border border-line bg-paper">
+    <section aria-label="Your cart" className="bg-paper max-lg:flex max-lg:flex-1 max-lg:flex-col lg:overflow-hidden lg:rounded-surface lg:border lg:border-line">
       <div className="border-b border-line p-4">
-        <h2 className="mb-3 text-lg font-semibold text-ink">Your order</h2>
+        <h2 className="text-xl font-bold text-ink">{restaurant.name}</h2>
+        <p className="mt-0.5 text-sm text-ink-muted">Your order</p>
         {isDineInActive ? (
-          <div className="flex items-center justify-between gap-2 rounded-control bg-accent-soft px-3.5 py-2.5 text-sm font-semibold text-accent">
+          <div className="mt-3 flex items-center justify-between gap-2 rounded-control bg-accent-soft px-3.5 py-2.5 text-sm font-semibold text-accent">
             <span className="flex items-center gap-2">
               <UtensilsCrossedIcon aria-hidden="true" className="size-4" />
               <span>Dine-In • Table {tableNumber || ""}</span>
             </span>
             <span className="text-sm font-medium text-ink-muted">Serving at table</span>
           </div>
-        ) : isBothChannelsDisabled ? (
-          <Notice tone="warning">Online delivery and pickup ordering is currently unavailable for this restaurant.</Notice>
-        ) : (
-          <div className="grid grid-cols-2 gap-1 rounded-control border border-line bg-counter p-1" role="group" aria-label="How you want your order">
-            {(["delivery", "pickup"] as const).map((modeOption) => {
-              const isDisabled = (modeOption === "delivery" && !deliveryEnabled) || (modeOption === "pickup" && !takeawayEnabled)
-              const selected = mode === modeOption && !isDisabled
-              return (
-                <button
-                  aria-pressed={selected}
-                  className={cn(
-                    "min-h-11 rounded-control px-2 text-sm font-semibold transition-colors",
-                    selected ? "bg-paper text-accent ring-1 ring-accent" : "text-ink-muted hover:bg-paper",
-                    isDisabled && "pointer-events-none opacity-50",
-                  )}
-                  disabled={isDisabled}
-                  key={modeOption}
-                  onClick={() => !isDisabled && onFulfillmentModeChange?.(modeOption)}
-                  type="button"
-                >
-                  {modeOption === "delivery" ? (deliveryEnabled ? "Delivery" : "Delivery Disabled") : takeawayEnabled ? "Pick-up" : "Pick-up Disabled"}
-                </button>
-              )
-            })}
-          </div>
+        ) : isBothChannelsDisabled ? null : (
+          <p className="mt-3 text-sm font-semibold text-ink" data-testid="cart-order-type">
+            {mode === "pickup" ? `Pick-up from ${restaurant.name}` : "Delivery to your address"}
+          </p>
         )}
       </div>
 
-      <div className="p-4">
+      <div className="p-4 max-lg:flex-1">
         {items.length ? (
           <ul className="divide-y divide-line">
             {items.map((item) => (
@@ -320,7 +314,7 @@ function CartSummary({
         )}
       </div>
 
-      <div className="space-y-3 border-t border-line bg-counter p-4 max-lg:sticky max-lg:bottom-14">
+      <div className="space-y-3 border-t border-line bg-counter p-4 max-lg:sticky max-lg:bottom-0">
         <dl className="space-y-1.5 text-sm">
           <div className="flex justify-between gap-3">
             <dt className="text-ink-muted">Subtotal</dt>
@@ -354,6 +348,65 @@ function CartSummary({
         </Button>
       </div>
     </section>
+  )
+}
+
+/**
+ * How the customer wants the order: one choice, made once, at the top of the menu. Everything after it (delivery fee, address,
+ * times) follows from it. A table guest sees where they sit instead, and a closed channel is shown but cannot be picked.
+ */
+function OrderTypeSwitch({
+  restaurant,
+  mode,
+  isDineIn,
+  tableNumber,
+  onChange,
+}: {
+  restaurant: RestaurantSummary
+  mode: FulfillmentMode
+  isDineIn: boolean
+  tableNumber?: string | null
+  onChange?: (mode: FulfillmentMode) => void
+}) {
+  const deliveryEnabled = restaurant.deliveryEnabled ?? true
+  const takeawayEnabled = restaurant.takeawayEnabled ?? true
+
+  if (isDineIn || mode === "dine_in") {
+    return (
+      <div className="flex items-center gap-2 rounded-surface bg-accent-soft px-4 py-3 text-sm font-semibold text-accent" data-testid="order-type-dine-in">
+        <UtensilsCrossedIcon aria-hidden="true" className="size-4" />
+        Dine-in{tableNumber ? ` · Table ${tableNumber}` : ""}
+      </div>
+    )
+  }
+
+  if (!deliveryEnabled && !takeawayEnabled) {
+    return <Notice tone="warning">Online delivery and pickup ordering is currently unavailable for this restaurant.</Notice>
+  }
+
+  return (
+    <div className="grid grid-cols-2 gap-1 rounded-surface bg-counter p-1" role="group" aria-label="How you want your order">
+      {(["pickup", "delivery"] as const).map((modeOption) => {
+        const isDisabled = (modeOption === "delivery" && !deliveryEnabled) || (modeOption === "pickup" && !takeawayEnabled)
+        const selected = mode === modeOption && !isDisabled
+        return (
+          <button
+            aria-pressed={selected}
+            className={cn(
+              "min-h-11 rounded-control px-2 text-base font-semibold transition-colors",
+              selected ? "bg-ink text-paper" : "text-ink-muted hover:bg-paper",
+              isDisabled && "pointer-events-none opacity-50",
+            )}
+            disabled={isDisabled}
+            key={modeOption}
+            onClick={() => !isDisabled && onChange?.(modeOption)}
+            type="button"
+          >
+            {modeOption === "delivery" ? (deliveryEnabled ? "Delivery" : "Delivery Disabled") : takeawayEnabled ? "Pick-up" : "Pick-up Disabled"}
+          </button>
+        )
+      })}
+    </div>
   )
 }
 
@@ -478,6 +531,32 @@ export function CustomerMenuPage({
   }, [dealCount])
 
   const cartItemCount = cartItems.reduce((total, item) => total + item.quantity, 0)
+  const cartSubtotal = cartItems.reduce((total, item) => total + item.price * item.quantity, 0)
+  // How many of each dish are in the cart, so the dish row can show a count instead of a plus.
+  const quantityByProduct = useMemo(() => {
+    const counts = new Map<string, number>()
+    for (const item of cartItems) counts.set(item.productId, (counts.get(item.productId) ?? 0) + item.quantity)
+
+    return counts
+  }, [cartItems])
+
+  // On a phone the open cart covers the screen as a sheet: the page behind it must not scroll, and Escape closes it.
+  useEffect(() => {
+    if (!cartOpen) return
+
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setCartOpen(false)
+    }
+    const phone = typeof window.matchMedia === "function" ? !window.matchMedia("(min-width: 1024px)").matches : false
+    const previousOverflow = document.body.style.overflow
+    if (phone) document.body.style.overflow = "hidden"
+    window.addEventListener("keydown", onKeyDown)
+
+    return () => {
+      document.body.style.overflow = previousOverflow
+      window.removeEventListener("keydown", onKeyDown)
+    }
+  }, [cartOpen])
 
   function selectCategory(categoryId: string) {
     setActiveCategoryId(categoryId)
@@ -511,6 +590,7 @@ export function CustomerMenuPage({
     }
   }
 
+  const coverUrl = restaurant.heroImageUrl && restaurant.heroImageUrl !== restaurant.imageUrl ? restaurant.heroImageUrl : null
   const deliveryOn = restaurant.deliveryEnabled ?? true
   const pickupOn = restaurant.takeawayEnabled ?? true
   const serviceLine = [
@@ -521,7 +601,7 @@ export function CustomerMenuPage({
     .join(" · ")
 
   return (
-    <div className={cn("min-h-svh bg-counter pb-20 text-ink md:pb-0", className)}>
+    <div className={cn("min-h-svh bg-counter pb-24 text-ink lg:pb-0", className)}>
       <main className="mx-auto w-full max-w-[1100px] px-4 pb-6 pt-4 lg:pt-6">
         {orderingClosed ? (
           <div className="mb-4" data-testid={pausedMessage ? "online-ordering-paused" : undefined}>
@@ -529,20 +609,28 @@ export function CustomerMenuPage({
           </div>
         ) : null}
 
-        <header className="mb-4 flex items-start gap-3 border-b border-line pb-4">
-          <RestaurantLogo className="size-16 shrink-0 rounded-surface object-cover" name={restaurant.name} src={restaurant.imageUrl} />
-          <div className="min-w-0 flex-1">
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-              <h1 className="text-2xl font-bold tracking-tight text-ink">{restaurant.name}</h1>
+        <header className="-mx-4 -mt-4 mb-5 lg:mx-0 lg:mt-0 lg:overflow-hidden lg:rounded-surface" data-testid="menu-header">
+          {/* A wide cover photo when the restaurant has one; otherwise a plain tinted band, so the page still has a top. */}
+          <div className="h-32 w-full overflow-hidden bg-accent-soft sm:h-44" data-testid="menu-cover">
+            {coverUrl ? <img alt="" className="size-full object-cover" src={coverUrl} /> : null}
+          </div>
+          <div className="px-4">
+            <RestaurantLogo
+              className="-mt-10 size-20 shrink-0 rounded-surface border-4 border-counter object-cover shadow-raised"
+              name={restaurant.name}
+              src={restaurant.imageUrl}
+            />
+            <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1">
+              <h1 className="text-3xl font-bold tracking-tight text-ink">{restaurant.name}</h1>
               {restaurant.isOpen === null || restaurant.isOpen === undefined ? null : (
                 <Badge tone={restaurant.isOpen ? "success" : "danger"}>{restaurant.isOpen ? "Open now" : "Closed"}</Badge>
               )}
             </div>
-            <p className="mt-1 flex items-start gap-1.5 text-sm text-ink-muted">
+            <p className="mt-1.5 flex items-start gap-1.5 text-sm text-ink-muted">
               <MapPinIcon aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
               <span className="min-w-0">{restaurant.address}</span>
             </p>
-            <div className="mt-1 flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-ink-muted">
+            <div className="mt-0.5 flex flex-wrap items-center gap-x-4 gap-y-0 text-sm text-ink-muted">
               <a className="inline-flex min-h-11 items-center gap-1.5 font-medium text-accent hover:text-accent-strong" href={`tel:${restaurant.phone.replace(/\s/g, "")}`}>
                 <PhoneIcon aria-hidden="true" className="size-4" />
                 {restaurant.phone}
@@ -555,23 +643,40 @@ export function CustomerMenuPage({
               ) : null}
               {!isDineIn && serviceLine ? <span>{serviceLine}</span> : null}
             </div>
+
+            <div className="mt-3">
+              <OrderTypeSwitch isDineIn={Boolean(isDineIn)} mode={fulfillmentMode} onChange={onFulfillmentModeChange} restaurant={restaurant} tableNumber={tableNumber} />
+            </div>
+
             {onTrackLastOrder ? (
-              <Button className="mt-2 -ml-2" onClick={onTrackLastOrder} type="button" variant="link">
-                Track my last order
-              </Button>
+              <button
+                aria-label="Track my last order"
+                className="mt-3 flex min-h-14 w-full items-center justify-between gap-3 rounded-surface border border-line bg-paper px-4 py-3 text-left transition-colors hover:bg-counter"
+                onClick={onTrackLastOrder}
+                type="button"
+              >
+                <span className="min-w-0">
+                  <span className="block text-base font-semibold text-ink">Your last order</span>
+                  <span className="block text-sm text-ink-muted">See where it is</span>
+                </span>
+                <span className="flex shrink-0 items-center gap-1 text-sm font-semibold text-ink">
+                  Track
+                  <ChevronRightIcon aria-hidden="true" className="size-4" />
+                </span>
+              </button>
             ) : null}
           </div>
         </header>
 
-        <div className={cn(cartOpen && "hidden lg:block")} data-testid="menu-search-view">
-          <div className="sticky top-0 z-30 -mx-4 mb-4 border-b border-line bg-counter px-4 py-2">
+        <div data-testid="menu-search-view">
+          <div className="sticky top-0 z-30 -mx-4 mb-2 border-b border-line bg-counter px-4 pt-2">
             <div className="relative">
               <SearchIcon aria-hidden="true" className="pointer-events-none absolute left-3.5 top-1/2 size-5 -translate-y-1/2 text-ink-subtle" />
               <Input
                 aria-label="Search menu"
-                className="pl-11 pr-12"
+                className="rounded-full bg-paper pl-11 pr-12"
                 onChange={(event) => setSearchQuery(event.target.value)}
-                placeholder="Search the menu"
+                placeholder={`Search in ${restaurant.name}`}
                 type="search"
                 value={searchQuery}
               />
@@ -589,9 +694,9 @@ export function CustomerMenuPage({
               ) : null}
             </div>
 
-            <div className="relative mt-2">
+            <div className="relative mt-1">
               <div
-                className="flex min-w-0 items-center gap-2 overflow-x-auto scroll-smooth [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+                className="flex min-w-0 items-center gap-1 overflow-x-auto scroll-smooth [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
                 ref={categoriesRef}
               >
                 {menuCategories.map((category) => {
@@ -601,14 +706,14 @@ export function CustomerMenuPage({
                     <button
                       aria-pressed={isActive}
                       className={cn(
-                        "min-h-11 shrink-0 rounded-control border px-4 text-sm font-semibold transition-colors",
-                        isActive ? "border-accent bg-accent-soft text-accent" : "border-line-strong bg-paper text-ink hover:bg-counter",
+                        "relative min-h-11 shrink-0 px-3 text-base font-semibold transition-colors",
+                        isActive ? "text-ink after:absolute after:inset-x-3 after:bottom-0 after:h-0.5 after:rounded-full after:bg-ink" : "text-ink-muted hover:text-ink",
                       )}
                       key={category.id}
                       onClick={() => selectCategory(category.id)}
                       type="button"
                     >
-                      {category.name} ({category.itemCount})
+                      {category.name}
                     </button>
                   )
                 })}
@@ -644,7 +749,7 @@ export function CustomerMenuPage({
         </div>
 
         <div className="grid grid-cols-1 gap-8 lg:grid-cols-[minmax(0,1fr)_360px]">
-          <div className={cn("min-w-0", cartOpen && "hidden lg:block")} data-testid="menu-view">
+          <div className="min-w-0" data-testid="menu-view">
             {deals.length ? (
               <section className="mb-8" id="exclusive-deals">
                 <div className="mb-3 flex items-center justify-between gap-2">
@@ -701,8 +806,8 @@ export function CustomerMenuPage({
               <div className="space-y-8">
                 {visibleCategories.map(({ category, products: categoryProducts }) => (
                   <section className="scroll-mt-40" id={`menu-category-${category.id}`} key={category.id}>
-                    <h2 className="mb-3 text-xl font-semibold text-ink">{category.name}</h2>
-                    <ul className="divide-y divide-line rounded-surface border border-line bg-paper p-4">
+                    <h2 className="mb-1 text-2xl font-bold tracking-tight text-ink">{category.name}</h2>
+                    <ul className="divide-y divide-line">
                       {categoryProducts.map((product) => (
                         <ProductRow
                           closedTitle={closedTitle}
@@ -712,6 +817,7 @@ export function CustomerMenuPage({
                           onSelect={onProductSelect}
                           orderingClosed={orderingClosed}
                           product={product}
+                          quantityInCart={quantityByProduct.get(product.id) ?? 0}
                         />
                       ))}
                     </ul>
@@ -733,12 +839,27 @@ export function CustomerMenuPage({
             )}
           </div>
 
-          <aside className={cn("lg:block", cartOpen ? "block" : "hidden")} data-testid="cart-view">
-            <div className="sticky top-4">
-              <Button className="mb-3 -ml-2 lg:hidden" onClick={() => openTab("menu")} type="button" variant="link">
-                <ChevronLeftIcon aria-hidden="true" className="size-4" />
-                Back to the menu
-              </Button>
+          <aside
+            aria-label={cartOpen ? "Cart" : undefined}
+            aria-modal={cartOpen ? true : undefined}
+            className={cn(
+              "lg:block",
+              cartOpen ? "fixed inset-0 z-50 block overflow-y-auto bg-paper lg:static lg:z-auto lg:overflow-visible lg:bg-transparent" : "hidden",
+            )}
+            data-testid="cart-view"
+            role={cartOpen ? "dialog" : undefined}
+          >
+            <div className="max-lg:flex max-lg:min-h-full max-lg:flex-col lg:sticky lg:top-4">
+              <div className="sticky top-0 z-10 flex items-center bg-paper px-2 py-1 lg:hidden">
+                <button
+                  aria-label="Back to the menu"
+                  className="inline-flex size-11 items-center justify-center rounded-full bg-counter text-ink transition-colors hover:bg-line focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                  onClick={() => openTab("menu")}
+                  type="button"
+                >
+                  <XIcon aria-hidden="true" className="size-5" />
+                </button>
+              </div>
               <CartSummary
                 cartItems={cartItems}
                 closedTitle={closedTitle}
@@ -748,7 +869,6 @@ export function CustomerMenuPage({
                 onCartItemQuantityChange={onCartItemQuantityChange}
                 onCartItemRemove={onCartItemRemove}
                 onCheckout={onCheckout}
-                onFulfillmentModeChange={onFulfillmentModeChange}
                 orderingClosed={orderingClosed}
                 restaurant={restaurant}
                 tableNumber={tableNumber}
@@ -759,45 +879,21 @@ export function CustomerMenuPage({
         </div>
       </main>
 
-      <nav
-        aria-label="Customer menu navigation"
-        className={cn(
-          "fixed inset-x-0 bottom-0 z-40 grid border-t border-line bg-paper pb-[max(0.25rem,env(safe-area-inset-bottom))] md:hidden",
-          deals.length ? "grid-cols-3" : "grid-cols-2",
-        )}
-      >
-        {(
-          [
-            { id: "menu", label: "Menu", icon: MenuIcon },
-            { id: "deals", label: "Deals", icon: TagIcon },
-            { id: "cart", label: "Cart", icon: ShoppingBasketIcon },
-          ] as const
-        )
-          .filter((tab) => tab.id !== "deals" || deals.length > 0)
-          .map((tab) => {
-            const Icon = tab.icon
-            const isActive = tab.id === "cart" ? cartOpen : tab.id === "menu" ? !cartOpen : false
-
-            return (
-              <button
-                aria-current={isActive ? "page" : undefined}
-                className={cn(
-                  "flex min-h-14 flex-col items-center justify-center gap-0.5 border-t-2 px-2 text-sm font-semibold",
-                  isActive ? "border-accent text-accent" : "border-transparent text-ink-muted",
-                )}
-                key={tab.id}
-                onClick={() => openTab(tab.id)}
-                type="button"
-              >
-                <Icon aria-hidden="true" className="size-5" />
-                <span>
-                  {tab.label}
-                  {tab.id === "cart" && cartItemCount > 0 ? <span className="tabular-nums"> ({cartItemCount > 99 ? "99+" : cartItemCount})</span> : null}
-                </span>
-              </button>
-            )
-          })}
-      </nav>
+      {cartItemCount > 0 && !cartOpen ? (
+        <div className="fixed inset-x-0 bottom-0 z-40 px-4 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-2 lg:hidden" data-testid="view-cart-bar">
+          <button
+            className="flex min-h-14 w-full items-center justify-between gap-3 rounded-surface bg-ink px-5 text-paper shadow-raised transition-opacity hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2"
+            onClick={() => openTab("cart")}
+            type="button"
+          >
+            <span className="flex items-center gap-2 text-base font-semibold">
+              <ShoppingBasketIcon aria-hidden="true" className="size-5" />
+              View cart ({cartItemCount > 99 ? "99+" : cartItemCount})
+            </span>
+            <span className="text-base font-bold tabular-nums">{formatMoney(cartSubtotal, currencyLabel)}</span>
+          </button>
+        </div>
+      ) : null}
     </div>
   )
 }

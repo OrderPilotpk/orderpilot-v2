@@ -36,15 +36,21 @@ describe("Menu: the phone cart is an editable cart, not the checkout form", () =
       />,
     )
     expect(screen.getByTestId("menu-view").className).not.toMatch(/\bhidden\b/)
+    // The cart is closed until it is opened from the pinned "View cart" bar, which shows the count and the subtotal.
+    expect(screen.getByTestId("cart-view").className).toMatch(/\bhidden\b/)
+    const viewCart = screen.getByRole("button", { name: /^View cart \(2\)/ })
+    expect(viewCart.textContent).toContain("1,300")
 
-    fireEvent.click(screen.getByRole("button", { name: /^Cart/ }))
+    fireEvent.click(viewCart)
 
     // Nothing navigated: the checkout form was not opened and the app was not told to leave the page.
     expect(onCheckout).not.toHaveBeenCalled()
     expect(onMobileTabChange).not.toHaveBeenCalledWith("cart")
-    // The menu is swapped for the cart, which can be edited.
-    expect(screen.getByTestId("menu-view").className).toMatch(/\bhidden\b/)
+    // The cart opens as a sheet over the menu, which stays where it was, and it can be edited.
+    expect(screen.getByTestId("menu-view").className).not.toMatch(/\bhidden\b/)
     expect(screen.getByTestId("cart-view").className).not.toMatch(/\bhidden\b/)
+    expect(screen.getByRole("dialog", { name: "Cart" })).toBeTruthy()
+    expect(screen.queryByTestId("view-cart-bar")).toBeNull()
     fireEvent.click(screen.getByRole("button", { name: "Increase Classic Burger" }))
     expect(onCartItemQuantityChange).toHaveBeenCalledWith(line, 3)
     expect(screen.getByLabelText("Remove Classic Burger from cart")).toBeTruthy()
@@ -55,7 +61,8 @@ describe("Menu: the phone cart is an editable cart, not the checkout form", () =
 
     // And the way back to the menu works.
     fireEvent.click(screen.getByRole("button", { name: /Back to the menu/ }))
-    expect(screen.getByTestId("menu-view").className).not.toMatch(/\bhidden\b/)
+    expect(screen.getByTestId("cart-view").className).toMatch(/\bhidden\b/)
+    expect(screen.getByTestId("view-cart-bar")).toBeTruthy()
     expect(onMobileTabChange).toHaveBeenCalledWith("menu")
   })
 })
