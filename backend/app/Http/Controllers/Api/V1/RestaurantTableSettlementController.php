@@ -13,6 +13,14 @@ use InvalidArgumentException;
 
 class RestaurantTableSettlementController extends Controller
 {
+    /** The business's open table sessions with their bill state (GET table-sessions). */
+    public function index(Request $request): JsonResponse
+    {
+        $business = $request->attributes->get('business') ?? CurrentBusinessResolver::get();
+
+        return ApiResponse::success(['sessions' => app(RestaurantTableSettlementService::class)->openSessions($business)]);
+    }
+
     public function bill(Request $request, string $session): JsonResponse
     {
         return ApiResponse::success(app(RestaurantTableSettlementService::class)->billSummary($this->findSession($request, $session)));

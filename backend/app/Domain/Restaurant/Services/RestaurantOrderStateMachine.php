@@ -70,14 +70,8 @@ class RestaurantOrderStateMachine
             );
         }
 
-        if ($newStatus === 'completed'
-            && self::isDineInCashOrder($order)
-            && $order->payment_status !== 'paid'
-        ) {
-            throw new InvalidArgumentException(
-                'DINE_IN_PAYMENT_REQUIRED: Cash must be marked paid before a dine-in order can be completed.'
-            );
-        }
+        // A dine-in cash order is completed when it is SERVED, not when it is paid: the guest pays at the end of the visit, so
+        // the table is settled afterwards (RestaurantTableSettlementService) or per order via settle-cash. No payment gate here.
     }
 
     public static function isDineInCashOrder(RestaurantOrder $order): bool
