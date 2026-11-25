@@ -95,7 +95,7 @@ describe("Checkout", () => {
     expect(screen.queryByLabelText(/delivery address/i)).toBeNull()
     expect(screen.queryByPlaceholderText("Street, Sector, Apartment/House No.")).toBeNull()
     expect(screen.queryByText("Delivery Fee")).toBeNull()
-    expect(screen.getByRole("heading", { name: "Pick-up" })).toBeTruthy()
+    expect(screen.getByRole("heading", { name: "Pickup Details" })).toBeTruthy()
     expect(screen.getByText(/Pickup at the restaurant counter/)).toBeTruthy()
   })
 
