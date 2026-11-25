@@ -5,14 +5,39 @@ import type {
   TableSessionServiceRequest,
   TableOrderRequest,
 } from "@/lib/api"
+import { normalizeTrackingStatus } from "@/lib/orderTracking"
+import { TABLE_PROGRESS_STEPS, tableProgressReached } from "./trackingCopy"
 
 const statusCopy: Record<string, [string, string?]> = {
   new: ["Order received", "Waiting for restaurant confirmation"],
   confirmed: ["Confirmed"],
   preparing: ["Preparing"],
   ready: ["Ready to serve"],
-  completed: ["Completed"],
+  completed: ["Served", "Enjoy your meal"],
   cancelled: ["Cancelled"],
+}
+
+/** The four-step progress of one order: received, in the kitchen, ready to serve, served. Driven by the order's own status. */
+function OrderProgress({ status }: { status: string }) {
+  const reached = tableProgressReached(normalizeTrackingStatus(status).status)
+  if (reached === 0) return null
+  return (
+    <ol aria-label="Order progress" className="grid grid-cols-4 gap-2">
+      {TABLE_PROGRESS_STEPS.map((step, index) => {
+        const done = index < reached
+        const current = index === reached - 1
+        return (
+          <li aria-current={current ? "step" : undefined} className="min-w-0" key={step.id}>
+            <span aria-hidden="true" className={`block h-1.5 rounded-full ${done ? "bg-ink" : "bg-line"}`} />
+            <span className={`mt-2 block text-xs leading-tight ${current ? "font-semibold text-ink" : done ? "text-ink-muted" : "text-ink-subtle"}`}>
+              {step.label}
+              {current ? <span className="sr-only"> (current step)</span> : null}
+            </span>
+          </li>
+        )
+      })}
+    </ol>
+  )
 }
 
 export interface CustomerTableHubPageProps {
@@ -131,6 +156,12 @@ export function CustomerTableHubPage({
     return active || list[list.length - 1]
   }
 
+  const liveOrders = data.orders.filter((order) => normalizeTrackingStatus(order.status).status !== "cancelled")
+  const allServed = liveOrders.length > 0 && liveOrders.every((order) => normalizeTrackingStatus(order.status).status === "completed")
+  const amountDue = data.bill?.amountDue
+  const showSettled = allServed && data.bill !== undefined && (amountDue ?? 0) <= 0
+  const showServedWithDue = allServed && data.bill !== undefined && (amountDue ?? 0) > 0
+
   const money = (value: number) => `Rs. ${Math.round(value).toLocaleString("en-PK")}`
   const formatTime = (iso?: string | null) => {
     if (!iso) return null
@@ -157,8 +188,35 @@ export function CustomerTableHubPage({
             </p>
           </header>
 
+          {showSettled && (
+            <section aria-label="Table status" className="rounded-surface border border-line bg-paper p-5 lg:col-span-2 lg:col-start-1" data-testid="table-all-settled">
+              <p className="flex items-start gap-3 text-base font-medium text-ink">
+                <CheckCircle2 aria-hidden="true" className="mt-0.5 size-5 shrink-0 text-success" />
+                <span>All your orders are served and the bill is settled. Add more items any time, or the staff will close the table.</span>
+              </p>
+            </section>
+          )}
+          {showServedWithDue && (
+            <section aria-label="Table status" className="rounded-surface border border-line bg-paper p-5 lg:col-span-2 lg:col-start-1" data-testid="table-all-served">
+              <p className="flex items-start gap-3 text-base font-medium text-ink">
+                <CheckCircle2 aria-hidden="true" className="mt-0.5 size-5 shrink-0 text-success" />
+                <span>Your food has been served. Ask for the bill when you are ready</span>
+              </p>
+              {!bill && (
+                <button
+                  className="mt-4 inline-flex min-h-11 w-full select-none items-center justify-center gap-2 rounded-full bg-ink px-5 text-base font-semibold text-paper transition-opacity hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent sm:w-auto"
+                  onClick={() => setServiceDialog("bill")}
+                  type="button"
+                >
+                  <Receipt aria-hidden="true" className="size-5 shrink-0" />
+                  Request Bill
+                </button>
+              )}
+            </section>
+          )}
+
           {/* Bill + service buttons: right column on desktop, directly under the heading on a phone */}
-          <aside className="space-y-4 lg:col-start-3 lg:row-span-2 lg:row-start-1 lg:self-start lg:sticky lg:top-6">
+          <aside className="space-y-4 lg:col-start-3 lg:row-span-3 lg:row-start-1 lg:self-start lg:sticky lg:top-6">
             {data.bill && (
               <section aria-label="Table bill" className="rounded-surface border border-line bg-paper p-5">
                 <h2 className="text-xl font-bold">Current Table Total</h2>
@@ -237,8 +295,6 @@ export function CustomerTableHubPage({
             )}
             {data.orders.map((order) => {
               const [label, detail] = statusCopy[order.status] ?? [order.status]
-              const payment =
-                order.paymentStatus === "paid" ? "Pay at Table • Paid" : "Pay at Table • Payment Pending"
               const orderRequest = getOrderRequest(order.id)
               const hasActiveOrderRequest =
                 orderRequest && (orderRequest.status === "requested" || orderRequest.status === "acknowledged")
@@ -258,6 +314,8 @@ export function CustomerTableHubPage({
                     </div>
                     <p className="shrink-0 text-xl font-bold">{money(order.total)}</p>
                   </div>
+
+                  <OrderProgress status={order.status} />
 
                   {/* Items */}
                   <div className="space-y-3 border-t border-line pt-4">
@@ -284,8 +342,6 @@ export function CustomerTableHubPage({
                       </div>
                     ))}
                   </div>
-
-                  <p className="border-t border-line pt-4 text-sm font-medium text-ink-muted">{payment}</p>
 
                   {/* Order request status */}
                   {orderRequest && (

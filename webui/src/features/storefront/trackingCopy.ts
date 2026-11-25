@@ -93,3 +93,31 @@ export function nextStepLine(status: string, mode: TrackingMode): string | null 
       return null
   }
 }
+
+/**
+ * The four steps of the short progress shown on each order of a table visit. The kitchen steps (accepted and being prepared)
+ * share one step here so the strip stays readable on a phone.
+ */
+export const TABLE_PROGRESS_STEPS: { id: "pending_confirmation" | "preparing" | "ready" | "completed"; label: string }[] = [
+  { id: "pending_confirmation", label: "Received" },
+  { id: "preparing", label: "In the kitchen" },
+  { id: "ready", label: "Ready to serve" },
+  { id: "completed", label: "Served" },
+]
+
+/** How many of the four steps are reached for a normalized status (see `normalizeTrackingStatus`). Cancelled and unknown are 0. */
+export function tableProgressReached(status: string): number {
+  switch (status) {
+    case "pending_confirmation":
+      return 1
+    case "confirmed":
+    case "preparing":
+      return 2
+    case "ready":
+      return 3
+    case "completed":
+      return 4
+    default:
+      return 0
+  }
+}
