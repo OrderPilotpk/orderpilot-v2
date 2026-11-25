@@ -1,15 +1,18 @@
-import { useId, useEffect, useMemo, useRef, useState, type DragEvent, type FormEvent } from "react"
-import { ArrowLeftIcon, CheckIcon, ChevronDownIcon, CopyIcon, LoaderCircleIcon, LocateFixedIcon, ReceiptTextIcon, ShoppingBagIcon, ShoppingCartIcon, StoreIcon, TruckIcon, UploadCloudIcon, UserIcon, XIcon } from "lucide-react"
+import { useId, useEffect, useMemo, useRef, useState, type FormEvent } from "react"
+import { ArrowLeftIcon, ChevronDownIcon, LoaderCircleIcon, LocateFixedIcon, ShoppingBagIcon, ShoppingCartIcon, StoreIcon, TruckIcon, UserIcon } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
-import { ChoiceGroup } from "@/components/ui/choice-group"
+import { ChoiceGroup, type ChoiceOption } from "@/components/ui/choice-group"
 import { Field, Input } from "@/components/ui/input"
 import { Notice } from "@/components/ui/notice"
 import { PlacingOrderOverlay } from "@/components/brand-loader"
-import type { StorefrontDeliveryZone } from "@/lib/api"
+import type { StorefrontDeliveryZone, StorefrontPaymentMethod } from "@/lib/api"
+import { CASH_METHOD, isKnownMethod, isOnlineMethod, methodDescription, methodIcon, methodName, methodPaymentLine } from "@/lib/paymentMethods"
 import { cn } from "@/lib/utils"
+import { PaymentAccountDetails, type PaymentAccount } from "./payment-account-details"
 
-type CheckoutPaymentMethod = "cash_on_delivery" | "bank_transfer"
+/** The method code the server knows: "cod", "jazzcash", "easypaisa" or "bank_transfer". */
+type CheckoutPaymentMethod = string
 type CheckoutMobileTab = "menu" | "deals" | "cart"
 
 type CheckoutCustomerDetails = {
@@ -37,7 +40,6 @@ type CheckoutBankDetails = {
 type PlaceCustomerOrderPayload = {
   customer: CheckoutCustomerDetails
   paymentMethod: CheckoutPaymentMethod
-  paymentReceipt: File | null
   /** Optional note for the whole order (empty string when not given). */
   notes: string
   items: CheckoutOrderItem[]
@@ -51,6 +53,10 @@ type CustomerCheckoutPageProps = {
   initialCustomerDetails?: Partial<CheckoutCustomerDetails>
   items?: CheckoutOrderItem[]
   bankDetails?: CheckoutBankDetails | null
+  /** What the web menu offers (the menu API's paymentMethods). Missing or empty: cash only, as before. */
+  paymentMethods?: StorefrontPaymentMethod[]
+  /** The owner's note on how to pay online, shown with the account details. */
+  paymentInstructions?: string | null
   deliveryFee?: number
   onDeliveryQuote?: (address: string) => Promise<{ fee: number; minimumOrder?: number | null }>
   tax?: number
@@ -85,13 +91,10 @@ type CustomerCheckoutPageProps = {
   onDeliveryAreaChange?: (name: string) => void
 }
 
-type CheckoutErrors = Partial<Record<keyof CheckoutCustomerDetails | "paymentReceipt" | "deliveryArea", string>>
+type CheckoutErrors = Partial<Record<keyof CheckoutCustomerDetails | "deliveryArea", string>>
 
 const DEFAULT_ITEMS: CheckoutOrderItem[] = []
 const MAX_ORDER_NOTE_LENGTH = 500
-
-const ACCEPTED_RECEIPT_TYPES = ["image/jpeg", "image/png", "image/webp", "application/pdf"]
-const MAX_RECEIPT_SIZE_BYTES = 5 * 1024 * 1024
 
 function formatMoney(amount: number, currencyLabel: string) {
   return `${currencyLabel} ${Math.round(amount).toLocaleString("en-PK")}`
@@ -105,9 +108,11 @@ export function CustomerCheckoutPage({
   initialCustomerDetails,
   items = DEFAULT_ITEMS,
   bankDetails,
+  paymentMethods,
+  paymentInstructions,
   tax = 0,
   currencyLabel = "Rs.",
-  initialPaymentMethod = "cash_on_delivery",
+  initialPaymentMethod,
   isLocating = false,
   isSubmitting = false,
   isWebOrderingDisabled = false,
@@ -134,19 +139,15 @@ export function CustomerCheckoutPage({
 }: CustomerCheckoutPageProps) {
   const formId = useId()
   const formRef = useRef<HTMLFormElement>(null)
-  const receiptInputRef = useRef<HTMLInputElement>(null)
   const [customer, setCustomer] = useState<CheckoutCustomerDetails>({
     fullName: initialCustomerDetails?.fullName ?? "",
     phone: initialCustomerDetails?.phone ?? "",
     deliveryAddress: isDineIn ? `Table ${tableNumber || ""}` : (initialCustomerDetails?.deliveryAddress ?? ""),
   })
-  const [paymentMethod, setPaymentMethod] = useState<CheckoutPaymentMethod>(initialPaymentMethod)
-  const [receipt, setReceipt] = useState<File | null>(null)
+  const [paymentMethod, setPaymentMethod] = useState<CheckoutPaymentMethod | undefined>(initialPaymentMethod)
   const [orderNote, setOrderNote] = useState("")
   const [errors, setErrors] = useState<CheckoutErrors>({})
   const [submitAttempt, setSubmitAttempt] = useState(0)
-  const [copiedField, setCopiedField] = useState<"accountNumber" | "iban" | null>(null)
-  const [isDraggingReceipt, setIsDraggingReceipt] = useState(false)
   const [quote, setQuote] = useState<{ address: string; fee: number; minimumOrder?: number | null } | null>(null)
   const [quoteState, setQuoteState] = useState<"idle" | "loading" | "valid" | "error">("idle")
   // The contact form is open for a first-time customer; a customer with saved details sees a row with an Edit action.
@@ -156,6 +157,36 @@ export function CustomerCheckoutPage({
 
   const subtotal = useMemo(() => items.reduce((total, item) => total + item.unitPrice * item.quantity, 0), [items])
   const isPickup = fulfillmentMode === "pickup"
+  // Dine-in and table add-on orders pay at the table. Delivery and pickup offer every method the menu lists (cash alone when it lists none).
+  const offered = useMemo(() => {
+    const known = (paymentMethods ?? []).filter((method) => isKnownMethod(method.code))
+    return isDineIn || isSupplementalOrder || known.length === 0 ? null : known
+  }, [paymentMethods, isDineIn, isSupplementalOrder])
+  const hasOnlineChoice = Boolean(offered?.some((method) => isOnlineMethod(method.code)))
+  const optionMode = isDineIn ? "dine_in" : isPickup ? "pickup" : "delivery"
+  const paymentOptions: ChoiceOption[] = (offered ?? [{ code: CASH_METHOD, name: "" }]).map((method) => {
+    const Icon = methodIcon(method.code)
+    return {
+      value: method.code,
+      label: methodName(method.code, optionMode, method.name),
+      description: methodDescription(method.code, optionMode),
+      ...(hasOnlineChoice ? { icon: <Icon className="size-5" /> } : {}),
+    }
+  })
+  const selectedMethod = paymentOptions.find((option) => option.value === paymentMethod)?.value ?? paymentOptions[0].value
+  const onlineMethod = isOnlineMethod(selectedMethod) ? offered?.find((method) => method.code === selectedMethod) : undefined
+  const onlineAccount: PaymentAccount = onlineMethod
+    ? selectedMethod === "bank_transfer"
+      ? {
+          bankName: onlineMethod.bank_name || bankDetails?.bankName,
+          accountTitle: onlineMethod.account_title || bankDetails?.accountTitle,
+          accountNumber: onlineMethod.account_number || bankDetails?.accountNumber,
+          iban: onlineMethod.iban || bankDetails?.iban,
+        }
+      : { accountTitle: onlineMethod.account_title, accountNumber: onlineMethod.account_number }
+    : {}
+  const hasAccount = Boolean(onlineAccount.accountNumber?.trim() || onlineAccount.iban?.trim())
+  const instructionsNote = paymentInstructions?.trim() || (!hasAccount ? onlineMethod?.details?.trim() : "") || null
   // With delivery areas, the address that is quoted and sent is "street, area": the area is what the fee is based on.
   const zoneCount = deliveryZones?.length ?? 0
   const areaName = zoneCount > 0 && deliveryZones?.some((zone) => zone.name === deliveryArea) ? deliveryArea : ""
@@ -205,42 +236,6 @@ export function CustomerCheckoutPage({
     setErrors((current) => ({ ...current, [field]: undefined }))
   }
 
-  function validateReceiptFile(file: File) {
-    if (!ACCEPTED_RECEIPT_TYPES.includes(file.type)) {
-      setErrors((current) => ({ ...current, paymentReceipt: "Upload a JPG, PNG, WebP, or PDF receipt." }))
-      return false
-    }
-
-    if (file.size > MAX_RECEIPT_SIZE_BYTES) {
-      setErrors((current) => ({ ...current, paymentReceipt: "Receipt must be 5 MB or smaller." }))
-      return false
-    }
-
-    setErrors((current) => ({ ...current, paymentReceipt: undefined }))
-    return true
-  }
-
-  function selectReceipt(file?: File) {
-    if (!file || !validateReceiptFile(file)) return
-    setReceipt(file)
-  }
-
-  function handleReceiptDrop(event: DragEvent<HTMLDivElement>) {
-    event.preventDefault()
-    setIsDraggingReceipt(false)
-    selectReceipt(event.dataTransfer.files[0])
-  }
-
-  async function copyBankValue(field: "accountNumber" | "iban", value: string) {
-    try {
-      await navigator.clipboard.writeText(value)
-      setCopiedField(field)
-      window.setTimeout(() => setCopiedField(null), 1600)
-    } catch {
-      setCopiedField(null)
-    }
-  }
-
   async function handleLocateMe() {
     const locatedAddress = await onLocateMe?.()
     if (typeof locatedAddress === "string" && locatedAddress.trim()) {
@@ -265,9 +260,6 @@ export function CustomerCheckoutPage({
       } else if (belowMinimum && quote?.minimumOrder != null) {
         nextErrors.deliveryAddress = `Minimum order is ${currencyLabel} ${Math.round(quote.minimumOrder).toLocaleString("en-PK")}.`
       }
-      if (paymentMethod === "bank_transfer" && !receipt) {
-        nextErrors.paymentReceipt = "Upload your transfer receipt."
-      }
     }
 
     setErrors(nextErrors)
@@ -280,8 +272,7 @@ export function CustomerCheckoutPage({
         phone: customer.phone.trim(),
         deliveryAddress: isDineIn ? `Table ${tableNumber || ""}` : isPickup ? "" : fullAddress,
       },
-      paymentMethod: isDineIn ? "cash_on_delivery" : paymentMethod,
-      paymentReceipt: !isDineIn && paymentMethod === "bank_transfer" ? receipt : null,
+      paymentMethod: selectedMethod,
       notes: orderNote.trim(),
       items,
       subtotal,
@@ -308,7 +299,6 @@ export function CustomerCheckoutPage({
     phone: isDineIn ? "WhatsApp number" : "Phone number",
     deliveryAddress: "Delivery address",
     deliveryArea: "Delivery area",
-    paymentReceipt: "Transfer receipt",
   }
   const problemFields = (Object.keys(errors) as Array<keyof CheckoutErrors>).filter((key) => Boolean(errors[key])).map((key) => fieldNames[key])
   const showProblemSummary = submitAttempt > 0 && problemFields.length > 0
@@ -338,110 +328,17 @@ export function CustomerCheckoutPage({
     </div>
   ) : null
 
-  const bankPanel =
-    paymentMethod === "bank_transfer" ? (
-      <div className="space-y-4 rounded-control bg-counter p-4">
-        {bankDetails ? (
-          <div className="space-y-2">
-            <h3 className="text-base font-semibold">Bank Details</h3>
-            <dl className="space-y-2 text-sm">
-              {bankDetails.bankName ? (
-                <div className="flex justify-between gap-4">
-                  <dt className="text-ink-muted">Bank Name:</dt>
-                  <dd className="text-right font-semibold">{bankDetails.bankName}</dd>
-                </div>
-              ) : null}
-              {bankDetails.accountTitle ? (
-                <div className="flex justify-between gap-4">
-                  <dt className="text-ink-muted">Account Title:</dt>
-                  <dd className="text-right font-semibold">{bankDetails.accountTitle}</dd>
-                </div>
-              ) : null}
-              {bankDetails.accountNumber ? (
-                <div className="flex items-center justify-between gap-3">
-                  <dt className="text-ink-muted">Account Number:</dt>
-                  <dd className="flex min-w-0 items-center gap-1 font-semibold">
-                    <span className="break-all text-right">{bankDetails.accountNumber}</span>
-                    <Button aria-label="Copy account number" onClick={() => copyBankValue("accountNumber", bankDetails.accountNumber)} size="icon" type="button" variant="ghost">
-                      {copiedField === "accountNumber" ? <CheckIcon className="size-4" /> : <CopyIcon className="size-4" />}
-                    </Button>
-                  </dd>
-                </div>
-              ) : null}
-              {bankDetails.iban ? (
-                <div className="flex items-center justify-between gap-3">
-                  <dt className="text-ink-muted">IBAN:</dt>
-                  <dd className="flex min-w-0 items-center gap-1 font-semibold">
-                    <span className="break-all text-right">{bankDetails.iban}</span>
-                    <Button aria-label="Copy IBAN" onClick={() => copyBankValue("iban", bankDetails.iban)} size="icon" type="button" variant="ghost">
-                      {copiedField === "iban" ? <CheckIcon className="size-4" /> : <CopyIcon className="size-4" />}
-                    </Button>
-                  </dd>
-                </div>
-              ) : null}
-            </dl>
-          </div>
-        ) : (
-          <p className="text-sm text-warning">Bank transfer details are not configured for this restaurant.</p>
-        )}
-
-        <div className="border-t border-line pt-4">
-          <h3 className="mb-2 text-base font-semibold">Upload Receipt</h3>
-          <div
-            className={cn(
-              "flex min-h-32 flex-col items-center justify-center gap-2 rounded-control border-2 border-dashed bg-paper p-4 text-center transition-colors",
-              isDraggingReceipt ? "border-accent bg-accent-soft" : "border-line-strong",
-              errors.paymentReceipt && "border-danger",
-            )}
-            onDragEnter={(event) => {
-              event.preventDefault()
-              setIsDraggingReceipt(true)
-            }}
-            onDragLeave={() => setIsDraggingReceipt(false)}
-            onDragOver={(event) => event.preventDefault()}
-            onDrop={handleReceiptDrop}
-          >
-            {receipt ? (
-              <>
-                <ReceiptTextIcon aria-hidden="true" className="size-8 text-accent" />
-                <p className="max-w-full truncate text-sm font-semibold">{receipt.name}</p>
-                <p className="text-sm text-ink-muted tabular-nums">{(receipt.size / 1024 / 1024).toFixed(2)} MB</p>
-                <Button onClick={() => setReceipt(null)} type="button" variant="destructive">
-                  <XIcon aria-hidden="true" className="size-4" />
-                  Remove
-                </Button>
-              </>
-            ) : (
-              <>
-                <UploadCloudIcon aria-hidden="true" className="size-8 text-accent" />
-                <p className="text-sm text-ink-muted">Drag and drop or click to upload transfer receipt</p>
-                <p className="text-sm text-ink-muted">JPG, PNG, WebP, or PDF up to 5 MB</p>
-                <Button onClick={() => receiptInputRef.current?.click()} type="button" variant="secondary">
-                  Browse Files
-                </Button>
-              </>
-            )}
-            <input
-              accept="image/jpeg,image/png,image/webp,application/pdf"
-              aria-label="Transfer receipt file"
-              className="sr-only"
-              onChange={(event) => {
-                selectReceipt(event.target.files?.[0])
-                event.target.value = ""
-              }}
-              ref={receiptInputRef}
-              tabIndex={-1}
-              type="file"
-            />
-          </div>
-          {errors.paymentReceipt ? (
-            <p className="mt-2 text-sm font-medium text-danger" id={`${formId}-payment-receipt-error`} role="alert">
-              {errors.paymentReceipt}
-            </p>
-          ) : null}
-        </div>
-      </div>
-    ) : null
+  const methodInstructions = onlineMethod ? (
+    <div className="space-y-4 rounded-control bg-counter p-4" data-testid="online-payment-panel">
+      <h3 className="text-base font-semibold">Pay to this account</h3>
+      {hasAccount || instructionsNote ? (
+        <PaymentAccountDetails account={onlineAccount} instructions={instructionsNote} />
+      ) : (
+        <p className="text-sm text-warning">The restaurant has not shared its account details yet. You will see them on the next page.</p>
+      )}
+      <p className="text-sm text-ink-muted">After you place your order, you will upload a screenshot of your payment on the next page. The restaurant starts your order once it checks the payment.</p>
+    </div>
+  ) : null
 
   const contactSection = (
     <div className="border-t border-line pt-5">
@@ -651,24 +548,13 @@ export function CustomerCheckoutPage({
                   <ChoiceGroup
                     legend="How will you pay?"
                     name={`${formId}-payment`}
-                    onChange={(next) => {
-                      setPaymentMethod((next[0] as CheckoutPaymentMethod) ?? "cash_on_delivery")
-                      setErrors((current) => ({ ...current, paymentReceipt: undefined }))
-                    }}
-                    options={[
-                      isDineIn
-                        ? { value: "cash_on_delivery", label: "Pay at Table", description: "Pay the restaurant at your table or counter." }
-                        : {
-                            value: "cash_on_delivery",
-                            label: isPickup ? "Pay at Pickup" : "Cash on Delivery",
-                            description: isPickup ? "Pay at the restaurant counter." : "Pay when your order arrives.",
-                          },
-                    ]}
+                    onChange={(next) => setPaymentMethod(next[0] ?? CASH_METHOD)}
+                    options={paymentOptions}
                     type="radio"
-                    value={[paymentMethod]}
+                    value={[selectedMethod]}
                   />
                 )}
-                {bankPanel}
+                {methodInstructions}
               </div>
             </section>
 
@@ -791,6 +677,12 @@ export function CustomerCheckoutPage({
                     <div className="flex justify-between gap-4">
                       <dt className="text-ink-muted">Tax</dt>
                       <dd className="tabular-nums">{formatMoney(tax, currencyLabel)}</dd>
+                    </div>
+                  ) : null}
+                  {onlineMethod ? (
+                    <div className="flex justify-between gap-4">
+                      <dt className="text-ink-muted">Payment</dt>
+                      <dd className="text-right font-medium" data-testid="summary-payment">{methodPaymentLine(selectedMethod, optionMode)}</dd>
                     </div>
                   ) : null}
                   <div className="flex items-baseline justify-between gap-4 border-t border-line pt-3 text-lg font-semibold">

@@ -70,3 +70,33 @@ export function getQuickViewOrders(orders: Order[], quickView: Exclude<QuickView
 
   return orders.filter((order) => order.status !== 'cancelled' && order.paymentStatus === quickView);
 }
+
+/** True for an online-payment order (JazzCash, EasyPaisa, bank transfer) placed on the web menu, where the customer sends a screenshot. */
+export function isWebScreenshotOrder(order: Partial<Order>): boolean {
+  return order.source === 'web' && order.paymentMethod !== 'cod' && order.paymentMethod !== 'cash' && !!order.paymentMethod;
+}
+
+export interface PaymentStateNote {
+  title: string;
+  detail: string;
+}
+
+/** Plain-English explanation of a payment that is holding an order, with what staff can do next. WhatsApp and web menu orders share one flow. */
+export function paymentStateNote(order: Partial<Order>): PaymentStateNote | null {
+  const web = isWebScreenshotOrder(order);
+  const proof = web ? 'screenshot' : 'receipt';
+  switch (order.paymentStatus) {
+    case 'awaiting_receipt':
+      return web
+        ? { title: 'Waiting for payment screenshot', detail: 'The customer has not sent their payment screenshot yet. You can only confirm this order after you have checked the screenshot.' }
+        : { title: 'Waiting for receipt', detail: 'The customer has not sent their payment receipt yet. You can only confirm this order after you have checked the receipt.' };
+    case 'verification_pending':
+      return { title: web ? 'Screenshot received: verify' : 'Receipt received: verify', detail: `Open the ${proof} and check the amount and account. Press Verify Payment if it is correct, or Reject Payment if it is not.` };
+    case 'rejected':
+      return web
+        ? { title: 'Payment rejected: waiting for a new screenshot', detail: 'The customer can send a new screenshot. You can confirm this order once it has been checked.' }
+        : { title: 'Payment rejected', detail: 'This payment was rejected. The order cannot move forward until a new receipt is verified.' };
+    default:
+      return null;
+  }
+}

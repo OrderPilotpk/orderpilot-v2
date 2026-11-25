@@ -28,6 +28,7 @@ import {
 } from "@/features/storefront/customer-menu-page"
 import {
   fetchOrderStatus,
+  uploadPaymentReceipt,
   fetchTableSessionHub,
   createTableServiceRequest,
   createTableOrderRequest,
@@ -334,6 +335,30 @@ function LiveOrderTrackingRoute({
     }
   }, [activeOrderId, trackingToken])
 
+  async function sendReceipt(file: File) {
+    let result: { paymentStatus: string }
+    try {
+      result = await uploadPaymentReceipt(activeOrderId, trackingToken, file)
+    } catch (err) {
+      // Already under review or already verified: the page is out of date, so refresh it, then still tell the customer.
+      if (err instanceof StorefrontApiError && (err.code === "RECEIPT_ALREADY_SUBMITTED" || err.code === "PAYMENT_ALREADY_VERIFIED")) {
+        try {
+          setOrderData(await fetchOrderStatus(activeOrderId, trackingToken))
+        } catch {
+          // the next poll refreshes it
+        }
+      }
+      throw err
+    }
+    // Show the new state at once, then take the server's word for it.
+    setOrderData((current) => (current ? { ...current, paymentStatus: result.paymentStatus || "verification_pending", paymentRejectionReason: null } : current))
+    try {
+      setOrderData(await fetchOrderStatus(activeOrderId, trackingToken))
+    } catch {
+      // the next poll refreshes it
+    }
+  }
+
   if (loading) {
     return <StorefrontLoading restaurantName={restaurantName} />
   }
@@ -389,6 +414,9 @@ function LiveOrderTrackingRoute({
       restaurantPhone={restaurantPhone}
       paymentMethod={orderData.paymentMethod}
       paymentStatus={orderData.paymentStatus}
+      paymentRejectionReason={orderData.paymentRejectionReason}
+      paymentInstructions={orderData.paymentInstructions}
+      onUploadReceipt={trackingToken ? sendReceipt : undefined}
       riderEtaValue={isDineIn ? "" : ""}
       status={trackingStatus.status}
       successMessage={
@@ -881,6 +909,7 @@ function StoreApp() {
 
   async function handlePlaceOrder(orderData?: {
     customer?: { fullName: string; phone: string; deliveryAddress: string }
+    /** The method code the customer chose ("cod", "jazzcash", "easypaisa", "bank_transfer"). */
     paymentMethod?: string
     notes?: string
   }) {
@@ -891,7 +920,7 @@ function StoreApp() {
     setIsSubmittingOrder(true)
 
     try {
-      const paymentMethod = "cod"
+      const paymentMethod = orderData?.paymentMethod || "cod"
       const orderItems = cartItems.map((item) => {
         const customItem = item as typeof item & {
           variantId?: string
@@ -992,6 +1021,18 @@ function StoreApp() {
           // ignore error
         }
         alert(err.message || "The selected service channel is currently disabled for this restaurant.")
+        return
+      }
+      if (err instanceof StorefrontApiError && err.code === "PAYMENT_METHOD_INVALID") {
+        // The owner switched that method off or it is not set up: reload what is offered so the customer can pick another.
+        try {
+          const refreshedCatalog = await fetchStorefrontMenu(currentSlug)
+          setStoreCatalog(refreshedCatalog)
+          setTenantState("active")
+        } catch {
+          // ignore error
+        }
+        alert(err.message || "That payment method is not available right now. Choose another way to pay.")
         return
       }
       if (err instanceof StorefrontApiError && err.code === "CART_CHANGED") {
@@ -1285,6 +1326,8 @@ function StoreApp() {
             <CustomerCheckoutPage
               activeMobileTab="cart"
               bankDetails={storeCatalog?.restaurant.bankDetails ?? undefined}
+              paymentInstructions={storeCatalog?.restaurant.paymentInstructions}
+              paymentMethods={storeCatalog?.restaurant.paymentMethods}
               currencyLabel={storeCatalog?.restaurant.currencyLabel || "Rs."}
               deliveryFee={effectiveFulfillmentMode === "delivery" ? (storeCatalog?.restaurant.deliveryFee ?? 150) : 0}
               initialCustomerDetails={{

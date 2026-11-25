@@ -67,12 +67,15 @@ class WorkspaceService
             $formattedPaymentSettings['status'] = $paymentResolution['status'];
             // Cash on delivery is always on while the restaurant offers home delivery.
             $formattedPaymentSettings['cod_enabled'] = BusinessPaymentMethodService::codIsOn($business);
+            // Web storefront switch for digital payments: absent means on.
+            $formattedPaymentSettings['web_online_payments_enabled'] = BusinessPaymentMethodService::webOnlinePaymentsEnabled($business);
             // Receipts are no longer a setting (digital payments always need one); never echo a stale value.
             unset($formattedPaymentSettings['receipt_required']);
         } else {
             $formattedPaymentSettings = [
                 'status' => $paymentResolution['status'],
                 'cod_enabled' => BusinessPaymentMethodService::codIsOn($business),
+                'web_online_payments_enabled' => true,
                 'jazzcash' => ['enabled' => false, 'account_title' => '', 'account_number' => ''],
                 'easypaisa' => ['enabled' => false, 'account_title' => '', 'account_number' => ''],
                 'bank_transfer' => ['enabled' => false, 'bank_name' => '', 'account_title' => '', 'account_number' => '', 'iban' => ''],

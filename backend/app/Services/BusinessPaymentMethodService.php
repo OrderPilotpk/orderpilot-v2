@@ -121,6 +121,81 @@ class BusinessPaymentMethodService
     }
 
     /**
+     * The owner's switch for taking digital payments (JazzCash, EasyPaisa, bank transfer) on the web storefront.
+     * Absent means on: whatever the owner enabled shows on the web. It never affects WhatsApp or the bot.
+     */
+    public static function webOnlinePaymentsEnabled(Business $business): bool
+    {
+        $paymentSettings = ($business->metadata ?? [])['payment_settings'] ?? null;
+        if (! is_array($paymentSettings) || ! array_key_exists('web_online_payments_enabled', $paymentSettings)) {
+            return true;
+        }
+
+        return filter_var($paymentSettings['web_online_payments_enabled'], FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE) ?? true;
+    }
+
+    /**
+     * The payment methods the web storefront may offer: everything resolve() returns while the owner's web switch is on,
+     * only cash on delivery (still under the codIsOn rule) while it is off. Instructions are kept only when a receipt
+     * method is actually offered. WhatsApp and the bot keep using resolve() unchanged.
+     */
+    public function resolveForWeb(Business $business): array
+    {
+        $resolved = $this->resolve($business);
+        if (! self::webOnlinePaymentsEnabled($business)) {
+            $resolved['methods'] = array_values(array_filter($resolved['methods'], fn (array $m) => empty($m['requires_receipt'])));
+            $resolved['status'] = empty($resolved['methods']) ? 'not_configured' : 'configured';
+            if ($resolved['default_payment_method'] !== null && ! in_array($resolved['default_payment_method'], array_column($resolved['methods'], 'code'), true)) {
+                $resolved['default_payment_method'] = null;
+            }
+        }
+        if (! collect($resolved['methods'])->contains(fn (array $m) => ! empty($m['requires_receipt']))) {
+            $resolved['instructions'] = null;
+        }
+
+        return $resolved;
+    }
+
+    /**
+     * What a customer needs to pay one receipt-method order, or null when nothing is owed any more
+     * (cash, already verified, order closed) or the method is no longer offered by the restaurant.
+     */
+    public function paymentInstructionsForOrder(RestaurantOrder $order): ?array
+    {
+        if (! self::requiresReceipt($order->payment_method)
+            || ! in_array($order->payment_status, ['awaiting_receipt', 'verification_pending', 'rejected', 'pending'], true)
+            || ! RestaurantOrderStateMachine::isActive((string) $order->status)) {
+            return null;
+        }
+        $business = $order->business;
+        if ($business === null) {
+            return null;
+        }
+        $method = collect($this->getEnabledMethods($business))->firstWhere('code', strtolower(trim((string) $order->payment_method)));
+        if ($method === null) {
+            return null;
+        }
+
+        $result = [
+            'methodName' => $method['name'],
+            'accountTitle' => $method['account_title'] ?? null,
+            'accountNumber' => $method['account_number'] ?? null,
+        ];
+        if (! empty($method['bank_name'])) {
+            $result['bankName'] = $method['bank_name'];
+        }
+        if (! empty($method['iban'])) {
+            $result['iban'] = $method['iban'];
+        }
+        $instructions = trim((string) ((($business->metadata ?? [])['payment_settings'] ?? [])['instructions'] ?? ''));
+        if ($instructions !== '') {
+            $result['instructions'] = $instructions;
+        }
+
+        return $result;
+    }
+
+    /**
      * Resolve all enabled payment methods and instructions for a business.
      */
     public function resolve(Business $business): array

@@ -232,7 +232,7 @@ describe("Dine-In Storefront Specification", () => {
             phone: "03001234567",
             deliveryAddress: "Table 07",
           },
-          paymentMethod: "cash_on_delivery",
+          paymentMethod: "cod",
         })
       )
     })

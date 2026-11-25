@@ -2,6 +2,7 @@ import { useEffect, useState, type ReactNode } from "react"
 import {
   ArrowLeftIcon,
   CheckCircle2Icon,
+  CircleAlertIcon,
   CheckIcon,
   CopyIcon,
   LoaderCircleIcon,
@@ -17,7 +18,11 @@ import {
   type LucideIcon,
 } from "lucide-react"
 
+import type { PaymentInstructions } from "@/lib/api"
+import { isOnlineMethod, methodPaymentLine } from "@/lib/paymentMethods"
 import { cn } from "@/lib/utils"
+import { PaymentAccountDetails } from "./payment-account-details"
+import { PaymentReceiptUpload } from "./payment-receipt-upload"
 import { nextStepLine, trackingHeading, trackingMessage, trackingStepsFor } from "./trackingCopy"
 
 type OrderTrackingStatus =
@@ -53,6 +58,11 @@ type CustomerOrderTrackingPageProps = {
   tableNumber?: string | null
   paymentStatus?: string | null
   paymentMethod?: string | null
+  /** Online payments: why the restaurant could not confirm it, and where to send the money (null once verified). */
+  paymentRejectionReason?: string | null
+  paymentInstructions?: PaymentInstructions | null
+  /** Sends the payment screenshot; it rejects with a plain message when the server refuses it. */
+  onUploadReceipt?: (file: File) => Promise<void>
   successTitle?: string
   successMessage?: string
   estimatedArrival?: string
@@ -137,10 +147,25 @@ function CopyReferenceButton({ value }: { value: string }) {
 }
 
 function paymentLabel(method: string | null | undefined, isDineIn: boolean, mode: string | undefined) {
-  if (method === "bank_transfer") return "Bank Transfer"
-  if (isDineIn) return "Pay at Table"
-  if (method === "cod") return mode === "pickup" ? "Pay at pickup" : "Cash on delivery"
-  return ""
+  return methodPaymentLine(isDineIn ? "cod" : method, isDineIn ? "dine_in" : (mode as "delivery" | "pickup" | undefined))
+}
+
+/** The short status line under the method on the Payment card. */
+function onlineStatusLine(paymentStatus: string | null | undefined) {
+  switch (paymentStatus) {
+    case "paid":
+      return "Payment confirmed"
+    case "awaiting_receipt":
+      return "Waiting for your screenshot"
+    case "verification_pending":
+      return "The restaurant is checking your payment"
+    case "rejected":
+      return "Could not be confirmed"
+    case "failed":
+      return "Payment failed"
+    default:
+      return "Pending"
+  }
 }
 
 export function CustomerOrderTrackingPage({
@@ -151,6 +176,9 @@ export function CustomerOrderTrackingPage({
   tableNumber,
   paymentStatus,
   paymentMethod,
+  paymentRejectionReason,
+  paymentInstructions,
+  onUploadReceipt,
   successTitle = "Order Received",
   successMessage = "Your order is being processed.",
   riderEtaLabel = "",
@@ -229,6 +257,12 @@ export function CustomerOrderTrackingPage({
   const OrderTypeIcon = isDineIn ? UtensilsIcon : fulfillmentMode === "pickup" ? ShoppingBagIcon : TruckIcon
   const methodLabel = paymentLabel(paymentMethod, isDineIn, effectiveMode)
   const showPayment = Boolean(methodLabel)
+  const isOnlinePayment = !isDineIn && isOnlineMethod(paymentMethod)
+  const isRejected = paymentStatus === "rejected"
+  // No payment instructions means the restaurant switched this method off (or it is verified): show the status, not the upload form.
+  const canUpload = Boolean(paymentInstructions) && Boolean(onUploadReceipt)
+  const needsScreenshot = isOnlinePayment && ((paymentStatus === "awaiting_receipt" && canUpload) || isRejected)
+  const isChecking = isOnlinePayment && paymentStatus === "verification_pending"
   const showPaymentStatus = isDineIn || Boolean(paymentStatus)
   const isFinished = status === "completed"
   const payLater = isDineIn && isFinished && paymentStatus !== "paid"
@@ -261,6 +295,44 @@ export function CustomerOrderTrackingPage({
                 </p>
               ) : null}
             </header>
+
+            {needsScreenshot ? (
+              <section aria-label="Send your payment screenshot" className={cn(card, "border-2 border-accent")} data-testid="payment-upload-card">
+                <h2 className={cardTitle}>{isRejected ? "Send a new screenshot" : "Send your payment screenshot"}</h2>
+                {isRejected ? (
+                  <div className="mt-3 flex gap-3 rounded-control border border-danger/30 bg-danger-soft p-3.5" role="alert">
+                    <CircleAlertIcon aria-hidden="true" className="mt-0.5 size-5 shrink-0 text-danger" />
+                    <div className="min-w-0 text-sm text-ink">
+                      <p className="font-semibold">The restaurant could not confirm this payment</p>
+                      {paymentRejectionReason ? <p className="mt-0.5 text-ink-muted" data-testid="payment-rejection-reason">{paymentRejectionReason}</p> : null}
+                    </div>
+                  </div>
+                ) : (
+                  <p className="mt-1 text-sm text-ink-muted">Pay {formatMoney(displayTotal, currencyLabel)} to the account below, then send us a screenshot. The restaurant starts your order once it checks the payment.</p>
+                )}
+                {paymentInstructions ? (
+                  <div className="mt-4 rounded-control bg-counter p-4">
+                    <p className="text-base font-semibold">Pay with {paymentInstructions.methodName}</p>
+                    <PaymentAccountDetails
+                      account={{ bankName: paymentInstructions.bankName, accountTitle: paymentInstructions.accountTitle, accountNumber: paymentInstructions.accountNumber, iban: paymentInstructions.iban }}
+                      instructions={paymentInstructions.instructions}
+                    />
+                  </div>
+                ) : null}
+                {canUpload && onUploadReceipt ? (
+                  <div className="mt-4">
+                    <PaymentReceiptUpload chooseLabel="Choose screenshot" onUpload={onUploadReceipt} />
+                  </div>
+                ) : null}
+              </section>
+            ) : null}
+
+            {isChecking ? (
+              <section aria-label="Payment check" className={card} data-testid="payment-checking-card">
+                <h2 className={cardTitle}>Checking your payment</h2>
+                <p className="mt-1 text-base text-ink-muted">We got your screenshot. The restaurant is checking your payment.</p>
+              </section>
+            ) : null}
 
             <section aria-label={isDineIn ? "Live Order Status" : "Order Tracking"} className={card}>
               <h2 className={cardTitle}>{isDineIn ? "Live Order Status" : "Order Tracking"}</h2>
@@ -461,7 +533,7 @@ export function CustomerOrderTrackingPage({
                     {showPaymentStatus ? (
                       <p className="text-sm text-ink-muted">
                         <span className="sr-only">Payment status: </span>
-                        {paymentStatus === "paid" ? "Paid" : payLater ? "Pay at the table when you are ready" : "Pending"}
+                        {isOnlinePayment ? onlineStatusLine(paymentStatus) : paymentStatus === "paid" ? "Paid" : payLater ? "Pay at the table when you are ready" : "Pending"}
                       </p>
                     ) : null}
                   </div>

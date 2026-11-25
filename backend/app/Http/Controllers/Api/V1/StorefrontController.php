@@ -92,7 +92,8 @@ class StorefrontController extends Controller
 
         $profile = $profileService->resolve($business);
         $hours = $hoursService->resolve($business);
-        $payments = $paymentService->resolve($business);
+        // The web storefront sees only what the owner lets it sell online (the WhatsApp bot keeps using resolve()).
+        $payments = $paymentService->resolveForWeb($business);
 
         $meta = $business->metadata ?? [];
         $tableOrdering = $this->tableOrderingSettings($business);
@@ -130,6 +131,7 @@ class StorefrontController extends Controller
             'paymentMethods' => $payments['methods'],
             'paymentInstructions' => $payments['instructions'],
             'bankDetails' => $bankDetails,
+            'webOnlinePayments' => BusinessPaymentMethodService::webOnlinePaymentsEnabled($business),
             'tableOrderingEnabled' => (bool) ($tableOrdering['enabled'] ?? false) && (array_key_exists('dine_in_enabled', $meta) ? (bool) $meta['dine_in_enabled'] : true),
             'deliveryEnabled' => array_key_exists('delivery_enabled', $meta) ? (bool) $meta['delivery_enabled'] : true,
             'deliveryZones' => $this->publicDeliveryZones($meta['delivery_zones'] ?? null),
@@ -977,11 +979,14 @@ class StorefrontController extends Controller
         if (! $phone) return ApiResponse::error('CUSTOMER_PHONE_INVALID', 'Enter a valid phone number.', 422);
         try { $payment = app(BusinessPaymentMethodService::class)->validateForOrder($business, $data['payment_method']); }
         catch (\InvalidArgumentException $e) { return ApiResponse::error('PAYMENT_METHOD_INVALID', 'This payment method is unavailable.', 422); }
-        // A public receipt submission endpoint does not exist. Do not accept a method that needs one.
-        if (($payment['requires_receipt'] ?? false) || ($payment['method'] ?? '') !== 'cod') return ApiResponse::error('PAYMENT_METHOD_INVALID', 'This payment method is unavailable for web ordering.', 422);
+        // Web orders take cash on delivery/pickup, or a manual online method (JazzCash, EasyPaisa, bank transfer) while the owner
+        // allows online payments on the web. An online order starts exactly like a WhatsApp one: awaiting_receipt.
+        $needsReceipt = (bool) ($payment['requires_receipt'] ?? false);
+        if ($needsReceipt && ! BusinessPaymentMethodService::webOnlinePaymentsEnabled($business)) return ApiResponse::error('PAYMENT_METHOD_INVALID', 'Online payment is not available for web orders at this restaurant. Please choose cash.', 422);
+        if (! $needsReceipt && ($payment['method'] ?? '') !== 'cod') return ApiResponse::error('PAYMENT_METHOD_INVALID', 'This payment method is unavailable for web ordering.', 422);
         try {
             $retry = false; $token = null;
-            $order = DB::transaction(function () use ($business, $data, $phone, $payment, &$retry, &$token) {
+            $order = DB::transaction(function () use ($business, $data, $phone, $payment, $needsReceipt, &$retry, &$token) {
                 $business = Business::whereKey($business->id)->lockForUpdate()->firstOrFail();
                 if (!empty($data['idempotency_key']) && ($existing = RestaurantOrder::where('business_id',$business->id)->where('idempotency_key',$data['idempotency_key'])->with('items')->first())) {
                     $retry = true; $token = $existing->encrypted_tracking_token ? Crypt::decryptString($existing->encrypted_tracking_token) : null; return $existing;
@@ -1014,7 +1019,7 @@ class StorefrontController extends Controller
                 if ($data['fulfillment_type'] === 'delivery') { $customer->delivery_address = trim($data['delivery_address']); $customer->delivery_area = $quote['matched_zone_name']; }
                 $customer->save();
                 $credential = OrderTrackingToken::issue(); $token = $credential['plain'];
-                $order = RestaurantOrder::create(['business_id'=>$business->id,'order_number'=>app(RestaurantOrderService::class)->generateOrderNumber($business->id),'customer_id'=>$customer->id,'status'=>'new','fulfillment_type'=>$data['fulfillment_type'],'delivery_address'=>$data['fulfillment_type']==='delivery' ? trim($data['delivery_address']) : null,'area'=>$data['fulfillment_type']==='delivery' ? $quote['matched_zone_name'] : null,'subtotal'=>$subtotal,'delivery_fee'=>$data['fulfillment_type']==='delivery' ? (float)$quote['fee'] : 0,'discount'=>0,'total'=>$subtotal + ($data['fulfillment_type']==='delivery' ? (float)$quote['fee'] : 0),'payment_method'=>$payment['method'],'payment_status'=>'pending','source'=>'web','idempotency_key'=>$data['idempotency_key'] ?? null,'tracking_token_hash'=>$credential['hash'],'encrypted_tracking_token'=>Crypt::encryptString($token),'notes'=>$data['notes'] ?? null,'placed_at'=>now()]);
+                $order = RestaurantOrder::create(['business_id'=>$business->id,'order_number'=>app(RestaurantOrderService::class)->generateOrderNumber($business->id),'customer_id'=>$customer->id,'status'=>'new','fulfillment_type'=>$data['fulfillment_type'],'delivery_address'=>$data['fulfillment_type']==='delivery' ? trim($data['delivery_address']) : null,'area'=>$data['fulfillment_type']==='delivery' ? $quote['matched_zone_name'] : null,'subtotal'=>$subtotal,'delivery_fee'=>$data['fulfillment_type']==='delivery' ? (float)$quote['fee'] : 0,'discount'=>0,'total'=>$subtotal + ($data['fulfillment_type']==='delivery' ? (float)$quote['fee'] : 0),'payment_method'=>$payment['method'],'payment_status'=>$needsReceipt ? 'awaiting_receipt' : 'pending','source'=>'web','idempotency_key'=>$data['idempotency_key'] ?? null,'tracking_token_hash'=>$credential['hash'],'encrypted_tracking_token'=>Crypt::encryptString($token),'notes'=>$data['notes'] ?? null,'placed_at'=>now()]);
                 foreach ($items as $item) RestaurantOrderItem::create($item + ['restaurant_order_id'=>$order->id]);
                 CustomerMetricsService::recalculate($customer); return $order;
             });
@@ -1029,7 +1034,101 @@ class StorefrontController extends Controller
             }
             return ApiResponse::error($e->getMessage() === 'MINIMUM_ORDER' ? 'MINIMUM_ORDER' : ($e->getMessage() === 'DELIVERY_UNAVAILABLE' ? 'DELIVERY_UNAVAILABLE' : 'CART_CHANGED'), $e->getMessage() === 'MINIMUM_ORDER' ? 'Minimum order amount has not been met.' : ($e->getMessage() === 'DELIVERY_UNAVAILABLE' ? 'Delivery pricing is not configured for this restaurant.' : self::CART_CHANGED_MESSAGE), $e->getMessage() === 'DELIVERY_UNAVAILABLE' ? 422 : 409);
         }
-        $order->load('items'); return ApiResponse::success($this->transformPublicOrder($order, $token), [], $retry ? 200 : 201);
+        $order->load('items', 'business');
+        $created = $this->transformPublicOrder($order, $token);
+        // Where to send the money, so the confirmation page can show it straight away (same shape as the status response).
+        $created['paymentInstructions'] = app(BusinessPaymentMethodService::class)->paymentInstructionsForOrder($order);
+        return ApiResponse::success($created, [], $retry ? 200 : 201);
+    }
+
+    /**
+     * Customer uploads the payment receipt (screenshot or PDF) for their own web order, authorised only by the order's
+     * tracking token. Same states as a WhatsApp receipt: awaiting_receipt or rejected -> verification_pending.
+     */
+    public function submitPaymentReceipt(Request $request, string $orderId): JsonResponse
+    {
+        $notFound = fn () => ApiResponse::error('NOT_FOUND', 'Order not found', 404);
+        if (! \Illuminate\Support\Str::isUuid($orderId)) {
+            return $notFound();
+        }
+
+        $trackingToken = (string) $request->header('X-Order-Tracking-Token', '');
+        $order = RestaurantOrder::where('id', $orderId)->where('source', 'web')->first();
+        if (! $order || ! OrderTrackingToken::matches($trackingToken, $order->tracking_token_hash)) {
+            return $notFound();
+        }
+
+        if ($refusal = $this->receiptStateRefusal($order)) {
+            return $refusal;
+        }
+
+        $file = $request->file('receipt');
+        $invalid = fn (string $why) => ApiResponse::error('RECEIPT_INVALID_FILE', $why, 422);
+        if (! $file instanceof \Illuminate\Http\UploadedFile || ! $file->isValid()) {
+            return $invalid('Please attach your payment receipt as a JPG, PNG, WebP or PDF file up to 5 MB.');
+        }
+        $maxBytes = 5 * 1024 * 1024;
+        if ((int) $file->getSize() > $maxBytes || (int) $file->getSize() === 0) {
+            return $invalid('The receipt must be a non-empty file of at most 5 MB.');
+        }
+        if (! in_array(strtolower((string) $file->getClientOriginalExtension()), ['jpg', 'jpeg', 'png', 'webp', 'pdf'], true)) {
+            return $invalid('The receipt must be a JPG, PNG, WebP or PDF file.');
+        }
+        $bytes = (string) file_get_contents($file->getRealPath());
+        $storage = app(\App\Services\PaymentReceiptStorageService::class);
+        // The real content decides, never the extension or the browser-declared type.
+        if (! in_array($storage->detectMimeFromSignature($bytes), \App\Services\PaymentReceiptStorageService::ALLOWED_MIME_TYPES, true)) {
+            return $invalid('The receipt must be a JPG, PNG, WebP or PDF file.');
+        }
+
+        try {
+            $stored = $storage->storeBytes($bytes, (string) $order->business_id, 'web_'.$order->id.'_'.\Illuminate\Support\Str::lower(\Illuminate\Support\Str::random(8)));
+        } catch (\InvalidArgumentException $e) {
+            return $invalid('The receipt must be a JPG, PNG, WebP or PDF file up to 5 MB.');
+        } catch (\Throwable $e) {
+            \Illuminate\Support\Facades\Log::error('Web receipt storage failed', ['order_id' => (string) $order->id, 'error' => class_basename($e)]);
+            return ApiResponse::error('RECEIPT_STORAGE_FAILED', 'We could not save your receipt. Please try again.', 500);
+        }
+
+        $refusal = null;
+        DB::transaction(function () use ($order, $stored, &$refusal) {
+            $locked = RestaurantOrder::whereKey($order->id)->lockForUpdate()->firstOrFail();
+            if ($refusal = $this->receiptStateRefusal($locked)) {
+                return;
+            }
+            $locked->update([
+                'payment_receipt_path' => $stored['path'],
+                'payment_status' => 'verification_pending',
+                'payment_rejection_reason' => null,
+                'payment_rejected_at' => null,
+            ]);
+            app(\App\Domain\Restaurant\Services\RestaurantOrderActionService::class)
+                ->recordStatusEvent($locked, $locked->status, $locked->status, 'receipt_submitted', null, null, ['payment_status' => 'verification_pending', 'channel' => 'web']);
+        });
+        if ($refusal) {
+            return $refusal;
+        }
+
+        // `success` is kept alongside the usual `data` envelope because the storefront contract names it.
+        return response()->json(['success' => true, 'data' => ['paymentStatus' => 'verification_pending']]);
+    }
+
+    /** Why this order cannot take a receipt right now, or null when it can. */
+    private function receiptStateRefusal(RestaurantOrder $order): ?JsonResponse
+    {
+        if (! BusinessPaymentMethodService::requiresReceipt($order->payment_method)) {
+            return ApiResponse::error('RECEIPT_NOT_REQUIRED', 'This order is not paid online, so no receipt is needed.', 422);
+        }
+        if (! \App\Domain\Restaurant\Services\RestaurantOrderStateMachine::isActive((string) $order->status)) {
+            return ApiResponse::error('ORDER_NOT_ACTIVE', 'This order is closed, so a receipt can no longer be sent.', 422);
+        }
+
+        return match ($order->payment_status) {
+            'awaiting_receipt', 'rejected' => null,
+            'verification_pending' => ApiResponse::error('RECEIPT_ALREADY_SUBMITTED', 'Your receipt was already sent and is being checked.', 422),
+            'paid', 'verified' => ApiResponse::error('PAYMENT_ALREADY_VERIFIED', 'Your payment has already been confirmed.', 422),
+            default => ApiResponse::error('RECEIPT_NOT_REQUIRED', 'A receipt cannot be sent for this order right now.', 422),
+        };
     }
 
     /** @return array{0: array<int, array<string,mixed>>, 1: float} */
@@ -1670,6 +1769,11 @@ class StorefrontController extends Controller
             $response['deliveryAddress'] = $order->delivery_address;
             $response['area'] = $order->area;
         }
+
+        // Payment follow-up for the customer: why a receipt was refused, and where to pay while it is still owed.
+        $response['paymentRejectionReason'] = $order->payment_status === 'rejected' && trim((string) $order->payment_rejection_reason) !== ''
+            ? (string) $order->payment_rejection_reason : null;
+        $response['paymentInstructions'] = app(BusinessPaymentMethodService::class)->paymentInstructionsForOrder($order);
 
         return $response;
     }
