@@ -22,7 +22,7 @@ function view(current: PaygTerms): PaygPricingView {
     scheduled: null,
     defaults: current,
     history: [{ ...current, status: 'current', reason: 'Approved launch defaults', created_by_id: null, created_at: null }],
-    fixed_rules: { billable_sources: ['whatsapp_ai'], trial_commission_basis_points: 0, qr_web_commission_basis_points: 0, charge_trigger: 'completed' },
+    fixed_rules: { billable_sources: ['whatsapp_ai'], trial_commission_basis_points: 0, charge_trigger: 'completed' },
     limits: { commission_basis_points: [0, 10000], max_fee_minor: [1, 10000000], minimum_topup_minor: [100, 10000000], max_days_ahead: 366 },
   };
 }

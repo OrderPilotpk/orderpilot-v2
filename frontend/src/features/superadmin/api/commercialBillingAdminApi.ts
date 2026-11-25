@@ -150,6 +150,11 @@ export interface BusinessDetailResponse {
 
 export interface OrderFilters { page?: number; search?: string; source?: string; billing_status?: string; pricing_version_id?: string; period_start?: string; period_end?: string }
 
+export type PaygChannelKey = 'whatsapp_ai' | 'web' | 'table_qr';
+export type PaygDiscountBasis = 'after_discount' | 'before_discount';
+export interface PaygChannelOption { key: PaygChannelKey; label: string; help: string }
+export interface PaygDiscountBasisOption { key: PaygDiscountBasis; label: string; sentence: string }
+
 /** The SuperAdmin's prepaid pay-as-you-go terms (versioned; see the PAYG pricing section in Finance > Setup). */
 export interface PaygTerms {
   id: string | null;
@@ -161,6 +166,10 @@ export interface PaygTerms {
   max_fee_minor: number | null;
   /** The order value the commission is a percentage of, e.g. ['items'] or ['items', 'delivery']. */
   eligible_value_components?: string[];
+  /** The channels charged under these terms (backend keys: whatsapp_ai, web, table_qr). */
+  billable_channels?: PaygChannelKey[];
+  /** What the commission is a percentage of: the price after deals and discounts, or the full menu price. */
+  discount_basis?: PaygDiscountBasis;
   minimum_topup_minor: number;
   effective_from: string | null;
 }
@@ -177,7 +186,11 @@ export interface PaygPricingView {
   scheduled: PaygHistoryRow | null;
   defaults: PaygTerms;
   history: PaygHistoryRow[];
-  fixed_rules: { billable_sources: string[]; trial_commission_basis_points: number; qr_web_commission_basis_points: number; charge_trigger: string };
+  fixed_rules: {
+    billable_sources: string[]; trial_commission_basis_points: number; charge_trigger: string;
+    available_channels?: PaygChannelOption[]; discount_bases?: PaygDiscountBasisOption[];
+    default_billable_channels?: PaygChannelKey[]; default_discount_basis?: PaygDiscountBasis;
+  };
   limits: { commission_basis_points: [number, number]; max_fee_minor: [number, number]; minimum_topup_minor: [number, number]; max_days_ahead: number };
 }
 export interface UpdatePaygPricingPayload {
@@ -187,6 +200,10 @@ export interface UpdatePaygPricingPayload {
   max_fee_minor: number | null;
   minimum_topup_minor: number;
   effective_from?: string | null;
+  /** Omitted: the channels in force are kept. [] is valid (nothing charged). */
+  billable_channels?: PaygChannelKey[];
+  /** Omitted: the basis in force is kept. */
+  discount_basis?: PaygDiscountBasis;
   /** Only when the server reported an impact: the exact number of affected restaurants being confirmed. */
   confirmed_affected_restaurants?: number;
 }
@@ -200,6 +217,19 @@ export interface PaygPricingImpact {
   requires_confirmation: boolean;
   new_max_fee_minor: number | null;
   new_eligible_value_components: string[];
+  channel_change?: number;
+  newly_charged_channels?: PaygChannelKey[];
+  newly_free_channels?: PaygChannelKey[];
+  discount_basis_change?: number;
+  new_billable_channels?: PaygChannelKey[];
+  new_discount_basis?: PaygDiscountBasis;
+}
+
+export interface PaygPricingImpactRequest {
+  max_fee_minor: number | null;
+  effective_from?: string | null;
+  billable_channels?: PaygChannelKey[];
+  discount_basis?: PaygDiscountBasis;
 }
 
 export function percentToBasisPoints(value: string): number | null {
@@ -436,6 +466,7 @@ export const commercialBillingAdminApi = {
   orders: async (id: string, filters: OrderFilters = {}) => apiClient<{ data: OrderEntry[]; meta: Page<OrderEntry>['meta'] }>(`/superadmin/commercial-billing/businesses/${id}/orders?${query({ ...filters, per_page: 20 })}`),
   order: async (businessId: string, entryId: string) => (await apiClient<{ data: OrderDetail }>(`/superadmin/commercial-billing/businesses/${businessId}/orders/${entryId}`)).data,
   paygPricing: async () => (await apiClient<{ data: PaygPricingView }>('/superadmin/commercial-billing/setup/payg-pricing')).data,
+  paygPricingImpact: async (body: PaygPricingImpactRequest) => (await apiClient<{ data: PaygPricingImpact }>('/superadmin/commercial-billing/setup/payg-pricing/impact', { method: 'POST', body: JSON.stringify(body) })).data,
   updatePaygPricing: async (body: UpdatePaygPricingPayload) => (await apiClient<{ data: PaygPricingView }>('/superadmin/commercial-billing/setup/payg-pricing', { method: 'PATCH', body: JSON.stringify(body) })).data,
   setupAudit: async (filters: { page?: number; per_page?: number } = {}) => apiClient<{ data: CommercialPolicyAuditRow[]; meta: Page<CommercialPolicyAuditRow>['meta'] }>(`/superadmin/commercial-billing/setup/audit?${query({ per_page: filters.per_page ?? 15, ...filters })}`),
   receivingAccounts: async () => (await apiClient<{ data: CommercialReceivingAccount[] }>('/superadmin/commercial-billing/setup/receiving-accounts')).data,

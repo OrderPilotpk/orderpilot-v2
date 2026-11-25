@@ -64,7 +64,9 @@ export interface PaygRestaurantFilters { search?: string; cohort?: PaygCohort; s
 
 export interface CommissionTerms {
   rate_basis_points: number; minimum_fee_minor: number | null; maximum_fee_minor: number | null; eligible_value_components: string[];
-  billable_sources: string[]; source: string; effective_from: string | null; effective_until: string | null;
+  billable_sources: string[]; source: string;
+  billable_channels?: { key: string; label: string }[]; free_channels?: { key: string; label: string }[]; channels_sentence?: string;
+  discount_basis?: 'after_discount' | 'before_discount'; discount_basis_sentence?: string; effective_from: string | null; effective_until: string | null;
 }
 
 export interface PaygDetail {

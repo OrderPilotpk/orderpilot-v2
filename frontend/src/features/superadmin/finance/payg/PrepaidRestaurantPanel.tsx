@@ -75,6 +75,10 @@ export function CommissionTermsCard({ businessId }: { businessId: string }) {
           <Row label="Now" value={termsText(d.commission.current)} testId="terms-current" />
           {d.commission.current && <Row label="Now: source" value={`${termsSourceLabel(d.commission.current.source)}, ${termsWindow(d.commission.current)}`} testId="terms-current-source" />}
           {d.trial.state === 'active' && <Row label="After the trial" value={termsText(d.commission.after_trial)} testId="terms-after" />}
+          {d.commission.current?.channels_sentence && <Row label="Now: charged on" value={d.commission.current.channels_sentence} testId="terms-current-channels" />}
+          {d.commission.current?.discount_basis_sentence && <Row label="Now: calculated" value={d.commission.current.discount_basis_sentence} testId="terms-current-discount-basis" />}
+          {d.trial.state === 'active' && d.commission.after_trial?.channels_sentence && <Row label="After: charged on" value={d.commission.after_trial.channels_sentence} testId="terms-after-channels" />}
+          {d.trial.state === 'active' && d.commission.after_trial?.discount_basis_sentence && <Row label="After: calculated" value={d.commission.after_trial.discount_basis_sentence} testId="terms-after-discount-basis" />}
           {d.trial.state === 'active' && d.commission.after_trial && <Row label="After: source" value={`${termsSourceLabel(d.commission.after_trial.source)}, ${termsWindow(d.commission.after_trial)}`} testId="terms-after-source" />}
         </dl>
         <p className="mt-2 text-xs text-ink-muted" data-testid="pricing-state">
