@@ -4,7 +4,7 @@ import type { Order } from '../../types';
 import { formatPKR } from '../../lib/utils';
 import { Button } from '../../components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '../../components/ui/dialog';
-import { isDineInUnpaidCash, isPaymentHold, nextBoardAction } from './orderActionPolicy';
+import { isPaymentHold, nextBoardAction } from './orderActionPolicy';
 
 /** The server actions the list needs. They are the same ones the board uses, so every rule (payment holds, history, wallet) is the server's. */
 export interface OrderAdvanceMutations {
@@ -63,8 +63,6 @@ export function useOrderAdvance(mutations: OrderAdvanceMutations, role: string):
         await mutations.markReadyAsync(order.id);
         toast.success(`Order ${order.orderNumber} is ready`);
       }, 'Failed to mark the order ready');
-    } else if (isDineInUnpaidCash(order)) {
-      toast.error('Collect the cash for this dine-in order first, then mark it served.');
     } else {
       setOrderToComplete(order);
     }

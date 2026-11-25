@@ -73,6 +73,7 @@ export function useOrders(options: {
     queryClient.invalidateQueries({ queryKey: ['orders'] });
     queryClient.invalidateQueries({ queryKey: ['order', updatedOrder.id] });
     queryClient.invalidateQueries({ queryKey: ['kitchen-orders'] });
+    queryClient.invalidateQueries({ queryKey: ['open-table-sessions'] });
   };
 
   const updateStatusMutation = useMutation({
@@ -84,6 +85,7 @@ export function useOrders(options: {
     onSettled: () => {
       queryClient.invalidateQueries({ queryKey: ['orders'] });
       queryClient.invalidateQueries({ queryKey: ['kitchen-orders'] });
+      queryClient.invalidateQueries({ queryKey: ['open-table-sessions'] });
     },
   });
 
@@ -136,6 +138,7 @@ export function useOrders(options: {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['orders'] });
       queryClient.invalidateQueries({ queryKey: ['kitchen-orders'] });
+      queryClient.invalidateQueries({ queryKey: ['open-table-sessions'] });
     },
   });
 

@@ -17,6 +17,7 @@ const FILES = [
   'features/orders/OrderSheetParts.tsx',
   'features/orders/orderStatusUi.tsx',
   'features/orders/TableRequestsPanel.tsx',
+  'features/orders/OpenTablesPanel.tsx',
 ];
 
 const source = (file: string) => readFileSync(new URL(`../${file}`, import.meta.url), 'utf8');
