@@ -9,6 +9,7 @@ use App\Domain\CommercialBilling\Access\CommercialAccessLifecycle;
 use App\Domain\CommercialBilling\BillingModeService;
 use App\Domain\CommercialBilling\CommercialPricingVersionService;
 use App\Domain\CommercialBilling\EligibleOrderValueCalculator;
+use App\Domain\CommercialBilling\Payg\PaygChannels;
 use App\Domain\CommercialBilling\Payg\PaygPricingResolver;
 use App\Domain\CommercialBilling\Payg\PaygPricingSettingsService;
 use App\Domain\CommercialBilling\Wallet\WalletOrderLifecycle;
@@ -252,10 +253,12 @@ class BillingBaselineCharacterizationTest extends TestCase
         $this->assertSame(500, $terms->commissionBasisPoints);
         $this->assertSame(10_000, $terms->maxFeeMinor);
         $this->assertSame(50_000, $terms->minimumTopupMinor);
-        $this->assertSame(['whatsapp_ai'], PaygPricingSettingsService::BILLABLE_SOURCES);
+        $this->assertSame(['whatsapp_ai'], PaygChannels::DEFAULT_BILLABLE);
+        $this->assertSame(['whatsapp_ai'], $terms->billableChannels);
         $this->assertSame(['items', 'delivery'], $terms->eligibleComponents);
         $this->assertSame(PaygPricingSettingsService::LAUNCH_ELIGIBLE_COMPONENTS, $terms->eligibleComponents);
-        $this->assertSame('after_discount', PaygPricingSettingsService::DISCOUNT_TREATMENT);
+        $this->assertSame('after_discount', PaygChannels::DEFAULT_DISCOUNT_BASIS);
+        $this->assertSame('after_discount', $terms->discountBasis);
     }
 
     /** INVARIANT (D2 is forward-only): a price built from the launch terms keeps charging items + delivery, capped at PKR 75, forever. */
