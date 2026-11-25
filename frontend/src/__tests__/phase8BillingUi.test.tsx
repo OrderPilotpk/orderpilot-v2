@@ -809,3 +809,61 @@ describe('the shell banner and the workspace contract', () => {
     expect(mapWorkspace({ id: 'x' }).commercialAccess).toBeNull();
   });
 });
+
+// ---- PAYG channel and discount policy ------------------------------------------------------------------------------
+
+describe('commission channels and discount basis', () => {
+  const channelTerms = (): CommissionTerms => terms({
+    billable_sources: ['whatsapp_ai', 'table_qr'],
+    billable_channels: [{ key: 'whatsapp_ai', label: 'WhatsApp' }, { key: 'table_qr', label: 'Dine-in (table QR)' }],
+    free_channels: [{ key: 'web', label: 'Web menu' }],
+    channels_sentence: 'Commission applies to: WhatsApp, Dine-in (table QR). Not charged: Web menu.',
+    discount_basis: 'before_discount',
+    discount_basis_sentence: 'Commission is calculated on the full menu price, before deals and discounts.',
+  });
+  const channels = [
+    { key: 'whatsapp_ai', label: 'WhatsApp', charged: true, open: true },
+    { key: 'web', label: 'Web menu', charged: false, open: true },
+    { key: 'table_qr', label: 'Dine-in (table QR)', charged: true, open: false, reason: 'PREPAID_TOP_UP_REQUIRED' },
+  ];
+
+  it('shows the server sentences and a plain status per channel, never a raw code', async () => {
+    openRestaurant('a', 'owner', access());
+    summaryApi.get.mockResolvedValue(summary({ commission: { ...summary().commission!, current: channelTerms(), channels } }));
+    wrap(<WalletBillingSettings />);
+
+    const card = await screen.findByTestId('commission-card');
+    expect(screen.getByTestId('commission-channels-sentence').textContent).toBe('Commission applies to: WhatsApp, Dine-in (table QR). Not charged: Web menu.');
+    expect(screen.getByTestId('commission-discount-basis').textContent).toContain('before deals and discounts');
+    expect(screen.getByTestId('commission-channel-whatsapp_ai').textContent).toBe('WhatsApp: charged, open');
+    expect(screen.getByTestId('commission-channel-web').textContent).toBe('Web menu: free');
+    expect(screen.getByTestId('commission-channel-table_qr').textContent).toBe('Dine-in (table QR): charged, paused: add funds to take orders again');
+    expect(card.textContent).not.toMatch(/PREPAID_TOP_UP_REQUIRED|table_qr|whatsapp_ai/);
+    expect(card.textContent).not.toContain('WhatsApp AI orders only');
+
+    fireEvent.click(within(card).getByTestId('commission-channels-add-funds'));
+    expect(await screen.findByTestId('add-money-step-1')).toBeTruthy();
+  });
+
+  it('keeps the WhatsApp-only wording when the server sends no channel fields', async () => {
+    openRestaurant('a', 'owner', access());
+    summaryApi.get.mockResolvedValue(summary());
+    wrap(<WalletBillingSettings />);
+    expect((await screen.findByTestId('commission-who')).textContent).toContain('WhatsApp AI orders only');
+    expect(screen.queryByTestId('commission-channel-list')).toBeNull();
+  });
+
+  it('says so when nothing is charged and offers no top-up when every channel is open', async () => {
+    openRestaurant('a', 'owner', access());
+    const none = { ...channelTerms(), billable_sources: [], billable_channels: [], free_channels: channels.map(({ key, label }) => ({ key, label })), channels_sentence: 'No commission is charged on any channel.' };
+    summaryApi.get.mockResolvedValue(summary({ commission: { ...summary().commission!, current: none, channels: channels.map((c) => ({ ...c, charged: false, open: true, reason: undefined })) } }));
+    wrap(<WalletBillingSettings />);
+    expect((await screen.findByTestId('commission-channels-sentence')).textContent).toBe('No commission is charged on any channel.');
+    expect(screen.getByTestId('commission-channel-whatsapp_ai').textContent).toBe('WhatsApp: free');
+    expect(screen.queryByTestId('commission-channels-add-funds')).toBeNull();
+  });
+
+  it('the how-charges sentence no longer claims WhatsApp only when channels are known', () => {
+    expect(commissionSentence(channelTerms(), (m: number) => `Rs. ${m / 100}`)).toBe('You pay 5% on the value of the menu items after any discount (delivery is not charged), on completed orders. AI costs are included.');
+  });
+});

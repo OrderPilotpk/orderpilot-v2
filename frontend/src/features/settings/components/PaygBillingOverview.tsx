@@ -6,6 +6,7 @@ import { Card } from '../../../components/ui/card';
 import { useWorkspaceStore } from '../../../store/workspace.store';
 import { BILLING_SUMMARY_STALE_MS, billingSummaryApi, billingSummaryKey, type BillingSummary } from '../api/billingSummaryApi';
 import { formatPkrMinor } from '../api/walletBillingApi';
+import { CommissionChannelsInfo } from './CommissionChannelsInfo';
 import {
   accessView, aiOrdersView, clockOffsetMs, commissionBasis, commissionSentence, formatInZone, formatRate, formatRemaining, monthLabel,
   remainingMs, trialView, type Tone,
@@ -222,7 +223,7 @@ export function AccountAlerts({ onAddFunds, canAddFunds, isOwner }: { onAddFunds
  * Rates always come from the server (never guessed; "unavailable" when unreadable). The technical detail, including this month's
  * totals, is behind "How charges work".
  */
-export function ChargesSection() {
+export function ChargesSection({ onAddFunds }: { onAddFunds?: () => void } = {}) {
   const { summary, data } = useBillingSnapshot(false);   // the trial card already watches the server deadlines
   if (summary.isLoading || summary.isError || !data || data.billing_model !== 'payg') return null;
 
@@ -268,10 +269,17 @@ export function ChargesSection() {
         </div>
       </dl>
 
-      <p className="text-sm text-ink" data-testid="commission-who">
-        Charged on completed WhatsApp AI orders only. Table QR and web orders are free.
-        {terms && <span data-testid="commission-basis"> The rate applies {commissionBasis(terms)}.</span>}
-      </p>
+      {terms?.channels_sentence ? (
+        <>
+          <CommissionChannelsInfo terms={terms} channels={commission?.channels} onAddFunds={onAddFunds} />
+          <p className="text-sm text-ink" data-testid="commission-who"><span data-testid="commission-basis">The rate applies {commissionBasis(terms)}.</span></p>
+        </>
+      ) : (
+        <p className="text-sm text-ink" data-testid="commission-who">
+          Charged on completed WhatsApp AI orders only. Table QR and web orders are free.
+          {terms && <span data-testid="commission-basis"> The rate applies {commissionBasis(terms)}.</span>}
+        </p>
+      )}
       {terms && termsSourceNote(terms.source) && (
         <p className="text-sm text-ink-muted" data-testid="commission-source">{termsSourceNote(terms.source)}</p>
       )}

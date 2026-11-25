@@ -169,6 +169,8 @@ export function commissionSentence(terms: CommissionTerms, formatMinor: (minor: 
   if (terms.minimum_fee_minor !== null && terms.minimum_fee_minor > 0) limits.push(`at least ${formatMinor(terms.minimum_fee_minor)}`);
   if (terms.maximum_fee_minor !== null) limits.push(`at most ${formatMinor(terms.maximum_fee_minor)}`);
   const perOrder = limits.length ? ` (${limits.join(' and ')} per order)` : '';
+  // With channel data from the server, the channels are stated by the server's own sentence, not assumed to be WhatsApp only.
+  if (terms.channels_sentence) return `You pay ${formatRate(terms.rate_basis_points)} ${commissionBasis(terms)}${perOrder}, on completed orders. AI costs are included.`;
   return `You pay ${formatRate(terms.rate_basis_points)} ${commissionBasis(terms)}${perOrder}, on completed orders taken by your WhatsApp AI assistant. AI costs are included.`;
 }
 

@@ -242,7 +242,7 @@ export function WalletBillingSettings() {
         <div className="lg:col-span-5 lg:row-start-1"><TrialCard /></div>
         {/* Second row: each card keeps its own natural height (self-start), so opening "How charges work" never stretches Recent activity. */}
         {/* Charges */}
-        <div className="lg:col-span-5 lg:col-start-8 lg:row-start-2 lg:self-start"><ChargesSection /></div>
+        <div className="lg:col-span-5 lg:col-start-8 lg:row-start-2 lg:self-start"><ChargesSection onAddFunds={canSubmit && canTopUp ? openTopUp : undefined} /></div>
         {/* Recent activity */}
         <div className="lg:col-span-7 lg:col-start-1 lg:row-start-2 lg:self-start"><RecentActivity onViewAll={() => goTo('transactions')} /></div>
       </div>
