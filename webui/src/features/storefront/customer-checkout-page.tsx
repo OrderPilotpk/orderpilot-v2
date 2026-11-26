@@ -8,6 +8,8 @@ import { Notice } from "@/components/ui/notice"
 import { PlacingOrderOverlay } from "@/components/brand-loader"
 import type { StorefrontDeliveryZone, StorefrontPaymentMethod } from "@/lib/api"
 import { CASH_METHOD, isKnownMethod, isOnlineMethod, methodDescription, methodIcon, methodName, methodPaymentLine } from "@/lib/paymentMethods"
+import { loadCheckoutDraft, saveCheckoutDraft } from "@/lib/checkoutDraft"
+import { isAcceptablePhone } from "@/lib/phone"
 import { cn } from "@/lib/utils"
 import { PaymentAccountDetails, type PaymentAccount } from "./payment-account-details"
 
@@ -91,6 +93,14 @@ type CustomerCheckoutPageProps = {
   deliveryZones?: StorefrontDeliveryZone[]
   deliveryArea?: string
   onDeliveryAreaChange?: (name: string) => void
+  /**
+   * The restaurant to keep a draft for: the Delivery / Pick-up choice (kept by the app), and the name, phone and note typed here, are
+   * saved on this device so a refresh does not lose them. Leave it out for table orders: nothing is read or saved then.
+   */
+  draftSlug?: string
+  /** Why the last attempt to place the order failed, shown next to the Place Order button until the customer edits something or tries again. */
+  orderError?: string | null
+  onDismissOrderError?: () => void
 }
 
 type CheckoutErrors = Partial<Record<keyof CheckoutCustomerDetails | "deliveryArea", string>>
@@ -131,6 +141,9 @@ export function CustomerCheckoutPage({
   deliveryZones,
   deliveryArea = "",
   onDeliveryAreaChange,
+  draftSlug,
+  orderError = null,
+  onDismissOrderError,
   onPlaceOrder,
   onMobileTabChange,
   className,
@@ -141,19 +154,21 @@ export function CustomerCheckoutPage({
 }: CustomerCheckoutPageProps) {
   const formId = useId()
   const formRef = useRef<HTMLFormElement>(null)
+  // What the customer typed before a refresh (web orders only): read once, when the page opens.
+  const [savedDraft] = useState(() => (draftSlug && !isDineIn ? loadCheckoutDraft(draftSlug) : null))
   const [customer, setCustomer] = useState<CheckoutCustomerDetails>({
-    fullName: initialCustomerDetails?.fullName ?? "",
-    phone: initialCustomerDetails?.phone ?? "",
+    fullName: initialCustomerDetails?.fullName || savedDraft?.fullName || "",
+    phone: initialCustomerDetails?.phone || savedDraft?.phone || "",
     deliveryAddress: isDineIn ? `Table ${tableNumber || ""}` : (initialCustomerDetails?.deliveryAddress ?? ""),
   })
   const [paymentMethod, setPaymentMethod] = useState<CheckoutPaymentMethod | undefined>(initialPaymentMethod)
-  const [orderNote, setOrderNote] = useState("")
+  const [orderNote, setOrderNote] = useState(savedDraft?.note ?? "")
   const [errors, setErrors] = useState<CheckoutErrors>({})
   const [submitAttempt, setSubmitAttempt] = useState(0)
   const [quote, setQuote] = useState<{ address: string; fee: number; minimumOrder?: number | null } | null>(null)
   const [quoteState, setQuoteState] = useState<"idle" | "loading" | "valid" | "error">("idle")
   // The contact form is open for a first-time customer; a customer with saved details sees a row with an Edit action.
-  const hadSavedContact = Boolean(initialCustomerDetails?.fullName?.trim() && initialCustomerDetails?.phone?.trim())
+  const hadSavedContact = Boolean((initialCustomerDetails?.fullName || savedDraft?.fullName)?.trim() && (initialCustomerDetails?.phone || savedDraft?.phone)?.trim())
   const [contactEditing, setContactEditing] = useState(!hadSavedContact)
   const [cartOpen, setCartOpen] = useState(false)
 
@@ -227,6 +242,12 @@ export function CustomerCheckoutPage({
     }
   }, [fullAddress, areaName, needsArea, isDineIn, isPickup, onDeliveryQuote])
 
+  // Keep the draft up to date (web orders only).
+  useEffect(() => {
+    if (!draftSlug || isDineIn || isSupplementalOrder) return
+    saveCheckoutDraft(draftSlug, { fullName: customer.fullName, phone: customer.phone, note: orderNote })
+  }, [draftSlug, isDineIn, isSupplementalOrder, customer.fullName, customer.phone, orderNote])
+
   // After a failed submit, take the person to the first field that needs attention.
   useEffect(() => {
     if (submitAttempt === 0) return
@@ -236,6 +257,7 @@ export function CustomerCheckoutPage({
   function updateCustomerField(field: keyof CheckoutCustomerDetails, value: string) {
     setCustomer((current) => ({ ...current, [field]: value }))
     setErrors((current) => ({ ...current, [field]: undefined }))
+    onDismissOrderError?.()
   }
 
   async function handleLocateMe() {
@@ -251,6 +273,7 @@ export function CustomerCheckoutPage({
     const nextErrors: CheckoutErrors = {}
     if (!isSupplementalOrder && !customer.fullName.trim()) nextErrors.fullName = isDineIn ? "Enter your name." : "Add your full name."
     if (!isSupplementalOrder && !customer.phone.trim()) nextErrors.phone = isDineIn ? "Enter a valid WhatsApp number." : "Add your phone number."
+    else if (!isSupplementalOrder && !isAcceptablePhone(customer.phone)) nextErrors.phone = isDineIn ? "Enter a valid WhatsApp number." : "Enter a valid phone number, for example 0300 1234567."
     if (!isDineIn && !isPickup) {
       if (needsArea) nextErrors.deliveryArea = "Choose your delivery area."
       if (!customer.deliveryAddress.trim()) {
@@ -487,6 +510,7 @@ export function CustomerCheckoutPage({
                               className="min-h-11 w-full rounded-control border border-line-strong bg-paper px-3.5 text-base text-ink focus:border-accent focus:outline-2 focus:outline-accent/30 aria-invalid:border-danger"
                               onChange={(event) => {
                                 onDeliveryAreaChange?.(event.target.value)
+                                onDismissOrderError?.()
                                 setErrors((current) => ({ ...current, deliveryArea: undefined }))
                               }}
                               value={areaName}
@@ -551,7 +575,7 @@ export function CustomerCheckoutPage({
                   <ChoiceGroup
                     legend="How will you pay?"
                     name={`${formId}-payment`}
-                    onChange={(next) => setPaymentMethod(next[0] ?? CASH_METHOD)}
+                    onChange={(next) => { setPaymentMethod(next[0] ?? CASH_METHOD); onDismissOrderError?.() }}
                     options={paymentOptions}
                     type="radio"
                     value={[selectedMethod]}
@@ -570,7 +594,7 @@ export function CustomerCheckoutPage({
                 className="mt-1.5 min-h-20 w-full resize-y rounded-control border border-line-strong bg-paper px-3.5 py-2.5 text-base text-ink placeholder:text-ink-subtle focus:border-accent focus:outline-2 focus:outline-accent/30"
                 id={`${formId}-order-note`}
                 maxLength={MAX_ORDER_NOTE_LENGTH}
-                onChange={(event) => setOrderNote(event.target.value)}
+                onChange={(event) => { setOrderNote(event.target.value); onDismissOrderError?.() }}
                 placeholder="e.g. no onions, ring the bell"
                 rows={2}
                 value={orderNote}
@@ -607,6 +631,14 @@ export function CustomerCheckoutPage({
                   <p className="text-sm font-medium text-warning" data-testid="place-order-reason" role="status">
                     {blockReason}
                   </p>
+                ) : null}
+                {/* A pause is already shown at the top of the page in the same words, so it is not repeated here. */}
+                {orderError && orderError !== orderingPausedMessage ? (
+                  <div data-testid="order-error">
+                    <Notice tone="danger" title="Your order was not placed">
+                      {orderError}
+                    </Notice>
+                  </div>
                 ) : null}
                 <button
                   className="inline-flex min-h-14 w-full select-none items-center justify-center gap-2 rounded-control bg-ink px-4 text-lg font-semibold text-paper transition-opacity hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-50"

@@ -1,4 +1,4 @@
-import { useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { AlertTriangle, BellRing, CheckCircle2, Clock, Plus, Receipt, UtensilsCrossed, XCircle } from "lucide-react"
 import type {
   TableSessionHubResponse,
@@ -52,6 +52,55 @@ export interface CustomerTableHubPageProps {
   }) => Promise<void>
 }
 
+/**
+ * Makes a modal panel behave like a dialog for keyboard and screen reader users: focus moves into it when it opens and returns to the
+ * button that opened it when it closes, Escape closes it, and Tab stays inside it.
+ */
+function useDialogFocus(open: boolean, onClose: () => void) {
+  const panelRef = useRef<HTMLElement>(null)
+  const closeRef = useRef(onClose)
+  useEffect(() => {
+    closeRef.current = onClose
+  })
+
+  useEffect(() => {
+    if (!open) return
+    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    panelRef.current?.focus()
+
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        closeRef.current()
+        return
+      }
+      if (event.key !== "Tab" || !panelRef.current) return
+      const focusable = Array.from(panelRef.current.querySelectorAll<HTMLElement>("button:not([disabled]), select:not([disabled]), [href], input:not([disabled]), textarea:not([disabled])"))
+      if (focusable.length === 0) {
+        event.preventDefault()
+        return
+      }
+      const first = focusable[0]
+      const last = focusable[focusable.length - 1]
+      const active = document.activeElement
+      if (event.shiftKey && (active === first || active === panelRef.current)) {
+        event.preventDefault()
+        last.focus()
+      } else if (!event.shiftKey && active === last) {
+        event.preventDefault()
+        first.focus()
+      }
+    }
+    document.addEventListener("keydown", onKeyDown)
+
+    return () => {
+      document.removeEventListener("keydown", onKeyDown)
+      if (opener && opener.isConnected) opener.focus()
+    }
+  }, [open])
+
+  return panelRef
+}
+
 export function CustomerTableHubPage({
   data,
   onAddMore,
@@ -86,6 +135,7 @@ export function CustomerTableHubPage({
 
   const waiter = activeServiceRequest("call_waiter")
   const bill = activeServiceRequest("request_bill")
+  const serviceDialogRef = useDialogFocus(serviceDialog !== null, () => setServiceDialog(null))
 
   const handleOpenOrderModal = (order: TableSessionHubResponse["orders"][0]) => {
     setOrderModalOrder(order)
@@ -243,10 +293,13 @@ export function CustomerTableHubPage({
                   <BellRing aria-hidden="true" className="size-5 shrink-0" />
                   {waiter ? "Waiter Requested" : "Call Waiter"}
                 </button>
-                <button type="button" disabled={Boolean(bill)} onClick={() => setServiceDialog("bill")} className={pillButton}>
-                  <Receipt aria-hidden="true" className="size-5 shrink-0" />
-                  {bill ? "Bill Requested" : "Request Bill"}
-                </button>
+                {/* When the served card above already offers the bill, it is not offered a second time here. */}
+                {!(showServedWithDue && !bill) && (
+                  <button type="button" disabled={Boolean(bill)} onClick={() => setServiceDialog("bill")} className={pillButton}>
+                    <Receipt aria-hidden="true" className="size-5 shrink-0" />
+                    {bill ? "Bill Requested" : "Request Bill"}
+                  </button>
+                )}
               </div>
 
               {waiter && (
@@ -465,8 +518,15 @@ export function CustomerTableHubPage({
       {/* Service Request Dialog (Waiter / Bill) */}
       {serviceDialog && (
         <div className="fixed inset-0 z-50 flex items-end bg-ink/50 p-4 sm:items-center sm:justify-center">
-          <section className="w-full max-w-md rounded-surface bg-paper p-5 shadow-raised">
-            <h2 className="text-xl font-bold">
+          <section
+            aria-labelledby="service-dialog-title"
+            aria-modal="true"
+            className="w-full max-w-md rounded-surface bg-paper p-5 shadow-raised focus:outline-none"
+            ref={serviceDialogRef}
+            role="dialog"
+            tabIndex={-1}
+          >
+            <h2 className="text-xl font-bold" id="service-dialog-title">
               {serviceDialog === "waiter" ? "Call Waiter" : "Request the bill?"}
             </h2>
             {serviceDialog === "waiter" ? (

@@ -173,6 +173,10 @@ export class StorefrontApiError extends Error {
   }
 }
 
+/** What the customer sees when the server says "too many requests" (HTTP 429), instead of the server's raw "Too Many Attempts.". */
+export const TOO_MANY_TRIES_MESSAGE = "Too many tries in a row. Please wait a minute and try again."
+export const TOO_MANY_RECEIPTS_MESSAGE = "Too many tries in a row. Please wait a minute and send the screenshot again."
+
 function errorDetails(json: unknown): Record<string, unknown> | undefined {
   const details = (json as { error?: { details?: unknown } } | null)?.error?.details
   return details && typeof details === "object" && !Array.isArray(details) ? (details as Record<string, unknown>) : undefined
@@ -256,7 +260,7 @@ export async function placeStorefrontOrder(
 
   if (!res.ok) {
     throw new StorefrontApiError(
-      json.error?.message || json.message || `Order failed (${res.status})`,
+      res.status === 429 ? TOO_MANY_TRIES_MESSAGE : json.error?.message || json.message || `Order failed (${res.status})`,
       res.status,
       json.error?.code || json.code,
       errorDetails(json),
@@ -271,7 +275,7 @@ export async function placeWebStorefrontOrder(slug: string, payload: PlaceOrderP
     method: "POST", headers: storefrontHeaders({ "Content-Type": "application/json" }), body: JSON.stringify(payload),
   })
   const json = await res.json().catch(() => ({}))
-  if (!res.ok) throw new StorefrontApiError(json.error?.message || json.message || `Order failed (${res.status})`, res.status, json.error?.code || json.code, errorDetails(json))
+  if (!res.ok) throw new StorefrontApiError(res.status === 429 ? TOO_MANY_TRIES_MESSAGE : json.error?.message || json.message || `Order failed (${res.status})`, res.status, json.error?.code || json.code, errorDetails(json))
   return json.data
 }
 
@@ -340,7 +344,7 @@ export async function uploadPaymentReceipt(orderId: string, trackingToken: strin
   const json = await res.json().catch(() => ({}))
   if (!res.ok) {
     throw new StorefrontApiError(
-      json.error?.message || json.message || (res.status === 404 ? "We could not find this order. Open the tracking link again." : `Upload failed (${res.status})`),
+      res.status === 429 ? TOO_MANY_RECEIPTS_MESSAGE : json.error?.message || json.message || (res.status === 404 ? "We could not find this order. Open the tracking link again." : `Upload failed (${res.status})`),
       res.status,
       json.error?.code || json.code,
       errorDetails(json),

@@ -630,6 +630,11 @@ export function CustomerMenuPage({
     }))
     .filter(({ products: categoryProducts }) => categoryProducts.length > 0)
 
+  // While a search is active the deals row is hidden and the category bar lists only the categories that still have a match.
+  const searching = searchQuery.trim() !== ""
+  const barCategories = searching ? visibleCategories.map(({ category }) => category) : menuCategories
+  const barCategoryKey = barCategories.map((category) => category.id).join(",")
+
   useEffect(() => {
     const categoryContainer = categoriesRef.current
 
@@ -658,7 +663,7 @@ export function CustomerMenuPage({
       window.removeEventListener("resize", updateCategoryArrows)
       resizeObserver?.disconnect()
     }
-  }, [menuCategories])
+  }, [barCategoryKey])
 
   const dealCount = deals.length
   useEffect(() => {
@@ -680,7 +685,7 @@ export function CustomerMenuPage({
       window.removeEventListener("resize", updateDealArrows)
       resizeObserver?.disconnect()
     }
-  }, [dealCount])
+  }, [dealCount, searching])
 
   const cartItemCount = cartItems.reduce((total, item) => total + item.quantity, 0)
   const cartSubtotal = cartItems.reduce((total, item) => total + item.price * item.quantity, 0)
@@ -936,7 +941,7 @@ export function CustomerMenuPage({
               <SearchIcon aria-hidden="true" className="pointer-events-none absolute left-3.5 top-1/2 size-5 -translate-y-1/2 text-ink-subtle" />
               <Input
                 aria-label="Search menu"
-                className="rounded-full bg-paper pl-11 pr-12"
+                className="rounded-full bg-paper pl-11 pr-12 [&::-webkit-search-cancel-button]:appearance-none"
                 onChange={(event) => setSearchQuery(event.target.value)}
                 placeholder={`Search in ${restaurant.name}`}
                 type="search"
@@ -962,7 +967,7 @@ export function CustomerMenuPage({
                 className="flex min-w-0 items-center gap-1 overflow-x-auto scroll-smooth [scrollbar-width:none] lg:flex-col lg:items-stretch lg:gap-0 lg:overflow-visible [&::-webkit-scrollbar]:hidden"
                 ref={categoriesRef}
               >
-                {menuCategories.map((category) => {
+                {barCategories.map((category) => {
                   const isActive = activeCategoryId === category.id
 
                   return (
@@ -1014,7 +1019,7 @@ export function CustomerMenuPage({
         </div>
 
           <div className="min-w-0 lg:col-start-2 lg:row-start-2" data-testid="menu-view">
-            {deals.length ? (
+            {deals.length && !searching ? (
               <section className="mb-8" id="exclusive-deals">
                 <div className="mb-3 flex items-center justify-between gap-2">
                   <h2 className="text-xl font-semibold text-ink">Exclusive Deals</h2>

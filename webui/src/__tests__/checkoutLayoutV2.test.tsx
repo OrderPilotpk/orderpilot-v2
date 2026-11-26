@@ -29,14 +29,14 @@ function SubmittingHarness({ onOrder, ...props }: CustomerCheckoutPageProps & { 
 describe("Checkout layout: one Place Order action", () => {
   it("has a single Place Order button that shows the total, and a double click places exactly one order", () => {
     const onOrder = vi.fn()
-    render(<SubmittingHarness fulfillmentMode="pickup" initialCustomerDetails={{ fullName: "Sana", phone: "0300" }} items={items} onOrder={onOrder} />)
+    render(<SubmittingHarness fulfillmentMode="pickup" initialCustomerDetails={{ fullName: "Sana", phone: "0300 1234567" }} items={items} onOrder={onOrder} />)
     const buttons = screen.getAllByRole("button", { name: /Place Order/ })
     expect(buttons).toHaveLength(1)
     expect(buttons[0].textContent).toContain("Rs. 1,250")
     fireEvent.click(buttons[0])
     fireEvent.click(buttons[0])
     expect(onOrder).toHaveBeenCalledTimes(1)
-    expect(onOrder.mock.calls[0][0]).toMatchObject({ total: 1250, customer: { fullName: "Sana", phone: "0300" } })
+    expect(onOrder.mock.calls[0][0]).toMatchObject({ total: 1250, customer: { fullName: "Sana", phone: "0300 1234567" } })
   })
 })
 
@@ -69,7 +69,7 @@ describe("Checkout layout: contact", () => {
 
   it("sends the edited contact when the customer changes the saved details", () => {
     const onPlaceOrder = vi.fn()
-    render(<CustomerCheckoutPage fulfillmentMode="pickup" initialCustomerDetails={{ fullName: "Sana", phone: "0300" }} items={items} onPlaceOrder={onPlaceOrder} />)
+    render(<CustomerCheckoutPage fulfillmentMode="pickup" initialCustomerDetails={{ fullName: "Sana", phone: "0300 1234567" }} items={items} onPlaceOrder={onPlaceOrder} />)
     fireEvent.click(screen.getByRole("button", { name: "Edit contact details" }))
     fireEvent.change(screen.getByLabelText("Phone Number"), { target: { value: "0345 9998887" } })
     fireEvent.click(screen.getByRole("button", { name: /Place Order/ }))
@@ -78,7 +78,7 @@ describe("Checkout layout: contact", () => {
 
   it("re-opens the form with the error when saved details are cleared and the order is tried", () => {
     const onPlaceOrder = vi.fn()
-    render(<CustomerCheckoutPage fulfillmentMode="pickup" initialCustomerDetails={{ fullName: "Sana", phone: "0300" }} items={items} onPlaceOrder={onPlaceOrder} />)
+    render(<CustomerCheckoutPage fulfillmentMode="pickup" initialCustomerDetails={{ fullName: "Sana", phone: "0300 1234567" }} items={items} onPlaceOrder={onPlaceOrder} />)
     fireEvent.click(screen.getByRole("button", { name: "Edit contact details" }))
     fireEvent.change(screen.getByLabelText("Phone Number"), { target: { value: "" } })
     fireEvent.click(screen.getByRole("button", { name: /Place Order/ }))
