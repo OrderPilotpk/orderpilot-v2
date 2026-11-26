@@ -14,9 +14,11 @@ use App\Models\Message;
 use App\Models\User;
 use App\Models\WhatsAppConnection;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Queue;
+use Illuminate\Support\Facades\Schema;
 
 /**
  * Tells the platform owner by email when the bot or WhatsApp has stopped working, instead of waiting for a restaurant
@@ -30,6 +32,11 @@ class BotAlertService
     public const FAILED_SENDS_WINDOW_MINUTES = 30;
 
     public const QUEUE_BACKLOG_THRESHOLD = 50;
+
+    /** Failed queue jobs in the window above which the owner is told (MON-003). */
+    public const FAILED_JOBS_THRESHOLD = 5;
+
+    public const FAILED_JOBS_WINDOW_MINUTES = 60;
 
     public const COOLDOWN_HOURS = 6;
 
@@ -78,6 +85,18 @@ class BotAlertService
             }
         } catch (\Throwable $e) {
             $problems['queue_unreachable'] = 'The job queue could not be read: '.mb_substr($e->getMessage(), 0, 160);
+        }
+
+        // MON-003: jobs that exhausted their retries land in failed_jobs and used to be invisible until someone looked.
+        try {
+            if (Schema::hasTable('failed_jobs')) {
+                $failedJobs = DB::table('failed_jobs')->where('failed_at', '>=', now()->subMinutes(self::FAILED_JOBS_WINDOW_MINUTES))->count();
+                if ($failedJobs >= self::FAILED_JOBS_THRESHOLD) {
+                    $problems['queue_failed_jobs'] = "{$failedJobs} queue jobs failed for good in the last ".self::FAILED_JOBS_WINDOW_MINUTES.' minutes (see the failed_jobs table).';
+                }
+            }
+        } catch (\Throwable $e) {
+            Log::warning('Failed-jobs monitoring failed; the other alerts are unaffected.', ['error' => mb_substr($e->getMessage(), 0, 200)]);
         }
 
         // B2: PAYG billing notices that could not be delivered (internal; only while notifications are on).

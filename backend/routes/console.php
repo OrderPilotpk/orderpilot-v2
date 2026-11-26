@@ -117,3 +117,10 @@ Schedule::command('wallet:verify-integrity')
     ->withoutOverlapping(60)
     ->onOneServer()
     ->name('wallet-integrity-verification');
+
+// MON-003: failed_jobs rows are kept for a week, then pruned (the bot alert reports fresh failures long before that).
+Schedule::command('queue:prune-failed --hours=168')
+    ->dailyAt('03:30')
+    ->timezone(config('app.timezone'))
+    ->onOneServer()
+    ->name('failed-jobs-pruning');
