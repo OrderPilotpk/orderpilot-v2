@@ -189,6 +189,14 @@
         {
           "name": "FRONTEND_URL",
           "value": "https://app.orderpilot.pk"
+        },
+        {
+          "name": "LOG_CHANNEL",
+          "value": "stderr"
+        },
+        {
+          "name": "LOG_LEVEL",
+          "value": "info"
         }
       ]
     }

@@ -42,15 +42,36 @@ To know whether a release had a migration: open the release commit range on GitH
 ### Find the previous version
 
 1. GitHub, Actions, "Deploy Backend to AWS ECS Fargate": the run before the bad one. Its commit SHA is the previous image tag. Or: ECR repository, look at the image tags, newest SHA before the bad one.
-2. Or in ECS: cluster, service, "Deployments" and the task definition families `orderpilot-backend-api`, `orderpilot-backend-worker`, `orderpilot-backend-scheduler` (family names from `infra/aws/ecs/`). The previous revision number is the current one minus one, but confirm its image tag is the previous SHA.
+2. Or in ECS: cluster, service, "Deployments" and the task definition families `orderpilot-backend-api`, `orderpilot-backend-worker`, `orderpilot-backend-scheduler` (family names from `infra/aws/ecs/`).
+
+**Choose the revision by image tag, never by "current minus one".** Revision numbers are not a reliable history: a family can carry revisions that were registered by another deploy (until the staging worker family was renamed to `orderpilot-backend-worker-staging`, staging registered revisions in the production worker family, so "minus one" could be a STAGING definition with the staging secret and `APP_ENV=staging`). Find the revision whose image tag is the last good commit SHA:
+
+```
+FAMILY=orderpilot-backend-worker      # repeat for orderpilot-backend-api and orderpilot-backend-scheduler
+LAST_GOOD_SHA=<full commit SHA of the last good release>
+aws ecs list-task-definitions --family-prefix "$FAMILY" --sort DESC --max-items 40 --region <AWS_REGION> \
+  --query 'taskDefinitionArns[]' --output text | tr '\t' '\n' | grep ":task-definition/${FAMILY}:" | while read ARN; do
+  echo "$ARN $(aws ecs describe-task-definition --task-definition "$ARN" --region <AWS_REGION> \
+    --query 'taskDefinition.containerDefinitions[0].[image, environment[?name==`APP_ENV`].value | [0]]' --output text)"
+done | grep "$LAST_GOOD_SHA"
+```
+
+(`--family-prefix` also matches other families that start with the same text, such as `orderpilot-backend-worker-staging`; the `grep ":task-definition/${FAMILY}:"` keeps only the exact family.) The matching line shows the revision ARN, the image (ending in `:<LAST_GOOD_SHA>`) and `APP_ENV`. Before using it, confirm all of these: the image tag is the last good SHA, `APP_ENV` is `production`, and the secret ARN is the production one:
+
+```
+aws ecs describe-task-definition --task-definition <FAMILY>:<REVISION> --region <AWS_REGION> \
+  --query 'taskDefinition.containerDefinitions[0].secrets[0].valueFrom' --output text
+```
+
+It must contain `prod/orderpilot` and must NOT contain `staging`. If no revision carries the last good SHA, the ECR lifecycle policy may have removed it or that SHA was never deployed: pick the SHA from the GitHub Actions run history (step 1) and check ECR has an image with that tag (`aws ecr describe-images --repository-name <ECR_REPOSITORY> --image-ids imageTag=<SHA>`); if it does not, roll back by re-running the deploy workflow from that commit instead.
 
 ### Roll back (no code change needed)
 
 Do this for the API first, then the worker, then the scheduler. For each service:
 
-1. Console: ECS, cluster, service, Update service, choose "Revision" = the previous revision, tick "Force new deployment", Update.
+1. Console: ECS, cluster, service, Update service, choose "Revision" = the revision found above by image tag, tick "Force new deployment", Update.
 2. Or CLI:
-   `aws ecs update-service --cluster <ECS_CLUSTER> --service <SERVICE> --task-definition <FAMILY>:<PREVIOUS_REVISION> --region <AWS_REGION>`
+   `aws ecs update-service --cluster <ECS_CLUSTER> --service <SERVICE> --task-definition <FAMILY>:<REVISION_FOUND_BY_IMAGE_TAG> --region <AWS_REGION>`
 3. Wait: `aws ecs wait services-stable --cluster <ECS_CLUSTER> --services <API> <WORKER> <SCHEDULER>`
 4. Check `https://api.orderpilot.pk/up` returns 200, then run the checks in section 6.
 5. The scheduler must stay at exactly 1 running task (the deploy workflow enforces this; a manual rollback does not). Check desired = 1 and running = 1 after the roll.
