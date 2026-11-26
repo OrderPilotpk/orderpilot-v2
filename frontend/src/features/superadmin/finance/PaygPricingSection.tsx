@@ -197,6 +197,9 @@ export function PaygPricingSection() {
         setFieldErrors(error.details as Record<string, unknown>);
       }
       toast.error(error instanceof Error ? error.message : 'Could not save the PAYG pricing.');
+      // The save changed nothing, but the server may already hold newer terms (for example "already the terms in force"): re-read them
+      // so the page never keeps showing an old version as in force.
+      void queryClient.invalidateQueries({ queryKey: ['commercial-setup-payg-pricing'] });
     },
   });
 

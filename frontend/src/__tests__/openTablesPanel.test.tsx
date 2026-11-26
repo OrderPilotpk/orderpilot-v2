@@ -158,6 +158,36 @@ describe('blocker copy', () => {
   });
 });
 
+describe('closing a table with nothing to collect', () => {
+  const cancelledOnly = {
+    sessionId: 's', tableNumber: '14', status: 'active', tableTotal: 0, amountPaid: 0, amountDue: 0,
+    canSettleAndClose: true, blockers: [], orders: [],
+  } as any;
+
+  it('says nothing to collect, offers Close table and shows a plain toast', async () => {
+    api.get.mockResolvedValue(cancelledOnly);
+    api.settleAndClose.mockResolvedValue({ tableNumber: '14' } as any);
+    renderWithQuery(<TableBillDialog sessionId="s" open onClose={() => {}} />);
+    await waitFor(() => expect((screen.getByRole('button', { name: 'Close table' }) as HTMLButtonElement).disabled).toBe(false));
+    expect(screen.queryByRole('button', { name: 'Collect Payment & Close Table' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Close table' }));
+    expect(await screen.findByText('Nothing to collect. Close Table 14?')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Close table' }));
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Table 14 closed.'));
+  });
+
+  it('keeps the payment wording when there is an amount, and the panel says nothing to collect for a Rs. 0 table', async () => {
+    api.get.mockResolvedValue({ ...cancelledOnly, tableTotal: 500, amountDue: 500 });
+    renderWithQuery(<TableBillDialog sessionId="s" open onClose={() => {}} />);
+    expect(await screen.findByRole('button', { name: 'Collect Payment & Close Table' })).toBeTruthy();
+    cleanup();
+
+    api.listOpen.mockResolvedValue([session({ tableTotal: 0, amountPaid: 0, amountDue: 0 })]);
+    renderWithQuery(<OpenTablesPanel />);
+    expect(await screen.findByText('Nothing to collect: close table.')).toBeTruthy();
+  });
+});
+
 describe('OpenTablesPanel: stays compact as tables pile up', () => {
   it('shows how many tables are ready to close in the header, and folds the list away and back', async () => {
     window.localStorage.removeItem('op:open-tables-collapsed');

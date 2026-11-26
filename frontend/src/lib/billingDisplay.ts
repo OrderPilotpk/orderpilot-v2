@@ -189,6 +189,32 @@ export function aiOrdersView(summary: BillingSummary): AiOrdersView {
   };
 }
 
+export interface WalletBannerView { headline: string; detail: string }
+
+/**
+ * The top-of-page wallet banner. When only WhatsApp is charged (or the server sent no channel list) it keeps its original wording.
+ * When web and/or dine-in are charged too, it names the paused channels and only says "orders and inbox remain available"; it
+ * mentions a channel as still open only when the server reports that channel open.
+ */
+export function walletBannerView(summary: BillingSummary | null | undefined): WalletBannerView {
+  const legacy: WalletBannerView = {
+    headline: 'WhatsApp AI is paused — wallet top-up required.',
+    detail: 'Your orders, inbox and QR/Web ordering remain available.',
+  };
+  if (!summary || !chargesOtherChannels(summary)) return legacy;
+  const view = aiOrdersView(summary);
+  if (!view.topUp) return legacy;
+  const charged = chargedChannels(summary);
+  const pausedKeys = new Set((charged.filter((c) => !c.open).length ? charged.filter((c) => !c.open) : charged).map((c) => c.key));
+  const openNames = (summary.commission?.channels ?? []).filter((c) => c.open && !pausedKeys.has(c.key)).map((c) => shortChannelLabel(c.label));
+  return {
+    headline: `${view.title} — add funds to your wallet to take orders again.`,
+    detail: openNames.length
+      ? `Your orders and inbox remain available. New orders on ${joinNames(openNames)} are still open.`
+      : 'Your orders and inbox remain available.',
+  };
+}
+
 // ---- commission ---------------------------------------------------------------------------------------------------
 
 /** Basis points as a percentage, exactly (integer arithmetic): 500 -> "5%", 250 -> "2.5%", 333 -> "3.33%". */

@@ -135,9 +135,9 @@ export function OrderBoardCard({
       )}
 
       <div className="mt-2 flex items-center justify-between gap-2 border-t border-dashed border-line pt-2">
-        <span className={cn('inline-flex min-w-0 items-center gap-1.5 text-sm font-medium', payTone.text)}>
-          <span className={cn('h-2 w-2 shrink-0 rounded-full', payTone.dot)} aria-hidden="true" />
-          <span className="truncate">{badge.label}</span>
+        <span className={cn('inline-flex min-w-0 items-start gap-1.5 text-sm font-medium', payTone.text)} title={badge.label}>
+          <span className={cn('mt-1.5 h-2 w-2 shrink-0 rounded-full', payTone.dot)} aria-hidden="true" />
+          <span className="min-w-0 break-words">{badge.label}</span>
         </span>
         <span className="shrink-0 text-base font-bold tabular-nums text-ink">{formatPKR(order.total)}</span>
       </div>

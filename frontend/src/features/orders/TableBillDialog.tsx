@@ -51,6 +51,8 @@ export function TableBillDialog({ sessionId, open, onClose }: { sessionId: strin
   const queryClient = useQueryClient();
   const [confirming, setConfirming] = useState(false);
   const bill = useQuery({ queryKey: ['table-bill', sessionId], queryFn: () => tableBillsApi.get(sessionId!), enabled: open && !!sessionId });
+  // A visit whose only orders were cancelled has nothing to collect: it is only closed, so the wording must not talk about payment.
+  const nothingToCollect = bill.data?.tableTotal === 0;
   const settle = useMutation({
     mutationFn: () => tableBillsApi.settleAndClose(sessionId!),
     onSuccess: (result) => {
@@ -60,13 +62,16 @@ export function TableBillDialog({ sessionId, open, onClose }: { sessionId: strin
       queryClient.invalidateQueries({ queryKey: ['kitchen-orders'] });
       queryClient.invalidateQueries({ queryKey: ['table-bill', sessionId] });
       queryClient.invalidateQueries({ queryKey: ['open-table-sessions'] });
-      toast.success(`Table ${result.tableNumber} payment collected and visit closed.`);
+      toast.success(nothingToCollect
+        ? `Table ${result.tableNumber} closed.`
+        : `Table ${result.tableNumber} payment collected and visit closed.`);
       setConfirming(false);
       onClose();
     },
     onError: (error: { message?: string }) => toast.error(error.message || 'Unable to collect table payment.'),
   });
   const data = bill.data;
+  const closeLabel = nothingToCollect ? 'Close table' : 'Collect Payment & Close Table';
 
   return <Dialog open={open} onOpenChange={(value) => !value && onClose()}>
     <DialogContent className="max-w-lg">
@@ -76,9 +81,11 @@ export function TableBillDialog({ sessionId, open, onClose }: { sessionId: strin
         <div className="max-h-60 space-y-2 overflow-y-auto">{data.orders.map((order) => <div key={order.id} className="flex justify-between rounded-lg bg-counter p-3 text-sm"><span>{order.orderNumber} <span className="text-ink-muted">({statusWords(order.status)} · {paymentWords(order.paymentStatus)})</span></span><strong>{money(order.total)}</strong></div>)}</div>
         <dl className="space-y-1 border-t pt-3 text-sm"><div className="flex justify-between"><dt>Table Total</dt><dd>{money(data.tableTotal)}</dd></div><div className="flex justify-between"><dt>Already Paid</dt><dd>{money(data.amountPaid)}</dd></div><div className="flex justify-between text-base font-bold"><dt>Amount Due</dt><dd>{money(data.amountDue)}</dd></div></dl>
         {data.blockers.length > 0 && <div className="rounded-xl border border-warning/30 bg-warning-soft p-3 text-sm text-amber-950"><div className="mb-1 flex items-center gap-1 font-bold"><AlertTriangle className="h-4 w-4" />Settlement blocked</div>{data.blockers.map((blocker, index) => <p key={index}>{blockerCopy(blocker)}</p>)}</div>}
-        {confirming && <div className="rounded-xl border border-line bg-counter p-3 text-sm"><strong>Collect {money(data.amountDue)} and close Table {data.tableNumber}?</strong><p className="mt-1 text-ink-muted">Unpaid orders will be marked paid and served orders completed. The table is then free for the next guest.</p></div>}
+        {confirming && <div className="rounded-xl border border-line bg-counter p-3 text-sm">{nothingToCollect
+          ? <strong>Nothing to collect. Close Table {data.tableNumber}?</strong>
+          : <><strong>Collect {money(data.amountDue)} and close Table {data.tableNumber}?</strong><p className="mt-1 text-ink-muted">Unpaid orders will be marked paid and served orders completed. The table is then free for the next guest.</p></>}</div>}
       </div>}
-      <DialogFooter>{confirming ? <><Button variant="outline" onClick={() => setConfirming(false)} disabled={settle.isPending}>Cancel</Button><Button onClick={() => settle.mutate()} disabled={settle.isPending}>{settle.isPending ? 'Collecting…' : 'Collect Payment & Close Table'}</Button></> : <><Button variant="outline" onClick={onClose}>Close</Button><Button onClick={() => setConfirming(true)} disabled={!data?.canSettleAndClose}>Collect Payment & Close Table</Button></>}</DialogFooter>
+      <DialogFooter>{confirming ? <><Button variant="outline" onClick={() => setConfirming(false)} disabled={settle.isPending}>Cancel</Button><Button onClick={() => settle.mutate()} disabled={settle.isPending}>{settle.isPending ? (nothingToCollect ? 'Closing…' : 'Collecting…') : closeLabel}</Button></> : <><Button variant="outline" onClick={onClose}>Close</Button><Button onClick={() => setConfirming(true)} disabled={!data?.canSettleAndClose}>{closeLabel}</Button></>}</DialogFooter>
     </DialogContent>
   </Dialog>;
 }

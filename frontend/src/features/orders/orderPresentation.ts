@@ -26,13 +26,24 @@ export function orderTypeContext(order: Order): string {
   return 'Delivery';
 }
 
+/** The proper names of the online payment methods. Anything else is shown as plain words with a capital first letter. */
+const ONLINE_METHOD_NAMES: Record<string, string> = { jazzcash: 'JazzCash', easypaisa: 'EasyPaisa', bank_transfer: 'Bank transfer', raast: 'Raast' };
+
+export function onlineMethodName(method: string | null | undefined): string {
+  const key = String(method || '').trim().toLowerCase();
+  if (!key) return '';
+  if (ONLINE_METHOD_NAMES[key]) return ONLINE_METHOD_NAMES[key];
+  const words = key.replace(/_/g, ' ');
+  return words.charAt(0).toUpperCase() + words.slice(1);
+}
+
 export function paymentMethodLabel(order: Order): string {
   if (order.paymentMethod === 'cod' || order.paymentMethod === 'cash') {
     if (order.fulfillmentType === 'dine_in') return 'Pay at Table';
     if (order.fulfillmentType === 'pickup') return 'Pay at Pickup';
     return 'Cash on Delivery';
   }
-  return order.paymentMethod?.replace(/_/g, ' ') || '';
+  return onlineMethodName(order.paymentMethod);
 }
 
 export function matchesOrderSearch(order: Order, searchQuery: string): boolean {

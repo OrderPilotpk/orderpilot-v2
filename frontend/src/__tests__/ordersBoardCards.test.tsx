@@ -102,9 +102,17 @@ describe('Orders board: compact cards, payment lanes and arrow buttons', () => {
       expect(mocks.openOrderDetail).toHaveBeenCalledWith(order.id);
     });
 
+    it('lets a long payment label wrap and keeps the full text in a tooltip instead of cutting it off', () => {
+      const order = makeOrder({ status: 'confirmed', source: 'web', paymentMethod: 'jazzcash', paymentStatus: 'verification_pending', hasPaymentReceipt: true });
+      const { container } = renderBoard([order]);
+      const label = within(within(desktop(container)).getByTestId(`order-card-${order.id}`)).getAllByText('Screenshot received: verify')[0];
+      expect(label.className).not.toContain('truncate');
+      expect(label.parentElement?.getAttribute('title')).toBe('Screenshot received: verify');
+    });
+
     it('shows one payment badge for each payment state', () => {
       const cases: Array<[Partial<Order>, string]> = [
-        [{ paymentMethod: 'jazzcash', paymentStatus: 'paid' }, 'Paid · jazzcash'],
+        [{ paymentMethod: 'jazzcash', paymentStatus: 'paid' }, 'Paid · JazzCash'],
         [{ paymentMethod: 'cod', paymentStatus: 'paid' }, 'Paid'],
         [{ fulfillmentType: 'dine_in', tableNumber: '4', paymentMethod: 'cash', paymentStatus: 'pending' }, 'Pay at table'],
         [{ fulfillmentType: 'pickup', paymentMethod: 'cod', paymentStatus: 'pending' }, 'Pay at pickup'],

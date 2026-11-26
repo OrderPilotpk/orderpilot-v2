@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { PaygPricingSection } from '../features/superadmin/finance/PaygPricingSection';
+import { ApiError } from '../api/http';
 import { commercialBillingAdminApi, type PaygPricingView } from '../features/superadmin/api/commercialBillingAdminApi';
 
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
@@ -95,5 +96,23 @@ describe('PaygPricingSection', () => {
     const body = update.mock.calls[0][0];
     expect(body).toMatchObject({ reason: 'Launch review', commission_basis_points: 350, max_fee_minor: 8000, minimum_topup_minor: 60000 });
     expect(new Date(body.effective_from as string).getFullYear()).toBe(2030);
+  });
+  it('re-reads the terms after a refused save, so the page shows what the server holds', async () => {
+    const read = vi.spyOn(commercialBillingAdminApi, 'paygPricing').mockResolvedValue(view());
+    vi.spyOn(commercialBillingAdminApi, 'updatePaygPricing').mockRejectedValue(
+      new ApiError('These are already the terms in force at that time.', 422, 'PAYG_PRICING_UNCHANGED'),
+    );
+    renderSection();
+    expect(await screen.findByTestId('payg-current-commission')).toHaveProperty('textContent', '3%');
+    expect(read).toHaveBeenCalledTimes(1);
+
+    // The server now holds a newer version (another admin saved it).
+    read.mockResolvedValue(view({ current: { ...defaults, version: 15, commission_basis_points: 400, commission_percent: '4' } }));
+    fireEvent.change(screen.getByLabelText('New commission percent'), { target: { value: '4' } });
+    fireEvent.change(screen.getByLabelText('Reason for this change'), { target: { value: 'Raise to 4 percent' } });
+    fireEvent.click(screen.getByText('Save as a new version'));
+
+    await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(screen.getByTestId('payg-current-commission').textContent).toBe('4%'));
   });
 });
