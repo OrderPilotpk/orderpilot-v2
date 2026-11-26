@@ -8,7 +8,7 @@ name: Deploy Backend to AWS ECS Fargate
 #   - ECR_REPOSITORY      : AWS ECR Repository Name (e.g., orderpilot-backend)
 #   - ECS_CLUSTER         : AWS ECS Cluster Name (e.g., orderpilot-cluster)
 #   - ECS_API_SERVICE     : AWS ECS API Service Name (e.g., orderpilot-api-service)
-#   - ECS_WORKER_SERVICE  : AWS ECS Worker Service Name (e.g., orderpilot-worker-service)
+#   - ECS_WORKER_SERVICE  : AWS ECS Worker Service Name (e.g., orderpilot-worker-service); required, no default
 #   - ECS_SCHEDULER_SERVICE: single-task ECS scheduler service (desired count must be 1)
 #
 # REQUIRED GITHUB SECRETS (Settings -> Secrets and variables -> Actions -> Secrets):
@@ -48,23 +48,66 @@ name: Deploy Backend to AWS ECS Fargate
 #   logs:DescribeLogStreams, logs:GetLogEvents.
 #
 # RUN IT FIRST WITH dry_run = true: it builds, checks the settings and renders the task definitions, but does not
-# migrate or deploy anything.
+# migrate or deploy anything. dry_run is ticked by default; the owner must untick it on purpose for a real release.
+#
+# GUARDS: the workflow only runs from refs/heads/main, and every production variable above must be set. There are no
+# fallbacks to the staging account or region: a missing variable stops the run before anything is built or deployed.
 
 on:
   workflow_dispatch:
     inputs:
       dry_run:
-        description: 'Build and check everything, but do not migrate the database or deploy'
+        description: 'Build and check everything, but do not migrate the database or deploy. Untick it only for a real production release.'
         type: boolean
-        default: false
+        default: true
 
 permissions:
   id-token: write
   contents: read
 
 jobs:
+  guard:
+    name: Production guard (branch and settings)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Only run from main, with every production setting present
+        env:
+          GITHUB_REF_FULL: ${{ github.ref }}
+          AWS_ROLE_ARN: ${{ secrets.AWS_ROLE_ARN }}
+          AWS_REGION: ${{ vars.AWS_REGION }}
+          AWS_ACCOUNT_ID: ${{ vars.AWS_ACCOUNT_ID }}
+          ECR_REPOSITORY: ${{ vars.ECR_REPOSITORY }}
+          ECS_CLUSTER: ${{ vars.ECS_CLUSTER }}
+          ECS_API_SERVICE: ${{ vars.ECS_API_SERVICE }}
+          ECS_WORKER_SERVICE: ${{ vars.ECS_WORKER_SERVICE }}
+          ECS_SCHEDULER_SERVICE: ${{ vars.ECS_SCHEDULER_SERVICE }}
+          BACKEND_SECRET_ARN: ${{ vars.BACKEND_SECRET_ARN }}
+          EXECUTION_ROLE_ARN: ${{ vars.ECS_EXECUTION_ROLE_ARN || secrets.ECS_EXECUTION_ROLE_ARN || vars.EXECUTION_ROLE_ARN || secrets.EXECUTION_ROLE_ARN }}
+          TASK_ROLE_ARN: ${{ vars.ECS_TASK_ROLE_ARN || secrets.ECS_TASK_ROLE_ARN || vars.TASK_ROLE_ARN || secrets.TASK_ROLE_ARN }}
+        run: |
+          if [ "$GITHUB_REF_FULL" != "refs/heads/main" ]; then
+            echo "::error::The production backend deploy only runs from refs/heads/main (this run is on '$GITHUB_REF_FULL'). Merge to main and run the workflow on main."
+            exit 1
+          fi
+          for NAME in AWS_ROLE_ARN AWS_REGION AWS_ACCOUNT_ID ECR_REPOSITORY ECS_CLUSTER ECS_API_SERVICE ECS_WORKER_SERVICE ECS_SCHEDULER_SERVICE BACKEND_SECRET_ARN EXECUTION_ROLE_ARN TASK_ROLE_ARN; do
+            if [ -z "${!NAME}" ]; then
+              echo "::error::$NAME is not configured. Production has no fallback values (staging uses the same account and region, so a guess could deploy to the wrong place). Set it under Settings -> Secrets and variables -> Actions."
+              exit 1
+            fi
+          done
+          [[ "$AWS_ACCOUNT_ID" =~ ^[0-9]{12}$ ]] || { echo "::error::AWS_ACCOUNT_ID must be a 12-digit account id."; exit 1; }
+          # Nothing that points at staging may be used by the production workflow.
+          for NAME in AWS_ROLE_ARN ECS_API_SERVICE ECS_WORKER_SERVICE ECS_SCHEDULER_SERVICE BACKEND_SECRET_ARN EXECUTION_ROLE_ARN TASK_ROLE_ARN; do
+            if [[ "${!NAME,,}" == *staging* ]]; then
+              echo "::error::$NAME contains the word 'staging'. The production workflow must never use a staging resource."
+              exit 1
+            fi
+          done
+          echo "Guard passed: running from main, all production settings are present, region $AWS_REGION, account $AWS_ACCOUNT_ID, cluster $ECS_CLUSTER."
+
   validation:
     name: Required production checks
+    needs: guard
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -91,7 +134,7 @@ jobs:
   deploy-backend:
     name: Build & Deploy Backend to AWS ECS
     runs-on: ubuntu-latest
-    needs: validation
+    needs: [guard, validation]
 
     steps:
       - name: Checkout repository
@@ -125,8 +168,8 @@ jobs:
       - name: Inject Infrastructure Roles & Secret references into ECS task definitions
         env:
           BACKEND_SECRET_ARN: ${{ vars.BACKEND_SECRET_ARN }}
-          AWS_ACCOUNT_ID: ${{ vars.AWS_ACCOUNT_ID || '074494041605' }}
-          AWS_REGION: ${{ vars.AWS_REGION || 'ap-south-1' }}
+          AWS_ACCOUNT_ID: ${{ vars.AWS_ACCOUNT_ID }}
+          AWS_REGION: ${{ vars.AWS_REGION }}
           EXECUTION_ROLE_ARN: ${{ vars.ECS_EXECUTION_ROLE_ARN || secrets.ECS_EXECUTION_ROLE_ARN || vars.EXECUTION_ROLE_ARN || secrets.EXECUTION_ROLE_ARN }}
           TASK_ROLE_ARN: ${{ vars.ECS_TASK_ROLE_ARN || secrets.ECS_TASK_ROLE_ARN || vars.TASK_ROLE_ARN || secrets.TASK_ROLE_ARN }}
           LOG_GROUP: ${{ vars.ECS_LOG_GROUP || vars.LOG_GROUP || '/ecs/orderpilot-backend' }}
@@ -446,7 +489,7 @@ jobs:
           IMAGE: ${{ steps.build-image.outputs.image }}
           ECS_CLUSTER: ${{ vars.ECS_CLUSTER }}
           ECS_API_SERVICE: ${{ vars.ECS_API_SERVICE }}
-          ECS_WORKER_SERVICE: ${{ vars.ECS_WORKER_SERVICE || 'orderpilot-worker-service' }}
+          ECS_WORKER_SERVICE: ${{ vars.ECS_WORKER_SERVICE }}
           ECS_SCHEDULER_SERVICE: ${{ vars.ECS_SCHEDULER_SERVICE }}
         run: |
           # First production release only: the queue worker (bot replies, WhatsApp sends, billing) and the scheduler
@@ -469,9 +512,9 @@ jobs:
       - name: Check if Worker Service exists in ECS cluster
         id: check-worker-service
         run: |
-          WORKER_SVC="${{ vars.ECS_WORKER_SERVICE || 'orderpilot-worker-service' }}"
-          CLUSTER="${{ vars.ECS_CLUSTER || 'orderpilot-cluster' }}"
-          EXISTS=$(aws ecs describe-services --cluster "$CLUSTER" --services "$WORKER_SVC" --region "${{ vars.AWS_REGION || 'ap-south-1' }}" --query 'services[?status==`ACTIVE`].serviceName' --output text 2>/dev/null || true)
+          WORKER_SVC="${{ vars.ECS_WORKER_SERVICE }}"
+          CLUSTER="${{ vars.ECS_CLUSTER }}"
+          EXISTS=$(aws ecs describe-services --cluster "$CLUSTER" --services "$WORKER_SVC" --region "${{ vars.AWS_REGION }}" --query 'services[?status==`ACTIVE`].serviceName' --output text 2>/dev/null || true)
           if [ "$EXISTS" = "$WORKER_SVC" ]; then
             echo "exists=true" >> $GITHUB_OUTPUT
             echo "Found active worker service '$WORKER_SVC' in cluster '$CLUSTER'."
@@ -520,7 +563,7 @@ jobs:
         env:
           ECS_CLUSTER: ${{ vars.ECS_CLUSTER }}
           ECS_API_SERVICE: ${{ vars.ECS_API_SERVICE }}
-          ECS_WORKER_SERVICE: ${{ vars.ECS_WORKER_SERVICE || 'orderpilot-worker-service' }}
+          ECS_WORKER_SERVICE: ${{ vars.ECS_WORKER_SERVICE }}
           WORKER_EXISTS: ${{ steps.check-worker-service.outputs.exists }}
           ECS_SCHEDULER_SERVICE: ${{ vars.ECS_SCHEDULER_SERVICE }}
         run: |
