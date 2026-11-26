@@ -478,10 +478,29 @@ final class CommercialBillingAdminController
 
             return ApiResponse::success($this->paygPricing->view());
         } catch (PaygPricingImpactException $exception) {
-            return ApiResponse::error('PAYG_PRICING_IMPACT_CONFIRMATION_REQUIRED', $exception->getMessage(), 409, ['impact' => $exception->impact]);
+            [, $message] = $this->splitServiceMessage($exception->getMessage());
+
+            return ApiResponse::error('PAYG_PRICING_IMPACT_CONFIRMATION_REQUIRED', $message, 409, ['impact' => $exception->impact]);
         } catch (InvalidArgumentException|CommercialAccountingException $exception) {
-            return response()->json(['message' => $exception->getMessage()], 422);
+            [$code, $message] = $this->splitServiceMessage($exception->getMessage(), 'PAYG_PRICING_INVALID');
+
+            return ApiResponse::error($code, $message, 422);
         }
+    }
+
+    /**
+     * Services report "CODE: plain sentence". The API returns the code and the sentence separately (standard error envelope),
+     * so the raw code never reaches a person.
+     *
+     * @return array{0: string, 1: string}
+     */
+    private function splitServiceMessage(string $raw, string $fallbackCode = 'REQUEST_FAILED'): array
+    {
+        if (preg_match('/^([A-Z][A-Z0-9_]{2,}):\s*(.+)$/s', $raw, $m) === 1) {
+            return [$m[1], trim($m[2])];
+        }
+
+        return [$fallbackCode, trim($raw)];
     }
 
     /**
@@ -517,9 +536,15 @@ final class CommercialBillingAdminController
             'discount_basis' => ['sometimes', 'string', 'in:'.implode(',', PaygChannels::DISCOUNT_BASES)],
         ]);
 
-        return ApiResponse::success($this->paygPricing->previewImpact(
-            ['max_fee_minor' => $data['max_fee_minor']] + array_intersect_key($data, ['billable_channels' => 1, 'discount_basis' => 1]), ! empty($data['effective_from']) ? Carbon::parse($data['effective_from']) : null,
-        ));
+        try {
+            return ApiResponse::success($this->paygPricing->previewImpact(
+                ['max_fee_minor' => $data['max_fee_minor']] + array_intersect_key($data, ['billable_channels' => 1, 'discount_basis' => 1]), ! empty($data['effective_from']) ? Carbon::parse($data['effective_from']) : null,
+            ));
+        } catch (InvalidArgumentException|CommercialAccountingException $exception) {
+            [$code, $message] = $this->splitServiceMessage($exception->getMessage(), 'PAYG_PRICING_INVALID');
+
+            return ApiResponse::error($code, $message, 422);
+        }
     }
 
     public function receivingAccounts(): JsonResponse

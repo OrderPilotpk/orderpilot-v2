@@ -21,7 +21,13 @@ class DeliveryZoneService
      *   reason: ?string
      * }
      */
-    public function quote(Business $business, ?string $areaString = null): array
+    /**
+     * @param  ?string  $chosenArea  The delivery area the customer picked in a list (storefront). When it exactly equals (case-insensitively) one
+     *                               configured zone's name or keyword AND the address text mentions that zone, that zone is used instead of scanning
+     *                               every zone, so a street that mentions another zone's name cannot make the quote ambiguous. Without it (or when it
+     *                               does not fit the address) the address text decides, as before.
+     */
+    public function quote(Business $business, ?string $areaString = null, ?string $chosenArea = null): array
     {
         $metadata = $business->metadata ?? [];
         $zones = isset($metadata['delivery_zones']) && is_array($metadata['delivery_zones'])
@@ -81,14 +87,24 @@ class DeliveryZoneService
             $lowerArea = mb_strtolower($trimmedArea);
             $matchedEntries = [];
 
-            foreach ($zones as $index => $zone) {
-                $matchScore = $this->calculateZoneMatchScore($lowerArea, $zone);
-                if ($matchScore > 0) {
-                    $matchedEntries[] = [
-                        'index' => $index,
-                        'zone' => $zone,
-                        'score' => $matchScore,
-                    ];
+            // The chosen area only decides between zones the address text really mentions: a made-up area cannot pull a cheaper zone
+            // onto an address that is not in it.
+            $chosenIndex = $this->exactZoneIndex($zones, (string) $chosenArea);
+            if ($chosenIndex !== null && $this->calculateZoneMatchScore($lowerArea, $zones[$chosenIndex]) <= 0) {
+                $chosenIndex = null;
+            }
+            if ($chosenIndex !== null) {
+                $matchedEntries[] = ['index' => $chosenIndex, 'zone' => $zones[$chosenIndex], 'score' => 2000];
+            } else {
+                foreach ($zones as $index => $zone) {
+                    $matchScore = $this->calculateZoneMatchScore($lowerArea, $zone);
+                    if ($matchScore > 0) {
+                        $matchedEntries[] = [
+                            'index' => $index,
+                            'zone' => $zone,
+                            'score' => $matchScore,
+                        ];
+                    }
                 }
             }
 
@@ -252,6 +268,31 @@ class DeliveryZoneService
             'candidate_zones' => [],
             'reason' => 'Delivery pricing is not configured.',
         ];
+    }
+
+    /** The one zone whose name (with or without a bracketed note) or keyword equals the chosen area, ignoring case; null when none or several do. */
+    private function exactZoneIndex(array $zones, string $chosenArea): ?int
+    {
+        $wanted = mb_strtolower(trim($chosenArea));
+        if ($wanted === '') {
+            return null;
+        }
+        $hits = [];
+        foreach ($zones as $index => $zone) {
+            if (! is_array($zone)) {
+                continue;
+            }
+            $name = mb_strtolower(trim((string) ($zone['name'] ?? '')));
+            $names = [$name, trim((string) preg_replace('/\([^\)]*\)/u', '', $name))];
+            foreach ((array) ($zone['keywords'] ?? []) as $keyword) {
+                $names[] = mb_strtolower(trim((string) $keyword));
+            }
+            if (in_array($wanted, array_filter($names, fn ($n) => $n !== ''), true)) {
+                $hits[] = $index;
+            }
+        }
+
+        return count($hits) === 1 ? (int) $hits[0] : null;
     }
 
     private function isCoordinatesOrPin(string $area): bool

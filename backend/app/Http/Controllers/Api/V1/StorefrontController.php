@@ -376,6 +376,9 @@ class StorefrontController extends Controller
             if (empty($cartItem['menu_item_id']) && empty($cartItem['menu_deal_id'])) {
                 return ApiResponse::error('VALIDATION_ERROR', "Item at index {$idx} must have either menu_item_id or menu_deal_id", 422);
             }
+            if (! empty($cartItem['menu_item_id']) && ! empty($cartItem['menu_deal_id'])) {
+                return ApiResponse::error('VALIDATION_ERROR', "Item at index {$idx} must have exactly one of menu_item_id or menu_deal_id, not both", 422);
+            }
         }
 
         // 2. Resolve business
@@ -948,12 +951,12 @@ class StorefrontController extends Controller
     /** Public delivery quote for a resolved storefront tenant. */
     public function deliveryQuote(Request $request, string $slug): JsonResponse
     {
-        $validator = Validator::make($request->all(), ['delivery_address' => 'required|string|max:500']);
+        $validator = Validator::make($request->all(), ['delivery_address' => 'required|string|max:500', 'area' => 'nullable|string|max:180']);
         if ($validator->fails()) return ApiResponse::error('VALIDATION_ERROR', $validator->errors()->first(), 422);
         $business = $this->storefrontTenantResolver->resolve($request, $slug);
         if (! $business) return ApiResponse::error('NOT_FOUND', 'Restaurant not found or inactive', 404);
         $input = $validator->validated();
-        $quote = app(DeliveryZoneService::class)->quote($business, $input['delivery_address']);
+        $quote = app(DeliveryZoneService::class)->quote($business, $input['delivery_address'], $input['area'] ?? null);
         if ($quote['fee'] === null) {
             return ApiResponse::error('DELIVERY_UNAVAILABLE', 'This address is outside the restaurant delivery area.', 422);
         }
@@ -981,7 +984,10 @@ class StorefrontController extends Controller
         ]);
         if ($validator->fails()) return ApiResponse::error('VALIDATION_ERROR', $validator->errors()->first(), 422);
         $data = $validator->validated();
-        foreach ($data['items'] as $item) if (empty($item['menu_item_id']) && empty($item['menu_deal_id'])) return ApiResponse::error('VALIDATION_ERROR', 'Each item must identify a menu item or deal.', 422);
+        foreach ($data['items'] as $item) {
+            if (empty($item['menu_item_id']) && empty($item['menu_deal_id'])) return ApiResponse::error('VALIDATION_ERROR', 'Each item must identify a menu item or deal.', 422);
+            if (! empty($item['menu_item_id']) && ! empty($item['menu_deal_id'])) return ApiResponse::error('VALIDATION_ERROR', 'Each item must be either a menu item or a deal, not both.', 422);
+        }
         if ($data['fulfillment_type'] === 'delivery' && trim((string) ($data['delivery_address'] ?? '')) === '') return ApiResponse::error('DELIVERY_ADDRESS_REQUIRED', 'Delivery address is required.', 422);
         $business = $this->storefrontTenantResolver->resolve($request, $slug);
         if (! $business) return ApiResponse::error('NOT_FOUND', 'Restaurant not found or inactive', 404);
@@ -1020,7 +1026,7 @@ class StorefrontController extends Controller
                 app(CommercialAccessLifecycle::class)->assertPublicOrderingAllowed($business, CommercialAccessPolicySettings::CHANNEL_WEB);
                 $quote = ['fee' => 0, 'matched_zone_name' => null, 'min_order' => null];
                 if ($data['fulfillment_type'] === 'delivery') {
-                    $quote = app(DeliveryZoneService::class)->quote($business, $data['delivery_address']);
+                    $quote = app(DeliveryZoneService::class)->quote($business, $data['delivery_address'], $data['area'] ?? null);
                     if ($quote['fee'] === null || (isset($quote['is_eligible']) && $quote['is_eligible'] === false)) throw new \InvalidArgumentException('DELIVERY_UNAVAILABLE');
                 }
                 [$items, $subtotal] = $this->priceWebOrderItems($business, $data['items']);

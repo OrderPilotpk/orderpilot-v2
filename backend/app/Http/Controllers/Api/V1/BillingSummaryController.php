@@ -64,7 +64,7 @@ class BillingSummaryController extends Controller
             // The effective state the bot obeys. `top_up_resolves` is true ONLY when insufficient verified funds are the sole blocker.
             'ai_orders' => ['new_orders_permitted' => $ai['enabled'], 'reason_code' => $ai['reason_code'] ?? 'AI_ON', 'top_up_resolves' => $ai['top_up_resolves']],
             'commission' => $prepaid ? $this->commission($business, $now, $trialActive, $timezone) : null,
-            'commercial_access' => $this->lifecycle->decide($business)->toOwnerArray(),
+            'commercial_access' => $this->commercialAccess($business),
             'entitlements' => array_values(array_map(
                 fn (Entitlement $e) => $e->toArray() + ['name' => FeatureCatalog::FEATURES[$e->feature]['name'] ?? $e->feature],
                 $this->entitlements->forBusiness($business),
@@ -109,10 +109,19 @@ class BillingSummaryController extends Controller
         $gross = (int) $charged->total;
         $refunds = (int) $refunded->total;
 
+        $current = $this->terms->terms($business, $now);
+        if ($trialActive && $current !== null) {
+            // `current` describes the free trial itself: nothing is charged now. The terms that apply afterwards are `after_trial`
+            // and `channels` (see channels_apply_from).
+            $current['channels_sentence'] = 'No commission is charged during your free trial.';
+        }
+
         return [
-            'current' => $this->terms->terms($business, $now),
+            'current' => $current,
             // Per channel: charged or free, and open or paused (paused only when a charged channel cannot be covered by the wallet).
+            // During the free trial the list shows what applies once the trial ends, from `channels_apply_from`.
             'channels' => $this->terms->channelStatuses($business),
+            'channels_apply_from' => $trialActive && $business->trial_ends_at ? CarbonImmutable::instance($business->trial_ends_at)->toIso8601String() : null,
             'after_trial' => $trialActive && $business->trial_ends_at ? $this->terms->terms($business, CarbonImmutable::instance($business->trial_ends_at)) : null,
             'this_month' => [
                 'period_start' => $startUtc->toIso8601String(), 'period_end' => $endUtc->toIso8601String(), 'timezone' => $timezone,
@@ -120,6 +129,22 @@ class BillingSummaryController extends Controller
                 'charged_orders' => (int) $charged->n, 'refunds' => (int) $refunded->n,
             ],
         ];
+    }
+
+    /**
+     * The commercial access state with `public_ordering` taken through the same rule the public menu and the order intake apply
+     * (policy AND the funds rule of a charged channel), so it never disagrees with `commission.channels[].open`.
+     *
+     * @return array<string, mixed>
+     */
+    private function commercialAccess(Business $business): array
+    {
+        $access = $this->lifecycle->decide($business)->toOwnerArray();
+        foreach ((array) ($access['public_ordering'] ?? []) as $channel => $open) {
+            $access['public_ordering'][$channel] = $this->access->publicChannelOpen($business, (string) $channel, (bool) $open);
+        }
+
+        return $access;
     }
 
     private function timezone(Business $business): string

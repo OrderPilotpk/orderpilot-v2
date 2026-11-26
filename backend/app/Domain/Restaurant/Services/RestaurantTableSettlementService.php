@@ -2,6 +2,7 @@
 
 namespace App\Domain\Restaurant\Services;
 
+use App\Domain\Restaurant\Exceptions\TableSettlementBlockedException;
 use App\Models\Business;
 use App\Models\RestaurantOrder;
 use App\Models\RestaurantOrderChangeRequest;
@@ -122,7 +123,7 @@ class RestaurantTableSettlementService
 
             $summary = $this->summary($lockedSession, $orders, $this->activeChangeRequests($business->id, [$lockedSession->id]));
             if (! $summary['canSettleAndClose']) {
-                throw new InvalidArgumentException('TABLE_SETTLEMENT_BLOCKED: '.json_encode($summary['blockers']));
+                throw TableSettlementBlockedException::forTable((string) $lockedSession->table_number, $summary['blockers']);
             }
 
             // Guests pay at the end of the visit: every billable order still pending is marked paid here (including orders
