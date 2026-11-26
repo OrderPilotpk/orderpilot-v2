@@ -1,6 +1,7 @@
 <?php
 
 namespace App\Http\Controllers\Api\V1;
+use App\Support\LikeSearch;
 
 use App\Domain\MultiTenancy\CurrentBusinessResolver;
 use App\Domain\Restaurant\Services\OrderAuthorizationContext;
@@ -68,12 +69,12 @@ class RestaurantOrderController extends Controller
 
         if ($search) {
             $query->where(function ($q) use ($search) {
-                $q->where('order_number', 'like', "%{$search}%")
-                    ->orWhere('delivery_address', 'like', "%{$search}%")
-                    ->orWhereHas('customer', function ($cq) use ($search) {
-                        $cq->where('name', 'like', "%{$search}%")
-                            ->orWhere('phone', 'like', "%{$search}%");
-                    });
+                LikeSearch::where($q, 'order_number', $search);
+                LikeSearch::where($q, 'delivery_address', $search, 'or');
+                $q->orWhereHas('customer', function ($cq) use ($search) {
+                    LikeSearch::where($cq, 'name', $search);
+                    LikeSearch::where($cq, 'phone', $search, 'or');
+                });
             });
         }
 

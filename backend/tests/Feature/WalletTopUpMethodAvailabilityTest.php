@@ -79,7 +79,8 @@ class WalletTopUpMethodAvailabilityTest extends TestCase
         $response = $this->submit($user, $business, $method, $over);
 
         $response->assertStatus(422);
-        $this->assertStringContainsString('WALLET_TOPUP_METHOD_UNAVAILABLE', (string) $response->json('message'));
+        $this->assertSame('WALLET_TOPUP_METHOD_UNAVAILABLE', $response->json('error.code'));
+        $this->assertStringStartsWith('This payment method is not available right now.', (string) $response->json('error.message'));
         $this->assertSame($claims, WalletTopUp::withoutGlobalScopes()->count(), 'No claim may be created.');
         $this->assertCount($files, Storage::disk('local')->allFiles(), 'No proof file may be stored for a refused claim.');
     }

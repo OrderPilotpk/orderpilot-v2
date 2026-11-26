@@ -2,6 +2,7 @@
 
 namespace App\Mail;
 
+use App\Services\AuthService;
 use Illuminate\Bus\Queueable;
 use Illuminate\Mail\Mailable;
 use Illuminate\Mail\Mailables\Content;
@@ -37,6 +38,7 @@ class ResetPasswordMail extends Mailable
         $escapedCode = htmlspecialchars($this->resetCode);
         $escapedName = htmlspecialchars($this->userName);
         $year = date('Y');
+        $validMinutes = AuthService::PASSWORD_RESET_CODE_MINUTES;
 
         $baseUrl = config('app.frontend_url') ?? env('FRONTEND_URL');
         $appUrl = (string) (config('app.url') ?? env('APP_URL', ''));
@@ -90,7 +92,7 @@ HTML;
                     {$escapedCode}
                 </div>
                 
-                <p style="color: #64748b; font-size: 12px; margin: 0;">This link and code are valid for <strong>60 minutes</strong>. If you did not request a password reset, please ignore this email.</p>
+                <p style="color: #64748b; font-size: 12px; margin: 0;">This link and code are valid for <strong>{$validMinutes} minutes</strong>. If you did not request a password reset, please ignore this email.</p>
             </div>
             <p style="color: #94a3b8; font-size: 11px; text-align: center; margin-top: 24px;">
                 &copy; {$year} OrderPilot. All rights reserved.

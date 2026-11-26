@@ -1,6 +1,8 @@
 <?php
 
 namespace App\Http\Controllers\Api\V1;
+use App\Support\BooleanQuery;
+use App\Support\LikeSearch;
 
 use App\Domain\AI\Api\AiBillingApiException;
 use App\Domain\AI\Api\AiBillingApiService;
@@ -174,6 +176,7 @@ class AiBillingController
 
     public function adminBusinesses(Request $request): JsonResponse
     {
+        BooleanQuery::normalise($request, ['ai_enabled', 'errors_only', 'byok_only']);
         $data = $request->validate([
             'search' => 'nullable|string|max:120',
             'provider_mode' => ['nullable', Rule::in(['managed', 'business_api'])],
@@ -190,9 +193,9 @@ class AiBillingController
         ]);
         $query = Business::query()->with(['aiSetting.selectedModel', 'aiCredential']);
         if ($request->filled('search')) {
-            $search = '%'.strtolower((string) $request->query('search')).'%';
+            $search = LikeSearch::contains(strtolower((string) $request->query('search')));
             $query->where(function ($q) use ($search) {
-                $q->whereRaw('LOWER(name) LIKE ?', [$search])->orWhereRaw('LOWER(phone) LIKE ?', [$search]);
+                $q->whereRaw("LOWER(name) LIKE ? ESCAPE '!'", [$search])->orWhereRaw("LOWER(phone) LIKE ? ESCAPE '!'", [$search]);
             });
         }
         if ($request->filled('provider_mode')) {

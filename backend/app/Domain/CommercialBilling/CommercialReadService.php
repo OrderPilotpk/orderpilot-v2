@@ -1,6 +1,7 @@
 <?php
 
 namespace App\Domain\CommercialBilling;
+use App\Support\LikeSearch;
 
 use App\Domain\CommercialBilling\Wallet\WalletService;
 use App\Models\BillingAdjustment;
@@ -170,10 +171,10 @@ final class CommercialReadService
             $query->where('pricing_version_id', $filters['pricing_version_id']);
         }
         if (! empty($filters['search'])) {
-            $term = '%'.strtolower($filters['search']).'%';
+            $term = LikeSearch::contains(strtolower($filters['search']));
             $query->where(function ($q) use ($term) {
-                $q->whereRaw('LOWER(order_number_snapshot) LIKE ?', [$term])
-                    ->orWhereHas('order.customer', fn ($customer) => $customer->whereRaw('LOWER(name) LIKE ?', [$term])->orWhereRaw('LOWER(phone) LIKE ?', [$term]));
+                $q->whereRaw("LOWER(order_number_snapshot) LIKE ? ESCAPE '!'", [$term])
+                    ->orWhereHas('order.customer', fn ($customer) => $customer->whereRaw("LOWER(name) LIKE ? ESCAPE '!'", [$term])->orWhereRaw("LOWER(phone) LIKE ? ESCAPE '!'", [$term]));
             });
         }
 
@@ -201,7 +202,7 @@ final class CommercialReadService
     {
         $query = BusinessBillingStatement::withoutGlobalScopes()->where('business_id', $business->id);
         if (! empty($filters['search'])) {
-            $query->whereRaw('LOWER(statement_number) LIKE ?', ['%'.strtolower($filters['search']).'%']);
+            $query->whereRaw("LOWER(statement_number) LIKE ? ESCAPE '!'", [LikeSearch::contains(strtolower($filters['search']))]);
         }
         if (! empty($filters['status'])) {
             $query->where('statement_status', $filters['status']);

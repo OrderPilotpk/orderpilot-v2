@@ -10,6 +10,7 @@ use App\Domain\CommercialBilling\Wallet\WalletTopUpService;
 use App\Domain\MultiTenancy\CurrentBusinessResolver;
 use App\Http\Controllers\Controller;
 use App\Support\ApiResponse;
+use App\Support\ServiceMessage;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use InvalidArgumentException;
@@ -68,7 +69,9 @@ class WalletController extends Controller
 
             return ApiResponse::success($this->read->tenantTopUp($this->business(), (string) $topUp->id), [], 201);
         } catch (InvalidArgumentException|CommercialAccountingException $exception) {
-            return response()->json(['message' => $exception->getMessage()], 422);
+            [$code, $message] = ServiceMessage::split($exception->getMessage(), 'WALLET_TOPUP_INVALID');
+
+            return ApiResponse::error($code, $message, 422);
         }
     }
 
