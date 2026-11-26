@@ -173,6 +173,7 @@ describe('PAYG channel and discount policy (SuperAdmin)', () => {
     const panel = await screen.findByTestId('payg-impact');
     expect(panel.textContent).toContain('Web menu will start being charged for 3 restaurants on the standard terms.');
     expect(panel.textContent).not.toContain('would move');
+    expect(panel.textContent).toContain('would be affected. Orders already placed keep their price.');
     expect(update.mock.calls[0][0]).not.toHaveProperty('confirmed_affected_restaurants');
     fireEvent.click(screen.getByTestId('payg-impact-confirm'));
     await waitFor(() => expect(update).toHaveBeenCalledTimes(2));

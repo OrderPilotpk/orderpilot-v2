@@ -445,7 +445,7 @@ export function PaygPricingSection() {
               {impact.basis_change > 0 && impact.cap_removed > 0 && ' and'}
               {impact.cap_removed > 0 && ` ${impact.cap_removed} to no per-order maximum`}
               {(impact.basis_change > 0 || impact.cap_removed > 0) && '.'}
-              Orders already placed keep their price.
+              {' '}Orders already placed keep their price.
             </p>
             <ul className="list-disc pl-5" data-testid="payg-impact-sentences">
               {impactSentences(impact, channelOptions).map((line) => <li key={line}>{line}</li>)}

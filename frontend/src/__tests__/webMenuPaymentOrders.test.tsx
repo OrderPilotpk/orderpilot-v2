@@ -61,7 +61,7 @@ describe('web menu orders paid with JazzCash, EasyPaisa or bank transfer', () =>
   });
 
   it('screenshot received: shows the receipt with Verify and Reject', async () => {
-    mocks.order = makeOrder({ paymentStatus: 'verification_pending', paymentReceiptPath: 'receipts/o1.jpg' });
+    mocks.order = makeOrder({ paymentStatus: 'verification_pending', hasPaymentReceipt: true });
     expect(paymentBadgeFor(mocks.order).label).toBe('Screenshot received: verify');
     const actions = getOrderActions(mocks.order, { role: 'owner' });
     expect(actions.primaryAction?.key).toBe('verify_payment');
@@ -75,8 +75,16 @@ describe('web menu orders paid with JazzCash, EasyPaisa or bank transfer', () =>
     expect(screen.getByRole('button', { name: 'Reject Payment' })).toBeTruthy();
   });
 
+  it('a PDF receipt is recognised from the server kind, not from any storage path', async () => {
+    mocks.order = makeOrder({ paymentStatus: 'verification_pending', hasPaymentReceipt: true, paymentReceiptKind: 'pdf' });
+    expect('paymentReceiptPath' in mocks.order).toBe(false);
+    mount();
+    expect(await screen.findByText('PDF document')).toBeTruthy();
+    expect(screen.queryByAltText('Payment receipt')).toBeNull();
+  });
+
   it('on the board card: Verify and Reject are offered for a received screenshot', () => {
-    render(<OrderBoardCard order={makeOrder({ paymentStatus: 'verification_pending', paymentReceiptPath: 'r.jpg' })} actions={{ onVerifyPayment: vi.fn(), onRejectPayment: vi.fn() }} />);
+    render(<OrderBoardCard order={makeOrder({ paymentStatus: 'verification_pending', hasPaymentReceipt: true })} actions={{ onVerifyPayment: vi.fn(), onRejectPayment: vi.fn() }} />);
     const card = within(screen.getByTestId('order-card-o1'));
     expect(card.getByRole('button', { name: 'Verify' })).toBeTruthy();
     expect(card.getByRole('button', { name: 'Reject' })).toBeTruthy();

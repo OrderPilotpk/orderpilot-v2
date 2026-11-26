@@ -121,7 +121,7 @@ describe('Orders board: compact cards, payment lanes and arrow buttons', () => {
   describe('payment lanes on the board', () => {
     it('shows Awaiting receipt and Payment verification as lanes in front of the kitchen stages, with their orders', () => {
       const receipt = makeOrder({ paymentMethod: 'jazzcash', paymentStatus: 'awaiting_receipt' });
-      const verify = makeOrder({ paymentMethod: 'jazzcash', paymentStatus: 'verification_pending', paymentReceiptPath: 'receipts/x.jpg' });
+      const verify = makeOrder({ paymentMethod: 'jazzcash', paymentStatus: 'verification_pending', hasPaymentReceipt: true });
       const normal = makeOrder();
       const { container } = renderBoard([receipt, verify, normal]);
       const titles = Array.from(desktop(container).querySelectorAll('h3')).map((el) => el.textContent);
@@ -151,7 +151,7 @@ describe('Orders board: compact cards, payment lanes and arrow buttons', () => {
     });
 
     it('Verify on a card verifies the payment and does not open the order', async () => {
-      const verify = makeOrder({ paymentMethod: 'jazzcash', paymentStatus: 'verification_pending', paymentReceiptPath: 'receipts/x.jpg' });
+      const verify = makeOrder({ paymentMethod: 'jazzcash', paymentStatus: 'verification_pending', hasPaymentReceipt: true });
       const { container } = renderBoard([verify]);
 
       fireEvent.click(within(within(desktop(container)).getByTestId(`order-card-${verify.id}`)).getByRole('button', { name: /Verify/ }));
@@ -161,7 +161,7 @@ describe('Orders board: compact cards, payment lanes and arrow buttons', () => {
     });
 
     it('Reject asks for a reason, then rejects the payment with it', async () => {
-      const verify = makeOrder({ paymentMethod: 'jazzcash', paymentStatus: 'verification_pending', paymentReceiptPath: 'receipts/x.jpg' });
+      const verify = makeOrder({ paymentMethod: 'jazzcash', paymentStatus: 'verification_pending', hasPaymentReceipt: true });
       const { container } = renderBoard([verify]);
 
       fireEvent.click(within(within(desktop(container)).getByTestId(`order-card-${verify.id}`)).getByRole('button', { name: 'Reject' }));

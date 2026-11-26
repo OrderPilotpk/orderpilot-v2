@@ -153,11 +153,11 @@ export function TrialCard() {
             <li className="flex items-center justify-between gap-3 py-2.5"><span className="text-ink-muted">Billing</span><span className="font-medium text-ink">Pay-as-you-go</span></li>
             <li className="flex items-center justify-between gap-3 py-2.5"><span className="text-ink-muted">Commission</span><span className="font-medium text-ink">Paid from your wallet</span></li>
             <li className="flex items-center justify-between gap-3 py-2.5">
-              <span className="text-ink-muted">WhatsApp AI orders</span>
+              <span className="text-ink-muted">{ai.rowLabel}</span>
               {ai.tone === 'ok' ? (
-                <span className="font-medium text-accent-strong flex items-center gap-1.5" data-testid="ai-orders-status" data-tone="ok"><CheckCircle2 className="w-4 h-4 shrink-0" aria-hidden="true" /> {ai.title.replace('New WhatsApp AI orders are ', 'Orders are ')}</span>
+                <span className="font-medium text-accent-strong flex items-center gap-1.5" data-testid="ai-orders-status" data-tone="ok"><CheckCircle2 className="w-4 h-4 shrink-0" aria-hidden="true" /> {ai.statusText}</span>
               ) : (
-                <span className="font-medium text-warning">{ai.title.replace('New WhatsApp AI orders are ', 'Orders are ')}</span>
+                <span className="font-medium text-warning">{ai.statusText}</span>
               )}
             </li>
           </ul>

@@ -71,7 +71,7 @@ describe('PAYG terms without a per-order maximum', () => {
       new_max_fee_minor: null, new_eligible_value_components: ['items'],
     };
     const update = vi.spyOn(commercialBillingAdminApi, 'updatePaygPricing')
-      .mockRejectedValueOnce(new ApiError('PAYG_PRICING_IMPACT_CONFIRMATION_REQUIRED: …', 409, 'PAYG_PRICING_IMPACT_CONFIRMATION_REQUIRED', { impact }))
+      .mockRejectedValueOnce(new ApiError('This change would move 2 existing restaurant(s) at their next order.', 409, 'PAYG_PRICING_IMPACT_CONFIRMATION_REQUIRED', { impact }))
       .mockResolvedValueOnce(view(uncapped));
     renderSection();
     await screen.findByTestId('payg-current-cap');
@@ -84,6 +84,7 @@ describe('PAYG terms without a per-order maximum', () => {
     expect(panel.textContent).toContain('2 restaurant(s) would move');
     expect(panel.textContent).toContain('items only, delivery not charged');
     expect(panel.textContent).toContain('no per-order maximum');
+    expect(panel.textContent).toMatch(/per-order maximum\. Orders already placed keep their price\./);
     expect(update.mock.calls[0][0]).not.toHaveProperty('confirmed_affected_restaurants');
 
     fireEvent.click(screen.getByTestId('payg-impact-confirm'));

@@ -102,7 +102,7 @@ export function AppShell() {
                       ? `Add wallet funds by ${formatInZone(commercial.deadlineIso, currentWorkspace.timezone)} to keep online ordering open.`
                       : 'Add wallet funds to keep online ordering open.'}
                 </strong>{' '}
-                <span className="font-normal text-ink-muted">New WhatsApp AI orders need verified funds. Your dashboard, existing orders and billing stay available.</span>
+                <span className="font-normal text-ink-muted">{commercial.closedPhrase ? 'New orders on the charged channels need verified funds.' : 'New WhatsApp AI orders need verified funds.'} Your dashboard, existing orders and billing stay available.</span>
               </span>
             </div>
             {canOpenBilling && (

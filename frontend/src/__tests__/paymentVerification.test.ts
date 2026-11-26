@@ -19,7 +19,7 @@ describe('Payment Verification & Awaiting Receipt Kanban Routing Logic', () => {
       total: 750,
       paymentMethod: 'jazzcash',
       paymentStatus: 'verification_pending',
-      paymentReceiptPath: 'payment_receipts/receipt_sample.jpg',
+      hasPaymentReceipt: true,
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
       source: 'whatsapp',
@@ -40,7 +40,7 @@ describe('Payment Verification & Awaiting Receipt Kanban Routing Logic', () => {
       total: 600,
       paymentMethod: 'bank_transfer',
       paymentStatus: 'awaiting_receipt',
-      paymentReceiptPath: null,
+      hasPaymentReceipt: false,
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
       source: 'whatsapp',
@@ -61,7 +61,7 @@ describe('Payment Verification & Awaiting Receipt Kanban Routing Logic', () => {
       total: 1300,
       paymentMethod: 'cod',
       paymentStatus: 'pending',
-      paymentReceiptPath: null,
+      hasPaymentReceipt: false,
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
       source: 'whatsapp',
@@ -100,7 +100,7 @@ describe('Payment Verification & Awaiting Receipt Kanban Routing Logic', () => {
   });
 
   it('C. Receipt transition: awaiting_receipt -> verification_pending moves from Awaiting Receipt to Payment Verification', () => {
-    const order = { ...sampleOrders[1], paymentStatus: 'verification_pending' as PaymentStatus, paymentReceiptPath: 'payment_receipts/rec.jpg' };
+    const order = { ...sampleOrders[1], paymentStatus: 'verification_pending' as PaymentStatus, hasPaymentReceipt: true };
     const routed = routeOrders([order]);
     expect(routed.awaitingReceiptOrders.length).toBe(0);
     expect(routed.paymentVerificationOrders.length).toBe(1);
@@ -128,7 +128,7 @@ describe('Payment Verification & Awaiting Receipt Kanban Routing Logic', () => {
   it('F. Drawer Action Rules: verification_pending shows View Receipt + Verify + Reject', () => {
     const verifOrder = sampleOrders[0];
     const canShowVerifyReject = verifOrder.paymentStatus === 'verification_pending';
-    const hasReceipt = Boolean(verifOrder.paymentReceiptPath);
+    const hasReceipt = Boolean(verifOrder.hasPaymentReceipt);
 
     expect(canShowVerifyReject).toBe(true);
     expect(hasReceipt).toBe(true);

@@ -77,7 +77,7 @@ export function trialView(summary: BillingSummary, offsetMs: number, nowMs: numb
   return {
     kind: 'ended',
     title: 'Free trial ended',
-    detail: `Your free trial ended on ${end}. Completed WhatsApp AI orders now carry a commission, paid from your wallet.`,
+    detail: `Your free trial ended on ${end}. Completed ${chargesOtherChannels(summary) ? 'orders on the charged channels' : 'WhatsApp AI orders'} now carry a commission, paid from your wallet.`,
     stale: trial.state === 'active',
   };
 }
@@ -107,9 +107,32 @@ export function walletNote(summary: Pick<BillingSummary, 'trial' | 'timezone'> |
   return notes.length ? notes.join(' ') : null;
 }
 
+/** "Dine-in (table QR)" -> "Dine-in": the short channel name used inside sentences. */
+const shortChannelLabel = (label: string) => label.replace(/\s*\(.*\)\s*$/, '');
+
+/** "A", "A and B", "A, B and C". */
+function joinNames(names: string[]): string {
+  if (names.length <= 1) return names.join('');
+  return `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
+}
+
+/** The channels the server says carry a commission (empty when it sent no channel list). */
+export function chargedChannels(summary: Pick<BillingSummary, 'commission'>) {
+  return (summary.commission?.channels ?? []).filter((c) => c.charged);
+}
+
+/** True when a channel other than WhatsApp is charged, so wording must not assume WhatsApp is the only charged channel. */
+export function chargesOtherChannels(summary: Pick<BillingSummary, 'commission'>): boolean {
+  return chargedChannels(summary).some((c) => c.key !== 'whatsapp_ai');
+}
+
 export interface AiOrdersView {
   tone: Tone;
   title: string;
+  /** What the status row beside the heading says ("Orders are paused"). */
+  statusText: string;
+  /** The row label: WhatsApp AI orders alone, or orders in general when other channels are charged too. */
+  rowLabel: string;
   detail: string;
   /** Show the top-up action: only when verified funds are what is missing. */
   topUp: boolean;
@@ -117,16 +140,34 @@ export interface AiOrdersView {
 
 export function aiOrdersView(summary: BillingSummary): AiOrdersView {
   const { new_orders_permitted: permitted, reason_code: reason, top_up_resolves: topUpResolves } = summary.ai_orders;
+  const multi = chargesOtherChannels(summary);
+  const rowLabel = multi ? 'Orders' : 'WhatsApp AI orders';
   if (permitted) {
+    const title = multi ? 'New orders are on' : 'New WhatsApp AI orders are on';
     return summary.trial.state === 'active'
-      ? { tone: 'ok', title: 'New WhatsApp AI orders are on', detail: 'Orders placed during your free trial carry no commission.', topUp: false }
-      : { tone: 'ok', title: 'New WhatsApp AI orders are on', detail: 'Each new order needs its commission available in your wallet when it is placed.', topUp: false };
+      ? { tone: 'ok', title, statusText: 'Orders are on', rowLabel, detail: 'Orders placed during your free trial carry no commission.', topUp: false }
+      : { tone: 'ok', title, statusText: 'Orders are on', rowLabel, detail: 'Each new order needs its commission available in your wallet when it is placed.', topUp: false };
   }
   // The top-up action is offered ONLY when the server says insufficient verified funds are the sole blocker.
   if (topUpResolves === true) {
+    if (multi) {
+      const charged = chargedChannels(summary);
+      const paused = charged.filter((c) => !c.open);
+      const names = joinNames((paused.length ? paused : charged).map((c) => shortChannelLabel(c.label)));
+      return {
+        tone: 'warn',
+        title: `New orders on ${names} are paused`,
+        statusText: 'Orders are paused',
+        rowLabel,
+        detail: 'Your wallet cannot cover a new order commission. Add money to resume them: once a top-up is verified and covers an order, new orders resume automatically. Your dashboard, existing orders, inbox and billing stay available.',
+        topUp: true,
+      };
+    }
     return {
       tone: 'warn',
       title: 'New WhatsApp AI orders are paused',
+      statusText: 'Orders are paused',
+      rowLabel,
       detail: 'Your wallet cannot cover a new order commission. Add money to resume new AI orders: once a top-up is verified and covers an order, new AI orders resume automatically. Your dashboard, existing orders, inbox and billing stay available.',
       topUp: true,
     };
@@ -137,9 +178,12 @@ export function aiOrdersView(summary: BillingSummary): AiOrdersView {
     ADMIN_OVERRIDE_DISABLED: 'OrderPilot has turned WhatsApp AI off for your restaurant. Please contact OrderPilot support — adding money will not change this.',
     ACCOUNT_NOT_OPERATIONAL: 'Your account is not active. Please contact OrderPilot support — adding money will not change this.',
   };
+  const paused = reason === 'PRICING_UNAVAILABLE';
   return {
-    tone: reason === 'PRICING_UNAVAILABLE' ? 'warn' : 'neutral',
-    title: reason === 'PRICING_UNAVAILABLE' ? 'New WhatsApp AI orders are paused' : 'New WhatsApp AI orders are off',
+    tone: paused ? 'warn' : 'neutral',
+    title: paused ? 'New WhatsApp AI orders are paused' : 'New WhatsApp AI orders are off',
+    statusText: paused ? 'Orders are paused' : 'Orders are off',
+    rowLabel: 'WhatsApp AI orders',
     detail: why[reason] ?? 'WhatsApp AI is not taking new orders for a reason other than your wallet. Please contact OrderPilot support if this is unexpected.',
     topUp: false,
   };

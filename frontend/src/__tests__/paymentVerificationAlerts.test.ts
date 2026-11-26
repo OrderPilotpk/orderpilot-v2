@@ -25,7 +25,7 @@ describe('Payment Verification Notification & Sound Alert Tests', () => {
     total: 1280,
     paymentMethod: 'cod',
     paymentStatus: 'pending',
-    paymentReceiptPath: null,
+    hasPaymentReceipt: false,
     createdAt: new Date().toISOString(),
     updatedAt: new Date().toISOString(),
     source: 'whatsapp',
@@ -133,7 +133,7 @@ describe('Payment Verification Notification & Sound Alert Tests', () => {
     const updatedOrder: Order = {
       ...awaitingOrder,
       paymentStatus: 'verification_pending',
-      paymentReceiptPath: 'payment_receipts/receipt.jpg',
+      hasPaymentReceipt: true,
     };
 
     // Notification store test

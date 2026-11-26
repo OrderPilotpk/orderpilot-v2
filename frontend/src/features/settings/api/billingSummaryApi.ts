@@ -59,6 +59,8 @@ export interface CommissionChannel { key: string; label: string; charged: boolea
 
 export interface CommissionSnapshot {
   channels?: CommissionChannel[];
+  /** ISO time from which `channels` applies: the end of the free trial while it runs, otherwise null (it applies now). */
+  channels_apply_from?: string | null;
   /** Null when the terms cannot be read (never guessed). */
   current: CommissionTerms | null;
   after_trial: CommissionTerms | null;
