@@ -15,8 +15,8 @@ This runbook keeps OrderPilot portable while using AWS credits for the heavy bac
 | Need | AWS service | MVP choice |
 | --- | --- | --- |
 | Container registry | ECR | One repo for `orderpilot-backend` |
-| Laravel API runtime | ECS Fargate | 1 service, desired count 1, autoscale later |
-| Queue worker | ECS Fargate | Separate worker service using same image |
+| Laravel API runtime | ECS Fargate | API service: desired count at least 2 for launch (one task is a single point of failure and the 5 PHP workers of a task also serve every image request), CPU target tracking later |
+| Queue worker | ECS Fargate | Separate worker service using same image, desired count at least 3 for launch (one worker process serialises every bot turn and every WhatsApp send) |
 | Database | RDS PostgreSQL | Single-AZ to conserve credits initially |
 | Cache/locks/queue | ElastiCache Redis | Required for conversation locks and queue reliability |
 | File uploads | S3 | Private bucket, public access blocked |
@@ -32,10 +32,10 @@ This runbook keeps OrderPilot portable while using AWS credits for the heavy bac
 4. Create ElastiCache Redis in private subnets.
 5. Create S3 bucket for uploads.
 6. Create ECR repository: `orderpilot-backend`.
-7. Create ECS cluster: `orderpilot-production`.
+7. Create the ECS cluster. [OWNER TO CONFIRM the real name: this document used to say `orderpilot-production`, while staging and the deploy workflow comments use `orderpilot-cluster`. The production workflow reads the name from the GitHub variable `ECS_CLUSTER`, so the variable is the source of truth. Check it and fix whichever is wrong.]
 8. Create ALB with HTTPS listener and `/up` health check.
 9. Create Cloudflare DNS record:
-   - `api.orderpilot.pk` CNAME to the ALB DNS name, proxied can stay off until TLS/debug is stable.
+   - `api.orderpilot.pk` CNAME to the ALB DNS name. Dish and logo images are streamed by PHP through `/api/v1/media/*`: turn the Cloudflare proxy ON for this record (with a cache rule for `/api/v1/media/*`) or put CloudFront in front, otherwise every image of every menu is a PHP request. If the proxy is on, set the Cloudflare SSL mode to Full (strict) and keep the ALB certificate valid.
 
 ## Backend production env
 
@@ -46,7 +46,10 @@ Important production values:
 - `APP_ENV=production`
 - `APP_DEBUG=false`
 - `APP_URL=https://api.orderpilot.pk`
-- `LOG_CHANNEL=stderr`
+- `LOG_CHANNEL=stderr` and `LOG_LEVEL=info`: these are NOT read from the secret. The ECS task definitions' `secrets` list is a fixed allowlist of keys, so a `LOG_CHANNEL` key in Secrets Manager is never injected. They are set as plain `environment` entries in `infra/aws/ecs/backend-*-task-definition.json` (and therefore also on staging). Do not put them in the secret.
+- Feature flags (`COMMERCIAL_PREPAID_BILLING_ENABLED` and the other commercial settings, `SUPERADMIN_2FA_REQUIRED`, `STOREFRONT_*`, `META_GRAPH_API_VERSION`) are also NOT read from the secret. They come from GitHub variables named `PROD_<NAME>` through `deploy-backend-aws.yml`: see the "Production feature flags" section of `docs/launch/LAUNCH_READINESS_CHECKLIST.md`.
+- `MAIL_MAILER` must be a real mailer (`smtp` with the SES SMTP host), never `log`: sign-up verification, password reset and alerts depend on it.
+- `APP_URL` is a plain value in the task definition (`https://api.orderpilot.pk`); signed verification links are built from it.
 - `DB_CONNECTION=pgsql`
 - `QUEUE_CONNECTION=redis`
 - `CACHE_STORE=redis`
@@ -55,6 +58,10 @@ Important production values:
 - `META_WEBHOOK_VERIFY_TOKEN` must be set.
 - `META_APP_SECRET` must be set for webhook signature verification.
 - `GEMINI_API_KEY` must be set only in backend runtime secrets.
+
+## Internal routes are not reachable from the internet
+
+`/api/internal/*` (for example `internal/v1/whatsapp/events`, the hook for a Baileys gateway) is protected only by a shared secret. The backend nginx (`backend/docker/nginx.conf`, copied into the image by `Dockerfile.aws`) therefore answers 404 for every `/api/internal` request unless the TCP peer AND the last `X-Forwarded-For` entry (the address the load balancer saw) are private (`127.0.0.0/8`, `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`). A request through the public load balancer or Cloudflare carries a public address and gets 404. If a gateway is deployed later it must run inside the VPC and call the API over the private network (internal load balancer or the task address), never through `https://api.orderpilot.pk`.
 
 ## Build backend image locally
 
