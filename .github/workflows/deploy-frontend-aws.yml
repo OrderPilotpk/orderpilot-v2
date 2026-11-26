@@ -32,11 +32,40 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
+      - name: Guard - production deploys start from main
+        env:
+          RUN_REF: ${{ github.ref }}
+          INPUT_REF: ${{ inputs.ref }}
+        run: |
+          if [ "$RUN_REF" = "refs/heads/main" ]; then
+            echo "Run started from main."
+          elif [ -n "$INPUT_REF" ]; then
+            echo "::warning::This run was started from '$RUN_REF', not main. Allowed only for a rollback 'ref'; the ref is verified after checkout."
+          else
+            echo "::error::The production dashboard deploy only runs from refs/heads/main (this run is on '$RUN_REF'). Run it on main, or pass 'ref' for a rollback."
+            exit 1
+          fi
+
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
           # Empty means the commit this run was started from (the old behaviour).
           ref: ${{ inputs.ref || github.sha }}
+          # A rollback ref is verified against main's history below, which needs the full history.
+          fetch-depth: ${{ inputs.ref != '' && '0' || '1' }}
+
+      - name: Guard - a rollback ref must be on main or a tag
+        if: ${{ inputs.ref != '' }}
+        run: |
+          HEAD_SHA=$(git rev-parse HEAD)
+          if git rev-parse --verify --quiet origin/main > /dev/null && git merge-base --is-ancestor "$HEAD_SHA" origin/main; then
+            echo "Ref $HEAD_SHA is main or an ancestor of main."
+          elif [ -n "$(git tag --points-at "$HEAD_SHA")" ]; then
+            echo "Ref $HEAD_SHA is tagged: $(git tag --points-at "$HEAD_SHA" | paste -sd' ' -)"
+          else
+            echo "::error::Ref $HEAD_SHA is neither on main nor tagged. Production only deploys code that is part of main (or a release tag)."
+            exit 1
+          fi
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
