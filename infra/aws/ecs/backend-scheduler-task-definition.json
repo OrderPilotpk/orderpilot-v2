@@ -57,7 +57,15 @@
         { "name": "APP_DEBUG", "value": "false" },
         { "name": "RUN_MIGRATIONS", "value": "false" },
         { "name": "APP_URL", "value": "https://api.orderpilot.pk" },
-        { "name": "FRONTEND_URL", "value": "https://app.orderpilot.pk" }
+        { "name": "FRONTEND_URL", "value": "https://app.orderpilot.pk" },
+        {
+          "name": "LOG_CHANNEL",
+          "value": "stderr"
+        },
+        {
+          "name": "LOG_LEVEL",
+          "value": "info"
+        }
       ]
     }
   ]
