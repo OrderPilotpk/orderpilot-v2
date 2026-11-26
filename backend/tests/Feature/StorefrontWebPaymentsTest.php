@@ -325,7 +325,9 @@ class StorefrontWebPaymentsTest extends TestCase
         $this->assertSame('web', $row['source']);
         $this->assertSame('jazzcash', $row['paymentMethod']);
         $this->assertSame('verification_pending', $row['paymentStatus']);
-        $this->assertSame($order->payment_receipt_path, $row['paymentReceiptPath']);
+        $this->assertArrayNotHasKey('paymentReceiptPath', $row, 'the internal storage path is not exposed');
+        $this->assertTrue($row['hasPaymentReceipt']);
+        $this->assertSame('image', $row['paymentReceiptKind']);
         $this->assertSame("/api/v1/restaurant/orders/{$id}/receipt", $row['paymentReceiptUrl']);
 
         // Staff can see and serve the receipt, and still cannot advance it.
@@ -458,6 +460,37 @@ class StorefrontWebPaymentsTest extends TestCase
             $this->assertNull($order->payment_receipt_path, $label);
         }
         $this->assertFalse(RestaurantOrderStatusEvent::where('order_id', $id)->where('action', 'receipt_submitted')->exists());
+    }
+
+    public function test_the_staff_receipt_is_private_never_cached_nosniff_and_served_with_its_detected_type(): void
+    {
+        [$id, $token] = $this->placeOnline('jazzcash');
+        $this->upload($id, $token, $this->jpeg('claims-to-be.png'))->assertOk();
+
+        $response = $this->staff('get', "orders/{$id}/receipt")->assertOk();
+        $this->assertSame('image/jpeg', $response->headers->get('Content-Type'), 'the real type, not the name the guest gave');
+        $this->assertSame('nosniff', $response->headers->get('X-Content-Type-Options'));
+        $cache = (string) $response->headers->get('Cache-Control');
+        $this->assertStringContainsString('private', $cache);
+        $this->assertStringContainsString('no-store', $cache);
+        $this->assertStringNotContainsString('public', $cache);
+        $disposition = (string) $response->headers->get('Content-Disposition');
+        $this->assertMatchesRegularExpression('/^inline; filename="receipt-[A-Za-z0-9_-]+\.jpg"$/', $disposition);
+    }
+
+    public function test_a_png_with_trailing_html_bytes_is_always_served_as_a_png_with_nosniff_never_as_html(): void
+    {
+        $png = base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgYGD4DwABBAEAwS2OUAAAAABJRU5ErkJggg==');
+        $this->assertStringStartsWith("\x89PNG\r\n\x1a\n", $png);
+        [$id, $token] = $this->placeOnline('jazzcash');
+        $this->upload($id, $token, UploadedFile::fake()->createWithContent('proof.png', $png.'<html><script>alert(1)</script></html>'))->assertOk();
+
+        $response = $this->staff('get', "orders/{$id}/receipt")->assertOk();
+        $this->assertSame('image/png', $response->headers->get('Content-Type'));
+        $this->assertSame('nosniff', $response->headers->get('X-Content-Type-Options'));
+        $this->assertStringNotContainsString('html', strtolower((string) $response->headers->get('Content-Type')));
+        $this->assertStringStartsWith('inline; filename="receipt-', (string) $response->headers->get('Content-Disposition'));
+        $this->assertStringContainsString('no-store', (string) $response->headers->get('Cache-Control'));
     }
 
     public function test_a_file_of_exactly_five_megabytes_is_accepted(): void

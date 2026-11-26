@@ -489,7 +489,9 @@ class CommissionAdmissionRefundTest extends TestCase
     {
         $this->savePayg(['commission_basis_points' => 450, 'max_fee_minor' => null, 'minimum_topup_minor' => 50_000])->assertOk();
         // Saving exactly the built-in terms again is refused as unchanged (422), never silently re-saved.
-        $this->assertStringContainsString('PAYG_PRICING_UNCHANGED', $this->savePayg(['commission_basis_points' => 450, 'max_fee_minor' => null, 'minimum_topup_minor' => 50_000])->assertStatus(422)->json('message'));
+        $unchanged = $this->savePayg(['commission_basis_points' => 450, 'max_fee_minor' => null, 'minimum_topup_minor' => 50_000])->assertStatus(422);
+        $this->assertSame('PAYG_PRICING_UNCHANGED', $unchanged->json('error.code'));
+        $this->assertStringNotContainsString('PAYG_PRICING_UNCHANGED', (string) $unchanged->json('error.message'));
     }
 
     private function chargeOrderIn(Business $business, string $items): RestaurantOrder

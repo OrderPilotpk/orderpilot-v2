@@ -183,6 +183,9 @@ SHAPE validation 422: ".$r->getContent()."
         $blocked = $this->actingAs($this->admin)->patchJson(self::ENDPOINT, $this->payload(['commission_basis_points' => 600, 'billable_channels' => ['whatsapp_ai', 'web']]))->assertStatus(409);
         $this->assertSame('PAYG_PRICING_IMPACT_CONFIRMATION_REQUIRED', $blocked->json('error.code'));
         $this->assertSame(1, $blocked->json('error.details.impact.affected_restaurants'));
+        $this->assertStringNotContainsString('PAYG_PRICING_', (string) $blocked->json('error.message'), 'the message is a plain sentence, the code is its own field');
+        $this->assertStringStartsWith('This change would move 1 existing restaurant(s)', (string) $blocked->json('error.message'));
+        $this->assertNotEmpty($blocked->json('error.request_id'));
         fwrite(STDERR, "\nSHAPE 409: ".$blocked->getContent()."\n");
         $this->actingAs($this->admin)->patchJson(self::ENDPOINT, $this->payload(['commission_basis_points' => 600, 'billable_channels' => ['whatsapp_ai', 'web'], 'confirmed_affected_restaurants' => 5]))->assertStatus(409);
         $this->actingAs($this->admin)->patchJson(self::ENDPOINT, $this->payload(['commission_basis_points' => 600, 'billable_channels' => ['whatsapp_ai', 'web'], 'confirmed_affected_restaurants' => 1]))->assertOk();
@@ -564,6 +567,89 @@ SHAPE validation 422: ".$r->getContent()."
         $this->assertSame([true, true, true], array_column($data['channels'], 'open'));
         $this->assertSame([true, false, true], array_column($data['channels'], 'charged'));
         fwrite(STDERR, "\nSHAPE restaurant commission: ".json_encode(['current' => $current, 'channels' => $data['channels']], JSON_UNESCAPED_SLASHES)."\n");
+    }
+
+    // ---- QA round 1 ----------------------------------------------------------------------------------------------------------------------------
+
+    public function test_service_refusals_use_the_standard_error_envelope_with_a_plain_message_and_no_raw_code(): void
+    {
+        $this->actingAs($this->admin)->patchJson(self::ENDPOINT, $this->payload())->assertOk();
+
+        $unchanged = $this->actingAs($this->admin)->patchJson(self::ENDPOINT, $this->payload())->assertStatus(422);
+        $this->assertSame('PAYG_PRICING_UNCHANGED', $unchanged->json('error.code'));
+        $this->assertSame('These are already the terms in force at that time.', $unchanged->json('error.message'));
+        $this->assertNotEmpty($unchanged->json('error.request_id'));
+        $this->assertNull($unchanged->json('message'), 'no bare {message} body');
+
+        $past = $this->actingAs($this->admin)->patchJson(self::ENDPOINT, $this->payload(['commission_basis_points' => 360, 'effective_from' => now()->subHour()->toIso8601String()]))->assertStatus(422);
+        $this->assertSame('PAYG_PRICING_EFFECTIVE_PAST', $past->json('error.code'));
+        $this->assertSame('The effective time cannot be in the past.', $past->json('error.message'));
+
+        $far = $this->actingAs($this->admin)->patchJson(self::ENDPOINT, $this->payload(['commission_basis_points' => 360, 'effective_from' => now()->addDays(400)->toIso8601String()]))->assertStatus(422);
+        $this->assertSame('PAYG_PRICING_EFFECTIVE_TOO_FAR', $far->json('error.code'));
+        $this->assertStringNotContainsString('PAYG_PRICING_', (string) $far->json('error.message'));
+    }
+
+    public function test_a_web_or_dine_in_line_with_both_an_item_and_a_deal_is_refused_with_a_validation_error(): void
+    {
+        [, $business] = $this->restaurant(now()->addDays(5));
+        $item = $this->menuItem($business);
+        $deal = $this->deal($business, 800, 1000);
+        $both = ['menu_item_id' => $item->id, 'menu_deal_id' => $deal->id, 'quantity' => 1];
+
+        $web = $this->webOrder($business, items: [$both])->assertStatus(422);
+        $this->assertSame('VALIDATION_ERROR', $web->json('error.code'));
+        $this->assertSame(0, RestaurantOrder::withoutGlobalScopes()->where('business_id', $business->id)->count());
+
+        $qr = $this->postJson("/api/v1/storefront/{$business->slug}/orders", [
+            'table_number' => '1', 'table_token' => TableToken::generate($business->id, '1'), 'idempotency_key' => 'qr-both-'.Str::random(6),
+            'items' => [$both], 'customer_name' => 'Table Guest', 'customer_phone' => '+923007654321',
+        ])->assertStatus(422);
+        $this->assertSame('VALIDATION_ERROR', $qr->json('error.code'));
+        $this->assertSame(0, RestaurantOrder::withoutGlobalScopes()->where('business_id', $business->id)->count());
+
+        // Exactly one of them is still fine.
+        $this->webOrder($business, items: [['menu_deal_id' => $deal->id, 'quantity' => 1]])->assertCreated();
+        $this->webOrder($business, items: [['menu_item_id' => $item->id, 'quantity' => 1]])->assertCreated();
+    }
+
+    public function test_the_summary_public_ordering_flags_agree_with_the_channel_statuses_when_a_charged_channel_is_paused(): void
+    {
+        $this->setTerms(['billable_channels' => ['web']]);
+        [$owner, $business] = $this->restaurant(now()->subDays(3));
+        $summary = fn () => $this->actingAs($owner)->withHeader('X-Business-Id', $business->id)->getJson('/api/v1/billing/summary')->assertOk()->json('data');
+
+        $data = $summary();
+        $open = collect($data['commission']['channels'])->pluck('open', 'key')->all();
+        $this->assertFalse($open['web']);
+        $this->assertFalse($data['commercial_access']['public_ordering']['web'], 'web is charged and cannot be covered: paused');
+        $this->assertTrue($data['commercial_access']['public_ordering']['table_qr']);
+        foreach ($data['commercial_access']['public_ordering'] as $channel => $isOpen) {
+            $this->assertSame($open[$channel], $isOpen, "public_ordering.{$channel} must equal commission.channels[{$channel}].open");
+        }
+
+        $this->fund($business, 50_000);
+        $data = $summary();
+        $this->assertTrue($data['commercial_access']['public_ordering']['web']);
+        $this->assertTrue(collect($data['commission']['channels'])->firstWhere('key', 'web')['open']);
+    }
+
+    public function test_during_the_trial_the_payload_says_when_the_channel_list_applies_and_current_describes_the_trial(): void
+    {
+        $this->setTerms(['billable_channels' => ['whatsapp_ai', 'web', 'table_qr']]);
+        [$owner, $business] = $this->restaurant(now()->addDays(5));
+        $commission = $this->actingAs($owner)->withHeader('X-Business-Id', $business->id)->getJson('/api/v1/billing/summary')->assertOk()->json('data.commission');
+
+        $this->assertSame($business->fresh()->trial_ends_at->toIso8601String(), Carbon::parse($commission['channels_apply_from'])->toIso8601String());
+        $this->assertSame('No commission is charged during your free trial.', $commission['current']['channels_sentence']);
+        $this->assertSame([true, true, true], array_column($commission['channels'], 'charged'), 'the list is what applies after the trial');
+        $this->assertStringStartsWith('Commission applies to: ', $commission['after_trial']['channels_sentence'], 'the after-trial card keeps its own terms');
+
+        $ended = $this->restaurant(now()->subDay());
+        $commission = $this->actingAs($ended[0])->withHeader('X-Business-Id', $ended[1]->id)->getJson('/api/v1/billing/summary')->assertOk()->json('data.commission');
+        $this->assertArrayHasKey('channels_apply_from', $commission);
+        $this->assertNull($commission['channels_apply_from']);
+        $this->assertStringStartsWith('Commission applies to: ', $commission['current']['channels_sentence']);
     }
 
     // ---- helpers ---------------------------------------------------------------------------------------------------------------------------------
