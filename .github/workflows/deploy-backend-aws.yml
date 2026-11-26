@@ -22,6 +22,26 @@ name: Deploy Backend to AWS ECS Fargate
 #   - AI_BEDROCK_PRICING_ENABLED  : true | false
 #   - ALERT_EMAILS                : comma separated addresses emailed when the bot or WhatsApp breaks (empty: every superadmin)
 #
+# PRODUCTION FEATURE FLAGS, all optional (Variables, each named PROD_<NAME>; unset means the application's own default,
+# so nothing changes in production until the owner sets one). Strictly validated, written as plain values into the API,
+# worker and scheduler task definitions on every deploy, and printed in the log (names and values, never secrets):
+#   - PROD_COMMERCIAL_PREPAID_BILLING_ENABLED     : true | false  (default false: the prepaid wallet stays closed)
+#   - PROD_COMMERCIAL_PAYG_COMMISSION_V2          : true | false  (default false)
+#   - PROD_COMMERCIAL_ACCESS_LIFECYCLE_MODE       : off | observe | enforce  (default off)
+#   - PROD_COMMERCIAL_ACCESS_GRACE_HOURS          : whole hours 1..720  (no default: unset)
+#   - PROD_COMMERCIAL_ACCESS_FREE_CHANNELS_STAY_OPEN : true | false  (default false)
+#   - PROD_WALLET_MINIMUM_TOPUP_MINOR             : digits, paisa  (default 50000)
+#   - PROD_COMMERCIAL_BILLING_PAYMENT_PROOF_DISK  : filesystem disk name  (no default: unset)
+#   - PROD_COMMERCIAL_BILLING_STATEMENT_PDF_DISK  : filesystem disk name  (no default: unset)
+#   - PROD_COMMERCIAL_PAYG_NOTIFICATIONS_MODE     : off | observe | on  (default off)
+#   - PROD_SUPERADMIN_2FA_REQUIRED                : true | false  (default true; do not set false in production)
+#   - PROD_STOREFRONT_BASE_DOMAIN                 : host name  (default orderpilot.pk)
+#   - PROD_STOREFRONT_DOMAIN_PROVIDER             : configured_target | standard_cloudfront  (default configured_target)
+#   - PROD_STOREFRONT_CLOUDFRONT_TEMPLATE_DISTRIBUTION_ID : required for standard_cloudfront  (no default)
+#   - PROD_STOREFRONT_CUSTOM_DOMAIN_TARGET        : host name  (no default)
+#   - PROD_STOREFRONT_ACM_REGION                  : AWS region  (default us-east-1)
+#   - PROD_META_GRAPH_API_VERSION                 : vNN.N  (default v21.0)
+#
 # THE DEPLOY ROLE (AWS_ROLE_ARN) MUST ALSO BE ALLOWED to run the one-off migration task, like the staging role:
 #   ecs:RegisterTaskDefinition, ecs:RunTask, ecs:DescribeTasks, ecs:DescribeServices, ecs:UpdateService,
 #   ecs:CreateService (first release only, creates the worker and scheduler), iam:PassRole (execution and task role),
@@ -223,6 +243,119 @@ jobs:
             done
           done
           echo "Assistant settings: rollout=$AGENT_ROLLOUT_MODE kernel=$KERNEL_ON caching=$AI_BEDROCK_PROMPT_CACHING pricing=$AI_BEDROCK_PRICING_ENABLED region=$BEDROCK_REGION"
+
+      - name: Set the production feature flags in the API, worker and scheduler task definitions
+        env:
+          # Every flag is a plain GitHub variable named PROD_<NAME>. Unset means the application's own default, so
+          # deploying this workflow changes nothing in production until the owner sets a variable.
+          PROD_COMMERCIAL_PREPAID_BILLING_ENABLED: ${{ vars.PROD_COMMERCIAL_PREPAID_BILLING_ENABLED || 'false' }}
+          PROD_COMMERCIAL_PAYG_COMMISSION_V2: ${{ vars.PROD_COMMERCIAL_PAYG_COMMISSION_V2 || 'false' }}
+          PROD_COMMERCIAL_ACCESS_LIFECYCLE_MODE: ${{ vars.PROD_COMMERCIAL_ACCESS_LIFECYCLE_MODE || 'off' }}
+          PROD_COMMERCIAL_ACCESS_GRACE_HOURS: ${{ vars.PROD_COMMERCIAL_ACCESS_GRACE_HOURS || '' }}
+          PROD_COMMERCIAL_ACCESS_FREE_CHANNELS_STAY_OPEN: ${{ vars.PROD_COMMERCIAL_ACCESS_FREE_CHANNELS_STAY_OPEN || 'false' }}
+          PROD_WALLET_MINIMUM_TOPUP_MINOR: ${{ vars.PROD_WALLET_MINIMUM_TOPUP_MINOR || '50000' }}
+          PROD_COMMERCIAL_BILLING_PAYMENT_PROOF_DISK: ${{ vars.PROD_COMMERCIAL_BILLING_PAYMENT_PROOF_DISK || '' }}
+          PROD_COMMERCIAL_BILLING_STATEMENT_PDF_DISK: ${{ vars.PROD_COMMERCIAL_BILLING_STATEMENT_PDF_DISK || '' }}
+          PROD_COMMERCIAL_PAYG_NOTIFICATIONS_MODE: ${{ vars.PROD_COMMERCIAL_PAYG_NOTIFICATIONS_MODE || 'off' }}
+          PROD_SUPERADMIN_2FA_REQUIRED: ${{ vars.PROD_SUPERADMIN_2FA_REQUIRED || 'true' }}
+          PROD_STOREFRONT_BASE_DOMAIN: ${{ vars.PROD_STOREFRONT_BASE_DOMAIN || 'orderpilot.pk' }}
+          PROD_STOREFRONT_DOMAIN_PROVIDER: ${{ vars.PROD_STOREFRONT_DOMAIN_PROVIDER || 'configured_target' }}
+          PROD_STOREFRONT_CLOUDFRONT_TEMPLATE_DISTRIBUTION_ID: ${{ vars.PROD_STOREFRONT_CLOUDFRONT_TEMPLATE_DISTRIBUTION_ID || '' }}
+          PROD_STOREFRONT_CUSTOM_DOMAIN_TARGET: ${{ vars.PROD_STOREFRONT_CUSTOM_DOMAIN_TARGET || '' }}
+          PROD_STOREFRONT_ACM_REGION: ${{ vars.PROD_STOREFRONT_ACM_REGION || 'us-east-1' }}
+          PROD_META_GRAPH_API_VERSION: ${{ vars.PROD_META_GRAPH_API_VERSION || 'v21.0' }}
+        run: |
+          fail() { echo "::error::$1"; exit 1; }
+          # One value, one rule: enum / boolean / digits / optional text.
+          require_enum() { # name value allowed...
+            local n="$1" v="$2"; shift 2
+            for a in "$@"; do [ "$v" = "$a" ] && return 0; done
+            fail "$n must be exactly one of: $* (got '$v')."
+          }
+          require_digits() { # name value min max
+            [[ "$2" =~ ^[0-9]+$ ]] || fail "$1 must be a whole number (got '$2')."
+            [ "${#2}" -le 9 ] && [ "$2" -ge "$3" ] && [ "$2" -le "$4" ] || fail "$1 must be between $3 and $4 (got '$2')."
+          }
+          require_match() { # name value regex description
+            [[ "$2" =~ $3 ]] || fail "$1 must be $4 (got '$2')."
+          }
+
+          require_enum PROD_COMMERCIAL_PREPAID_BILLING_ENABLED "$PROD_COMMERCIAL_PREPAID_BILLING_ENABLED" true false
+          require_enum PROD_COMMERCIAL_PAYG_COMMISSION_V2 "$PROD_COMMERCIAL_PAYG_COMMISSION_V2" true false
+          require_enum PROD_COMMERCIAL_ACCESS_LIFECYCLE_MODE "$PROD_COMMERCIAL_ACCESS_LIFECYCLE_MODE" off observe enforce
+          require_enum PROD_COMMERCIAL_ACCESS_FREE_CHANNELS_STAY_OPEN "$PROD_COMMERCIAL_ACCESS_FREE_CHANNELS_STAY_OPEN" true false
+          require_enum PROD_COMMERCIAL_PAYG_NOTIFICATIONS_MODE "$PROD_COMMERCIAL_PAYG_NOTIFICATIONS_MODE" off observe on
+          require_enum PROD_SUPERADMIN_2FA_REQUIRED "$PROD_SUPERADMIN_2FA_REQUIRED" true false
+          require_enum PROD_STOREFRONT_DOMAIN_PROVIDER "$PROD_STOREFRONT_DOMAIN_PROVIDER" configured_target standard_cloudfront
+          require_digits PROD_WALLET_MINIMUM_TOPUP_MINOR "$PROD_WALLET_MINIMUM_TOPUP_MINOR" 1 100000000
+          if [ -n "$PROD_COMMERCIAL_ACCESS_GRACE_HOURS" ]; then require_digits PROD_COMMERCIAL_ACCESS_GRACE_HOURS "$PROD_COMMERCIAL_ACCESS_GRACE_HOURS" 1 720; fi
+          if [ -n "$PROD_COMMERCIAL_BILLING_PAYMENT_PROOF_DISK" ]; then require_match PROD_COMMERCIAL_BILLING_PAYMENT_PROOF_DISK "$PROD_COMMERCIAL_BILLING_PAYMENT_PROOF_DISK" '^[A-Za-z0-9_-]+$' "a disk name (letters, digits, - and _)"; fi
+          if [ -n "$PROD_COMMERCIAL_BILLING_STATEMENT_PDF_DISK" ]; then require_match PROD_COMMERCIAL_BILLING_STATEMENT_PDF_DISK "$PROD_COMMERCIAL_BILLING_STATEMENT_PDF_DISK" '^[A-Za-z0-9_-]+$' "a disk name (letters, digits, - and _)"; fi
+          require_match PROD_STOREFRONT_BASE_DOMAIN "$PROD_STOREFRONT_BASE_DOMAIN" '^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}$' "a lowercase host name such as orderpilot.pk"
+          if [ -n "$PROD_STOREFRONT_CUSTOM_DOMAIN_TARGET" ]; then require_match PROD_STOREFRONT_CUSTOM_DOMAIN_TARGET "$PROD_STOREFRONT_CUSTOM_DOMAIN_TARGET" '^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}$' "a lowercase host name"; fi
+          if [ -n "$PROD_STOREFRONT_CLOUDFRONT_TEMPLATE_DISTRIBUTION_ID" ]; then require_match PROD_STOREFRONT_CLOUDFRONT_TEMPLATE_DISTRIBUTION_ID "$PROD_STOREFRONT_CLOUDFRONT_TEMPLATE_DISTRIBUTION_ID" '^E[A-Z0-9]{8,20}$' "a CloudFront distribution id such as E1ABCDEFGHIJKL"; fi
+          if [ "$PROD_STOREFRONT_DOMAIN_PROVIDER" = "standard_cloudfront" ] && [ -z "$PROD_STOREFRONT_CLOUDFRONT_TEMPLATE_DISTRIBUTION_ID" ]; then
+            fail "PROD_STOREFRONT_CLOUDFRONT_TEMPLATE_DISTRIBUTION_ID is required when PROD_STOREFRONT_DOMAIN_PROVIDER=standard_cloudfront."
+          fi
+          require_match PROD_STOREFRONT_ACM_REGION "$PROD_STOREFRONT_ACM_REGION" '^[a-z]{2}-[a-z]+-[0-9]+$' "an AWS region such as us-east-1"
+          require_match PROD_META_GRAPH_API_VERSION "$PROD_META_GRAPH_API_VERSION" '^v[0-9]+\.[0-9]+$' "a Graph API version such as v21.0"
+
+          if [ "$PROD_SUPERADMIN_2FA_REQUIRED" = "false" ]; then
+            echo "::warning::PROD_SUPERADMIN_2FA_REQUIRED=false: SuperAdmin sign-in will NOT ask for a second step. Intended only for a short recovery."
+          fi
+          if [ "$PROD_COMMERCIAL_ACCESS_LIFECYCLE_MODE" = "enforce" ] && [ -z "$PROD_COMMERCIAL_ACCESS_GRACE_HOURS" ]; then
+            echo "::warning::Lifecycle mode is 'enforce' but PROD_COMMERCIAL_ACCESS_GRACE_HOURS is unset: the application then behaves as 'observe'."
+          fi
+
+          # Names that carry a value in every case (the application default is written out), and names that are only
+          # written when the owner set them (the application has no default for them).
+          FLAGS='[]'
+          add() { FLAGS=$(jq -c --arg n "$1" --arg v "$2" '. + [{"name": $n, "value": $v}]' <<< "$FLAGS"); }
+          add COMMERCIAL_PREPAID_BILLING_ENABLED "$PROD_COMMERCIAL_PREPAID_BILLING_ENABLED"
+          add COMMERCIAL_PAYG_COMMISSION_V2 "$PROD_COMMERCIAL_PAYG_COMMISSION_V2"
+          add COMMERCIAL_ACCESS_LIFECYCLE_MODE "$PROD_COMMERCIAL_ACCESS_LIFECYCLE_MODE"
+          add COMMERCIAL_ACCESS_FREE_CHANNELS_STAY_OPEN "$PROD_COMMERCIAL_ACCESS_FREE_CHANNELS_STAY_OPEN"
+          add WALLET_MINIMUM_TOPUP_MINOR "$PROD_WALLET_MINIMUM_TOPUP_MINOR"
+          add COMMERCIAL_PAYG_NOTIFICATIONS_MODE "$PROD_COMMERCIAL_PAYG_NOTIFICATIONS_MODE"
+          add SUPERADMIN_2FA_REQUIRED "$PROD_SUPERADMIN_2FA_REQUIRED"
+          add STOREFRONT_BASE_DOMAIN "$PROD_STOREFRONT_BASE_DOMAIN"
+          add STOREFRONT_DOMAIN_PROVIDER "$PROD_STOREFRONT_DOMAIN_PROVIDER"
+          add STOREFRONT_ACM_REGION "$PROD_STOREFRONT_ACM_REGION"
+          add META_GRAPH_API_VERSION "$PROD_META_GRAPH_API_VERSION"
+          if [ -n "$PROD_COMMERCIAL_ACCESS_GRACE_HOURS" ]; then add COMMERCIAL_ACCESS_GRACE_HOURS "$PROD_COMMERCIAL_ACCESS_GRACE_HOURS"; fi
+          if [ -n "$PROD_COMMERCIAL_BILLING_PAYMENT_PROOF_DISK" ]; then add COMMERCIAL_BILLING_PAYMENT_PROOF_DISK "$PROD_COMMERCIAL_BILLING_PAYMENT_PROOF_DISK"; fi
+          if [ -n "$PROD_COMMERCIAL_BILLING_STATEMENT_PDF_DISK" ]; then add COMMERCIAL_BILLING_STATEMENT_PDF_DISK "$PROD_COMMERCIAL_BILLING_STATEMENT_PDF_DISK"; fi
+          if [ -n "$PROD_STOREFRONT_CUSTOM_DOMAIN_TARGET" ]; then add STOREFRONT_CUSTOM_DOMAIN_TARGET "$PROD_STOREFRONT_CUSTOM_DOMAIN_TARGET"; fi
+          if [ -n "$PROD_STOREFRONT_CLOUDFRONT_TEMPLATE_DISTRIBUTION_ID" ]; then add STOREFRONT_CLOUDFRONT_TEMPLATE_DISTRIBUTION_ID "$PROD_STOREFRONT_CLOUDFRONT_TEMPLATE_DISTRIBUTION_ID"; fi
+
+          for FILE in infra/aws/ecs/backend-api-task-definition.json infra/aws/ecs/backend-worker-task-definition.json infra/aws/ecs/backend-scheduler-task-definition.json; do
+            jq --argjson flags "$FLAGS" '
+              def set_env($k; $v):
+                if (any(.[]?; .name == $k)) then
+                  map(if .name == $k then .value = $v else . end)
+                else
+                  . + [{"name": $k, "value": $v}]
+                end;
+              .containerDefinitions[0].environment = (
+                reduce $flags[] as $f ((.containerDefinitions[0].environment // []); set_env($f.name; $f.value))
+              )
+            ' "$FILE" > "$FILE.tmp" && mv "$FILE.tmp" "$FILE"
+
+            # Each flag exactly once, as a plain value, never also a secret.
+            for NAME in $(jq -r '.[].name' <<< "$FLAGS"); do
+              COUNT=$(jq -r --arg n "$NAME" '[.containerDefinitions[0].environment[]? | select(.name == $n)] | length' "$FILE")
+              AS_SECRET=$(jq -r --arg n "$NAME" '[.containerDefinitions[0].secrets[]? | select(.name == $n)] | length' "$FILE")
+              if [ "$COUNT" != "1" ] || [ "$AS_SECRET" != "0" ]; then
+                fail "$(basename "$FILE"): $NAME must be set exactly once as a plain setting (found $COUNT, secret copies: $AS_SECRET)."
+              fi
+            done
+          done
+
+          echo "Production feature flags written to the API, worker and scheduler task definitions (names and values, no secrets):"
+          jq -r '.[] | "  \(.name)=\(.value)"' <<< "$FLAGS"
+          echo "  (not set here because the owner left them empty: the application has no default for them, so they stay unset)"
+          echo "Logging: LOG_CHANNEL=$(jq -r '.containerDefinitions[0].environment[] | select(.name=="LOG_CHANNEL") | .value' infra/aws/ecs/backend-api-task-definition.json) LOG_LEVEL=$(jq -r '.containerDefinitions[0].environment[] | select(.name=="LOG_LEVEL") | .value' infra/aws/ecs/backend-api-task-definition.json)"
+          echo "Assistant: AGENT_ROLLOUT_MODE=$(jq -r '.containerDefinitions[0].environment[] | select(.name=="AGENT_ROLLOUT_MODE") | .value' infra/aws/ecs/backend-api-task-definition.json) AGENT_KERNEL_ENABLED=$(jq -r '.containerDefinitions[0].environment[] | select(.name=="AGENT_KERNEL_ENABLED") | .value' infra/aws/ecs/backend-api-task-definition.json)"
 
       - name: Debug ECS task definition refs
         run: |
