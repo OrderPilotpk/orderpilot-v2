@@ -31,6 +31,7 @@ jobs:
   backend-ci:
     name: Backend Laravel Validation
     runs-on: ubuntu-latest
+    timeout-minutes: 25
     defaults:
       run:
         working-directory: backend
@@ -64,6 +65,7 @@ jobs:
   frontend-ci:
     name: Frontend React Validation
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     defaults:
       run:
         working-directory: frontend
@@ -91,6 +93,7 @@ jobs:
   webui-ci:
     name: WebUI React Validation
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     defaults:
       run:
         working-directory: webui
@@ -108,6 +111,9 @@ jobs:
 
       - name: Install dependencies
         run: npm ci
+
+      - name: Run WebUI Tests
+        run: npm test
 
       - name: Build WebUI Production Assets
         run: npm run build

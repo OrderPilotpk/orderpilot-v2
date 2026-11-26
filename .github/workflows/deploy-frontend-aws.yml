@@ -30,6 +30,7 @@ jobs:
   deploy:
     name: Build and deploy frontend
     runs-on: ubuntu-latest
+    timeout-minutes: 60
 
     steps:
       - name: Guard - production deploys start from main

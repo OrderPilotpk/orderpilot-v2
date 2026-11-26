@@ -34,6 +34,7 @@ jobs:
   deploy-staging-frontend:
     name: Build & Deploy Frontend to AWS S3 + CloudFront (Staging)
     runs-on: ubuntu-latest
+    timeout-minutes: 60
 
     steps:
       - name: Checkout repository

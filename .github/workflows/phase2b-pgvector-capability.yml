@@ -10,6 +10,7 @@ jobs:
   pgvector-capability:
     name: PostgreSQL 16 + pgvector capability proof
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     services:
       postgres:
         image: pgvector/pgvector:pg16
