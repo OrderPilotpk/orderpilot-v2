@@ -25,7 +25,7 @@ const sizeClasses: Record<ButtonSize, string> = {
 }
 
 const baseClasses =
-  "inline-flex select-none items-center justify-center gap-2 rounded-control text-sm font-semibold transition-colors disabled:pointer-events-none disabled:opacity-50"
+  "inline-flex select-none items-center justify-center gap-2 rounded-control text-sm font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-50"
 
 /** The button's classes, for links (`<a>`) that must look like a button. */
 export function buttonClasses(variant: ButtonVariant = "default", size: ButtonSize = "default", className?: string) {

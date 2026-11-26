@@ -11,7 +11,7 @@ export const PINNED_BUTTON_CLASSES = "min-h-14 w-full rounded-surface bg-ink px-
 
 /** The note box and the quantity pill share these classes in both dialogs. */
 export const NOTE_BOX_CLASSES =
-  "mt-3 block min-h-32 w-full resize-y rounded-surface border border-transparent bg-counter p-4 text-base text-ink placeholder:text-ink-subtle focus:border-line-strong focus:bg-paper focus:outline-2 focus:outline-accent"
+  "mt-3 block min-h-32 w-full resize-y rounded-surface border border-transparent bg-counter p-4 text-base text-ink placeholder:text-ink-subtle focus:border-line-strong focus:bg-paper focus:outline-2 focus:outline-accent focus-visible:ring-2 focus-visible:ring-accent"
 
 /** Radio and checkbox rows as tappable cards: a selected card gets a dark outline. */
 export const CHOICE_CARD_CLASSES =

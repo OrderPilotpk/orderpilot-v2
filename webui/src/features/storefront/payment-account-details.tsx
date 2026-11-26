@@ -53,13 +53,16 @@ export function PaymentAccountDetails({ account, instructions, className }: { ac
   return (
     <div className={cn("space-y-3", className)}>
       {shown.length ? (
-        <dl className="divide-y divide-line">
+        <div className="divide-y divide-line">
           {shown.map((row) => (
             <div className="flex min-h-14 items-center justify-between gap-3 py-1" key={row.label}>
-              <div className="min-w-0">
-                <dt className="text-sm text-ink-muted">{row.label}</dt>
-                <dd className="break-all text-base font-semibold text-ink">{row.value}</dd>
-              </div>
+              {/* Each row is its own one-item definition list: a list may hold only terms and values, never the copy button. */}
+              <dl className="min-w-0">
+                <div>
+                  <dt className="text-sm text-ink-muted">{row.label}</dt>
+                  <dd className="break-all text-base font-semibold text-ink">{row.value}</dd>
+                </div>
+              </dl>
               {row.field ? (
                 <Button aria-label={COPY_LABELS[row.field]} onClick={() => void copy(row.field!, row.value!)} size="icon" type="button" variant="ghost">
                   {copied === row.field ? <CheckIcon aria-hidden="true" className="size-4" /> : <CopyIcon aria-hidden="true" className="size-4" />}
@@ -67,7 +70,7 @@ export function PaymentAccountDetails({ account, instructions, className }: { ac
               ) : null}
             </div>
           ))}
-        </dl>
+        </div>
       ) : null}
       {note ? <p className="whitespace-pre-line text-sm text-ink-muted">{note}</p> : null}
     </div>
