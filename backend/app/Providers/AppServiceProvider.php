@@ -119,6 +119,16 @@ class AppServiceProvider extends ServiceProvider
                 : \Illuminate\Cache\RateLimiting\Limit::perMinute(1200)->by('ip:'.$request->ip());
         });
 
+        // The storefront table hub is polled every 10 seconds per open phone. Phones sharing a restaurant wifi share one IP address,
+        // so counting per IP starved the guests; the limit counts per table-session token (hashed) and only falls back to the address.
+        \Illuminate\Support\Facades\RateLimiter::for('table-session-hub', function (\Illuminate\Http\Request $request) {
+            $token = (string) $request->header('X-Table-Session-Token', '');
+
+            return $token !== ''
+                ? \Illuminate\Cache\RateLimiting\Limit::perMinute(60)->by('table-hub-token:'.sha1($token))
+                : \Illuminate\Cache\RateLimiting\Limit::perMinute(120)->by('table-hub-ip:'.$request->ip());
+        });
+
         // Payment screenshot uploads on the public storefront. Customers on one restaurant wifi share an IP address, so the main limit
         // counts per order AND address (10 a minute: enough for retries of one screenshot), with a higher per-address ceiling
         // (60 a minute) that still stops a script spraying many order ids.

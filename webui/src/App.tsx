@@ -130,6 +130,9 @@ function withTenantQuery(pathname: string, searchParams: URLSearchParams) {
   return query ? `${pathname}?${query}` : pathname
 }
 
+/** How often an open table Hub refreshes while the tab is visible (it pauses while hidden). */
+const TABLE_HUB_POLL_MS = 10_000
+
 const isAuthoritativeSessionFailure = (error: unknown) => error instanceof StorefrontApiError && [401, 403, 404].includes(error.status ?? 0)
 
 type StoreContact = { name?: string | null; phone?: string | null; address?: string | null }
@@ -735,13 +738,23 @@ function StoreApp() {
     const credential = getTableSessionCredential(currentSlug, tableNumber)
     if (!credential) return
     let active = true
+    // After a "too many requests" answer the poll quietly skips a growing number of ticks (10 s each, at most 60 s) and
+    // then carries on; the Hub stays as it was and nothing is shown to the guest.
+    let skipTicks = 0
+    let backoffTicks = 0
     const refresh = async () => {
       if (document.visibilityState !== "visible") return
       try {
         const data = await fetchTableSessionHub(currentSlug, tableNumber, credential.token)
+        backoffTicks = 0
         if (active) setTableHubData(data)
       } catch (error) {
         if (!active) return
+        if (error instanceof StorefrontApiError && error.status === 429) {
+          backoffTicks = Math.min(backoffTicks === 0 ? 1 : backoffTicks * 2, 6)
+          skipTicks = backoffTicks
+          return
+        }
         const expired = trialExpiredInfoFrom(error)
         if (expired) {
           setTrialExpired(expired)
@@ -754,7 +767,14 @@ function StoreApp() {
         }
       }
     }
-    const interval = window.setInterval(() => void refresh(), 5000)
+    const tick = () => {
+      if (skipTicks > 0) {
+        skipTicks -= 1
+        return
+      }
+      void refresh()
+    }
+    const interval = window.setInterval(tick, TABLE_HUB_POLL_MS)
     const onVisibilityChange = () => {
       if (document.visibilityState === "visible") void refresh()
     }

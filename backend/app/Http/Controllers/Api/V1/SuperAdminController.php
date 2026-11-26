@@ -19,6 +19,8 @@ use App\Http\Controllers\Controller;
 use App\Models\AiProviderCall;
 use App\Models\AiRun;
 use App\Models\AiToolCall;
+use App\Models\BusinessWallet;
+use App\Models\WalletReservation;
 use App\Models\Business;
 use App\Models\BusinessHour;
 use App\Models\BusinessMember;
@@ -842,13 +844,37 @@ class SuperAdminController extends Controller
     /**
      * Permanently delete / Purge business from database
      */
-    public function purgeBusiness(string $id): JsonResponse
+    public function purgeBusiness(Request $request, string $id): JsonResponse
     {
         $business = Business::withTrashed()->findOrFail($id);
         $name = $business->name;
+        $force = $request->boolean('force');
+
+        // DB-005: money must not vanish silently. A wallet with a balance or an active hold needs an explicit force.
+        $wallet = Schema::hasTable('business_wallets')
+            ? BusinessWallet::withoutGlobalScopes()->where('business_id', $business->id)->first()
+            : null;
+        $activeHolds = $wallet
+            ? WalletReservation::withoutGlobalScopes()->where('wallet_id', $wallet->id)->where('status', WalletReservation::STATUS_ACTIVE)->count()
+            : 0;
+        $balanceMinor = (int) ($wallet?->balance_minor ?? 0);
+        if (($balanceMinor !== 0 || $activeHolds > 0) && ! $force) {
+            return ApiResponse::error(
+                'BUSINESS_PURGE_WALLET_NOT_EMPTY',
+                "Business '{$name}' still has wallet funds or active holds. Resolve them, or repeat the request with force=true to purge anyway.",
+                409,
+                ['balance_minor' => $balanceMinor, 'active_holds' => $activeHolds],
+            );
+        }
+
+        // Files are removed only after the database transaction has committed, so a rollback never leaves a business
+        // whose rows survive but whose files are gone.
+        $localFiles = [];
+        $publicFiles = [];
+        $directories = [];
 
         try {
-            DB::transaction(function () use ($business) {
+            DB::transaction(function () use ($business, &$localFiles, &$publicFiles, &$directories) {
                 // 1. Revoke tokens and delete user accounts associated exclusively with this business
                 $usersToEvaluate = $business->users;
                 foreach ($usersToEvaluate as $u) {
@@ -874,25 +900,23 @@ class SuperAdminController extends Controller
                 $messages = Message::where('business_id', $business->id)->get();
                 foreach ($messages as $msg) {
                     $voicePath = $msg->metadata['voice_file_path'] ?? null;
-                    if (! empty($voicePath) && file_exists($voicePath)) {
-                        @unlink($voicePath);
+                    if (! empty($voicePath)) {
+                        $localFiles[] = $voicePath;
                     }
                 }
 
                 // 3. Delete physical uploaded menu flyer documents from disk
                 $flyers = MenuFlyer::where('business_id', $business->id)->get();
                 foreach ($flyers as $flyer) {
-                    if ($flyer->file_path && Storage::disk('public')->exists($flyer->file_path)) {
-                        Storage::disk('public')->delete($flyer->file_path);
+                    if ($flyer->file_path) {
+                        $publicFiles[] = $flyer->file_path;
                     }
                 }
 
                 // 4. Delete physical business logo file if custom uploaded
                 if ($business->logo_url && str_contains($business->logo_url, 'business-logos/')) {
                     $logoPath = 'business-logos/'.basename($business->logo_url);
-                    if (Storage::disk('public')->exists($logoPath)) {
-                        Storage::disk('public')->delete($logoPath);
-                    }
+                    $publicFiles[] = $logoPath;
                 }
 
                 // 5. Delete menu item images if uploaded to storage
@@ -900,9 +924,7 @@ class SuperAdminController extends Controller
                 foreach ($menuItems as $item) {
                     if ($item->image_url && str_contains($item->image_url, 'storage/')) {
                         $relativePath = Str::after($item->image_url, 'storage/');
-                        if (Storage::disk('public')->exists($relativePath)) {
-                            Storage::disk('public')->delete($relativePath);
-                        }
+                        $publicFiles[] = $relativePath;
                     }
                 }
 
@@ -912,8 +934,8 @@ class SuperAdminController extends Controller
                         ->where('business_id', $business->id)
                         ->get();
                     foreach ($ksList as $ks) {
-                        if (! empty($ks->file_path) && Storage::disk('public')->exists($ks->file_path)) {
-                            Storage::disk('public')->delete($ks->file_path);
+                        if (! empty($ks->file_path)) {
+                            $publicFiles[] = $ks->file_path;
                         }
                     }
                 }
@@ -921,7 +943,7 @@ class SuperAdminController extends Controller
                 // 7. Delete Baileys / WhatsApp session directory on disk if present
                 $baileysSessionDir = storage_path("app/baileys_sessions/{$business->id}");
                 if (is_dir($baileysSessionDir)) {
-                    File::deleteDirectory($baileysSessionDir);
+                    $directories[] = $baileysSessionDir;
                 }
 
                 // 8. Delete child table records that do not have business_id column directly (via subqueries)
@@ -1019,6 +1041,35 @@ class SuperAdminController extends Controller
                 $business->forceDelete();
             });
 
+            foreach ($localFiles as $file) {
+                if (is_file($file)) {
+                    @unlink($file);
+                }
+            }
+            foreach (array_unique($publicFiles) as $file) {
+                try {
+                    if (Storage::disk('public')->exists($file)) {
+                        Storage::disk('public')->delete($file);
+                    }
+                } catch (\Throwable $e) {
+                    Log::warning("Purge of business {$id}: could not delete a stored file.", ['error' => $e->getMessage()]);
+                }
+            }
+            foreach ($directories as $dir) {
+                File::deleteDirectory($dir);
+            }
+
+            // CommercialAuditService rows reference the business and are cascade-deleted with it, so the trail of a purge
+            // lives in the application log (who, what was left in the wallet, forced or not).
+            Log::warning('Business purged by SuperAdmin', [
+                'business_id' => $id,
+                'business_name' => $name,
+                'actor_id' => (string) $request->user()?->id,
+                'forced' => $force,
+                'wallet_balance_minor' => $balanceMinor,
+                'active_holds' => $activeHolds,
+            ]);
+
             return ApiResponse::success([
                 'id' => $id,
                 'message' => "Business '{$name}' and all associated database records, user accounts, WhatsApp voice notes, and media files have been permanently purged.",
@@ -1028,18 +1079,13 @@ class SuperAdminController extends Controller
                 'exception' => get_class($e),
                 'file' => $e->getFile(),
                 'line' => $e->getLine(),
-                'trace' => $e->getTraceAsString(),
             ]);
 
+            // The exception class, file and line stay in the log; the response says only that the purge failed.
             return ApiResponse::error(
-                "Failed to purge business '{$name}': ".$e->getMessage(),
                 'BUSINESS_PURGE_FAILED',
+                "Failed to purge business '{$name}'.",
                 500,
-                [
-                    'error_class' => get_class($e),
-                    'file' => basename($e->getFile()),
-                    'line' => $e->getLine(),
-                ]
             );
         }
     }

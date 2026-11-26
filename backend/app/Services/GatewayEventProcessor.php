@@ -12,6 +12,7 @@ use App\Models\Customer;
 use App\Models\Message;
 use App\Models\WhatsAppConnection;
 use App\Models\WhatsAppGatewayEvent;
+use App\Support\MediaSniffer;
 use App\Support\PhoneNormalizer;
 use Illuminate\Database\QueryException;
 use Illuminate\Database\UniqueConstraintViolationException;
@@ -58,10 +59,18 @@ class GatewayEventProcessor
             })
             ->first();
 
+        // A row that did not complete (failed, or abandoned mid-processing by a crashed worker) must not make a
+        // redelivery of the same event a no-op, or the customer's message is lost for good. Only rows that completed
+        // or are being processed right now count as duplicates.
+        $retryAudit = null;
         if ($existingEvent) {
-            Log::info("Duplicate gateway event ignored: {$eventId}");
+            if ($this->isRetryableAudit($existingEvent)) {
+                $retryAudit = $existingEvent;
+            } else {
+                Log::info("Duplicate gateway event ignored: {$eventId}");
 
-            return ['status' => 'duplicate_ignored'];
+                return ['status' => 'duplicate_ignored'];
+            }
         }
 
         // 4. Non-person JID rejection at ingestion source for message events
@@ -116,20 +125,37 @@ class GatewayEventProcessor
         // 6. Sanitize payload before audit storage (no raw Base64 or QR image data, and no customer text, name or full phone number)
         $sanitizedPayload = $this->sanitizePayload($payload);
 
-        try {
-            $audit = WhatsAppGatewayEvent::create([
-                'business_id' => $businessId,
-                'event_id' => $eventId,
-                'event_type' => $eventType,
-                'gateway_message_id' => $eventId,
-                'payload' => $sanitizedPayload,
-                'status' => 'processing',
-            ]);
-        } catch (UniqueConstraintViolationException|QueryException $e) {
-            // Concurrent duplicate event caught by DB constraint
-            Log::info("Concurrent duplicate gateway event caught: {$eventId}");
+        if ($retryAudit) {
+            // Claim the failed row atomically so two concurrent redeliveries do not both reprocess it.
+            $claimQuery = WhatsAppGatewayEvent::withoutGlobalScopes()
+                ->where('id', $retryAudit->id)
+                ->where('status', $retryAudit->status);
+            if ($retryAudit->status === 'processing') {
+                $claimQuery->where('updated_at', '<', now()->subMinutes(10));
+            }
+            $claimed = $claimQuery->update(['status' => 'processing', 'updated_at' => now()]);
+            if ($claimed !== 1) {
+                Log::info("Concurrent retry of gateway event caught: {$eventId}");
 
-            return ['status' => 'duplicate_ignored'];
+                return ['status' => 'duplicate_ignored'];
+            }
+            $audit = $retryAudit->refresh();
+        } else {
+            try {
+                $audit = WhatsAppGatewayEvent::create([
+                    'business_id' => $businessId,
+                    'event_id' => $eventId,
+                    'event_type' => $eventType,
+                    'gateway_message_id' => $eventId,
+                    'payload' => $sanitizedPayload,
+                    'status' => 'processing',
+                ]);
+            } catch (UniqueConstraintViolationException|QueryException $e) {
+                // Concurrent duplicate event caught by DB constraint
+                Log::info("Concurrent duplicate gateway event caught: {$eventId}");
+
+                return ['status' => 'duplicate_ignored'];
+            }
         }
 
         try {
@@ -213,6 +239,37 @@ class GatewayEventProcessor
             Log::error('Error processing gateway event', ['event_id' => $eventId, 'error' => SensitiveDataRedactor::redactException($e)]);
             throw $e;
         }
+    }
+
+    /** A failed audit row, or a "processing" row nobody has touched for a while, is safe to process again. */
+    private function isRetryableAudit(WhatsAppGatewayEvent $audit): bool
+    {
+        if ($audit->status === 'failed') {
+            return true;
+        }
+
+        return $audit->status === 'processing'
+            && $audit->updated_at !== null
+            && $audit->updated_at->lt(now()->subMinutes(10));
+    }
+
+    /**
+     * Keep bytes whose real type is not the one the sender claimed as an opaque, download-only file so the
+     * message itself is not lost. It is never served as an image or audio, and is never fed to the AI.
+     */
+    private function storeOpaqueMedia(string $prefix, string $businessId, string $whatsappMessageId, string $bytes, string $privateMediaDir, array &$metadata): void
+    {
+        $fileName = "{$prefix}_{$businessId}_{$whatsappMessageId}.bin";
+        file_put_contents("{$privateMediaDir}/{$fileName}", $bytes);
+        app(InboundMediaStorage::class)->mirror("whatsapp_media/{$businessId}/{$fileName}", $bytes);
+
+        $metadata['media_path'] = "whatsapp_media/{$businessId}/{$fileName}";
+        $metadata['media_type'] = 'file';
+        $metadata['media_rejected'] = true;
+        Log::warning('Inbound media content does not match the claimed type; stored as opaque download', [
+            'business_id' => $businessId,
+            'claimed' => $prefix,
+        ]);
     }
 
     public function isDirectPersonJid(?string $jid, ?string $phone = null): bool
@@ -312,14 +369,34 @@ class GatewayEventProcessor
             : ($cleanPhone ? "Customer ({$cleanPhone})" : 'WhatsApp Customer ('.substr((string) $remoteJid, 0, 15).')');
 
         if (! $customer) {
-            $customer = Customer::create([
-                'business_id' => $businessId,
-                'phone' => $cleanPhone,
-                'whatsapp_jid' => $remoteJid,
-                'name' => $displayName,
-                'last_active_at' => now(),
-            ]);
-        } else {
+            try {
+                // Savepoint: a unique violation must not abort the outer PostgreSQL transaction.
+                $customer = DB::transaction(fn () => Customer::create([
+                    'business_id' => $businessId,
+                    'phone' => $cleanPhone,
+                    'whatsapp_jid' => $remoteJid,
+                    'name' => $displayName,
+                    'last_active_at' => now(),
+                ]));
+            } catch (UniqueConstraintViolationException $e) {
+                // Two first messages from the same new phone raced: the other one won, use its customer.
+                $customer = Customer::where('business_id', $businessId)
+                    ->where(function ($q) use ($cleanPhone, $remoteJid) {
+                        if ($cleanPhone) {
+                            $q->where('phone', $cleanPhone);
+                        }
+                        if ($remoteJid) {
+                            $q->orWhere('whatsapp_jid', $remoteJid);
+                        }
+                    })
+                    ->first();
+                if (! $customer) {
+                    throw $e;
+                }
+            }
+        }
+
+        if (! $customer->wasRecentlyCreated) {
             $updates = ['last_active_at' => now()];
             if ($cleanPhone && empty($customer->phone)) {
                 $updates['phone'] = $cleanPhone;
@@ -386,16 +463,21 @@ class GatewayEventProcessor
         if (! empty($rawAudioBase64)) {
             try {
                 $audioBytes = base64_decode($rawAudioBase64);
-                $fileName = "voice_{$businessId}_{$whatsappMessageId}.ogg";
-                $voiceFilePath = "{$privateMediaDir}/{$fileName}";
-                file_put_contents($voiceFilePath, $audioBytes);
+                $audioType = MediaSniffer::detect($audioBytes);
+                if (MediaSniffer::matchesKind($audioType, MediaSniffer::KIND_AUDIO)) {
+                    $fileName = "voice_{$businessId}_{$whatsappMessageId}.ogg";
+                    $voiceFilePath = "{$privateMediaDir}/{$fileName}";
+                    file_put_contents($voiceFilePath, $audioBytes);
 
-                $metadata['media_path'] = "whatsapp_media/{$businessId}/{$fileName}";
-                $metadata['voice_file_path'] = $voiceFilePath;
-                $metadata['audio_base64'] = $rawAudioBase64;
-                $metadata['media_type'] = 'audio';
-                $metadata['audio_mime_type'] = $payload['audio']['mimeType'] ?? $payload['mime_type'] ?? 'audio/ogg';
-                $metadata['audio_seconds'] = $payload['audio']['seconds'] ?? 0;
+                    $metadata['media_path'] = "whatsapp_media/{$businessId}/{$fileName}";
+                    $metadata['voice_file_path'] = $voiceFilePath;
+                    $metadata['audio_base64'] = $rawAudioBase64;
+                    $metadata['media_type'] = 'audio';
+                    $metadata['audio_mime_type'] = $payload['audio']['mimeType'] ?? $payload['mime_type'] ?? 'audio/ogg';
+                    $metadata['audio_seconds'] = $payload['audio']['seconds'] ?? 0;
+                } else {
+                    $this->storeOpaqueMedia('voice', $businessId, $whatsappMessageId, $audioBytes, $privateMediaDir, $metadata);
+                }
             } catch (\Throwable $e) {
                 Log::warning('Failed to store voice note file', ['error' => SensitiveDataRedactor::redactException($e)]);
             }
@@ -406,23 +488,23 @@ class GatewayEventProcessor
         if (! empty($rawImageBase64)) {
             try {
                 $imageBytes = base64_decode($rawImageBase64);
-                $mimeType = $payload['image']['mimeType'] ?? $payload['mime_type'] ?? 'image/jpeg';
-                $ext = match ($mimeType) {
-                    'image/png' => 'png',
-                    'image/webp' => 'webp',
-                    'image/gif' => 'gif',
-                    default => 'jpg',
-                };
-                $fileName = "image_{$businessId}_{$whatsappMessageId}.{$ext}";
-                $imageFilePath = "{$privateMediaDir}/{$fileName}";
-                file_put_contents($imageFilePath, $imageBytes);
-                // Workers run in another task on ECS: keep a durable copy where they can read it.
-                app(InboundMediaStorage::class)->mirror("whatsapp_media/{$businessId}/{$fileName}", $imageBytes);
+                // The type comes from the bytes, never from the sender's claim or file name.
+                $imageType = MediaSniffer::detect($imageBytes);
+                if (MediaSniffer::matchesKind($imageType, MediaSniffer::KIND_IMAGE)) {
+                    $mimeType = $imageType['mime'];
+                    $fileName = "image_{$businessId}_{$whatsappMessageId}.{$imageType['ext']}";
+                    $imageFilePath = "{$privateMediaDir}/{$fileName}";
+                    file_put_contents($imageFilePath, $imageBytes);
+                    // Workers run in another task on ECS: keep a durable copy where they can read it.
+                    app(InboundMediaStorage::class)->mirror("whatsapp_media/{$businessId}/{$fileName}", $imageBytes);
 
-                $metadata['media_path'] = "whatsapp_media/{$businessId}/{$fileName}";
-                $metadata['media_url'] = "storage/payment_receipts/{$fileName}";
-                $metadata['media_type'] = 'image';
-                $metadata['image_mime_type'] = $mimeType;
+                    $metadata['media_path'] = "whatsapp_media/{$businessId}/{$fileName}";
+                    $metadata['media_url'] = "storage/payment_receipts/{$fileName}";
+                    $metadata['media_type'] = 'image';
+                    $metadata['image_mime_type'] = $mimeType;
+                } else {
+                    $this->storeOpaqueMedia('image', $businessId, $whatsappMessageId, $imageBytes, $privateMediaDir, $metadata);
+                }
             } catch (\Throwable $e) {
                 Log::warning('Failed to store inbound image file', ['error' => SensitiveDataRedactor::redactException($e)]);
             }
@@ -434,7 +516,9 @@ class GatewayEventProcessor
             try {
                 $docBytes = base64_decode($rawDocBase64);
                 $mimeType = $payload['document']['mimeType'] ?? $payload['mime_type'] ?? 'application/pdf';
-                $fileName = "doc_{$businessId}_{$whatsappMessageId}.pdf";
+                $docType = MediaSniffer::detect($docBytes);
+                $docExt = ($docType['mime'] ?? null) === 'application/pdf' ? 'pdf' : 'bin';
+                $fileName = "doc_{$businessId}_{$whatsappMessageId}.{$docExt}";
                 $docFilePath = "{$privateMediaDir}/{$fileName}";
                 file_put_contents($docFilePath, $docBytes);
                 app(InboundMediaStorage::class)->mirror("whatsapp_media/{$businessId}/{$fileName}", $docBytes);
@@ -497,7 +581,7 @@ class GatewayEventProcessor
 
         // 7. Dispatch AI Orchestration if enabled (NEVER for outbound echo messages or blocked conversations)
         if (! $isOutbound && ! $conversation->isBlocked() && $conversation->handling_mode === 'ai' && $conversation->business?->is_active && $conversation->business->isAiEnabled()) {
-            ProcessConversationMessage::dispatch($conversation->id, $message->id);
+            ProcessConversationMessage::dispatch($conversation->id, $message->id)->afterCommit();
         }
     }
 

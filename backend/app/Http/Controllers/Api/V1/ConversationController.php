@@ -10,6 +10,7 @@ use App\Models\Message;
 use App\Models\WhatsAppConnection;
 use App\Services\ConversationService;
 use App\Support\ApiResponse;
+use App\Support\MediaSniffer;
 use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -276,26 +277,26 @@ class ConversationController extends Controller
             return ApiResponse::error('FILE_NOT_FOUND', 'Media file not found on disk.', 404);
         }
 
-        $mimeType = mime_content_type($filePath) ?: 'application/octet-stream';
-        $ext = strtolower(pathinfo($filePath, PATHINFO_EXTENSION));
+        // The type comes from the file's own bytes and an allowlist only: a sender controls the name, the extension
+        // and the claimed type of what they send, so none of those may decide what the browser is told.
+        $type = MediaSniffer::detectFile($filePath);
+        $mimeType = $type['mime'] ?? 'application/octet-stream';
+        $inline = MediaSniffer::isInlineSafe($type);
 
-        if ($message->message_type === 'audio' || $mimeType === 'application/octet-stream') {
-            $mimeType = match ($ext) {
-                'mp3' => 'audio/mpeg',
-                'm4a', 'mp4' => 'audio/mp4',
-                'wav' => 'audio/wav',
-                'aac' => 'audio/aac',
-                'opus' => 'audio/opus',
-                'oga', 'ogg' => 'audio/ogg',
-                default => ($mimeType !== 'application/octet-stream' ? $mimeType : 'audio/ogg'),
-            };
-        }
-
-        return response()->file($filePath, [
+        $headers = [
             'Content-Type' => $mimeType,
             'Accept-Ranges' => 'bytes',
             'X-Content-Type-Options' => 'nosniff',
-        ]);
+            'Content-Security-Policy' => "sandbox; default-src 'none'",
+            'Cache-Control' => 'private, no-store',
+        ];
+
+        $response = response()->file($filePath, $headers);
+        $name = 'media-'.$message->id.'.'.($type['ext'] ?? 'bin');
+        $response->setContentDisposition($inline ? 'inline' : 'attachment', $name);
+        $response->headers->set('Cache-Control', 'private, no-store');
+
+        return $response;
     }
 
     public function takeover(Request $request, string $id): JsonResponse

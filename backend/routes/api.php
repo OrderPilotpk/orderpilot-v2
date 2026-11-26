@@ -95,7 +95,7 @@ Route::prefix('v1')->group(function () {
             Route::get('{slug}/menu', [StorefrontController::class, 'menu'])->middleware('throttle:240,1');
             Route::get('{slug}/table/validate', [StorefrontController::class, 'validateTableToken'])->middleware('throttle:60,1');
             Route::post('{slug}/table/session/resolve', [StorefrontController::class, 'resolveTableSession'])->middleware('throttle:30,1');
-            Route::get('{slug}/table/session', [StorefrontController::class, 'tableSessionHub'])->middleware('throttle:60,1');
+            Route::get('{slug}/table/session', [StorefrontController::class, 'tableSessionHub'])->middleware('throttle:table-session-hub');
             Route::post('{slug}/table/session/requests', [StorefrontController::class, 'createTableServiceRequest'])->middleware('throttle:20,1');
             Route::post('{slug}/table/session/order-requests', [StorefrontController::class, 'createOrderChangeRequest'])->middleware('throttle:20,1');
             Route::post('{slug}/orders', [StorefrontController::class, 'placeOrder'])

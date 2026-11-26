@@ -62,6 +62,42 @@ export function resolveMediaUrl(url?: string | null): string {
   return `${origin}${fullPath}`;
 }
 
+/** Types a browser may render or play from a blob URL. Anything else is only ever offered as a download. */
+const SAFE_IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'];
+const SAFE_AUDIO_TYPES = [
+  'audio/ogg', 'audio/opus', 'audio/mpeg', 'audio/mp4', 'audio/aac', 'audio/amr', 'audio/wav', 'audio/3gpp',
+  'video/mp4', 'video/3gpp',
+];
+const SAFE_DOCUMENT_TYPES = ['application/pdf'];
+export const SAFE_MEDIA_TYPES: readonly string[] = [...SAFE_IMAGE_TYPES, ...SAFE_AUDIO_TYPES, ...SAFE_DOCUMENT_TYPES];
+
+/**
+ * Rebuilds a downloaded blob with a type from the allowlist. A type the server (or anyone) supplied that is not
+ * allowlisted, such as text/html or image/svg+xml, becomes application/octet-stream so it can never be rendered as a page.
+ */
+export function toSafeMediaBlob(blob: Blob): { blob: Blob; type: string; safe: boolean } {
+  const declared = (blob.type || '').split(';')[0].trim().toLowerCase();
+  if (SAFE_MEDIA_TYPES.includes(declared)) {
+    return { blob: blob.type === declared ? blob : new Blob([blob], { type: declared }), type: declared, safe: true };
+  }
+  return { blob: new Blob([blob], { type: 'application/octet-stream' }), type: 'application/octet-stream', safe: false };
+}
+
+/** Opens a blob URL in a new tab only for images and PDFs; every other type is downloaded instead. */
+export function openOrDownloadBlobUrl(url: string, type: string, fileName = 'attachment'): void {
+  if (SAFE_IMAGE_TYPES.includes(type) || SAFE_DOCUMENT_TYPES.includes(type)) {
+    window.open(url, '_blank', 'noopener,noreferrer');
+    return;
+  }
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = fileName;
+  a.rel = 'noopener noreferrer';
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+}
+
 /**
  * Hook to retrieve private media as a revocable object URL with lifecycle cleanup,
  * while safely bypassing external presigned URLs and data URIs.
@@ -70,9 +106,11 @@ export function useSecureMediaUrl(mediaUrl?: string | null, conversationId?: str
   const [mediaSrc, setMediaSrc] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(false);
   const [isError, setIsError] = useState<boolean>(false);
+  const [mediaType, setMediaType] = useState<string | null>(null);
 
   useEffect(() => {
     if (!mediaUrl) {
+      setMediaType(null);
       setMediaSrc(null);
       setIsLoading(false);
       setIsError(false);
@@ -81,6 +119,7 @@ export function useSecureMediaUrl(mediaUrl?: string | null, conversationId?: str
 
     // External presigned URLs (e.g. S3 flyers) and data/blob URLs are used directly
     if (!isPrivateMediaUrl(mediaUrl)) {
+      setMediaType(null);
       setMediaSrc(resolveMediaUrl(mediaUrl));
       setIsLoading(false);
       setIsError(false);
@@ -95,7 +134,9 @@ export function useSecureMediaUrl(mediaUrl?: string | null, conversationId?: str
     apiBlob(mediaUrl)
       .then((blob) => {
         if (!active) return;
-        createdBlobUrl = URL.createObjectURL(blob);
+        const safe = toSafeMediaBlob(blob);
+        createdBlobUrl = URL.createObjectURL(safe.blob);
+        setMediaType(safe.type);
         setMediaSrc(createdBlobUrl);
         setIsLoading(false);
       })
@@ -114,7 +155,7 @@ export function useSecureMediaUrl(mediaUrl?: string | null, conversationId?: str
     };
   }, [mediaUrl, conversationId]);
 
-  return { mediaSrc, isLoading, isError };
+  return { mediaSrc, isLoading, isError, mediaType };
 }
 
 interface SecureAudioPlayerProps {
@@ -123,7 +164,7 @@ interface SecureAudioPlayerProps {
 }
 
 export const SecureAudioPlayer: React.FC<SecureAudioPlayerProps> = ({ mediaUrl, conversationId }) => {
-  const { mediaSrc, isLoading, isError } = useSecureMediaUrl(mediaUrl, conversationId);
+  const { mediaSrc, isLoading, isError, mediaType } = useSecureMediaUrl(mediaUrl, conversationId);
 
   if (isLoading) {
     return (
@@ -134,7 +175,7 @@ export const SecureAudioPlayer: React.FC<SecureAudioPlayerProps> = ({ mediaUrl, 
     );
   }
 
-  if (isError || !mediaSrc) {
+  if (isError || !mediaSrc || (mediaType !== null && !SAFE_AUDIO_TYPES.includes(mediaType))) {
     return (
       <span className="text-xs text-ink-muted block">
         Voice note unavailable
@@ -167,7 +208,7 @@ export const SecureImagePreview: React.FC<SecureImagePreviewProps> = ({
   conversationId,
   onClick,
 }) => {
-  const { mediaSrc, isLoading, isError } = useSecureMediaUrl(mediaUrl, conversationId);
+  const { mediaSrc, isLoading, isError, mediaType } = useSecureMediaUrl(mediaUrl, conversationId);
 
   if (isLoading) {
     return (
@@ -186,12 +227,26 @@ export const SecureImagePreview: React.FC<SecureImagePreviewProps> = ({
     );
   }
 
+  if (mediaType !== null && !SAFE_IMAGE_TYPES.includes(mediaType)) {
+    // Not an image we can show safely: offer a download, never render or navigate to it.
+    return (
+      <button
+        type="button"
+        onClick={() => openOrDownloadBlobUrl(mediaSrc, mediaType, 'attachment')}
+        className="w-full py-6 bg-counter text-ink text-xs font-semibold flex items-center justify-center gap-1.5 p-4"
+      >
+        <Download className="w-4 h-4" />
+        <span>Download attachment</span>
+      </button>
+    );
+  }
+
   return (
     <img
       src={mediaSrc}
       alt={alt}
       className="w-full h-auto max-h-64 object-contain rounded-xl cursor-pointer"
-      onClick={() => (onClick ? onClick() : window.open(mediaSrc, '_blank'))}
+      onClick={() => (onClick ? onClick() : openOrDownloadBlobUrl(mediaSrc, mediaType ?? 'image/jpeg', 'attachment'))}
     />
   );
 };

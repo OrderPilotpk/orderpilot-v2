@@ -109,3 +109,18 @@ Schedule::command('bot:alert')
     ->withoutOverlapping(10)
     ->onOneServer()
     ->name('bot-alert');
+
+// FIN-002 / MON-004: re-derive every wallet from its ledger once a day and alert on any difference. Read-only.
+Schedule::command('wallet:verify-integrity')
+    ->dailyAt('04:00')
+    ->timezone(config('app.timezone'))
+    ->withoutOverlapping(60)
+    ->onOneServer()
+    ->name('wallet-integrity-verification');
+
+// MON-003: failed_jobs rows are kept for a week, then pruned (the bot alert reports fresh failures long before that).
+Schedule::command('queue:prune-failed --hours=168')
+    ->dailyAt('03:30')
+    ->timezone(config('app.timezone'))
+    ->onOneServer()
+    ->name('failed-jobs-pruning');
