@@ -59,7 +59,7 @@ class RestaurantOrderController extends Controller
             ->with(['customer', 'items', 'statusEvents']);
 
         if ($status && $status !== 'all') {
-            if ($status === 'active') {
+            if ($status === 'active' || $status === 'open') {
                 $query->whereIn('status', RestaurantOrderStateMachine::activeStatuses());
             } else {
                 $query->where('status', $status);
@@ -94,6 +94,7 @@ class RestaurantOrderController extends Controller
         if ($page !== null || $request->has('page')) {
             $perPage = $perPage ?: 25;
             $paginator = $query->latest()->paginate($perPage);
+            $this->preloadLatestConversations($business->id, collect($paginator->items()));
             $data = collect($paginator->items())->map(fn ($order) => $this->transformOrder($order))->values()->all();
 
             return ApiResponse::success($data, [
@@ -101,18 +102,65 @@ class RestaurantOrderController extends Controller
                 'last_page' => $paginator->lastPage(),
                 'per_page' => $paginator->perPage(),
                 'total' => $paginator->total(),
+                'has_more' => $paginator->hasMorePages(),
             ]);
         }
 
-        if ($limit) {
-            $query->limit(min(100, max(1, (int) $limit)));
+        // "Open" orders (status=active, alias open) are never capped: the board must show every one of them.
+        if ($status === 'active' || $status === 'open') {
+            $orders = $query->latest()->get();
+            $this->preloadLatestConversations($business->id, $orders);
+
+            return ApiResponse::success(
+                $orders->map(fn ($order) => $this->transformOrder($order))->values()->all(),
+                ['total' => $orders->count(), 'has_more' => false],
+            );
         }
 
-        $orders = $query->latest()->get();
+        $explicitLimit = $limit ? min(100, max(1, (int) $limit)) : null;
+        $includeActive = $request->boolean('include_active') || $explicitLimit === null;
+        // Unbounded history is a hazard (the dashboard polls this every few seconds): default 100, hard maximum 200.
+        $historyLimit = $explicitLimit ?? 100;
+        $total = (clone $query)->count();
 
+        if ($includeActive && (! $status || $status === 'all')) {
+            // Every open order (the board needs them all) plus the newest $historyLimit finished ones.
+            $activeQuery = (clone $query)->whereNotIn('status', ['completed', 'cancelled']);
+            $active = $activeQuery->latest()->get();
+            $history = (clone $query)->whereIn('status', ['completed', 'cancelled'])
+                ->latest()->limit($historyLimit + 1)->get();
+            $hasMore = $history->count() > $historyLimit;
+            $orders = $active->concat($history->take($historyLimit))->sortByDesc('created_at')->values();
+        } else {
+            $orders = $query->latest()->limit(min(200, $historyLimit) + 1)->get();
+            $hasMore = $orders->count() > min(200, $historyLimit);
+            $orders = $orders->take(min(200, $historyLimit))->values();
+        }
+
+        $this->preloadLatestConversations($business->id, $orders);
         $data = $orders->map(fn ($order) => $this->transformOrder($order))->values()->all();
 
-        return ApiResponse::success($data);
+        return ApiResponse::success($data, ['total' => $total, 'has_more' => $hasMore]);
+    }
+
+    /** @var array<string, string>|null customer id => id of that customer's most recently updated conversation */
+    private ?array $latestConversationByCustomer = null;
+
+    /** One grouped lookup for every order of the page instead of one query per order. */
+    private function preloadLatestConversations(string $businessId, $orders): void
+    {
+        $customerIds = $orders->filter(fn ($o) => empty($o->conversation_id) && $o->customer_id)->pluck('customer_id')->unique()->values()->all();
+        $map = [];
+        if ($customerIds !== []) {
+            $rows = Conversation::where('business_id', $businessId)
+                ->whereIn('customer_id', $customerIds)
+                ->orderByDesc('updated_at')
+                ->get(['id', 'customer_id']);
+            foreach ($rows as $row) {
+                $map[$row->customer_id] ??= $row->id;
+            }
+        }
+        $this->latestConversationByCustomer = $map;
     }
 
     /**
@@ -709,12 +757,16 @@ class RestaurantOrderController extends Controller
         $conversationId = $order->conversation_id;
         $hasConversation = ! empty($conversationId);
         if (! $hasConversation && $order->customer_id) {
-            $conv = Conversation::where('business_id', $order->business_id)
-                ->where('customer_id', $order->customer_id)
-                ->latest('updated_at')
-                ->first();
-            if ($conv) {
-                $conversationId = $conv->id;
+            if ($this->latestConversationByCustomer !== null) {
+                $found = $this->latestConversationByCustomer[$order->customer_id] ?? null;
+            } else {
+                $found = Conversation::where('business_id', $order->business_id)
+                    ->where('customer_id', $order->customer_id)
+                    ->latest('updated_at')
+                    ->value('id');
+            }
+            if ($found) {
+                $conversationId = $found;
                 $hasConversation = true;
             }
         }

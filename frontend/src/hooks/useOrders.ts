@@ -4,6 +4,9 @@ import { ordersApi } from '../api/orders.api';
 import { Order, OrderStatus } from '../types';
 import { useWorkspaceStore } from '../store/workspace.store';
 
+/** Default size of the history part of an orders poll (matches the server default). */
+export const DEFAULT_ORDERS_LIMIT = 100;
+
 export function useOrders(options: {
   enabled?: boolean;
   pollingInterval?: number | false;
@@ -24,11 +27,17 @@ export function useOrders(options: {
     typeof document !== 'undefined' ? document.visibilityState === 'visible' : true
   );
 
+  // The server caps an unbounded list. Ask for a bounded page of history (default 100) and for every open order on top of
+  // it, so the board never loses an active order and a poll never downloads the whole order history.
+  const limit = options.page === undefined ? options.limit ?? DEFAULT_ORDERS_LIMIT : options.limit;
+  const includeActive = options.page === undefined && (!options.status || options.status === 'all');
+
   const ordersQuery = useQuery({
-    queryKey: ['orders', businessId, options.limit, options.status, options.search, options.page, options.startDate, options.endDate],
+    queryKey: ['orders', businessId, limit, options.status, options.search, options.page, options.startDate, options.endDate],
     queryFn: () =>
       ordersApi.getOrders({
-        limit: options.limit,
+        limit,
+        includeActive,
         status: options.status,
         search: options.search,
         page: options.page,

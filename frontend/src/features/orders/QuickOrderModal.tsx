@@ -25,7 +25,7 @@ const segment =
  */
 export function QuickOrderModal() {
   const { isQuickOrderModalOpen, setQuickOrderModalOpen } = useUIStore();
-  const { createOrder, isCreatingOrder } = useOrders();
+  const { createOrder, isCreatingOrder } = useOrders({ enabled: false });
   const { items: menuItems } = useCatalog();
   const { currentWorkspace } = useWorkspaceStore();
   const ids = useId();

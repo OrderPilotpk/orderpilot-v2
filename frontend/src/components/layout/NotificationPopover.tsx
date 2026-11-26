@@ -18,7 +18,7 @@ export function NotificationPopover() {
     syncNotificationsFromOrders,
   } = useNotificationStore();
   const { openOrderDetail } = useUIStore();
-  const { orders } = useOrders();
+  const { orders } = useOrders({ limit: 20 });
   const { resetFilter } = useDateFilterStore();
 
   const [isOpen, setIsOpen] = useState(false);
