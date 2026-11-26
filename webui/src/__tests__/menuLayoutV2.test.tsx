@@ -38,6 +38,21 @@ describe("Menu header: how the customer wants the order, chosen once at the top"
     expect(screen.queryByRole("group", { name: "How you want your order" })).toBeNull()
   })
 
+  it("drops a cover photo that fails to load instead of showing the browser's broken-image icon, and keeps the tinted band when none loads", () => {
+    const { container } = render(
+      <CustomerMenuPage cartItems={[]} categories={categories} deals={[]} products={products.map((p, i) => ({ ...p, imageUrl: `https://img.example/${i}.jpg` }))} restaurant={{ ...restaurant, heroImageUrl: "https://img.example/cover.jpg" }} />,
+    )
+    const imgs = () => [...container.querySelectorAll('[data-testid="menu-cover"] img')]
+    expect(imgs().map((img) => img.getAttribute("src"))).toEqual(["https://img.example/cover.jpg", "https://img.example/0.jpg", "https://img.example/1.jpg"])
+
+    fireEvent.error(imgs()[0])
+    expect(imgs().map((img) => img.getAttribute("src"))).toEqual(["https://img.example/0.jpg", "https://img.example/1.jpg"])
+
+    imgs().forEach((img) => fireEvent.error(img))
+    expect(imgs()).toHaveLength(0)
+    expect(screen.getByTestId("menu-cover").className).toContain("bg-accent-soft")
+  })
+
   it("has a cover band at the top, with the restaurant's own photo when it has one", () => {
     const { rerender, container } = render(<CustomerMenuPage cartItems={[]} categories={categories} deals={[]} products={products} restaurant={restaurant} />)
     expect(screen.getByTestId("menu-cover")).toBeTruthy()

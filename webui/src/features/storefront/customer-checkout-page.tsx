@@ -39,6 +39,8 @@ type CheckoutBankDetails = {
 
 type PlaceCustomerOrderPayload = {
   customer: CheckoutCustomerDetails
+  /** The delivery area the customer picked from the list (delivery orders with areas only), sent next to the address. */
+  area?: string
   paymentMethod: CheckoutPaymentMethod
   /** Optional note for the whole order (empty string when not given). */
   notes: string
@@ -58,7 +60,7 @@ type CustomerCheckoutPageProps = {
   /** The owner's note on how to pay online, shown with the account details. */
   paymentInstructions?: string | null
   deliveryFee?: number
-  onDeliveryQuote?: (address: string) => Promise<{ fee: number; minimumOrder?: number | null }>
+  onDeliveryQuote?: (address: string, area?: string) => Promise<{ fee: number; minimumOrder?: number | null }>
   tax?: number
   currencyLabel?: string
   initialPaymentMethod?: CheckoutPaymentMethod
@@ -209,7 +211,7 @@ export function CustomerCheckoutPage({
     setQuoteState("loading")
     let active = true
     const timer = window.setTimeout(() => {
-      onDeliveryQuote(address)
+      onDeliveryQuote(address, areaName || undefined)
         .then((next) => {
           if (!active) return
           setQuote({ address, fee: next.fee, minimumOrder: next.minimumOrder })
@@ -223,7 +225,7 @@ export function CustomerCheckoutPage({
       active = false
       window.clearTimeout(timer)
     }
-  }, [fullAddress, needsArea, isDineIn, isPickup, onDeliveryQuote])
+  }, [fullAddress, areaName, needsArea, isDineIn, isPickup, onDeliveryQuote])
 
   // After a failed submit, take the person to the first field that needs attention.
   useEffect(() => {
@@ -272,6 +274,7 @@ export function CustomerCheckoutPage({
         phone: customer.phone.trim(),
         deliveryAddress: isDineIn ? `Table ${tableNumber || ""}` : isPickup ? "" : fullAddress,
       },
+      ...(!isDineIn && !isPickup && areaName ? { area: areaName } : {}),
       paymentMethod: selectedMethod,
       notes: orderNote.trim(),
       items,

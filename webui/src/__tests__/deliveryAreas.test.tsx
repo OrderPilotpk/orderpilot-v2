@@ -121,11 +121,29 @@ describe("Checkout: delivery area", () => {
     await act(async () => {
       await vi.advanceTimersByTimeAsync(600)
     })
-    expect(quote).toHaveBeenCalledWith("House 4, Street 10, Latifabad")
+    expect(quote).toHaveBeenCalledWith("House 4, Street 10, Latifabad", "Latifabad")
 
     fireEvent.click(screen.getByRole("button", { name: /Place Order/ }))
     expect(onOrder).toHaveBeenCalledTimes(1)
-    expect(onOrder.mock.calls[0][0]).toMatchObject({ customer: { deliveryAddress: "House 4, Street 10, Latifabad" }, deliveryFee: 150 })
+    expect(onOrder.mock.calls[0][0]).toMatchObject({ customer: { deliveryAddress: "House 4, Street 10, Latifabad" }, area: "Latifabad", deliveryFee: 150 })
+  })
+
+  it("quotes with the chosen area for a street that names another area, and quotes again when the area changes", async () => {
+    vi.useFakeTimers()
+    const quote = vi.fn().mockResolvedValue({ fee: 150, minimumOrder: null })
+    render(<CheckoutHarness onOrder={vi.fn()} quote={quote} />)
+    fireEvent.change(screen.getByLabelText("Delivery Address"), { target: { value: "Qasimabad Road" } })
+    fireEvent.change(screen.getByLabelText(/Delivery area/), { target: { value: "Latifabad" } })
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(600)
+    })
+    expect(quote).toHaveBeenLastCalledWith("Qasimabad Road, Latifabad", "Latifabad")
+
+    fireEvent.change(screen.getByLabelText(/Delivery area/), { target: { value: "Hirabad" } })
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(600)
+    })
+    expect(quote).toHaveBeenLastCalledWith("Qasimabad Road, Hirabad", "Hirabad")
   })
 
   it("will not place the order without an area, and says so next to the field", async () => {

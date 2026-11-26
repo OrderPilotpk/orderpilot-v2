@@ -909,6 +909,8 @@ function StoreApp() {
 
   async function handlePlaceOrder(orderData?: {
     customer?: { fullName: string; phone: string; deliveryAddress: string }
+    /** The delivery area picked in the checkout list. */
+    area?: string
     /** The method code the customer chose ("cod", "jazzcash", "easypaisa", "bank_transfer"). */
     paymentMethod?: string
     notes?: string
@@ -976,6 +978,7 @@ function StoreApp() {
         customer_name: orderData?.customer?.fullName?.trim() || undefined,
         customer_phone: orderData?.customer?.phone?.trim() || undefined,
         delivery_address: effectiveFulfillmentMode === "delivery" ? orderData?.customer?.deliveryAddress?.trim() || undefined : undefined,
+        ...(effectiveFulfillmentMode === "delivery" && orderData?.area ? { area: orderData.area } : {}),
         payment_method: paymentMethod, items: orderItems,
         ...(orderNote ? { notes: orderNote } : {}),
         idempotency_key: checkoutAttemptRef.current.idempotencyKey || undefined,
@@ -1357,7 +1360,7 @@ function StoreApp() {
               onMobileTabChange={(tab) => {
                 if (tab === "menu") navigate(withTenantQuery("/", searchParams))
               }}
-              onDeliveryQuote={(address) => fetchStorefrontDeliveryQuote(currentSlug, address)}
+              onDeliveryQuote={(address, area) => fetchStorefrontDeliveryQuote(currentSlug, address, area)}
               onPlaceOrder={handlePlaceOrder}
               tableNumber={tableNumber || undefined}
               tax={0}
