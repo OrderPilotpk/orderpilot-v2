@@ -140,8 +140,7 @@ describe('dish rows', () => {
     const catalog = mockCatalog();
     renderPage();
     const sw = screen.getByRole('switch', { name: 'Zinger Burger available to order' });
-    expect(sw.className).toMatch(/before:-inset-y-2\.5/); // 24px switch + 10px above and below = 44px tall
-    expect(sw.className).toMatch(/before:absolute/);
+    expect(sw.className).toMatch(/\bh-11\b/); // the control itself is 44px tall (the drawn track inside stays 24px)
     fireEvent.click(sw);
     expect(catalog.toggleAvailability).toHaveBeenCalledWith('i1', false);
     expect(screen.getByRole('switch', { name: 'Family Karahi available to order' }).getAttribute('aria-checked')).toBe('false');

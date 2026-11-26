@@ -19,7 +19,7 @@ import {
  * ranked lists for channels and dishes. A rate or comparison appears only when there is something real behind it.
  */
 export function RestaurantAnalytics() {
-  const { data, isLoading, error, refetch, filter } = useAnalytics(undefined, { pollingInterval: 30000 });
+  const { data, isLoading, error, refetch, filter, roleForbidden } = useAnalytics(undefined, { pollingInterval: 30000 });
 
   if (isLoading) {
     return (
@@ -30,7 +30,7 @@ export function RestaurantAnalytics() {
     );
   }
 
-  const isForbidden = Boolean(
+  const isForbidden = roleForbidden || Boolean(
     error &&
     ((error as any)?.status === 403 ||
      (error as any)?.response?.status === 403 ||
@@ -205,8 +205,8 @@ export function RestaurantAnalytics() {
                 <div className="h-2 bg-ink-subtle" style={{ width: `${share.staff}%` }} />
               </div>
               <dl className="mt-2 flex flex-wrap gap-x-6 gap-y-1 text-sm">
-                <div className="flex items-center gap-2"><span className="h-2.5 w-2.5 rounded-full bg-accent" aria-hidden="true" /><dt className="text-ink-muted">Assistant alone</dt><dd className="font-semibold tabular-nums text-ink">{share.assistant}%</dd></div>
-                <div className="flex items-center gap-2"><span className="h-2.5 w-2.5 rounded-full bg-ink-subtle" aria-hidden="true" /><dt className="text-ink-muted">Staff replied</dt><dd className="font-semibold tabular-nums text-ink">{share.staff}%</dd></div>
+                <div className="flex items-center gap-2"><dt className="flex items-center gap-2 text-ink-muted"><span className="h-2.5 w-2.5 rounded-full bg-accent" aria-hidden="true" />Assistant alone</dt><dd className="font-semibold tabular-nums text-ink">{share.assistant}%</dd></div>
+                <div className="flex items-center gap-2"><dt className="flex items-center gap-2 text-ink-muted"><span className="h-2.5 w-2.5 rounded-full bg-ink-subtle" aria-hidden="true" />Staff replied</dt><dd className="font-semibold tabular-nums text-ink">{share.staff}%</dd></div>
               </dl>
               {smallSampleNote(data.totalConversations) && (
                 <p className="mt-2 text-sm text-ink-muted" data-testid="analytics-small-sample">{smallSampleNote(data.totalConversations)}</p>
@@ -252,7 +252,7 @@ function Figure({ label, value, note, testId, lead = false }: { label: string; v
     <div className="min-w-0 px-0 py-3 first:pt-0 sm:px-6 sm:py-0 sm:first:pl-0 sm:last:pr-0">
       <dt className="text-sm text-ink-muted">{label}</dt>
       <dd className={cn('mt-1 font-bold tabular-nums text-ink', lead ? 'text-3xl' : 'text-2xl')} data-testid={testId}>{value}</dd>
-      {note && <p className="mt-1 text-sm text-ink-muted" data-testid={`${testId}-note`}>{note}</p>}
+      {note && <dd className="mt-1 text-sm text-ink-muted" data-testid={`${testId}-note`}>{note}</dd>}
     </div>
   );
 }

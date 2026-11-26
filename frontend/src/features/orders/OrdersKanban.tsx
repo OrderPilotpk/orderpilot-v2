@@ -650,7 +650,7 @@ export function OrdersKanban({
                           onClick={() => openOrderDetail(order.id)}
                           className="cursor-pointer"
                         >
-                          <OrderBoardCard order={order} {...cardProps(order)} />
+                          <OrderBoardCard order={order} onOpen={() => openOrderDetail(order.id)} {...cardProps(order)} />
                         </div>
                       ))}
 
@@ -959,7 +959,6 @@ function SortableOrderCard({
     order.paymentStatus !== 'verification_pending';
 
   const {
-    attributes,
     listeners,
     setNodeRef,
     transform,
@@ -990,7 +989,6 @@ function SortableOrderCard({
     <div
       ref={setNodeRef}
       style={style}
-      {...(isDraggable ? attributes : {})}
       {...(isDraggable ? listeners : {})}
       onClick={onClick}
       className={cn(
@@ -998,7 +996,9 @@ function SortableOrderCard({
         isDraggable ? 'cursor-grab active:cursor-grabbing' : 'cursor-pointer'
       )}
     >
-      <OrderBoardCard order={order} expanded={expanded} onToggleExpand={onToggleExpand} actions={actions} />
+      {/* The slip is a plain container with its own separate buttons. dnd-kit's "button" role and tab stop are left off the
+          container on purpose: a button must not contain other buttons. Dragging is by pointer; every action has a button. */}
+      <OrderBoardCard order={order} expanded={expanded} onToggleExpand={onToggleExpand} onOpen={onClick} actions={actions} />
     </div>
   );
 }

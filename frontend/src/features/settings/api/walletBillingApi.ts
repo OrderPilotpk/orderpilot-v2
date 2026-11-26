@@ -66,6 +66,9 @@ export interface SubmitWalletTopUpInput {
   notes?: string;
 }
 
+/** The largest single top-up the server accepts (PKR 1,000,000, in paisa). */
+export const TOPUP_MAX_MINOR = 100_000_000;
+
 /** The proof the backend accepts: one file of at most 10 MB, as an image or a PDF. */
 export const TOPUP_PROOF_MAX_BYTES = 10 * 1024 * 1024;
 export const TOPUP_PROOF_ACCEPT = 'image/jpeg,image/png,image/webp,application/pdf';

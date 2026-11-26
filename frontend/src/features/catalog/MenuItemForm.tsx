@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef, useId } from 'react';
+import { MAX_PRICE_MESSAGE, MAX_PRICE_PKR } from '../../lib/limits';
 import { toast } from 'sonner';
 import { useQueryClient } from '@tanstack/react-query';
 import { useCatalog } from '../../hooks/useCatalog';
@@ -233,6 +234,7 @@ export function MenuItemForm({ initialItem, isOpen, onClose }: MenuItemFormProps
     if (!categoryId) nextErrors.category = 'Choose a category, or add one first.';
     if (price === '' || Number.isNaN(Number(price))) nextErrors.price = 'Add the price in PKR.';
     else if (Number(price) < 0) nextErrors.price = 'The price cannot be negative.';
+    else if (Number(price) > MAX_PRICE_PKR) nextErrors.price = MAX_PRICE_MESSAGE;
     setFieldErrors(nextErrors);
     if (Object.keys(nextErrors).length > 0) {
       const first = nextErrors.name ? 'name' : nextErrors.category ? 'category' : 'price';
@@ -406,6 +408,7 @@ export function MenuItemForm({ initialItem, isOpen, onClose }: MenuItemFormProps
                   type="number"
                   inputMode="numeric"
                   min="0"
+                  max={MAX_PRICE_PKR}
                   value={price}
                   onChange={(e) => { setPrice(e.target.value ? Number(e.target.value) : ''); clearError('price'); }}
                   placeholder="850"
@@ -452,6 +455,8 @@ export function MenuItemForm({ initialItem, isOpen, onClose }: MenuItemFormProps
                           type="number"
                           inputMode="numeric"
                           placeholder="Price"
+                          min="0"
+                          max={MAX_PRICE_PKR}
                           aria-label={`Size ${idx + 1} price`}
                           value={v.price || ''}
                           onChange={(e) => {

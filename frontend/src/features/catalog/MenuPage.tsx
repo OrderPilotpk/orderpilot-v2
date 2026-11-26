@@ -10,6 +10,7 @@ import { AddOnsManagementModal } from './AddOnsManagementModal';
 import { SearchInput } from '../../components/shared/SearchInput';
 import { Button } from '../../components/ui/button';
 import { Switch } from '../../components/ui/switch';
+import { TouchCheckbox } from '../../components/ui/touch-checkbox';
 import { formatPKR, cn } from '../../lib/utils';
 import { DealsManagementSection } from './DealsManagementSection';
 import { Plus, Pencil, Trash2, Loader2, MoreHorizontal, AlertTriangle, FolderTree, ListPlus, Upload, FileText } from 'lucide-react';
@@ -469,12 +470,10 @@ export function MenuPage() {
           <div className="overflow-hidden rounded-xl border border-line bg-paper" data-testid="menu-list">
             {pageItems.length > 0 && (
               <div className="flex min-h-11 items-center gap-3 border-b border-line bg-counter px-4 text-sm text-ink-muted">
-                <label className="flex min-h-11 cursor-pointer items-center gap-3">
-                  <input
-                    type="checkbox"
+                <label className="flex min-h-11 cursor-pointer items-center gap-1">
+                  <TouchCheckbox
                     checked={allFilteredSelected}
                     onChange={toggleSelectAll}
-                    className="h-5 w-5 cursor-pointer rounded border-line-strong text-accent focus:ring-accent"
                     aria-label="Select all dishes on this page"
                   />
                   <span>Select all on this page</span>
@@ -545,16 +544,13 @@ export function MenuPage() {
                         isDeletingThis && 'pointer-events-none opacity-40'
                       )}
                     >
-                      <label className="-ml-2 -mt-2 flex h-11 w-11 cursor-pointer items-center justify-center sm:my-0">
-                        <input
-                          type="checkbox"
-                          checked={isSelected}
-                          onChange={() => toggleSelectItem(item.id)}
-                          disabled={isDeletingThis || isBulkDeleting}
-                          className="h-5 w-5 cursor-pointer rounded border-line-strong text-accent focus:ring-accent"
-                          aria-label={`Select ${item.name}`}
-                        />
-                      </label>
+                      <TouchCheckbox
+                        className="-ml-2 -mt-2 sm:my-0"
+                        checked={isSelected}
+                        onChange={() => toggleSelectItem(item.id)}
+                        disabled={isDeletingThis || isBulkDeleting}
+                        aria-label={`Select ${item.name}`}
+                      />
 
                       <div className="flex min-w-0 items-start gap-3">
                         {item.imageUrl && (
@@ -589,11 +585,11 @@ export function MenuPage() {
                             checked={item.isAvailable}
                             onCheckedChange={(checked) => toggleAvailability(item.id, checked)}
                             aria-label={`${item.name} available to order`}
-                            className="relative before:absolute before:-inset-x-0 before:-inset-y-2.5 before:content-['']"
+                            className="isolate h-11 border-0 bg-transparent data-[state=checked]:bg-transparent data-[state=unchecked]:bg-transparent before:hidden after:absolute after:-z-10 after:-inset-x-0 after:top-1/2 after:h-6 after:-translate-y-1/2 after:rounded-full after:transition-colors data-[state=checked]:after:bg-accent data-[state=unchecked]:after:bg-line-strong focus-visible:ring-0 focus-visible:after:ring-2 focus-visible:after:ring-accent focus-visible:after:ring-offset-2 after:content-['']"
                           />
                           <label
                             htmlFor={switchId}
-                            className={cn('w-16 cursor-pointer text-sm', item.isAvailable ? 'text-ink-muted' : 'font-semibold text-warning')}
+                            className={cn('flex min-h-11 w-16 cursor-pointer items-center text-sm', item.isAvailable ? 'text-ink-muted' : 'font-semibold text-warning')}
                           >
                             {item.isAvailable ? 'Available' : 'Sold out'}
                           </label>

@@ -37,7 +37,7 @@ function Figure({ label, value, note, testId, lead = false }: { label: string; v
     <div className="min-w-0 px-0 py-3 first:pt-0 sm:px-6 sm:py-0 sm:first:pl-0 sm:last:pr-0">
       <dt className="text-sm text-ink-muted">{label}</dt>
       <dd className={cn('mt-1 font-bold tabular-nums text-ink', lead ? 'text-3xl' : 'text-2xl')} data-testid={testId}>{value}</dd>
-      {note && <p className="mt-1 text-sm text-ink-muted" data-testid={`${testId}-note`}>{note}</p>}
+      {note && <dd className="mt-1 text-sm text-ink-muted" data-testid={`${testId}-note`}>{note}</dd>}
     </div>
   );
 }
@@ -52,10 +52,10 @@ export function RestaurantDashboard() {
   // Same query key and options as the alert strip, so the cache is shared and no extra request is made.
   const { orders, isLoading: ordersLoading, error: ordersError } = useOrders({ limit: 100, pollingInterval: 15000 });
   const { conversations: inboxConversations } = useInbox({ perPage: 50 });
-  const { data: analytics, isLoading: analyticsLoading, error: analyticsError, refetch: refetchAnalytics } = useAnalytics({ preset: 'today' }, { pollingInterval: 30000 });
+  const { data: analytics, isLoading: analyticsLoading, error: analyticsError, refetch: refetchAnalytics, roleForbidden } = useAnalytics({ preset: 'today' }, { pollingInterval: 30000 });
 
   // Staff roles cannot read analytics (403): the page then shows the operational counts only.
-  const isAnalyticsForbidden = Boolean(
+  const isAnalyticsForbidden = roleForbidden || Boolean(
     analyticsError &&
     ((analyticsError as any)?.status === 403 ||
       (analyticsError as any)?.response?.status === 403 ||

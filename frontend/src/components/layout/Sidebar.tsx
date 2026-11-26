@@ -31,6 +31,7 @@ import { getVerticalConfig } from '../../verticals/registry';
 import { cn } from '../../lib/utils';
 import { authApi } from '../../api/auth.api';
 import { PREMIUM_FEATURE_BY_PATH, premiumLockFor } from '../../lib/premiumAccess';
+import { roleLabel } from '../../lib/roleAccess';
 
 const iconMap: Record<string, any> = {
   LayoutDashboard,
@@ -53,7 +54,9 @@ const iconMap: Record<string, any> = {
 export function Sidebar() {
   const navigate = useNavigate();
   const location = useLocation();
-  const { currentWorkspace, currentUser, clearAuth } = useWorkspaceStore();
+  const { currentWorkspace, currentUser, clearAuth, businesses } = useWorkspaceStore();
+  // The role comes from the membership of the business that is open, so an operator never sees "Owner".
+  const openBusinessRole = businesses.find((b) => b.id === currentWorkspace.id)?.role;
   const { sidebarOpen, setSidebarOpen } = useUIStore();
   const config = getVerticalConfig(currentWorkspace.vertical);
 
@@ -453,7 +456,7 @@ export function Sidebar() {
                   {currentUser.name}
                 </p>
                 <p className="mt-0.5 truncate text-xs font-medium text-ink-muted leading-snug">
-                  {currentUser?.is_superadmin ? 'Superadmin • Online' : 'Owner • Online'}
+                  {roleLabel(openBusinessRole ?? currentUser?.role, Boolean(currentUser?.is_superadmin))} • Online
                 </p>
               </div>
             </div>

@@ -180,7 +180,18 @@ export function LoginPage() {
         </form>
       )}
 
-      <form onSubmit={handleSubmit(onSubmit)} className={challenge ? 'hidden' : 'space-y-5'} noValidate>
+      <form
+        onSubmit={(event) => {
+          // A new attempt starts clean: the banner from the last attempt must not sit next to this attempt's field messages.
+          setApiError(null);
+          setResendStatus('idle');
+          setResendMsg('');
+          return handleSubmit(onSubmit)(event);
+        }}
+        onChange={() => { if (apiError) setApiError(null); }}
+        className={challenge ? 'hidden' : 'space-y-5'}
+        noValidate
+      >
         <AuthField id="email" label="Email" error={errors.email?.message}>
           {(describedBy, invalid) => (
             <Input
