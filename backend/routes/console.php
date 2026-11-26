@@ -109,3 +109,11 @@ Schedule::command('bot:alert')
     ->withoutOverlapping(10)
     ->onOneServer()
     ->name('bot-alert');
+
+// FIN-002 / MON-004: re-derive every wallet from its ledger once a day and alert on any difference. Read-only.
+Schedule::command('wallet:verify-integrity')
+    ->dailyAt('04:00')
+    ->timezone(config('app.timezone'))
+    ->withoutOverlapping(60)
+    ->onOneServer()
+    ->name('wallet-integrity-verification');

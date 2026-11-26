@@ -27,6 +27,8 @@ class BusinessIncidentService
 
     public const KIND_WALLET_SETTLEMENT = 'wallet_settlement';
 
+    public const KIND_WALLET_INTEGRITY = 'wallet_integrity';
+
     /** Kinds that a successful bot answer proves are gone. */
     public const BOT_KINDS = [self::KIND_AI_ERROR, self::KIND_AI_QUOTA, self::KIND_JOB_FAILED];
 
@@ -39,6 +41,7 @@ class BusinessIncidentService
         self::KIND_AI_DISABLED => 'The bot is switched off or not set up',
         self::KIND_JOB_FAILED => 'A customer message could not be processed',
         self::KIND_WALLET_SETTLEMENT => 'An order commission could not be collected from the wallet',
+        self::KIND_WALLET_INTEGRITY => 'The wallet balance does not match its ledger',
     ];
 
     public static function title(string $kind): string
