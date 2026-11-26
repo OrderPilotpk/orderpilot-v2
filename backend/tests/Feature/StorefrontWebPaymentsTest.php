@@ -299,8 +299,37 @@ class StorefrontWebPaymentsTest extends TestCase
     {
         $route = Route::getRoutes()->match(\Illuminate\Http\Request::create('/api/v1/storefront/orders/'.\Illuminate\Support\Str::uuid().'/payment-receipt', 'POST'));
         $middleware = $route->gatherMiddleware();
-        $this->assertContains('throttle:10,1', $middleware);
+        $this->assertContains('throttle:payment-receipt', $middleware);
+        $this->assertContains('throttle:payment-receipt-ip', $middleware);
         $this->assertNotContains('auth:sanctum', $middleware);
+    }
+
+    public function test_one_address_has_a_higher_ceiling_across_many_orders(): void
+    {
+        $server = ['REMOTE_ADDR' => '198.51.100.30'];
+        for ($i = 0; $i < 60; $i++) {
+            $this->withServerVariables($server)->post('/api/v1/storefront/orders/'.\Illuminate\Support\Str::uuid().'/payment-receipt', [], ['Accept' => 'application/json'])
+                ->assertStatus(404);
+        }
+        $this->withServerVariables($server)->post('/api/v1/storefront/orders/'.\Illuminate\Support\Str::uuid().'/payment-receipt', [], ['Accept' => 'application/json'])
+            ->assertStatus(429);
+    }
+
+    public function test_two_orders_on_one_address_each_get_their_own_ten_uploads_and_the_eleventh_on_one_order_is_refused(): void
+    {
+        [$idA, $tokenA] = $this->placeOnline('jazzcash');
+        [$idB, $tokenB] = $this->placeOnline('jazzcash');
+        $server = ['REMOTE_ADDR' => '198.51.100.20'];
+
+        for ($i = 0; $i < 10; $i++) {
+            $this->withServerVariables($server)->post("/api/v1/storefront/orders/{$idA}/payment-receipt", [], ['X-Order-Tracking-Token' => $tokenA, 'Accept' => 'application/json'])
+                ->assertStatus(422); // no file: refused by validation, but it counts
+        }
+        $this->withServerVariables($server)->post("/api/v1/storefront/orders/{$idA}/payment-receipt", [], ['X-Order-Tracking-Token' => $tokenA, 'Accept' => 'application/json'])
+            ->assertStatus(429);
+        // The second customer on the same address is not blocked.
+        $this->withServerVariables($server)->post("/api/v1/storefront/orders/{$idB}/payment-receipt", [], ['X-Order-Tracking-Token' => $tokenB, 'Accept' => 'application/json'])
+            ->assertStatus(422);
     }
 
     public function test_full_flow_upload_verify_then_the_order_can_advance(): void

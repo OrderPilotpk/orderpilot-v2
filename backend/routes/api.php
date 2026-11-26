@@ -109,7 +109,7 @@ Route::prefix('v1')->group(function () {
             ->middleware(ThrottlePublicOrderTracking::class);
         // The customer sends the payment receipt for their own web order (authorised by the order's tracking token).
         Route::post('orders/{orderId}/payment-receipt', [StorefrontController::class, 'submitPaymentReceipt'])
-            ->middleware('throttle:10,1');
+            ->middleware(['throttle:payment-receipt', 'throttle:payment-receipt-ip']);
     });
 
     // Authenticated Routes

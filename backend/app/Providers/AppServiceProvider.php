@@ -119,6 +119,16 @@ class AppServiceProvider extends ServiceProvider
                 : \Illuminate\Cache\RateLimiting\Limit::perMinute(1200)->by('ip:'.$request->ip());
         });
 
+        // Payment screenshot uploads on the public storefront. Customers on one restaurant wifi share an IP address, so the main limit
+        // counts per order AND address (10 a minute: enough for retries of one screenshot), with a higher per-address ceiling
+        // (60 a minute) that still stops a script spraying many order ids.
+        \Illuminate\Support\Facades\RateLimiter::for('payment-receipt', function (\Illuminate\Http\Request $request) {
+            return \Illuminate\Cache\RateLimiting\Limit::perMinute(10)->by('receipt:'.(string) $request->route('orderId').'|'.$request->ip());
+        });
+        \Illuminate\Support\Facades\RateLimiter::for('payment-receipt-ip', function (\Illuminate\Http\Request $request) {
+            return \Illuminate\Cache\RateLimiting\Limit::perMinute(60)->by('receipt-ip:'.$request->ip());
+        });
+
         if (str_starts_with((string) config('app.url'), 'https://') || app()->environment('production', 'staging')) {
             \Illuminate\Support\Facades\URL::forceScheme('https');
         }
