@@ -210,8 +210,10 @@ class RestaurantOrderReceiptAccessTest extends TestCase
         $response->assertOk();
         $this->assertSame(self::JPEG, $response->getContent());
         $this->assertSame('image/jpeg', $response->headers->get('Content-Type'));
-        $this->assertSame('inline', $response->headers->get('Content-Disposition'));
+        $this->assertSame('inline; filename="receipt-OP-RECEIPT-S3-jpg.jpg"', $response->headers->get('Content-Disposition'));
         $this->assertSame('nosniff', $response->headers->get('X-Content-Type-Options'));
+        $this->assertStringContainsString('no-store', (string) $response->headers->get('Cache-Control'));
+        $this->assertStringNotContainsString('public', (string) $response->headers->get('Cache-Control'));
         $this->assertStringNotContainsString('payment_receipts', $response->getContent().json_encode($response->headers->all()), 'No storage path or URL is exposed.');
     }
 
@@ -260,6 +262,17 @@ class RestaurantOrderReceiptAccessTest extends TestCase
 
         $this->assertInstanceOf(BinaryFileResponse::class, $response->baseResponse);
         $this->assertSame(realpath(storage_path('app/private/payment_receipts/receipt_test.jpg')), $response->baseResponse->getFile()->getRealPath());
-        $this->assertSame('inline', $response->headers->get('Content-Disposition'));
+        // The fixture bytes are not a receipt type at all: they are a download of an opaque file, never rendered inline.
+        $this->assertSame('attachment; filename="receipt-OP-RECEIPT-1"', $response->headers->get('Content-Disposition'));
+        $this->assertSame('application/octet-stream', $response->headers->get('Content-Type'));
+        $this->assertSame('nosniff', $response->headers->get('X-Content-Type-Options'));
+        $this->assertStringContainsString('no-store', (string) $response->headers->get('Cache-Control'));
+        $this->assertStringNotContainsString('public', (string) $response->headers->get('Cache-Control'));
+
+        // A real JPEG on the same path is shown inline with its detected type.
+        file_put_contents(storage_path('app/private/payment_receipts/receipt_test.jpg'), self::JPEG);
+        $jpeg = $this->getReceipt($this->owner, $this->orderWithReceipt)->assertOk();
+        $this->assertSame('image/jpeg', $jpeg->headers->get('Content-Type'));
+        $this->assertSame('inline; filename="receipt-OP-RECEIPT-1.jpg"', $jpeg->headers->get('Content-Disposition'));
     }
 }

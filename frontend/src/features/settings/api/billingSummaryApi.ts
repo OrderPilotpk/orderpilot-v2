@@ -44,12 +44,23 @@ export interface CommissionTerms {
   maximum_fee_minor: number | null;
   eligible_value_components: string[];
   billable_sources: string[];
+  billable_channels?: { key: string; label: string }[];
+  free_channels?: { key: string; label: string }[];
+  channels_sentence?: string;
+  discount_basis?: 'after_discount' | 'before_discount';
+  discount_basis_sentence?: string;
   source: string;
   effective_from: string | null;
   effective_until: string | null;
 }
 
+/** One selling channel as the server reports it. `open` is false only for a charged channel whose wallet cannot cover an order. */
+export interface CommissionChannel { key: string; label: string; charged: boolean; open: boolean; reason?: string }
+
 export interface CommissionSnapshot {
+  channels?: CommissionChannel[];
+  /** ISO time from which `channels` applies: the end of the free trial while it runs, otherwise null (it applies now). */
+  channels_apply_from?: string | null;
   /** Null when the terms cannot be read (never guessed). */
   current: CommissionTerms | null;
   after_trial: CommissionTerms | null;

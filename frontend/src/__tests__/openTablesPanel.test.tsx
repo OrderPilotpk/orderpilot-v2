@@ -5,6 +5,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { OpenTablesPanel } from '../features/orders/OpenTablesPanel';
 import { TableBillDialog, blockerCopy } from '../features/orders/TableBillDialog';
 import { tableBillsApi, type OpenTableSession } from '../api/tableRequests.api';
+import { ApiError } from '../api/http';
+import { toast } from 'sonner';
 
 vi.mock('../api/tableRequests.api', () => ({
   tableBillsApi: { listOpen: vi.fn(), get: vi.fn(), settleAndClose: vi.fn() },
@@ -139,6 +141,20 @@ describe('blocker copy', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Collect Payment & Close Table' }));
     expect(await screen.findByText('Collect Rs. 1,000 and close Table 5?')).toBeTruthy();
     expect(screen.getByText(/Unpaid orders will be marked paid and served orders completed/)).toBeTruthy();
+  });
+
+  it('a blocked close shows the server plain sentence in the error toast, never JSON or a code', async () => {
+    api.get.mockResolvedValue({
+      sessionId: 's', tableNumber: '4', status: 'active', tableTotal: 1000, amountPaid: 0, amountDue: 1000,
+      canSettleAndClose: true, blockers: [], orders: [],
+    });
+    api.settleAndClose.mockRejectedValue(new ApiError('Table 4 cannot be closed yet: OP-0007 is still preparing.', 422, 'TABLE_SETTLEMENT_BLOCKED', { blockers: [{ code: 'ORDER_STILL_PREPARING', orderNumber: 'OP-0007' }] }));
+    renderWithQuery(<TableBillDialog sessionId="s" open onClose={() => {}} />);
+    await waitFor(() => expect((screen.getByRole('button', { name: 'Collect Payment & Close Table' }) as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(screen.getByRole('button', { name: 'Collect Payment & Close Table' }));
+    expect(await screen.findByText('Collect Rs. 1,000 and close Table 4?')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Collect Payment & Close Table' }));
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith('Table 4 cannot be closed yet: OP-0007 is still preparing.'));
   });
 });
 

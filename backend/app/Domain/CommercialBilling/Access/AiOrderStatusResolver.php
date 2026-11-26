@@ -3,6 +3,7 @@
 namespace App\Domain\CommercialBilling\Access;
 
 use App\Domain\CommercialBilling\Entitlements\EntitlementResolver;
+use App\Domain\CommercialBilling\Payg\PaygChannels;
 use App\Models\Business;
 
 /**
@@ -47,7 +48,7 @@ final class AiOrderStatusResolver
         if (! $business->aiRequestedActive()) {
             return ['enabled' => false, 'reason_code' => self::REASON_REQUESTED_DISABLED, 'top_up_resolves' => false];
         }
-        if ($payg && $business->isTrialExpired()) {
+        if ($payg && $business->isTrialExpired() && $this->access->isChannelCharged($business, PaygChannels::WHATSAPP)) {
             if ($this->access->admissionFloorMinor($business) === null) {
                 return ['enabled' => false, 'reason_code' => BusinessAccessPolicy::REASON_PRICING_UNAVAILABLE, 'top_up_resolves' => false];
             }

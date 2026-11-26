@@ -95,7 +95,7 @@ export function OrderBoardCard({
 }) {
   const badge = paymentBadgeFor(order);
   const payTone = PAYMENT_TEXT[badge.tone];
-  const hasReceipt = Boolean(order.paymentReceiptPath);
+  const hasReceipt = Boolean(order.hasPaymentReceipt);
   const next = nextBoardAction(order);
   const busy = Boolean(actions.busy);
   const canVerify = order.paymentStatus === 'verification_pending' && order.status !== 'cancelled' && order.status !== 'completed';

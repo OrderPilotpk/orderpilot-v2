@@ -197,7 +197,9 @@ export interface Order {
   total: number;
   paymentMethod: 'cod' | 'bank_transfer' | 'jazzcash' | 'easypaisa' | string;
   paymentStatus: PaymentStatus;
-  paymentReceiptPath?: string | null;
+  /** Whether a payment receipt is on file. The internal storage path is never sent; the file is fetched through the authenticated receipt URL. */
+  hasPaymentReceipt?: boolean;
+  paymentReceiptKind?: 'pdf' | 'image' | null;
   paymentReference?: string | null;
   paymentVerifiedAt?: string | null;
   paymentVerifiedBy?: string | null;

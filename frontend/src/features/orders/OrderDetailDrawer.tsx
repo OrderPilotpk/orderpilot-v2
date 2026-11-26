@@ -100,7 +100,7 @@ export function OrderDetailDrawer() {
     let active = true;
     let urlToRevoke: string | null = null;
 
-    if (order?.id && order?.paymentReceiptPath) {
+    if (order?.id && order?.hasPaymentReceipt) {
       setReceiptLoading(true);
       setReceiptError(false);
       ordersApi.getReceiptBlob(order.id)
@@ -128,12 +128,12 @@ export function OrderDetailDrawer() {
         URL.revokeObjectURL(urlToRevoke);
       }
     };
-  }, [order?.id, order?.paymentReceiptPath]);
+  }, [order?.id, order?.hasPaymentReceipt]);
 
   if (!order) return null;
 
-  const hasReceipt = Boolean(order.paymentReceiptPath);
-  const isPdfReceipt = Boolean(order.paymentReceiptPath?.toLowerCase().endsWith('.pdf'));
+  const hasReceipt = Boolean(order.hasPaymentReceipt);
+  const isPdfReceipt = order.paymentReceiptKind === 'pdf';
   const isReceiptRelevant = order.paymentMethod !== 'cod' && order.paymentMethod !== 'cash';
 
   const actions = getOrderActions(order, { role: userRole });

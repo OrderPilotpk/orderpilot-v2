@@ -3,6 +3,7 @@
 namespace App\Domain\CommercialBilling;
 
 use App\Domain\Agent\BusinessIncidentService;
+use App\Domain\CommercialBilling\Payg\PaygChannelPolicy;
 use App\Domain\CommercialBilling\Wallet\WalletOrderLifecycle;
 use App\Models\OrderBillingEntry;
 use App\Models\RestaurantOrder;
@@ -19,6 +20,7 @@ final class CommercialOrderBillingService
         private readonly OrderFinancialReconciliationService $reconciliation,
         private readonly BillingModeService $modes,
         private readonly WalletOrderLifecycle $wallet,
+        private readonly PaygChannelPolicy $channels,
     ) {}
 
     public function process(string $orderId): ?OrderBillingEntry
@@ -112,15 +114,18 @@ final class CommercialOrderBillingService
                 $entryData['finalized_at'] = now();
 
                 if ($this->modes->isPrepaid((string) $order->business_id)) {
-                    if (($source['source'] ?? null) !== CommercialSourceNormalizer::WHATSAPP_AI) {
-                        // QR, web and manual orders are free under PAYG at launch: never taken from the wallet, never put on a statement.
+                    $hasHold = $this->wallet->hasHold($order);
+                    if (! $hasHold && (($source['source'] ?? null) !== CommercialSourceNormalizer::WHATSAPP_AI || ! $this->channels->chargedWhenAccepted($order))) {
+                        // An order that never held wallet funds was not charged when it was accepted: its channel was free then (web and
+                        // dine-in are held at acceptance only when the SuperAdmin charges them; manual orders never are). It is never
+                        // taken from the wallet and never put on a statement, and switching a channel on later does not charge it.
                         $entryData['billing_status'] = OrderBillingEntry::STATUS_EXCLUDED;
                         $entryData['fee_amount_minor'] = 0;
                         $entryData['exclusion_reason'] = 'prepaid_source_free';
                     } elseif (! $this->wallet->activeHold($order)) {
                         // A prepaid WhatsApp AI order whose commission was never held (or whose hold is already closed) must not quietly
                         // become free: it waits for review.
-                        $hadHold = $this->wallet->hasHold($order);
+                        $hadHold = $hasHold;
                         $entryData['billing_status'] = OrderBillingEntry::STATUS_PENDING;
                         $entryData['fee_amount_minor'] = 0;
                         $entryData['exclusion_reason'] = $hadHold ? 'wallet_hold_closed' : 'wallet_hold_missing';

@@ -166,7 +166,7 @@ export function OrdersTable({ searchQuery = '', statusFilter = 'all', sourceFilt
 
               <TableCell>
                 <span className="block text-sm text-ink">{paymentMethodLabel(order)}</span>
-                <span className="block text-xs text-ink-muted">{paymentBadgeFor(order).label}{order.paymentReceiptPath ? ' · receipt attached' : ''}</span>
+                <span className="block text-xs text-ink-muted">{paymentBadgeFor(order).label}{order.hasPaymentReceipt ? ' · receipt attached' : ''}</span>
               </TableCell>
 
               <TableCell><StatusLabel status={order.status} fulfillmentType={order.fulfillmentType} /></TableCell>

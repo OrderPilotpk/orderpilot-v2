@@ -148,28 +148,38 @@ class RestaurantOrderController extends Controller
         }
 
         $storage = app(PaymentReceiptStorageService::class);
-        $fullPath = $storage->resolveReceiptPath($order->payment_receipt_path);
+        // The type is what the file really is (its signature), never what its name or upload claimed. Only the receipt types are
+        // shown inline; anything else is a download. The proof is private: never cached by a shared cache or the browser.
+        $headersFor = function (string $head) use ($storage, $order): array {
+            $detected = $storage->detectMimeFromSignature($head);
+            $extensions = ['application/pdf' => 'pdf', 'image/jpeg' => 'jpg', 'image/png' => 'png', 'image/webp' => 'webp'];
+            $known = $detected !== null && isset($extensions[$detected]);
+            $name = 'receipt-'.(preg_replace('/[^A-Za-z0-9_-]/', '', (string) $order->order_number) ?: 'order').($known ? '.'.$extensions[$detected] : '');
 
-        if (! $fullPath || ! file_exists($fullPath)) {
-            // Receipts stored by a queue worker live on the durable disk (S3 on staging).
-            $bytes = $storage->readBytes($order->payment_receipt_path);
-            if ($bytes === null) {
-                return ApiResponse::error('RECEIPT_NOT_FOUND', 'Payment receipt file not found.', 404);
-            }
-
-            return response($bytes, 200, [
-                'Content-Type' => $storage->detectMimeFromSignature($bytes) ?: 'application/octet-stream',
-                'Content-Disposition' => 'inline',
+            return [
+                'Content-Type' => $known ? $detected : 'application/octet-stream',
+                'Content-Disposition' => ($known ? 'inline' : 'attachment').'; filename="'.$name.'"',
                 'X-Content-Type-Options' => 'nosniff',
-            ]);
+                'Cache-Control' => 'private, no-store',
+            ];
+        };
+
+        $fullPath = $storage->resolveReceiptPath($order->payment_receipt_path);
+        if ($fullPath && file_exists($fullPath)) {
+            $head = (string) @file_get_contents($fullPath, false, null, 0, 64);
+            $file = response()->file($fullPath, $headersFor($head));
+            $file->headers->set('Cache-Control', 'private, no-store'); // a file response is public by default
+
+            return $file;
         }
 
-        $mimeType = mime_content_type($fullPath) ?: 'application/octet-stream';
+        // Receipts stored by a queue worker live on the durable disk (S3 on staging).
+        $bytes = $storage->readBytes($order->payment_receipt_path);
+        if ($bytes === null) {
+            return ApiResponse::error('RECEIPT_NOT_FOUND', 'Payment receipt file not found.', 404);
+        }
 
-        return response()->file($fullPath, [
-            'Content-Type' => $mimeType,
-            'Content-Disposition' => 'inline',
-        ]);
+        return response($bytes, 200, $headersFor($bytes));
     }
 
     /**
@@ -740,7 +750,9 @@ class RestaurantOrderController extends Controller
             'total' => (float) $order->total,
             'paymentMethod' => $order->payment_method,
             'paymentStatus' => $order->payment_status ?? 'pending',
-            'paymentReceiptPath' => $order->payment_receipt_path,
+            // The internal storage path is never exposed: only whether a receipt exists, its kind and the authenticated URL.
+            'hasPaymentReceipt' => ! empty($order->payment_receipt_path),
+            'paymentReceiptKind' => empty($order->payment_receipt_path) ? null : (str_ends_with(strtolower((string) $order->payment_receipt_path), '.pdf') ? 'pdf' : 'image'),
             'paymentReceiptUrl' => $order->payment_receipt_path ? "/api/v1/restaurant/orders/{$order->id}/receipt" : null,
             'paymentReference' => $order->payment_reference,
             'paymentVerifiedAt' => $order->payment_verified_at ? $order->payment_verified_at->toISOString() : null,

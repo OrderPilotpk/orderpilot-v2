@@ -8,7 +8,7 @@ import { Button } from '../../../components/ui/button';
 import { Card } from '../../../components/ui/card';
 import { formatPkrMinor, walletBillingApi } from '../api/walletBillingApi';
 import { AccountAlerts, ChargesSection, TrialCard, billingSummaryKey, useBillingSnapshot, type BillingSection } from './PaygBillingOverview';
-import { aiOrdersView } from '../../../lib/billingDisplay';
+import { aiOrdersView, chargesOtherChannels } from '../../../lib/billingDisplay';
 import { BillingTransactions } from './BillingTransactions';
 import { BillingWhatsAppUsage } from './BillingWhatsAppUsage';
 import { BillingPremiumFeatures } from './BillingPremiumFeatures';
@@ -163,7 +163,7 @@ export function WalletBillingSettings() {
     ? 'Nothing is available to use.'
     : trialActive ? 'Saved for after your free trial.'
       : ai?.topUp ? 'Not enough to cover a new order commission.'
-        : 'Available for WhatsApp AI order commissions.';
+        : snapshot && chargesOtherChannels(snapshot) ? 'Available for order commissions.' : 'Available for WhatsApp AI order commissions.';
 
   return (
     <div className="space-y-5" data-testid="wallet-billing" data-view="overview">
@@ -242,7 +242,7 @@ export function WalletBillingSettings() {
         <div className="lg:col-span-5 lg:row-start-1"><TrialCard /></div>
         {/* Second row: each card keeps its own natural height (self-start), so opening "How charges work" never stretches Recent activity. */}
         {/* Charges */}
-        <div className="lg:col-span-5 lg:col-start-8 lg:row-start-2 lg:self-start"><ChargesSection /></div>
+        <div className="lg:col-span-5 lg:col-start-8 lg:row-start-2 lg:self-start"><ChargesSection onAddFunds={canSubmit && canTopUp ? openTopUp : undefined} /></div>
         {/* Recent activity */}
         <div className="lg:col-span-7 lg:col-start-1 lg:row-start-2 lg:self-start"><RecentActivity onViewAll={() => goTo('transactions')} /></div>
       </div>

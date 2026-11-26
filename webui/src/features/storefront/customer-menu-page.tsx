@@ -431,9 +431,12 @@ function CartSummary({
  * The wide banner at the top: the restaurant's cover and the photos of its dishes, sliding one after another. It stops
  * while a finger or the pointer is on it, and does not move at all for people who asked their device for less motion.
  */
-function CoverCarousel({ slides }: { slides: string[] }) {
+function CoverCarousel({ slides: allSlides }: { slides: string[] }) {
   const [index, setIndex] = useState(0)
   const [paused, setPaused] = useState(false)
+  // A photo that fails to load is dropped, so the browser's broken-image icon never shows; with none left the tinted band stays.
+  const [failed, setFailed] = useState<string[]>([])
+  const slides = allSlides.filter((url) => !failed.includes(url))
   const count = slides.length
   const current = count ? index % count : 0
 
@@ -459,7 +462,7 @@ function CoverCarousel({ slides }: { slides: string[] }) {
         <div className="flex size-full transition-transform duration-700 ease-out" style={{ transform: `translateX(-${current * 100}%)` }}>
           {slides.map((url) => (
             <div className="size-full shrink-0 basis-full" key={url}>
-              <img alt="" className="size-full object-cover" draggable={false} src={url} />
+              <img alt="" className="size-full object-cover" draggable={false} onError={() => setFailed((value) => (value.includes(url) ? value : [...value, url]))} src={url} />
             </div>
           ))}
         </div>

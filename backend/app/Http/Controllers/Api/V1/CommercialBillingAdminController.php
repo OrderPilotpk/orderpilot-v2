@@ -24,6 +24,7 @@ use App\Domain\CommercialBilling\CommercialStatementPdfDownloadService;
 use App\Domain\CommercialBilling\CommercialStatementService;
 use App\Domain\CommercialBilling\Payg\PaygPricingImpactException;
 use App\Domain\CommercialBilling\Payg\PaygPricingResolver;
+use App\Domain\CommercialBilling\Payg\PaygChannels;
 use App\Domain\CommercialBilling\Payg\PaygPricingSettingsService;
 use App\Domain\CommercialBilling\Wallet\CommissionRefundException;
 use App\Domain\CommercialBilling\Wallet\CommissionRefundService;
@@ -455,6 +456,11 @@ final class CommercialBillingAdminController
             'max_fee_minor' => ['present', 'nullable', 'integer', 'min:1', 'max:'.PaygPricingSettingsService::MAX_FEE_MINOR_LIMIT],
             'minimum_topup_minor' => ['required', 'integer', 'min:'.PaygPricingSettingsService::MIN_TOPUP_MINOR_LOW, 'max:'.PaygPricingSettingsService::MIN_TOPUP_MINOR_HIGH],
             'effective_from' => ['nullable', 'date'],
+            // Which channels are charged commission and on what price. Left out, the terms in force keep theirs. An empty list
+            // is valid: no channel is charged.
+            'billable_channels' => ['sometimes', 'array'],
+            'billable_channels.*' => ['string', 'distinct', 'in:'.implode(',', PaygChannels::keys())],
+            'discount_basis' => ['sometimes', 'string', 'in:'.implode(',', PaygChannels::DISCOUNT_BASES)],
             // Required only when the change would move existing restaurants to another basis or remove their cap: the number
             // of affected restaurants the SuperAdmin was shown (preview / the 409 below). Any other number is refused.
             'confirmed_affected_restaurants' => ['nullable', 'integer', 'min:0'],
@@ -462,7 +468,8 @@ final class CommercialBillingAdminController
 
         try {
             $this->paygPricing->update(
-                ['commission_basis_points' => $data['commission_basis_points'], 'max_fee_minor' => $data['max_fee_minor'], 'minimum_topup_minor' => $data['minimum_topup_minor']],
+                ['commission_basis_points' => $data['commission_basis_points'], 'max_fee_minor' => $data['max_fee_minor'], 'minimum_topup_minor' => $data['minimum_topup_minor']]
+                    + array_intersect_key($data, ['billable_channels' => 1, 'discount_basis' => 1]),
                 $data['reason'],
                 (string) $request->user()->id,
                 ! empty($data['effective_from']) ? Carbon::parse($data['effective_from']) : null,
@@ -471,10 +478,29 @@ final class CommercialBillingAdminController
 
             return ApiResponse::success($this->paygPricing->view());
         } catch (PaygPricingImpactException $exception) {
-            return ApiResponse::error('PAYG_PRICING_IMPACT_CONFIRMATION_REQUIRED', $exception->getMessage(), 409, ['impact' => $exception->impact]);
+            [, $message] = $this->splitServiceMessage($exception->getMessage());
+
+            return ApiResponse::error('PAYG_PRICING_IMPACT_CONFIRMATION_REQUIRED', $message, 409, ['impact' => $exception->impact]);
         } catch (InvalidArgumentException|CommercialAccountingException $exception) {
-            return response()->json(['message' => $exception->getMessage()], 422);
+            [$code, $message] = $this->splitServiceMessage($exception->getMessage(), 'PAYG_PRICING_INVALID');
+
+            return ApiResponse::error($code, $message, 422);
         }
+    }
+
+    /**
+     * Services report "CODE: plain sentence". The API returns the code and the sentence separately (standard error envelope),
+     * so the raw code never reaches a person.
+     *
+     * @return array{0: string, 1: string}
+     */
+    private function splitServiceMessage(string $raw, string $fallbackCode = 'REQUEST_FAILED'): array
+    {
+        if (preg_match('/^([A-Z][A-Z0-9_]{2,}):\s*(.+)$/s', $raw, $m) === 1) {
+            return [$m[1], trim($m[2])];
+        }
+
+        return [$fallbackCode, trim($raw)];
     }
 
     /**
@@ -505,11 +531,20 @@ final class CommercialBillingAdminController
         $data = $request->validate([
             'max_fee_minor' => ['present', 'nullable', 'integer', 'min:1', 'max:'.PaygPricingSettingsService::MAX_FEE_MINOR_LIMIT],
             'effective_from' => ['nullable', 'date'],
+            'billable_channels' => ['sometimes', 'array'],
+            'billable_channels.*' => ['string', 'distinct', 'in:'.implode(',', PaygChannels::keys())],
+            'discount_basis' => ['sometimes', 'string', 'in:'.implode(',', PaygChannels::DISCOUNT_BASES)],
         ]);
 
-        return ApiResponse::success($this->paygPricing->previewImpact(
-            ['max_fee_minor' => $data['max_fee_minor']], ! empty($data['effective_from']) ? Carbon::parse($data['effective_from']) : null,
-        ));
+        try {
+            return ApiResponse::success($this->paygPricing->previewImpact(
+                ['max_fee_minor' => $data['max_fee_minor']] + array_intersect_key($data, ['billable_channels' => 1, 'discount_basis' => 1]), ! empty($data['effective_from']) ? Carbon::parse($data['effective_from']) : null,
+            ));
+        } catch (InvalidArgumentException|CommercialAccountingException $exception) {
+            [$code, $message] = $this->splitServiceMessage($exception->getMessage(), 'PAYG_PRICING_INVALID');
+
+            return ApiResponse::error($code, $message, 422);
+        }
     }
 
     public function receivingAccounts(): JsonResponse

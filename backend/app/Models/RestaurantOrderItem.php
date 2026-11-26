@@ -17,6 +17,7 @@ class RestaurantOrderItem extends Model
         'menu_deal_id',
         'item_name_snapshot',
         'unit_price',
+        'list_price',
         'quantity',
         'variant_name_snapshot',
         'variant_price_adjustment',
@@ -28,6 +29,7 @@ class RestaurantOrderItem extends Model
 
     protected $casts = [
         'unit_price' => 'float',
+        'list_price' => 'float',
         'quantity' => 'integer',
         'variant_price_adjustment' => 'float',
         'add_ons_snapshot' => 'array',

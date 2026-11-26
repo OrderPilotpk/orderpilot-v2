@@ -8,6 +8,7 @@ use App\Domain\CommercialBilling\BillingModeService;
 use App\Domain\CommercialBilling\CommercialOrderRestrictedException;
 use App\Domain\CommercialBilling\CommercialPricingProvisioner;
 use App\Domain\CommercialBilling\CommercialPricingVersionService;
+use App\Domain\CommercialBilling\Payg\PaygChannels;
 use App\Domain\CommercialBilling\Payg\PaygPricingResolver;
 use App\Domain\CommercialBilling\Payg\PaygPricingSettingsService;
 use App\Domain\CommercialBilling\Wallet\CommissionRefundService;
@@ -240,7 +241,7 @@ class CommissionAdmissionRefundTest extends TestCase
             $this->assertSame(0, (int) OrderBillingEntry::withoutGlobalScopes()->where('restaurant_order_id', $order->id)->value('fee_amount_minor'), $source);
         }
         $this->assertSame(['balance_minor' => 50_000, 'reserved_minor' => 0], $this->pick($business));
-        $this->assertSame(['whatsapp_ai'], PaygPricingSettingsService::BILLABLE_SOURCES);
+        $this->assertSame(['whatsapp_ai'], PaygChannels::DEFAULT_BILLABLE);
     }
 
     // ---- D6: SuperAdmin full commission refund -------------------------------------------------------------------
@@ -488,7 +489,9 @@ class CommissionAdmissionRefundTest extends TestCase
     {
         $this->savePayg(['commission_basis_points' => 450, 'max_fee_minor' => null, 'minimum_topup_minor' => 50_000])->assertOk();
         // Saving exactly the built-in terms again is refused as unchanged (422), never silently re-saved.
-        $this->assertStringContainsString('PAYG_PRICING_UNCHANGED', $this->savePayg(['commission_basis_points' => 450, 'max_fee_minor' => null, 'minimum_topup_minor' => 50_000])->assertStatus(422)->json('message'));
+        $unchanged = $this->savePayg(['commission_basis_points' => 450, 'max_fee_minor' => null, 'minimum_topup_minor' => 50_000])->assertStatus(422);
+        $this->assertSame('PAYG_PRICING_UNCHANGED', $unchanged->json('error.code'));
+        $this->assertStringNotContainsString('PAYG_PRICING_UNCHANGED', (string) $unchanged->json('error.message'));
     }
 
     private function chargeOrderIn(Business $business, string $items): RestaurantOrder

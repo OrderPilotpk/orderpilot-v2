@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api\V1;
 
+use App\Domain\Restaurant\Exceptions\TableSettlementBlockedException;
 use App\Domain\MultiTenancy\CurrentBusinessResolver;
 use App\Domain\Restaurant\Services\RestaurantTableSettlementService;
 use App\Http\Controllers\Controller;
@@ -30,6 +31,8 @@ class RestaurantTableSettlementController extends Controller
     {
         try {
             return ApiResponse::success(app(RestaurantTableSettlementService::class)->settleAndClose($this->findSession($request, $session), $request->user()));
+        } catch (TableSettlementBlockedException $exception) {
+            return ApiResponse::error('TABLE_SETTLEMENT_BLOCKED', $exception->getMessage(), 422, ['blockers' => $exception->blockers]);
         } catch (InvalidArgumentException $exception) {
             [$code, $message] = array_pad(explode(': ', $exception->getMessage(), 2), 2, null);
             return ApiResponse::error($code ?: 'TABLE_SETTLEMENT_BLOCKED', $message ?: 'Table settlement is blocked.', 422);

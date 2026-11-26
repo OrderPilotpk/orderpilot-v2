@@ -20,20 +20,16 @@ use InvalidArgumentException;
  *
  * Restaurants pick the terms up through PaygPricingResolver, on their own per-restaurant pricing versions (the same engine
  * that prices everything else). The free trial stays at 0%, and a price a SuperAdmin set by hand for one restaurant is never
- * overwritten. QR and web orders are not part of PAYG pricing at launch (0% commission).
+ * overwritten. Which channels are charged (PaygChannels: WhatsApp, web menu, dine-in) and whether the commission is taken before
+ * or after deals and discounts are part of the same versioned terms; the launch default is WhatsApp only, after discounts.
  */
 final class PaygPricingSettingsService
 {
-    /** What PAYG bills at launch: completed WhatsApp AI orders only. QR and web ordering are free. */
-    public const BILLABLE_SOURCES = ['whatsapp_ai'];
-
     /** The original basis: items + delivery, after discount. Every price built before Phase 3 keeps it. */
     public const LAUNCH_ELIGIBLE_COMPONENTS = ['items', 'delivery'];
 
     /** Phase 3 basis (D2): the discounted items subtotal only; delivery, taxes and tips are not charged. */
     public const ITEMS_ONLY_COMPONENTS = ['items'];
-
-    public const DISCOUNT_TREATMENT = 'after_discount';
 
     public const MAX_COMMISSION_BASIS_POINTS = 10000;
 
@@ -125,10 +121,14 @@ final class PaygPricingSettingsService
             'history' => $history,
             'commission_v2_enabled' => $this->commissionV2Enabled(),
             'fixed_rules' => [
-                'billable_sources' => self::BILLABLE_SOURCES,
+                // The channels charged under the terms in force now (the SuperAdmin chooses them; they are not fixed).
+                'billable_sources' => $current->billableChannels,
+                'available_channels' => PaygChannels::available(),
+                'discount_bases' => PaygChannels::discountBases(),
+                'default_billable_channels' => PaygChannels::DEFAULT_BILLABLE,
+                'default_discount_basis' => PaygChannels::DEFAULT_DISCOUNT_BASIS,
                 'eligible_value_components_for_new_terms' => $this->componentsForNewTerms(),
                 'trial_commission_basis_points' => 0,
-                'qr_web_commission_basis_points' => 0,
                 'charge_trigger' => 'completed',
             ],
             'limits' => [
@@ -180,19 +180,24 @@ final class PaygPricingSettingsService
             throw new InvalidArgumentException('PAYG_PRICING_EFFECTIVE_TOO_FAR: The effective time cannot be more than a year ahead.');
         }
         $before = $this->effectiveAt($from);
-        if ($before->commissionBasisPoints === $bp && $before->maxFeeMinor === $cap && $before->minimumTopupMinor === $min && $before->eligibleComponents === $components) {
+        // A change that does not mention the channels or the basis keeps what is in force (saving a new rate never resets them).
+        $channels = array_key_exists('billable_channels', $values) ? $this->channelList($values['billable_channels']) : $before->billableChannels;
+        $basis = array_key_exists('discount_basis', $values) ? $this->discountBasis($values['discount_basis']) : $before->discountBasis;
+        if ($before->commissionBasisPoints === $bp && $before->maxFeeMinor === $cap && $before->minimumTopupMinor === $min && $before->eligibleComponents === $components
+            && $before->billableChannels === $channels && $before->discountBasis === $basis) {
             throw new InvalidArgumentException('PAYG_PRICING_UNCHANGED: These are already the terms in force at that time.');
         }
-        $impact = $this->impactOf($cap, $components, $from);
+        $impact = $this->impactOf($cap, $components, $from, $channels, $basis);
         if ($impact['requires_confirmation'] && $confirmedAffectedRestaurants !== $impact['affected_restaurants']) {
             throw new PaygPricingImpactException($impact);
         }
 
         try {
-            return DB::transaction(function () use ($bp, $cap, $min, $components, $from, $reason, $actorId, $before, $now, $impact): PaygPricingSetting {
+            return DB::transaction(function () use ($bp, $cap, $min, $components, $channels, $basis, $from, $reason, $actorId, $before, $now, $impact): PaygPricingSetting {
                 $row = PaygPricingSetting::query()->create([
                     'version' => (int) PaygPricingSetting::query()->max('version') + 1,
                     'commission_basis_points' => $bp, 'max_fee_minor' => $cap, 'eligible_value_components' => $components, 'minimum_topup_minor' => $min,
+                    'billable_channels' => $channels, 'discount_basis' => $basis,
                     'effective_from' => $from, 'reason' => $reason, 'created_by_id' => $actorId, 'created_at' => $now,
                 ]);
                 $this->audit->record('payg_pricing_changed', $reason, $actorId, $before->toArray(), PaygPricingTerms::fromRow($row)->toArray() + ['impact' => $impact]);
@@ -209,48 +214,106 @@ final class PaygPricingSettingsService
     }
 
     /**
-     * What saving terms with this cap and basis would do to restaurants that follow the global terms: those with a global
-     * price in force at, or starting after, $from. Overrides, trials and legacy prices never follow the global terms and are
-     * never counted. Built-in terms never move a restaurant (they have no saved id), so only a saved change can.
+     * What saving terms with this cap, value basis, charged channels and discount basis would do to restaurants that follow the
+     * global terms: those with a global price in force at, or starting after, $from. Overrides, trials and legacy prices never
+     * follow the global terms and are never counted. Built-in terms never move a restaurant (they have no saved id), so only a
+     * saved change can. A restaurant is counted when the set of channels it is charged on, or its discount basis, would differ
+     * (null $channels / $basis: that dimension is not being changed).
      *
      * @param  list<string>  $components
-     * @return array{restaurants_on_global_terms: int, basis_change: int, cap_removed: int, affected_restaurants: int, requires_confirmation: bool, new_max_fee_minor: ?int, new_eligible_value_components: list<string>}
+     * @param  list<string>|null  $channels
+     * @return array<string, mixed>
      */
-    public function impactOf(?int $cap, array $components, CarbonInterface $from): array
+    public function impactOf(?int $cap, array $components, CarbonInterface $from, ?array $channels = null, ?string $basis = null): array
     {
         $sorted = fn (?array $c): array => collect($c ?? self::LAUNCH_ELIGIBLE_COMPONENTS)->map(fn ($v) => (string) $v)->sort()->values()->all();
         $target = $sorted($components);
         $versions = BusinessBillingPricingVersion::withoutGlobalScopes()
             ->where('pricing_source', PaygPricingResolver::SOURCE_GLOBAL)
             ->where(fn ($q) => $q->whereNull('effective_until')->orWhere('effective_until', '>', $from))
-            ->get(['business_id', 'maximum_fee_minor', 'eligible_value_components']);
+            ->get(['business_id', 'maximum_fee_minor', 'eligible_value_components', 'billable_sources', 'discount_treatment']);
 
-        $basis = $versions->filter(fn ($v) => $sorted($v->eligible_value_components) !== $target)->pluck('business_id')->unique();
+        $basisChange = $versions->filter(fn ($v) => $sorted($v->eligible_value_components) !== $target)->pluck('business_id')->unique();
         $capRemoved = $cap === null ? $versions->filter(fn ($v) => $v->maximum_fee_minor !== null)->pluck('business_id')->unique() : collect();
-        $affected = $basis->merge($capRemoved)->unique()->count();
+
+        $targetChannels = $channels === null ? null : collect($channels)->map(fn ($v) => (string) $v)->sort()->values()->all();
+        $channelChange = collect();
+        $newlyCharged = [];
+        $newlyFree = [];
+        if ($targetChannels !== null) {
+            $channelChange = $versions->filter(fn ($v) => $sorted((array) $v->billable_sources) !== $targetChannels)->pluck('business_id')->unique();
+            foreach ($versions as $v) {
+                $now = (array) $v->billable_sources;
+                $newlyCharged = array_merge($newlyCharged, array_diff($targetChannels, $now));
+                $newlyFree = array_merge($newlyFree, array_diff($now, $targetChannels));
+            }
+        }
+        $discountChange = $basis === null
+            ? collect()
+            : $versions->filter(fn ($v) => (string) ($v->discount_treatment ?: PaygChannels::DEFAULT_DISCOUNT_BASIS) !== $basis)->pluck('business_id')->unique();
+
+        $affected = $basisChange->merge($capRemoved)->merge($channelChange)->merge($discountChange)->unique()->count();
 
         return [
             'restaurants_on_global_terms' => $versions->pluck('business_id')->unique()->count(),
-            'basis_change' => $basis->count(),
+            'basis_change' => $basisChange->count(),
             'cap_removed' => $capRemoved->count(),
+            'channel_change' => $channelChange->count(),
+            'newly_charged_channels' => array_values(array_unique($newlyCharged)),
+            'newly_free_channels' => array_values(array_unique($newlyFree)),
+            'discount_basis_change' => $discountChange->count(),
             'affected_restaurants' => $affected,
             'requires_confirmation' => $affected > 0,
             'new_max_fee_minor' => $cap,
             'new_eligible_value_components' => $components,
+            'new_billable_channels' => $channels,
+            'new_discount_basis' => $basis,
         ];
     }
 
     /**
-     * The impact of a proposed change, without saving anything (SuperAdmin preview before confirming).
+     * The impact of a proposed change, without saving anything (SuperAdmin preview before confirming). `billable_channels` and
+     * `discount_basis` are optional: left out, that dimension is not part of the change.
      *
-     * @param  array{max_fee_minor: mixed}  $values
+     * @param  array{max_fee_minor: mixed, billable_channels?: mixed, discount_basis?: mixed}  $values
      * @return array<string, mixed>
      */
     public function previewImpact(array $values, ?CarbonInterface $effectiveFrom = null): array
     {
         $cap = ($values['max_fee_minor'] ?? null) === null ? null : $this->wholeNumber($values['max_fee_minor'], 'max_fee_minor', 1, self::MAX_FEE_MINOR_LIMIT);
+        $channels = array_key_exists('billable_channels', $values) ? $this->channelList($values['billable_channels']) : null;
+        $basis = array_key_exists('discount_basis', $values) ? $this->discountBasis($values['discount_basis']) : null;
 
-        return $this->impactOf($cap, $this->componentsForNewTerms(), $effectiveFrom ?? now());
+        return $this->impactOf($cap, $this->componentsForNewTerms(), $effectiveFrom ?? now(), $channels, $basis);
+    }
+
+    /**
+     * A list of channel keys: only real channels (PaygChannels), no duplicates, stored in registry order. An empty list is
+     * valid (nothing is charged).
+     *
+     * @return list<string>
+     */
+    private function channelList(mixed $value): array
+    {
+        if (! is_array($value) || ! array_is_list($value)) {
+            throw new InvalidArgumentException('PAYG_PRICING_CHANNELS_INVALID: billable_channels must be a list of channel keys.');
+        }
+        foreach ($value as $key) {
+            if (! is_string($key) || ! PaygChannels::isKnown($key)) {
+                throw new InvalidArgumentException('PAYG_PRICING_CHANNELS_INVALID: Unknown channel. Choose from '.implode(', ', PaygChannels::keys()).'.');
+            }
+        }
+
+        return PaygChannels::normalize($value);
+    }
+
+    private function discountBasis(mixed $value): string
+    {
+        if (! is_string($value) || ! in_array($value, PaygChannels::DISCOUNT_BASES, true)) {
+            throw new InvalidArgumentException('PAYG_PRICING_DISCOUNT_BASIS_INVALID: discount_basis must be '.implode(' or ', PaygChannels::DISCOUNT_BASES).'.');
+        }
+
+        return $value;
     }
 
     /** @param Collection<int, PaygPricingSetting> $rows */

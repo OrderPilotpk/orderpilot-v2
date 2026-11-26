@@ -92,6 +92,36 @@ class StorefrontWebOrderingTest extends TestCase
             ->assertJsonPath('data.deliveryFee', 200)->assertJsonPath('data.total', 1960);
     }
 
+    public function test_the_area_the_customer_picked_decides_between_two_zones_named_in_the_address(): void
+    {
+        $this->business->update(['metadata' => array_merge($this->business->metadata, ['delivery_zones' => [
+            ['id' => 'lat', 'name' => 'Latifabad', 'fee' => 150, 'min_order' => 500, 'keywords' => ['latifabad']],
+            ['id' => 'qas', 'name' => 'Qasimabad', 'fee' => 300, 'min_order' => 1000, 'keywords' => ['qasimabad']],
+        ]])]);
+        $address = 'Qasimabad Road, Latifabad';
+
+        // Without the chosen area the address names two zones with different fees: unchanged behaviour, no quote.
+        $this->postJson('/api/v1/storefront/latifabad-kitchen/delivery-quote', ['delivery_address' => $address])->assertStatus(422)->assertJsonPath('error.code', 'DELIVERY_UNAVAILABLE');
+        $this->place(['delivery_address' => $address, 'idempotency_key' => 'no-area'])->assertStatus(422)->assertJsonPath('error.code', 'DELIVERY_UNAVAILABLE');
+
+        // With it (any letter case) the exact zone is used.
+        $this->postJson('/api/v1/storefront/latifabad-kitchen/delivery-quote', ['delivery_address' => $address, 'area' => 'Latifabad'])
+            ->assertOk()->assertJsonPath('data.fee', 150)->assertJsonPath('data.area', 'Latifabad')->assertJsonPath('data.minimumOrder', 500);
+        $this->postJson('/api/v1/storefront/latifabad-kitchen/delivery-quote', ['delivery_address' => $address, 'area' => 'LATIFABAD'])
+            ->assertOk()->assertJsonPath('data.fee', 150);
+        $this->postJson('/api/v1/storefront/latifabad-kitchen/delivery-quote', ['delivery_address' => $address, 'area' => 'qasimabad'])
+            ->assertOk()->assertJsonPath('data.fee', 300)->assertJsonPath('data.area', 'Qasimabad')->assertJsonPath('data.minimumOrder', 1000);
+
+        $created = $this->place(['delivery_address' => $address, 'area' => 'Latifabad', 'idempotency_key' => 'with-area'])->assertCreated()
+            ->assertJsonPath('data.deliveryFee', 150)->assertJsonPath('data.area', 'Latifabad')->assertJsonPath('data.total', 1910);
+        $this->assertSame('Latifabad', RestaurantOrder::findOrFail($created->json('data.id'))->area);
+
+        // An area the address does not mention, or one that is no zone, never changes the result.
+        $this->postJson('/api/v1/storefront/latifabad-kitchen/delivery-quote', ['delivery_address' => $address, 'area' => 'Nowhere'])->assertStatus(422);
+        $this->postJson('/api/v1/storefront/latifabad-kitchen/delivery-quote', ['delivery_address' => 'Some Street, Hyderabad', 'area' => 'Latifabad'])
+            ->assertOk()->assertJsonPath('data.fee', 200);
+    }
+
     public function test_web_deal_snapshots_canonical_components(): void
     {
         $variant = MenuItemVariant::create(['business_id' => $this->business->id, 'item_id' => $this->item->id, 'name' => 'Large', 'price_override' => 1760]);

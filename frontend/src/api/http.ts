@@ -109,7 +109,8 @@ export async function apiClient<T>(
       const fieldKeys = Object.keys(details);
       if (fieldKeys.length > 0) {
         const firstErrorList = details[fieldKeys[0]];
-        if (Array.isArray(firstErrorList) && firstErrorList.length > 0) {
+        // Only a list of sentences is a field error; structured details (e.g. the blockers of a table close) keep the server's own message.
+        if (Array.isArray(firstErrorList) && firstErrorList.length > 0 && typeof firstErrorList[0] === 'string') {
           message = firstErrorList[0];
         } else if (typeof firstErrorList === 'string') {
           message = firstErrorList;
