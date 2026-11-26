@@ -307,7 +307,7 @@ jobs:
 
           echo "Transforming temporary worker task definition using jq..."
           jq \
-            --arg family "orderpilot-backend-worker" \
+            --arg family "orderpilot-backend-worker-staging" \
             --arg execRole "$EXECUTION_ROLE_ARN" \
             --arg taskRole "$TASK_ROLE_ARN" \
             --arg logGroup "$LOG_GROUP" \
@@ -626,8 +626,8 @@ jobs:
             fi
           done
 
-          # The Worker is the staging worker family with the staging roles, like the API checked above.
-          [ "$(jq -r '.family' "$WORKER_TASK_DEF")" = "orderpilot-backend-worker" ] || { echo "::error::ASSERTION FAILED: unexpected worker task family."; exit 1; }
+          # The Worker is the staging worker family (orderpilot-backend-worker-staging, never the production family) with the staging roles, like the API checked above.
+          [ "$(jq -r '.family' "$WORKER_TASK_DEF")" = "orderpilot-backend-worker-staging" ] || { echo "::error::ASSERTION FAILED: unexpected worker task family (staging must never share the production family orderpilot-backend-worker)."; exit 1; }
           [ "$(jq -r '.executionRoleArn' "$WORKER_TASK_DEF")" = "arn:aws:iam::074494041605:role/OrderPilotStagingExecutionRole" ] || { echo "::error::ASSERTION FAILED: unexpected worker executionRoleArn."; exit 1; }
           [ "$(jq -r '.taskRoleArn' "$WORKER_TASK_DEF")" = "arn:aws:iam::074494041605:role/OrderPilotStagingTaskRole" ] || { echo "::error::ASSERTION FAILED: unexpected worker taskRoleArn."; exit 1; }
 
