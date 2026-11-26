@@ -302,7 +302,7 @@ class AiRuntimeProviderPolicyTest extends TestCase
         $this->assertArrayNotHasKey('encrypted_secret', $credential->toArray());
     }
 
-    public function test_business_api_runtime_denial_does_not_send_a_legacy_or_fallback_ai_reply(): void
+    public function test_business_api_runtime_denial_sends_one_fallback_reply_and_records_one_incident(): void
     {
         $business = $this->business();
         $customer = Customer::create(['business_id' => $business->id, 'name' => 'Runtime Policy Customer', 'phone' => '+923001234567']);
@@ -323,8 +323,14 @@ class AiRuntimeProviderPolicyTest extends TestCase
 
         (new ProcessConversationMessage($conversation->id, $message->id))->handle($engine);
 
+        // WA-005 (was: no customer reply at all): the customer gets the generic fallback once, the owner gets one incident,
+        // and a retry of the same job neither answers nor records again.
         $this->assertSame('needs_attention', $conversation->fresh()->ai_status);
-        $this->assertSame(0, Message::query()->where('conversation_id', $conversation->id)->where('direction', 'outbound')->count());
+        $this->assertSame(1, Message::query()->where('conversation_id', $conversation->id)->where('direction', 'outbound')->count());
+        $this->assertSame(1, \App\Models\BusinessIncident::where('business_id', $business->id)->count());
+        (new ProcessConversationMessage($conversation->id, $message->id))->handle($engine);
+        $this->assertSame(1, Message::query()->where('conversation_id', $conversation->id)->where('direction', 'outbound')->count());
+        $this->assertSame(1, (int) \App\Models\BusinessIncident::where('business_id', $business->id)->value('occurrences'));
         Queue::assertNotPushed(SendWhatsAppMessage::class);
     }
 

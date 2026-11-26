@@ -464,7 +464,9 @@ class BusinessApiOperationalHardeningTest extends TestCase
         // A live BYOK business without a valid credential fails before any provider request.
         $this->assertSame('needs_attention', $conversation->fresh()->ai_status);
         Http::assertNothingSent();
-        $this->assertFalse(Message::where('conversation_id', $conversation->id)->where('sender_type', 'ai')->exists());
+        // WA-005 (was: no AI-sender message at all): the customer now gets exactly one generic fallback, never a provider answer.
+        $this->assertSame(1, Message::where('conversation_id', $conversation->id)->where('sender_type', 'ai')->count());
+        $this->assertSame('ai_runtime_unavailable', Message::where('conversation_id', $conversation->id)->where('sender_type', 'ai')->first()->metadata['error_type']);
     }
 
     // =========================================================================
