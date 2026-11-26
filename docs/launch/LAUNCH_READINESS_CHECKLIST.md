@@ -17,9 +17,9 @@ Related documents: [Storefront production deploy](WEBUI_PRODUCTION_DEPLOY.md), [
 | Payments and wallet | A daily check of the finance incident queue and negative wallets | Blocker | Early warning for billing faults | Owner | Superadmin finance page; `bot:alert` email for negative wallets | Done (repo: alert exists); routine Not started |
 | Backend | Production deploy workflow exists and has a dry run | Blocker | Controlled releases | Engineering | `.github/workflows/deploy-backend-aws.yml` | Done |
 | Backend | Dry run of the production backend deploy completed green | Blocker | Proves secrets, roles and task definitions are right | Engineering | Run workflow with `dry_run` on | Not started |
-| Backend | Production secret has all required values (database, Redis, APP_KEY, Meta, mail, `LOG_CHANNEL=stderr`, `STOREFRONT_BASE_DOMAIN`) | Blocker | Missing values break the app at start | Both | Compare with `docs/deployment/backend.production.env.example` | Needs owner |
+| Backend | Production secret has all required values (database, Redis, APP_KEY, Meta, mail). `LOG_CHANNEL` and `STOREFRONT_BASE_DOMAIN` are NOT read from the secret: the task definitions and the deploy workflow set them (see Production feature flags below) | Blocker | Missing values break the app at start | Both | Compare with `docs/deployment/backend.production.env.example` | Needs owner |
 | Backend | Queue worker and scheduler services running (scheduler exactly 1) | Blocker | Bot replies, billing and statements need them | Engineering | ECS console; the deploy workflow checks the scheduler count | Done (repo: workflow checks); live Not started |
-| Backend | `APP_DEBUG=false` and a safe `LOG_LEVEL` in production | Blocker | Debug leaks data; debug logs hold customer data | Engineering | Task definitions set `APP_DEBUG=false`; `LOG_LEVEL` must be checked in the secret | Needs owner |
+| Backend | `APP_DEBUG=false` and a safe `LOG_LEVEL` in production | Blocker | Debug leaks data; debug logs hold customer data | Engineering | Task definitions set `APP_DEBUG=false`, `LOG_CHANNEL=stderr` and `LOG_LEVEL=info` as plain environment (a secret key of that name is never injected) | Done (repo); confirm on the live task definition after the first deploy |
 | Backend | Fix log findings 1 and 2 (bot tool arguments, email address) | Blocker | Customer personal data in CloudWatch | Engineering | See [Monitoring section 5](MONITORING_AND_ALERTS.md); grep the logs after | Not started |
 | Backend | Fix remaining log findings 3 to 11 | After launch | Lower risk, still tidy | Engineering | Same | Not started |
 | Backend | Deep health route that checks the database and Redis | After launch | `/up` stays 200 when the database is down | Engineering | Call it with the database stopped on staging | Not started |
@@ -59,12 +59,12 @@ Related documents: [Storefront production deploy](WEBUI_PRODUCTION_DEPLOY.md), [
 | DevOps | Infrastructure written as code (Terraform or similar) | After launch | Rebuild after a disaster | Engineering | Repository | Not started |
 | Monitoring | Uptime checks with phone alerts on API, dashboard and a storefront | Blocker | Otherwise customers tell you first | Owner | [Monitoring section 3](MONITORING_AND_ALERTS.md) rows 1 to 3 | Not started |
 | Monitoring | CloudWatch alarms and SNS to phone for 5xx, task counts, database and Redis | Blocker | Same | Both | Same, rows 4 to 12; send a test alert | Not started |
-| Monitoring | `LOG_CHANNEL=stderr` confirmed so errors reach CloudWatch; log retention set | Blocker | No logs means no diagnosis | Both | Open the log group, see recent application lines | Needs owner |
+| Monitoring | Errors reach CloudWatch (`LOG_CHANNEL=stderr` is set in the task definitions); log retention set | Blocker | No logs means no diagnosis | Both | Open the log group, see recent application lines after the first deploy | Done (repo); live and retention Needs owner |
 | Monitoring | `bot:alert` emails reach a phone | Blocker | They only reach email today | Owner | Trigger a test or dry run and see the push | Not started |
 | Monitoring | On-call person and backup named with phone numbers | Blocker | Alerts need a human | Owner | Written in the launch log | Not started |
 | Monitoring | Error tracker (for example Sentry) installed | After launch | Faster bug finding | Engineering | Package and DSN | Not started |
 | Monitoring | Scheduler heartbeat and failed-jobs alert | After launch | Silent failure of background work | Engineering | Code change, see monitoring section 6 | Not started |
-| Testing | Backend tests, dashboard tests, storefront lint and build run in CI | Blocker | Safety net | Engineering | `.github/workflows/ci.yml` and GitHub Actions result on the release commit | Done (repo: CI exists); green on the release commit Not verified |
+| Testing | Backend tests, dashboard tests, storefront tests, lint and build run in CI (WebUI tests added) | Blocker | Safety net | Engineering | `.github/workflows/ci.yml` and GitHub Actions result on the release commit | Done (repo: CI exists); green on the release commit Not verified |
 | Testing | Full staging rehearsal: restaurant signs up, is approved, connects WhatsApp, receives a bot order and a web order, tops up, is charged | Blocker | Proves the whole product | Both | Written script and a screen recording | Not started |
 | Testing | Test on real phones (Android and iPhone browsers) for the storefront | Blocker | Most customers use phones | Both | Manual test | Not started |
 | Testing | Load test of the storefront and webhook endpoints at expected peak (lunch and dinner) | After launch | Capacity | Engineering | k6 or similar on staging | Not started |
@@ -81,3 +81,64 @@ Related documents: [Storefront production deploy](WEBUI_PRODUCTION_DEPLOY.md), [
 | Launch day plan | Watch list for the first day staffed (see [monitoring section 4](MONITORING_AND_ALERTS.md)) | Blocker | Problems are found early | Both | Roster | Done (list written); roster Not started |
 | Launch day plan | Go or no-go decision rule: who says no-go and the conditions | Blocker | Prevents launching on hope | Owner | Written | Not started |
 | Launch day plan | Saturday is a busy restaurant day: consider launching to a few pilot restaurants first, with a larger opening later in the week | After launch | Limits the damage of an early fault | Owner | Decision | Needs owner |
+| Backend | Production `MAIL_MAILER` is not `log` (signup verification, password reset and alerts depend on it) | Blocker | With `log` no email is ever sent | Owner | Read the secret; send a test verification mail | Needs owner |
+| Backend | `FILESYSTEM_DISK=s3` in the secret (receipts, payment proofs, voice copies) | Blocker | On task-local disk the worker cannot read what the API stored | Owner | Read the secret; upload a receipt and open it | Needs owner |
+| Backend | The real API domain is `APP_URL` (signed verification links are built from it) | Blocker | Broken verification links | Engineering | Task definitions set `https://api.orderpilot.pk`; open a verification link | Done (repo); live Needs owner |
+| Backend | `TRUSTED_PROXIES` correct (empty keeps the default private ranges, right behind the ALB) | Blocker | Wrong client addresses break rate limits | Owner | Read the secret | Needs owner |
+| Backend | `SUPERADMIN_2FA_REQUIRED` is not false | Blocker | SuperAdmin without a second step | Owner | `PROD_SUPERADMIN_2FA_REQUIRED` unset or `true`; the deploy log prints it | Needs owner |
+| Backend | `CORS_ALLOWED_ORIGINS` lists the production origins only | Blocker | Other sites could call the API | Owner | Read the secret | Needs owner |
+| Backend | `QUEUE_CONNECTION=redis` and `CACHE_STORE=redis` in the secret | Blocker | Defaults are `database`; locks and queue need Redis | Owner | Read the secret | Needs owner |
+| Backend | `META_WEBHOOK_VERIFY_TOKEN` set (the old doc said `META_VERIFY_TOKEN`, which the code never reads) | Blocker | Meta cannot verify the webhook | Owner | Read the secret; Meta webhook verify succeeds | Needs owner |
+| Backend | ECS cluster name confirmed (`orderpilot-production` in old docs, `orderpilot-cluster` on staging) | Blocker | The `ECS_CLUSTER` variable must match the real cluster | Owner | Compare the variable with the AWS console | Needs owner |
+| Backend | `/api/internal/*` is not reachable from the internet | Blocker | Shared-secret-only route | Engineering | nginx returns 404 for it from the ALB; `curl -i https://api.orderpilot.pk/api/internal/v1/whatsapp/events` gives 404. A gateway deployed later must call from inside the VPC | Done (repo); verify after deploy |
+| Testing | PostgreSQL concurrency suites (wallet, ingestion) run manually on the release commit with `scripts/disposable-pg-test.sh`; each known failure gets a written verdict | Blocker | CI uses SQLite until a PostgreSQL CI job exists | Engineering | Run the script, record the output in the launch log | Not started |
+| Monitoring | Run `infra/aws/monitoring/create-alarms.sh` (dry run first), confirm the SNS email, receive a test on the phone | Blocker | Nothing else wakes a human | Owner | [Monitoring README](../../infra/aws/monitoring/README.md) | Not started |
+
+## Production feature flags
+
+These are NOT read from the Secrets Manager secret (the ECS task definitions inject only the secret keys they list). They are GitHub repository VARIABLES (Settings, Secrets and variables, Actions, Variables) named `PROD_<NAME>`. `deploy-backend-aws.yml` validates them strictly (a wrong value stops the deploy before anything is built), writes them as plain values into the API, worker and scheduler task definitions on every deploy, and prints names and values in the log. Unset means the application default, so deploying changes nothing until the owner sets a variable.
+
+**The day-one billing mode (prepaid wallet ON for PAYG, or OFF) must be a conscious owner decision.** With `PROD_COMMERCIAL_PREPAID_BILLING_ENABLED` unset (false) no restaurant becomes prepaid and the wallet stays closed, and the weekly billing screen has been removed from the dashboard, so a production restaurant would have neither. Decide, set the variable, deploy, then run `php artisan commercial:payg-readiness` against production.
+
+| GitHub variable | Allowed values | Default | What it does | Value on launch (owner) |
+|---|---|---|---|---|
+| `PROD_COMMERCIAL_PREPAID_BILLING_ENABLED` | `true` / `false` | `false` | Prepaid wallet for PAYG restaurants | |
+| `PROD_COMMERCIAL_PAYG_COMMISSION_V2` | `true` / `false` | `false` | New commission basis (5% of discounted items, no cap); off keeps the launch terms | |
+| `PROD_COMMERCIAL_ACCESS_LIFECYCLE_MODE` | `off` / `observe` / `enforce` | `off` | Healthy / grace / paused lifecycle after the trial | |
+| `PROD_COMMERCIAL_ACCESS_GRACE_HOURS` | whole hours 1 to 720 | unset | Grace before pausing; `enforce` acts as `observe` without it | |
+| `PROD_COMMERCIAL_ACCESS_FREE_CHANNELS_STAY_OPEN` | `true` / `false` | `false` | Free channels are never paused by an empty wallet | |
+| `PROD_WALLET_MINIMUM_TOPUP_MINOR` | digits (paisa) | `50000` | Minimum top-up (PKR 500) | |
+| `PROD_COMMERCIAL_BILLING_PAYMENT_PROOF_DISK` | disk name | unset (uses `FILESYSTEM_DISK`) | Private disk for payment proofs | |
+| `PROD_COMMERCIAL_BILLING_STATEMENT_PDF_DISK` | disk name | unset | Private disk for statement PDFs | |
+| `PROD_COMMERCIAL_PAYG_NOTIFICATIONS_MODE` | `off` / `observe` / `on` | `off` | PAYG billing notices | |
+| `PROD_SUPERADMIN_2FA_REQUIRED` | `true` / `false` | `true` | SuperAdmin second step; do not set false in production | |
+| `PROD_STOREFRONT_BASE_DOMAIN` | host name | `orderpilot.pk` | Restaurants are served at `<slug>.<this>` | |
+| `PROD_STOREFRONT_DOMAIN_PROVIDER` | `configured_target` / `standard_cloudfront` | `configured_target` | Custom-domain provider | |
+| `PROD_STOREFRONT_CLOUDFRONT_TEMPLATE_DISTRIBUTION_ID` | CloudFront id (`E...`) | unset | Required for `standard_cloudfront` | |
+| `PROD_STOREFRONT_CUSTOM_DOMAIN_TARGET` | host name | unset | DNS target for custom domains | |
+| `PROD_STOREFRONT_ACM_REGION` | AWS region | `us-east-1` | Region of the custom-domain certificates | |
+| `PROD_META_GRAPH_API_VERSION` | `vNN.N` | `v21.0` | Meta Graph API version | |
+| `AGENT_ROLLOUT_MODE` (no prefix, existing) | `off` / `opt_in` / `all` | `off` | Who gets the assistant | |
+| `AI_BEDROCK_PROMPT_CACHING`, `AI_BEDROCK_PRICING_ENABLED` (existing) | `true` / `false` | `false` | Bedrock switches | |
+| `ALERT_EMAILS`, `BEDROCK_REGION`, `META_EMBEDDED_SIGNUP_CONFIG_ID` (existing) | text | empty / `ap-south-1` / empty | Alert recipients, Bedrock region, Meta signup config | |
+
+Also required by `deploy-backend-aws.yml` with NO fallback any more (the run stops with a clear error if one is missing): `AWS_REGION`, `AWS_ACCOUNT_ID`, `ECR_REPOSITORY`, `ECS_CLUSTER`, `ECS_API_SERVICE`, `ECS_WORKER_SERVICE`, `ECS_SCHEDULER_SERVICE`, `BACKEND_SECRET_ARN`, the execution and task role ARNs, and the secret `AWS_ROLE_ARN`. The workflow runs only from `main` and `dry_run` is ticked by default.
+
+## Owner-only tasks (cannot be done in code)
+
+| Task | Why | Done? |
+|---|---|---|
+| ECS API desired count at least 2 and worker at least 3 (or autoscaling), scheduler exactly 1 (WA-002, PERF-003) | One worker serialises every bot turn and send; one API task is a single point of failure | |
+| CDN or proxy in front of `/api/v1/media/*` (Cloudflare proxy with a cache rule, or CloudFront) | Dish and logo images are streamed by PHP, 5 workers per task | |
+| RDS point-in-time recovery on, a manual snapshot immediately before the deploy, and one real restore rehearsal with the time written down (DB-002) | The only way back from a bad migration | |
+| Run `infra/aws/monitoring/create-alarms.sh` (dry run first), confirm the SNS subscription, and add external uptime checks on `https://api.orderpilot.pk/up`, the dashboard and one storefront | Nothing else wakes a human | |
+| Record an FX snapshot (USD to PKR) with no end date, then run `php artisan fx:record-rate` / `ai:billing-readiness` (OPS-012) | Without it managed AI turns are refused and customers get the fallback or silence | |
+| Meta: live mode, business verified, long-lived token, templates approved; decide `AGENT_ROLLOUT_MODE`; set `ALERT_EMAILS` and test that a phone receives one | The bot and alerts depend on them | |
+| ECR lifecycle policy keeping at least the last 10 images | Needed to roll back | |
+| GitHub branch protection on `main`, OIDC trust limited to `main`, and consider a GitHub Environment gate | Stops accidental production deploys | |
+| Run `composer audit` and `npm audit` (frontend, webui) and decide on Laravel 12 (the audit machine could not run `composer audit`) | Known vulnerabilities | |
+| Run the PostgreSQL suites on the release commit with `scripts/disposable-pg-test.sh` and give each known failure a written verdict | CI uses SQLite | |
+| Confirm every SuperAdmin is enrolled in 2FA before launch (SEC-003) | A SuperAdmin without it can only reach the setup screen | |
+| Decide the production storefront account, bucket (`orderpilot-webui-prod-...`) and distribution; set the `PROD_WEBUI_*` variables | See `WEBUI_PRODUCTION_DEPLOY.md` | |
+| Dry-run `deploy-backend-aws.yml` and `deploy-webui-aws.yml` (both default to dry run) from `main` | Neither has ever run | |
+| Decide the day-one billing mode and set `PROD_COMMERCIAL_PREPAID_BILLING_ENABLED` accordingly | See Production feature flags | |

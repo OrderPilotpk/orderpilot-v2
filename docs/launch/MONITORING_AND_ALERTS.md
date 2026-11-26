@@ -26,7 +26,8 @@ Written from the repository only. No AWS account, Sentry account or phone servic
 - No "dead man's" check: `bot:alert` runs inside the scheduler and sends mail through the queue or mail driver. If the scheduler or mail itself is down, no email is sent. A silent system looks the same as a healthy one.
 - `/up` does not check the database or Redis. A broken database still returns 200.
 - No alert on `failed_jobs`, on ECS task restarts, on 5xx rates, on RDS disk or CPU, or on Redis memory.
-- `LOG_CHANNEL` is not set in the ECS task definitions. `.env.example` defaults to `single` (a file inside the container, which CloudWatch never sees). `docs/deployment/aws-mvp.md` says production must set `LOG_CHANNEL=stderr`. [OWNER TO CONFIRM that the production secret really has `LOG_CHANNEL=stderr` and `LOG_LEVEL` is `info` or higher, not `debug`. If not, application errors are not in CloudWatch at all.]
+- `LOG_CHANNEL=stderr` and `LOG_LEVEL=info` are now plain `environment` entries in the three ECS task definitions (OPS-001 fix), because the secret cannot supply them: the task definitions only inject the secret keys they list. After the next production deploy, [OWNER TO CONFIRM] open the log group and see recent application lines; until that deploy, application errors are not in CloudWatch.
+- The alarm set (ECS task counts, load balancer 5xx, unhealthy hosts and latency, RDS, `CRITICAL` and `ProcessConversationMessage failed` log filters) is scripted in `infra/aws/monitoring/create-alarms.sh`; the owner runs it (see `infra/aws/monitoring/README.md`). Also add external HTTPS uptime checks with phone alerts on `https://api.orderpilot.pk/up`, `https://app.orderpilot.pk/` and one live storefront.
 - The alert emails depend on the mail provider working. Mail goes to email only; nothing reaches a phone by itself.
 - CloudWatch log retention is not defined (the log group is auto-created). [OWNER TO CONFIRM retention, for example 30 to 90 days.]
 
