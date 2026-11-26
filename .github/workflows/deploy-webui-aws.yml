@@ -8,10 +8,11 @@ name: Deploy WebUI (Storefront) to AWS S3 + CloudFront (Production)
 #
 # REQUIRED GITHUB VARIABLES (Settings -> Secrets and variables -> Actions -> Variables):
 #   - PROD_WEBUI_AWS_REGION          : region of the production storefront bucket
-#   - PROD_WEBUI_S3_BUCKET           : production storefront bucket name (must not contain "staging")
-#   - PROD_WEBUI_CF_DISTRIBUTION_ID  : production storefront CloudFront distribution ID
+#   - PROD_WEBUI_S3_BUCKET           : production storefront bucket name, must match ^orderpilot-webui-prod- (and differ from staging)
+#   - PROD_WEBUI_CF_DISTRIBUTION_ID  : production storefront CloudFront distribution ID (must differ from the staging one)
 #   - PROD_WEBUI_API_URL             : must be exactly https://api.orderpilot.pk/api/v1/storefront
-#   - PROD_WEBUI_AWS_ACCOUNT_ID      : 12-digit production AWS account ID (checked against the assumed identity)
+#   - PROD_WEBUI_AWS_ACCOUNT_ID      : 12-digit production AWS account ID (checked against the assumed identity; it MAY equal the
+#                                      staging account: isolation is enforced on bucket, role and distribution instead)
 #
 # RUN IT FIRST WITH dry_run = true: it checks the settings, lints and builds, and checks the build output, but does not
 # touch AWS at all (no login, no upload, no invalidation).
@@ -88,10 +89,27 @@ jobs:
           if [[ "${AWS_PROD_WEBUI_ROLE_ARN,,}" =~ staging ]]; then
             echo "::error::CRITICAL SAFETY FAILURE: the role ARN contains 'staging'!"; exit 1
           fi
-          if [ "$PROD_WEBUI_AWS_ACCOUNT_ID" = "074494041605" ]; then
-            # 074494041605 is the account named in the existing staging storefront workflow and in the backend workflow
-            # default. If production really shares that account, the owner must say so by changing this check.
-            echo "::error::PROD_WEBUI_AWS_ACCOUNT_ID equals the staging storefront account. Confirm the production account and update this check if it is really shared."; exit 1
+          # Production and staging may share one AWS account (the dashboard bucket already lives in 074494041605), so
+          # isolation is enforced on the resources themselves, not on the account id: a production-named bucket, an
+          # explicit role and distribution, nothing that says "staging", and nothing equal to the staging values that
+          # are hard-coded in deploy-webui-staging.yml.
+          STAGING_BUCKET="orderpilot-webui-staging-074494041605"
+          STAGING_DISTRIBUTION="E4VIOQFU5KE7F"
+          STAGING_ROLE="arn:aws:iam::074494041605:role/GitHubActionsStagingWebUIDeployRole"
+          if [[ ! "$PROD_WEBUI_S3_BUCKET" =~ ^orderpilot-webui-prod- ]]; then
+            echo "::error::CRITICAL SAFETY FAILURE: the production storefront bucket must be named orderpilot-webui-prod-<something> (got '$PROD_WEBUI_S3_BUCKET')."; exit 1
+          fi
+          if [[ "${PROD_WEBUI_CF_DISTRIBUTION_ID,,}" =~ staging ]]; then
+            echo "::error::CRITICAL SAFETY FAILURE: the distribution id contains 'staging'!"; exit 1
+          fi
+          if [ "$PROD_WEBUI_S3_BUCKET" = "$STAGING_BUCKET" ]; then
+            echo "::error::CRITICAL SAFETY FAILURE: the production bucket equals the staging storefront bucket!"; exit 1
+          fi
+          if [ "$PROD_WEBUI_CF_DISTRIBUTION_ID" = "$STAGING_DISTRIBUTION" ]; then
+            echo "::error::CRITICAL SAFETY FAILURE: the production distribution equals the staging storefront distribution!"; exit 1
+          fi
+          if [ "$AWS_PROD_WEBUI_ROLE_ARN" = "$STAGING_ROLE" ]; then
+            echo "::error::CRITICAL SAFETY FAILURE: the production role equals the staging storefront deploy role!"; exit 1
           fi
 
           echo "== CHECKING WHICH BRANCH THIS RUNS FROM =="

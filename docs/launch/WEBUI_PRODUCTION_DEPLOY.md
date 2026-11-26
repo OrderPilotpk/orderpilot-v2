@@ -8,7 +8,7 @@ It is manual only (`workflow_dispatch`), like the production dashboard and backe
 
 Steps, in order:
 
-1. Checks that the secret and all variables exist and look right. It refuses to continue if the API URL is not exactly `https://api.orderpilot.pk/api/v1/storefront`, if the bucket or role name contains "staging", or if the account ID equals the staging storefront account that appears in the staging workflow.
+1. Checks that the secret and all variables exist and look right. It refuses to continue if the API URL is not exactly `https://api.orderpilot.pk/api/v1/storefront`, if the bucket is not named `orderpilot-webui-prod-...`, if the bucket, role or distribution id contains "staging", or if the bucket, role or distribution equals the staging storefront values that are hard-coded in `deploy-webui-staging.yml`. The AWS account id is NOT used as the isolation rule, because production and staging may share one account (the production dashboard bucket already lives in `074494041605`); isolation is enforced on the resources instead.
 2. A real deploy (not a dry run) must run from the `main` branch. Dry runs can run from any branch.
 3. Installs, lints, runs the storefront tests and builds with `VITE_API_URL` set to the production API.
 4. Checks the build output: `index.html` exists and is not empty, the JavaScript contains the production API URL, and it contains neither the staging API host nor a local `127.0.0.1:8000` / `localhost:8000` address.
@@ -40,7 +40,7 @@ Variables:
 | Name | Value |
 |---|---|
 | `PROD_WEBUI_AWS_REGION` | `<PROD_WEBUI_AWS_REGION>` region of the bucket (staging uses `ap-south-1`; confirm for production) |
-| `PROD_WEBUI_S3_BUCKET` | `<PROD_WEBUI_S3_BUCKET>` the bucket name. It must NOT contain the word "staging". The dashboard follows the pattern `orderpilot-frontend-prod-<account>`, so something like `orderpilot-webui-prod-<account>` would fit, but the owner decides |
+| `PROD_WEBUI_S3_BUCKET` | `<PROD_WEBUI_S3_BUCKET>` the bucket name. It MUST start with `orderpilot-webui-prod-` (for example `orderpilot-webui-prod-074494041605`; the workflow rejects any other name) and must not equal the staging bucket `orderpilot-webui-staging-074494041605` |
 | `PROD_WEBUI_CF_DISTRIBUTION_ID` | `<PROD_WEBUI_CF_DISTRIBUTION_ID>` starts with `E` |
 | `PROD_WEBUI_API_URL` | exactly `https://api.orderpilot.pk/api/v1/storefront` |
 | `PROD_WEBUI_AWS_ACCOUNT_ID` | `<PROD_AWS_ACCOUNT_ID>` 12 digits |
@@ -49,7 +49,7 @@ Also: if the GitHub repository uses environments with required reviewers, consid
 
 Open questions for the owner:
 
-- Is production in the same AWS account as staging? The workflow currently REFUSES to run if the account ID equals `074494041605` (the staging storefront account in the staging workflow). If production really shares that account, edit that one check.
+- Is production in the same AWS account as staging? It may be: the workflow no longer cares (it used to refuse to run when the account id was `074494041605`, which would have failed the first production deploy, even as a dry run). Set `PROD_WEBUI_AWS_ACCOUNT_ID` to whichever account really holds the production bucket. The three isolation rules are: a bucket named `orderpilot-webui-prod-...`, an explicitly provided role and distribution that do not say "staging", and none of the three equal to the staging storefront bucket, distribution `E4VIOQFU5KE7F` or role `GitHubActionsStagingWebUIDeployRole`. The role itself should still be a separate role with a trust condition limited to `main`.
 - Which region for the bucket? (CloudFront certificates must be in `us-east-1` regardless.)
 - Is the storefront for restaurants served on `*.orderpilot.pk` only, or also on restaurant custom domains in production? See section 4.
 
@@ -96,7 +96,7 @@ What that implies for DNS and AWS:
 1. Create the secret and variables in section 2 (placeholders replaced with real values, or at least values of the right shape: the checks only look at the shape, the API URL and the "staging" word).
 2. GitHub, Actions, "Deploy WebUI (Storefront) to AWS S3 + CloudFront (Production)", Run workflow, choose the branch, leave `dry_run` ticked (it is on by default).
 3. Expected result: all steps green up to "Dry run finished"; the AWS and upload steps are skipped. Nothing in AWS changes.
-4. If it fails on the build assertion, the API URL variable is wrong. If it fails on the account check, see the open question in section 2.
+4. If it fails on the build assertion, the API URL variable is wrong. If it fails on an isolation check, the bucket name does not start with `orderpilot-webui-prod-`, or the bucket, role or distribution matches a staging value (see section 2).
 5. First real deploy: only after the AWS setup in section 3, from `main`, after the production backend release, with `dry_run` unticked. Then open a restaurant URL and check the menu loads, a deep link reloads without an error, and a hard refresh shows the new `index.html`.
 
 To roll back the storefront, see `ROLLBACK_RUNBOOK.md`.
