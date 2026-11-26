@@ -158,9 +158,9 @@ describe("the whole storefront", () => {
     await waitFor(() => expect((screen.getByRole("button", { name: /Place Order/i }) as HTMLButtonElement).disabled).toBe(false))
     fireEvent.click(screen.getByRole("button", { name: /Place Order/i }))
 
-    await waitFor(() => expect(alert).toHaveBeenCalledWith(PAUSED))
-    expect(menuReads).toBe(2)
+    await waitFor(() => expect(menuReads).toBe(2))
     await waitFor(() => expect(screen.getByTestId("online-ordering-paused").textContent).toBe(PAUSED))
+    expect(alert).not.toHaveBeenCalled() // the pause is shown on the page, not in a browser box
     expect((screen.getByRole("button", { name: /Ordering Unavailable/i }) as HTMLButtonElement).disabled).toBe(true)
     expect(screen.getAllByText("Classic Burger").length).toBeGreaterThan(0) // the cart is kept
   })

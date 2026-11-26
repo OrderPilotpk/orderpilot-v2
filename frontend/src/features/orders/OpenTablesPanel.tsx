@@ -51,7 +51,7 @@ function TableCard({ session, onBill }: { session: OpenTableSession; onBill: () 
         <span>Total {money(session.tableTotal)}</span> · <span>Paid {money(session.amountPaid)}</span>
       </p>
       <p className="text-base font-bold tabular-nums text-ink">Due {money(session.amountDue)}</p>
-      {allPaid && <p className="text-sm font-medium text-success">All paid: close table.</p>}
+      {allPaid && <p className="text-sm font-medium text-success">{session.tableTotal <= 0 ? 'Nothing to collect: close table.' : 'All paid: close table.'}</p>}
       {blocked && <p className="line-clamp-2 text-sm font-medium text-warning">{blockerCopy(session.blockers[0])}</p>}
     </li>
   );

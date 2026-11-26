@@ -49,6 +49,7 @@ import { CustomerTableHubPage } from "@/features/storefront/customer-table-hub-p
 import { clearTableSessionCredential, getTableSessionCredential, saveTableSessionCredential } from "@/lib/tableSessionStorage"
 import { applyTheme, readThemeFromPayload } from "@/lib/theme"
 import { clearCart, loadCart, reconcileCartWithCatalog, saveCart } from "@/lib/cartStorage"
+import { loadCheckoutDraft, saveCheckoutDraft } from "@/lib/checkoutDraft"
 import { getLastTrackedOrderId, readOrderTrackingToken, saveOrderTracking } from "@/lib/trackingStorage"
 import { CustomerOrderTrackingPage } from "@/features/storefront/customer-order-tracking-page"
 import { normalizeTrackingStatus } from "@/lib/orderTracking"
@@ -444,6 +445,8 @@ function StoreApp() {
   const [selectedDeal, setSelectedDeal] = useState<MenuDeal | null>(null)
   const [fulfillmentMode, setFulfillmentMode] = useState<"delivery" | "pickup" | "dine_in">("delivery")
   const [isSubmittingOrder, setIsSubmittingOrder] = useState(false)
+  // Why the last Place Order did not go through, shown next to the button (never in a browser pop-up box).
+  const [orderError, setOrderError] = useState<string | null>(null)
   const [tableQrValidation, setTableQrValidation] = useState<TableQrValidation | null>(null)
   const [tableQrRetry, setTableQrRetry] = useState(0)
   const [tableVisitState, setTableVisitState] = useState<"idle" | "resolving" | "hub" | "ordering" | "recovery" | "ended">("idle")
@@ -565,6 +568,21 @@ function StoreApp() {
       else link.setAttribute("type", previousType)
     }
   }, [faviconUrl])
+
+  // After a refresh, bring back the Delivery / Pick-up choice the customer made. Never for a table visit.
+  const restoredModeFor = useRef("")
+  useEffect(() => {
+    if (!currentSlug || tableNumber || restoredModeFor.current === currentSlug) return
+    restoredModeFor.current = currentSlug
+    const mode = loadCheckoutDraft(currentSlug)?.mode
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    if (mode) setFulfillmentMode(mode)
+  }, [currentSlug, tableNumber])
+  function chooseFulfillmentMode(mode: "delivery" | "pickup") {
+    setFulfillmentMode(mode)
+    setOrderError(null)
+    if (currentSlug && !isDineInMode) saveCheckoutDraft(currentSlug, { mode })
+  }
 
   const effectiveFulfillmentMode: "delivery" | "pickup" | "dine_in" = useMemo(() => {
     if (isDineInMode) return "dine_in"
@@ -919,6 +937,7 @@ function StoreApp() {
     if (cartItems.length === 0 || cartItems.length > MAX_ORDER_LINES) return
     if (cartReviewRequired) return
 
+    setOrderError(null)
     setIsSubmittingOrder(true)
 
     try {
@@ -1001,6 +1020,8 @@ function StoreApp() {
       checkoutAttemptRef.current = { fingerprint: null, idempotencyKey: null }
       setCartReviewRequired(false)
       setCartItems([])
+      // The note belonged to this order; the choice and contact details are kept for the next one.
+      if (!isDineInMode) saveCheckoutDraft(currentSlug, { note: "" })
       if (result.tableSession) {
         const activeTable = tableNumber || ""
         saveTableSessionCredential(currentSlug, activeTable, result.tableSession.id, result.tableSession.token)
@@ -1023,7 +1044,7 @@ function StoreApp() {
         } catch {
           // ignore error
         }
-        alert(err.message || "The selected service channel is currently disabled for this restaurant.")
+        setOrderError(err.message || "The selected service channel is currently disabled for this restaurant.")
         return
       }
       if (err instanceof StorefrontApiError && err.code === "PAYMENT_METHOD_INVALID") {
@@ -1035,7 +1056,7 @@ function StoreApp() {
         } catch {
           // ignore error
         }
-        alert(err.message || "That payment method is not available right now. Choose another way to pay.")
+        setOrderError(err.message || "That payment method is not available right now. Choose another way to pay.")
         return
       }
       if (err instanceof StorefrontApiError && err.code === "CART_CHANGED") {
@@ -1080,16 +1101,16 @@ function StoreApp() {
         } catch {
           // the refusal below still explains it
         }
-        alert(err.message || ONLINE_ORDERING_PAUSED_FALLBACK)
+        setOrderError(err.message || ONLINE_ORDERING_PAUSED_FALLBACK)
         return
       }
       if (err instanceof StorefrontApiError && err.code === "RESTAURANT_CLOSED") {
-        alert("The restaurant is closed right now, so your order was not placed.")
+        setOrderError("The restaurant is closed right now, so your order was not placed.")
         return
       }
       const errorObj = err as { message?: string }
       console.error("Order placement failed:", err)
-      alert(errorObj.message || "Order placement failed. Please try again.")
+      setOrderError(errorObj.message || "Order placement failed. Please try again.")
     } finally {
       setIsSubmittingOrder(false)
     }
@@ -1352,7 +1373,10 @@ function StoreApp() {
               deliveryArea={chosenDeliveryArea}
               deliveryZones={deliveryZones}
               onDeliveryAreaChange={setDeliveryArea}
-              onFulfillmentModeChange={setFulfillmentMode}
+              onFulfillmentModeChange={chooseFulfillmentMode}
+              draftSlug={isDineInMode || isSessionOrdering ? undefined : currentSlug}
+              orderError={orderError}
+              onDismissOrderError={() => setOrderError(null)}
               restaurantAddress={storeCatalog?.restaurant.address}
               restaurantLogoUrl={storeCatalog?.restaurant.imageUrl}
               restaurantName={storeCatalog?.restaurant.name}

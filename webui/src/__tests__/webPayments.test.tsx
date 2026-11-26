@@ -455,9 +455,37 @@ describe("Contract errors", () => {
     fireEvent.click(screen.getByRole("radio", { name: /JazzCash/ }))
     await waitFor(() => expect((screen.getByRole("button", { name: /Place Order/i }) as HTMLButtonElement).disabled).toBe(false))
     fireEvent.click(screen.getByRole("button", { name: /Place Order/i }))
-    await waitFor(() => expect(alertSpy).toHaveBeenCalledWith("JazzCash is not available right now."))
+    expect((await screen.findByTestId("order-error")).textContent).toContain("JazzCash is not available right now.")
+    expect(alertSpy).not.toHaveBeenCalled()
     await waitFor(() => expect(screen.getAllByRole("radio")).toHaveLength(1))
     expect(window.location.pathname).toBe("/checkout")
+  })
+
+  it("a 429 on the screenshot upload shows a friendly sentence, not the raw server text", async () => {
+    saveOrderTracking("burger-joint", "o1", "tok")
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input)
+      if (url.includes("/resolve")) return jsonResponse({ slug: "burger-joint" })
+      if (url.includes("/payment-receipt")) {
+        return new Response(JSON.stringify({ message: "Too Many Attempts." }), { status: 429, headers: { "Content-Type": "application/json" } })
+      }
+      if (url.includes("/orders/o1/status")) {
+        return jsonResponse({
+          id: "o1", orderNumber: "OP-1", status: "new", fulfillmentType: "delivery", paymentMethod: "jazzcash", paymentStatus: "awaiting_receipt",
+          paymentInstructions: { methodName: "JazzCash", accountTitle: null, accountNumber: "0300" },
+          tableNumber: "", items: [], subtotal: 500, deliveryFee: 100, total: 600, placedAt: new Date().toISOString(), createdAt: new Date().toISOString(),
+        })
+      }
+      if (url.includes("/menu")) return jsonResponse(menu)
+      return jsonResponse({})
+    })
+    window.history.pushState({}, "", "/order/o1/track")
+    render(<App />)
+    await screen.findByRole("region", { name: "Send your payment screenshot" })
+    fireEvent.change(screen.getByLabelText("Payment screenshot file"), { target: { files: [new File(["x"], "p.png", { type: "image/png" })] } })
+    fireEvent.click(screen.getByRole("button", { name: "Upload" }))
+    expect(await screen.findByText("Too many tries in a row. Please wait a minute and send the screenshot again.")).toBeTruthy()
+    expect(screen.queryByText("Too Many Attempts.")).toBeNull()
   })
 
   it("RECEIPT_ALREADY_SUBMITTED shows the message and refreshes the status", async () => {

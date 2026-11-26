@@ -9,7 +9,9 @@ import { WhatsAppReconnectBanner } from './WhatsAppReconnectBanner';
 import { useWorkspaceStore } from '../../store/workspace.store';
 import { useSubscription } from '../../hooks/useSubscription';
 import { useAccessStatus } from '../../hooks/useAccessStatus';
-import { accessView, formatInZone } from '../../lib/billingDisplay';
+import { useQuery } from '@tanstack/react-query';
+import { accessView, formatInZone, walletBannerView } from '../../lib/billingDisplay';
+import { BILLING_SUMMARY_STALE_MS, billingSummaryApi, billingSummaryKey } from '../../features/settings/api/billingSummaryApi';
 
 // Lazy-loaded global operational drawers
 const OrderDetailDrawer = lazy(() =>
@@ -55,6 +57,16 @@ export function AppShell() {
   // restricted and when, from the server's own deadline. Otherwise QR/web ordering is open and the wallet banner is unchanged.
   const commercial = isPrepaid ? accessView(currentWorkspace.commercialAccess, currentWorkspace.timezone) : null;
   const showWalletBanner = !commercial && isPrepaid && access?.trial_state === 'expired' && access?.reason_code === 'PREPAID_TOP_UP_REQUIRED' && !aiOffForOtherReason;
+  // Which channels are paused comes from the same snapshot the Wallet & Billing page reads. Until it arrives (or if it fails) the banner
+  // keeps its WhatsApp wording.
+  const walletSummary = useQuery({
+    queryKey: billingSummaryKey(currentWorkspace.id),
+    queryFn: billingSummaryApi.get,
+    enabled: showWalletBanner && Boolean(currentWorkspace.id),
+    staleTime: BILLING_SUMMARY_STALE_MS,
+    retry: false,
+  });
+  const walletBanner = walletBannerView(walletSummary.data);
   const canOpenBilling = ['owner', 'manager'].includes(String(currentUser?.role || '').toLowerCase());
   const isImpersonating = Boolean(
     currentUser?.is_superadmin && localStorage.getItem('orderpilot_impersonating_from_admin') === 'true'
@@ -72,8 +84,8 @@ export function AppShell() {
             <div className="flex items-start gap-2">
               <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-warning" aria-hidden="true" />
               <span>
-                <strong>WhatsApp AI is paused — wallet top-up required.</strong>{' '}
-                <span className="font-normal text-ink-muted">Your orders, inbox and QR/Web ordering remain available.</span>
+                <strong>{walletBanner.headline}</strong>{' '}
+                <span className="font-normal text-ink-muted">{walletBanner.detail}</span>
               </span>
             </div>
             {canOpenBilling && (

@@ -64,6 +64,25 @@ export function trackingMessage(status: string, mode: TrackingMode, fallback: st
   return fallback
 }
 
+/**
+ * A web order paid online is not "received" by the restaurant in the usual sense until the payment is checked. While the payment is
+ * waiting, being checked or rejected, the heading and the line under it say that, instead of "Order Received ... placed successfully".
+ * Returns null when the normal wording applies (any other payment state, or an order the kitchen has already started on).
+ */
+export function paymentWaitCopy(status: string, paymentStatus: string | null | undefined): { title: string; message: string } | null {
+  if (status !== "pending_confirmation") return null
+  switch (paymentStatus) {
+    case "awaiting_receipt":
+      return { title: "Order placed, waiting for your payment", message: "Your order is saved. Pay and send us the screenshot so the restaurant can start on it." }
+    case "verification_pending":
+      return { title: "We are checking your payment", message: "We have your screenshot. The restaurant starts your order as soon as the payment is confirmed." }
+    case "rejected":
+      return { title: "Payment needs to be sent again", message: "The restaurant could not confirm your payment. Please send a new screenshot." }
+    default:
+      return null
+  }
+}
+
 /** The one thing the customer wants to know: what is happening to my order right now, and what do I do next. */
 export function nextStepLine(status: string, mode: TrackingMode): string | null {
   const type = kind(mode)
@@ -88,7 +107,8 @@ export function nextStepLine(status: string, mode: TrackingMode): string | null 
           ? "Your order has been served. Enjoy your meal."
           : "Your order has been delivered. Enjoy your meal."
     case "cancelled":
-      return "This order was cancelled. Call the restaurant if you have any questions."
+      // The heading and the line above already say it was cancelled, so this line only says what to do.
+      return "Please call the restaurant if you have any questions."
     default:
       return null
   }

@@ -24,7 +24,7 @@ import { Button } from '../../components/ui/button';
 import { StatusLabel } from './orderStatusUi';
 import { ContactActions, OrderProgress, SendStatusButton, StatusHistory } from './OrderSheetParts';
 import { paymentBadgeFor, type PaymentBadge } from './OrderBoardCard';
-import { paymentStateNote } from './orderPresentation';
+import { onlineMethodName, paymentStateNote } from './orderPresentation';
 import { formatPKR, timeAgo, cn } from '../../lib/utils';
 import {
   MessageSquare,
@@ -376,13 +376,13 @@ export function OrderDetailDrawer() {
               <dl className="grid grid-cols-2 gap-3 text-sm">
                 <div>
                   <dt className="text-ink-muted">Method</dt>
-                  <dd className="font-semibold capitalize text-ink">
+                  <dd className="font-semibold text-ink">
                     {order.fulfillmentType === 'dine_in' && (order.paymentMethod === 'cod' || order.paymentMethod === 'cash')
                       ? 'Pay at table'
                       : order.fulfillmentType === 'pickup' && (order.paymentMethod === 'cod' || order.paymentMethod === 'cash')
                       ? 'Pay at pickup'
                       : order.paymentMethod
-                      ? order.paymentMethod.replace('_', ' ')
+                      ? onlineMethodName(order.paymentMethod)
                       : 'Not set'}
                   </dd>
                 </div>

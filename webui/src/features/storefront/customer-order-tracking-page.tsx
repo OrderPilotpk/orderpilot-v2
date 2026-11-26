@@ -23,7 +23,7 @@ import { isOnlineMethod, methodPaymentLine } from "@/lib/paymentMethods"
 import { cn } from "@/lib/utils"
 import { PaymentAccountDetails } from "./payment-account-details"
 import { PaymentReceiptUpload } from "./payment-receipt-upload"
-import { nextStepLine, trackingHeading, trackingMessage, trackingStepsFor } from "./trackingCopy"
+import { nextStepLine, paymentWaitCopy, trackingHeading, trackingMessage, trackingStepsFor } from "./trackingCopy"
 
 type OrderTrackingStatus =
   | "pending_confirmation"
@@ -238,9 +238,11 @@ export function CustomerOrderTrackingPage({
             ? "The restaurant accepted your order."
             : "Your order has been sent to the restaurant."
 
-  const displayTitle = isDineIn ? dineInTitle : trackingHeading(status, effectiveMode, successTitle)
-  const displayMessage = isDineIn ? dineInMessage : trackingMessage(status, effectiveMode, successMessage)
-  const nextStep = isDineIn ? null : nextStepLine(status, effectiveMode)
+  // A web order paid online that is still waiting on its payment must not read "Order Received ... placed successfully".
+  const paymentWait = !isDineIn && isOnlineMethod(paymentMethod) ? paymentWaitCopy(status, paymentStatus) : null
+  const displayTitle = isDineIn ? dineInTitle : paymentWait?.title ?? trackingHeading(status, effectiveMode, successTitle)
+  const displayMessage = isDineIn ? dineInMessage : paymentWait?.message ?? trackingMessage(status, effectiveMode, successMessage)
+  const nextStep = isDineIn || paymentWait ? null : nextStepLine(status, effectiveMode)
   const subtotal = items.reduce((total, item) => total + item.unitPrice * item.quantity, 0)
   const appliedDiscount = Math.min(Math.max(discountAmount, 0), subtotal)
   const total = Math.max(subtotal - appliedDiscount + deliveryFee + tax, 0)
