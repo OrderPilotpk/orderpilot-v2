@@ -32,6 +32,8 @@ use App\Models\Business;
 use App\Models\BusinessBillingStatement;
 use App\Models\CommercialReceivingAccount;
 use App\Support\ApiResponse;
+use App\Support\BooleanQuery;
+use App\Support\ServiceMessage;
 use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -74,6 +76,7 @@ final class CommercialBillingAdminController
 
     public function businesses(Request $request): JsonResponse
     {
+        BooleanQuery::normalise($request, ['outstanding_only', 'amount_due_only', 'overdue_only']);
         $data = $request->validate([
             'search' => ['nullable', 'string', 'max:120'], 'billing_status' => ['nullable', 'in:active,paused'],
             'pricing' => ['nullable', 'in:configured,missing'], 'outstanding_only' => ['nullable', 'boolean'],
@@ -496,11 +499,7 @@ final class CommercialBillingAdminController
      */
     private function splitServiceMessage(string $raw, string $fallbackCode = 'REQUEST_FAILED'): array
     {
-        if (preg_match('/^([A-Z][A-Z0-9_]{2,}):\s*(.+)$/s', $raw, $m) === 1) {
-            return [$m[1], trim($m[2])];
-        }
-
-        return [$fallbackCode, trim($raw)];
+        return ServiceMessage::split($raw, $fallbackCode);
     }
 
     /**

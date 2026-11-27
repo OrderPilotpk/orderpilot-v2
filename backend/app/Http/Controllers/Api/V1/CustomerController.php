@@ -86,7 +86,7 @@ class CustomerController extends Controller
         $customer = $this->customerService->getCustomer($id);
 
         $validated = $request->validate([
-            'name' => 'sometimes|string|max:255',
+            'name' => 'sometimes|required|string|max:255',
             'phone' => 'nullable|string|max:30',
             'email' => 'nullable|email|max:255',
             'notes' => 'nullable|string',

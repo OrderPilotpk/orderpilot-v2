@@ -215,7 +215,7 @@ class PaygCutoverTest extends TestCase
         $this->actingAs($owner)->withHeader('X-Business-Id', $business->id)->post('/api/v1/billing/wallet/topups', [
             'amount_minor' => 50_000, 'payment_method' => 'jazzcash', 'reference' => 'LEGACY-TOPUP-1', 'idempotency_key' => 'k-1',
             'file' => UploadedFile::fake()->createWithContent('p.png', base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScL9xQAAAABJRU5ErkJggg==')),
-        ], ['Accept' => 'application/json'])->assertStatus(422)->assertJsonPath('message', fn ($m) => str_contains($m, 'WALLET_TOPUP_NOT_PREPAID'));
+        ], ['Accept' => 'application/json'])->assertStatus(422)->assertJsonPath('error.code', 'WALLET_TOPUP_NOT_PREPAID');
         $this->assertSame(0, WalletTopUp::withoutGlobalScopes()->count());
 
         // A claim that exists for a weekly restaurant cannot be verified into a wallet it cannot use.

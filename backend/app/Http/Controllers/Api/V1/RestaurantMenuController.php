@@ -13,6 +13,17 @@ use Illuminate\Validation\Rule;
 
 class RestaurantMenuController extends Controller
 {
+    /** Plain wording for the price ceiling (Rs. 10,000,000) on every price field a menu item can carry. */
+    private const PRICE_MESSAGES = [
+        'price.max' => 'The price cannot be more than Rs. 10,000,000.',
+        'variants.*.price_override.max' => 'A variant price cannot be more than Rs. 10,000,000.',
+        'add_ons.*.price.max' => 'An add-on price cannot be more than Rs. 10,000,000.',
+        'items.*.price.max' => 'A price cannot be more than Rs. 10,000,000.',
+        'items.*.variants.*.price_override.max' => 'A variant price cannot be more than Rs. 10,000,000.',
+        'items.*.variants.*.price.max' => 'A variant price cannot be more than Rs. 10,000,000.',
+        'items.*.add_ons.*.price.max' => 'An add-on price cannot be more than Rs. 10,000,000.',
+    ];
+
     public function __construct(
         private readonly MenuService $menuService
     ) {}
@@ -65,6 +76,7 @@ class RestaurantMenuController extends Controller
         $validated = $request->validate([
             'name' => [
                 'sometimes',
+                'required',
                 'string',
                 'max:255',
                 Rule::unique('menu_categories', 'name')
@@ -111,20 +123,20 @@ class RestaurantMenuController extends Controller
             'category_id' => 'required|uuid|exists:menu_categories,id',
             'name' => 'required|string|max:255',
             'description' => 'nullable|string',
-            'price' => 'required|numeric|min:0',
+            'price' => 'required|numeric|min:0|max:10000000',
             'is_available' => 'nullable|boolean',
             'is_addon' => 'nullable|boolean',
             'sort_order' => 'nullable|integer',
             'variants' => 'nullable|array',
             'variants.*.id' => 'nullable|string',
             'variants.*.name' => 'required_with:variants|string',
-            'variants.*.price_override' => 'nullable|numeric|min:0',
+            'variants.*.price_override' => 'nullable|numeric|min:0|max:10000000',
             'variants.*.sort_order' => 'nullable|integer',
             'add_ons' => 'nullable|array',
             'add_ons.*.id' => 'nullable|string',
             'add_ons.*.addon_item_id' => 'nullable|string',
             'add_ons.*.name' => 'required_with:add_ons|string',
-            'add_ons.*.price' => 'nullable|numeric|min:0',
+            'add_ons.*.price' => 'nullable|numeric|min:0|max:10000000',
             'add_ons.*.is_available' => 'nullable|boolean',
             'aliases' => 'nullable|array',
             'aliases.*' => 'string|max:255',
@@ -135,7 +147,7 @@ class RestaurantMenuController extends Controller
             'serving_size' => 'nullable|string|max:100',
             'prep_time_minutes' => 'nullable|integer|min:0',
             'aiDetails' => 'nullable|array',
-        ]);
+        ], self::PRICE_MESSAGES);
 
         if ($request->has('aiDetails') && is_array($request->input('aiDetails'))) {
             $ai = $request->input('aiDetails');
@@ -176,22 +188,22 @@ class RestaurantMenuController extends Controller
 
         $validated = $request->validate([
             'category_id' => 'sometimes|uuid|exists:menu_categories,id',
-            'name' => 'sometimes|string|max:255',
+            'name' => 'sometimes|required|string|max:255',
             'description' => 'nullable|string',
-            'price' => 'sometimes|numeric|min:0',
+            'price' => 'sometimes|numeric|min:0|max:10000000',
             'is_available' => 'sometimes|boolean',
             'is_addon' => 'sometimes|boolean',
             'sort_order' => 'sometimes|integer',
             'variants' => 'nullable|array',
             'variants.*.id' => 'nullable|string',
             'variants.*.name' => 'required_with:variants|string',
-            'variants.*.price_override' => 'nullable|numeric|min:0',
+            'variants.*.price_override' => 'nullable|numeric|min:0|max:10000000',
             'variants.*.sort_order' => 'nullable|integer',
             'add_ons' => 'nullable|array',
             'add_ons.*.id' => 'nullable|string',
             'add_ons.*.addon_item_id' => 'nullable|string',
             'add_ons.*.name' => 'required_with:add_ons|string',
-            'add_ons.*.price' => 'nullable|numeric|min:0',
+            'add_ons.*.price' => 'nullable|numeric|min:0|max:10000000',
             'add_ons.*.is_available' => 'nullable|boolean',
             'aliases' => 'nullable|array',
             'aliases.*' => 'string|max:255',
@@ -204,7 +216,7 @@ class RestaurantMenuController extends Controller
             'updated_at' => 'nullable|string',
             'last_updated_at' => 'nullable|string',
             'aiDetails' => 'nullable|array',
-        ]);
+        ], self::PRICE_MESSAGES);
 
         if ($request->has('aiDetails') && is_array($request->input('aiDetails'))) {
             $ai = $request->input('aiDetails');
@@ -305,7 +317,7 @@ class RestaurantMenuController extends Controller
             'idempotency_key' => 'nullable|string|max:255',
             'items' => 'required|array|min:1',
             'items.*.name' => 'required|string',
-            'items.*.price' => 'required|numeric|min:0',
+            'items.*.price' => 'required|numeric|min:0|max:10000000',
             'items.*.category_id' => 'nullable|string',
             'items.*.categoryName' => 'nullable|string',
             'items.*.description' => 'nullable|string',
@@ -315,14 +327,14 @@ class RestaurantMenuController extends Controller
             'items.*.variants' => 'nullable|array',
             'items.*.variants.*.id' => 'nullable|string',
             'items.*.variants.*.name' => 'required_with:items.*.variants|string',
-            'items.*.variants.*.price_override' => 'nullable|numeric|min:0',
-            'items.*.variants.*.price' => 'nullable|numeric|min:0',
+            'items.*.variants.*.price_override' => 'nullable|numeric|min:0|max:10000000',
+            'items.*.variants.*.price' => 'nullable|numeric|min:0|max:10000000',
             'items.*.variants.*.sort_order' => 'nullable|integer',
             'items.*.add_ons' => 'nullable|array',
             'items.*.add_ons.*.id' => 'nullable|string',
             'items.*.add_ons.*.addon_item_id' => 'nullable|string',
             'items.*.add_ons.*.name' => 'required_with:items.*.add_ons|string',
-            'items.*.add_ons.*.price' => 'nullable|numeric|min:0',
+            'items.*.add_ons.*.price' => 'nullable|numeric|min:0|max:10000000',
             'items.*.add_ons.*.is_available' => 'nullable|boolean',
             'items.*.aliases' => 'nullable|array',
             'items.*.aliases.*' => 'string|max:255',
@@ -333,7 +345,7 @@ class RestaurantMenuController extends Controller
             'items.*.serving_size' => 'nullable|string|max:100',
             'items.*.prep_time_minutes' => 'nullable|integer|min:0',
             'items.*.aiDetails' => 'nullable|array',
-        ]);
+        ], self::PRICE_MESSAGES);
 
         foreach ($validated['items'] as &$item) {
             if (isset($item['aiDetails']) && is_array($item['aiDetails'])) {

@@ -4,6 +4,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { workspaceApi } from '../../api/workspace.api';
 import { validatePassword } from '../../lib/validations';
+import { roleLabel } from '../../lib/roleAccess';
 import { isValidTableIdentifier, TABLE_IDENTIFIER_ERROR } from '../../lib/tableIdentifier';
 import { useWorkspaceStore } from '../../store/workspace.store';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '../../components/ui/tabs';
@@ -608,6 +609,7 @@ export function SettingsPage() {
 
   // Account states
   const [accountName, setAccountName] = useState(currentUser.name || 'Store Admin');
+  const accountRoleText = String(currentUser.role || '').toLowerCase() === 'owner' ? 'Owner / Administrator (Full Access)' : roleLabel(currentUser.role, Boolean(currentUser.is_superadmin));
   const [accountEmail, setAccountEmail] = useState(currentUser.email || '');
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
@@ -1057,7 +1059,7 @@ export function SettingsPage() {
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
               <div className="space-y-1.5">
                 <div className="flex items-center gap-1.5">
-                  <label className="text-sm font-medium text-ink-muted block">
+                  <label htmlFor="settings-business-name" className="text-sm font-medium text-ink-muted block">
                     Business name
                   </label>
                   {!(String(currentUser?.role || '').toLowerCase() === 'owner' || Boolean(currentUser?.is_superadmin)) && (
@@ -1065,6 +1067,8 @@ export function SettingsPage() {
                   )}
                 </div>
                 <Input
+                  id="settings-business-name"
+                  maxLength={255}
                   value={businessName}
                   disabled={!(String(currentUser?.role || '').toLowerCase() === 'owner' || Boolean(currentUser?.is_superadmin))}
                   onChange={(e) => { setBusinessName(e.target.value); setIsProfileDirty(true); }}
@@ -1077,10 +1081,12 @@ export function SettingsPage() {
               </div>
 
               <div className="space-y-1.5">
-                <label className="text-sm font-medium text-ink-muted block">
+                <label htmlFor="settings-phone-number" className="text-sm font-medium text-ink-muted block">
                   Phone number
                 </label>
-                <Input
+                <Input id="settings-phone-number"
+                  type="tel"
+                  maxLength={30}
                   value={phone}
                   onChange={(e) => { setPhone(e.target.value); setIsProfileDirty(true); }}
                   className="h-11 px-3.5 rounded-xl border border-line bg-paper text-ink text-sm focus:border-accent focus:ring-1 focus:ring-accent"
@@ -1088,10 +1094,12 @@ export function SettingsPage() {
               </div>
 
               <div className="space-y-1.5">
-                <label className="text-sm font-medium text-ink-muted block">
+                <label htmlFor="settings-whatsapp-number" className="text-sm font-medium text-ink-muted block">
                   WhatsApp number
                 </label>
-                <Input
+                <Input id="settings-whatsapp-number"
+                  type="tel"
+                  maxLength={30}
                   value={whatsappPhone}
                   onChange={(e) => { setWhatsappPhone(e.target.value); setIsProfileDirty(true); }}
                   className="h-11 px-3.5 rounded-xl border border-line bg-paper text-ink text-sm focus:border-accent focus:ring-1 focus:ring-accent"
@@ -1099,10 +1107,10 @@ export function SettingsPage() {
               </div>
 
               <div className="space-y-1.5">
-                <label className="text-sm font-medium text-ink-muted block">
+                <label htmlFor="settings-email-address" className="text-sm font-medium text-ink-muted block">
                   Email address
                 </label>
-                <Input
+                <Input id="settings-email-address"
                   type="email"
                   value={email}
                   disabled
@@ -1115,10 +1123,10 @@ export function SettingsPage() {
               </div>
 
               <div className="space-y-1.5 sm:col-span-2">
-                <label className="text-sm font-medium text-ink-muted block">
+                <label htmlFor="settings-address" className="text-sm font-medium text-ink-muted block">
                   Address
                 </label>
-                <Input
+                <Input id="settings-address"
                   value={address}
                   onChange={(e) => { setAddress(e.target.value); setIsProfileDirty(true); }}
                   className="h-11 px-3.5 rounded-xl border border-line bg-paper text-ink text-sm focus:border-accent focus:ring-1 focus:ring-accent"
@@ -1126,10 +1134,10 @@ export function SettingsPage() {
               </div>
 
               <div className="space-y-1.5">
-                <label className="text-sm font-medium text-ink-muted block">
+                <label htmlFor="settings-city" className="text-sm font-medium text-ink-muted block">
                   City
                 </label>
-                <Input
+                <Input id="settings-city"
                   value={city}
                   onChange={(e) => { setCity(e.target.value); setIsProfileDirty(true); }}
                   className="h-11 px-3.5 rounded-xl border border-line bg-paper text-ink text-sm focus:border-accent focus:ring-1 focus:ring-accent"
@@ -1137,10 +1145,10 @@ export function SettingsPage() {
               </div>
 
               <div className="space-y-1.5">
-                <label className="text-sm font-medium text-ink-muted block">
+                <label htmlFor="settings-area-neighborhood" className="text-sm font-medium text-ink-muted block">
                   Area / neighborhood
                 </label>
-                <Input
+                <Input id="settings-area-neighborhood"
                   value={area}
                   onChange={(e) => { setArea(e.target.value); setIsProfileDirty(true); }}
                   className="h-11 px-3.5 rounded-xl border border-line bg-paper text-ink text-sm focus:border-accent focus:ring-1 focus:ring-accent"
@@ -1148,10 +1156,10 @@ export function SettingsPage() {
               </div>
 
               <div className="space-y-1.5 sm:col-span-2">
-                <label className="text-sm font-medium text-ink-muted block">
+                <label htmlFor="settings-description" className="text-sm font-medium text-ink-muted block">
                   Description
                 </label>
-                <textarea
+                <textarea id="settings-description"
                   rows={2}
                   value={description}
                   onChange={(e) => { setDescription(e.target.value); setIsProfileDirty(true); }}
@@ -1184,10 +1192,10 @@ export function SettingsPage() {
               </div>
 
               <div className="space-y-1.5">
-                <label className="text-sm font-medium text-ink-muted block">
+                <label htmlFor="settings-delivery-fee-pkr" className="text-sm font-medium text-ink-muted block">
                   Delivery fee (PKR)
                 </label>
-                <Input
+                <Input id="settings-delivery-fee-pkr"
                   type="number"
                   value={deliveryFee ?? ''}
                   onChange={(e) => { setDeliveryFee(e.target.value === '' ? null : Number(e.target.value)); setIsProfileDirty(true); }}
@@ -1196,10 +1204,10 @@ export function SettingsPage() {
               </div>
 
               <div className="space-y-1.5">
-                <label className="text-sm font-medium text-ink-muted block">
+                <label htmlFor="settings-minimum-order-amount-pkr" className="text-sm font-medium text-ink-muted block">
                   Minimum order amount (PKR)
                 </label>
-                <Input
+                <Input id="settings-minimum-order-amount-pkr"
                   type="number"
                   value={minOrder ?? ''}
                   onChange={(e) => { setMinOrder(e.target.value === '' ? null : Number(e.target.value)); setIsProfileDirty(true); }}
@@ -1208,10 +1216,10 @@ export function SettingsPage() {
               </div>
 
               <div className="space-y-1.5">
-                <label className="text-sm font-medium text-ink-muted block">
+                <label htmlFor="settings-average-preparation-time" className="text-sm font-medium text-ink-muted block">
                   Average preparation time
                 </label>
-                <select
+                <select id="settings-average-preparation-time"
                   value={prepTimeMinutes}
                   onChange={(e) => { setPrepTimeMinutes(Number(e.target.value)); setIsProfileDirty(true); }}
                   className="w-full h-11 px-3.5 rounded-xl border border-line bg-paper text-ink text-sm focus:border-accent focus:ring-1 focus:ring-accent outline-none"
@@ -1916,10 +1924,10 @@ export function SettingsPage() {
                           {showManualMeta && (
                             <div className="p-4 bg-counter border border-line rounded-xl space-y-3 text-sm">
                               <div className="space-y-1">
-                                <label className="text-sm font-medium text-ink-muted block">
+                                <label htmlFor="settings-meta-waba-id" className="text-sm font-medium text-ink-muted block">
                                   Meta WABA ID
                                 </label>
-                                <Input
+                                <Input id="settings-meta-waba-id"
                                   placeholder="e.g. 123456789012345"
                                   value={manualWabaId}
                                   onChange={(e) => setManualWabaId(e.target.value)}
@@ -1927,10 +1935,10 @@ export function SettingsPage() {
                                 />
                               </div>
                               <div className="space-y-1">
-                                <label className="text-sm font-medium text-ink-muted block">
+                                <label htmlFor="settings-phone-number-id" className="text-sm font-medium text-ink-muted block">
                                   Phone number ID
                                 </label>
-                                <Input
+                                <Input id="settings-phone-number-id"
                                   placeholder="e.g. 901167139757704"
                                   value={manualPhoneId}
                                   onChange={(e) => setManualPhoneId(e.target.value)}
@@ -2284,10 +2292,10 @@ export function SettingsPage() {
                 {jazzCashEnabled && (
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-3 border-t border-line">
                     <div className="space-y-1.5">
-                      <label className="text-sm font-medium text-ink-muted block">
+                      <label htmlFor="settings-account-title" className="text-sm font-medium text-ink-muted block">
                         Account title
                       </label>
-                      <Input
+                      <Input id="settings-account-title"
                         placeholder="e.g. Muhammad Ali"
                         value={jazzCashTitle}
                         onChange={(e) => { setJazzCashTitle(e.target.value); setIsPaymentsDirty(true); }}
@@ -2295,10 +2303,10 @@ export function SettingsPage() {
                       />
                     </div>
                     <div className="space-y-1.5">
-                      <label className="text-sm font-medium text-ink-muted block">
+                      <label htmlFor="settings-jazzcash-mobile-number" className="text-sm font-medium text-ink-muted block">
                         JazzCash mobile number
                       </label>
-                      <Input
+                      <Input id="settings-jazzcash-mobile-number"
                         placeholder="e.g. 03001234567"
                         value={jazzCashNumber}
                         onChange={(e) => { setJazzCashNumber(e.target.value); setIsPaymentsDirty(true); }}
@@ -2324,10 +2332,10 @@ export function SettingsPage() {
                 {easyPaisaEnabled && (
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-3 border-t border-line">
                     <div className="space-y-1.5">
-                      <label className="text-sm font-medium text-ink-muted block">
+                      <label htmlFor="settings-account-title-2" className="text-sm font-medium text-ink-muted block">
                         Account title
                       </label>
-                      <Input
+                      <Input id="settings-account-title-2"
                         placeholder="e.g. Muhammad Ali"
                         value={easyPaisaTitle}
                         onChange={(e) => { setEasyPaisaTitle(e.target.value); setIsPaymentsDirty(true); }}
@@ -2335,10 +2343,10 @@ export function SettingsPage() {
                       />
                     </div>
                     <div className="space-y-1.5">
-                      <label className="text-sm font-medium text-ink-muted block">
+                      <label htmlFor="settings-easypaisa-mobile-number" className="text-sm font-medium text-ink-muted block">
                         EasyPaisa mobile number
                       </label>
-                      <Input
+                      <Input id="settings-easypaisa-mobile-number"
                         placeholder="e.g. 03331234567"
                         value={easyPaisaNumber}
                         onChange={(e) => { setEasyPaisaNumber(e.target.value); setIsPaymentsDirty(true); }}
@@ -2367,10 +2375,10 @@ export function SettingsPage() {
                 {bankTransferEnabled && (
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-3 border-t border-line">
                     <div className="space-y-1.5">
-                      <label className="text-sm font-medium text-ink-muted block">
+                      <label htmlFor="settings-bank-name" className="text-sm font-medium text-ink-muted block">
                         Bank name
                       </label>
-                      <Input
+                      <Input id="settings-bank-name"
                         placeholder="e.g. Meezan Bank / HBL"
                         value={bankName}
                         onChange={(e) => { setBankName(e.target.value); setIsPaymentsDirty(true); }}
@@ -2378,10 +2386,10 @@ export function SettingsPage() {
                       />
                     </div>
                     <div className="space-y-1.5">
-                      <label className="text-sm font-medium text-ink-muted block">
+                      <label htmlFor="settings-account-title-3" className="text-sm font-medium text-ink-muted block">
                         Account title
                       </label>
-                      <Input
+                      <Input id="settings-account-title-3"
                         placeholder="e.g. The Karachi Spice Grill"
                         value={bankTitle}
                         onChange={(e) => { setBankTitle(e.target.value); setIsPaymentsDirty(true); }}
@@ -2389,10 +2397,10 @@ export function SettingsPage() {
                       />
                     </div>
                     <div className="space-y-1.5">
-                      <label className="text-sm font-medium text-ink-muted block">
+                      <label htmlFor="settings-account-number" className="text-sm font-medium text-ink-muted block">
                         Account number
                       </label>
-                      <Input
+                      <Input id="settings-account-number"
                         placeholder="e.g. 01010101010101"
                         value={bankNumber}
                         onChange={(e) => { setBankNumber(e.target.value); setIsPaymentsDirty(true); }}
@@ -2400,10 +2408,10 @@ export function SettingsPage() {
                       />
                     </div>
                     <div className="space-y-1.5">
-                      <label className="text-sm font-medium text-ink-muted block">
+                      <label htmlFor="settings-iban-optional" className="text-sm font-medium text-ink-muted block">
                         IBAN (optional)
                       </label>
-                      <Input
+                      <Input id="settings-iban-optional"
                         placeholder="e.g. PK00MEZN0000000101010101"
                         value={bankIban}
                         onChange={(e) => { setBankIban(e.target.value); setIsPaymentsDirty(true); }}
@@ -2436,10 +2444,10 @@ export function SettingsPage() {
               {/* General Payment Policies */}
               <div className="pt-2 space-y-4">
                 <div className="space-y-1.5">
-                  <label className="text-sm font-medium text-ink-muted block">
+                  <label htmlFor="settings-payment-instructions-for-customers" className="text-sm font-medium text-ink-muted block">
                     Payment instructions for customers
                   </label>
-                  <textarea
+                  <textarea id="settings-payment-instructions-for-customers"
                     rows={2}
                     value={paymentInstructions}
                     onChange={(e) => { setPaymentInstructions(e.target.value); setIsPaymentsDirty(true); }}
@@ -2648,10 +2656,10 @@ export function SettingsPage() {
 
               {/* Fallback Message */}
               <div className="space-y-1.5">
-                <label className="text-sm font-medium text-ink-muted block">
+                <label htmlFor="settings-fallback-message" className="text-sm font-medium text-ink-muted block">
                   Fallback message
                 </label>
-                <textarea
+                <textarea id="settings-fallback-message"
                   rows={2}
                   value={fallbackMessage}
                   onChange={(e) => { setFallbackMessage(e.target.value); setIsAiDirty(true); }}
@@ -2706,10 +2714,11 @@ export function SettingsPage() {
             <form onSubmit={handleSaveAccount} className="space-y-5">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
                 <div className="space-y-1.5">
-                  <label className="text-sm font-medium text-ink-muted block">
+                  <label htmlFor="settings-full-name" className="text-sm font-medium text-ink-muted block">
                     Full name
                   </label>
-                  <Input
+                  <Input id="settings-full-name"
+                    maxLength={255}
                     value={accountName}
                     onChange={(e) => setAccountName(e.target.value)}
                     className="h-11 px-3.5 rounded-xl border border-line bg-paper text-ink text-sm focus:border-accent focus:ring-1 focus:ring-accent"
@@ -2717,10 +2726,10 @@ export function SettingsPage() {
                 </div>
 
                 <div className="space-y-1.5">
-                  <label className="text-sm font-medium text-ink-muted block">
+                  <label htmlFor="settings-email-address-2" className="text-sm font-medium text-ink-muted block">
                     Email address
                   </label>
-                  <Input
+                  <Input id="settings-email-address-2"
                     type="email"
                     value={accountEmail}
                     disabled
@@ -2733,11 +2742,11 @@ export function SettingsPage() {
                 </div>
 
                 <div className="space-y-1.5 sm:col-span-2">
-                  <label className="text-sm font-medium text-ink-muted block">
+                  <label htmlFor="settings-role-permissions" className="text-sm font-medium text-ink-muted block">
                     Role & permissions
                   </label>
-                  <Input
-                    value="Owner / Administrator (Full Access)"
+                  <Input id="settings-role-permissions"
+                    value={accountRoleText}
                     disabled
                     className="h-11 px-3.5 rounded-xl border border-line bg-counter text-ink-muted text-sm cursor-not-allowed"
                   />
@@ -2754,10 +2763,10 @@ export function SettingsPage() {
 
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                   <div className="space-y-1.5">
-                    <label className="text-sm font-medium text-ink-muted block">
+                    <label htmlFor="settings-current-password" className="text-sm font-medium text-ink-muted block">
                       Current password
                     </label>
-                    <PasswordInput
+                    <PasswordInput id="settings-current-password"
                       autoComplete="current-password"
                       placeholder="••••••••"
                       value={currentPassword}
@@ -2767,10 +2776,10 @@ export function SettingsPage() {
                   </div>
 
                   <div className="space-y-1.5">
-                    <label className="text-sm font-medium text-ink-muted block">
+                    <label htmlFor="settings-new-password" className="text-sm font-medium text-ink-muted block">
                       New password
                     </label>
-                    <PasswordInput
+                    <PasswordInput id="settings-new-password"
                       autoComplete="new-password"
                       placeholder="••••••••"
                       value={newPassword}
@@ -2780,10 +2789,10 @@ export function SettingsPage() {
                   </div>
 
                   <div className="space-y-1.5">
-                    <label className="text-sm font-medium text-ink-muted block">
+                    <label htmlFor="settings-confirm-new-password" className="text-sm font-medium text-ink-muted block">
                       Confirm new password
                     </label>
-                    <PasswordInput
+                    <PasswordInput id="settings-confirm-new-password"
                       autoComplete="new-password"
                       placeholder="••••••••"
                       value={confirmPassword}

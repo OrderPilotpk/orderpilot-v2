@@ -84,12 +84,15 @@ export function OrderBoardCard({
   order,
   expanded = false,
   onToggleExpand,
+  onOpen,
   actions = {},
   isOverlay = false,
 }: {
   order: Order;
   expanded?: boolean;
   onToggleExpand?: () => void;
+  /** Opens the full order. Gives keyboard and screen reader users the same way in that a click on the slip gives everyone else. */
+  onOpen?: () => void;
   actions?: BoardCardActions;
   isOverlay?: boolean;
 }) {
@@ -111,10 +114,23 @@ export function OrderBoardCard({
       className={cn('chit px-3 pb-3 transition-colors hover:border-line-strong', isOverlay && 'border-accent shadow-raised')}
     >
       <div className="flex items-baseline justify-between gap-2">
-        <span className="text-base font-bold tabular-nums text-ink">
-          {order.orderNumber}
-          {order.tableNumber && <span className="ml-2 rounded-md bg-ink px-1.5 py-0.5 text-xs font-semibold text-paper">T{order.tableNumber}</span>}
-        </span>
+        {onOpen && !isOverlay ? (
+          <button
+            type="button"
+            onClick={(event) => { event.stopPropagation(); onOpen(); }}
+            onPointerDown={stop}
+            title="Open this order"
+            className="-ml-1 inline-flex min-h-11 items-center rounded-md px-1 text-left text-base font-bold tabular-nums text-ink hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent sm:min-h-9"
+          >
+            {order.orderNumber}
+            {order.tableNumber && <span className="ml-2 rounded-md bg-ink px-1.5 py-0.5 text-xs font-semibold text-paper">T{order.tableNumber}</span>}
+          </button>
+        ) : (
+          <span className="text-base font-bold tabular-nums text-ink">
+            {order.orderNumber}
+            {order.tableNumber && <span className="ml-2 rounded-md bg-ink px-1.5 py-0.5 text-xs font-semibold text-paper">T{order.tableNumber}</span>}
+          </span>
+        )}
         <span className="shrink-0 text-xs text-ink-muted">{timeAgo(order.createdAt)}</span>
       </div>
 

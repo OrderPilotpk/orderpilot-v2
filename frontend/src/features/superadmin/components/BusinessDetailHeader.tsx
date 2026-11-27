@@ -19,6 +19,11 @@ import { StatusBadge } from './StatusBadge';
 import { BusinessTypeBadge } from './BusinessTypeBadge';
 import { useSuperAdminMutations } from '../../../hooks/useSuperAdmin';
 
+/** Full-page navigation, kept in one place so a test can observe it without leaving the page. */
+export const ownerDashboardNavigation = {
+  open: (url: string) => window.location.assign(url),
+};
+
 interface BusinessHeaderModel {
   id: string;
   name: string;
@@ -55,6 +60,8 @@ export function BusinessDetailHeader({
   const { impersonate } = useSuperAdminMutations();
 
   const [isImpersonatingLocal, setIsImpersonatingLocal] = useState(false);
+  // True from the moment the server accepted the request until the browser has left this page for the owner dashboard.
+  const [isOpeningDashboard, setIsOpeningDashboard] = useState(false);
   const [impersonateError, setImpersonateError] = useState<string | null>(null);
   const [isMoreActionsOpen, setIsMoreActionsOpen] = useState(false);
 
@@ -77,12 +84,15 @@ export function BusinessDetailHeader({
         localStorage.setItem('orderpilot_business_id', business.id);
         localStorage.setItem('orderpilot_impersonating_from_admin', 'true');
         localStorage.setItem('orderpilot_impersonated_business_name', business.name);
-        window.location.href = '/dashboard';
+        // Keep a visible "opening" state on screen while the browser loads the dashboard, so the page never goes blank.
+        setIsOpeningDashboard(true);
+        ownerDashboardNavigation.open('/dashboard');
+        return;
       }
+      setIsImpersonatingLocal(false);
     } catch (err: any) {
       const msg = err?.message || 'Failed to authenticate impersonation session with backend.';
       setImpersonateError(msg);
-    } finally {
       setIsImpersonatingLocal(false);
     }
   };
@@ -106,6 +116,17 @@ export function BusinessDetailHeader({
 
   return (
     <div className="mb-6 space-y-4 rounded-xl border border-line bg-paper p-5">
+      {isOpeningDashboard && (
+        <div
+          role="status"
+          data-testid="opening-owner-dashboard"
+          className="fixed inset-0 z-50 flex flex-col items-center justify-center gap-3 bg-paper text-ink"
+        >
+          <Loader2 className="h-8 w-8 animate-spin text-accent" aria-hidden="true" />
+          <p className="text-base font-semibold">Opening {business.name} as its owner…</p>
+          <p className="text-sm text-ink-muted">This takes a few seconds.</p>
+        </div>
+      )}
       <div className="flex flex-col justify-between gap-4 border-b border-line pb-4 md:flex-row md:items-start">
         <div className="flex items-start gap-3">
           <button

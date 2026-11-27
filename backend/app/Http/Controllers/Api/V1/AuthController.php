@@ -512,7 +512,7 @@ class AuthController extends Controller
         $user = $request->user();
 
         $validated = $request->validate([
-            'name' => 'sometimes|string|max:255',
+            'name' => 'sometimes|required|string|max:255',
             'phone' => ['nullable', 'string', 'max:30', Rule::unique('users', 'phone')->ignore($user->id)],
             'current_password' => 'required_with:new_password|string',
             'new_password' => ['nullable', 'string', Password::min(8)->mixedCase()->numbers()->symbols()],

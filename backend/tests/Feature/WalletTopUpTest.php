@@ -73,14 +73,27 @@ class WalletTopUpTest extends TestCase
         $this->assertTrue(CommercialAuditRecord::withoutGlobalScopes()->where('action', 'wallet_topup_submitted')->where('business_id', $business->id)->exists());
     }
 
+    public function test_a_top_up_above_the_maximum_is_refused_in_plain_words_and_the_maximum_itself_is_accepted(): void
+    {
+        [$owner, $business] = $this->businessWithMember('maximum');
+
+        $response = $this->submit($owner, $business, ['amount_minor' => 100_000_001, 'reference' => 'BIG-1111'])->assertStatus(422)
+            ->assertJsonPath('error.code', 'WALLET_TOPUP_ABOVE_MAXIMUM')
+            ->assertJsonStructure(['error' => ['code', 'message', 'request_id']]);
+        $this->assertSame('The largest single top-up is PKR 1,000,000.00. Please enter a smaller amount.', $response->json('error.message'));
+        $this->assertSame(0, WalletTopUp::withoutGlobalScopes()->count());
+
+        $this->submit($owner, $business, ['amount_minor' => 100_000_000, 'reference' => 'BIG-2222', 'idempotency_key' => 'big-2'])->assertCreated();
+    }
+
     public function test_the_minimum_top_up_method_reference_currency_and_proof_are_enforced(): void
     {
         [$owner, $business] = $this->businessWithMember('rules');
 
-        $this->submit($owner, $business, ['amount_minor' => 49_999])->assertStatus(422)->assertJsonPath('message', fn ($m) => str_contains($m, 'WALLET_TOPUP_BELOW_MINIMUM') && str_contains($m, '500.00'));
+        $this->submit($owner, $business, ['amount_minor' => 49_999])->assertStatus(422)->assertJsonPath('error.code', 'WALLET_TOPUP_BELOW_MINIMUM')->assertJsonPath('error.message', 'The smallest top-up is PKR 500.00.');
         $this->submit($owner, $business, ['amount_minor' => 50_000])->assertCreated();
         $this->submit($owner, $business, ['payment_method' => 'cash', 'reference' => 'CASH-1111'])->assertStatus(422);
-        $this->submit($owner, $business, ['currency' => 'USD', 'reference' => 'USD-1111'])->assertStatus(422)->assertJsonPath('message', fn ($m) => str_contains($m, 'WALLET_TOPUP_CURRENCY_INVALID'));
+        $this->submit($owner, $business, ['currency' => 'USD', 'reference' => 'USD-1111'])->assertStatus(422)->assertJsonPath('error.code', 'WALLET_TOPUP_CURRENCY_INVALID');
         $this->submit($owner, $business, ['reference' => 'ab'])->assertStatus(422);
         $this->submit($owner, $business, ['reference' => '----'])->assertStatus(422);
         $this->submit($owner, $business, ['reference' => 'NOFILE-1111'], false)->assertStatus(422);
@@ -115,7 +128,8 @@ class WalletTopUpTest extends TestCase
         // Same transaction written differently, by the same restaurant or another one: refused, with a generic message.
         foreach ([[$ownerA, $businessA], [$ownerB, $businessB]] as [$user, $business]) {
             $response = $this->submit($user, $business, ['reference' => 'tid123456789', 'payment_method' => 'easypaisa', 'idempotency_key' => 'dup-'.$business->id])->assertStatus(422);
-            $this->assertStringContainsString('WALLET_TOPUP_DUPLICATE', $response->json('message'));
+            $this->assertSame('WALLET_TOPUP_DUPLICATE', $response->json('error.code'));
+            $this->assertStringNotContainsString('WALLET_TOPUP_DUPLICATE', (string) $response->json('error.message'));
             $this->assertStringNotContainsStringIgnoringCase('dup-a', $response->getContent());
         }
         // The same screenshot used for a different reference is refused too.
@@ -152,7 +166,7 @@ class WalletTopUpTest extends TestCase
         $this->assertCount(1, Storage::disk('local')->allFiles());
 
         $this->submit($owner, $business, ['idempotency_key' => 'retry-1', 'reference' => 'RETRY-1111', 'amount_minor' => 90_000])->assertStatus(422)
-            ->assertJsonPath('message', fn ($m) => str_contains($m, 'WALLET_TOPUP_IDEMPOTENCY_CONFLICT'));
+            ->assertJsonPath('error.code', 'WALLET_TOPUP_IDEMPOTENCY_CONFLICT');
     }
 
     // ---- verification and the credit --------------------------------------------------------------------------------

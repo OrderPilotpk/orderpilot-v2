@@ -1,6 +1,7 @@
 <?php
 
 namespace App\Http\Controllers\Api\V1;
+use App\Support\LikeSearch;
 
 use App\Domain\Agent\BotHealthReport;
 use App\Domain\Agent\Integration\AgentKernelRouting;
@@ -228,10 +229,10 @@ class SuperAdminController extends Controller
         $query = Business::query()->with(['users', 'whatsappConnection', 'activeSubscription.plan']);
 
         if ($request->filled('search')) {
-            $search = strtolower($request->query('search'));
+            $search = LikeSearch::contains(strtolower($request->query('search')));
             $query->where(function ($q) use ($search) {
-                $q->whereRaw('LOWER(name) LIKE ?', ["%{$search}%"])
-                    ->orWhereRaw('LOWER(phone) LIKE ?', ["%{$search}%"]);
+                $q->whereRaw("LOWER(name) LIKE ? ESCAPE '!'", [$search])
+                    ->orWhereRaw("LOWER(phone) LIKE ? ESCAPE '!'", [$search]);
             });
         }
 
@@ -1727,10 +1728,10 @@ class SuperAdminController extends Controller
         $query = User::query()->with('businesses');
 
         if ($request->filled('search')) {
-            $search = strtolower($request->query('search'));
+            $search = LikeSearch::contains(strtolower($request->query('search')));
             $query->where(function ($q) use ($search) {
-                $q->whereRaw('LOWER(name) LIKE ?', ["%{$search}%"])
-                    ->orWhereRaw('LOWER(email) LIKE ?', ["%{$search}%"]);
+                $q->whereRaw("LOWER(name) LIKE ? ESCAPE '!'", [$search])
+                    ->orWhereRaw("LOWER(email) LIKE ? ESCAPE '!'", [$search]);
             });
         }
 
@@ -1836,7 +1837,7 @@ class SuperAdminController extends Controller
         $plan = Plan::findOrFail($id);
 
         $validated = $request->validate([
-            'name' => 'sometimes|string',
+            'name' => 'sometimes|required|string',
             'price_monthly' => 'sometimes|numeric|min:0',
             'price_yearly' => 'sometimes|numeric|min:0',
             'max_staff_users' => 'sometimes|integer|min:1',

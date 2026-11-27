@@ -4,7 +4,7 @@ import { AlertCircle, ArrowLeft, Check, CheckCircle2, Copy, FileText, Loader2, U
 import { Button } from '../../../components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '../../../components/ui/dialog';
 import { Input } from '../../../components/ui/input';
-import { TOPUP_PROOF_ACCEPT, decimalToMinor, formatPkrMinor, validateTopUpProof, walletBillingApi } from '../api/walletBillingApi';
+import { TOPUP_MAX_MINOR, TOPUP_PROOF_ACCEPT, decimalToMinor, formatPkrMinor, validateTopUpProof, walletBillingApi } from '../api/walletBillingApi';
 import type { CommercialReceivingAccount } from '../api/commercialBillingApi';
 
 const METHOD_LABELS: Record<string, string> = { bank_transfer: 'Bank Transfer', easypaisa: 'EasyPaisa', jazzcash: 'JazzCash', raast: 'Raast' };
@@ -15,8 +15,9 @@ function newKey(): string {
   return `topup_${Date.now()}_${Math.random().toString(36).slice(2, 11)}`;
 }
 
-function describe(error: unknown): string {
-  const message = (error as { message?: string } | null)?.message;
+export function describeTopUpError(error: unknown): string {
+  // A plain sentence only: an internal "CODE: sentence" prefix from an older server is dropped.
+  const message = (error as { message?: string } | null)?.message?.replace(/^[A-Z][A-Z0-9_]{2,}:\s*/, '');
   return message && message.length < 300 ? message : 'The top-up could not be submitted. Please check the details and try again.';
 }
 
@@ -100,6 +101,7 @@ export function AddMoneyDialog({ open, onOpenChange, minimumMinor, methods, acco
     mutationFn: async () => {
       if (amountMinor === null) throw new Error('Enter a valid amount in PKR (up to 2 decimals).');
       if (minimumMinor > 0 && amountMinor < minimumMinor) throw new Error(`The minimum top-up is ${formatPkrMinor(minimumMinor)}.`);
+      if (amountMinor > TOPUP_MAX_MINOR) throw new Error(`The largest single top-up is ${formatPkrMinor(TOPUP_MAX_MINOR)}.`);
       if (!canTopUp) throw new Error('Top-ups are not available right now because no payment details could be shown for this method.');
       if (!selectedMethod) throw new Error('Choose a payment method.');
       if (!reference.trim()) throw new Error('Enter the transaction reference.');
@@ -118,13 +120,14 @@ export function AddMoneyDialog({ open, onOpenChange, minimumMinor, methods, acco
       setStep('done');
       await onSubmitted();
     },
-    onError: (e) => setError(describe(e)),
+    onError: (e) => setError(describeTopUpError(e)),
   });
 
   const stepNumber = step === 'done' ? 3 : step;
   const checkAmount = (): string | null => {
     if (amountMinor === null) return 'Enter a valid amount in PKR (up to 2 decimals).';
     if (minimumMinor > 0 && amountMinor < minimumMinor) return `The minimum top-up is ${formatPkrMinor(minimumMinor)}.`;
+    if (amountMinor > TOPUP_MAX_MINOR) return `The largest single top-up is ${formatPkrMinor(TOPUP_MAX_MINOR)}.`;
     if (!selectedMethod) return 'Choose a payment method.';
     if (matchingAccounts.length === 0) return 'Payment details are not available for this method.';
     return null;

@@ -1,11 +1,33 @@
 import * as DialogPrimitive from "@radix-ui/react-dialog"
 import { XIcon } from "lucide-react"
-import type { HTMLAttributes } from "react"
+import { createContext, useContext, useLayoutEffect, useRef, type HTMLAttributes, type MutableRefObject } from "react"
 
 import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
 
-const Dialog = DialogPrimitive.Root
+/** The element that had focus when the dialog opened, so closing it (Escape, a button, a tap outside) can give focus back. */
+const OpenerContext = createContext<MutableRefObject<HTMLElement | null> | null>(null)
+
+/**
+ * A dialog that is opened by state (no Radix trigger) would otherwise drop focus at the top of the page when it closes.
+ * This remembers the opener at the moment the dialog opens and returns focus to it on close.
+ */
+function Dialog({ open, ...props }: DialogPrimitive.DialogProps) {
+  const opener = useRef<HTMLElement | null>(null)
+
+  // Layout effects run before Radix moves focus into the dialog, so this still sees the opener.
+  useLayoutEffect(() => {
+    if (!open) return
+    const active = document.activeElement
+    opener.current = active instanceof HTMLElement && active !== document.body ? active : null
+  }, [open])
+
+  return (
+    <OpenerContext.Provider value={opener}>
+      <DialogPrimitive.Root open={open} {...props} />
+    </OpenerContext.Provider>
+  )
+}
 const DialogTitle = DialogPrimitive.Title
 const DialogDescription = DialogPrimitive.Description
 
@@ -27,11 +49,14 @@ function DialogContent({
   children,
   showCloseButton = true,
   size = "md",
+  onCloseAutoFocus,
   ...props
 }: DialogPrimitive.DialogContentProps & {
   showCloseButton?: boolean
   size?: DialogSize
 }) {
+  const opener = useContext(OpenerContext)
+
   return (
     <DialogPrimitive.Portal>
       <DialogPrimitive.Overlay className="animate-overlay-in fixed inset-0 z-50 bg-ink/50" />
@@ -41,6 +66,15 @@ function DialogContent({
           sizeClasses[size],
           className,
         )}
+        onCloseAutoFocus={(event) => {
+          onCloseAutoFocus?.(event)
+          if (event.defaultPrevented) return
+          const target = opener?.current
+          if (target?.isConnected) {
+            event.preventDefault()
+            target.focus({ preventScroll: true })
+          }
+        }}
         {...props}
       >
         {children}

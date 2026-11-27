@@ -113,8 +113,8 @@ export function AiBusinessUsage() {
               className="h-9 rounded-xl border border-line bg-paper px-3 text-xs text-ink focus:border-accent focus:outline-none"
             >
               <option value="">All AI states</option>
-              <option value="true">AI Enabled</option>
-              <option value="false">AI Disabled</option>
+              <option value="1">AI Enabled</option>
+              <option value="0">AI Disabled</option>
             </select>
 
             <select

@@ -36,8 +36,8 @@ class RestaurantDealController extends Controller
             'group_name' => ['nullable', 'string', 'max:100'],
             'name' => ['required', 'string', 'max:255'],
             'description' => ['nullable', 'string'],
-            'price' => ['required', 'numeric', 'min:0'],
-            'original_price' => ['nullable', 'numeric', 'min:0'],
+            'price' => ['required', 'numeric', 'min:0', 'max:10000000'],
+            'original_price' => ['nullable', 'numeric', 'min:0', 'max:10000000'],
             'is_available' => ['nullable', 'boolean'],
             'ai_aliases' => ['nullable', 'array'],
             'ai_aliases.*' => ['string'],
@@ -45,6 +45,9 @@ class RestaurantDealController extends Controller
             'items.*.menu_item_id' => ['required', 'string', 'exists:menu_items,id'],
             'items.*.quantity' => ['nullable', 'integer', 'min:1'],
             'items.*.special_instructions' => ['nullable', 'string'],
+        ], [
+            'price.max' => 'The deal price cannot be more than Rs. 10,000,000.',
+            'original_price.max' => 'The original price cannot be more than Rs. 10,000,000.',
         ]);
 
         $businessId = $this->getBusinessId();
@@ -59,8 +62,8 @@ class RestaurantDealController extends Controller
             'group_name' => ['nullable', 'string', 'max:100'],
             'name' => ['nullable', 'string', 'max:255'],
             'description' => ['nullable', 'string'],
-            'price' => ['nullable', 'numeric', 'min:0'],
-            'original_price' => ['nullable', 'numeric', 'min:0'],
+            'price' => ['nullable', 'numeric', 'min:0', 'max:10000000'],
+            'original_price' => ['nullable', 'numeric', 'min:0', 'max:10000000'],
             'is_available' => ['nullable', 'boolean'],
             'ai_aliases' => ['nullable', 'array'],
             'ai_aliases.*' => ['string'],
@@ -68,6 +71,9 @@ class RestaurantDealController extends Controller
             'items.*.menu_item_id' => ['required', 'string', 'exists:menu_items,id'],
             'items.*.quantity' => ['nullable', 'integer', 'min:1'],
             'items.*.special_instructions' => ['nullable', 'string'],
+        ], [
+            'price.max' => 'The deal price cannot be more than Rs. 10,000,000.',
+            'original_price.max' => 'The original price cannot be more than Rs. 10,000,000.',
         ]);
 
         $businessId = $this->getBusinessId();

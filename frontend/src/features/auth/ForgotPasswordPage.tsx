@@ -107,7 +107,7 @@ export function ForgotPasswordPage() {
 
       {step === 2 && (
         <form onSubmit={handleResetPassword} className="space-y-5" noValidate>
-          <AuthField id="resetCode" label="6-digit code" help="Check your inbox and spam folder. The code is in the email we just sent.">
+          <AuthField id="resetCode" label="6-digit code" help="Check your inbox and spam folder. The code works for 15 minutes.">
             {(describedBy) => (
               <Input
                 id="resetCode"

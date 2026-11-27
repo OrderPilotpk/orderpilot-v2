@@ -1,4 +1,5 @@
 import { useId, type ReactNode } from "react"
+import { CheckIcon } from "lucide-react"
 
 import { cn } from "@/lib/utils"
 
@@ -72,21 +73,31 @@ export function ChoiceGroup({ legend, hint, name, type, options, value, onChange
           return (
             <label
               className={cn(
-                "flex min-h-11 cursor-pointer items-center gap-3 rounded-control border border-line-strong bg-paper px-3.5 py-2.5 transition-colors hover:bg-counter has-[:checked]:border-accent has-[:checked]:bg-accent-soft",
+                "relative flex min-h-11 cursor-pointer items-center gap-3 rounded-control border border-line-strong bg-paper px-3.5 py-2.5 transition-colors hover:bg-counter has-[:checked]:border-accent has-[:checked]:bg-accent-soft",
                 disabled && "cursor-not-allowed opacity-50 hover:bg-paper",
                 optionClassName,
               )}
               key={option.value}
             >
+              {/* The real input fills the whole row (at least 44px) but is invisible; the 20px control people see is drawn beside it. */}
               <input
                 checked={checked}
-                className="size-5 shrink-0 accent-accent"
+                className="peer absolute inset-0 m-0 size-full min-h-11 min-w-11 cursor-pointer appearance-none opacity-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 disabled:cursor-not-allowed"
                 disabled={disabled}
                 name={name}
                 onChange={(event) => toggle(option.value, event.target.checked)}
                 type={type}
                 value={option.value}
               />
+              <span
+                aria-hidden="true"
+                className={cn(
+                  "pointer-events-none flex size-5 shrink-0 items-center justify-center border-2 border-line-strong bg-paper text-on-accent transition-colors peer-checked:border-accent peer-checked:bg-accent peer-focus-visible:ring-2 peer-focus-visible:ring-accent peer-focus-visible:ring-offset-2",
+                  type === "radio" ? "rounded-full peer-checked:[&>span]:opacity-100" : "rounded-control peer-checked:[&>svg]:opacity-100",
+                )}
+              >
+                {type === "checkbox" ? <CheckIcon className="size-3.5 opacity-0" strokeWidth={3} /> : <span className="size-2 rounded-full bg-paper opacity-0" />}
+              </span>
               {option.icon ? (
                 <span aria-hidden="true" className="flex size-9 shrink-0 items-center justify-center rounded-full bg-counter text-ink-muted">
                   {option.icon}

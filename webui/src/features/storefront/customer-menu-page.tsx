@@ -24,6 +24,7 @@ import { Notice, EmptyState } from "@/components/ui/notice"
 import { Stepper } from "@/components/ui/stepper"
 import { DishImage, RestaurantLogo } from "@/components/dish-image"
 import { cn } from "@/lib/utils"
+import { useFocusReturn } from "@/lib/focus"
 import { onlineOrderingPausedMessage, type OnlineOrdering } from "@/lib/onlineOrdering"
 import type { StorefrontDeliveryZone } from "@/lib/api"
 
@@ -538,7 +539,7 @@ function OrderTypeSwitch({
           <button
             aria-pressed={selected}
             className={cn(
-              "min-h-11 rounded-control px-2 text-base font-semibold transition-colors",
+              "min-h-11 rounded-control px-2 text-base font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2",
               selected ? "bg-ink text-paper" : "text-ink-muted hover:bg-paper",
               isDisabled && "pointer-events-none opacity-50",
             )}
@@ -595,6 +596,9 @@ export function CustomerMenuPage({
   const [cartOpen, setCartOpen] = useState(activeMobileTab === "cart")
   // The "Order details" window (opened from the pill at the top): how the order is received, and where from.
   const [detailsOpen, setDetailsOpen] = useState(false)
+  // Closing the cart or the order details window (Escape or a button) puts focus back on the button that opened it.
+  useFocusReturn(cartOpen)
+  useFocusReturn(detailsOpen)
   // Categories with no dishes are not shown (no empty chips, no empty sections).
   const menuCategories = useMemo(
     () =>
@@ -611,6 +615,9 @@ export function CustomerMenuPage({
   const dealsRef = useRef<HTMLDivElement>(null)
   // The deal arrows only make sense when the deals do not all fit in the row.
   const [dealsOverflow, setDealsOverflow] = useState(false)
+  // The arrows stop at the ends of the row: "previous" at the start, "next" at the end.
+  const [dealsAtStart, setDealsAtStart] = useState(true)
+  const [dealsAtEnd, setDealsAtEnd] = useState(false)
   const [canScrollCategoriesLeft, setCanScrollCategoriesLeft] = useState(false)
   const [canScrollCategoriesRight, setCanScrollCategoriesRight] = useState(false)
 
@@ -671,9 +678,16 @@ export function CustomerMenuPage({
 
     if (!dealsContainer) return
 
-    const updateDealArrows = () => setDealsOverflow(dealsContainer.scrollWidth - dealsContainer.clientWidth > 2)
+    const updateDealArrows = () => {
+      const maximumScrollLeft = dealsContainer.scrollWidth - dealsContainer.clientWidth
+
+      setDealsOverflow(maximumScrollLeft > 2)
+      setDealsAtStart(dealsContainer.scrollLeft <= 2)
+      setDealsAtEnd(dealsContainer.scrollLeft >= maximumScrollLeft - 2)
+    }
 
     const animationFrame = window.requestAnimationFrame(updateDealArrows)
+    dealsContainer.addEventListener("scroll", updateDealArrows, { passive: true })
     window.addEventListener("resize", updateDealArrows)
 
     const resizeObserver = typeof ResizeObserver !== "undefined" ? new ResizeObserver(updateDealArrows) : null
@@ -682,6 +696,7 @@ export function CustomerMenuPage({
 
     return () => {
       window.cancelAnimationFrame(animationFrame)
+      dealsContainer.removeEventListener("scroll", updateDealArrows)
       window.removeEventListener("resize", updateDealArrows)
       resizeObserver?.disconnect()
     }
@@ -828,7 +843,7 @@ export function CustomerMenuPage({
             <RestaurantLogo className="size-11 shrink-0 rounded-full object-cover" name={restaurant.name} src={restaurant.imageUrl} />
             <button
               aria-haspopup="dialog"
-              aria-label="Order details"
+              aria-label={`${orderTypeText}, order details`}
               className="inline-flex min-h-11 min-w-0 items-center gap-2 rounded-full bg-paper px-4 text-sm font-medium text-ink shadow-raised transition-colors hover:bg-line focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
               data-testid="order-details-pill"
               onClick={() => setDetailsOpen(true)}
@@ -1027,6 +1042,8 @@ export function CustomerMenuPage({
                     <div className="flex gap-2">
                       <Button
                         aria-label="Previous deals"
+                        aria-disabled={dealsAtStart}
+                        disabled={dealsAtStart}
                         onClick={() => dealsRef.current?.scrollBy({ left: -320, behavior: "smooth" })}
                         size="icon"
                         type="button"
@@ -1036,6 +1053,8 @@ export function CustomerMenuPage({
                       </Button>
                       <Button
                         aria-label="Next deals"
+                        aria-disabled={dealsAtEnd}
+                        disabled={dealsAtEnd}
                         onClick={() => dealsRef.current?.scrollBy({ left: 320, behavior: "smooth" })}
                         size="icon"
                         type="button"

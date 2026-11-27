@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api\V1;
 
+use App\Rules\PhoneNumberLike;
 use App\Domain\CommercialBilling\Access\BusinessAccessPolicy;
 use App\Domain\MultiTenancy\CurrentBusinessResolver;
 use App\Domain\Restaurant\Services\RestaurantRbacService;
@@ -40,9 +41,9 @@ class WorkspaceController extends Controller
         }
 
         $validated = $request->validate([
-            'name' => 'sometimes|string|max:255',
-            'phone' => 'nullable|string|max:30',
-            'whatsapp_phone' => 'nullable|string|max:30',
+            'name' => 'sometimes|required|string|max:255',
+            'phone' => ['nullable', 'string', 'max:30', new PhoneNumberLike],
+            'whatsapp_phone' => ['nullable', 'string', 'max:30', new PhoneNumberLike],
             'email' => 'nullable|email|max:255',
             'description' => 'nullable|string',
             'opening_time' => [

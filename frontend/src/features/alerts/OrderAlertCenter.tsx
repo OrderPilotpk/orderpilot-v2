@@ -208,7 +208,8 @@ export function OrderAlertCenter() {
             type="button"
             onClick={() => setMutedUntil(muted ? 0 : Date.now() + ALERT_SILENCE_MS)}
             className="inline-flex h-11 min-w-[44px] items-center justify-center gap-1.5 rounded-lg px-2 text-sm font-medium text-ink-muted hover:bg-paper/70 sm:h-9"
-            aria-label={muted ? 'Turn the alert sound back on' : 'Silence the alert sound for 2 minutes'}
+            // The name starts with the words on the button, so what people read and what a screen reader says match.
+            aria-label={muted ? 'Sound on. Turn the alert sound back on' : 'Silence 2 min. Silence the alert sound for 2 minutes'}
           >
             {muted ? <VolumeX className="h-4 w-4" aria-hidden="true" /> : <Volume2 className="h-4 w-4" aria-hidden="true" />}
             <span className="hidden sm:inline">{muted ? 'Sound on' : 'Silence 2 min'}</span>

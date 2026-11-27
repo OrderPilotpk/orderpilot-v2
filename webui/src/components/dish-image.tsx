@@ -31,14 +31,19 @@ export function DishImage({ src, alt, className }: DishImageProps) {
     )
   }
 
+  // A picture with no alt text is decoration (the dish name is right beside it): hide the placeholder instead of
+  // announcing an unnamed image.
+  const decorative = alt.trim() === ""
+
   return (
     <div
-      aria-label={alt}
+      aria-hidden={decorative ? true : undefined}
+      aria-label={decorative ? undefined : alt}
       className={cn(
         "flex items-center justify-center bg-counter text-ink-subtle",
         className,
       )}
-      role="img"
+      role={decorative ? undefined : "img"}
     >
       <UtensilsCrossedIcon aria-hidden="true" className="size-1/3 max-h-10 min-h-4 max-w-10 min-w-4" />
     </div>

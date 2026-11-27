@@ -1,4 +1,5 @@
 import { useState, useRef, useEffect } from 'react';
+import { MAX_PRICE_MESSAGE, MAX_PRICE_PKR } from '../../lib/limits';
 import { useQueryClient } from '@tanstack/react-query';
 import { dealsApi } from '../../api/deals.api';
 import { MENU_IMAGE_TYPES, prepareMenuImage } from '../../lib/menuImage';
@@ -295,6 +296,7 @@ export function DealsManagementSection(_props: DealsManagementSectionProps) {
     const problems: { name?: string; price?: string; items?: string } = {};
     if (!dealName.trim()) problems.name = 'Add a name for the deal.';
     if (numPrice <= 0) problems.price = 'Add a deal price above zero.';
+    else if (numPrice > MAX_PRICE_PKR) problems.price = MAX_PRICE_MESSAGE;
     if (selectedItems.length === 0) problems.items = 'Add at least one dish to the deal.';
     if (problems.name || problems.price || problems.items) {
       setFieldErrors(problems);
@@ -912,6 +914,8 @@ export function DealsManagementSection(_props: DealsManagementSectionProps) {
                     id="deal-price"
                     type="number"
                     inputMode="numeric"
+                    min="0"
+                    max={MAX_PRICE_PKR}
                     step="1"
                     placeholder="699"
                     value={price}
@@ -928,6 +932,8 @@ export function DealsManagementSection(_props: DealsManagementSectionProps) {
                     id="deal-original-price"
                     type="number"
                     inputMode="numeric"
+                    min="0"
+                    max={MAX_PRICE_PKR}
                     step="1"
                     placeholder={calcOriginalPrice ? calcOriginalPrice.toString() : '950'}
                     value={originalPrice}

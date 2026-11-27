@@ -1,4 +1,5 @@
 import { useState, useMemo } from 'react';
+import { MAX_PRICE_MESSAGE, MAX_PRICE_PKR } from '../../lib/limits';
 import { useCatalog } from '../../hooks/useCatalog';
 import { catalogApi } from '../../api/catalog.api';
 import { useQueryClient } from '@tanstack/react-query';
@@ -273,6 +274,10 @@ export function AddOnsManagementModal({ isOpen, onClose }: AddOnsManagementModal
       setFormError('Price must be a non-negative number.');
       return;
     }
+    if (numericPrice > MAX_PRICE_PKR) {
+      setFormError(MAX_PRICE_MESSAGE);
+      return;
+    }
     const resolvedCatId = addonCategoryId || (availableCategories[0]?.id ?? '');
     if (!resolvedCatId) {
       setFormError('Please select a category.');
@@ -471,6 +476,7 @@ export function AddOnsManagementModal({ isOpen, onClose }: AddOnsManagementModal
                     <Input
                       type="number"
                       min="0"
+                      max={MAX_PRICE_PKR}
                       step="any"
                       value={addonPrice}
                       onChange={(e) => {

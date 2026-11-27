@@ -26,6 +26,9 @@ use Symfony\Component\HttpKernel\Exception\TooManyRequestsHttpException;
 
 class AuthService
 {
+    /** How long a password reset code works. The reset email quotes this same number. */
+    public const PASSWORD_RESET_CODE_MINUTES = 15;
+
     public function signup(array $data): array
     {
         $result = DB::transaction(function () use ($data) {
@@ -384,9 +387,9 @@ class AuthService
             return false;
         }
 
-        // Token expiry after 15 minutes (hardened from 60 mins)
+        // The reset code stops working after PASSWORD_RESET_CODE_MINUTES (the email quotes the same number).
         $createdAt = Carbon::parse($record->created_at);
-        if ($createdAt->diffInMinutes(now()) > 15) {
+        if ($createdAt->diffInMinutes(now()) > self::PASSWORD_RESET_CODE_MINUTES) {
             DB::table('password_reset_tokens')->whereRaw('LOWER(email) = ?', [strtolower($user->email)])->delete();
             RateLimiter::hit($rateLimitKey, 900);
 

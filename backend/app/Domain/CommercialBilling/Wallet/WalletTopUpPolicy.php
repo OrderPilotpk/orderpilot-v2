@@ -24,6 +24,12 @@ final class WalletTopUpPolicy
         return max(1, $this->settings->effectiveAt($at)->minimumTopupMinor);
     }
 
+    /** The largest single top-up (minor units). */
+    public function maximumMinor(): int
+    {
+        return max(1, (int) config('wallet.max_topup_minor', 100_000_000));
+    }
+
     /**
      * Every method the wallet supports in principle (configuration). Says nothing about whether SuperAdmin has set up a place to
      * receive that kind of payment: use availableMethods() for what a restaurant may actually be offered.

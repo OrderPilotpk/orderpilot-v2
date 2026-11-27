@@ -107,6 +107,10 @@ type CheckoutErrors = Partial<Record<keyof CheckoutCustomerDetails | "deliveryAr
 
 const DEFAULT_ITEMS: CheckoutOrderItem[] = []
 const MAX_ORDER_NOTE_LENGTH = 500
+// The longest the server accepts for each field (it refuses anything longer), so the page stops typing at the same point.
+const MAX_NAME_LENGTH = 180
+const MAX_PHONE_LENGTH = 32
+const MAX_ADDRESS_LENGTH = 500
 
 function formatMoney(amount: number, currencyLabel: string) {
   return `${currencyLabel} ${Math.round(amount).toLocaleString("en-PK")}`
@@ -384,12 +388,12 @@ export function CustomerCheckoutPage({
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <Field error={errors.fullName} label={contactNameLabel} required={isDineIn}>
               {(control) => (
-                <Input {...control} autoComplete="name" onChange={(event) => updateCustomerField("fullName", event.target.value)} placeholder={isDineIn ? "Enter your name" : "John Doe"} value={customer.fullName} />
+                <Input {...control} autoComplete="name" maxLength={MAX_NAME_LENGTH} onChange={(event) => updateCustomerField("fullName", event.target.value)} placeholder={isDineIn ? "Enter your name" : "John Doe"} value={customer.fullName} />
               )}
             </Field>
             <Field error={errors.phone} help={isDineIn ? "Used for your order updates and customer record." : "We only call if there is a problem with your order."} label={contactPhoneLabel} required={isDineIn}>
               {(control) => (
-                <Input {...control} autoComplete="tel" inputMode="tel" onChange={(event) => updateCustomerField("phone", event.target.value)} placeholder="+92 300 1234567" type="tel" value={customer.phone} />
+                <Input {...control} autoComplete="tel" inputMode="tel" maxLength={MAX_PHONE_LENGTH} onChange={(event) => updateCustomerField("phone", event.target.value)} placeholder="+92 300 1234567" type="tel" value={customer.phone} />
               )}
             </Field>
           </div>
@@ -531,7 +535,8 @@ export function CustomerCheckoutPage({
                             <textarea
                               {...control}
                               autoComplete="street-address"
-                              className="min-h-24 w-full resize-y rounded-control border border-line-strong bg-paper px-3.5 py-2.5 text-base text-ink placeholder:text-ink-subtle focus:border-accent focus:outline-2 focus:outline-accent/30 aria-invalid:border-danger"
+                              maxLength={MAX_ADDRESS_LENGTH}
+                              className="min-h-24 w-full resize-y rounded-control border border-line-strong bg-paper px-3.5 py-2.5 text-base text-ink placeholder:text-ink-subtle focus:border-accent focus:outline-2 focus:outline-accent/30 focus-visible:ring-2 focus-visible:ring-accent aria-invalid:border-danger"
                               onChange={(event) => updateCustomerField("deliveryAddress", event.target.value)}
                               placeholder="Street, Sector, Apartment/House No."
                               rows={3}
@@ -591,7 +596,7 @@ export function CustomerCheckoutPage({
                 Note for the restaurant (optional)
               </label>
               <textarea
-                className="mt-1.5 min-h-20 w-full resize-y rounded-control border border-line-strong bg-paper px-3.5 py-2.5 text-base text-ink placeholder:text-ink-subtle focus:border-accent focus:outline-2 focus:outline-accent/30"
+                className="mt-1.5 min-h-20 w-full resize-y rounded-control border border-line-strong bg-paper px-3.5 py-2.5 text-base text-ink placeholder:text-ink-subtle focus:border-accent focus:outline-2 focus:outline-accent/30 focus-visible:ring-2 focus-visible:ring-accent"
                 id={`${formId}-order-note`}
                 maxLength={MAX_ORDER_NOTE_LENGTH}
                 onChange={(event) => { setOrderNote(event.target.value); onDismissOrderError?.() }}
@@ -727,11 +732,11 @@ export function CustomerCheckoutPage({
                 </dl>
                 <p className="mt-5 text-center text-sm text-ink-muted">
                   By placing this order, you agree to our{" "}
-                  <a className="inline-flex min-h-11 items-center font-semibold text-ink underline underline-offset-2" href={termsOfServiceHref} rel="noopener noreferrer" target="_blank">
+                  <a className="inline-flex min-h-11 items-center rounded font-semibold text-ink underline underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2" href={termsOfServiceHref} rel="noopener noreferrer" target="_blank">
                     Terms of Service
                   </a>{" "}
                   and{" "}
-                  <a className="inline-flex min-h-11 items-center font-semibold text-ink underline underline-offset-2" href={privacyPolicyHref} rel="noopener noreferrer" target="_blank">
+                  <a className="inline-flex min-h-11 items-center rounded font-semibold text-ink underline underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2" href={privacyPolicyHref} rel="noopener noreferrer" target="_blank">
                     Privacy Policy
                   </a>
                   .

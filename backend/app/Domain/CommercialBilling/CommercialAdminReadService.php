@@ -1,6 +1,7 @@
 <?php
 
 namespace App\Domain\CommercialBilling;
+use App\Support\LikeSearch;
 
 use App\Models\BillingAdjustment;
 use App\Models\Business;
@@ -230,8 +231,8 @@ final class CommercialAdminReadService
                     ->where('due_at', '<', now());
             }]);
         if (! empty($filters['search'])) {
-            $term = '%'.strtolower($filters['search']).'%';
-            $query->where(fn ($q) => $q->whereRaw('LOWER(name) LIKE ?', [$term])->orWhereRaw('LOWER(slug) LIKE ?', [$term])->orWhereRaw('LOWER(phone) LIKE ?', [$term]));
+            $term = LikeSearch::contains(strtolower($filters['search']));
+            $query->where(fn ($q) => $q->whereRaw("LOWER(name) LIKE ? ESCAPE '!'", [$term])->orWhereRaw("LOWER(slug) LIKE ? ESCAPE '!'", [$term])->orWhereRaw("LOWER(phone) LIKE ? ESCAPE '!'", [$term]));
         }
         if (! empty($filters['billing_status'])) {
             $query->where('commercial_billing_status', $filters['billing_status']);
@@ -490,7 +491,7 @@ final class CommercialAdminReadService
     private function applyStatementFilters($query, array $filters): void
     {
         if (! empty($filters['search'])) {
-            $query->whereRaw('LOWER(statement_number) LIKE ?', ['%'.strtolower($filters['search']).'%']);
+            $query->whereRaw("LOWER(statement_number) LIKE ? ESCAPE '!'", [LikeSearch::contains(strtolower($filters['search']))]);
         }
         if (! empty($filters['status'])) {
             $query->where('statement_status', $filters['status']);

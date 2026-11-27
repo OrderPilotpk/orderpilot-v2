@@ -69,6 +69,11 @@ final class WalletTopUpService
             throw new InvalidArgumentException('WALLET_TOPUP_BELOW_MINIMUM: The smallest top-up is PKR '.CommercialMoney::decimal($minimum).'.');
         }
 
+        $maximum = $this->policy->maximumMinor();
+        if ($amount > $maximum) {
+            throw new InvalidArgumentException('WALLET_TOPUP_ABOVE_MAXIMUM: The largest single top-up is PKR '.number_format($maximum / 100, 2).'. Please enter a smaller amount.');
+        }
+
         $prepared = $this->storage->prepare($proof);
         $referenceKey = ReferenceClaimLock::key($method, $reference);
         $intent = ['amount_minor' => $amount, 'payment_method' => $method, 'reference_key' => $referenceKey];
