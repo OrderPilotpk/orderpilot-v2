@@ -283,7 +283,15 @@ final class CommercialAdminReadService
             'eligible_value' => 'eligible_value_sum',
         ];
         $sort = $sortMap[$filters['sort'] ?? 'name'] ?? 'name';
-        $query->orderBy($sort, $filters['direction'] ?? 'asc');
+        $direction = strtolower((string) ($filters['direction'] ?? 'asc')) === 'desc' ? 'desc' : 'asc';
+        if ($sort === 'name') {
+            $query->orderBy('name', $direction);
+        } else {
+            // A business with no matching rows has a NULL sum, which means zero. PostgreSQL sorts NULL as the LARGEST value
+            // (SQLite as the smallest), so say it explicitly: NULL (zero) is the smallest, on both. $sort comes from the map above.
+            $query->orderByRaw($query->getQuery()->getGrammar()->wrap($sort).' '.$direction.' nulls '.($direction === 'desc' ? 'last' : 'first'))
+                ->orderBy('name');
+        }
         $paginator = $query->paginate(min(100, max(1, (int) ($filters['per_page'] ?? 20))));
         $paginator->setCollection($paginator->getCollection()->map(fn (Business $business): array => $this->businessSummary($business)));
 
