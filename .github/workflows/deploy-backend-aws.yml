@@ -41,6 +41,11 @@ name: Deploy Backend to AWS ECS Fargate
 #   - PROD_STOREFRONT_CUSTOM_DOMAIN_TARGET        : host name  (no default)
 #   - PROD_STOREFRONT_ACM_REGION                  : AWS region  (default us-east-1)
 #   - PROD_META_GRAPH_API_VERSION                 : vNN.N  (default v21.0)
+#   - PROD_META_BILLING_CAPTURE_ENABLED           : true | false  (default false). true records Meta's signed message status
+#                                                   webhooks per message (category, billable or free): without it the dashboard's
+#                                                   "WhatsApp message usage" report says "Usage unavailable"
+#   - PROD_META_BILLING_CAPTURE_RETENTION_DAYS    : 30 to 3650  (no default here; the application keeps 400 days when unset)
+#   - PROD_META_FREE_SERVICE_MESSAGES_PER_NUMBER_MONTH : 0 to 1000000  (no default here; the application uses 1000 when unset)
 #
 # THE DEPLOY ROLE (AWS_ROLE_ARN) MUST ALSO BE ALLOWED to run the one-off migration task, like the staging role:
 #   ecs:RegisterTaskDefinition, ecs:RunTask, ecs:DescribeTasks, ecs:DescribeServices, ecs:UpdateService,
@@ -310,6 +315,9 @@ jobs:
           PROD_STOREFRONT_CUSTOM_DOMAIN_TARGET: ${{ vars.PROD_STOREFRONT_CUSTOM_DOMAIN_TARGET || '' }}
           PROD_STOREFRONT_ACM_REGION: ${{ vars.PROD_STOREFRONT_ACM_REGION || 'us-east-1' }}
           PROD_META_GRAPH_API_VERSION: ${{ vars.PROD_META_GRAPH_API_VERSION || 'v21.0' }}
+          PROD_META_BILLING_CAPTURE_ENABLED: ${{ vars.PROD_META_BILLING_CAPTURE_ENABLED || 'false' }}
+          PROD_META_BILLING_CAPTURE_RETENTION_DAYS: ${{ vars.PROD_META_BILLING_CAPTURE_RETENTION_DAYS || '' }}
+          PROD_META_FREE_SERVICE_MESSAGES_PER_NUMBER_MONTH: ${{ vars.PROD_META_FREE_SERVICE_MESSAGES_PER_NUMBER_MONTH || '' }}
         run: |
           fail() { echo "::error::$1"; exit 1; }
           # One value, one rule: enum / boolean / digits / optional text.
@@ -332,6 +340,9 @@ jobs:
           require_enum PROD_COMMERCIAL_ACCESS_FREE_CHANNELS_STAY_OPEN "$PROD_COMMERCIAL_ACCESS_FREE_CHANNELS_STAY_OPEN" true false
           require_enum PROD_COMMERCIAL_PAYG_NOTIFICATIONS_MODE "$PROD_COMMERCIAL_PAYG_NOTIFICATIONS_MODE" off observe on
           require_enum PROD_SUPERADMIN_2FA_REQUIRED "$PROD_SUPERADMIN_2FA_REQUIRED" true false
+          require_enum PROD_META_BILLING_CAPTURE_ENABLED "$PROD_META_BILLING_CAPTURE_ENABLED" true false
+          if [ -n "$PROD_META_BILLING_CAPTURE_RETENTION_DAYS" ]; then require_digits PROD_META_BILLING_CAPTURE_RETENTION_DAYS "$PROD_META_BILLING_CAPTURE_RETENTION_DAYS" 30 3650; fi
+          if [ -n "$PROD_META_FREE_SERVICE_MESSAGES_PER_NUMBER_MONTH" ]; then require_digits PROD_META_FREE_SERVICE_MESSAGES_PER_NUMBER_MONTH "$PROD_META_FREE_SERVICE_MESSAGES_PER_NUMBER_MONTH" 0 1000000; fi
           require_enum PROD_STOREFRONT_DOMAIN_PROVIDER "$PROD_STOREFRONT_DOMAIN_PROVIDER" configured_target standard_cloudfront
           require_digits PROD_WALLET_MINIMUM_TOPUP_MINOR "$PROD_WALLET_MINIMUM_TOPUP_MINOR" 1 100000000
           if [ -n "$PROD_COMMERCIAL_ACCESS_GRACE_HOURS" ]; then require_digits PROD_COMMERCIAL_ACCESS_GRACE_HOURS "$PROD_COMMERCIAL_ACCESS_GRACE_HOURS" 1 720; fi
@@ -368,6 +379,9 @@ jobs:
           add STOREFRONT_DOMAIN_PROVIDER "$PROD_STOREFRONT_DOMAIN_PROVIDER"
           add STOREFRONT_ACM_REGION "$PROD_STOREFRONT_ACM_REGION"
           add META_GRAPH_API_VERSION "$PROD_META_GRAPH_API_VERSION"
+          add META_BILLING_CAPTURE_ENABLED "$PROD_META_BILLING_CAPTURE_ENABLED"
+          if [ -n "$PROD_META_BILLING_CAPTURE_RETENTION_DAYS" ]; then add META_BILLING_CAPTURE_RETENTION_DAYS "$PROD_META_BILLING_CAPTURE_RETENTION_DAYS"; fi
+          if [ -n "$PROD_META_FREE_SERVICE_MESSAGES_PER_NUMBER_MONTH" ]; then add META_FREE_SERVICE_MESSAGES_PER_NUMBER_MONTH "$PROD_META_FREE_SERVICE_MESSAGES_PER_NUMBER_MONTH"; fi
           if [ -n "$PROD_COMMERCIAL_ACCESS_GRACE_HOURS" ]; then add COMMERCIAL_ACCESS_GRACE_HOURS "$PROD_COMMERCIAL_ACCESS_GRACE_HOURS"; fi
           if [ -n "$PROD_COMMERCIAL_BILLING_PAYMENT_PROOF_DISK" ]; then add COMMERCIAL_BILLING_PAYMENT_PROOF_DISK "$PROD_COMMERCIAL_BILLING_PAYMENT_PROOF_DISK"; fi
           if [ -n "$PROD_COMMERCIAL_BILLING_STATEMENT_PDF_DISK" ]; then add COMMERCIAL_BILLING_STATEMENT_PDF_DISK "$PROD_COMMERCIAL_BILLING_STATEMENT_PDF_DISK"; fi

@@ -118,6 +118,9 @@ These are NOT read from the Secrets Manager secret (the ECS task definitions inj
 | `PROD_STOREFRONT_CUSTOM_DOMAIN_TARGET` | host name | unset | DNS target for custom domains | |
 | `PROD_STOREFRONT_ACM_REGION` | AWS region | `us-east-1` | Region of the custom-domain certificates | |
 | `PROD_META_GRAPH_API_VERSION` | `vNN.N` | `v21.0` | Meta Graph API version | |
+| `PROD_META_BILLING_CAPTURE_ENABLED` | `true` / `false` | `false` | Records Meta's signed message status webhooks per message (category, billable or free). Without it the dashboard's "WhatsApp message usage" report says "Usage unavailable" (never a zero). Turn it on for the usage report to have figures | |
+| `PROD_META_BILLING_CAPTURE_RETENTION_DAYS` | 30 to 3650 | unset (the application keeps 400 days) | How long the per-message records are kept | |
+| `PROD_META_FREE_SERVICE_MESSAGES_PER_NUMBER_MONTH` | 0 to 1000000 | unset (the application uses 1000) | Free service messages per WhatsApp number per UTC month, used only for the report's visibility and cross-checks (Meta's own invoice is final) | |
 | `AGENT_ROLLOUT_MODE` (no prefix, existing) | `off` / `opt_in` / `all` | `off` | Who gets the assistant | |
 | `AI_BEDROCK_PROMPT_CACHING`, `AI_BEDROCK_PRICING_ENABLED` (existing) | `true` / `false` | `false` | Bedrock switches | |
 | `ALERT_EMAILS`, `BEDROCK_REGION`, `META_EMBEDDED_SIGNUP_CONFIG_ID` (existing) | text | empty / `ap-south-1` / empty | Alert recipients, Bedrock region, Meta signup config | |
