@@ -11,14 +11,14 @@ Repository-only audit. Nothing was run, built, deployed or called. Anything abou
 | Migrations | One-off ECS task before the services update: `php artisan migrate --force && php artisan ai:sync-pricing-catalog`; abort on non-zero exit (`deploy-backend-aws.yml:257-298`) | New schema serves old code during the roll; backward-compat is a convention only. No automated pre-deploy snapshot. |
 | Rolling deploy | `wait-for-service-stability: false`, then one `services-stable` wait, scheduler count check, `/up` poll (12 x 10 s) | No automatic rollback, no image-tag input. |
 | Dashboard | Manual workflow, tests, build, S3 sync (hashed assets never deleted), `index.html` no-cache, CloudFront `/*` invalidation; bucket `orderpilot-frontend-prod-074494041605`, distribution `E1PNRRA64Q2DMU`, optional `ref` input | |
-| Storefront | Staging deploys on develop merges. Production workflow never run and its account guard will fail (OPS-003). | |
+| Storefront | Staging deploys on develop merges. Production workflow not yet run and its production variables are not set in GitHub (found 2026-11-28); account guard fixed in PR #145. | |
 | Staging | `deploy-staging.yml` on develop pushes: tests, jq-transformed task definitions with staging secret ARN, migrate task, API, worker `orderpilot-worker-staging-service`, scheduler | `APP_ENV=staging`. |
 
 Environment separation: staging has its own roles and exact-value assertions. Staging and production share AWS account 074494041605 (evidence: prod dashboard bucket name, prod backend default account, staging hard-coded account), the worker task-definition family `orderpilot-backend-worker` (OPS-004) and probably the ECR repo and cluster. No `environment:` approval in any workflow; prod backend and dashboard are manual `workflow_dispatch`, gated only by unverified OIDC trust and branch protection.
 
 ## 2. Deployed versus only documented
 - Exercised on staging (owner statement): backend, dashboard, storefront deploys of develop.
-- In repo, never run in production: `deploy-backend-aws.yml` (no dry run recorded), `deploy-webui-aws.yml`.
+- Production backend deploys: 5 manual runs 6-10 Nov (old workflow); the hardened workflow's dry run on `main` passed on 2026-11-28. Not yet run: `deploy-webui-aws.yml` and `deploy-frontend-aws.yml` for production (variables missing).
 - Documented only: ALB, RDS (Single-AZ per `aws-mvp.md:19`), Redis, S3, CloudFront, Cloudflare DNS, alarms, autoscaling, IAM.
 - Absent: a Baileys gateway service. The Baileys webhook is fail-closed (no `GATEWAY_SECRET` injected).
 
