@@ -48,7 +48,7 @@ jobs:
           fi
 
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           # Empty means the commit this run was started from (the old behaviour).
           ref: ${{ inputs.ref || github.sha }}
